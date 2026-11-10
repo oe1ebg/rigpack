@@ -1,0 +1,73 @@
+# rigkit - spec notes
+
+Decision log of the spec discovery. Append; do not rewrite history.
+
+**Purpose (one sentence, what not how):** Lets a radio programming project add a radio family by supplying that radio's facts and its radio-specific code, and get lossless codeplug handling, safe radio transfer, a command line, AI tool access, libraries and a GUI without writing them again. (owner, 2026-11-10)
+**Type:** software
+**Phase:** 5 done: SPEC.md drafted and checked 2026-11-10 (readiness fixes: G4 wording, test product defined)
+
+## Intake log
+- [user] The Hytera product gets its own separate repo. jayt and the Hytera product stay private until they are ready, then both go public. Repository visibility is not a sharing issue.
+- [user] Wants a new private repo for the common core, with spec discovery there.
+- [user] Asks how much code can really be shared. A comms library sounds like an independent product. Does a mixture of comms library, MCP, CLI and UI have a benefit of its own? Avoiding code duplication is an advantage either way.
+- [user] Product boundary: library + shell kit.
+- [user] jayt is under heavy development: build the kit first, standalone, and switch jayt over to it later.
+- [session] Feasibility analysis of jayt (at dc3404e) and an adversarial review of it:
+  - The spec of a radio must stay compiled in; nothing loaded at run time may widen a gate (jayt `docs/SAFETY.md`).
+  - Gate rules belong to each radio. Some protocols write a transformed (for example compressed) image, so a frame-level gate cannot see which image bytes change. Those radios need a policy on the image itself.
+  - jayt's walker needs extensible field types, and regions and record sizes supplied at run time.
+  - jayt's session I/O assumes `;`-terminated ASCII frames and baud-based timing. Its transport is serial only.
+- [session] Public design references, facts only (both projects are GPLv3; no code, no transcribed tables):
+  - CHIRP: memory layouts as a C-struct-like data language (integers, BCD, bits, char arrays, structs, unions, arrays, seek). Serial clone protocols (ident handshake, block read/write, ack, checksum) and live per-memory protocols. No frame allowlist, backup or read-back.
+  - qdmr: radio-neutral config model plus per-radio codeplug code. Transports USB CDC serial, HID and DFU. Simple block read/write protocols. Read-modify-write over sections. No frame allowlist, backup or read-back.
+- [session] Share measurement, see below.
+
+## Share measurement (2026-11-10, jayt at dc3404e)
+Method: line counts, radio-name density per file, module headers. An estimate, not a per-function review.
+
+| jayt layer | Lines (incl. tests) | Shareable after generalisation (estimate) |
+| --- | --- | --- |
+| jayt-core | 40.1k (~7k tests) | ~8k: walker, documents, diff, yaml, dump, normalise, check framework, api plumbing, session framework, gate mechanism, spec loader |
+| jayt-serial | 2.75k | ~2k: transport trait, driver, fake, transcript, capture |
+| jayt-cli (incl. MCP) | 6.2k (~2k tests) | ~3k: command skeleton, MCP plumbing and gating, progress |
+| jayt-py, jayt-wasm | 1.3k | ~1k glue |
+| packages/jayt-js | 4.6k | ~3.5k: api, driver, errors, serial transports |
+| packages/ui, apps/web | 4.8k | ~4k: radio list and some read options hard-coded |
+| tools | 21.3k | ~4k: repo tooling, generic parts of spec_check and spec_docs |
+
+Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
+
+## Conflicts
+| # | Side A (source) | Side B (source) | Resolution |
+| --- | --- | --- | --- |
+| C1 | Two separate products (user) | A shared CLI/MCP/UI shell makes them two builds of one app (analysis) | decided: library + shell kit; each product stays its own repo and build with its own packs, spec, gate rules, fixtures and branding (owner) |
+| C2 | Extract only after a second real consumer works, so two protocol families shape the API (analysis) | Build the kit first, switch jayt over later (user) | decided: kit first, seeded from jayt; jayt's generic modules frozen; two synthetic packs of different protocol shapes stand in for the second family; the Hytera product uses the kit from its first line (owner, rounds 1-2) |
+| C3 | Spec first, code second (jayt AGENTS.md) | A kit built before any consumer has no radio spec (user plan) | decided: the seed brings jayt's schemas; synthetic packs supply radio specs (owner, round 1) |
+
+## Coverage ledger
+| Area / item | Depends on | Status | Value or default | Source / who decides |
+| --- | --- | --- | --- | --- |
+| Purpose | C1 | decided | see Purpose line | owner |
+| Product boundary | - | decided | library + shell kit, radios as packs | owner |
+| Starting point | C2 | decided | seed from jayt's generic modules at a fixed commit, generalise in the kit | owner, round 1 |
+| Validation packs | starting point | decided | two synthetic packs with made-up facts: block-clone serial radio, packet/USB radio | owner, round 1 |
+| Drift during the transition | C2 | decided | jayt's generic modules frozen except bug fixes; each fix ported to the kit | owner, round 1 |
+| Freeze enforcement | drift | decided | jayt AGENTS.md lists frozen paths; a tools/ci.sh check fails on a commit that touches them without a `Kit-Port:` trailer | owner, round 3 |
+| First slice | starting point | decided | codec + documents, kit schemas, one synthetic pack, no radio I/O | owner, round 2 |
+| Switchover | validation packs | decided | layer by layer (codec, comms, shells); each when jayt's conformance suite and tools/ci.sh pass with that layer from the kit, at a time the owner picks | owner, round 2 |
+| Hytera product on the kit | - | decided | from its first line | owner, round 2 |
+| Consumption | - | decided | Cargo git dependencies pinned to signed tags; npm from GitHub Packages; Python bindings built in each product; semver | owner, round 2 |
+| Name and path | - | decided | rigkit, sibling folder of jayt, local only | owner, round 3 |
+| Seed commit | starting point | decided | jayt `main` after M6 merges; SHA recorded in SPEC.md and the seed commit | owner, round 3 |
+| Stack, tooling, licence | - | decided | as jayt: Rust 2021, MIT OR Apache-2.0, uv, just, pre-commit, pnpm | owner, round 3 |
+| Schemas | - | decided | kit owns the schemas; radio dictionaries stay in the products | owner, round 3 |
+| Oracles | - | decided | the kit has none and references none; both products' deny lists run in its hooks | owner, round 3 |
+| Safety invariants | - | decided | the kit enforces them; packs supply the rules | owner, round 3 |
+| Visibility | - | decided | private now, public with jayt and the Hytera product | owner |
+| Python reference gate twin | - | open | | owner, before K2 |
+| USB crate and browser USB | - | open | builder proposes in an ADR | builder, K2 |
+
+## Rounds
+- Round 1: seed, two synthetic packs, freeze. Settled C2 and C3.
+- Round 2: first slice codec + documents; layer-by-layer switchover; Hytera on the kit from the start; git tags.
+- Round 3: name rigkit; freeze by list and CI check; seed after M6 merges; defaults confirmed. Frontier empty at spec level.
