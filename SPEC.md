@@ -1,32 +1,32 @@
-# rigkit
+# rigpack
 
 **Status:** draft · **Owner:** the repository owner · **Updated:** 2026-11-10
 **Verdict:** ready for a prototype of the first slice (K0 can start now; K1 starts when jayt M6 is merged)
 
 ## Summary
 
-rigkit lets a radio programming project add a radio family by supplying that radio's facts and its radio-specific code. In return, the project gets lossless codeplug handling, safe radio transfer, a command line, AI tool access, libraries and a GUI without writing them again. The first consumers are jayt (Yaesu) and a planned Hytera product. Each product stays its own repository and build.
+rigpack lets a radio programming project add a radio family by supplying that radio's facts and its radio-specific code. In return, the project gets lossless codeplug handling, safe radio transfer, a command line, AI tool access, libraries and a GUI without writing them again. The first consumers are jayt (Yaesu) and a planned Hytera product. Each product stays its own repository and build.
 
 ## Goals
 
 - **G1** One implementation of the radio-neutral layers that jayt and the Hytera product both need: field codec, lossless documents, check framework, protocol machines, safety gate mechanism, transports, bindings, CLI, MCP server and UI.
-- **G2** A product adds a radio as a **pack** (spec data plus radio-specific Rust code). Adding a pack needs no change in rigkit.
-- **G3** rigkit enforces the radio-safety invariants. A pack supplies the rules, and no pack, binding, client or configuration can bypass the invariants.
+- **G2** A product adds a radio as a **pack** (spec data plus radio-specific Rust code). Adding a pack needs no change in rigpack.
+- **G3** rigpack enforces the radio-safety invariants. A pack supplies the rules, and no pack, binding, client or configuration can bypass the invariants.
 - **G4** The abstractions fit four protocol shapes: live per-memory command protocols, block-clone serial protocols, packet protocols over USB, and protocols that write a transformed image. The two synthetic packs cover all four shapes between them. The Hytera product confirms the shapes with a real radio before 1.0.
-- **G5** jayt switches to rigkit layer by layer, with its conformance suite unchanged and green.
+- **G5** jayt switches to rigpack layer by layer, with its conformance suite unchanged and green.
 
 ## Non-goals
 
-- No facts about real radios in rigkit: no Yaesu, Hytera or other vendor data, commands, layouts or fixtures. Those live in the products.
+- No facts about real radios in rigpack: no Yaesu, Hytera or other vendor data, commands, layouts or fixtures. Those live in the products.
 - No support for radios of CHIRP or qdmr. Both projects are design references only, facts only, and no code or transcribed tables from them.
 - No pack or spec loaded at run time. Packs are linked at compile time.
-- No product of its own: rigkit ships no branded application, only libraries, shell crates, packages and the synthetic packs.
+- No product of its own: rigpack ships no branded application, only libraries, shell crates, packages and the synthetic packs.
 - No real radio in tests or CI.
 - No release to crates.io, PyPI or npmjs without the owner's explicit go.
 
 ## Context
 
-- **jayt** (sibling repository `../jayt`) is a Yaesu FTX-1 and FT-3185 tool. It has a Rust core, Python and JS bindings, a CLI with an MCP server, a Svelte UI and a web app. Its machine-readable spec uses Kaitai Struct layouts plus JSON dictionaries (`spec/`). jayt's `AGENTS.md`, `SPEC.md`, `docs/SAFETY.md` and `docs/adr/` set the conventions that rigkit inherits.
+- **jayt** (sibling repository `../jayt`) is a Yaesu FTX-1 and FT-3185 tool. It has a Rust core, Python and JS bindings, a CLI with an MCP server, a Svelte UI and a web app. Its machine-readable spec uses Kaitai Struct layouts plus JSON dictionaries (`spec/`). jayt's `AGENTS.md`, `SPEC.md`, `docs/SAFETY.md` and `docs/adr/` set the conventions that rigpack inherits.
 - **Share estimate** (jayt at `dc3404e`, details in `SPEC.notes.md`): about 25k of about 81k lines are radio-neutral after generalisation. Most of them are in the shells (CLI, MCP, bindings, JS, UI, tooling). In jayt-core, about 8k of 40k lines are radio-neutral.
 - **What has to change in the seeded code:**
   - The spec is a global singleton of fixed jayt file names. It becomes a value that each pack embeds at compile time.
@@ -34,30 +34,30 @@ rigkit lets a radio programming project add a radio family by supplying that rad
   - The session I/O assumes `;`-terminated ASCII frames and baud-based timing. Frame splitting becomes pluggable.
   - The gate's match kinds hard-code one wire layout. Packs supply matchers, and some radios also need a policy on the image itself.
   - The transport is a serial byte stream only. Packet and control-transfer transports are added.
-- **The Hytera product** is planned in its own repository. It uses rigkit from its first line and is the first real consumer that is not Yaesu.
+- **The Hytera product** is planned in its own repository. It uses rigpack from its first line and is the first real consumer that is not Yaesu.
 
 ## Requirements
 
 | ID | Requirement | Acceptance criterion |
 | --- | --- | --- |
 | R1 | **Repository and tooling** as in jayt: `AGENTS.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/SAFETY.md`, `docs/PACKS.md`, `docs/adr/` (MADR, index), `Justfile`, `tools/ci.sh` (unit tier, `--integration`, `--coverage`), uv for Python, pnpm for JS, local pre-commit hooks, `rust-toolchain.toml`. The hooks run every deny list named in the local brief (`.local/`, git-ignored) and block real radio files, vendor material and captures. | `tools/ci.sh` passes on a fresh clone. A staged file with a deny-list word, or a file with a radio-file extension, blocks the commit. The ADR index check passes. |
-| R2 | **Seed.** Copy the radio-neutral modules of jayt `main` at the seed commit into rigkit, without git history. The seed commit message and `docs/ARCHITECTURE.md` record the jayt SHA and the mapping of jayt paths to rigkit paths. Radio-specific code is not copied. | A test or script lists every seeded file with its jayt source path. A grep over the repository for radio model names finds only the synthetic packs. |
+| R2 | **Seed.** Copy the radio-neutral modules of jayt `main` at the seed commit into rigpack, without git history. The seed commit message and `docs/ARCHITECTURE.md` record the jayt SHA and the mapping of jayt paths to rigpack paths. Radio-specific code is not copied. | A test or script lists every seeded file with its jayt source path. A grep over the repository for radio model names finds only the synthetic packs. |
 | R3 | **Kit schemas** in `spec/schema/`: field dictionary, regions and undecoded ranges, radio document base, protocol (frames, commands, sequences, `read_allowlist`, `write_set`, `deny`, `opt_ins`), findings, binding API. They are generalised from jayt's schemas, with extension points for pack field types and pack match kinds. Every schema is versioned. | Every synthetic-pack dictionary validates. A schema change without a version bump fails `tools/spec_check.py`. |
-| R4 | **Field codec** (`rigkit-codec`): decode and encode records from a field dictionary. Types: integers of 8 to 64 bits in both byte orders, signed and unsigned; bits and flags; enums with a raw-number fallback; BCD in both orders; bitmaps; scale and offset; fixed-width text in ASCII, UTF-8, UTF-16LE and UTF-16BE, with a configured padding byte; structs; counted arrays; unions; layout variants per model. Packs register extra field types through a trait. Record sizes and regions can be fixed in the spec or supplied by the pack at run time. | Unit tests per type, both directions. Property test: encode(decode(x)) == x for every field type. A pack-registered type round-trips. A record with a run-time record size decodes only the fields that fit. |
+| R4 | **Field codec** (`rigpack-codec`): decode and encode records from a field dictionary. Types: integers of 8 to 64 bits in both byte orders, signed and unsigned; bits and flags; enums with a raw-number fallback; BCD in both orders; bitmaps; scale and offset; fixed-width text in ASCII, UTF-8, UTF-16LE and UTF-16BE, with a configured padding byte; structs; counted arrays; unions; layout variants per model. Packs register extra field types through a trait. Record sizes and regions can be fixed in the spec or supplied by the pack at run time. | Unit tests per type, both directions. Property test: encode(decode(x)) == x for every field type. A pack-registered type round-trips. A record with a run-time record size decodes only the fields that fit. |
 | R5 | **Lossless documents**: a file is a gap-free tiling of regions (`structure`, `decoded`, `unused`, `zero`, `unknown`). Undecoded bits are kept as `unknown_hex`. Documents are JSON values, with YAML conversion, diff by meaning, dump and normalisation, as in jayt. | For every synthetic fixture: `parse -> build` and `export(lossless) -> import -> build` are byte-identical. A diff of two fixtures with one known edit lists exactly that edit. |
 | R6 | **Check framework**: generic finding codes (`structure`, `unknown-bytes`, `known-undecoded`, `value`, `unknown-version`, `round-trip`). Packs add rules with their own codes. Each finding has a code, an offset and a region. | The synthetic check fixtures (mutants) produce the expected codes and offsets. |
-| R7 | **Pack interface**: a pack is a Rust crate that implements the rigkit pack traits. It supplies an id and display name, its embedded spec (`include_str!` at compile time), content detection, container parse and build hooks, extra field types, check rules, protocol machines and gate matchers. A product builds its binaries and bindings from a static list of packs. | A test shows that no public API accepts a spec, a pack or an allowlist at run time. The two synthetic packs build into a test CLI without any change in rigkit. |
-| R8 | **Protocol framework** (`rigkit-proto`, sans-IO, no async, no I/O): the `Machine` trait with `start`, `feed`, `tick` and `disconnected`, returning actions (`Send`, `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, plus transport settings). Pluggable framers: terminator, length-prefixed, fixed-size. Two machine kinds: **block clone** (the plan comes from the spec, hooks are code) and **live memory** (one command per item). | The synthetic packs' machines reproduce their recorded frame sequences exactly. A timeout, NAK, short answer, checksum error and disconnect each end in the documented `Failed` reason. |
-| R9 | **Gate mechanism**: the read path admits only the pack's `read_allowlist`, the write path only its `write_set`, `deny` wins as in jayt, and opt-ins are declared. Match kinds: literal, portable regex, and a structured matcher (fields of a frame layout: command, address range, length bounds). Packs may add matchers. **Image-level write policy**: before a write machine builds frames, rigkit checks the image change against the pack's writable image ranges. A frame can reach a transport only as a value that the gate created. | For every synthetic pack, a test proves that every command outside the allowlist and every set form is refused before it reaches a transport. An image change outside the writable ranges is refused before any frame is built. 100% branch coverage of the gate. |
-| R10 | **Transports and driver** (`rigkit-io`): transport traits for byte streams and for packets, with control transfers. Implementations: serial; USB bulk behind a feature; a fake transport with a virtual clock; transcript record and replay; error injection. The driver enforces the write rules: dry run by default; a live write needs an explicit flag and a backup directory; a full backup read before every write; refusal on a model, image-size or firmware mismatch; read-back and compare after the write. | A write without the live flag sends nothing. A live write without a backup directory is refused. A read-back difference ends with the documented error. Each rule has a test with the fake radios. |
+| R7 | **Pack interface**: a pack is a Rust crate that implements the rigpack pack traits. It supplies an id and display name, its embedded spec (`include_str!` at compile time), content detection, container parse and build hooks, extra field types, check rules, protocol machines and gate matchers. A product builds its binaries and bindings from a static list of packs. | A test shows that no public API accepts a spec, a pack or an allowlist at run time. The two synthetic packs build into a test CLI without any change in rigpack. |
+| R8 | **Protocol framework** (`rigpack-proto`, sans-IO, no async, no I/O): the `Machine` trait with `start`, `feed`, `tick` and `disconnected`, returning actions (`Send`, `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, plus transport settings). Pluggable framers: terminator, length-prefixed, fixed-size. Two machine kinds: **block clone** (the plan comes from the spec, hooks are code) and **live memory** (one command per item). | The synthetic packs' machines reproduce their recorded frame sequences exactly. A timeout, NAK, short answer, checksum error and disconnect each end in the documented `Failed` reason. |
+| R9 | **Gate mechanism**: the read path admits only the pack's `read_allowlist`, the write path only its `write_set`, `deny` wins as in jayt, and opt-ins are declared. Match kinds: literal, portable regex, and a structured matcher (fields of a frame layout: command, address range, length bounds). Packs may add matchers. **Image-level write policy**: before a write machine builds frames, rigpack checks the image change against the pack's writable image ranges. A frame can reach a transport only as a value that the gate created. | For every synthetic pack, a test proves that every command outside the allowlist and every set form is refused before it reaches a transport. An image change outside the writable ranges is refused before any frame is built. 100% branch coverage of the gate. |
+| R10 | **Transports and driver** (`rigpack-io`): transport traits for byte streams and for packets, with control transfers. Implementations: serial; USB bulk behind a feature; a fake transport with a virtual clock; transcript record and replay; error injection. The driver enforces the write rules: dry run by default; a live write needs an explicit flag and a backup directory; a full backup read before every write; refusal on a model, image-size or firmware mismatch; read-back and compare after the write. | A write without the live flag sends nothing. A live write without a backup directory is refused. A read-back difference ends with the documented error. Each rule has a test with the fake radios. |
 | R11 | **Synthetic packs** in `packs/`, with made-up facts and deterministic fixtures from `tools/make_fixtures.py`. `toyclone`: a serial block-clone radio with an ident handshake, block read and write with checksum and ack, a fixed-layout image, and live-memory get and set. `toypacket`: a packet radio over a USB-bulk-like transport with binary frames, a length and checksum header, an image with a directory of runtime-sized tables, UTF-16 names, and a transformed image on write. Both have fake radios. | Regenerating the fixtures reproduces every file byte for byte, and `MANIFEST.json` matches. Each pack passes R4 to R10. |
 | R12 | **Bindings**: Python (PyO3, abi3) and wasm/JS (wasm-bindgen) crates that a product instantiates with its packs. The API follows the kit's binding API schema: detect, check, info, export, build, diff, dump, regions, document to and from YAML, lookup, channels and settings get and set, port classification, machines. TypeScript types are generated from the schemas. Transports: WebSerial, Node serial, WebUSB. | A test product with both synthetic packs builds a wheel and an npm package. The conformance harness runs over both. |
-| R13 | **CLI shell** (`rigkit-cli`, a library): the subcommands `detect`, `check`, `info`, `dump`, `diff`, `export`, `import`, `ports`, `identify`, `read`, `write`, `capture` and `mcp`, with jayt's exit codes and `--json`. A product sets the binary name and the packs, and a pack may add subcommands. | The test CLI runs every subcommand against the synthetic fixtures and fake radios. `write` without the live flag sends nothing. |
+| R13 | **CLI shell** (`rigpack-cli`, a library): the subcommands `detect`, `check`, `info`, `dump`, `diff`, `export`, `import`, `ports`, `identify`, `read`, `write`, `capture` and `mcp`, with jayt's exit codes and `--json`. A product sets the binary name and the packs, and a pack may add subcommands. | The test CLI runs every subcommand against the synthetic fixtures and fake radios. `write` without the live flag sends nothing. |
 | R14 | **MCP shell**: the jayt tool groups (files, lookup, radio read, radio write) and tiers. `--read-only` is the default. The write tools need `--allow-write`, `--backup-dir` and a plan token. Packs may add tools in a declared tier. | A stdio test lists the tools per flag and proves that every write tool is refused before any frame reaches the transport without its preconditions. |
-| R15 | **UI shell** (`packages/rigkit-ui`, Svelte): file open with findings first, channel grid, settings form generated from the dictionary, byte view coloured by region kind, diff view, export and import, read panel. The radio list and the read options come from pack descriptors, not from code. The products own their apps (web, Tauri). | Component tests. An end-to-end test with the synthetic packs opens a fixture, edits one channel and one setting, exports, and gets the expected document. |
-| R16 | **Tests and coverage**: jayt's two tiers (unit and integration) in every language. Every read, write and radio path has tests in both tiers. Floors: 90% line coverage for `rigkit-codec`, `rigkit-proto` and `rigkit-io`; 100% of the gate branches. | `tools/ci.sh --coverage` enforces the floors. `tools/ci.sh` (unit tier) finishes in under 5 minutes on a laptop. |
+| R15 | **UI shell** (`packages/rigpack-ui`, Svelte): file open with findings first, channel grid, settings form generated from the dictionary, byte view coloured by region kind, diff view, export and import, read panel. The radio list and the read options come from pack descriptors, not from code. The products own their apps (web, Tauri). | Component tests. An end-to-end test with the synthetic packs opens a fixture, edits one channel and one setting, exports, and gets the expected document. |
+| R16 | **Tests and coverage**: jayt's two tiers (unit and integration) in every language. Every read, write and radio path has tests in both tiers. Floors: 90% line coverage for `rigpack-codec`, `rigpack-proto` and `rigpack-io`; 100% of the gate branches. | `tools/ci.sh --coverage` enforces the floors. `tools/ci.sh` (unit tier) finishes in under 5 minutes on a laptop. |
 | R17 | **Releases**: semver tags signed by the owner; GitHub Releases; npm packages to GitHub Packages; Cargo consumers pin a tag. Every GitHub Action is pinned to a full commit SHA. | A tag builds every artefact. A CI job fails on an action that is not pinned to a SHA. `docs/RELEASING.md` describes the flow. |
-| R18 | **Switchover support for jayt**: `docs/SWITCHOVER.md` lists jayt's frozen paths per layer and the steps to switch each layer. jayt gets the frozen-path list in its `AGENTS.md` and a `tools/ci.sh` check that fails on a commit that touches a frozen path without a `Kit-Port:` trailer. Those jayt changes are made in the jayt repository with the owner's go. | For each layer: jayt's full conformance suite and `tools/ci.sh --integration` pass with that layer from rigkit. Every fix in a frozen jayt path has a matching rigkit commit. |
+| R18 | **Switchover support for jayt**: `docs/SWITCHOVER.md` lists jayt's frozen paths per layer and the steps to switch each layer. jayt gets the frozen-path list in its `AGENTS.md` and a `tools/ci.sh` check that fails on a commit that touches a frozen path without a `Kit-Port:` trailer. Those jayt changes are made in the jayt repository with the owner's go. | For each layer: jayt's full conformance suite and `tools/ci.sh --integration` pass with that layer from rigpack. Every fix in a frozen jayt path has a matching rigpack commit. |
 
 ## Design
 
@@ -65,23 +65,23 @@ rigkit lets a radio programming project add a radio family by supplying that rad
 
 | Path | Contents | Seeded from jayt |
 | --- | --- | --- |
-| `crates/rigkit-spec` | schema types, embedding helpers, schema versions | `spec.rs` |
-| `crates/rigkit-codec` | field codec, regions, documents, diff, YAML, dump, normalise, check framework | `format/walker.rs`, `document.rs`, `diff.rs`, `yaml.rs`, `dump.rs`, `normalise.rs`, `check/mod.rs`, parts of `api/` |
-| `crates/rigkit-proto` | machines, framers, block-clone and live-memory kinds, gate, image-level write policy | `protocol/session/mod.rs`, `session/io.rs`, `protocol/gate.rs` (mechanism) |
-| `crates/rigkit-io` | transport traits, serial, USB, fake, transcript, capture, driver | `jayt-serial` |
-| `crates/rigkit-cli` | CLI and MCP shell (library) | `jayt-cli` (structure) |
-| `crates/rigkit-py`, `crates/rigkit-wasm` | binding helpers | `jayt-py`, `jayt-wasm` |
-| `packages/rigkit-js`, `packages/rigkit-ui` | JS API and transports, Svelte UI shell | `packages/jayt-js`, `packages/ui` |
+| `crates/rigpack-spec` | schema types, embedding helpers, schema versions | `spec.rs` |
+| `crates/rigpack-codec` | field codec, regions, documents, diff, YAML, dump, normalise, check framework | `format/walker.rs`, `document.rs`, `diff.rs`, `yaml.rs`, `dump.rs`, `normalise.rs`, `check/mod.rs`, parts of `api/` |
+| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds, gate, image-level write policy | `protocol/session/mod.rs`, `session/io.rs`, `protocol/gate.rs` (mechanism) |
+| `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | `jayt-serial` |
+| `crates/rigpack-cli` | CLI and MCP shell (library) | `jayt-cli` (structure) |
+| `crates/rigpack-py`, `crates/rigpack-wasm` | binding helpers | `jayt-py`, `jayt-wasm` |
+| `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | `packages/jayt-js`, `packages/ui` |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | new |
 | `products/testkit` | test product: builds a CLI, MCP server, wheel and npm package from the two synthetic packs; never released | new |
 | `conformance/` | synthetic fixtures, fake-radio transcripts, `MANIFEST.json` | new |
 | `tools/` | ci, spec check, docs generator, fixtures, release, hooks | jayt `tools/` (generic parts) |
 
-The `rigkit-*` crates that hold no I/O (`spec`, `codec`, `proto`) do not use `std::net`, a serial port, async or `unsafe`, as in jayt.
+The `rigpack-*` crates that hold no I/O (`spec`, `codec`, `proto`) do not use `std::net`, a serial port, async or `unsafe`, as in jayt.
 
 ### Pack interface
 
-A product crate depends on rigkit and on its pack crates, and it builds its binaries from a static pack list. A pack embeds its spec with `include_str!`. The kit therefore never parses a spec that came from outside the binary. This keeps jayt's rule that nothing at run time can widen a gate. The exact trait split is the builder's choice and is recorded in an ADR before K1.
+A product crate depends on rigpack and on its pack crates, and it builds its binaries from a static pack list. A pack embeds its spec with `include_str!`. The kit therefore never parses a spec that came from outside the binary. This keeps jayt's rule that nothing at run time can widen a gate. The exact trait split is the builder's choice and is recorded in an ADR before K1.
 
 ### Safety model
 
@@ -102,7 +102,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 | Term | Meaning |
 | --- | --- |
-| kit | rigkit: the libraries, shells and tooling in this repository |
+| kit | rigpack: the libraries, shells and tooling in this repository |
 | product | an application repository that uses the kit (jayt, the Hytera product) |
 | pack | a crate that adds one radio family to a product: its spec and radio-specific code |
 | shell | a radio-neutral front end in the kit: CLI, MCP server, bindings, UI |
@@ -128,7 +128,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 ## Assumptions
 
 - A1 jayt's conventions (AGENTS.md, ADRs, test tiers, coverage floors) carry over unchanged unless this spec says otherwise.
-- A2 The kit's crates use the `rigkit-` prefix. The name may change before the repository goes public.
+- A2 The kit's crates use the `rigpack-` prefix.
 
 ## Open questions
 
@@ -140,10 +140,10 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 | Milestone | Content | Ends with |
 | --- | --- | --- |
-| K0 | Repository skeleton and tooling (R1), proposed ADRs: kit and packs, pack interface, schema versioning, safety model, crate layout. Draft of the kit schemas (R3). | `tools/ci.sh` green; ADRs accepted by the owner |
-| K1 (first slice) | Seed (R2) and the codec layer: `rigkit-spec`, `rigkit-codec` (R4 to R7) with the `toyclone` file formats and fixtures | lossless round trip of every `toyclone` fixture; check fixtures pass; coverage floor met |
+| K0 | Repository skeleton and tooling (R1), proposed ADRs: kit and packs, compile-time packs, seed and switchover, schema ownership, safety model, crate layout. | `tools/ci.sh` green; ADRs accepted by the owner |
+| K1 (first slice) | Seed (R2), the kit schemas (R3) and the codec layer: `rigpack-spec`, `rigpack-codec` (R4 to R7) with the `toyclone` file formats and fixtures | lossless round trip of every `toyclone` fixture; check fixtures pass; coverage floor met |
 | S1 | jayt switchover of the codec layer, at a time the owner picks. The Hytera product starts on the kit | jayt suite green on the kit's codec |
-| K2 | `rigkit-proto`, `rigkit-io` (R8 to R10), both synthetic packs complete (R11) | frame sequences and error injection pass; gate refusal tests pass |
+| K2 | `rigpack-proto`, `rigpack-io` (R8 to R10), both synthetic packs complete (R11) | frame sequences and error injection pass; gate refusal tests pass |
 | S2 | jayt switchover of the comms layer | jayt suite green, gate tests unchanged |
 | K3 | Bindings, CLI and MCP shells (R12 to R14), releases (R17) | test product builds wheel, npm package and CLI from the synthetic packs |
 | K4 | UI shell (R15) | end-to-end UI test passes |
@@ -152,7 +152,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 ## Build handoff
 
-- **First slice:** K0, then K1, for the `toyclone` file formats only. No radio I/O.
+- **First slice:** K1, for the `toyclone` file formats only. No radio I/O. K0 prepares the repository.
 - **The builder may decide alone:**
   - module and file names inside the crate layout;
   - the trait split of the pack interface (with an ADR);

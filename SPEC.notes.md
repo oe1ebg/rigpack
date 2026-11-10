@@ -1,4 +1,4 @@
-# rigkit - spec notes
+# rigpack - spec notes
 
 Decision log of the spec discovery. Append; do not rewrite history.
 
@@ -57,7 +57,7 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 | Switchover | validation packs | decided | layer by layer (codec, comms, shells); each when jayt's conformance suite and tools/ci.sh pass with that layer from the kit, at a time the owner picks | owner, round 2 |
 | Hytera product on the kit | - | decided | from its first line | owner, round 2 |
 | Consumption | - | decided | Cargo git dependencies pinned to signed tags; npm from GitHub Packages; Python bindings built in each product; semver | owner, round 2 |
-| Name and path | - | decided | rigkit, sibling folder of jayt, local only | owner, round 3 |
+| Name and path | - | decided | rigpack (renamed from rigkit: npm `rigkit` and the `@rigkit` scope belong to an unrelated active project, and the name suggests rig control), sibling folder of jayt, local only | owner, 2026-11-10 |
 | Seed commit | starting point | decided | jayt `main` after M6 merges; SHA recorded in SPEC.md and the seed commit | owner, round 3 |
 | Stack, tooling, licence | - | decided | as jayt: Rust 2021, MIT OR Apache-2.0, uv, just, pre-commit, pnpm | owner, round 3 |
 | Schemas | - | decided | kit owns the schemas; radio dictionaries stay in the products | owner, round 3 |
@@ -70,4 +70,6 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 ## Rounds
 - Round 1: seed, two synthetic packs, freeze. Settled C2 and C3.
 - Round 2: first slice codec + documents; layer-by-layer switchover; Hytera on the kit from the start; git tags.
-- Round 3: name rigkit; freeze by list and CI check; seed after M6 merges; defaults confirmed. Frontier empty at spec level.
+- Round 3: name rigpack; freeze by list and CI check; seed after M6 merges; defaults confirmed. Frontier empty at spec level.
+- After round 3: name check. rigkit is taken on npm and collides with an active developer tool. Owner chose rigpack (free on crates.io, PyPI and npm, checked 2026-11-10).
+- jayt M6 PRs merged (owner, 2026-11-10). Seed candidate: jayt origin/main 072034e, to be confirmed at the start of K1.
