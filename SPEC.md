@@ -104,6 +104,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | --- | --- |
 | kit | rigpack: the libraries, shells and tooling in this repository |
 | product | an application repository that uses the kit (jayt, the Hytera product) |
+| Hytera product | placeholder name for the planned Hytera tool. Replace it with the project's real name in every file once its development starts |
 | pack | a crate that adds one radio family to a product: its spec and radio-specific code |
 | shell | a radio-neutral front end in the kit: CLI, MCP server, bindings, UI |
 | test product | `products/testkit`: the kit's own product built from the synthetic packs, used only in tests |

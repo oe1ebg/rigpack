@@ -75,3 +75,4 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 - jayt M6 PRs merged (owner, 2026-11-10). Seed candidate: jayt origin/main 072034e, to be confirmed at the start of K1.
 - jayt main was rewritten after the merges (re-signed). 072034e is no longer on main. Seed candidate: jayt main 645c729 (2026-11-10). rigpack's dependabot.yml and CI job timeouts synced with jayt main.
 - ADRs 0001-0007 accepted by the owner (2026-11-10). K0 complete.
+- "Hytera product" is a placeholder. Replace it with the real project name everywhere once development of that project starts (owner, 2026-11-10).
