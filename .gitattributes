@@ -1,0 +1,7 @@
+# LF everywhere, on every OS: tools compare generated files byte for byte.
+* text=auto eol=lf
+# conformance/ is compared byte for byte against MANIFEST.json: never convert anything there.
+conformance/** -text
+*.img binary
+*.bin binary
+*.dat binary

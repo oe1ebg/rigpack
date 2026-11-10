@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Runs what CI runs. Unit tier by default. --integration adds the integration tier. --coverage adds coverage.
+# Every step is skipped with a note while the component it tests does not exist yet (bootstrap phase).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+INTEGRATION=0; COVERAGE=0
+for a in "$@"; do
+  case "$a" in
+    --integration) INTEGRATION=1 ;;
+    --coverage) COVERAGE=1 ;;
+    *) echo "usage: tools/ci.sh [--integration] [--coverage]" >&2; exit 2 ;;
+  esac
+done
+
+# Python tools: a text read or write without an explicit encoding is an error (Windows defaults to cp1252)
+export PYTHONWARNDEFAULTENCODING=1 PYTHONWARNINGS=error::EncodingWarning
+
+step() { printf '\n== %s\n' "$*"; }
+skip() { printf '   (skipped: %s)\n' "$*"; }
+
+step "action pins"
+uv run tools/check_action_pins.py
+
+step "ADR index"
+uv run tools/check_adr_index.py
+
+step "tool tests"
+if [ -d tools/tests ]; then
+  if [ "$COVERAGE" = 1 ]; then
+    # one measured run over the selected tiers. The floors are in tools/coverage_floors.json (SPEC R16)
+    uv run --group dev python -m coverage erase
+    if [ "$INTEGRATION" = 1 ]; then SEL=(); else SEL=(-m "not integration"); fi
+    uv run --group dev python -m coverage run -m pytest tools/tests -q -n auto -W error::EncodingWarning ${SEL[@]+"${SEL[@]}"}
+    # the floors are checked once, after the Python binding's tests have added their data (step "python")
+  else
+    uv run --group dev pytest tools/tests -q -n auto -W error::EncodingWarning -m "not integration"
+    if [ "$INTEGRATION" = 1 ]; then uv run --group dev pytest tools/tests -q -n auto -W error::EncodingWarning -m integration; fi
+  fi
+else skip "no tool tests yet"; fi
+
+step "spec"
+# K1 adds tools/spec_check.py. --kaitai compiles the .ksy files and decodes every fixture with the generated parser
+if [ -f tools/spec_check.py ] && ls spec/dictionary/*.json >/dev/null 2>&1; then uv run --group dev tools/spec_check.py --kaitai; else skip "no spec check or dictionary files yet"; fi
+
+step "fixtures"
+if [ -f conformance/MANIFEST.json ] && [ -f tools/make_fixtures.py ]; then uv run tools/make_fixtures.py --check; else skip "no fixtures yet"; fi
+
+step "docs"
+if [ -f tools/spec_docs.py ] && ls spec/dictionary/*.json >/dev/null 2>&1; then
+  uv run tools/spec_docs.py -o site/ --check-links --mermaid "$(uv run -q tools/fetch_build_deps.py --path mermaid)"
+else skip "no docs generator or spec yet"; fi
+
+step "rust"
+if [ -f Cargo.toml ]; then
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  if [ "$COVERAGE" = 1 ]; then
+    # one measured run over the selected tiers (unit, plus integration when asked) -> one lcov. Floors: tools/coverage_floors.json
+    mkdir -p coverage; rm -f coverage/rust.lcov
+    if [ "$INTEGRATION" = 1 ]; then FEAT=(--features integration); else FEAT=(); fi
+    eval "$(uv run -q tools/install_dev_tools.py --llvm-env)"  # a rustup-less Rust: point cargo-llvm-cov at a matching LLVM
+    cargo llvm-cov --workspace ${FEAT[@]+"${FEAT[@]}"} --lcov --output-path coverage/rust.lcov
+    uv run --group dev tools/check_coverage.py --rust
+  else
+    cargo test --workspace
+    if [ "$INTEGRATION" = 1 ]; then cargo test --workspace --features integration; fi
+  fi
+else skip "no Cargo workspace yet"; fi
+
+step "dependency policy (cargo-deny, deny.toml)"
+if [ -f Cargo.toml ] && [ -f deny.toml ] && cargo deny --version >/dev/null 2>&1; then cargo deny check; else skip "no Cargo workspace or cargo-deny not installed (just dev-tools)"; fi
+
+step "python"
+if [ -d crates/rigpack-py ]; then
+  uv run --project crates/rigpack-py maturin develop --release -m crates/rigpack-py/Cargo.toml
+  if [ "$COVERAGE" = 1 ]; then
+    # the pure-Python package of crates/rigpack-py is measured. Its data joins the tools' in coverage/ (parallel mode)
+    if [ "$INTEGRATION" = 1 ]; then SEL=(); else SEL=(-m "not integration"); fi
+    COVERAGE_FILE="$PWD/coverage/.coverage" uv run --project crates/rigpack-py python -m coverage run --rcfile=crates/rigpack-py/pyproject.toml --parallel-mode -m pytest crates/rigpack-py/tests -q ${SEL[@]+"${SEL[@]}"}
+  else
+    uv run --project crates/rigpack-py pytest crates/rigpack-py/tests -m "not integration"
+    if [ "$INTEGRATION" = 1 ]; then uv run --project crates/rigpack-py pytest crates/rigpack-py/tests -m integration; fi
+  fi
+else skip "no Python binding yet"; fi
+if [ "$COVERAGE" = 1 ] && [ -d tools/tests ]; then uv run --group dev tools/check_coverage.py --python; fi
+
+step "javascript"
+if [ ! -f pnpm-workspace.yaml ]; then skip "no pnpm workspace yet"
+elif ! command -v pnpm >/dev/null || ! command -v wasm-pack >/dev/null; then
+  # the build of packages/rigpack-js runs wasm-pack on crates/rigpack-wasm. CI installs both (docs/DEVELOPMENT.md)
+  skip "pnpm or wasm-pack not installed (just dev-tools)"
+else
+  pnpm install --frozen-lockfile
+  # build first: the lint of packages/rigpack-ui type-checks the components against the built rigpack-js package
+  pnpm -r build
+  pnpm -r lint
+  pnpm -r test
+  if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration; fi
+fi
+
+step "deny list"
+if [ -n "${RIGPACK_DENY_LIST:-}" ]; then uv run tools/check_deny_list.py; else skip "RIGPACK_DENY_LIST not set (CI secret, or the .local brief)"; fi
+
+printf '\nall steps done\n'

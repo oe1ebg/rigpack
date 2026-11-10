@@ -1,0 +1,47 @@
+{
+  "_doc": "Build-time dependencies fetched by tools/fetch_build_deps.py into .cache/build-deps/. Pinned by version and sha256. Updating one is a reviewed change.",
+  "mermaid": {
+    "version": "11.4.1",
+    "file": "mermaid-11.4.1.min.js",
+    "url": "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js",
+    "sha256": "a43bc1afd446f9c4cc66ac5dd45d02e8d65e26fc5344ec0ef787f88d6ddb6f9e"
+  },
+  "kaitai_struct_compiler_deb": {
+    "version": "0.11",
+    "file": "kaitai-struct-compiler_0.11_all.deb",
+    "url": "https://github.com/kaitai-io/kaitai_struct_compiler/releases/download/0.11/kaitai-struct-compiler_0.11_all.deb",
+    "sha256": "28d6b6ec917e394ed41cb6f62169a8f6b584d9a5242cbe0785b0568d95e032ea",
+    "ci_only": true,
+    "doc": "Installed by CI on Ubuntu (needs a Java runtime). Locally use the system package (brew, apt or scoop install kaitai-struct-compiler)."
+  },
+  "cargo_llvm_cov": {
+    "kind": "cargo-install",
+    "crate": "cargo-llvm-cov",
+    "version": "0.9.1",
+    "rustup_components": [
+      "llvm-tools-preview"
+    ],
+    "doc": "Rust coverage (tools/ci.sh --coverage, SPEC R16). Installed by tools/install_dev_tools.py (`just dev-tools`) locally and in CI: rustup component plus `cargo install --locked` at this version."
+  },
+  "cargo_deny": {
+    "kind": "cargo-install",
+    "crate": "cargo-deny",
+    "version": "0.20.2",
+    "doc": "Dependency policy for the Rust workspace (deny.toml: licences, RustSec advisories, bans, sources). Installed by tools/install_dev_tools.py (`just dev-tools`). Run by `just audit` and in CI."
+  },
+  "wasm_pack": {
+    "kind": "cargo-install",
+    "crate": "wasm-pack",
+    "version": "0.15.0",
+    "rustup_targets": [
+      "wasm32-unknown-unknown"
+    ],
+    "doc": "Builds crates/rigpack-wasm for packages/rigpack-js (SPEC R12). Installed by tools/install_dev_tools.py with the rustup target it needs."
+  },
+  "pnpm": {
+    "kind": "npm-global",
+    "package": "pnpm",
+    "version": "12.15.0",
+    "doc": "JavaScript workspace (packages/). Installed by tools/install_dev_tools.py with `npm install -g`. package.json `packageManager` names the same version."
+  }
+}

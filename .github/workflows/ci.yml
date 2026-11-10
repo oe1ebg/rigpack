@@ -1,0 +1,51 @@
+# Unit tier (SPEC R16, R17). Lean by default to save CI minutes while the repository is private:
+# - every PR: the full unit tier on Ubuntu, and the same script on Windows in parallel (catches encoding and path bugs);
+# - push to main: Ubuntu only.
+# Every action must be SHA-pinned. tools/check_action_pins.py enforces it.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .cache/build-deps
+          key: build-deps-${{ hashFiles('tools/build_deps.json') }}
+      - run: uv sync --group dev
+      - name: deny list
+        env:
+          RIGPACK_DENY_LIST: ${{ secrets.RIGPACK_DENY_LIST }}
+        run: |
+          if [ -n "$RIGPACK_DENY_LIST" ]; then uv run tools/check_deny_list.py; else echo "RIGPACK_DENY_LIST secret not set"; fi
+      - run: tools/ci.sh
+  windows:
+    # Runs next to `checks`, not after it.
+    if: github.event_name != 'push'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .cache/build-deps
+          key: build-deps-${{ hashFiles('tools/build_deps.json') }}
+      - run: uv sync --group dev
+      - run: bash tools/ci.sh
