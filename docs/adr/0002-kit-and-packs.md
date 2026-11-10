@@ -1,6 +1,6 @@
 # 2. A radio-neutral kit, with radios added as packs
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context

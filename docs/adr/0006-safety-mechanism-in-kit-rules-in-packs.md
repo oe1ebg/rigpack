@@ -1,6 +1,6 @@
 # 6. The kit enforces the safety invariants, packs supply the rules
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context

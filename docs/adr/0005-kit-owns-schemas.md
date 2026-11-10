@@ -1,6 +1,6 @@
 # 5. The kit owns the schemas, products own the radio dictionaries
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context

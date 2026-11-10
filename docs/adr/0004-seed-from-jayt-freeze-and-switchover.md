@@ -1,6 +1,6 @@
 # 4. Seed from jayt, freeze jayt's copies, switch over layer by layer
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context

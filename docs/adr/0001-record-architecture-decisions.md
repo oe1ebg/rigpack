@@ -1,6 +1,6 @@
 # 1. Record architecture decisions as ADRs
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context

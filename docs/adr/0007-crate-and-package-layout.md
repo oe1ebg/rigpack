@@ -1,6 +1,6 @@
 # 7. Crate and package layout
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context

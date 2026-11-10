@@ -1,6 +1,6 @@
 # 3. Packs are Rust crates linked at compile time
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-10
 
 ## Context
