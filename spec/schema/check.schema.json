@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/check.schema.json",
+  "title": "spec/check.json: the codes and rules of strict check mode",
+  "x-schema-version": "0.1.0",
+  "description": "What `check` reports (SPEC R6): the finding codes and, for every rule a pack declares, the spec data it uses, so that implementations take the rules from the spec. Facts a rule needs that live in another file are referenced in `uses`, not repeated; known values that no other file holds are in the rule's `params`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "conventions",
+    "codes",
+    "rules",
+    "schema_version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "type": "string"
+    },
+    "conventions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "region",
+        "order",
+        "severity",
+        "message",
+        "fatal"
+      ],
+      "description": "How a finding is reported; the same for every rule.",
+      "properties": {
+        "offset": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "order": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fatal": {
+          "type": "string"
+        }
+      }
+    },
+    "codes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/code"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  },
+  "$defs": {
+    "code_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z-]*[a-z]$"
+    },
+    "code": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "severities",
+        "summary",
+        "doc"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/code_key"
+        },
+        "severities": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "error",
+              "warning"
+            ]
+          }
+        },
+        "summary": {
+          "type": "string"
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true
+      }
+    },
+    "rule": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "code",
+        "severity",
+        "formats",
+        "input",
+        "fatal",
+        "uses",
+        "offset",
+        "doc"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "code": {
+          "$ref": "#/$defs/code_key"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ]
+        },
+        "formats": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          },
+          "description": "Format keys of fields.json the rule applies to."
+        },
+        "input": {
+          "enum": [
+            "file",
+            "document"
+          ],
+          "description": "What is checked: the bytes of a file or a radio document."
+        },
+        "fatal": {
+          "type": "boolean",
+          "description": "The check ends with this finding."
+        },
+        "params": {
+          "type": "object",
+          "description": "Known values and thresholds the rule compares with."
+        },
+        "uses": {
+          "type": "array",
+          "description": "Spec data the rule reads. A key of `*` stands for every object of that kind that the rule's doc names.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "kind",
+              "key"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]+\\.json$",
+                "description": "A dictionary file of the pack."
+              },
+              "kind": {
+                "enum": [
+                  "format",
+                  "region",
+                  "record",
+                  "field",
+                  "enum",
+                  "undecoded",
+                  "rule"
+                ]
+              },
+              "key": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "offset": {
+          "type": "string",
+          "description": "Which byte the finding's offset is."
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true
+      }
+    }
+  }
+}

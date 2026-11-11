@@ -40,4 +40,4 @@ A product depends on rigpack and on its pack crates. It builds its binaries from
 
 ## Seed
 
-K1 copies the radio-neutral modules of jayt at one commit, without history. The seed commit message and this page will record the jayt commit and the mapping of jayt paths to rigpack paths.
+K1 copies the radio-neutral modules of jayt at one commit (`645c729`), without history. [SEED.md](SEED.md) records the jayt commit, the mapping of jayt paths to rigpack paths, what was generalised, what was dropped, and where the pack interface differs from ADR 0008.

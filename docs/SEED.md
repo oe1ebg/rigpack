@@ -1,0 +1,123 @@
+# Seed
+
+The kit's first code is a copy of the radio-neutral modules of jayt, generalised (SPEC R2, ADR 0004).
+
+- **Source:** jayt at commit `645c729`, read with `git show` from the sibling repository. No history was copied.
+- **Method:** the seeded files were copied, then every use of the global spec, of a fixed file name, of a radio
+  name and of a vendor program was removed or turned into data. The unit tests are new: they use a small synthetic
+  pack (`crates/rigpack-codec/src/testkit.rs`, dictionaries in `crates/rigpack-codec/testdata/demo/`) and in-test
+  dictionaries. No jayt test that uses a real-radio spec or fixture was copied.
+- **Check:** a grep over `crates` and `spec` for the real radio, vendor and program names that the local brief lists finds nothing.
+
+## Mapping
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `crates/jayt-core/src/error.rs` | `crates/rigpack-spec/src/error.rs` | In the spec crate, because `Spec::new` returns it. Dropped the template and country errors; added `FieldType` (error of a pack's field type, location added by the codec). |
+| `crates/jayt-core/src/spec.rs` | `crates/rigpack-spec/src/spec.rs`, `schema.rs`, `lib.rs` | No global `spec()`, no `DICTIONARY_FILES`. `Spec::new(&'static [(name, content)])` and `embed_spec!`. Validates each dictionary against its kit schema (own validator, `validate.rs`) and schema version. Checks unique keys, references, fields inside their record and gap-free regions. Plans (field order, enum maps, residual masks) moved into `Spec`. Menu, protocol and radio-specific fields dropped. Added `secret`, `copy_of`, layout `models`, field `bias`, `char_map`, `union`, `params`. |
+| `crates/jayt-core/src/format/walker.rs` | `crates/rigpack-codec/src/format/walker.rs` | Functions became methods of `Codec` (spec plus field types). See "Generalised" below. |
+| `crates/jayt-core/src/format/mod.rs` | `crates/rigpack-codec/src/format/mod.rs` | The per-format `match` became the `Format` trait. Added copy-region helpers. |
+| `crates/jayt-core/src/document.rs` | `crates/rigpack-codec/src/document.rs` | Export and import options carry pack parameters and the secrets source instead of country and region. `Decoded` carries secrets. `export`, `info`, `secrets` live here; the per-format dispatch is gone. |
+| `crates/jayt-core/src/diff.rs` | `crates/rigpack-codec/src/diff.rs` | Identity keys and section order are options (`DiffOptions`). Takes views from the pack's `Format`. |
+| `crates/jayt-core/src/yaml.rs` | `crates/rigpack-codec/src/yaml.rs` | Unchanged apart from test values (made-up radio names). |
+| `crates/jayt-core/src/dump.rs` | `crates/rigpack-codec/src/dump.rs` | Views come from `Format::views`; the embedded-image and SD-body logic is gone. Views have an explicit `derived` flag and optional run-time regions. Secret regions are never dumped. |
+| `crates/jayt-core/src/normalise.rs` | `crates/rigpack-codec/src/normalise.rs` | Only the idea was kept: its content (transmit-frequency derivation, country tables, menu cells) is radio-specific. New generic rule kinds `nearest_value`, `clamp`, `truncate`, driven by the pack's `normalisation.json`. |
+| `crates/jayt-core/src/check/mod.rs` | `crates/rigpack-codec/src/check/mod.rs` | Framework only: `Finding`, `Report`, `Ctx`, `CheckRule` trait, engine, generic codes, round-trip rule, `finish`. |
+| `crates/jayt-core/src/check/view.rs` | `crates/rigpack-codec/src/check/view.rs` | Unchanged apart from comments and test numbers. |
+| `crates/jayt-core/src/check/testkit.rs` | `crates/rigpack-codec/src/testkit.rs` | Rewritten: a synthetic pack "demo" (feature `testkit` or tests). |
+| `crates/jayt-core/src/check/mount.rs` | `crates/rigpack-codec/src/check/accounting.rs` | Only the radio-neutral logic: zero and unknown ranges (placed by region and offset, or by field), enum and range values (sub-records included), size and tiling, version strings from `check.json`. The bitmap rules, the slot-usage logic and the FTX/FT-specific tables were left out. Generic rules take code and severity from the pack's `check.json` when it has an entry, else from defaults. |
+| `crates/jayt-core/src/detect.rs` | `crates/rigpack-codec/src/detect.rs` | Only the `Detected` type and the exactly-one-hit rule. `radio`, image state and SD kind became `radio` plus `attributes`. |
+| `crates/jayt-core/src/lib.rs` | `crates/rigpack-codec/src/pack.rs`, `lib.rs` | The `Pack` and `Kit` of ADR 0008 replace the `match` on format keys in `parse`, `build`, `import` and `check`. |
+| `Cargo.toml` | `Cargo.toml` | Workspace with two crates and the dependencies that these crates need. |
+| `spec/schema/common`, `fields`, `enums`, `undecoded`, `findings`, `check`, `normalisation`, `normalisation_case`, `version` `.schema.json` | `spec/schema/` same names | Radio names, programs, menu and ARS data removed. Every schema has `x-schema-version`; every dictionary has `schema_version`. `normalisation` is now a table of rules of free kind. |
+| `spec/schema/radio.schema.json` | `spec/schema/document.schema.json` | Reduced to the radio-neutral base: `radio`, `pack`, `layout`, `source`, `unknown_hex`, `vendor`. A pack's schema extends it. |
+| (new) | `spec/schema/pack.schema.json`, `versions.json` | Pack descriptor; the table of schema versions and hashes. |
+
+## Generalised (SPEC R4)
+
+- Integer types: `u8`, `s8` and every `u`/`s` of 16, 24, 32, 40, 48, 56 and 64 bits in both byte orders. Values
+  are `i128` inside the codec; `u64` values above `i64::MAX` work.
+- `bcd_be` next to `bcd_le`; `bitmap` with `lsb0` or `msb0`; `scale` and a new `bias`.
+- Text: ASCII, UTF-8, UTF-16LE, UTF-16BE. `padding` is `U+XXXX` or a byte `0xNN`. Text is decoded strictly: bytes that
+  are not text of the encoding stay `{"hex": ...}`, so the round trip is lossless (jayt decoded UTF-8 and UTF-16
+  lossily).
+- Structs and counted arrays: a `record` field with `element` and `count` (as before). Unions: type `union` with a tag
+  field and cases, with its own `unknown_hex` for undecoded bits. Layout variants per model: layouts have `models`,
+  regions list their layouts, records differ per layout.
+- Run-time record sizes and regions: `Format::regions` override, `Codec::decode_record_sized` and
+  `encode_record_sized`, `View.regions`.
+- Pack field types: the `FieldType` trait, looked up by name; `Kit::validate` refuses a type that nobody registers.
+- Secrets (SPEC R20): `secret` on fields and regions; `secrets` module; redaction in export, dump and errors.
+- Data stored twice: region `copy_of`, with `apply_copies` and `copy_mismatches`.
+
+## Added after the first slice (K1, second part)
+
+- `b64z` (capability F21): `walker::b64z_encode` / `b64z_decode` are back (zlib stream, base64; any valid stream is
+  accepted, compare decoded bytes). A region may say `doc_form: "b64z"`; `walker::unknown_entry_for` then writes its
+  `unknown_hex` entry as `{"b64z": ...}`, and `apply_unknown_hex` reads either form. `flate2` and `base64` are
+  workspace dependencies again (versions as in jayt; `cargo deny check` passes).
+- `empty_text` on a text field (capability F8): the placeholder text of an empty slot decodes to `null`, and `null`
+  encodes as the placeholder.
+- `count_from` on a counted field (counted arrays whose count is stored in another field): the document list has
+  only the live elements; the count field has no `doc_key` and is written from the list length; stale bytes after the
+  live elements are kept in `<doc_key>_tail_hex`.
+- Model status (capability F22): `version.json` has a `models` list with a `verified` flag. `Detected` carries
+  `model`, `model_status` (`verified`, `unverified`, `unknown`) and `model_offset`. The check engine adds a warning
+  with the generic code `unverified-model` or `unknown-model` (rules `model_status`, `model_unknown`).
+- Generic byte accounting: see the mapping row for `check/accounting.rs`.
+- A numeric part of a dotted path selects a list element (`channels.3.unknown_hex`), so a lossless export can add keys
+  inside list entries.
+- Schemas: `fields` (`empty_text`, `count_from`, region `doc_form`, `bit_order: msb0`), `version` (`models`) and
+  `document` (`b64z` in an `unknown_hex` entry) moved to 0.1.1. Dictionaries that say 0.1.0 stay valid (before 1.0 the
+  minor must match, the patch may differ).
+
+## Radio-flavoured behaviour that was changed
+
+- Byte `0xDF` was always the degree sign in ASCII text. Now it is the per-field `char_map`
+  (`{"0xDF": "°"}`); without a map such a byte makes the field `{"hex": ...}`.
+- ASCII text always trimmed trailing zero bytes. Now it trims the field's padding (default zero).
+- UTF-8 and UTF-16 decoding was lossy. Now strict, with the hex fallback.
+- `Detected` had `image_state` and `sd_kind`; now a generic `attributes` map.
+- The views of a decoded body and of an embedded image in `dump` were code. Now `Format::views`.
+- `diff` ordered sections by one vendor's section names and used `band` plus `index`, `name` plus `offset` as identity. Now
+  options, with `slot`, `id`, `index`, `name` as the default identity.
+- A `spec_version` match between `fields.json` and `version.json` is kept; `version.json` lists `radios` as free names.
+
+## Not seeded, on purpose
+
+- Every per-radio format module, `convert.rs`, `defaults.rs`, `edit.rs`, `lookup.rs`, `menu.rs`,
+  `link.rs`, `ports.rs`, `api/`: radio-specific, or later layers (K3).
+- The per-radio check rule modules. The per-radio rules are radio-specific. The generic part of `check/mount.rs` is
+  in `check/accounting.rs` (see the mapping); its bitmap and slot-usage rules are not (the toyclone pack has its own
+  bitmap rule as an example).
+- `protocol/` and its schemas (`protocol*`, `binding_api`, `menu`): K2 and K3.
+- Walker: `py_dumps`, `radio_digest` (a digest of a vendor program's entry),
+  `raw_get`/`raw_put` (used only by a vendor-file converter), `text_bytes`, `ascii_doc`, `utf16le_text`, `enum_out`.
+- All jayt tests that read the real spec or fixtures.
+
+## Dependencies
+
+`serde`, `serde_json`, `thiserror`, `sha2`, `saphyr-parser`, `flate2`, `base64` and `regex` are in jayt's workspace, too.
+`regex` serves the patterns of the kit schemas; `flate2` and `base64` serve `b64z`. A JSON Schema crate (`jsonschema`) was tried first: it pulls in `borrow-or-share`
+(licence MIT-0, not in `deny.toml`), so `cargo deny` failed. `rigpack-spec/src/validate.rs` is a small validator for
+the draft 2020-12 subset that the kit schemas use, and a unit test fails when a schema uses a keyword outside it. If
+the owner prefers the crate, the licence list needs MIT-0.
+
+## ADR 0008: what did not fit
+
+- `Format` needs `import` (document to bytes) for the lossless round trip, and `views` and `identify_loose` for `dump`,
+  `diff` and `check` of truncated files. All three have defaults.
+- `Format::detect(&[u8])` has no spec argument, as in the ADR: a format that needs sizes from the spec reads its pack's
+  static spec.
+- `Kit::new` does not validate; `Kit::validate` does (as the ADR's test-time check).
+- The walker needs the pack's field types, not only the spec, so its functions are methods of `Codec`
+  (`Codec::new(spec, FieldTypes)`), and `Pack::codec()` builds one. The ADR says every codec function takes `&Spec`.
+- `FieldType::decode` and `encode` get the bytes of one element, and a pack reports a problem with
+  `Error::field_type`; the codec adds offset and region.
+
+## Not done yet
+
+- The pack's `.ksy` files are not written (toyclone has none, so `--kaitai` skips with a note).
+- Table edits (R21), conversion (F18), templates (F19) and the protocol layers are K2 and K3.
+- Check findings for a counted field with `count_from` do not look inside the list (enum and range checks skip such
+  fields).

@@ -1,0 +1,862 @@
+//! The spec of one pack: its dictionaries, embedded at compile time, validated against the kit schemas and parsed
+//! into typed tables (ADR 0003, 0005, 0008).
+//!
+//! A [`Spec`] is built once per pack from `&'static [(&'static str, &'static str)]` (file name, file content) by
+//! [`Spec::new`], usually through the macro [`embed_spec!`](crate::embed_spec), which reads the files with
+//! `include_str!`. There is no constructor that takes a path, a reader or a string that is not `'static`, and there
+//! is no global spec: every function that needs a spec takes `&Spec`.
+//!
+//! Known file names (`fields.json`, `enums.json`, `undecoded.json`, `check.json`, `normalisation.json`,
+//! `version.json`) are validated against their kit schema and parsed. `fields.json` and `version.json` are
+//! required. Any other `*.json` file is the pack's own: it must be valid JSON and is kept raw
+//! ([`Spec::dictionary`]). Unknown keys are tolerated by the typed tables (the schemas decide what is allowed).
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::error::{Error, Result};
+use crate::schema;
+
+// ---------------------------------------------------------------------------------------------- fields.json
+
+/// One layout of a format: its name and size (a minimum when `variable`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Layout {
+    pub name: String,
+    pub size: usize,
+    #[serde(default)]
+    pub variable: bool,
+    /// Model names or codes this layout belongs to (layout variants per model).
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// An entry of `formats`. (The codec has a `Format` trait; this is the data side.)
+#[derive(Debug, Clone, Deserialize)]
+pub struct FormatDef {
+    pub key: String,
+    pub name: String,
+    /// False for a format that is never a file of its own (decoded body, wire frames).
+    #[serde(default = "yes")]
+    pub file: bool,
+    pub radio: String,
+    #[serde(default)]
+    pub embeds: Option<String>,
+    pub layouts: Vec<Layout>,
+    /// The content tests of detection (`rules`), for the pack's detect code.
+    #[serde(default)]
+    pub detect: Option<Value>,
+    /// Free-form facts of the pack's code for this format.
+    #[serde(default)]
+    pub params: Value,
+}
+
+impl FormatDef {
+    pub fn layout(&self, name: &str) -> Option<&Layout> {
+        self.layouts.iter().find(|l| l.name == name)
+    }
+
+    /// The layouts that belong to `model` (a layout without `models` belongs to every model).
+    pub fn layouts_for_model<'a>(&'a self, model: &'a str) -> impl Iterator<Item = &'a Layout> {
+        self.layouts
+            .iter()
+            .filter(move |l| l.models.is_empty() || l.models.iter().any(|m| m == model))
+    }
+}
+
+/// An entry of `regions`: a part of a file, in a gap-free tiling. The codec also returns regions of this type when
+/// a pack supplies them at run time (`Format::regions`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Region {
+    pub key: String,
+    pub format: String,
+    pub layouts: Vec<String>,
+    pub offset: usize,
+    pub size: usize,
+    /// `structure`, `decoded`, `unused`, `zero` or `unknown`.
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub record: Option<String>,
+    #[serde(default)]
+    pub count: Option<usize>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub raw_in: Vec<String>,
+    #[serde(default)]
+    pub size_rule: Option<String>,
+    /// Name of the `unknown_hex` entries that list the undecoded bytes of this region.
+    #[serde(default)]
+    pub doc_name: Option<String>,
+    /// The program's own name of the block.
+    #[serde(default)]
+    pub vendor_name: Option<String>,
+    /// Region of the same format whose bytes this region repeats.
+    #[serde(default)]
+    pub copy_of: Option<String>,
+    /// Secret (SPEC R20).
+    #[serde(default)]
+    pub secret: bool,
+    /// How a lossless document carries the bytes of an unknown, zero or unused region: `hex` (default) or `b64z`.
+    #[serde(default)]
+    pub doc_form: Option<String>,
+}
+
+/// An entry of `records`: a fixed or variable structure made of fields.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Record {
+    pub key: String,
+    pub name: String,
+    pub size: usize,
+    #[serde(default)]
+    pub byte_order: Option<String>,
+    #[serde(default)]
+    pub variable: bool,
+}
+
+/// One case of a `union` field.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UnionCase {
+    pub tag: i64,
+    pub record: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// The `union` of a field: which record the bytes are, by the stored integer of a sibling field.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UnionDef {
+    pub tag: String,
+    pub cases: Vec<UnionCase>,
+}
+
+/// An entry of `fields`: a value at an offset (and optionally a bit mask) of a record.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Field {
+    pub key: String,
+    pub record: String,
+    pub offset: usize,
+    pub size: usize,
+    #[serde(default)]
+    pub mask: Option<String>,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub kind: String,
+    #[serde(default)]
+    pub doc_key: Option<String>,
+    #[serde(default)]
+    pub element: Option<String>,
+    #[serde(default, rename = "enum")]
+    pub enum_key: Option<String>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// document value = raw * scale + bias
+    #[serde(default)]
+    pub scale: Option<i64>,
+    #[serde(default)]
+    pub bias: Option<i64>,
+    #[serde(default)]
+    pub range: Option<Value>,
+    #[serde(default)]
+    pub chars: Option<usize>,
+    /// Text padding: `U+XXXX` (a character) or `0xNN` (a byte value).
+    #[serde(default)]
+    pub padding: Option<String>,
+    /// ascii: bytes that stand for another character in the document (`0xNN` -> one character).
+    #[serde(default)]
+    pub char_map: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub count: Option<usize>,
+    #[serde(default)]
+    pub bit_order: Option<String>,
+    #[serde(default)]
+    pub derived: bool,
+    /// Secret (SPEC R20).
+    #[serde(default)]
+    pub secret: bool,
+    /// Fields that share a `doc_key` are parts of one value: this is the part's position, `doc_join` the separator.
+    #[serde(default)]
+    pub doc_part: Option<usize>,
+    #[serde(default)]
+    pub doc_join: Option<String>,
+    #[serde(default)]
+    pub union: Option<UnionDef>,
+    /// Text fields: the placeholder text of an empty slot (decoded as null, null is encoded as this text).
+    #[serde(default)]
+    pub empty_text: Option<String>,
+    /// Counted fields: key of the integer field of the same record that holds the number of live elements.
+    #[serde(default)]
+    pub count_from: Option<String>,
+    /// Free-form parameters of a pack-registered type.
+    #[serde(default)]
+    pub params: Value,
+    /// Name of the field in other programs, kept raw.
+    #[serde(default)]
+    pub vendor_names: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct FieldsFile {
+    spec_version: String,
+    schema_version: String,
+    formats: Vec<FormatDef>,
+    regions: Vec<Region>,
+    records: Vec<Record>,
+    fields: Vec<Field>,
+}
+
+// ---------------------------------------------------------------------------------------------- enums.json
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EnumValue {
+    pub value: i64,
+    pub name: String,
+    #[serde(default)]
+    pub number: Option<f64>,
+    #[serde(default)]
+    pub display: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Enum {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    pub values: Vec<EnumValue>,
+    /// Valid stored codes without a name (the document shows the number).
+    #[serde(default)]
+    pub raw_values: Vec<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EnumsFile {
+    enums: Vec<Enum>,
+}
+
+// ---------------------------------------------------------------------------------------------- undecoded.json
+
+/// A range that the spec knows is not (or not completely) decoded.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UndecodedRange {
+    pub key: String,
+    pub format: String,
+    pub layouts: Vec<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub size: Option<usize>,
+    #[serde(default)]
+    pub field: Option<String>,
+    /// Hex strings of whole-range contents that are known and finding-free.
+    #[serde(default)]
+    pub values_seen: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UndecodedFile {
+    ranges: Vec<UndecodedRange>,
+}
+
+// ---------------------------------------------------------------------------------------------- check.json
+
+/// A finding code of `check.json`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckCode {
+    pub key: String,
+    pub severities: Vec<String>,
+    pub summary: String,
+}
+
+/// A check rule of `check.json`; `params` stays raw (each rule reads its own).
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckRule {
+    pub key: String,
+    pub code: String,
+    pub severity: String,
+    pub formats: Vec<String>,
+    /// `file` or `document`.
+    pub input: String,
+    #[serde(default)]
+    pub fatal: bool,
+    #[serde(default)]
+    pub params: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckFile {
+    codes: Vec<CheckCode>,
+    rules: Vec<CheckRule>,
+}
+
+// ---------------------------------------------------------------------------------------------- version.json
+
+/// A model code the pack knows (`version.json`, `models`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModelInfo {
+    pub code: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Tested against files or a radio.
+    pub verified: bool,
+}
+
+/// What detection says about the model code of a file (SPEC R6, capability F22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelStatus {
+    /// Listed in `version.json` with `verified: true`.
+    Verified,
+    /// Listed, but not verified: the pack's facts for this model are untested.
+    Unverified,
+    /// Not listed.
+    #[default]
+    Unknown,
+}
+
+/// `version.json`: the version of the pack's spec and the radios it describes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct VersionInfo {
+    pub spec_version: String,
+    pub schema_version: String,
+    pub date: String,
+    pub radios: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<ModelInfo>,
+}
+
+// ---------------------------------------------------------------------------------------------- the whole spec
+
+/// The parsed spec of one pack. Build it with [`Spec::new`] or [`embed_spec!`](crate::embed_spec).
+#[derive(Debug)]
+pub struct Spec {
+    pub version: String,
+    /// The schema version `fields.json` follows.
+    pub schema_version: String,
+    pub info: VersionInfo,
+    pub formats: Vec<FormatDef>,
+    pub regions: Vec<Region>,
+    pub records: Vec<Record>,
+    pub fields: Vec<Field>,
+    pub enums: Vec<Enum>,
+    pub undecoded: Vec<UndecodedRange>,
+    pub check_codes: Vec<CheckCode>,
+    pub check_rules: Vec<CheckRule>,
+    /// `normalisation.json`, raw (`Null` when the pack has none).
+    pub normalisation: Value,
+    raw: BTreeMap<&'static str, Value>,
+    format_ix: HashMap<String, usize>,
+    region_ix: HashMap<String, usize>,
+    record_ix: HashMap<String, usize>,
+    enum_ix: HashMap<String, usize>,
+    rule_ix: HashMap<String, usize>,
+    field_ix: HashMap<String, usize>,
+    /// Non-derived fields per record: indexes into `fields`, ordered by offset and, at one offset, by larger mask first.
+    plan_ix: HashMap<String, Vec<usize>>,
+    enum_by_name: HashMap<String, HashMap<String, i64>>,
+    enum_by_value: HashMap<String, HashMap<i64, String>>,
+    residual: HashMap<String, Vec<u8>>,
+}
+
+fn parse_file<T: for<'de> Deserialize<'de>>(name: &str, v: &Value) -> Result<T> {
+    serde_json::from_value(v.clone()).map_err(|e| Error::Spec(format!("{name}: {e}")))
+}
+
+fn index<T>(items: &[T], key: impl Fn(&T) -> &str, what: &str) -> Result<HashMap<String, usize>> {
+    let mut m = HashMap::new();
+    for (i, x) in items.iter().enumerate() {
+        if m.insert(key(x).to_owned(), i).is_some() {
+            return Err(Error::Spec(format!("{what} {:?} is defined twice", key(x))));
+        }
+    }
+    Ok(m)
+}
+
+/// The mask of a field as a number (`None` without a mask).
+pub fn mask_of(f: &Field) -> Result<Option<u64>> {
+    match &f.mask {
+        None => Ok(None),
+        Some(m) => u64::from_str_radix(m.trim_start_matches("0x"), 16)
+            .map(Some)
+            .map_err(|_| Error::Spec(format!("{}: bad mask {m}", f.key))),
+    }
+}
+
+impl Spec {
+    /// Build the spec from embedded files: validate every known dictionary against its kit schema, check the schema
+    /// and spec versions, parse the tables and check that keys are unique, that references resolve, that fields lie
+    /// inside their record and that the regions of every fixed layout tile it without a gap.
+    pub fn new(files: &'static [(&'static str, &'static str)]) -> Result<Spec> {
+        let mut raw: BTreeMap<&'static str, Value> = BTreeMap::new();
+        for &(name, text) in files {
+            let v: Value =
+                serde_json::from_str(text).map_err(|e| Error::Spec(format!("{name}: {e}")))?;
+            if raw.insert(name, v).is_some() {
+                return Err(Error::Spec(format!("{name} is listed twice")));
+            }
+        }
+        for (file, schema_name) in schema::DICTIONARY_SCHEMAS {
+            let Some(v) = raw.get(file) else { continue };
+            schema::validate(schema_name, v, file)?;
+            let declared = v["schema_version"].as_str().unwrap_or_default();
+            schema::check_schema_version(declared, schema_name, file)?;
+        }
+        let need = |name: &str| -> Result<&Value> {
+            raw.get(name)
+                .ok_or_else(|| Error::Spec(format!("the spec has no {name}")))
+        };
+        let f: FieldsFile = parse_file("fields.json", need("fields.json")?)?;
+        let info: VersionInfo = parse_file("version.json", need("version.json")?)?;
+        if info.spec_version != f.spec_version {
+            return Err(Error::Spec(format!(
+                "version.json says {}, fields.json says {}",
+                info.spec_version, f.spec_version
+            )));
+        }
+        let e: EnumsFile = match raw.get("enums.json") {
+            Some(v) => parse_file("enums.json", v)?,
+            None => EnumsFile { enums: Vec::new() },
+        };
+        let u: UndecodedFile = match raw.get("undecoded.json") {
+            Some(v) => parse_file("undecoded.json", v)?,
+            None => UndecodedFile { ranges: Vec::new() },
+        };
+        let c: CheckFile = match raw.get("check.json") {
+            Some(v) => parse_file("check.json", v)?,
+            None => CheckFile {
+                codes: Vec::new(),
+                rules: Vec::new(),
+            },
+        };
+        let normalisation = raw
+            .get("normalisation.json")
+            .cloned()
+            .unwrap_or(Value::Null);
+
+        let enum_by_name = e
+            .enums
+            .iter()
+            .map(|x| {
+                (
+                    x.key.clone(),
+                    x.values.iter().map(|v| (v.name.clone(), v.value)).collect(),
+                )
+            })
+            .collect();
+        let enum_by_value = e
+            .enums
+            .iter()
+            .map(|x| {
+                (
+                    x.key.clone(),
+                    x.values.iter().map(|v| (v.value, v.name.clone())).collect(),
+                )
+            })
+            .collect();
+        let mut spec = Spec {
+            version: f.spec_version,
+            schema_version: f.schema_version,
+            info,
+            format_ix: index(&f.formats, |x| &x.key, "format")?,
+            region_ix: index(&f.regions, |x| &x.key, "region")?,
+            record_ix: index(&f.records, |x| &x.key, "record")?,
+            field_ix: index(&f.fields, |x| &x.key, "field")?,
+            enum_ix: index(&e.enums, |x| &x.key, "enum")?,
+            rule_ix: index(&c.rules, |x| &x.key, "check rule")?,
+            formats: f.formats,
+            regions: f.regions,
+            records: f.records,
+            fields: f.fields,
+            enums: e.enums,
+            undecoded: u.ranges,
+            check_codes: c.codes,
+            check_rules: c.rules,
+            normalisation,
+            raw,
+            plan_ix: HashMap::new(),
+            enum_by_name,
+            enum_by_value,
+            residual: HashMap::new(),
+        };
+        index(&spec.undecoded, |x| &x.key, "undecoded range")?;
+        index(&spec.check_codes, |x| &x.key, "check code")?;
+        spec.check_references()?;
+        spec.build_plans()?;
+        spec.check_tiling()?;
+        Ok(spec)
+    }
+
+    // ------------------------------------------------------------------------------------------ construction
+
+    fn check_references(&self) -> Result<()> {
+        let bad = |m: String| Err(Error::Spec(m));
+        for r in &self.regions {
+            let Some(fmt) = self.format(&r.format) else {
+                return bad(format!("region {}: unknown format {}", r.key, r.format));
+            };
+            for l in &r.layouts {
+                if fmt.layout(l).is_none() {
+                    return bad(format!(
+                        "region {}: format {} has no layout {l}",
+                        r.key, r.format
+                    ));
+                }
+            }
+            if let Some(rec) = &r.record {
+                if self.record(rec).is_none() {
+                    return bad(format!("region {}: unknown record {rec}", r.key));
+                }
+            }
+            if let Some(p) = &r.parent {
+                if self.region(p).is_none() {
+                    return bad(format!("region {}: unknown parent {p}", r.key));
+                }
+            }
+            if r.doc_form
+                .as_deref()
+                .is_some_and(|d| d != "hex" && d != "b64z")
+            {
+                return bad(format!("region {}: unknown doc_form", r.key));
+            }
+            if let Some(c) = &r.copy_of {
+                match self.region(c) {
+                    Some(o) if o.format == r.format && o.size == r.size => {}
+                    _ => {
+                        return bad(format!(
+                            "region {}: copy_of {c} must be a region of the same format and size",
+                            r.key
+                        ))
+                    }
+                }
+            }
+        }
+        for f in &self.formats {
+            if let Some(e) = &f.embeds {
+                if self.format(e).is_none() {
+                    return bad(format!("format {}: unknown embedded format {e}", f.key));
+                }
+            }
+        }
+        for f in &self.fields {
+            let Some(rec) = self.record(&f.record) else {
+                return bad(format!("field {}: unknown record {}", f.key, f.record));
+            };
+            if !rec.variable && !f.derived && f.offset + f.size > rec.size {
+                return bad(format!(
+                    "field {} ends at byte {}, the record {} has {}",
+                    f.key,
+                    f.offset + f.size,
+                    rec.key,
+                    rec.size
+                ));
+            }
+            if let Some(el) = &f.element {
+                if self.record(el).is_none() {
+                    return bad(format!("field {}: unknown element record {el}", f.key));
+                }
+            }
+            if let Some(e) = &f.enum_key {
+                if self.enumeration(e).is_none() {
+                    return bad(format!("field {}: unknown enum {e}", f.key));
+                }
+            }
+            if let Some(u) = &f.union {
+                if f.ty != "union" {
+                    return bad(format!(
+                        "field {}: union data on a field of type {}",
+                        f.key, f.ty
+                    ));
+                }
+                match self.field(&u.tag) {
+                    Some(t) if t.record == f.record => {}
+                    _ => {
+                        return bad(format!(
+                            "field {}: tag {} is not a field of the same record",
+                            f.key, u.tag
+                        ))
+                    }
+                }
+                for c in &u.cases {
+                    match self.record(&c.record) {
+                        None => {
+                            return bad(format!("field {}: unknown record {}", f.key, c.record))
+                        }
+                        Some(r) if r.size > f.size => {
+                            return bad(format!(
+                                "field {}: record {} ({} bytes) does not fit the union ({} bytes)",
+                                f.key, r.key, r.size, f.size
+                            ))
+                        }
+                        Some(_) => {}
+                    }
+                }
+            } else if f.ty == "union" {
+                return bad(format!("field {}: type union without union data", f.key));
+            }
+            if f.ty == "record" && f.element.is_none() {
+                return bad(format!("field {}: type record without element", f.key));
+            }
+            if let Some(c) = &f.count_from {
+                let ok_count = f.count.is_some() && f.ty != "bitmap" && f.ty != "bytes";
+                let counter = self.field(c).filter(|t| t.record == f.record);
+                if !ok_count || counter.is_none_or(|t| t.doc_key.is_some()) {
+                    return bad(format!(
+                        "field {}: count_from {c} needs a counted field and an integer field of the same record without a doc_key",
+                        f.key
+                    ));
+                }
+            }
+            if f.empty_text.is_some()
+                && !matches!(f.ty.as_str(), "ascii" | "utf8" | "utf16le" | "utf16be")
+            {
+                return bad(format!(
+                    "field {}: empty_text on a field that is not text",
+                    f.key
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn build_plans(&mut self) -> Result<()> {
+        let mut plan: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, f) in self.fields.iter().enumerate().filter(|(_, f)| !f.derived) {
+            plan.entry(f.record.clone()).or_default().push(i);
+        }
+        for list in plan.values_mut() {
+            list.sort_by_key(|&i| {
+                let f = &self.fields[i];
+                (
+                    f.offset,
+                    std::cmp::Reverse(mask_of(f).ok().flatten().unwrap_or(0xFF)),
+                )
+            });
+        }
+        // masks must parse before the residual is built
+        for f in &self.fields {
+            mask_of(f)?;
+        }
+        self.plan_ix = plan;
+        let mut residual = HashMap::new();
+        for r in &self.records {
+            let mut covered = vec![0u8; r.size];
+            self.cover(&r.key, 0, &mut covered)?;
+            residual.insert(r.key.clone(), covered.iter().map(|m| !m).collect());
+        }
+        self.residual = residual;
+        Ok(())
+    }
+
+    /// Mark the bits that decoded fields of `record` (sub-records included) cover, at `base`. A union field is
+    /// covered as a whole: it keeps its own undecoded bits (the codec writes them into the value).
+    fn cover(&self, record: &str, base: usize, covered: &mut [u8]) -> Result<()> {
+        for f in self.record_fields(record) {
+            if f.ty == "record" {
+                let el = f.element.as_deref().unwrap_or_default();
+                let size = self.record(el).map_or(0, |r| r.size);
+                for i in 0..f.count.unwrap_or(1) {
+                    self.cover(el, base + f.offset + i * size, covered)?;
+                }
+            } else if f.kind == "decoded" {
+                let at = base + f.offset;
+                match (mask_of(f)?, f.ty == "union") {
+                    (Some(m), false) => {
+                        if let Some(b) = covered.get_mut(at) {
+                            *b |= (m & 0xFF) as u8;
+                        }
+                    }
+                    _ => {
+                        for b in covered.iter_mut().skip(at).take(f.size) {
+                            *b = 0xFF;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The regions of every fixed-size layout tile it without a gap or an overlap (top-level regions only); a layout
+    /// that is `variable` must not be listed with a region that ends beyond nothing, so only the start is checked.
+    fn check_tiling(&self) -> Result<()> {
+        for fmt in &self.formats {
+            for lay in &fmt.layouts {
+                let mut top: Vec<&Region> = self
+                    .regions_of(&fmt.key, &lay.name)
+                    .filter(|r| r.parent.is_none())
+                    .collect();
+                if top.is_empty() {
+                    if lay.variable {
+                        continue;
+                    }
+                    return Err(Error::Spec(format!(
+                        "format {} layout {} has no regions (only a variable layout may have none: the pack supplies them)",
+                        fmt.key, lay.name
+                    )));
+                }
+                top.sort_by_key(|r| r.offset);
+                let mut at = 0;
+                for r in top {
+                    if r.offset != at {
+                        return Err(Error::Spec(format!(
+                            "format {} layout {}: the regions have a gap or overlap before {} (offset {}, expected {at})",
+                            fmt.key, lay.name, r.key, r.offset
+                        )));
+                    }
+                    at += r.size;
+                }
+                if !lay.variable && at != lay.size {
+                    return Err(Error::Spec(format!(
+                        "format {} layout {}: the regions end at {at}, the layout has {} bytes",
+                        fmt.key, lay.name, lay.size
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------------ lookups
+
+    pub fn format(&self, key: &str) -> Option<&FormatDef> {
+        self.format_ix.get(key).map(|&i| &self.formats[i])
+    }
+
+    pub fn region(&self, key: &str) -> Option<&Region> {
+        self.region_ix.get(key).map(|&i| &self.regions[i])
+    }
+
+    pub fn record(&self, key: &str) -> Option<&Record> {
+        self.record_ix.get(key).map(|&i| &self.records[i])
+    }
+
+    pub fn field(&self, key: &str) -> Option<&Field> {
+        self.field_ix.get(key).map(|&i| &self.fields[i])
+    }
+
+    pub fn enumeration(&self, key: &str) -> Option<&Enum> {
+        self.enum_ix.get(key).map(|&i| &self.enums[i])
+    }
+
+    pub fn check_rule(&self, key: &str) -> Option<&CheckRule> {
+        self.rule_ix.get(key).map(|&i| &self.check_rules[i])
+    }
+
+    /// A dictionary file of the pack as JSON, by file name (`fields.json`, or a file of the pack's own).
+    pub fn dictionary(&self, name: &str) -> Result<&Value> {
+        self.raw
+            .get(name)
+            .ok_or_else(|| Error::Request(format!("no dictionary file {name:?}")))
+    }
+
+    /// The names of the dictionary files of the spec.
+    pub fn dictionary_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.raw.keys().copied()
+    }
+
+    /// Regions of `format` valid in `layout`, in spec order.
+    pub fn regions_of<'a>(
+        &'a self,
+        format: &'a str,
+        layout: &'a str,
+    ) -> impl Iterator<Item = &'a Region> {
+        self.regions
+            .iter()
+            .filter(move |r| r.format == format && r.layouts.iter().any(|l| l == layout))
+    }
+
+    /// The non-derived fields of a record, ordered by offset (empty for an unknown record).
+    pub fn record_fields(&self, record: &str) -> Vec<&Field> {
+        self.plan_ix
+            .get(record)
+            .map_or_else(Vec::new, |v| v.iter().map(|&i| &self.fields[i]).collect())
+    }
+
+    /// Fields of a record in spec order, derived ones included.
+    pub fn fields_of<'a>(&'a self, record: &'a str) -> impl Iterator<Item = &'a Field> {
+        self.fields.iter().filter(move |f| f.record == record)
+    }
+
+    /// The code of the value `name` of enum `key`.
+    pub fn enum_code(&self, key: &str, name: &str) -> Option<i64> {
+        self.enum_by_name.get(key)?.get(name).copied()
+    }
+
+    /// The name of the value `code` of enum `key`.
+    pub fn enum_name(&self, key: &str, code: i64) -> Option<&str> {
+        self.enum_by_value.get(key)?.get(&code).map(String::as_str)
+    }
+
+    /// Per byte of the record, the bits that no decoded field covers.
+    pub fn residual_mask(&self, record: &str) -> Option<&[u8]> {
+        self.residual.get(record).map(Vec::as_slice)
+    }
+
+    /// A rule of `normalisation.json` by key.
+    pub fn normalisation_rule(&self, key: &str) -> Option<&Value> {
+        self.normalisation
+            .get("rules")?
+            .as_array()?
+            .iter()
+            .find(|r| r.get("key").and_then(Value::as_str) == Some(key))
+    }
+
+    /// All rules of `normalisation.json` whose `rule` kind is `kind`.
+    pub fn normalisation_rules_of_kind<'a>(
+        &'a self,
+        kind: &'a str,
+    ) -> impl Iterator<Item = &'a Value> {
+        self.normalisation
+            .get("rules")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(move |r| r.get("rule").and_then(Value::as_str) == Some(kind))
+    }
+
+    /// The status of a model code: verified, unverified (listed without `verified`) or unknown (not listed).
+    pub fn model_status(&self, code: &str) -> ModelStatus {
+        match self.info.models.iter().find(|m| m.code == code) {
+            Some(m) if m.verified => ModelStatus::Verified,
+            Some(_) => ModelStatus::Unverified,
+            None => ModelStatus::Unknown,
+        }
+    }
+
+    /// The names of the field types the spec uses that are not in `known` (the codec's built-in types plus the
+    /// types a pack registers), sorted and without repeats. The kit's spec check fails when this is not empty.
+    pub fn unknown_field_types(&self, known: impl Fn(&str) -> bool) -> Vec<&str> {
+        let mut v: Vec<&str> = self
+            .fields
+            .iter()
+            .map(|f| f.ty.as_str())
+            .filter(|t| !known(t))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// Build a [`Spec`] from files that `include_str!` embeds at compile time:
+/// `embed_spec!("path/to/dir", ["fields.json", "version.json"])`. The directory is relative to the file that calls
+/// the macro. The result is a `Result<Spec>`; a pack keeps the value in a `OnceLock`.
+#[macro_export]
+macro_rules! embed_spec {
+    ($dir:literal, [$($file:literal),+ $(,)?]) => {{
+        const FILES: &[(&str, &str)] = &[$(($file, include_str!(concat!($dir, "/", $file)))),+];
+        $crate::Spec::new(FILES)
+    }};
+}

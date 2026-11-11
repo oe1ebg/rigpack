@@ -1,0 +1,174 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "conventions": {
+  "offset": "first byte the finding is about",
+  "region": "region key",
+  "order": "offset, none last, code",
+  "severity": "from the rule",
+  "message": "free text",
+  "fatal": "ends the check"
+ },
+ "codes": [
+  {
+   "key": "structure",
+   "severities": [
+    "error"
+   ],
+   "summary": "malformed",
+   "doc": "malformed",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "unknown-version",
+   "severities": [
+    "error",
+    "warning"
+   ],
+   "summary": "unknown version",
+   "doc": "unknown version",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "value",
+   "severities": [
+    "error",
+    "warning"
+   ],
+   "summary": "value outside its table",
+   "doc": "value outside its table",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "round-trip",
+   "severities": [
+    "error"
+   ],
+   "summary": "does not rebuild",
+   "doc": "does not rebuild",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "key": "demo_size",
+   "code": "structure",
+   "severity": "error",
+   "formats": [
+    "demo_image"
+   ],
+   "input": "file",
+   "fatal": true,
+   "uses": [],
+   "offset": "end of the file",
+   "doc": "size is not a layout size",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "demo_version",
+   "code": "unknown-version",
+   "severity": "error",
+   "formats": [
+    "demo_image"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the version byte",
+   "doc": "version not known",
+   "params": {
+    "known": [
+     1,
+     2
+    ]
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "demo_mode_value",
+   "code": "value",
+   "severity": "warning",
+   "formats": [
+    "demo_image"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the mode byte",
+   "doc": "mode not in the table",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "demo_copy",
+   "code": "structure",
+   "severity": "error",
+   "formats": [
+    "demo_image"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "first differing byte of the copy",
+   "doc": "copy differs",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "demo_doc_radio",
+   "code": "structure",
+   "severity": "error",
+   "formats": [
+    "demo_image"
+   ],
+   "input": "document",
+   "fatal": false,
+   "uses": [],
+   "offset": "none",
+   "doc": "document radio",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "round_trip",
+   "code": "round-trip",
+   "severity": "error",
+   "formats": [
+    "demo_image"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "first differing byte",
+   "doc": "rebuild differs",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

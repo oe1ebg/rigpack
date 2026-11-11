@@ -1,0 +1,19 @@
+[package]
+name = "rigpack-spec"
+description = "Sans-IO spec layer of rigpack: the embedded, schema-validated dictionaries of a pack (formats, regions, records, fields, enums, check rules)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

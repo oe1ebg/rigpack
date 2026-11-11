@@ -1,0 +1,568 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
+  "title": "spec/fields.json: formats, regions, records and fields",
+  "x-schema-version": "0.1.1",
+  "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "formats",
+    "regions",
+    "records",
+    "fields",
+    "schema_version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "type": "string"
+    },
+    "formats": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/format"
+      }
+    },
+    "regions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/region"
+      }
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  },
+  "$defs": {
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "size"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total size in bytes; the minimum when `variable`."
+        },
+        "variable": {
+          "type": "boolean",
+          "description": "True when the size depends on content (then size is the minimum)."
+        },
+        "doc": {
+          "type": "string"
+        },
+        "models": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Model names or codes this layout belongs to (layout variants per model). Absent: not tied to a model."
+        }
+      }
+    },
+    "format": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "name",
+        "radio",
+        "layouts"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "boolean",
+          "default": true,
+          "description": "False for a format that is never a file of its own (a decoded body, keyed wire frames); content detection skips it. Absent means true."
+        },
+        "radio": {
+          "$ref": "common.schema.json#/$defs/radio"
+        },
+        "ksy": {
+          "$ref": "common.schema.json#/$defs/ksy_ref"
+        },
+        "embeds": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of a format embedded verbatim (e.g. the radio image)."
+        },
+        "layouts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/layout"
+          }
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "detect": {
+          "$ref": "#/$defs/detect"
+        },
+        "params": {
+          "type": "object",
+          "description": "Free-form facts of the pack's code for this format (container constants, frame rules). The kit does not read them."
+        }
+      }
+    },
+    "region": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "format",
+        "layouts",
+        "offset",
+        "size",
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "format": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "layouts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Layouts this placement applies to."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0 only for a variable-size region; then size_rule says how."
+        },
+        "size_rule": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "structure",
+            "decoded",
+            "unused",
+            "zero",
+            "unknown"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Short display name."
+        },
+        "vendor_name": {
+          "type": "string",
+          "description": "Name the vendor program uses, if any."
+        },
+        "record": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Record that describes the content (structure/decoded)."
+        },
+        "raw_in": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          },
+          "description": "Container formats (fields.json formats[].key) whose radio documents leave this region undecoded, in unknown_hex, because the container program does not transfer it."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of consecutive records (arrays)."
+        },
+        "parent": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Enclosing region (sub-regions such as slot categories)."
+        },
+        "ksy": {
+          "$ref": "common.schema.json#/$defs/ksy_ref"
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "doc_name": {
+          "type": "string",
+          "description": "Name of the radio-document unknown_hex entries that list the undecoded bytes of this region (default: derived from the region key)."
+        },
+        "secret": {
+          "type": "boolean",
+          "description": "Secret (SPEC R20): the value is redacted in every export, a lossless export writes it to a separate secrets document, an import needs it from that document or from an original file, and it never appears in an error, a finding or a log."
+        },
+        "copy_of": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Region of the same format whose bytes this region repeats (data stored twice). A build writes both equal; a check reports a difference."
+        },
+        "doc_form": {
+          "enum": [
+            "hex",
+            "b64z"
+          ],
+          "description": "How a lossless document carries the bytes of a region of kind unknown, zero or unused: hex (default) or b64z (zlib, then base64) for large blocks."
+        }
+      }
+    },
+    "record": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "name",
+        "size"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "byte_order": {
+          "enum": [
+            "be",
+            "le",
+            "mixed"
+          ]
+        },
+        "ksy": {
+          "$ref": "common.schema.json#/$defs/ksy_ref"
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "variable": {
+          "type": "boolean",
+          "description": "Content-dependent layout (length-prefixed strings, switch bodies): offsets are those of the canonical stream and fields may be alternatives; exempt from the tiling check. The .ksy is the layout authority."
+        }
+      }
+    },
+    "field": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "record",
+        "offset",
+        "size",
+        "type",
+        "kind"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "record": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Byte offset inside the record."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Bytes covered (1 for a bit field)."
+        },
+        "mask": {
+          "$ref": "common.schema.json#/$defs/hex_mask",
+          "description": "Bits of the byte at offset; absent = whole bytes."
+        },
+        "type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Storage type. Built in: u8 s8 and u|s16|24|32|40|48|56|64 followed by le or be (integers); bits flag (a masked part of the byte at offset); bytes (hex); bitmap; bcd_le bcd_be (packed binary-coded decimal, two digits per byte); ascii utf8 utf16le utf16be (fixed-width text with a padding); record (a struct or counted array of records, see element and count); union (see union). Any other name is a type a pack registers in code."
+        },
+        "kind": {
+          "enum": [
+            "decoded",
+            "unknown",
+            "unused",
+            "zero",
+            "structure"
+          ]
+        },
+        "derived": {
+          "type": "boolean",
+          "description": "A computed view of bytes another field already covers (a Kaitai value instance); exempt from tiling."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Array length: a counted array of values, or of records when type is 'record'."
+        },
+        "element": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Record key of the elements when type is 'record'."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of the document value (Hz, ms, dB, ...)."
+        },
+        "scale": {
+          "type": "integer",
+          "description": "document value = raw * scale + bias (default scale 1)."
+        },
+        "enum": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of an enum in enums.json."
+        },
+        "range": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            },
+            "step": {
+              "type": "number"
+            }
+          }
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Text fields: characters (not bytes)."
+        },
+        "padding": {
+          "type": "string",
+          "pattern": "^(U\\+[0-9A-F]{4,6}|0x[0-9A-Fa-f]{2})$",
+          "description": "Text fields: the padding. U+XXXX is a character (a code unit for UTF-16), 0xNN is a byte value (a code unit with that value for UTF-16). Default: zero."
+        },
+        "bit_order": {
+          "enum": [
+            "lsb0",
+            "msb0"
+          ],
+          "description": "Bitmaps: lsb0 = item g is bit (g mod 8) of byte floor(g/8), least significant bit first; msb0 = the most significant bit first."
+        },
+        "doc_key": {
+          "type": "string",
+          "description": "Key path in the radio document, relative to the entry; absent = not exported by name (residual unknown_hex)."
+        },
+        "vendor_names": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Name of the field in each program (a pack's own names)."
+        },
+        "ksy": {
+          "$ref": "common.schema.json#/$defs/ksy_ref"
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "doc_part": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "When several fields together form one document value (a version number stored as major, minor and build), the position of this field in it; all fields with the same doc_key list consecutive doc_part values from 0 and the same doc_join."
+        },
+        "doc_join": {
+          "type": "string",
+          "description": "With doc_part: the text that joins the decimal values of the parts in the document value (\".\" for 6.1.70)."
+        },
+        "bias": {
+          "type": "integer",
+          "description": "document value = raw * scale + bias (default 0)."
+        },
+        "char_map": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^0x[0-9A-Fa-f]{2}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1
+          },
+          "description": "ascii fields: bytes that stand for another character in the document (byte 0xNN <-> that one character), in both directions."
+        },
+        "union": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tag",
+            "cases"
+          ],
+          "description": "For type union: the bytes are one of several records, chosen by the stored integer of the tag field of the same record. A tag that no case names keeps the bytes as {\"unknown_hex\": ...}.",
+          "properties": {
+            "tag": {
+              "$ref": "common.schema.json#/$defs/key",
+              "description": "Key of an integer field of the same record."
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "tag",
+                  "record"
+                ],
+                "properties": {
+                  "tag": {
+                    "type": "integer"
+                  },
+                  "record": {
+                    "$ref": "common.schema.json#/$defs/key",
+                    "description": "Record of the variant; its size must not exceed the size of the union field."
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "params": {
+          "type": "object",
+          "description": "Free-form parameters of a pack-registered type. The kit does not read them."
+        },
+        "secret": {
+          "type": "boolean",
+          "description": "Secret (SPEC R20): the value is redacted in every export, a lossless export writes it to a separate secrets document, an import needs it from that document or from an original file, and it never appears in an error, a finding or a log."
+        },
+        "empty_text": {
+          "type": "string",
+          "description": "Text fields: the text the radio stores in an empty slot (a placeholder name). It is decoded as null, and a null is encoded as this text. Any other text stands for itself."
+        },
+        "count_from": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Counted fields (count = capacity): key of an integer field of the same record that holds the number of live elements. Only that many elements are in the document; the bytes after them are kept in a sibling key <doc_key>_tail_hex when they are not zero. The count field has no doc_key: an import writes it from the list length."
+        }
+      }
+    },
+    "detect": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "rules"
+      ],
+      "description": "How a file of this format is recognised by content (never by extension): tests that all hold.",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "common.schema.json#/$defs/marked"
+              }
+            ],
+            "type": "object",
+            "unevaluatedProperties": false,
+            "required": [
+              "key",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$",
+                "description": "Kind of test, in the pack's words (typical: size, bytes_at, byte_sum). The pack's detect code reads the data."
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "from_end": {
+                "type": "boolean"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "hex": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})+$"
+              },
+              "evidence": true,
+              "source": true,
+              "doc": true
+            }
+          }
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true
+      }
+    }
+  }
+}

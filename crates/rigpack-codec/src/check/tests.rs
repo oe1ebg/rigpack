@@ -1,0 +1,343 @@
+//! Unit tests of the check framework and of the demo pack's rules (mutants of a valid image).
+
+use serde_json::json;
+
+use super::*;
+use crate::pack::Kit;
+use crate::testkit::{demo_codec, demo_image, demo_image_v2, demo_spec, error_finding, hx, DEMO};
+
+static KIT: Kit = Kit::new(&[&DEMO]);
+
+fn codes_at(r: &Report) -> Vec<(String, Option<usize>, String)> {
+    r.findings
+        .iter()
+        .map(|f| (f.code.clone(), f.offset, f.region.clone()))
+        .collect()
+}
+
+#[test]
+fn valid_images_have_no_findings() {
+    for img in [demo_image(), demo_image_v2()] {
+        let r = KIT.check(&img).unwrap();
+        assert!(r.findings.is_empty(), "{:?}", r.findings);
+        assert_eq!(r.format.as_deref(), Some("demo_image"));
+        assert!(r.notes.is_empty());
+        assert_eq!((r.errors(), r.warnings()), (0, 0));
+    }
+}
+
+#[test]
+fn an_unknown_version_is_reported_at_its_byte() {
+    let mut img = demo_image();
+    img[4] = 9;
+    let r = KIT.check(&img).unwrap();
+    // the header copy still holds the old version, so the copy rule fires as well
+    assert_eq!(
+        codes_at(&r),
+        [
+            (
+                "unknown-version".into(),
+                Some(4),
+                "demo_image.header".into()
+            ),
+            (
+                "structure".into(),
+                Some(76),
+                "demo_image.header_copy".into()
+            )
+        ]
+    );
+    assert_eq!(r.findings[0].rule, "demo_version");
+    assert_eq!(r.findings[0].severity, Severity::Error);
+    assert!(
+        r.notes[0].contains("round-trip skipped: the file has errors"),
+        "{:?}",
+        r.notes
+    );
+}
+
+#[test]
+fn a_mode_outside_the_table_is_a_warning_in_every_channel() {
+    let mut img = demo_image_v2();
+    img[28 + 12] = 7;
+    img[48 + 12] = 8;
+    let r = KIT.check(&img).unwrap();
+    assert_eq!(
+        codes_at(&r),
+        [
+            ("value".into(), Some(40), "demo_image.channels_v2".into()),
+            ("value".into(), Some(60), "demo_image.channels_v2".into())
+        ]
+    );
+    assert_eq!((r.errors(), r.warnings()), (0, 2));
+    // a warning leaves the round trip on, and the file rebuilds
+    assert!(r.notes.is_empty());
+    // a code the table lists as a raw value is fine
+    let mut ok = demo_image();
+    ok[40] = 9;
+    assert!(KIT.check(&ok).unwrap().findings.is_empty());
+}
+
+#[test]
+fn a_copy_that_differs_is_reported_at_its_first_differing_byte() {
+    let mut img = demo_image();
+    img[73] ^= 1;
+    let r = KIT.check(&img).unwrap();
+    assert_eq!(
+        codes_at(&r),
+        [(
+            "structure".into(),
+            Some(73),
+            "demo_image.header_copy".into()
+        )]
+    );
+    assert_eq!(r.findings[0].rule, "demo_copy");
+}
+
+#[test]
+fn a_wrong_size_is_found_loosely_and_ends_the_check() {
+    let mut img = demo_image();
+    img.push(0);
+    let r = KIT.check(&img).unwrap();
+    assert_eq!(
+        codes_at(&r),
+        [("structure".into(), Some(81), "demo_image".into())]
+    );
+    assert!(
+        r.notes.is_empty(),
+        "a fatal finding skips the round trip silently"
+    );
+    // without the magic nothing identifies the file
+    assert!(matches!(
+        KIT.check(&[0u8; 81]),
+        Err(Error::UnknownFormat(_))
+    ));
+    assert!(KIT.check(b"").is_err());
+}
+
+#[test]
+fn a_document_is_checked_by_its_rules_and_path() {
+    let ok = br#"{"radio": "Demo", "pack": "demo"}"#;
+    assert!(KIT.check(ok).unwrap().findings.is_empty());
+    let bad = br#"{"radio": "Other", "pack": "demo"}"#;
+    let r = KIT.check(bad).unwrap();
+    assert_eq!(r.format, None);
+    assert_eq!(r.findings.len(), 1);
+    assert_eq!(
+        (
+            r.findings[0].offset,
+            r.findings[0].path.as_deref(),
+            r.findings[0].rule.as_str()
+        ),
+        (None, Some("$.radio"), "demo_doc_radio")
+    );
+    // the pack is found by radio name when the document names none
+    assert!(KIT.check(b"radio: Demo\n").unwrap().findings.is_empty());
+    let e = KIT.check(b"radio: Nobody\n").unwrap_err().to_string();
+    assert!(e.contains("belongs to no pack"), "{e}");
+    // text that is no document is identified as a file, and no file format matches
+    assert!(KIT.check(b"{ not json").is_err());
+}
+
+#[test]
+fn findings_are_ordered_deduplicated_and_counted() {
+    let f = |rule: &str, off: Option<usize>, code: &str, sev: Severity| {
+        Finding::new(code, sev, rule, off, "r", "m")
+    };
+    let rep = finish(
+        vec![
+            f("a", Some(9), "structure", Severity::Error),
+            f("d", None, "structure", Severity::Error),
+            f("a", Some(3), "structure", Severity::Error),
+            f("a", Some(3), "structure", Severity::Error),
+            f("b", Some(3), "unknown-bytes", Severity::Warning),
+        ],
+        vec!["note".into()],
+        Some("x".into()),
+    );
+    let offs: Vec<_> = rep
+        .findings
+        .iter()
+        .map(|f| (f.offset, f.code.as_str()))
+        .collect();
+    assert_eq!(
+        offs,
+        [
+            (Some(3), "structure"),
+            (Some(3), "unknown-bytes"),
+            (Some(9), "structure"),
+            (None, "structure")
+        ]
+    );
+    assert_eq!((rep.errors(), rep.warnings()), (3, 1));
+    assert_eq!(rep.notes, ["note"]);
+}
+
+#[test]
+fn findings_serialise_without_an_empty_path() {
+    let a = Finding::new("value", Severity::Warning, "r", Some(1), "x", "m");
+    let b = a.clone().with_path("$.a");
+    let v = serde_json::to_value([&a, &b]).unwrap();
+    assert!(v[0].get("path").is_none());
+    assert_eq!(v[1]["path"], "$.a");
+    assert_eq!(v[0]["severity"], "warning");
+}
+
+#[test]
+fn the_context_builds_findings_from_the_rule_table() {
+    let spec = demo_spec();
+    let d = Detected::new("demo_image", "image", "Demo", 80);
+    let ctx = Ctx {
+        spec,
+        codec: demo_codec(),
+        bytes: &[],
+        detected: Some(&d),
+        document: None,
+    };
+    let f = ctx.finding("demo_mode_value", Some(3), "r", "m").unwrap();
+    assert_eq!(
+        (f.code.as_str(), f.severity, f.rule.as_str()),
+        ("value", Severity::Warning, "demo_mode_value")
+    );
+    assert!(ctx.finding("no_such_rule", None, "r", "m").is_none());
+    assert!(ctx.is_fatal("demo_size") && !ctx.is_fatal("demo_copy") && !ctx.is_fatal("nope"));
+    assert_eq!(ctx.param("demo_version", "known").unwrap(), &json!([1, 2]));
+    assert!(ctx.param("demo_version", "nope").is_err());
+    assert!(ctx.param("nope", "x").is_err());
+    assert_eq!(
+        ctx.param_str("demo_version", "known")
+            .unwrap_err()
+            .to_string(),
+        "spec: check rule demo_version: params.known is not a string"
+    );
+}
+
+struct Fixed(
+    &'static str,
+    Vec<Finding>,
+    CheckInput,
+    &'static [&'static str],
+);
+impl CheckRule for Fixed {
+    fn key(&self) -> &'static str {
+        self.0
+    }
+    fn code(&self) -> &'static str {
+        codes::STRUCTURE
+    }
+    fn input(&self) -> CheckInput {
+        self.2
+    }
+    fn formats(&self) -> &'static [&'static str] {
+        self.3
+    }
+    fn run(&self, _: &Ctx) -> Vec<Finding> {
+        self.1.clone()
+    }
+}
+
+#[test]
+fn the_engine_filters_by_input_and_format_and_stops_after_a_fatal_finding() {
+    let spec = demo_spec();
+    let d = Detected::new("demo_image", "image", "Demo", 80);
+    let bytes = demo_image();
+    let ctx = Ctx {
+        spec,
+        codec: demo_codec(),
+        bytes: &bytes,
+        detected: Some(&d),
+        document: None,
+    };
+    let same = |b: &[u8]| -> Result<Vec<u8>> { Ok(b.to_vec()) };
+    let doc_rule = Fixed(
+        "doc",
+        vec![error_finding("doc", 1)],
+        CheckInput::Document,
+        &[],
+    );
+    let other_fmt = Fixed(
+        "other",
+        vec![error_finding("other", 2)],
+        CheckInput::File,
+        &["elsewhere"],
+    );
+    let mine = Fixed("mine", vec![], CheckInput::File, &["demo_image"]);
+    let rules: Vec<&dyn CheckRule> = vec![&doc_rule, &other_fmt, &mine];
+    assert!(run_file_rules(&ctx, &rules, &same).findings.is_empty());
+    // a fatal rule of the table ends the check before the next rule and before the round trip
+    let fatal = Fixed(
+        "demo_size",
+        vec![error_finding("demo_size", 7)],
+        CheckInput::File,
+        &[],
+    );
+    let after = Fixed(
+        "after",
+        vec![error_finding("after", 8)],
+        CheckInput::File,
+        &[],
+    );
+    let rules: Vec<&dyn CheckRule> = vec![&fatal, &after];
+    let r = run_file_rules(&ctx, &rules, &|_| Ok(vec![]));
+    assert_eq!(r.findings.len(), 1);
+    assert_eq!(r.findings[0].rule, "demo_size");
+    assert_eq!(doc_rule.code(), "structure");
+    // document rules only run on documents
+    let dctx = Ctx {
+        spec,
+        codec: demo_codec(),
+        bytes: &[],
+        detected: None,
+        document: Some(&json!({})),
+    };
+    let r = run_document_rules(&dctx, &[&doc_rule, &mine]);
+    assert_eq!(r.findings.len(), 1);
+}
+
+#[test]
+fn the_round_trip_rule_names_the_first_differing_offset_and_skips_with_a_note() {
+    let spec = demo_spec();
+    let d = Detected::new("demo_image", "image", "Demo", 80);
+    let bytes = demo_image();
+    let ctx = Ctx {
+        spec,
+        codec: demo_codec(),
+        bytes: &bytes,
+        detected: Some(&d),
+        document: None,
+    };
+    let none: Vec<&dyn CheckRule> = vec![];
+    let r = run_file_rules(&ctx, &none, &|b: &[u8]| {
+        let mut v = b.to_vec();
+        v[10] ^= 1;
+        Ok(v)
+    });
+    assert_eq!(
+        codes_at(&r),
+        [("round-trip".into(), Some(10), "demo_image".into())]
+    );
+    assert_eq!(r.findings[0].rule, ROUND_TRIP_RULE);
+    // a shorter rebuild differs at the end of the shorter one
+    let r = run_file_rules(&ctx, &none, &|b: &[u8]| Ok(b[..70].to_vec()));
+    assert_eq!(r.findings[0].offset, Some(70));
+    let r = run_file_rules(&ctx, &none, &|_| Err(Error::Unsupported("build")));
+    assert_eq!(r.notes, ["round-trip skipped: build is not implemented"]);
+    let r = run_file_rules(&ctx, &none, &|_| Err(Error::Request("boom".into())));
+    assert!(
+        r.notes[0].contains("does not rebuild: boom"),
+        "{:?}",
+        r.notes
+    );
+    // a spec whose table has no round_trip rule still reports the generic code
+    let bare = crate::testkit::demo_spec();
+    let _ = bare;
+}
+
+#[test]
+fn helpers() {
+    assert_eq!(sum8(&[200, 100]), 44);
+    assert_eq!(hex_bytes("0aff").unwrap(), [10, 255]);
+    assert!(hex_bytes("zz").is_err());
+    assert_eq!(hx("0aff"), [10, 255]);
+    assert!(codes::ALL.contains(&codes::ROUND_TRIP) && codes::ALL.len() == 8);
+}

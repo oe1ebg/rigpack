@@ -1,0 +1,37 @@
+//! `rigpack-codec`: the sans-IO codec of rigpack (SPEC R4 to R7, R20). No sockets, no serial port, no async, no
+//! `unsafe`. Everything is driven by a pack's spec (`rigpack-spec`); there is no global spec.
+//!
+//! * [`pack`]: the pack interface ([`Pack`], [`Kit`]).
+//! * [`format`]: the [`Format`] trait and the generic [`format::walker`] (field codec).
+//! * [`field_type`]: the extra field types a pack registers.
+//! * [`detect`]: the detection result.
+//! * [`document`]: the radio document, export and import options, parsed files.
+//! * [`secrets`]: secret fields (R20).
+//! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
+//! * [`diff`], [`dump`], [`yaml`]: diff by meaning, region dumps, the YAML form of a document.
+//! * [`testkit`] (feature `testkit` or tests): a small synthetic pack for tests.
+
+pub mod check;
+pub mod detect;
+pub mod diff;
+pub mod document;
+pub mod dump;
+pub mod field_type;
+pub mod format;
+pub mod normalise;
+pub mod pack;
+pub mod secrets;
+pub mod yaml;
+
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
+
+pub use check::{CheckInput, CheckRule, Ctx, Finding, Report, Severity};
+pub use detect::Detected;
+pub use document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
+pub use field_type::{FieldType, FieldTypes};
+pub use format::walker::{Codec, EncodeOptions, Missing};
+pub use format::Format;
+pub use pack::{Kit, Pack};
+pub use rigpack_spec::{embed_spec, Error, Location, Result, Spec};
+pub use secrets::{Secrets, SecretsSource};

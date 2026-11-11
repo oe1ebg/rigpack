@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/findings.schema.json",
+  "title": "conformance/check/<case>.findings.json: the expected result of `check` on one mutant",
+  "x-schema-version": "0.1.0",
+  "description": "The findings (SPEC R6) that strict check mode must report for the file or document next to it, in the order of the pack's check.json `conventions.order`. An implementation passes when its findings equal these in code, severity, rule, offset, region and path; the message is not compared.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "case",
+    "format",
+    "base",
+    "input",
+    "mutation",
+    "findings",
+    "schema_version"
+  ],
+  "properties": {
+    "case": {
+      "type": "string",
+      "description": "Name of the case; the mutant is <case>.<ext> next to this file."
+    },
+    "format": {
+      "type": "string",
+      "description": "Format key of fields.json of the checked file."
+    },
+    "base": {
+      "type": "string",
+      "description": "The valid conformance fixture the mutant was made from."
+    },
+    "input": {
+      "enum": [
+        "file",
+        "document"
+      ]
+    },
+    "mutation": {
+      "type": "string",
+      "description": "What was changed, in a sentence."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "rule",
+        "offset",
+        "region",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*[a-z]$",
+          "description": "A generic code of the kit or a code of the pack's check.json."
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ]
+        },
+        "rule": {
+          "type": "string",
+          "description": "The rule of check.json that produced it."
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Absolute file offset of the first byte the finding is about; null for a document."
+        },
+        "region": {
+          "type": "string",
+          "description": "Region key of fields.json (see check.json conventions.region) or a format key."
+        },
+        "path": {
+          "type": "string",
+          "description": "JSON path in the document, for findings about a document or a value of it."
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

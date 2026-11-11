@@ -1,0 +1,24 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "ranges": [
+  {
+   "key": "demo_image.vault_seen",
+   "format": "demo_image",
+   "layouts": [
+    "image"
+   ],
+   "kind": "unknown",
+   "seen": "zero or random",
+   "regions": [
+    "demo_image.vault"
+   ],
+   "offset": 68,
+   "size": 4,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

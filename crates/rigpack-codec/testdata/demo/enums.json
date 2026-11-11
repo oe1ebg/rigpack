@@ -1,0 +1,49 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "enums": [
+  {
+   "key": "demo.model",
+   "name": "Model",
+   "values": [
+    {
+     "value": 1,
+     "name": "D1"
+    },
+    {
+     "value": 2,
+     "name": "D2"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "demo.mode",
+   "name": "Mode",
+   "values": [
+    {
+     "value": 0,
+     "name": "FM"
+    },
+    {
+     "value": 1,
+     "name": "AM"
+    },
+    {
+     "value": 2,
+     "name": "USB"
+    }
+   ],
+   "raw_values": [
+    9
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}
