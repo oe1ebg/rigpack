@@ -14,14 +14,17 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 - **G3** rigpack enforces the radio-safety invariants. A pack supplies the rules, and no pack, binding, client or configuration can bypass the invariants.
 - **G4** The abstractions fit four protocol shapes: live per-memory command protocols, block-clone serial protocols, packet protocols over USB, and protocols that write a transformed image. The two synthetic packs cover all four shapes between them. The Hytera product confirms the shapes with a real radio before 1.0.
 - **G5** jayt switches to rigpack layer by layer, with its conformance suite unchanged and green.
+- **G6** rigpack covers every mechanism that the radios of both products need, listed in the capability matrix (R19), without an implementation for any one radio.
 
 ## Non-goals
 
 - No facts about real radios in rigpack: no Yaesu, Hytera or other vendor data, commands, layouts or fixtures. Those live in the products.
+- No reference to an oracle in any tracked file: no name, path, file or tool name, document title, session or capture identifier, and no quoted text (ADR 0009).
 - No support for radios of CHIRP or qdmr. Both projects are design references only, facts only, and no code or transcribed tables from them.
 - No pack or spec loaded at run time. Packs are linked at compile time.
 - No product of its own: rigpack ships no branded application, only libraries, shell crates, packages and the synthetic packs.
 - No real radio in tests or CI.
+- No firmware update. A device identity of a maintenance or update mode is recognised and refused.
 - No release to crates.io, PyPI or npmjs without the owner's explicit go.
 
 ## Context
@@ -35,6 +38,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
   - The gate's match kinds hard-code one wire layout. Packs supply matchers, and some radios also need a policy on the image itself.
   - The transport is a serial byte stream only. Packet and control-transfer transports are added.
 - **The Hytera product** is planned in its own repository. It uses rigpack from its first line and is the first real consumer that is not Yaesu.
+- **Oracles** (ADR 0009): the owner's private reference material for both radio families guides the design and local checks. The coordinator keeps its location in the git-ignored `.local/` brief. The capability matrix (`docs/CAPABILITIES.md`) states, in rigpack's own words, what both families need.
 
 ## Requirements
 
@@ -50,7 +54,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 | R8 | **Protocol framework** (`rigpack-proto`, sans-IO, no async, no I/O): the `Machine` trait with `start`, `feed`, `tick` and `disconnected`, returning actions (`Send`, `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, plus transport settings). Pluggable framers: terminator, length-prefixed, fixed-size. Two machine kinds: **block clone** (the plan comes from the spec, hooks are code) and **live memory** (one command per item). | The synthetic packs' machines reproduce their recorded frame sequences exactly. A timeout, NAK, short answer, checksum error and disconnect each end in the documented `Failed` reason. |
 | R9 | **Gate mechanism**: the read path admits only the pack's `read_allowlist`, the write path only its `write_set`, `deny` wins as in jayt, and opt-ins are declared. Match kinds: literal, portable regex, and a structured matcher (fields of a frame layout: command, address range, length bounds). Packs may add matchers. **Image-level write policy**: before a write machine builds frames, rigpack checks the image change against the pack's writable image ranges. A frame can reach a transport only as a value that the gate created. | For every synthetic pack, a test proves that every command outside the allowlist and every set form is refused before it reaches a transport. An image change outside the writable ranges is refused before any frame is built. 100% branch coverage of the gate. |
 | R10 | **Transports and driver** (`rigpack-io`): transport traits for byte streams and for packets, with control transfers. Implementations: serial; USB bulk behind a feature; a fake transport with a virtual clock; transcript record and replay; error injection. The driver enforces the write rules: dry run by default; a live write needs an explicit flag and a backup directory; a full backup read before every write; refusal on a model, image-size or firmware mismatch; read-back and compare after the write. | A write without the live flag sends nothing. A live write without a backup directory is refused. A read-back difference ends with the documented error. Each rule has a test with the fake radios. |
-| R11 | **Synthetic packs** in `packs/`, with made-up facts and deterministic fixtures from `tools/make_fixtures.py`. `toyclone`: a serial block-clone radio with an ident handshake, block read and write with checksum and ack, a fixed-layout image, and live-memory get and set. `toypacket`: a packet radio over a USB-bulk-like transport with binary frames, a length and checksum header, an image with a directory of runtime-sized tables, UTF-16 names, and a transformed image on write. Both have fake radios. | Regenerating the fixtures reproduces every file byte for byte, and `MANIFEST.json` matches. Each pack passes R4 to R10. |
+| R11 | **Synthetic packs** in `packs/`, with made-up facts and deterministic fixtures from `tools/make_fixtures.py`. `toyclone`: a serial block-clone radio with an ident handshake, block read and write with checksum and ack, a fixed-layout image, and live-memory get and set. `toypacket`: a packet radio over a USB-bulk-like transport with binary frames, a length and checksum header, an image with a directory of runtime-sized tables, UTF-16 names, and a transformed image on write. Both have fake radios. | Regenerating the fixtures reproduces every file byte for byte, and `MANIFEST.json` matches. Each pack passes R4 to R10. Between them, the two packs have a test for every row of the capability matrix (R19). |
 | R12 | **Bindings**: Python (PyO3, abi3) and wasm/JS (wasm-bindgen) crates that a product instantiates with its packs. The API follows the kit's binding API schema: detect, check, info, export, build, diff, dump, regions, document to and from YAML, lookup, channels and settings get and set, port classification, machines. TypeScript types are generated from the schemas. Transports: WebSerial, Node serial, WebUSB. | A test product with both synthetic packs builds a wheel and an npm package. The conformance harness runs over both. |
 | R13 | **CLI shell** (`rigpack-cli`, a library): the subcommands `detect`, `check`, `info`, `dump`, `diff`, `export`, `import`, `ports`, `identify`, `read`, `write`, `capture` and `mcp`, with jayt's exit codes and `--json`. A product sets the binary name and the packs, and a pack may add subcommands. | The test CLI runs every subcommand against the synthetic fixtures and fake radios. `write` without the live flag sends nothing. |
 | R14 | **MCP shell**: the jayt tool groups (files, lookup, radio read, radio write) and tiers. `--read-only` is the default. The write tools need `--allow-write`, `--backup-dir` and a plan token. Packs may add tools in a declared tier. | A stdio test lists the tools per flag and proves that every write tool is refused before any frame reaches the transport without its preconditions. |
@@ -58,6 +62,9 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 | R16 | **Tests and coverage**: jayt's two tiers (unit and integration) in every language. Every read, write and radio path has tests in both tiers. Floors: 90% line coverage for `rigpack-codec`, `rigpack-proto` and `rigpack-io`; 100% of the gate branches. | `tools/ci.sh --coverage` enforces the floors. `tools/ci.sh` (unit tier) finishes in under 5 minutes on a laptop. |
 | R17 | **Releases**: semver tags signed by the owner; GitHub Releases; npm packages to GitHub Packages; Cargo consumers pin a tag. Every GitHub Action is pinned to a full commit SHA. | A tag builds every artefact. A CI job fails on an action that is not pinned to a SHA. `docs/RELEASING.md` describes the flow. |
 | R18 | **Switchover support for jayt**: `docs/SWITCHOVER.md` lists jayt's frozen paths per layer and the steps to switch each layer. jayt gets the frozen-path list in its `AGENTS.md` and a `tools/ci.sh` check that fails on a commit that touches a frozen path without a `Kit-Port:` trailer. Those jayt changes are made in the jayt repository with the owner's go. | For each layer: jayt's full conformance suite and `tools/ci.sh --integration` pass with that layer from rigpack. Every fix in a frozen jayt path has a matching rigpack commit. |
+| R19 | **Capability matrix** `docs/CAPABILITIES.md`: one row per mechanism that the radios of either product need, in generic words without radio names. Each row names the layer, the requirement, the milestone and a toy test. The coordinator derives the rows from both oracles and checks them at every milestone. The row-to-oracle mapping stays in `.local/`. | Every row has a requirement and a milestone. At 1.0, every row has the status **covered** and a passing toy test. The coordinator's oracle check at each milestone finds no mechanism that is missing from the matrix. |
+| R20 | **Secret fields**: a field or region marked secret in the dictionary is redacted in every export. A lossless export writes secrets to a separate secrets document. Import merges the secrets document, takes the secrets from a given original file, or refuses. Secrets never appear in logs, errors or findings. | Tests for the three import cases. A grep of every export, log and finding of the secret test fixtures finds no secret value. |
+| R21 | **Table edits**: add, delete and reorder entries of a table, with every reference to them renumbered and derived values recomputed, as described by the dictionary (reference fields, sort rules, derived-field rules). | For each edit kind, a toy fixture edited through the API equals the expected fixture byte for byte. A reference that would dangle is refused with a finding. |
 
 ## Design
 
@@ -97,6 +104,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 - Conventional Commits. Agents commit locally without a signature, and the owner re-signs before any push. Ask before a push or a PR.
 - The repository is private. Nothing goes to public registries without the owner's go.
 - Data policy as in jayt: no real codeplugs, images, captures, vendor material, or anything from either product's oracle.
+- Oracle checks run only outside the repositories, from a scratch directory, and never write into an oracle tree. Results are recorded as pass/fail counts without naming the source.
 
 ## Glossary
 
@@ -115,6 +123,8 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | live-memory machine | a protocol machine that reads or sets one item per command |
 | image-level write policy | the check of an image change against a pack's writable ranges, before any frame is built |
 | lossless | every byte of a file is accounted for, and a rebuild is byte-identical |
+| oracle | the owner's private reference implementation and notes for one radio family. Consulted, never referenced (ADR 0009) |
+| capability matrix | `docs/CAPABILITIES.md`: the mechanisms that the radios of both products need, with their coverage (R19) |
 
 ## Risks
 
@@ -142,11 +152,11 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | Milestone | Content | Ends with |
 | --- | --- | --- |
 | K0 | Repository skeleton and tooling (R1), proposed ADRs: kit and packs, compile-time packs, seed and switchover, schema ownership, safety model, crate layout. | `tools/ci.sh` green; ADRs accepted by the owner |
-| K1 (first slice) | Seed (R2), the kit schemas (R3) and the codec layer: `rigpack-spec`, `rigpack-codec` (R4 to R7) with the `toyclone` file formats and fixtures | lossless round trip of every `toyclone` fixture; check fixtures pass; coverage floor met |
+| K1 (first slice) | Seed (R2), the kit schemas (R3) and the codec layer: `rigpack-spec`, `rigpack-codec` (R4 to R7, R20) with the `toyclone` file formats and fixtures; the capability matrix (R19) | lossless round trip of every `toyclone` fixture; check fixtures pass; coverage floor met |
 | S1 | jayt switchover of the codec layer, at a time the owner picks. The Hytera product starts on the kit | jayt suite green on the kit's codec |
 | K2 | `rigpack-proto`, `rigpack-io` (R8 to R10), both synthetic packs complete (R11) | frame sequences and error injection pass; gate refusal tests pass |
 | S2 | jayt switchover of the comms layer | jayt suite green, gate tests unchanged |
-| K3 | Bindings, CLI and MCP shells (R12 to R14), releases (R17) | test product builds wheel, npm package and CLI from the synthetic packs |
+| K3 | Table edits (R21), bindings, CLI and MCP shells (R12 to R14), releases (R17) | test product builds wheel, npm package and CLI from the synthetic packs |
 | K4 | UI shell (R15) | end-to-end UI test passes |
 | S3 | jayt switchover of the shells | jayt suite green |
 | 1.0 | The Hytera product reads a radio through the kit; schemas frozen for 1.0 | tagged `v1.0.0` |
@@ -174,4 +184,5 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 - Each requirement's acceptance criterion runs in `tools/ci.sh` (unit tier) or `tools/ci.sh --integration`.
 - The owner accepts the ADRs of K0 and each switchover (S1 to S3).
+- At the end of every milestone, the coordinator checks the capability matrix against both oracles and runs the local oracle checks that are reasonable for that milestone (ADR 0009). The result goes into `SPEC.notes.md` as pass/fail counts.
 - Before 1.0, the coordinator reviews the schemas against the four protocol shapes of G4. The review uses written paper specs from public facts, and those paper specs are not committed.

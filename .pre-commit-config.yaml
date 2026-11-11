@@ -1,7 +1,6 @@
 # Local hooks only: each calls a tool in tools/, so the hook, tools/ci.sh and CI share one definition.
 # Install once per clone: uvx pre-commit install
 # The deny-list hook needs RIGPACK_DENY_LIST in the environment (from the local brief in .local/). It fails when it is unset.
-# K1 adds the spec-check and fixtures hooks together with tools/spec_check.py and tools/make_fixtures.py.
 repos:
   - repo: local
     hooks:
@@ -23,6 +22,18 @@ repos:
         language: system
         pass_filenames: false
         files: ^docs/adr/
+      - id: spec-check
+        name: spec check (schemas, pack dictionaries, conformance documents)
+        entry: uv run -q --group dev tools/spec_check.py -q
+        language: system
+        pass_filenames: false
+        files: ^(spec/|packs/.*/spec/|packs/.*/src/|conformance/|tools/spec_check\.py)
+      - id: fixtures
+        name: conformance fixtures regenerate byte for byte (MANIFEST)
+        entry: uv run -q tools/make_fixtures.py --check
+        language: system
+        pass_filenames: false
+        files: ^(conformance/|tools/make_fixtures\.py)
       - id: no-radio-data
         name: no real radio files, images or captures
         entry: uv run -q tools/check_no_radio_data.py --staged

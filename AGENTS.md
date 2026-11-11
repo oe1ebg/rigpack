@@ -8,10 +8,10 @@ rigpack is a radio-neutral library and shell kit. Products (jayt for Yaesu, a la
 radios to it as compile-time **packs**. rigpack supplies the field codec, lossless documents, check framework,
 protocol machines, the safety gate mechanism, transports, bindings, a CLI, an MCP server and a UI.
 
-`SPEC.md` is the authority for scope, requirements (R1-R18), milestones and what the builder may decide alone.
+`SPEC.md` is the authority for scope, requirements (R1-R21), milestones and what the builder may decide alone.
 Read it before you start. `SPEC.notes.md` is the decision log: append to it, never rewrite history.
 
-**Status:** milestone K0 (skeleton and tooling). Nothing in `crates/`, `packages/`, `packs/` or `products/`
+**Status:** milestone K1 (seed, schemas, codec, toyclone). Nothing in `crates/`, `packages/`, `packs/` or `products/`
 may be started before the part of the spec it depends on exists.
 
 ## Repository layout (planned, see `docs/ARCHITECTURE.md`)
@@ -63,7 +63,10 @@ docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ### Data policy and oracles
 
 - Never commit real codeplugs, radio images, vendor material, captures, or anything derived from them. `conformance/` holds only synthetic data from `tools/make_fixtures.py`. `.gitignore` and `tools/check_no_radio_data.py` enforce this.
-- rigpack has no oracle of its own and no file may reference one. Both products keep their own private reference material. Both products' deny lists apply here through `RIGPACK_DENY_LIST`, set from the git-ignored `.local/` brief. The `deny-list` pre-commit hook and CI use it. A hit blocks the commit.
+- rigpack's design is guided by the owner's private reference material for both radio families: the **oracles** (ADR 0009). They are consulted, never referenced: no tracked file names an oracle, its paths, its file or tool names, its document titles or its session or capture identifiers, and no tracked file quotes it. The coordinator keeps their location in the git-ignored `.local/` brief.
+- What both families need is written down in rigpack's own generic words, without radio names, in `docs/CAPABILITIES.md` (SPEC R19). rigpack builds no implementation for any one radio.
+- Oracle checks run only outside the repositories, from a scratch directory. Never run uv, python, git or a build inside an oracle tree. Record results as pass/fail counts without naming the source.
+- `RIGPACK_DENY_LIST` combines both oracles' deny lists. It is set from the `.local/` brief (`source .local/deny_env.sh`). The `deny-list` pre-commit hook and CI use it. A hit blocks the commit.
 
 ### Conventions
 
@@ -87,4 +90,4 @@ docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 - **sonnet**: the default for real work: schemas, Rust modules against a written spec section, bindings, TypeScript, tests, docs, fixture generators.
 - **opus** (the coordinator): planning, splitting work, safety-relevant code (gate, write path, MCP gating), and every decision that goes back to the owner.
 
-Give each subagent the requirement ID, the exact spec section, absolute paths and the evidence standard. A subagent's findings are claims until checked.
+Give each subagent the requirement ID, the exact spec section, absolute paths and the evidence standard. A subagent's findings are claims until checked. A subagent gets an oracle location only when its task needs it, and then together with the deny lists.

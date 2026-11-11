@@ -12,3 +12,5 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0005](0005-kit-owns-schemas.md) | The kit owns the schemas, products own the radio dictionaries | accepted | 2026-11-10 |
 | [0006](0006-safety-mechanism-in-kit-rules-in-packs.md) | The kit enforces the safety invariants, packs supply the rules | accepted | 2026-11-10 |
 | [0007](0007-crate-and-package-layout.md) | Crate and package layout | accepted | 2026-11-10 |
+| [0008](0008-pack-interface.md) | The pack interface: a Spec value per pack and small traits | accepted | 2026-11-10 |
+| [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted | 2026-11-10 |
