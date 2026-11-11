@@ -1,0 +1,9 @@
+{
+ "format": "tc_image",
+ "layout": "b",
+ "model": "TC1C",
+ "model_status": "unverified",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "size": 3334
+}

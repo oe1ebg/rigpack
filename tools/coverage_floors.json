@@ -1,8 +1,40 @@
 {
-  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K0 has no measured code yet: K1 adds the rigpack-codec group, K2 adds rigpack-proto, rigpack-io and the gate at 100 percent.",
+  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 adds rigpack-proto, rigpack-io and the gate at 100 percent.",
   "floors": [],
   "rust": {
     "comment": "Line-coverage floors from the lcov of one cargo llvm-cov run over the unit and the integration tier. A group sums the lines of every file matching an include pattern and no exclude pattern. Test modules and test kits do not count.",
-    "floors": []
+    "floors": [
+      {
+        "name": "rigpack-codec",
+        "include": [
+          "crates/rigpack-codec/src/*.rs"
+        ],
+        "exclude": [
+          "*tests.rs",
+          "*/testkit.rs"
+        ],
+        "min": 90
+      },
+      {
+        "name": "rigpack-spec",
+        "include": [
+          "crates/rigpack-spec/src/*.rs"
+        ],
+        "exclude": [
+          "*tests.rs"
+        ],
+        "min": 90
+      },
+      {
+        "name": "toyclone",
+        "include": [
+          "packs/toyclone/src/*.rs"
+        ],
+        "exclude": [
+          "*tests.rs"
+        ],
+        "min": 90
+      }
+    ]
   }
 }

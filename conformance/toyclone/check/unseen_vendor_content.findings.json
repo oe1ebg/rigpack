@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "unseen_vendor_content",
+ "findings": [
+  {
+   "code": "known-undecoded",
+   "message": "unseen content",
+   "offset": 1724,
+   "region": "tc_image.vendor",
+   "rule": "unknown_range_nonzero",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "the vendor area holds content that no file had before",
+ "schema_version": "0.1.0"
+}

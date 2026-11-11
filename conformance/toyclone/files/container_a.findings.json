@@ -1,0 +1,9 @@
+{
+ "base": "container_a",
+ "case": "container_a",
+ "findings": [],
+ "format": "tc_container",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

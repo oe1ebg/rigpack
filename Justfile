@@ -9,6 +9,18 @@ default:
 ci *ARGS:
     tools/ci.sh {{ARGS}}
 
+# schemas, pack dictionaries and conformance documents (R3); needs the uv dev group (jsonschema)
+spec:
+    uv run --group dev tools/spec_check.py --kaitai
+
+# regenerate the synthetic conformance fixtures (conformance/, MANIFEST.json)
+fixtures:
+    uv run tools/make_fixtures.py
+
+# check that conformance/ is what the generator makes
+fixtures-check:
+    uv run tools/make_fixtures.py --check
+
 # install the pinned developer tools (cargo-llvm-cov, cargo-deny, wasm-pack, pnpm; versions in tools/build_deps.json)
 dev-tools:
     uv run tools/install_dev_tools.py

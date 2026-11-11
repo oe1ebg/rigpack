@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""Generate the synthetic conformance fixtures (SPEC R11): `conformance/toyclone/` and `conformance/MANIFEST.json`.
+
+Everything is invented here: the made-up radio TC-1, its callsign-free channel names, frequencies and codes. The bytes
+are built from the facts below, in Python, and the expected documents are built from the same description of the
+content, NOT by calling the Rust codec, so the codec and this generator check each other. The output is
+deterministic: no clock, no randomness (SOURCE_DATE_EPOCH is set to a fixed value anyway), no zlib compressor (the
+b64z form uses zlib stored blocks, whose bytes are the same on every platform).
+
+    make_fixtures.py            write conformance/
+    make_fixtures.py --check    regenerate in a temporary directory and compare with conformance/ (exit 1 on a difference)
+    make_fixtures.py --out DIR  write into DIR instead of conformance/
+
+The layout of the files (the same facts as packs/toyclone/spec/, written down a second time on purpose):
+
+    image, layout a (1734 bytes), layout b (3334 bytes):
+      0 header (24)  24 bitmaps (26)  50 settings (24)  74 settings copy (24)  98 channels (100 x 16 or 32)
+      then reserved (8, zero), spare (16, unused), vendor (12, unknown)
+    container (.tcx): header (20), blob (192), image, u16 little-endian sum of all bytes before it
+"""
+import argparse
+import binascii
+import hashlib
+import json
+import os
+import pathlib
+import struct
+import sys
+import tempfile
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
+
+SCHEMA_VERSION = '0.1.0'
+RADIO = 'TC-1'
+PACK = 'toyclone'
+HDR, BMP, SET, SLOTS = 24, 26, 24, 100
+OFF_HDR, OFF_BMP, OFF_SET = 0, 24, 50
+OFF_COPY, OFF_CH = 74, 98
+CHAN = {'a': 16, 'b': 32}
+CON_HDR, BLOB = 20, 192
+IMG_BASE = CON_HDR + BLOB  # 212
+PLACEHOLDER = b'<empty>\xff'
+VENDOR_SEEN = bytes.fromhex('00112233445566778899aabb')
+
+MODES = ['FM', 'NFM', 'AM', 'USB', 'LSB']
+TONE_MODES = ['off', 'tone', 'tsql', 'dcs']
+TONES = ['none', '67.0', '71.9', '74.4', '77.0', '88.5', '100.0', '123.0']
+BACKLIGHTS = ['off', 'low', 'high']
+MODELS = {'TC1A': ('a', 'verified'), 'TC1B': ('b', 'verified'), 'TC1C': ('b', 'unverified')}
+FIRMWARES = ('1.00', '1.01', '1.10')
+
+# severities and codes of the rules of packs/toyclone/spec/check.json
+SEVERITY = {
+    'structure': 'error', 'unknown-bytes': 'error', 'known-undecoded': 'warning', 'value': 'error',
+    'unknown-version': 'error', 'unverified-model': 'warning', 'unknown-model': 'warning',
+    'bad-checksum': 'error', 'bitmap-inconsistent': 'warning',
+}
+
+
+def layout_geometry(layout):
+    ch_end = OFF_CH + CHAN[layout] * SLOTS
+    return {'reserved': ch_end, 'spare': ch_end + 8, 'vendor': ch_end + 24, 'size': ch_end + 36}
+
+
+def region_key(name, layout):
+    return 'tc_image.%s%s' % (name, '' if layout == 'a' else '_b')
+
+
+# ---------------------------------------------------------------------------------------------- byte packers
+
+def bcd_be(n, size):
+    digits = '%0*d' % (size * 2, n)
+    if len(digits) != size * 2:
+        raise ValueError('%d does not fit %d bytes of BCD' % (n, size))
+    return bytes.fromhex(digits)
+
+
+def ascii_field(text, size, pad):
+    raw = bytes(0xDF if ch == '°' else ord(ch) for ch in text)
+    if len(raw) > size:
+        raise ValueError('%r is longer than %d' % (text, size))
+    return raw + bytes([pad]) * (size - len(raw))
+
+
+def digits_field(text, size):
+    nibbles = []
+    for ch in text:
+        nibbles.append(0xA if ch == '*' else 0xB if ch == '#' else int(ch))
+    if len(nibbles) > size * 2:
+        raise ValueError('digit string too long')
+    nibbles += [0xF] * (size * 2 - len(nibbles))
+    return bytes((nibbles[i] << 4) | nibbles[i + 1] for i in range(0, len(nibbles), 2))
+
+
+def utf16_field(text, size):
+    raw = text.encode('utf-16-le')
+    if len(raw) > size:
+        raise ValueError('label too long')
+    return raw + bytes(size - len(raw))
+
+
+def zlib_stored(data):
+    """A valid zlib stream made of stored blocks: the same bytes on every platform."""
+    out = bytearray(b'\x78\x01')
+    blocks = [data[i:i + 65535] for i in range(0, len(data), 65535)] or [b'']
+    for i, blk in enumerate(blocks):
+        out.append(1 if i == len(blocks) - 1 else 0)
+        out += struct.pack('<HH', len(blk), len(blk) ^ 0xFFFF) + blk
+    out += struct.pack('>I', zlib.adler32(data) & 0xFFFFFFFF)
+    return bytes(out)
+
+
+def b64z(data):
+    return binascii.b2a_base64(zlib_stored(data), newline=False).decode('ascii')
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------- content description
+
+def chan(rx=0, offset_khz=0, mode=0, high_power=False, scramble=False, busy_lock=False, tone_mode=0, tone=0,
+         name=None, group=0, talkback=False, priority=0, dtmf='', label='', resid=0):
+    """One channel slot. `name` None is the placeholder of an empty slot."""
+    return dict(rx=rx, offset_khz=offset_khz, mode=mode, high_power=high_power, scramble=scramble,
+                busy_lock=busy_lock, tone_mode=tone_mode, tone=tone, name=name, group=group, talkback=talkback,
+                priority=priority, dtmf=dtmf, label=label, resid=resid)
+
+
+def image(layout, model, channels, used, skip=(), firmware='1.01', beep=True, backlight=1, serial=1, build=1,
+          resid16=0, byte17=0, lock=1234, squelch=3, step_hz=12500, scan=(), scan_tail=b'', timeout_s=600,
+          title='Test', reserved=bytes(8), spare=bytes(16), vendor=bytes(12)):
+    return dict(layout=layout, model=model, channels=channels, used=sorted(used), skip=sorted(skip),
+                firmware=firmware, beep=beep, backlight=backlight, serial=serial, build=build, resid16=resid16,
+                byte17=byte17, lock=lock, squelch=squelch, step_hz=step_hz, scan=list(scan), scan_tail=scan_tail,
+                timeout_s=timeout_s, title=title, reserved=reserved, spare=spare, vendor=vendor)
+
+
+def channel_bytes(layout, c):
+    b = bytearray(CHAN[layout])
+    b[0:4] = bcd_be(c['rx'] // 10, 4)
+    b[4:6] = struct.pack('<H', c['offset_khz'] // 5)
+    b[6] = (c['mode'] | (8 if c['high_power'] else 0) | (0x10 if c['scramble'] else 0)
+            | (0x20 if c['busy_lock'] else 0) | (c['tone_mode'] << 6))
+    b[7] = c['tone']
+    b[8:16] = PLACEHOLDER if c['name'] is None else ascii_field(c['name'], 8, 0xFF)
+    if layout == 'b':
+        b[16] = c['group']
+        b[17] = (1 if c['talkback'] else 0) | (c['priority'] << 1) | (c['resid'] << 4)
+        b[18:24] = digits_field(c['dtmf'], 6)
+        b[24:32] = utf16_field(c['label'], 8)
+    return bytes(b)
+
+
+def bitmap_bytes(indexes, msb0, size=13):
+    b = bytearray(size)
+    for n in indexes:
+        b[n // 8] |= (0x80 >> (n % 8)) if msb0 else (1 << (n % 8))
+    return bytes(b)
+
+
+def image_bytes(im):
+    lay = im['layout']
+    geo = layout_geometry(lay)
+    buf = bytearray(geo['size'])
+    h = bytearray(HDR)
+    h[0:4] = b'TCIM'
+    h[4:8] = im['model'].encode('ascii')
+    h[8:16] = ascii_field(im['firmware'], 8, 0x20)
+    h[16] = (0x80 if im['beep'] else 0) | (im['resid16'] << 2) | im['backlight']
+    h[17] = im['byte17']
+    h[18:22] = struct.pack('>I', im['serial'])
+    h[22:24] = struct.pack('<H', im['build'])
+    buf[OFF_HDR:OFF_HDR + HDR] = h
+    buf[OFF_BMP:OFF_BMP + 13] = bitmap_bytes(im['used'], False)
+    buf[OFF_BMP + 13:OFF_BMP + 26] = bitmap_bytes(im['skip'], True)
+    s = bytearray(SET)
+    s[0:2] = bcd_be(im['lock'], 2)
+    s[2] = im['squelch']
+    s[3] = im['step_hz'] // 125
+    s[4] = len(im['scan'])
+    live = bytes(im['scan']) + im['scan_tail']
+    if len(live) > 8:
+        raise ValueError('scan list too long')
+    s[5:13] = live + bytes(8 - len(live))
+    s[13:15] = struct.pack('>H', im['timeout_s'] // 5)
+    s[15:24] = ascii_field(im['title'], 9, 0x20)
+    buf[OFF_SET:OFF_SET + SET] = s
+    buf[OFF_COPY:OFF_COPY + SET] = s
+    for i in range(SLOTS):
+        c = im['channels'].get(i, chan())
+        at = OFF_CH + i * CHAN[lay]
+        buf[at:at + CHAN[lay]] = channel_bytes(lay, c)
+    buf[geo['reserved']:geo['reserved'] + 8] = im['reserved']
+    buf[geo['spare']:geo['spare'] + 16] = im['spare']
+    buf[geo['vendor']:geo['vendor'] + 12] = im['vendor']
+    return bytes(buf)
+
+
+def container_bytes(im, version, tool, blob):
+    body = image_bytes(im)
+    h = bytearray(CON_HDR)
+    h[0:4] = b'TOYC'
+    h[4:6] = struct.pack('<H', version)
+    h[6:10] = im['model'].encode('ascii')
+    h[10:20] = ascii_field(tool, 10, 0x20)
+    return with_checksum(bytes(h) + blob + body + b'\0\0')
+
+
+def with_checksum(buf):
+    n = len(buf) - 2
+    return buf[:n] + struct.pack('<H', sum(buf[:n]) & 0xFFFF)
+
+
+# ---------------------------------------------------------------------------------------------- expected documents
+
+def segment(buf, start, end, min_zero=4):
+    """Pieces (offset, length, is_zero) of buf[start:end]: runs of at least min_zero zero bytes, and the rest."""
+    if end <= start:
+        return []
+    if not any(buf[start:end]):
+        return [(start, end - start, True)]
+    runs, i = [], start
+    while i < end:
+        if buf[i] == 0:
+            j = i
+            while j < end and buf[j] == 0:
+                j += 1
+            if j - i >= min_zero:
+                runs.append((i, j))
+            i = j
+        else:
+            i += 1
+    out, pos = [], start
+    for a, b in runs:
+        if a > pos:
+            out.append((pos, a - pos, False))
+        out.append((a, b - a, True))
+        pos = b
+    if pos < end:
+        out.append((pos, end - pos, False))
+    return out
+
+
+def unknown_entry(name, offset, chunk, zero):
+    e = {'name': name, 'offset': offset, 'length': len(chunk)}
+    if zero:
+        e['zero'] = True
+        e['sha256'] = sha(chunk)
+    else:
+        e['unknown_hex'] = chunk.hex()
+    return e
+
+
+def channel_doc(layout, i, c):
+    d = {
+        'index': i, 'rx_hz': c['rx'], 'offset_khz': c['offset_khz'],
+        'mode': MODES[c['mode']] if c['mode'] < len(MODES) else c['mode'],
+        'high_power': c['high_power'], 'scramble': c['scramble'], 'busy_lock': c['busy_lock'],
+        'tone_mode': TONE_MODES[c['tone_mode']], 'tone': TONES[c['tone']],
+        'name': c['name'],
+    }
+    if layout == 'b':
+        d.update(group=c['group'], talkback=c['talkback'], priority=c['priority'], dtmf=c['dtmf'], label=c['label'])
+    return d
+
+
+def image_doc(im, base, fmt, file_bytes, container=None):
+    """(plain document, extras, secrets) of an image at `base` of a file. extras are applied for lossless."""
+    lay = im['layout']
+    geo = layout_geometry(lay)
+    img = image_bytes(im)
+    settings = {
+        'lock_code': {'redacted': True}, 'squelch': im['squelch'], 'step_hz': im['step_hz'], 'scan_list': im['scan'],
+        'timeout_s': im['timeout_s'], 'title': im['title'],
+    }
+    if any(im['scan_tail']):
+        settings['scan_list_tail_hex'] = (im['scan_tail'] + bytes(8 - len(im['scan']) - len(im['scan_tail']))).hex()
+    doc = {
+        'radio': RADIO, 'pack': PACK, 'layout': lay,
+        'source': {'format': fmt, 'file': {'size': len(file_bytes), 'sha256': sha(file_bytes)}},
+    }
+    if container:
+        doc['container'] = container
+    doc['header'] = {
+        'magic': 'TCIM', 'model_code': im['model'], 'firmware': im['firmware'], 'beep': im['beep'],
+        'backlight': BACKLIGHTS[im['backlight']], 'serial': im['serial'], 'build': im['build'],
+    }
+    doc['slots'] = {'used': im['used'], 'skip': im['skip']}
+    doc['settings'] = settings
+    doc['channels'] = [channel_doc(lay, i, im['channels'].get(i, chan())) for i in range(SLOTS)]
+    extras = {}
+    if im['resid16'] or im['byte17']:
+        h = bytearray(HDR)
+        h[16] = im['resid16'] << 2
+        h[17] = im['byte17']
+        extras['header.unknown_hex'] = bytes(h).hex()
+    if lay == 'b':
+        for i in range(SLOTS):
+            c = im['channels'].get(i, chan())
+            if c['resid']:
+                r = bytearray(32)
+                r[17] = c['resid'] << 4
+                extras['channels.%d.unknown_hex' % i] = bytes(r).hex()
+    entries = []
+    for name in ('reserved', 'spare', 'vendor'):
+        at = geo[name]
+        size = {'reserved': 8, 'spare': 16, 'vendor': 12}[name]
+        for off, ln, zero in segment(img, at, at + size):
+            entries.append(unknown_entry(name, base + off, img[off:off + ln], zero))
+    secrets = {'settings.lock_code': im['lock']}
+    return doc, extras, entries, secrets
+
+
+def apply_extras(doc, extras, entries):
+    out = json.loads(json.dumps(doc))
+    for path, value in extras.items():
+        node = out
+        parts = path.split('.')
+        for p in parts[:-1]:
+            node = node[int(p)] if isinstance(node, list) else node[p]
+        node[parts[-1]] = value
+    if entries:
+        out['unknown_hex'] = entries
+    return out
+
+
+def expected_for_image(im, fname):
+    data = image_bytes(im)
+    doc, extras, entries, secrets = image_doc(im, 0, 'tc_image', data)
+    return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
+
+
+def expected_for_container(im, version, tool, blob, fname):
+    data = container_bytes(im, version, tool, blob)
+    cont = {'magic': 'TOYC', 'version': version, 'model_code': im['model'], 'tool_version': tool}
+    doc, extras, entries, secrets = image_doc(im, IMG_BASE, 'tc_container', data, container=cont)
+    blob_entry = {'name': 'blob', 'offset': CON_HDR, 'length': BLOB}
+    if any(blob):
+        blob_entry['b64z'] = b64z(blob)
+    else:
+        blob_entry.update(zero=True, sha256=sha(blob))
+    entries = [blob_entry] + entries
+    return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
+
+
+def secrets_doc(doc, secrets):
+    return {'radio': RADIO, 'source': doc['source'], 'secrets': secrets}
+
+
+def detect_doc(data, fmt, layout, model):
+    return {'pack': PACK, 'format': fmt, 'layout': layout, 'radio': RADIO, 'size': len(data), 'model': model,
+            'model_status': MODELS[model][1] if model in MODELS else 'unknown'}
+
+
+def findings_doc(case, fmt, base, mutation, findings):
+    rows = sorted(findings, key=lambda f: (f['offset'], f['code'], f['rule'], f['region']))
+    return {'case': case, 'format': fmt, 'base': base, 'input': 'file', 'mutation': mutation,
+            'findings': rows, 'schema_version': SCHEMA_VERSION}
+
+
+def finding(code, rule, offset, region, message):
+    return {'code': code, 'severity': SEVERITY[code], 'rule': rule, 'offset': offset, 'region': region,
+            'message': message}
+
+
+# ---------------------------------------------------------------------------------------------- the fixtures
+
+def fixture_images():
+    """name -> image description, for the raw images."""
+    basic_channels = {
+        0: chan(rx=446006250, offset_khz=0, mode=1, tone_mode=1, tone=3, name='Home'),
+        1: chan(rx=145500000, offset_khz=600, mode=0, high_power=True, tone_mode=2, tone=5, name='Relay 7'),
+        2: chan(rx=430125000, offset_khz=7600, mode=0, scramble=True, busy_lock=True, tone=1, name='Peak 1°C'),
+        3: chan(rx=118250000, mode=2, name='Air'),
+        4: chan(rx=14250000, mode=3, tone_mode=0, name='Net 20m'),
+        5: chan(rx=7100000, mode=4, name='Net 40m'),
+        9: chan(rx=144800000, mode=7, name='Raw 7'),
+        20: chan(rx=433500000, offset_khz=0, mode=0, name='Old one'),   # a stale slot: not in the used bitmap
+        40: chan(rx=446093750, mode=1, tone_mode=3, tone=7, name='Hill'),
+    }
+    used_a = {0, 1, 2, 3, 4, 5, 9, 40}
+    a_basic = image('a', 'TC1A', basic_channels, used_a, skip={3, 9}, firmware='1.01', beep=True, backlight=1,
+                    serial=20260307, build=4242, resid16=5, byte17=0, lock=1234, squelch=3, step_hz=7500,
+                    scan=[0, 1, 40], scan_tail=bytes([17]), timeout_s=600, title='Home base',
+                    spare=bytes(range(1, 17)), vendor=VENDOR_SEEN)
+    a_empty = image('a', 'TC1A', {}, set(), firmware='1.00', beep=False, backlight=0, serial=1, build=1,
+                    lock=42, squelch=0, step_hz=12500, scan=[], timeout_s=0, title='')
+    edited = dict(basic_channels)
+    edited[2] = chan(rx=430125000, offset_khz=7600, mode=0, scramble=True, busy_lock=True, tone=1, name='Peak 2°C')
+    a_edit = dict(a_basic, channels=edited)
+    b_channels = {
+        0: chan(rx=446006250, mode=1, tone_mode=1, tone=2, name='Base', group=3, talkback=True, priority=5,
+                dtmf='*123#', label='Tür1', resid=0xA),
+        1: chan(rx=145600000, offset_khz=600, mode=0, high_power=True, name='Relay 1', group=15, dtmf='0123456789#*',
+                label='R1'),
+        2: chan(rx=433000000, mode=0, name='Peak 3°C', label='Gipf'),
+        5: chan(rx=144300000, mode=3, name='SSB', priority=7, resid=1),
+        30: chan(rx=145000000, mode=0, name='Stale b', group=2, dtmf='555', label='old'),  # stale: not used
+    }
+    b_basic = image('b', 'TC1B', b_channels, {0, 1, 2, 5}, skip={1}, firmware='1.10', beep=True, backlight=2,
+                    serial=99887766, build=7, resid16=0x1F, byte17=0x80, lock=7, squelch=9, step_hz=25000,
+                    scan=[0, 1, 2, 5], timeout_s=30, title='Mobile 2', spare=bytes(16), vendor=bytes(12))
+    b_unver = image('b', 'TC1C', {0: chan(rx=446006250, mode=1, name='New one', label='N')}, {0}, firmware='1.10',
+                    serial=5, build=9, lock=9999, step_hz=6250, scan=[0], title='Newer')
+    return {'image_a_basic': a_basic, 'image_a_empty': a_empty, 'image_a_edit': a_edit,
+            'image_b_basic': b_basic, 'image_b_unverified': b_unver}
+
+
+def blob_pattern(n):
+    return bytes((i // 8) % 251 for i in range(n))
+
+
+def build_fixtures():
+    """-> {relative path: bytes} of every conformance file of toyclone."""
+    files = {}
+
+    def put_json(path, obj):
+        files[path] = (json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+
+    def put_fixture(name, ext, data, plain, lossless, secrets, detect, findings):
+        base = 'toyclone/files/' + name
+        files[base + ext] = data
+        put_json(base + '.plain.json', plain)
+        put_json(base + '.lossless.json', lossless)
+        put_json(base + '.secrets.json', secrets)
+        put_json(base + '.detect.json', detect)
+        put_json(base + '.findings.json', findings)
+
+    images = fixture_images()
+    for name, im in images.items():
+        data, plain, lossless, sec = expected_for_image(im, name)
+        found = []
+        if im['model'] == 'TC1C':
+            found.append(finding('unverified-model', 'model_status', 4, 'tc_image', 'model code is not verified'))
+        put_fixture(name, '.tcimg', data, plain, lossless, sec, detect_doc(data, 'tc_image', im['layout'], im['model']),
+                    findings_doc(name, 'tc_image', name, 'none', found))
+    blob = blob_pattern(BLOB)
+    conts = {
+        'container_a': (images['image_a_basic'], 1, 'TCW 2.1.0'),
+        'container_b': (images['image_b_basic'], 2, 'TCW 2.2.0'),
+    }
+    for name, (im, version, tool) in conts.items():
+        data, plain, lossless, sec = expected_for_container(im, version, tool, blob, name)
+        put_fixture(name, '.tcx', data, plain, lossless, sec, detect_doc(data, 'tc_container', im['layout'], im['model']),
+                    findings_doc(name, 'tc_container', name, 'none', []))
+
+    # ---- check mutants
+    def mutant(case, ext, fmt, base, data, mutation, found):
+        files['toyclone/check/' + case + ext] = data
+        put_json('toyclone/check/' + case + '.findings.json', findings_doc(case, fmt, base, mutation, found))
+
+    def edit(data, at, value):
+        b = bytearray(data)
+        b[at:at + len(value)] = value
+        return bytes(b)
+
+    a = image_bytes(images['image_a_basic'])
+    b = image_bytes(images['image_b_basic'])
+    ga, gb = layout_geometry('a'), layout_geometry('b')
+    mutant('zero_region_nonzero', '.tcimg', 'tc_image', 'image_a_basic', edit(a, ga['reserved'] + 3, b'\x7e'),
+           'a non-zero byte in the reserved zero region',
+           [finding('unknown-bytes', 'zero_range_nonzero', ga['reserved'] + 3, 'tc_image.reserved', 'non-zero byte')])
+    at = OFF_CH + 2 * 16 + 6
+    mutant('enum_out_of_range', '.tcimg', 'tc_image', 'image_a_basic', edit(a, at, bytes([(a[at] & ~7) | 5])),
+           'the mode code of channel 2 is 5, outside the table',
+           [finding('value', 'field_value', at, 'tc_image.channels', 'mode code 5')])
+    mutant('truncated', '.tcimg', 'tc_image', 'image_a_basic', a[:-10], 'the last 10 bytes are cut off',
+           [finding('structure', 'size', len(a) - 10, 'tc_image', 'missing bytes')])
+    mutant('trailing_bytes', '.tcimg', 'tc_image', 'image_a_basic', a + bytes(5), 'five bytes appended',
+           [finding('structure', 'size', len(a), 'tc_image', 'trailing bytes')])
+    c_a = container_bytes(images['image_a_basic'], 1, 'TCW 2.1.0', blob)
+    bad = bytearray(c_a)
+    bad[-1] ^= 0xFF
+    mutant('bad_checksum', '.tcx', 'tc_container', 'container_a', bytes(bad), 'the last byte of the checksum is flipped',
+           [finding('bad-checksum', 'tc_checksum', len(c_a) - 2, 'tc_container.checksum', 'sum differs')])
+    mutant('unknown_firmware', '.tcimg', 'tc_image', 'image_a_basic', edit(a, 8, ascii_field('9.99', 8, 0x20)),
+           'the firmware string is 9.99',
+           [finding('unknown-version', 'known_version', 8, 'tc_image.header', 'firmware 9.99 not known')])
+    mutant('skip_without_used', '.tcimg', 'tc_image', 'image_a_basic', edit(a, OFF_BMP + 13 + 7, bytes([a[OFF_BMP + 13 + 7] | 0x10])),
+           'slot 59 is in the skip bitmap but not in the used bitmap',
+           [finding('bitmap-inconsistent', 'tc_bitmap', OFF_BMP + 13 + 7, 'tc_image.bitmaps', 'skipped, not used')])
+    used70 = OFF_BMP + 70 // 8
+    mutant('used_but_empty', '.tcimg', 'tc_image', 'image_b_basic', edit(b, used70, bytes([b[used70] | (1 << (70 % 8))])),
+           'slot 70 is in the used bitmap but holds the placeholder name',
+           [finding('bitmap-inconsistent', 'tc_bitmap', used70, 'tc_image.bitmaps', 'used, empty')])
+    c_b = container_bytes(images['image_b_basic'], 2, 'TCW 2.2.0', blob)
+    mutant('container_version', '.tcx', 'tc_container', 'container_b', with_checksum(edit(c_b, 4, struct.pack('<H', 9))),
+           'the container version is 9 (checksum fixed)',
+           [finding('unknown-version', 'known_version', 4, 'tc_container.header', 'version 9 not known')])
+    mutant('settings_copy_differs', '.tcimg', 'tc_image', 'image_a_basic', edit(a, OFF_COPY + 5, bytes([a[OFF_COPY + 5] ^ 0x01])),
+           'a byte of the settings copy differs from the settings',
+           [finding('structure', 'tc_copy', OFF_COPY + 5, 'tc_image.settings_copy', 'copy differs')])
+    mutant('unseen_vendor_content', '.tcimg', 'tc_image', 'image_a_basic', edit(a, ga['vendor'], bytes([0, 0, 9, 9] + [0] * 8)),
+           'the vendor area holds content that no file had before',
+           [finding('known-undecoded', 'unknown_range_nonzero', ga['vendor'] + 2, 'tc_image.vendor', 'unseen content')])
+    mutant('unknown_model', '.tcimg', 'tc_image', 'image_a_basic', edit(a, 4, b'TC9Z'), 'the model code is TC9Z',
+           [finding('unknown-model', 'model_unknown', 4, 'tc_image', 'model code not listed')])
+    mutant('container_image_zero_nonzero', '.tcx', 'tc_container', 'container_a',
+           with_checksum(edit(c_a, IMG_BASE + ga['reserved'] + 1, b'\x01')),
+           'a non-zero byte in the reserved zero region of the embedded image (checksum fixed)',
+           [finding('unknown-bytes', 'zero_range_nonzero', IMG_BASE + ga['reserved'] + 1, 'tc_image.reserved', 'non-zero byte')])
+    mutant('b_vendor_and_enum', '.tcimg', 'tc_image', 'image_b_basic',
+           edit(edit(b, OFF_CH + 1 * 32 + 7, bytes([9])), gb['reserved'], b'\x01'),
+           'tone code 9 of channel 1 and a non-zero byte in the reserved region (layout b)',
+           [finding('value', 'field_value', OFF_CH + 32 + 7, 'tc_image.channels_b', 'tone code 9'),
+            finding('unknown-bytes', 'zero_range_nonzero', gb['reserved'], 'tc_image.reserved_b', 'non-zero byte')])
+
+    # ---- normalisation cases (F16): the made-up vendor program accepts only some steps
+    allowed = [5000, 6250, 10000, 12500, 20000, 25000]
+
+    def nearest(x):
+        return min(allowed, key=lambda a: (abs(a - x), a))
+
+    for name, x, text in (('step_between', 7500, 'a step between two allowed values'),
+                          ('step_allowed', 6250, 'a step that is allowed'),
+                          ('step_tie', 8125, 'a step exactly between two allowed values: the smaller one'),
+                          ('step_above', 30000, 'a step above the largest allowed value')):
+        to = nearest(x)
+        put_json('toyclone/normalisation/%s.json' % name, {
+            'rule': 'writer_step', 'target': 'TC Writer (made up)', 'description': text,
+            'document': {'settings': {'step_hz': x}}, 'expected': {'settings': {'step_hz': to}},
+            'notes': [] if to == x else ['settings.step_hz: %d -> %d' % (x, to)],
+            'schema_version': SCHEMA_VERSION})
+    return files
+
+
+def manifest(files):
+    rows = {p: {'size': len(d), 'sha256': sha(d)} for p, d in sorted(files.items())}
+    obj = {
+        'comment': 'Synthetic conformance data, generated by tools/make_fixtures.py. Every file is made up. '
+                   'tools/make_fixtures.py --check regenerates it and compares.',
+        'generator': 'tools/make_fixtures.py',
+        'files': rows,
+    }
+    return (json.dumps(obj, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+
+def generate():
+    files = build_fixtures()
+    out = dict(files)
+    out['MANIFEST.json'] = manifest(files)
+    return out
+
+
+def write_tree(files, dest):
+    dest = pathlib.Path(dest)
+    for rel, data in files.items():
+        p = dest / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+
+
+def read_tree(root):
+    root = pathlib.Path(root)
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob('*')) if p.is_file()}
+
+
+def compare(expected, actual):
+    """Problems between the generated files and a tree on disk."""
+    problems = []
+    for rel in sorted(set(expected) | set(actual)):
+        if rel not in actual:
+            problems.append('missing: ' + rel)
+        elif rel not in expected:
+            problems.append('not generated: ' + rel)
+        elif expected[rel] != actual[rel]:
+            problems.append('differs: ' + rel)
+    return problems
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--check', action='store_true', help='regenerate in a temporary directory and compare')
+    ap.add_argument('--out', default=str(ROOT / 'conformance'), help='directory to write (default: conformance/)')
+    args = ap.parse_args(argv)
+    files = generate()
+    if args.check:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(files, tmp)
+            fresh = read_tree(tmp)
+        problems = compare(fresh, read_tree(args.out) if pathlib.Path(args.out).is_dir() else {})
+        for p in problems:
+            print(p)
+        if problems:
+            print('conformance/ is not what tools/make_fixtures.py generates: run it and commit the result')
+            return 1
+        print('conformance: %d files, all as generated' % len(fresh))
+        return 0
+    out = pathlib.Path(args.out)
+    if out.is_dir():
+        # remove generated files that are no longer generated, so that the tree equals the generator's output
+        for rel in set(read_tree(out)) - set(files) - {'MANIFEST.json'}:
+            (out / rel).unlink()
+    write_tree(files, out)
+    print('wrote %d files to %s' % (len(files) + 1, out))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

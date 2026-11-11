@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "unknown_firmware",
+ "findings": [
+  {
+   "code": "unknown-version",
+   "message": "firmware 9.99 not known",
+   "offset": 8,
+   "region": "tc_image.header",
+   "rule": "known_version",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "the firmware string is 9.99",
+ "schema_version": "0.1.0"
+}

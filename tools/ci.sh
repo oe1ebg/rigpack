@@ -40,8 +40,9 @@ if [ -d tools/tests ]; then
 else skip "no tool tests yet"; fi
 
 step "spec"
-# K1 adds tools/spec_check.py. --kaitai compiles the .ksy files and decodes every fixture with the generated parser
-if [ -f tools/spec_check.py ] && ls spec/dictionary/*.json >/dev/null 2>&1; then uv run --group dev tools/spec_check.py --kaitai; else skip "no spec check or dictionary files yet"; fi
+# schemas and versions, the dictionaries of every pack (packs/*/spec), the conformance documents. --kaitai compiles the
+# .ksy files of the packs when there are some and kaitai-struct-compiler is installed
+if [ -f tools/spec_check.py ] && ls packs/*/spec/fields.json >/dev/null 2>&1; then uv run --group dev tools/spec_check.py --kaitai; else skip "no spec check or pack dictionaries yet"; fi
 
 step "fixtures"
 if [ -f conformance/MANIFEST.json ] && [ -f tools/make_fixtures.py ]; then uv run tools/make_fixtures.py --check; else skip "no fixtures yet"; fi
@@ -54,7 +55,7 @@ else skip "no docs generator or spec yet"; fi
 step "rust"
 if [ -f Cargo.toml ]; then
   cargo fmt --all -- --check
-  cargo clippy --workspace --all-targets -- -D warnings
+  cargo clippy --workspace --all-targets --all-features -- -D warnings
   if [ "$COVERAGE" = 1 ]; then
     # one measured run over the selected tiers (unit, plus integration when asked) -> one lcov. Floors: tools/coverage_floors.json
     mkdir -p coverage; rm -f coverage/rust.lcov

@@ -1,0 +1,26 @@
+{
+ "base": "image_b_basic",
+ "case": "b_vendor_and_enum",
+ "findings": [
+  {
+   "code": "value",
+   "message": "tone code 9",
+   "offset": 137,
+   "region": "tc_image.channels_b",
+   "rule": "field_value",
+   "severity": "error"
+  },
+  {
+   "code": "unknown-bytes",
+   "message": "non-zero byte",
+   "offset": 3298,
+   "region": "tc_image.reserved_b",
+   "rule": "zero_range_nonzero",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "tone code 9 of channel 1 and a non-zero byte in the reserved region (layout b)",
+ "schema_version": "0.1.0"
+}

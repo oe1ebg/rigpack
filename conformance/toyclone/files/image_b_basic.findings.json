@@ -1,0 +1,9 @@
+{
+ "base": "image_b_basic",
+ "case": "image_b_basic",
+ "findings": [],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "settings_copy_differs",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "copy differs",
+   "offset": 79,
+   "region": "tc_image.settings_copy",
+   "rule": "tc_copy",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "a byte of the settings copy differs from the settings",
+ "schema_version": "0.1.0"
+}

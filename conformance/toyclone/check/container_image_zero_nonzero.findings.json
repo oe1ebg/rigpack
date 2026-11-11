@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "container_image_zero_nonzero",
+ "findings": [
+  {
+   "code": "unknown-bytes",
+   "message": "non-zero byte",
+   "offset": 1911,
+   "region": "tc_image.reserved",
+   "rule": "zero_range_nonzero",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_container",
+ "input": "file",
+ "mutation": "a non-zero byte in the reserved zero region of the embedded image (checksum fixed)",
+ "schema_version": "0.1.0"
+}

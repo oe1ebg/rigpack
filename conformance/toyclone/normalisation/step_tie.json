@@ -1,0 +1,19 @@
+{
+ "description": "a step exactly between two allowed values: the smaller one",
+ "document": {
+  "settings": {
+   "step_hz": 8125
+  }
+ },
+ "expected": {
+  "settings": {
+   "step_hz": 6250
+  }
+ },
+ "notes": [
+  "settings.step_hz: 8125 -> 6250"
+ ],
+ "rule": "writer_step",
+ "schema_version": "0.1.0",
+ "target": "TC Writer (made up)"
+}

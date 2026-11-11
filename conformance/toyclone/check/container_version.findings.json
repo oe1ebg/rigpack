@@ -1,0 +1,18 @@
+{
+ "base": "container_b",
+ "case": "container_version",
+ "findings": [
+  {
+   "code": "unknown-version",
+   "message": "version 9 not known",
+   "offset": 4,
+   "region": "tc_container.header",
+   "rule": "known_version",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_container",
+ "input": "file",
+ "mutation": "the container version is 9 (checksum fixed)",
+ "schema_version": "0.1.0"
+}

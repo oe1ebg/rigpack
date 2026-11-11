@@ -1,0 +1,25 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "date": "2026-11-10",
+ "radios": [
+  "TC-1"
+ ],
+ "models": [
+  {
+   "code": "TC1A",
+   "name": "TC-1 small",
+   "verified": true
+  },
+  {
+   "code": "TC1B",
+   "name": "TC-1 extended",
+   "verified": true
+  },
+  {
+   "code": "TC1C",
+   "name": "TC-1 extended, newer",
+   "verified": false
+  }
+ ]
+}

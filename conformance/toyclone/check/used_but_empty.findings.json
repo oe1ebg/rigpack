@@ -1,0 +1,18 @@
+{
+ "base": "image_b_basic",
+ "case": "used_but_empty",
+ "findings": [
+  {
+   "code": "bitmap-inconsistent",
+   "message": "used, empty",
+   "offset": 32,
+   "region": "tc_image.bitmaps",
+   "rule": "tc_bitmap",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "slot 70 is in the used bitmap but holds the placeholder name",
+ "schema_version": "0.1.0"
+}
