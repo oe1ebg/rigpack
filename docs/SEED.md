@@ -2,6 +2,7 @@
 
 The kit's first code is a copy of the radio-neutral modules of jayt, generalised (SPEC R2, ADR 0004, ADR 0010).
 This file covers the codec layer. The comms layer (K2) and the shell layer (K3) get their own seed SHA here.
+The freeze and the switchover steps per layer are in [SWITCHOVER.md](SWITCHOVER.md).
 
 - **Source:** jayt at commit `645c729`, read with `git show` from the sibling repository. No history was copied.
 - **Method:** the seeded files were copied, then every use of the global spec, of a fixed file name, of a radio
