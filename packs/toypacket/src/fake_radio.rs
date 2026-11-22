@@ -1,0 +1,265 @@
+//! A sans-IO fake TP-1 (made up): it takes one OUT packet and returns its IN answer. It holds an image, a password and
+//! an identity (normal or maintenance), and it knows the programming mode:
+//!
+//! * a wrong password is refused, and so is every command before the enter (and the maintenance mode);
+//! * `ident` answers the class (normal or maintenance), the model code and the firmware of the image header;
+//! * `read` and `read entry` answer from the image;
+//! * `announce` opens a buffer of the announced length; `write` fills it at the block's address; a block that leaves
+//!   the buffer is refused;
+//! * `leave` decompresses the stream and installs the image only when exactly the announced length arrived and the
+//!   result has the announced image length; otherwise it is refused and the image stays as it was.
+//!
+//! Error injection: no answer, a short answer, a wrong checksum, a refusal or a disconnect, at the packet with a
+//! given index. The fake holds no clock and does no I/O.
+
+use crate::image::read_layout;
+use crate::proto::{
+    answer, checksum, cmd, mode, CLASS_MAINTENANCE, CLASS_NORMAL, PASSWORD, SELECTOR, STATUS_NAK,
+    STATUS_OK, SYNC,
+};
+use crate::seal::decompress;
+use crate::tp_spec;
+
+/// Who the radio says it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    /// The normal identity.
+    Normal,
+    /// The maintenance identity (refused by every machine of the pack).
+    Maintenance,
+}
+
+/// An injected error, applied to the answer of the packet with this index (0 is the first packet the radio gets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// No error.
+    None,
+    /// The radio does not answer.
+    NoAnswer(usize),
+    /// Only the first half of the answer arrives.
+    ShortAnswer(usize),
+    /// The last byte (the checksum) of the answer is wrong.
+    BadChecksum(usize),
+    /// The radio refuses the command.
+    Nak(usize),
+    /// The radio is gone.
+    Disconnect(usize),
+}
+
+/// What the radio does with a packet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// The IN packet.
+    Packet(Vec<u8>),
+    /// Nothing comes back.
+    Silence,
+    /// The radio is gone.
+    Gone,
+}
+
+/// The fake TP-1.
+#[derive(Debug, Clone)]
+pub struct FakeRadio {
+    image: Vec<u8>,
+    password: Vec<u8>,
+    who: Who,
+    fault: Fault,
+    packets: usize,
+    entered: bool,
+    announced: Option<(usize, usize)>,
+    stream: Vec<u8>,
+    received: usize,
+    clock: Option<u16>,
+}
+
+fn word(b: &[u8]) -> usize {
+    b.iter().fold(0, |a, &x| (a << 8) | usize::from(x))
+}
+
+impl FakeRadio {
+    /// A radio holding `image`, with the made-up password of the pack.
+    pub fn new(image: Vec<u8>, who: Who) -> FakeRadio {
+        FakeRadio::with_password(image, who, PASSWORD)
+    }
+
+    /// A radio with another password (the machines of the pack then fail at the enter step).
+    pub fn with_password(image: Vec<u8>, who: Who, password: &[u8]) -> FakeRadio {
+        FakeRadio {
+            image,
+            password: password.to_vec(),
+            who,
+            fault: Fault::None,
+            packets: 0,
+            entered: false,
+            announced: None,
+            stream: Vec::new(),
+            received: 0,
+            clock: None,
+        }
+    }
+
+    /// The same radio with an injected error.
+    pub fn with_fault(mut self, fault: Fault) -> FakeRadio {
+        self.fault = fault;
+        self
+    }
+
+    /// The image the radio holds now.
+    pub fn image(&self) -> &[u8] {
+        &self.image
+    }
+
+    /// True while the radio is in programming mode.
+    pub fn entered(&self) -> bool {
+        self.entered
+    }
+
+    /// The minute of the day the clock was last set to.
+    pub fn clock(&self) -> Option<u16> {
+        self.clock
+    }
+
+    /// How many packets the radio has received.
+    pub fn packets(&self) -> usize {
+        self.packets
+    }
+
+    /// One OUT packet in, the IN answer out.
+    pub fn handle(&mut self, packet: &[u8]) -> Reply {
+        let index = self.packets;
+        self.packets += 1;
+        let (command, answered) = match self.respond(packet) {
+            Some(r) => r,
+            None => return Reply::Silence,
+        };
+        let mut reply = answered;
+        match self.fault {
+            Fault::NoAnswer(i) if i == index => return Reply::Silence,
+            Fault::Disconnect(i) if i == index => return Reply::Gone,
+            Fault::ShortAnswer(i) if i == index => reply.truncate(reply.len() / 2),
+            Fault::BadChecksum(i) if i == index => {
+                let last = reply.len() - 1;
+                reply[last] ^= 0xFF;
+            }
+            Fault::Nak(i) if i == index => reply = answer(command, STATUS_NAK, &[]),
+            _ => {}
+        }
+        Reply::Packet(reply)
+    }
+
+    fn nak(command: u16) -> Option<(u16, Vec<u8>)> {
+        Some((command, answer(command, STATUS_NAK, &[])))
+    }
+
+    fn respond(&mut self, packet: &[u8]) -> Option<(u16, Vec<u8>)> {
+        let n = packet.len();
+        if n < 11 || packet[0] != SYNC || word(&packet[1..3]) + 4 != n {
+            return None;
+        }
+        if checksum(&packet[..n - 1]) != packet[n - 1] {
+            return None;
+        }
+        let p = &packet[3..n - 1];
+        let command = word(&p[..2]) as u16;
+        if p[2] != SELECTOR {
+            return Self::nak(command);
+        }
+        let md = p[3];
+        let ok = |body: &[u8]| Some((command, answer(command, STATUS_OK, body)));
+        if command == cmd::ENTER {
+            let good = md == mode::PROGRAMMING && p.len() >= 8 && p[8..] == self.password[..];
+            return if good {
+                self.entered = true;
+                ok(&[])
+            } else {
+                Self::nak(command)
+            };
+        }
+        if !self.entered {
+            return Self::nak(command);
+        }
+        match command {
+            cmd::IDENT => {
+                let class = match self.who {
+                    Who::Normal => CLASS_NORMAL,
+                    Who::Maintenance => CLASS_MAINTENANCE,
+                };
+                let mut body = vec![class];
+                body.extend_from_slice(self.image.get(4..16).unwrap_or(&[0; 12]));
+                ok(&body)
+            }
+            cmd::READ if p.len() == 8 => {
+                let (a, l) = (word(&p[4..6]), word(&p[6..8]));
+                match self.image.get(a..a + l) {
+                    Some(data) if l > 0 => {
+                        let mut body = p[4..8].to_vec();
+                        body.extend_from_slice(data);
+                        ok(&body)
+                    }
+                    _ => Self::nak(command),
+                }
+            }
+            cmd::READ_ENTRY if p.len() == 7 => match self.entry(p[4], word(&p[5..7])) {
+                Some(record) => {
+                    let mut body = p[4..7].to_vec();
+                    body.push(record.len() as u8);
+                    body.extend_from_slice(&record);
+                    ok(&body)
+                }
+                None => Self::nak(command),
+            },
+            cmd::ANNOUNCE if p.len() == 12 => {
+                let (t, i) = (word(&p[4..8]), word(&p[8..12]));
+                if t == 0 || i == 0 {
+                    return Self::nak(command);
+                }
+                self.announced = Some((t, i));
+                self.stream = vec![0; t];
+                self.received = 0;
+                ok(&[])
+            }
+            cmd::WRITE if p.len() >= 8 && p.len() == 8 + word(&p[6..8]) => {
+                let (a, l) = (word(&p[4..6]), word(&p[6..8]));
+                match self.announced {
+                    Some((t, _)) if l > 0 && a + l <= t => {
+                        self.stream[a..a + l].copy_from_slice(&p[8..]);
+                        self.received += l;
+                        ok(&p[4..8])
+                    }
+                    _ => Self::nak(command),
+                }
+            }
+            cmd::LEAVE if p.len() == 8 && md == mode::NORMAL => {
+                if let Some((t, i)) = self.announced.take() {
+                    let image = decompress(&self.stream, i).ok().filter(|im| im.len() == i);
+                    match image {
+                        Some(im) if self.received == t => self.image = im,
+                        _ => {
+                            self.stream.clear();
+                            return Self::nak(command);
+                        }
+                    }
+                    self.stream.clear();
+                }
+                self.entered = false;
+                ok(&[])
+            }
+            cmd::CLOCK if p.len() == 8 && word(&p[4..6]) < 1440 => {
+                self.clock = Some(word(&p[4..6]) as u16);
+                ok(&[])
+            }
+            _ => Self::nak(command),
+        }
+    }
+
+    /// The record `entry` of the table `table` of the image, by the directory.
+    fn entry(&self, table: u8, entry: usize) -> Option<Vec<u8>> {
+        let layout = read_layout(tp_spec(), &self.image).ok()?;
+        let e = layout.entries.iter().find(|e| e.id == i64::from(table))?;
+        if entry >= e.count || e.record_size > 255 {
+            return None;
+        }
+        let at = e.offset + entry * e.record_size;
+        self.image.get(at..at + e.record_size).map(<[u8]>::to_vec)
+    }
+}

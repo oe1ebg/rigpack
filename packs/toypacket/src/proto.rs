@@ -1,0 +1,502 @@
+//! The made-up packet protocol of the TP-1 (`spec/protocol.json` is its single definition): the machines of a
+//! programming session over USB packets. The spec holds the framing of the answers, the steps with their timeouts,
+//! the sequences, the block plan, the gate rules and the image policy; this module holds the hooks in code: the frame
+//! builders, the answer checks and the three machines. Every byte value, text and number is invented.
+//!
+//! A frame is one packet: `A5 len(2, be) payload chk`, where `len` is the payload length and `chk` the sum of all
+//! bytes before it, modulo 256. The payload of a request is `cmd(2, be) selector mode address(2) length(2) data`
+//! (the read-entry request has `table entry(2)` and the announce request `transfer_length(4) image_length(4)` instead
+//! of address and length). The payload of an answer is `cmd|0x8000 selector status body`; status `00` is good and
+//! `15` is a refusal.
+//!
+//! A run enters programming mode with the password, reads the ident, does its work and leaves programming mode:
+//!
+//! * [`read_image`]: the whole image by address, in blocks of the block size.
+//! * [`read_entries`]: table records by (table id, entry id); the outcome is `Values` with the key `<table>/<id>` and
+//!   the record bytes as a hex string.
+//! * [`write_image`]: only from an [`ApprovedImage`]. It reads the full backup, emits `SaveBackup`, compresses the
+//!   image with the pack's canonical run-length scheme, announces the transfer length and the image length, sends
+//!   the compressed stream in blocks (an address and a length of a write block address the stream, not the image)
+//!   and leaves; the radio installs the image when it leaves.
+//!
+//! A radio that answers the ident with the maintenance identity ends every run with `unexpected-answer` at the ident
+//! step; nothing but the enter and the ident frame has been sent.
+
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
+use rigpack_proto::machine::{Core, Flow, Resolved};
+use rigpack_proto::plan::SequenceKind;
+use rigpack_proto::{
+    Action, AnswerError, ApprovedImage, Block, Millis, Outcome, ProtoError, Protocol, Reason,
+};
+
+use crate::seal::compress;
+use crate::tp_spec;
+
+/// The name of the session bound that caps the end of a read block: the size of the image.
+pub const IMAGE_LENGTH: &str = "image_length";
+/// The name of the session bound that caps the end of a stream block: the transfer length.
+pub const TRANSFER_LENGTH: &str = "transfer_length";
+/// The sync byte of every packet.
+pub const SYNC: u8 = 0xA5;
+/// The constant selector of every inner message.
+pub const SELECTOR: u8 = 0x7A;
+/// The status byte of a good answer.
+pub const STATUS_OK: u8 = 0x00;
+/// The status byte of a refusal.
+pub const STATUS_NAK: u8 = 0x15;
+/// The ident class of a radio in its normal identity.
+pub const CLASS_NORMAL: u8 = 0x01;
+/// The ident class of a radio in its maintenance identity (refused by every machine of the pack).
+pub const CLASS_MAINTENANCE: u8 = 0x7E;
+/// The made-up password that enters programming mode.
+pub const PASSWORD: &[u8] = b"tp-pw1";
+
+/// The command codes of the requests (an answer carries the code with the top bit set).
+pub mod cmd {
+    /// Enter a mode (the mode field says which).
+    pub const ENTER: u16 = 0x5001;
+    /// Leave programming mode.
+    pub const LEAVE: u16 = 0x5002;
+    /// Ask for the identity.
+    pub const IDENT: u16 = 0x5003;
+    /// Read a block of the image by address.
+    pub const READ: u16 = 0x5101;
+    /// Read one table record by table id and entry id.
+    pub const READ_ENTRY: u16 = 0x5102;
+    /// Announce a transfer.
+    pub const ANNOUNCE: u16 = 0x5201;
+    /// Write a block of the compressed stream.
+    pub const WRITE: u16 = 0x5202;
+    /// Set the clock (needs the opt-in `tp_clock`).
+    pub const CLOCK: u16 = 0x5301;
+}
+
+/// The values of the mode field.
+pub mod mode {
+    /// The plain mode of every command except enter.
+    pub const NORMAL: u8 = 0x00;
+    /// Programming mode (enter).
+    pub const PROGRAMMING: u8 = 0x50;
+    /// Maintenance mode (enter): denied by the gate.
+    pub const MAINTENANCE: u8 = 0x4D;
+    /// An unsafe mode value of leave: denied by the gate.
+    pub const UNSAFE_LEAVE: u8 = 0xEE;
+}
+
+/// The sum of the bytes, modulo 256.
+pub fn checksum(data: &[u8]) -> u8 {
+    data.iter().fold(0u8, |a, &b| a.wrapping_add(b))
+}
+
+/// The packet around `payload`.
+pub fn packet(payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![SYNC, (payload.len() >> 8) as u8, payload.len() as u8];
+    f.extend_from_slice(payload);
+    f.push(checksum(&f));
+    f
+}
+
+/// A request packet with the standard inner message: command, selector, mode, address, length and data.
+pub fn message(command: u16, mode: u8, address: u16, length: u16, data: &[u8]) -> Vec<u8> {
+    let mut p = command.to_be_bytes().to_vec();
+    p.extend_from_slice(&[SELECTOR, mode]);
+    p.extend_from_slice(&address.to_be_bytes());
+    p.extend_from_slice(&length.to_be_bytes());
+    p.extend_from_slice(data);
+    packet(&p)
+}
+
+/// The request that reads one table record.
+pub fn entry_message(table: u8, entry: u16) -> Vec<u8> {
+    let mut p = cmd::READ_ENTRY.to_be_bytes().to_vec();
+    p.extend_from_slice(&[SELECTOR, mode::NORMAL, table]);
+    p.extend_from_slice(&entry.to_be_bytes());
+    packet(&p)
+}
+
+/// The announce request: the length of the compressed stream and the length of the image.
+pub fn announce_message(transfer_length: u32, image_length: u32) -> Vec<u8> {
+    let mut p = cmd::ANNOUNCE.to_be_bytes().to_vec();
+    p.extend_from_slice(&[SELECTOR, mode::NORMAL]);
+    p.extend_from_slice(&transfer_length.to_be_bytes());
+    p.extend_from_slice(&image_length.to_be_bytes());
+    packet(&p)
+}
+
+/// The answer packet of a radio: the request's command with the top bit set, the selector, the status and the body.
+pub fn answer(command: u16, status: u8, body: &[u8]) -> Vec<u8> {
+    let mut p = (command | 0x8000).to_be_bytes().to_vec();
+    p.extend_from_slice(&[SELECTOR, status]);
+    p.extend_from_slice(body);
+    packet(&p)
+}
+
+/// The body of a good answer to `command`, or why the answer is refused: a wrong checksum, a refusal of the radio, or
+/// a complete answer of the wrong form.
+pub fn check_answer(command: u16, frame: &[u8]) -> Result<&[u8], AnswerError> {
+    let n = frame.len();
+    if n < 8 {
+        return Err(AnswerError::Unexpected);
+    }
+    if checksum(&frame[..n - 1]) != frame[n - 1] {
+        return Err(AnswerError::Checksum);
+    }
+    let payload = &frame[3..n - 1];
+    if frame[0] != SYNC
+        || payload[..2] != (command | 0x8000).to_be_bytes()
+        || payload[2] != SELECTOR
+    {
+        return Err(AnswerError::Unexpected);
+    }
+    match payload[3] {
+        STATUS_OK => Ok(&payload[4..]),
+        STATUS_NAK => Err(AnswerError::Nak),
+        _ => Err(AnswerError::Unexpected),
+    }
+}
+
+/// The protocol of the pack, parsed once from its `protocol.json`.
+pub fn protocol() -> &'static Protocol {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    P.get_or_init(|| Protocol::from_spec(tp_spec()).expect("the toypacket protocol is valid"))
+}
+
+/// The hex text of bytes.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+enum Job {
+    Read,
+    Entries(Vec<(u8, u16)>),
+    Write(ApprovedImage),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    Enter,
+    Ident,
+    Read(usize),
+    Entry(usize),
+    Announce,
+    Stream(usize),
+    Leave,
+}
+
+/// A toypacket machine: [`read_image`], [`read_entries`] or [`write_image`].
+pub struct TpMachine {
+    core: Core,
+    job: Job,
+    phase: Phase,
+    blocks: Vec<Block>,
+    image: Vec<u8>,
+    stream: Vec<Block>,
+    compressed: Vec<u8>,
+    values: Vec<(String, Value)>,
+    enter: Resolved,
+    ident: Resolved,
+    read: Option<Resolved>,
+    entry: Option<Resolved>,
+    announce: Option<Resolved>,
+    write: Option<Resolved>,
+    leave: Resolved,
+}
+
+impl TpMachine {
+    fn build(sequence: &str, job: Job) -> Result<TpMachine, ProtoError> {
+        let p = protocol();
+        let seq = p.sequence(sequence, SequenceKind::Packet)?;
+        let step = |s: &str| -> Result<Option<Resolved>, ProtoError> {
+            seq.steps
+                .iter()
+                .any(|x| x == s)
+                .then(|| p.resolve(s))
+                .transpose()
+        };
+        let need = |s: &str| -> Result<Resolved, ProtoError> {
+            step(s)?.ok_or_else(|| ProtoError::Spec {
+                step: sequence.to_string(),
+                message: format!("the sequence has no step {s:?}"),
+            })
+        };
+        let plan = p.block_plan()?;
+        let blocks = if matches!(job, Job::Entries(_)) {
+            Vec::new()
+        } else {
+            plan.read.clone()
+        };
+        Ok(TpMachine {
+            core: Core::new(p.clone()),
+            image: vec![0; plan.image_size],
+            blocks,
+            enter: need("enter")?,
+            ident: need("ident")?,
+            leave: need("leave")?,
+            read: if matches!(job, Job::Entries(_)) {
+                None
+            } else {
+                Some(need("read_block")?)
+            },
+            entry: if matches!(job, Job::Entries(_)) {
+                Some(need("read_entry")?)
+            } else {
+                None
+            },
+            announce: if matches!(job, Job::Write(_)) {
+                Some(need("announce")?)
+            } else {
+                None
+            },
+            write: if matches!(job, Job::Write(_)) {
+                Some(need("write_block")?)
+            } else {
+                None
+            },
+            job,
+            phase: Phase::Enter,
+            stream: Vec::new(),
+            compressed: Vec::new(),
+            values: Vec::new(),
+        })
+    }
+
+    fn progress(out: &mut Vec<Action>, step: &str, done: usize, total: usize) {
+        out.push(Action::Progress {
+            step: step.to_string(),
+            done,
+            total,
+        });
+    }
+
+    fn go(&mut self, phase: Phase, now: Millis, out: &mut Vec<Action>) {
+        self.phase = phase;
+        match phase {
+            Phase::Enter => {
+                let f = message(
+                    cmd::ENTER,
+                    mode::PROGRAMMING,
+                    0,
+                    PASSWORD.len() as u16,
+                    PASSWORD,
+                );
+                self.core.send(out, now, &self.enter, f, None, (None, None));
+            }
+            Phase::Ident => {
+                let f = message(cmd::IDENT, mode::NORMAL, 0, 0, &[]);
+                self.core.send(out, now, &self.ident, f, None, (None, None));
+            }
+            Phase::Read(i) => match self.blocks.get(i).copied() {
+                Some(b) => {
+                    let f = message(
+                        cmd::READ,
+                        mode::NORMAL,
+                        b.address as u16,
+                        b.length as u16,
+                        &[],
+                    );
+                    if let Some(step) = &self.read {
+                        self.core
+                            .send(out, now, step, f, None, (Some(b.address), None));
+                    }
+                }
+                None => match &self.job {
+                    Job::Write(a) => {
+                        out.push(Action::SaveBackup(a.backup().to_vec()));
+                        self.compressed = compress(a.image());
+                        let size = self.blocks.first().map_or(1, |b| b.length);
+                        self.stream = (0..self.compressed.len())
+                            .step_by(size)
+                            .map(|a| Block {
+                                address: a as u32,
+                                length: size.min(self.compressed.len() - a),
+                            })
+                            .collect();
+                        let f =
+                            announce_message(self.compressed.len() as u32, a.image().len() as u32);
+                        if let Some(step) = &self.announce {
+                            self.phase = Phase::Announce;
+                            self.core.send(out, now, step, f, None, (None, None));
+                        }
+                    }
+                    _ => self.go(Phase::Leave, now, out),
+                },
+            },
+            Phase::Entry(i) => match self.job_entry(i) {
+                Some((t, e)) => {
+                    let f = entry_message(t, e);
+                    if let Some(step) = &self.entry {
+                        let key = format!("{t}/{e}");
+                        self.core.send(out, now, step, f, None, (None, Some(&key)));
+                    }
+                }
+                None => self.go(Phase::Leave, now, out),
+            },
+            Phase::Announce => {}
+            Phase::Stream(i) => match self.stream.get(i).copied() {
+                Some(b) => {
+                    let a = b.address as usize;
+                    let f = message(
+                        cmd::WRITE,
+                        mode::NORMAL,
+                        b.address as u16,
+                        b.length as u16,
+                        &self.compressed[a..a + b.length],
+                    );
+                    if let Some(step) = &self.write {
+                        self.core
+                            .send(out, now, step, f, None, (Some(b.address), None));
+                    }
+                }
+                None => self.go(Phase::Leave, now, out),
+            },
+            Phase::Leave => {
+                let f = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
+                self.core.send(out, now, &self.leave, f, None, (None, None));
+            }
+        }
+    }
+
+    fn job_entry(&self, i: usize) -> Option<(u8, u16)> {
+        match &self.job {
+            Job::Entries(list) => list.get(i).copied(),
+            _ => None,
+        }
+    }
+
+    fn judge(&mut self, frame: &[u8]) -> Result<(), AnswerError> {
+        match self.phase {
+            Phase::Enter => check_answer(cmd::ENTER, frame).map(|_| ()),
+            Phase::Ident => {
+                let body = check_answer(cmd::IDENT, frame)?;
+                if body.len() == 13 && body[0] == CLASS_NORMAL {
+                    Ok(())
+                } else {
+                    Err(AnswerError::Unexpected)
+                }
+            }
+            Phase::Read(i) => {
+                let b = self.blocks[i];
+                let a = b.address as usize;
+                let body = check_answer(cmd::READ, frame)?;
+                let head = message_head(b.address as u16, b.length as u16);
+                if body.len() != 4 + b.length || body[..4] != head {
+                    return Err(AnswerError::Unexpected);
+                }
+                if let Job::Write(approved) = &self.job {
+                    if approved.backup()[a..a + b.length] != body[4..] {
+                        return Err(AnswerError::Unexpected);
+                    }
+                }
+                self.image[a..a + b.length].copy_from_slice(&body[4..]);
+                Ok(())
+            }
+            Phase::Entry(i) => {
+                let (t, e) = self.job_entry(i).unwrap_or_default();
+                let body = check_answer(cmd::READ_ENTRY, frame)?;
+                let ok = body.len() >= 4
+                    && body[0] == t
+                    && body[1..3] == e.to_be_bytes()
+                    && body.len() == 4 + body[3] as usize;
+                if !ok {
+                    return Err(AnswerError::Unexpected);
+                }
+                self.values
+                    .push((format!("{t}/{e}"), Value::from(hex(&body[4..]))));
+                Ok(())
+            }
+            Phase::Announce => match check_answer(cmd::ANNOUNCE, frame)? {
+                [] => Ok(()),
+                _ => Err(AnswerError::Unexpected),
+            },
+            Phase::Stream(i) => {
+                let b = self.stream[i];
+                let body = check_answer(cmd::WRITE, frame)?;
+                if body == message_head(b.address as u16, b.length as u16) {
+                    Ok(())
+                } else {
+                    Err(AnswerError::Unexpected)
+                }
+            }
+            Phase::Leave => match check_answer(cmd::LEAVE, frame)? {
+                [] => Ok(()),
+                _ => Err(AnswerError::Unexpected),
+            },
+        }
+    }
+}
+
+fn message_head(address: u16, length: u16) -> [u8; 4] {
+    let (a, l) = (address.to_be_bytes(), length.to_be_bytes());
+    [a[0], a[1], l[0], l[1]]
+}
+
+impl Flow for TpMachine {
+    fn core(&mut self) -> &mut Core {
+        &mut self.core
+    }
+
+    fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
+        if let Job::Write(a) = &self.job {
+            if a.image().len() != self.image.len() {
+                self.core
+                    .fail_at(out, Reason::ImageSize, "image_size", None, None);
+                return;
+            }
+        }
+        self.core.configure(out);
+        self.go(Phase::Enter, now, out);
+    }
+
+    fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
+        if let Err(e) = self.judge(&frame) {
+            self.core.fail(out, Reason::from(e));
+            return;
+        }
+        let next = match self.phase {
+            Phase::Enter => Phase::Ident,
+            Phase::Ident if matches!(self.job, Job::Entries(_)) => Phase::Entry(0),
+            Phase::Ident => Phase::Read(0),
+            Phase::Read(i) => {
+                Self::progress(out, "read_block", i + 1, self.blocks.len());
+                Phase::Read(i + 1)
+            }
+            Phase::Entry(i) => Phase::Entry(i + 1),
+            Phase::Announce => Phase::Stream(0),
+            Phase::Stream(i) => {
+                Self::progress(out, "write_block", i + 1, self.stream.len());
+                Phase::Stream(i + 1)
+            }
+            Phase::Leave => {
+                let outcome = match &self.job {
+                    Job::Read => Outcome::Image(std::mem::take(&mut self.image)),
+                    Job::Entries(_) => Outcome::Values(std::mem::take(&mut self.values)),
+                    Job::Write(_) => Outcome::Completed,
+                };
+                self.core.finish(out, outcome);
+                return;
+            }
+        };
+        self.go(next, now, out);
+    }
+}
+
+/// A machine that reads the whole image from the radio (sequence `tp_read_image`).
+pub fn read_image() -> Result<TpMachine, ProtoError> {
+    TpMachine::build("tp_read_image", Job::Read)
+}
+
+/// A machine that reads the table records `entries` (table id, entry id) from the radio (sequence
+/// `tp_read_entries`). The outcome is `Values`: the key `<table>/<id>` and the record bytes as hex.
+pub fn read_entries(entries: &[(u8, u16)]) -> Result<TpMachine, ProtoError> {
+    TpMachine::build("tp_read_entries", Job::Entries(entries.to_vec()))
+}
+
+/// A machine that writes an approved image to the radio (sequence `tp_write_image`). There is no constructor that
+/// takes raw image bytes: the image policy of the pack approves the image against its backup first
+/// ([`crate::driver::approve`]).
+pub fn write_image(image: ApprovedImage) -> Result<TpMachine, ProtoError> {
+    TpMachine::build("tp_write_image", Job::Write(image))
+}

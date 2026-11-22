@@ -1,0 +1,139 @@
+//! The TP-1 as a [`DriverPack`] (ADR 0014): what the radio-neutral driver of `rigpack-io` needs from this pack.
+//!
+//! * The identity of an image: the model code and the firmware of its header, and the size of the pack's read plan.
+//!   An image without the magic, of another size than the plan, or with a model code the spec does not list (the
+//!   maintenance identity is one) has none.
+//! * The read machine is [`crate::proto::read_image`]; the write machine is [`crate::proto::write_image`], which takes
+//!   only an [`ApprovedImage`] ([`approve`] is the way to one).
+//! * The gate session targets the identity's model and carries two static session bounds: `image_length`, the size of
+//!   the image, and `transfer_length`, the worst-case size of its compressed stream. A write run narrows
+//!   `transfer_length` to the announced length (see [`gate`]); a bound only narrows.
+//! * The regions are those the spec lists for `tp_image` (the regions of an image that has run-time tables are
+//!   found from its directory, see `TpImage`).
+
+use std::sync::OnceLock;
+
+use rigpack_proto::{
+    ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, ProtoError, Session,
+};
+use rigpack_spec::{ModelStatus, Region};
+
+use crate::gate::TpGate;
+use crate::proto::{protocol, read_image, write_image, IMAGE_LENGTH, TRANSFER_LENGTH};
+use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
+
+/// The text of a header field of the image, if the bytes hold it.
+fn header_text<'a>(image: &'a [u8], key: &str) -> Option<&'a str> {
+    let f = tp_spec().field(key)?;
+    std::str::from_utf8(image.get(f.offset..f.offset + f.size)?).ok()
+}
+
+/// The size of the plan's image.
+fn image_size() -> usize {
+    protocol().block_plan().map_or(0, |p| p.image_size)
+}
+
+/// The worst-case size of the compressed stream of an image of `size` bytes: literal tokens only, one control byte
+/// for every 128 bytes.
+pub fn worst_case_stream(size: usize) -> usize {
+    size + size.div_ceil(128)
+}
+
+/// The identity of a TP-1 image: model code, firmware (without its padding) and the size of the plan's image. A
+/// maintenance-identity image has none.
+pub fn identity(image: &[u8]) -> Option<Identity> {
+    let spec = tp_spec();
+    if !image.starts_with(IMAGE_MAGIC) || image.len() != image_size() {
+        return None;
+    }
+    let model = header_text(image, "tp.header.model_code")?;
+    if spec.model_status(model) == ModelStatus::Unknown {
+        return None;
+    }
+    let firmware = header_text(image, "tp.header.firmware")?;
+    Some(Identity {
+        model: model.to_string(),
+        firmware: firmware.trim_end().to_string(),
+        size: image_size(),
+    })
+}
+
+/// The session bounds of every driver session: the image size and the worst-case stream size of it.
+fn bounds() -> &'static [(&'static str, u64)] {
+    static B: OnceLock<[(&'static str, u64); 2]> = OnceLock::new();
+    B.get_or_init(|| {
+        let size = image_size();
+        [
+            (IMAGE_LENGTH, size as u64),
+            (TRANSFER_LENGTH, worst_case_stream(size) as u64),
+        ]
+    })
+}
+
+/// The regions the spec lists for `tp_image`.
+fn regions() -> &'static [Region] {
+    static R: OnceLock<Vec<Region>> = OnceLock::new();
+    R.get_or_init(|| {
+        let mut v: Vec<Region> = tp_spec().regions_of(IMAGE, "main").cloned().collect();
+        v.sort_by_key(|r| r.offset);
+        v
+    })
+}
+
+/// Approve `image` against `backup` with the image policy of the pack: the only way to an [`ApprovedImage`], and so
+/// to [`write_image`]. A change outside the writable ranges, in a preserved part or in a record the backup marks as
+/// radio-owned is refused here, before any machine or frame exists.
+pub fn approve(backup: &[u8], image: Vec<u8>) -> Result<ApprovedImage, ProtoError> {
+    Ok(ImagePolicy::<TpGate>::load()?.approve(backup, image)?)
+}
+
+/// The gate of `path` for the toypacket pack type, with the enabled opt-ins, an optional target identity (a model
+/// code), the session bound `image_length` set to the size of the plan's image and, when given, the session bound
+/// `transfer_length` (a write run passes the announced length; without it the gate has no such bound and refuses a
+/// stream block).
+pub fn gate(
+    path: GatePath,
+    opt_ins: &[&str],
+    target: Option<&str>,
+    transfer_length: Option<u64>,
+) -> Result<Gate<TpGate>, ProtoError> {
+    let mut bounds = vec![(IMAGE_LENGTH, image_size() as u64)];
+    bounds.extend(transfer_length.map(|t| (TRANSFER_LENGTH, t)));
+    Gate::new(
+        path,
+        &Session {
+            opt_ins,
+            target,
+            bounds: &bounds,
+        },
+    )
+}
+
+impl DriverPack for TpGate {
+    fn identity(image: &[u8]) -> Option<Identity> {
+        identity(image)
+    }
+
+    fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        read_image().map(|m| Box::new(m) as _)
+    }
+
+    fn write_machine(
+        _identity: &Identity,
+        image: ApprovedImage,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        write_image(image).map(|m| Box::new(m) as _)
+    }
+
+    fn session(identity: &Identity) -> Session<'_> {
+        Session {
+            opt_ins: &[],
+            target: Some(&identity.model),
+            bounds: bounds(),
+        }
+    }
+
+    fn regions(_identity: &Identity) -> &'static [Region] {
+        regions()
+    }
+}

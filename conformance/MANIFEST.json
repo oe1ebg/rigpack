@@ -724,6 +724,70 @@
   "toypacket/files/image_c_narrow.tpimg": {
    "sha256": "4b336324220c66706e3d4ddc07353c0f4ed35d3ad371ac322554616e19311d19",
    "size": 136
+  },
+  "toypacket/gate/corpus.json": {
+   "sha256": "e5fcfa8a9566b6807b518215bd63b2a768700a6f0144e63660aa437c2ceeaa60",
+   "size": 367995
+  },
+  "toypacket/proto/error_checksum.json": {
+   "sha256": "cd41f106fad1302f3a9cef994930256fd5b610b2355ff534f5b5df6186f70832",
+   "size": 996
+  },
+  "toypacket/proto/error_disconnect.json": {
+   "sha256": "8ccddf23c04382f18b6d2deea3a49745d726e8ae1369b0ea89b37e6926c10a46",
+   "size": 848
+  },
+  "toypacket/proto/error_nak.json": {
+   "sha256": "34d13e018c2b571417dfb1b42ca6fdb3d1164aeb42bc89996108f1d7c8d9a199",
+   "size": 852
+  },
+  "toypacket/proto/error_password.json": {
+   "sha256": "0c637af863fa816552789fa153cdf1365156976cac6d081b5afcd17045e2f8b1",
+   "size": 387
+  },
+  "toypacket/proto/error_short_answer.json": {
+   "sha256": "8839a2247dc2b57920cca45bcaa3f6f9b512a83240eba0b364fe296da82ee8e4",
+   "size": 954
+  },
+  "toypacket/proto/error_timeout.json": {
+   "sha256": "cd6d5d2067589bf2391274827d73995d24465d97ccfb947a6a645d1749cd142b",
+   "size": 827
+  },
+  "toypacket/proto/maintenance_read.json": {
+   "sha256": "b9db74f50eb2525cd0729ec821ffb014e3870485b09d931818916b12e34c98fc",
+   "size": 609
+  },
+  "toypacket/proto/maintenance_write.json": {
+   "sha256": "5ca9395b7bfd8ed97f3550f9a86eff416b71f02395aad319bdb11276d76b8749",
+   "size": 694
+  },
+  "toypacket/proto/radio_edit.tpimg": {
+   "sha256": "c4cdbbe89174b4e523ead1855d3d17ab33fb62ec8db02521faf0a61b80643424",
+   "size": 172
+  },
+  "toypacket/proto/radio_maint.tpimg": {
+   "sha256": "be3417ee8ea19ce7bfd0d28ef67277eebd450c2526f1745d66d55fa133a404dd",
+   "size": 172
+  },
+  "toypacket/proto/radio_maint_edit.tpimg": {
+   "sha256": "43c3811a1ec388fe9849651aed5024740d31d2df08768c99857a66756ddb06d3",
+   "size": 172
+  },
+  "toypacket/proto/radio_normal.tpimg": {
+   "sha256": "1dc3d5fdee357761d250330957684958d632a6fef4d57345f5aee73e73aba894",
+   "size": 172
+  },
+  "toypacket/proto/read_entries.json": {
+   "sha256": "5bf9f177b393609e0b288810fc9896d7078e078ce543d809df37c9fc508ff695",
+   "size": 1543
+  },
+  "toypacket/proto/read_image.json": {
+   "sha256": "0445b7c49b0bbb9a7d56f1f3ccd4001de5edb038fc048d597fc2305304e60e43",
+   "size": 1307
+  },
+  "toypacket/proto/write_image.json": {
+   "sha256": "40c4a941690eab69db12b3e2f841a8b1b53965e0c98fce342cce901884a91cdc",
+   "size": 2197
   }
  },
  "generator": "tools/make_fixtures.py"

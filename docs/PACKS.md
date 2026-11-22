@@ -244,7 +244,8 @@ the block address or the item key.
 ### USB settings (schema 0.3.0)
 
 A pack whose radio talks over USB bulk endpoints adds the optional `usb` object to `protocol.json` (schema
-`protocol.schema.json` 0.3.0; the serial `transport` object stays required). `rigpack-proto` loads it into
+`protocol.schema.json` 0.3.0; since 0.3.1 the serial `transport` object is optional when `usb` is present, see the
+toypacket protocol below). `rigpack-proto` loads it into
 `UsbSettings`; `rigpack-io` (feature `usb`) opens the device with it. A dictionary must follow the kit's minor version
 before 1.0, so a 0.2.0 dictionary moves to 0.3.0 with no other change. A made-up example (ids and endpoints are
 guesses, `[?]`):
@@ -401,9 +402,9 @@ one transcript per line the driver opens).
 ## 11. The toypacket pack: run-time tables and a sealed container
 
 `packs/toypacket` (crate `rigpack-pack-toypacket`, made-up radio TP-1) is the second reference pack. This part has the
-file side only: there is no `protocol.json`, no gate rule, no machine and no driver yet; the protocol side follows in
-the next part. Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
-`check.json`, `version.json`), every statement with an evidence mark.
+file side and a packet protocol over USB (the radio side, the last subsection of this part; the driver's packet
+session follows). Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
+`check.json`, `version.json`, `protocol.json`), every statement with an evidence mark.
 
 ### The image and its directory
 
@@ -462,9 +463,64 @@ and a findings sidecar) and `conformance/toypacket/check/` (mutants with their e
 harness replays all of them (`cargo test -p rigpack-pack-toypacket --features integration`); a Kit that holds both
 synthetic packs detects every fixture of both as exactly one format of one pack.
 
+### The toypacket protocol (schema 0.3.1)
+
+`packs/toypacket/spec/protocol.json` is the made-up TP-1 packet protocol, defined once; every value is invented. It
+follows `protocol.schema.json` 0.3.1, an additive step of 0.3.0: `transport` is optional, but a file needs `transport`
+or `usb` (`anyOf`), and a sequence may be of the kind `packet`. 0.3.0 dictionaries stay valid (toyclone keeps 0.3.0).
+`Protocol::transport` is an `Option`, `Protocol::usb()` has the USB settings, and the machines of the kit emit no
+`Configure` when there is no serial transport. `BlockClone` and `LiveMemory` refuse a `packet` sequence with a spec
+error that names it; the machines of a `packet` sequence are the pack's.
+
+- **Frames.** A packet is `A5 len(2 be) payload chk`: the length is the payload length, the checksum is `sum8` of
+  everything before it. The inner message is `cmd(2 be) selector(7A) mode address(2) length(2) data`; a read by table
+  entry has `table(1) entry(2)` and the announce has `transfer_length(4) image_length(4)`. The gate describes the
+  envelope four times (`tp_packet`, `tp_packet_data` whose inner length field says the data length, `tp_packet_entry`,
+  `tp_packet_announce`), each with a `payload` span that names its inner layout, and its rules use nested `payload`
+  predicates. An answer is `cmd|8000 selector status body`; status `15` is a refusal. The answers have the framing
+  `packet_answer` (length prefixed, adjust 4).
+- **Machines** (`packs/toypacket/src/proto.rs`, `Flow`/`Core`): every run enters programming mode with the made-up
+  password, idents, does its work, and leaves. `read_image` reads by address in blocks of the block size,
+  `read_entries` reads records by (table id, entry id) and returns `Values` with the key `<table>/<id>` and the record
+  as hex, and `write_image` takes only an `ApprovedImage`: it reads the backup (a block that differs from the approved
+  backup ends the run with `unexpected-answer` before any write frame), emits `SaveBackup`, compresses the image with the
+  pack's canonical run-length scheme (the function of the container), announces the transfer length and the image
+  length, sends the stream in blocks (an address and a length of a write block address the compressed stream), and
+  leaves; the radio installs the image at the leave. A refusal of the password is `nak` at the step `enter`. A radio
+  that answers the ident with the maintenance class ends the run with `unexpected-answer` at the step `ident`, after
+  exactly the enter and the ident frame.
+- **Rules** (`TpGate`, `gate.rs`, `driver.rs`): the read allowlist pins command, selector and mode of enter, ident,
+  read block, read entry and leave; the read block is capped by the session bound `image_length`. The write set has the
+  announce (range predicates on both lengths), the stream block (capped by `transfer_length`) and a clock set behind
+  the write-only opt-in `tp_clock`. A deny entry matches every enter frame and excepts only the programming-mode
+  entry, so the maintenance enter is denied on both paths; a second deny entry refuses an unsafe leave mode. The image
+  policy lets the table area change and preserves the header, the directory and, through the pack resolver
+  `tp_locked_zones`, the zone records the backup marks as locked. `DriverPack` gives the identity from the image
+  header (none for the maintenance identity and for unknown models), the machines, a session with the static bounds
+  (`image_length` and the worst-case compressed size as `transfer_length`) and the regions. Narrowing
+  `transfer_length` to the announced length per write is done by `driver::gate` in the tests; the driver's packet
+  session follows.
+- **Fake radio** (`fake_radio.rs`): a stateful, sans-IO responder: wrong password refused, commands outside the
+  programming mode refused, ident (normal or maintenance class), read by address and by entry, announce, stream blocks
+  into a buffer of the announced length, and a leave that installs the image only when exactly the announced length
+  arrived and the stream decompresses to the announced image length. It injects no answer, a short answer, a wrong
+  checksum, a refusal or a disconnect.
+- **Fixtures.** `conformance/toypacket/proto/` has four images (normal, edited, and the two with the maintenance model
+  code) and the recorded sequences `read_image`, `read_entries`, `write_image`, `maintenance_read`,
+  `maintenance_write`, `error_password`, `error_timeout`, `error_short_answer`, `error_checksum`, `error_nak` and
+  `error_disconnect`, in the layout of section 8 (inputs: `image`, `radio_holds`, `entries`). Each `recv` event is one
+  packet; a replay feeds it as recorded and one byte at a time. `conformance/toypacket/gate/corpus.json` is the
+  differential corpus (fixed seed, the five classes, eight configurations) with the decisions of the twin
+  `tools/protocol_gate.py`; the toypacket gate registers no refinement, so the Rust gate decides exactly the same.
+  `tools/make_fixtures_toypacket.py` writes them from its own facts.
+- **Tests.** Unit: `packs/toypacket/src/radio_tests.rs` (the machines behind `Gate::gate_actions` against the fake
+  radio, the four refusals, the policy, the resolver, the driver pack). Integration: `tests/integration/radio.rs` (the
+  recorded sequences over `rigpack-io`'s `PacketFake` as `GatedFrame` values, the four refusals with zero sends on the
+  transport, the corpus replay).
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;
 K2 part 1 adds its protocol and machines (section 8), K2 part 2 its gate rules and image policy (section 9), K2 part 4
-its driver pack and fake radio (section 10). `toypacket` covers the table directory and a sealed container (section
-11); its packet protocol follows in K2. Between them they cover the capability matrix (`docs/CAPABILITIES.md`).
+its driver pack and fake radio (section 10). `toypacket` covers the table directory and a sealed container and, over
+USB packets, programming mode, a transformed write and a maintenance identity (section 11). Between them they cover the capability matrix (`docs/CAPABILITIES.md`).

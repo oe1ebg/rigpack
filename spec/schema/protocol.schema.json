@@ -2,17 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.0",
-  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
+  "x-schema-version": "0.3.1",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
     "spec_version",
-    "transport",
     "framings",
     "steps",
     "sequences"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "transport"
+      ]
+    },
+    {
+      "required": [
+        "usb"
+      ]
+    }
   ],
   "properties": {
     "$schema": {
@@ -598,7 +609,8 @@
         "kind": {
           "enum": [
             "block_clone",
-            "live_memory"
+            "live_memory",
+            "packet"
           ]
         },
         "steps": {

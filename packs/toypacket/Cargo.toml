@@ -1,6 +1,6 @@
 [package]
 name = "rigpack-pack-toypacket"
-description = "Synthetic pack toypacket (made-up radio TP-1): the reference pack of run-time tables and a sealed container (SPEC R11)"
+description = "Synthetic pack toypacket (made-up radio TP-1): the reference pack of run-time tables, a sealed container and a USB packet protocol (SPEC R11)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,11 +13,14 @@ integration = []
 [dependencies]
 rigpack-spec = { path = "../../crates/rigpack-spec" }
 rigpack-codec = { path = "../../crates/rigpack-codec" }
+rigpack-proto = { path = "../../crates/rigpack-proto" }
 serde_json.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
 rigpack-pack-toyclone = { path = "../toyclone" }
+# the integration tier replays the recorded sequences over the packet fake (default features: no usb)
+rigpack-io = { path = "../../crates/rigpack-io" }
 
 [lints]
 workspace = true

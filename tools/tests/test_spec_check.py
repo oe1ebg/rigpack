@@ -49,12 +49,13 @@ def test_the_repository_passes():
     assert '2 packs' in notes[0]
 
 
-def test_the_toypacket_dictionaries_pass_without_a_protocol_file(tmp_path):
+def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_0_3_1(tmp_path):
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
     shutil.copytree(ROOT / 'packs' / 'toypacket', tmp_path / 'packs' / 'toypacket',
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
-    assert not (tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json').exists()
+    proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
+    assert proto['schema_version'] == '0.3.1' and 'usb' in proto and 'transport' not in proto
     fields = tmp_path / 'packs' / 'toypacket' / 'spec' / 'fields.json'
     d = load(fields)
     # a fixed layout must be tiled by its regions: the variable layout is what lets the pack supply them at run time
@@ -463,5 +464,25 @@ def test_the_explicit_usb_check_names_each_member():
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.0' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.1' in x
                for x in problems_of(tree))
+
+
+def test_a_protocol_needs_a_serial_transport_or_usb_settings(tree):
+    """Schema 0.3.1: `transport` is optional when `usb` is present; with neither the schema refuses the file."""
+    toyclone = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
+    assert 'transport' in toyclone and 'usb' not in toyclone
+    edit_dictionary(tree, 'protocol.json', lambda d: d.pop('transport'))
+    found = problems_of(tree)
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in found), found
+    # usb alone is enough
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(usb=load(ROOT / 'packs' / 'toypacket' / 'spec'
+                                                                       / 'protocol.json')['usb']))
+    assert problems_of(tree) == []
+
+
+def test_a_packet_sequence_is_a_valid_kind_and_an_unknown_kind_is_not(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d['sequences'][0].update(kind='packet'))
+    assert problems_of(tree) == []
+    edit_dictionary(tree, 'protocol.json', lambda d: d['sequences'][0].update(kind='stream'))
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))

@@ -1,0 +1,977 @@
+{
+ "schema_version": "0.3.1",
+ "spec_version": "1.0.0",
+ "framings": [
+  {
+   "key": "packet_answer",
+   "kind": "length_prefixed",
+   "length_offset": 1,
+   "length_width": 2,
+   "byte_order": "be",
+   "adjust": 4,
+   "max_length": 128,
+   "doc": "Every answer is one packet envelope: sync byte, payload length, payload, checksum. The frame is the payload length plus 4 bytes.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "usb": {
+  "match": {
+   "vendor_id": 4919,
+   "product_id": 51966
+  },
+  "interface": 0,
+  "endpoint_out": 2,
+  "endpoint_in": 130,
+  "in_buffer_size": 256,
+  "send_timeout_ms": 200,
+  "recv_timeout_ms": 500,
+  "doc": "Made-up USB settings of the toy packet device; it describes no real device.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ },
+ "block_plan": {
+  "image_size": 172,
+  "block_size": 64,
+  "read": [
+   {
+    "start": 0,
+    "length": 172
+   }
+  ],
+  "write": [
+   {
+    "start": 0,
+    "length": 172
+   }
+  ],
+  "doc": "The fixed image of the fake TP-1 (172 bytes) in blocks of 64 bytes; the last block has 44 bytes.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ },
+ "steps": [
+  {
+   "key": "enter",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ident",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "read_block",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "read_entry",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "announce",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "write_block",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "leave",
+   "framing": "packet_answer",
+   "timeout_ms": 1500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "clock_set",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "sequences": [
+  {
+   "key": "tp_read_image",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_block",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable.",
+    "Wait until the transfer ends."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_read_entries",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_entry",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_write_image",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_block",
+    "announce",
+    "write_block",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable.",
+    "Keep the cable in place until the radio has restarted."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "frame_layouts": [
+  {
+   "key": "tp_packet",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "length",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 4
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 3,
+    "end": -1,
+    "layout": "tp_msg"
+   },
+   "doc": "Packet envelope: sync byte, payload length (big endian, frame = length + 4), the inner message, sum8 over everything before the checksum. Inner message without data.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_packet_data",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "length",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 4
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 3,
+    "end": -1,
+    "layout": "tp_data_msg"
+   },
+   "doc": "The same envelope around an inner message that carries data (its length field is the data length).",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_packet_entry",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "length",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 4
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 3,
+    "end": -1,
+    "layout": "tp_entry_msg"
+   },
+   "doc": "The same envelope around a read-entry message.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_packet_announce",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "length",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 4
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 3,
+    "end": -1,
+    "layout": "tp_announce_msg"
+   },
+   "doc": "The same envelope around the announce message of a write.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_msg",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "cmd",
+     "offset": 0,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "selector",
+     "offset": 2,
+     "width": 1
+    },
+    {
+     "name": "mode",
+     "offset": 3,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 4,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "length",
+     "offset": 6,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "doc": "Inner message: command code, selector, mode, address and length (8 bytes).",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_data_msg",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "cmd",
+     "offset": 0,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "selector",
+     "offset": 2,
+     "width": 1
+    },
+    {
+     "name": "mode",
+     "offset": 3,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 4,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "length",
+     "offset": 6,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 8
+   },
+   "doc": "Inner message with data: 8 bytes header, then length bytes of data.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_entry_msg",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "cmd",
+     "offset": 0,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "selector",
+     "offset": 2,
+     "width": 1
+    },
+    {
+     "name": "mode",
+     "offset": 3,
+     "width": 1
+    },
+    {
+     "name": "table",
+     "offset": 4,
+     "width": 1
+    },
+    {
+     "name": "entry",
+     "offset": 5,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "doc": "Inner message of a read by table entry: command code, selector, mode, table id, entry id (7 bytes).",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_announce_msg",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "cmd",
+     "offset": 0,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "selector",
+     "offset": 2,
+     "width": 1
+    },
+    {
+     "name": "mode",
+     "offset": 3,
+     "width": 1
+    },
+    {
+     "name": "transfer_length",
+     "offset": 4,
+     "width": 4,
+     "byte_order": "be"
+    },
+    {
+     "name": "image_length",
+     "offset": 8,
+     "width": 4,
+     "byte_order": "be"
+    }
+   ],
+   "doc": "Inner announce message: command code, selector, mode, transfer length and image length (12 bytes).",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "opt_ins": [
+  {
+   "id": "tp_clock",
+   "description": "Allows setting the clock of the toy radio.",
+   "paths": [
+    "write"
+   ],
+   "doc": "A write-only opt-in: it never opens on the read path.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "read_allowlist": [
+  {
+   "id": "rd_enter",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20481
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 80
+       },
+       {
+        "frame_length": [
+         8,
+         32
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Enter programming mode: the made-up programming mode value, with the password as data."
+  },
+  {
+   "id": "rd_ident",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20483
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The ident request."
+  },
+  {
+   "id": "rd_block",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20737
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       },
+       {
+        "field": "length",
+        "range": [
+         1,
+         64
+        ]
+       },
+       {
+        "address_range": {
+         "address": "address",
+         "length": "length",
+         "lo": 0,
+         "hi": 172,
+         "bound": "image_length"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block read inside the image; the session bound image_length caps the end."
+  },
+  {
+   "id": "rd_entry",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_entry",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20738
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         7,
+         7
+        ]
+       },
+       {
+        "field": "table",
+        "range": [
+         1,
+         3
+        ]
+       },
+       {
+        "field": "entry",
+        "range": [
+         0,
+         255
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A read of one table entry by table id and entry id."
+  },
+  {
+   "id": "rd_leave",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20482
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Leave programming mode (the normal mode value only)."
+  }
+ ],
+ "write_set": [
+  {
+   "id": "wr_announce",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_announce",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20993
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         12,
+         12
+        ]
+       },
+       {
+        "field": "transfer_length",
+        "range": [
+         1,
+         256
+        ]
+       },
+       {
+        "field": "image_length",
+        "range": [
+         1,
+         172
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    "TP1A",
+    "TP1B"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Announce a transfer: the compressed stream length and the image length."
+  },
+  {
+   "id": "wr_block",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20994
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "field": "length",
+        "range": [
+         1,
+         64
+        ]
+       },
+       {
+        "address_range": {
+         "address": "address",
+         "length": "length",
+         "lo": 0,
+         "hi": 256,
+         "bound": "transfer_length"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    "TP1A",
+    "TP1B"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block of the compressed stream; the session bound transfer_length caps the end."
+  },
+  {
+   "id": "wr_clock",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21249
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       },
+       {
+        "field": "address",
+        "range": [
+         0,
+         1439
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "opt_in": "tp_clock",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Set the clock to a minute of the day; only with the opt-in tp_clock."
+  }
+ ],
+ "deny": [
+  {
+   "id": "dn_enter_other",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20481
+       }
+      ]
+     }
+    ]
+   },
+   "except": [
+    "rd_enter"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Every enter frame is refused unless the programming-mode entry admits it: the maintenance mode never."
+  },
+  {
+   "id": "dn_leave_unsafe",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20482
+       },
+       {
+        "field": "mode",
+        "equals": 238
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A leave with the unsafe mode value is refused."
+  }
+ ],
+ "image_policy": {
+  "writable": [
+   {
+    "id": "tables",
+    "start": 56,
+    "length": 116,
+    "doc": "The table area: the channel, zone and settings records.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "preserved": [
+   {
+    "id": "identity_header",
+    "start": 0,
+    "length": 32,
+    "doc": "The image header with the magic, the model code and the firmware.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   {
+    "id": "directory",
+    "start": 32,
+    "length": 24,
+    "doc": "The directory of the tables.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   {
+    "id": "locked_zones",
+    "resolver": "tp_locked_zones",
+    "doc": "The zone records the backup marks as locked (radio-owned).",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "doc": "A write may change the table area; the header, the directory and the locked zone records stay as in the backup.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ }
+}

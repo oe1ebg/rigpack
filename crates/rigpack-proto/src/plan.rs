@@ -95,6 +95,8 @@ pub enum SequenceKind {
     BlockClone,
     /// The live-memory machine.
     LiveMemory,
+    /// A packet sequence of a pack's own machines (schema 0.3.1). The kit's two machines refuse it.
+    Packet,
 }
 
 /// An ordered list of steps.
@@ -164,7 +166,8 @@ struct PlanDef {
 
 #[derive(Deserialize)]
 struct File {
-    transport: TransportSettings,
+    #[serde(default)]
+    transport: Option<TransportSettings>,
     framings: Vec<FramingDef>,
     #[serde(default)]
     block_plan: Option<PlanDef>,
@@ -216,8 +219,8 @@ fn blocks(step: &str, ranges: &[RangeDef], block_size: usize, image: usize) -> R
 /// `protocol.json`, parsed and checked.
 #[derive(Debug, Clone)]
 pub struct Protocol {
-    /// The serial settings.
-    pub transport: TransportSettings,
+    /// The serial settings; `None` for a pack that has only a `usb` object (schema 0.3.1).
+    pub transport: Option<TransportSettings>,
     framings: Vec<FramingDef>,
     steps: Vec<StepDef>,
     sequences: Vec<SequenceDef>,

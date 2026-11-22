@@ -6,13 +6,15 @@
 //! * [`framer`]: the terminator, length-prefixed and fixed-size framers the spec's `framing` entries choose.
 //! * [`plan`]: `protocol.json` parsed once ([`Protocol`]): transport settings, framings, steps with their timeouts,
 //!   sequences, the block plan and the live items.
-//! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0).
+//! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0; since 0.3.1 a pack may have it
+//!   without a serial `transport`).
 //! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
 //!
-//! * [`Action::Configure`]: the serial settings of the spec; emitted once at the start, before the first `Send`.
+//! * [`Action::Configure`]: the serial settings of the spec; emitted once at the start, before the first `Send`, and
+//!   only when the spec declares a serial transport (a pack with only a `usb` object has none, schema 0.3.1).
 //! * [`Action::Send`]: frame bytes. Every `Send` is followed in the same list by a [`Action::Wait`] whose deadline
 //!   is `now` plus the step's timeout from the spec.
 //! * [`Action::Progress`]: step, done, total; before the `Send` of the next step.
