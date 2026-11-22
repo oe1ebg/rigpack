@@ -2,8 +2,12 @@
 //!
 //! A session starts its machine, gates every action batch on the session's path, applies `Configure` as a typed
 //! line [`Control`] and keeps `inter_frame_ms` between two sends, waits for answers until the machine's deadline
-//! on the transport's clock, and hands the machine bytes, ticks and disconnects until it ends with `Done` or
-//! `Failed`.
+//! on the transport's clock, and hands the machine bytes and ticks until it ends with `Done` or `Failed`.
+//!
+//! A disconnect ends the session in the driver, whatever the machine answers: the machine is asked once for its
+//! failure, and no further frame reaches that link. On the write path the session ends with `write-disconnected`;
+//! on a read path a machine that answers with frames ends it with `send-after-disconnect`, one that answers with its
+//! failure with `machine-failed`.
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
@@ -53,7 +57,7 @@ pub(crate) fn read(
 }
 
 /// The write session of an approved image over the write path. Its `SaveBackup` must have the digest `saved`. A
-/// disconnect ends it with `write-disconnected`.
+/// disconnect ends it with `write-disconnected`, whatever the write machine answers.
 pub(crate) fn write(
     pack: &PackFns,
     identity: &Identity,
@@ -69,14 +73,6 @@ pub(crate) fn write(
             Session::new(link, clock, gate, GatePath::Write, saved).drive(&mut *m, "write")
         })
         .map(drop)
-        .map_err(|e| match e {
-            DriverError::MachineFailed { failure, .. }
-                if failure.reason == Reason::Disconnected =>
-            {
-                DriverError::WriteDisconnected { failure }
-            }
-            other => other,
-        })
 }
 
 /// Open the line again: at most `attempts` times, each after `delay` milliseconds on the clock. Returns the line and
@@ -140,8 +136,8 @@ impl<'a> Session<'a> {
             let path = self.path;
             let gated = (self.gate)(actions)
                 .map_err(|refusal| DriverError::GateRefused { path, refusal })?;
-            actions = match self.perform(gated) {
-                Ok(Step::Wait) => self.receive(machine)?,
+            let next = match self.perform(gated) {
+                Ok(Step::Wait) => self.receive(machine),
                 Ok(Step::Done(image)) => return Ok(image),
                 Ok(Step::Failed(failure)) => {
                     return Err(DriverError::MachineFailed {
@@ -149,9 +145,48 @@ impl<'a> Session<'a> {
                         failure,
                     })
                 }
-                Err(DriverError::Io(IoError::Disconnected)) => machine.disconnected(),
+                Err(e) => Err(e),
+            };
+            actions = match next {
+                Ok(actions) => actions,
+                Err(DriverError::Io(IoError::Disconnected)) => {
+                    return Err(self.disconnected(machine, name))
+                }
                 Err(e) => return Err(e),
             };
+        }
+    }
+
+    /// The link reported a disconnect: the session ends here, and nothing more is sent on it. The machine is asked
+    /// once for its failure; a `Send` in its answer is never gated or sent.
+    fn disconnected(&self, machine: &mut dyn Machine, name: &'static str) -> DriverError {
+        let answer = machine.disconnected();
+        let frames = answer
+            .iter()
+            .filter(|a| matches!(a, Action::Send(_)))
+            .count();
+        let failure = answer
+            .into_iter()
+            .find_map(|a| match a {
+                Action::Failed(failure) => Some(failure),
+                _ => None,
+            })
+            .unwrap_or_else(|| Failure {
+                reason: Reason::Disconnected,
+                step: name.to_string(),
+                address: None,
+                key: None,
+            });
+        match (self.path, frames) {
+            (GatePath::Write, _) => DriverError::WriteDisconnected { failure },
+            (GatePath::Read, 0) => DriverError::MachineFailed {
+                session: name,
+                failure,
+            },
+            (GatePath::Read, frames) => DriverError::SendAfterDisconnect {
+                session: name,
+                frames,
+            },
         }
     }
 
@@ -186,12 +221,12 @@ impl<'a> Session<'a> {
         Ok(Step::Wait)
     }
 
-    /// Wait for bytes until the deadline in force and hand the machine what happened.
+    /// Wait for bytes until the deadline in force and hand the machine what arrived, or the timeout. A disconnect
+    /// is an error the session loop ends on.
     fn receive(&mut self, machine: &mut dyn Machine) -> Result<Vec<Action>, DriverError> {
         match self.link.recv(self.deadline) {
             Ok(bytes) => Ok(machine.feed(&bytes, self.link.now())),
             Err(IoError::Timeout) => Ok(machine.tick(self.link.now())),
-            Err(IoError::Disconnected) => Ok(machine.disconnected()),
             Err(e) => Err(DriverError::Io(e)),
         }
     }

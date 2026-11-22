@@ -155,11 +155,21 @@ pub enum DriverError {
         /// The digest of the write machine's backup.
         got: String,
     },
-    /// The radio went away during the write session. Nothing is retried.
+    /// The transport reported a disconnect during the write session; the driver ended it, whatever the write
+    /// machine answered. Nothing is retried or sent again.
     #[error("write-disconnected: {failure}")]
     WriteDisconnected {
         /// The failure of the write machine (step and block address).
         failure: rigpack_proto::Failure,
+    },
+    /// After a disconnect on a read path (the backup or the read-back), the machine answered with frames instead
+    /// of its failure. The driver sent none of them and ended the session.
+    #[error("send-after-disconnect: the {session} session's machine answered a disconnect with {frames} frame(s); none was sent")]
+    SendAfterDisconnect {
+        /// The session (`backup` or `read-back`).
+        session: &'static str,
+        /// The frames the machine asked to send.
+        frames: usize,
     },
     /// The radio did not come back for the read-back.
     #[error("reconnect-exhausted: no connection after {attempts} attempts")]
@@ -182,7 +192,7 @@ pub enum DriverError {
     /// The pack could not build a machine, a gate or its image policy.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
-    /// The transport failed (other than a disconnect a machine handles).
+    /// The transport failed (other than a disconnect, which ends the session with its own code).
     #[error("io: {0}")]
     Io(IoError),
     /// A backup file could not be read or written.
@@ -213,6 +223,7 @@ impl DriverError {
             DriverError::PolicyRefused(_) => "policy-refused",
             DriverError::BackupDigest { .. } => "backup-digest",
             DriverError::WriteDisconnected { .. } => "write-disconnected",
+            DriverError::SendAfterDisconnect { .. } => "send-after-disconnect",
             DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
             DriverError::Pack(_) => "pack",

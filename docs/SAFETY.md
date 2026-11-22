@@ -42,14 +42,28 @@ in this order. Every error has a stable code (`DriverError::code`).
 | 5 | The backup's identity matches the image's, in this order (each error names both values) | `model-mismatch`, `firmware-mismatch`, `size-mismatch`, `backup-unknown` |
 | 6 | The backup is saved as `<pack id>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256, rigpack version), both flushed to disk before any write-path frame; an equal existing file is kept, a different one is never overwritten | `backup-exists-different`, `backup-io` |
 | 7 | The pack's image policy approves the image against the backup | `policy-refused` |
-| 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); a disconnect ends the write, with no retry, reopen or resend | `backup-digest`, `write-disconnected`, `machine-failed` |
+| 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); the driver raises `write-disconnected` on any transport disconnect during the write, whatever the write machine answers, with no retry, reopen or resend | `backup-digest`, `write-disconnected`, `machine-failed` |
 | 9 | A bounded reconnect through the transport's opener, the attempts spaced on the injected clock | `reconnect-exhausted` |
 | 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions (names the offset, the region, the expected and the read byte) | `readback-mismatch` |
 
 Every action batch of every session goes through `Gate::gate_actions` of the session's own path (read for the backup
 and the read-back, write for the write session), built with the pack's session. A refused batch sends nothing and ends
 the run (`gate-refused`, naming the path and the refusal). Transport failures other than a disconnect are `io`; a pack
-that cannot build a machine, a gate or its policy is `pack`. The session loop applies `Configure` as a typed line
+that cannot build a machine, a gate or its policy is `pack`.
+
+On a disconnect the driver, not the machine, ends the session, and it never hands another frame to that link, whatever
+the machine answers. It asks the machine once for its failure (`machine.disconnected()`) and gates or sends none of
+the frames in the answer. On the write path the session ends with `write-disconnected` (the machine's failure, if it
+gave one, is the detail). On a read path (the backup read and the read-back) a machine that answers with its failure
+ends the session with `machine-failed`; one that answers with frames ends it with `send-after-disconnect` (the session
+and the number of frames, none of them sent). The reconnect before the read-back is unchanged.
+
+| Error code | Meaning |
+| --- | --- |
+| `write-disconnected` | The transport reported a disconnect (on send or on receive) during the write session; the driver ended it, whatever the write machine answered |
+| `send-after-disconnect` | After a disconnect on a read path (backup or read-back), the machine answered with frames instead of its failure; the driver sent none and ended the session |
+
+The session loop applies `Configure` as a typed line
 `Control` before the first send of each session and keeps `inter_frame_ms` between two sends.
 
 Not built yet: packet-transport sessions, live sets through the driver, partial writes (P8).

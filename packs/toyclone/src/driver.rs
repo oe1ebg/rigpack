@@ -10,8 +10,9 @@
 //! * The regions are those of the identity's layout of `tc_image` (the spare region of layout `a` has a volatile
 //!   range).
 //!
-//! With the feature `testkit` (and in this crate's tests) two variants exist for the driver's tests: one whose
-//! session narrows the read path, and one whose write machine reports a changed backup.
+//! With the feature `testkit` (and in this crate's tests) three variants exist for the driver's tests: one whose
+//! session narrows the read path, one whose write machine reports a changed backup, and one whose machines answer
+//! a disconnect with a frame to send instead of their failure.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -124,11 +125,15 @@ impl DriverPack for TcGate {
 }
 
 #[cfg(any(test, feature = "testkit"))]
-pub use variants::{TcNarrowRead, TcTamperedBackup, NARROW_READ_BOUND};
+pub use variants::{
+    disconnected_calls, TcNarrowRead, TcSendAfterDisconnect, TcTamperedBackup, NARROW_READ_BOUND,
+};
 
 #[cfg(any(test, feature = "testkit"))]
 mod variants {
     //! Variants of the TC-1 driver pack for the driver's tests. Same rules, same image policy.
+
+    use std::cell::Cell;
 
     use rigpack_proto::{
         Action, ApprovedImage, DriverPack, GatePack, Identity, Machine, Millis, ProtoError,
@@ -149,6 +154,19 @@ mod variants {
     /// what the driver saved).
     pub struct TcTamperedBackup;
 
+    /// The TC-1 whose read and write machines misbehave on a disconnect: they answer with the last frame they asked
+    /// to send (sent again) and never with their failure. The driver must send none of it.
+    pub struct TcSendAfterDisconnect;
+
+    thread_local! {
+        static DISCONNECTED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How often a machine of [`TcSendAfterDisconnect`] on this thread was told of a disconnect.
+    pub fn disconnected_calls() -> usize {
+        DISCONNECTED.with(Cell::get)
+    }
+
     macro_rules! same_rules {
         ($t:ty) => {
             impl GatePack for $t {
@@ -160,6 +178,7 @@ mod variants {
     }
     same_rules!(TcNarrowRead);
     same_rules!(TcTamperedBackup);
+    same_rules!(TcSendAfterDisconnect);
 
     impl DriverPack for TcNarrowRead {
         fn identity(image: &[u8]) -> Option<Identity> {
@@ -230,6 +249,73 @@ mod variants {
             image: ApprovedImage,
         ) -> Result<Box<dyn Machine>, ProtoError> {
             TcGate::write_machine(identity, image).map(|m| Box::new(Tampered(m)) as _)
+        }
+        fn session(identity: &Identity) -> Session<'_> {
+            TcGate::session(identity)
+        }
+        fn regions(identity: &Identity) -> &'static [Region] {
+            TcGate::regions(identity)
+        }
+    }
+
+    /// A machine that answers a disconnect with the last frame it asked to send, and no failure.
+    struct Resend {
+        inner: Box<dyn Machine>,
+        last: Vec<u8>,
+    }
+
+    impl Resend {
+        fn boxed(inner: Box<dyn Machine>) -> Box<dyn Machine> {
+            Box::new(Resend {
+                inner,
+                last: Vec::new(),
+            })
+        }
+
+        fn pass(&mut self, actions: Vec<Action>) -> Vec<Action> {
+            for a in &actions {
+                if let Action::Send(frame) = a {
+                    self.last.clone_from(frame);
+                }
+            }
+            actions
+        }
+    }
+
+    impl Machine for Resend {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            let a = self.inner.start(now);
+            self.pass(a)
+        }
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            let a = self.inner.feed(bytes, now);
+            self.pass(a)
+        }
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            let a = self.inner.tick(now);
+            self.pass(a)
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            DISCONNECTED.with(|c| c.set(c.get() + 1));
+            vec![
+                Action::Send(self.last.clone()),
+                Action::Send(self.last.clone()),
+            ]
+        }
+    }
+
+    impl DriverPack for TcSendAfterDisconnect {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::read_machine(identity).map(Resend::boxed)
+        }
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::write_machine(identity, image).map(Resend::boxed)
         }
         fn session(identity: &Identity) -> Session<'_> {
             TcGate::session(identity)

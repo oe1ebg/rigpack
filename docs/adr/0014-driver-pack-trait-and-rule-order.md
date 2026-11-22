@@ -54,7 +54,9 @@ a safety path) runs a write in this order:
 7. `ImagePolicy::<P>::load()?.approve(backup, image)` gives the `ApprovedImage` (`policy-refused`).
 8. The write session runs the write machine of the `ApprovedImage` on the write path. Its `SaveBackup` is accepted
    only with the saved digest (`backup-digest`, both digests). A disconnect ends the write (`write-disconnected`);
-   the driver never retries, reopens or resends a write frame.
+   the driver never retries, reopens or resends a write frame. On any disconnect the driver itself ends the session
+   and hands no further frame to that link, whatever the machine answers (`write-disconnected` on the write path,
+   `send-after-disconnect` on a read path when the machine answers with frames).
 9. A bounded reconnect through the transport's opener, the attempts spaced on the injected clock
    (`reconnect-exhausted`, with the attempt count).
 10. The read-back runs over a fresh read-path session (new gate, new read machine) and is compared with

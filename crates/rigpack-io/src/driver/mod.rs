@@ -14,8 +14,9 @@
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //! 7. The pack's image policy approves the image against the backup (`policy-refused`).
 //! 8. The write session runs the write machine of the [`rigpack_proto::ApprovedImage`] on the write path. Its
-//!    `SaveBackup` must have the saved digest (`backup-digest`). A disconnect ends the write (`write-disconnected`);
-//!    nothing is retried, reopened or sent again.
+//!    `SaveBackup` must have the saved digest (`backup-digest`). The driver ends the write on any disconnect
+//!    (`write-disconnected`), whatever the machine answers; nothing is retried, reopened or sent again. On a read
+//!    path a machine that answers a disconnect with frames ends the session with `send-after-disconnect`.
 //! 9. The driver reconnects through the [`Opener`], a bounded number of attempts spaced on the injected [`Clock`]
 //!    (`reconnect-exhausted`).
 //! 10. A fresh read-path session reads the image back; it is compared with the approved image, leaving out the
@@ -32,6 +33,8 @@
 mod backup;
 mod readback;
 pub(crate) mod session;
+#[cfg(test)]
+mod tests;
 
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};

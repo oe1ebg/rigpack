@@ -4,10 +4,12 @@
 //! replayed as a transcript over the stream fake (as recorded, byte by byte, in chunks) and over the packet fake,
 //! through a test-only harness that gates every send with the toyclone gate of the machine's path. Injected
 //! errors end in their documented failure reasons, and a capture of a run parses back into a transcript. The driver
-//! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`).
+//! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`), and a disconnect ends a driver session
+//! whatever the machine answers (`disconnect.rs`).
 
 #![cfg(feature = "integration")]
 
+mod disconnect;
 mod driver;
 mod harness;
 
