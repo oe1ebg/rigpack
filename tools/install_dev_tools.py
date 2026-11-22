@@ -9,7 +9,8 @@
 
 For each tool: `rustup component add` of its components, then `cargo install --locked <crate> --version <pin>` unless
 `cargo <subcommand> --version` already reports the pinned version. Without rustup (a Rust from a package manager), the
-rustup components are skipped and cargo-llvm-cov uses an `llvm-cov`/`llvm-profdata` whose LLVM major version equals
+rustup components are skipped. When the active rustc's sysroot has no `llvm-cov` (a package-manager Rust, also when a
+rustup is installed next to it), cargo-llvm-cov uses an `llvm-cov`/`llvm-profdata` whose LLVM major version equals
 rustc's (e.g. Homebrew's `llvm`); `--llvm-env` prints the variables that point it there (tools/ci.sh uses it).
 """
 import os
@@ -66,9 +67,20 @@ def llvm_major(text):
     return m.group(1) if m else None
 
 
-def llvm_env(run=subprocess.run, which=shutil.which, candidates=None):
-    """The LLVM_COV/LLVM_PROFDATA a rustup-less Rust needs, or {} (rustup present, variables set, or nothing found)."""
-    if which('rustup') or os.environ.get('LLVM_COV'):
+def sysroot_has_llvm_cov(run=subprocess.run):
+    """True when the active rustc ships llvm-tools (`<sysroot>/lib/rustlib/<target>/bin/llvm-cov`). A rustup on PATH is not
+    enough: the active rustc can still be a package manager's, and cargo-llvm-cov would then wait for an install prompt."""
+    try:
+        sysroot = run(['rustc', '--print', 'sysroot'], capture_output=True, text=True, encoding='utf-8').stdout.strip()
+    except OSError:
+        return False
+    return bool(sysroot) and any(pathlib.Path(sysroot).glob('lib/rustlib/*/bin/llvm-cov'))
+
+
+def llvm_env(run=subprocess.run, candidates=None):
+    """The LLVM_COV/LLVM_PROFDATA a Rust without llvm-tools needs, or {} (llvm-tools present, variables set, or nothing
+    found)."""
+    if os.environ.get('LLVM_COV') or sysroot_has_llvm_cov(run):
         return {}
     try:
         rust = llvm_major(run(['rustc', '-vV'], capture_output=True, text=True, encoding='utf-8').stdout)
@@ -111,7 +123,7 @@ def main(argv=None, run=subprocess.run):
     ap.add_argument('--check', action='store_true', help='report only; exit 1 if anything is missing or differs')
     ap.add_argument('--exact', action='store_true', help='install the exact pins even when a compatible version is present (CI)')
     ap.add_argument('--only', nargs='+', metavar='TOOL', help='keys of tools/build_deps.json to handle (default: all)')
-    ap.add_argument('--llvm-env', action='store_true', help='print the LLVM_COV/LLVM_PROFDATA exports a rustup-less Rust needs')
+    ap.add_argument('--llvm-env', action='store_true', help='print the LLVM_COV/LLVM_PROFDATA exports a Rust without llvm-tools needs')
     a = ap.parse_args(argv)
     if a.llvm_env:
         for k, v in llvm_env(run).items():
