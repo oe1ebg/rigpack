@@ -1,0 +1,62 @@
+//! Unit tests of rigpack-io. Data-free: transcripts are written inline, the serial port is a test double.
+
+use rigpack_pack_toyclone::proto::gate;
+use rigpack_proto::{GatePath, GatedFrame, Parity, TransportSettings};
+
+use crate::{Event, Kind, Transcript};
+
+mod capture;
+mod fake;
+mod hex;
+mod serial;
+mod transcript;
+
+/// A frame the toyclone read gate admits (the ident request).
+pub(crate) fn ident() -> GatedFrame {
+    frame(&[0x54, 0x43, 0x3f, 0x0d, 0x0a])
+}
+
+/// A frame the toyclone read gate admits: block read at address 0 (the second one of the clone read).
+pub(crate) fn block0() -> GatedFrame {
+    frame(&[0x52, 0x00, 0x00, 0x01, 0x00, 0x53])
+}
+
+pub(crate) fn frame(bytes: &[u8]) -> GatedFrame {
+    gate(GatePath::Read, &[], None)
+        .unwrap()
+        .check(bytes)
+        .unwrap()
+}
+
+pub(crate) fn settings() -> TransportSettings {
+    TransportSettings {
+        rate: 9600,
+        data_bits: 8,
+        parity: Parity::Even,
+        stop_bits: 2,
+        inter_frame_ms: 0,
+    }
+}
+
+/// ident request, a two-part answer, a block request, a one-part answer.
+pub(crate) fn script(kind: Kind) -> Transcript {
+    Transcript::new(
+        kind,
+        vec![
+            Event::Send(vec![0x54, 0x43, 0x3f, 0x0d, 0x0a]),
+            Event::Recv {
+                at: 5,
+                bytes: vec![1, 2, 3],
+            },
+            Event::Recv {
+                at: 9,
+                bytes: vec![4, 5],
+            },
+            Event::Send(vec![0x52, 0x00, 0x00, 0x01, 0x00, 0x53]),
+            Event::Recv {
+                at: 20,
+                bytes: vec![6, 7, 8, 9],
+            },
+        ],
+    )
+}

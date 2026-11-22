@@ -63,6 +63,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/protocol.schema.json"),
     ),
     (
+        "transcript.schema.json",
+        include_str!("../../../spec/schema/transcript.schema.json"),
+    ),
+    (
         "undecoded.schema.json",
         include_str!("../../../spec/schema/undecoded.schema.json"),
     ),

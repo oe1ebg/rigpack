@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "packs/toyclone"]
+members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "packs/toyclone"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,6 +21,9 @@ regex = "1.13.1"
 # the b64z form of large raw blocks in documents (zlib + base64); in jayt's list, too
 flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
 base64 = "0.23.1"
+# the serial transport of rigpack-io (same crate and version as jayt). No default features: no libudev, no system
+# library. Licence MPL-2.0: one exception in deny.toml
+serialport = { version = "=4.10.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
