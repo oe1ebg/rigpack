@@ -1,0 +1,23 @@
+//! `rigpack-spec`: the spec layer of rigpack (SPEC R2, R3, R7). Sans-IO: no sockets, no serial port, no async, no
+//! `unsafe`.
+//!
+//! * [`schema`]: the kit schemas (`spec/schema/`), embedded, versioned, with validation.
+//! * [`validate`]: the small JSON Schema validator for them.
+//! * [`spec`]: the [`Spec`] of one pack, built from `&'static [(&'static str, &'static str)]` through
+//!   [`embed_spec!`], validated against the schemas. There is no global spec and no constructor that takes data at
+//!   run time (ADR 0003, ADR 0008).
+//! * [`error`]: errors that carry offset and region name.
+
+pub mod error;
+pub mod schema;
+pub mod spec;
+pub mod validate;
+
+pub use error::{Error, Location, Result};
+pub use spec::{
+    mask_of, CheckCode, CheckRule, Enum, EnumValue, Field, FormatDef, Layout, ModelInfo,
+    ModelStatus, Record, Region, Spec, UndecodedRange, UnionCase, UnionDef, VersionInfo,
+};
+
+#[cfg(test)]
+mod tests;

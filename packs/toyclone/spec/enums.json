@@ -1,0 +1,131 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "enums": [
+  {
+   "key": "tc.backlight",
+   "name": "Backlight",
+   "values": [
+    {
+     "value": 0,
+     "name": "off"
+    },
+    {
+     "value": 1,
+     "name": "low"
+    },
+    {
+     "value": 2,
+     "name": "high"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.mode",
+   "name": "Mode",
+   "values": [
+    {
+     "value": 0,
+     "name": "FM"
+    },
+    {
+     "value": 1,
+     "name": "NFM"
+    },
+    {
+     "value": 2,
+     "name": "AM"
+    },
+    {
+     "value": 3,
+     "name": "USB"
+    },
+    {
+     "value": 4,
+     "name": "LSB"
+    }
+   ],
+   "raw_values": [
+    7
+   ],
+   "doc": "Code 7 is valid but has no name.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.tone_mode",
+   "name": "Tone mode",
+   "values": [
+    {
+     "value": 0,
+     "name": "off"
+    },
+    {
+     "value": 1,
+     "name": "tone"
+    },
+    {
+     "value": 2,
+     "name": "tsql"
+    },
+    {
+     "value": 3,
+     "name": "dcs"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.tone",
+   "name": "Tone",
+   "values": [
+    {
+     "value": 0,
+     "name": "none"
+    },
+    {
+     "value": 1,
+     "name": "67.0"
+    },
+    {
+     "value": 2,
+     "name": "71.9"
+    },
+    {
+     "value": 3,
+     "name": "74.4"
+    },
+    {
+     "value": 4,
+     "name": "77.0"
+    },
+    {
+     "value": 5,
+     "name": "88.5"
+    },
+    {
+     "value": 6,
+     "name": "100.0"
+    },
+    {
+     "value": 7,
+     "name": "123.0"
+    }
+   ],
+   "unit": "Hz",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

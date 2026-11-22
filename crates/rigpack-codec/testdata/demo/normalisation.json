@@ -1,0 +1,120 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "rules": [
+  {
+   "key": "tone_values",
+   "rule": "nearest_value",
+   "params": {
+    "path": "channels[].tone_hz",
+    "values": [
+     1000,
+     1100,
+     1200
+    ]
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "level_grid",
+   "rule": "nearest_value",
+   "params": {
+    "path": "settings.level",
+    "min": 0,
+    "max": 100,
+    "step": 5
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "limit_clamp",
+   "rule": "clamp",
+   "params": {
+    "path": "settings.limit",
+    "min": 0,
+    "max": 100
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "name_cut",
+   "rule": "truncate",
+   "params": {
+    "path": "channels[].name",
+    "max_chars": 6
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "pack_kind",
+   "rule": "demo_special",
+   "params": {
+    "path": "x"
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "bad_no_path",
+   "rule": "clamp",
+   "params": {
+    "min": 0,
+    "max": 1
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "bad_no_min",
+   "rule": "clamp",
+   "params": {
+    "path": "x",
+    "max": 1
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "bad_max_chars",
+   "rule": "truncate",
+   "params": {
+    "path": "x",
+    "max_chars": -1
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "bad_empty_values",
+   "rule": "nearest_value",
+   "params": {
+    "path": "x",
+    "values": []
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

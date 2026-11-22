@@ -1,0 +1,626 @@
+//! Unit tests of the spec layer, against a small synthetic spec of a made-up radio "demo" built in the test.
+
+use serde_json::{json, Value};
+
+use crate::{Error, Spec};
+
+fn marks(mut v: Value) -> Value {
+    v["evidence"] = json!("E");
+    v["source"] = json!(["capture"]);
+    v
+}
+
+/// The dictionaries of the made-up radio, as JSON values (so that a test can change them).
+fn demo() -> Vec<(&'static str, Value)> {
+    let fields = json!({
+        "schema_version": "0.1.0",
+        "spec_version": "1.0.0",
+        "formats": [marks(json!({
+            "key": "demo_image", "name": "Demo image", "radio": "Demo",
+            "layouts": [{"name": "image", "size": 16, "models": ["D1"]}, {"name": "big", "size": 32, "models": ["D2"]}]
+        }))],
+        "regions": [
+            marks(json!({"key": "demo_image.head", "format": "demo_image", "layouts": ["image", "big"],
+                "offset": 0, "size": 4, "kind": "structure", "name": "Head", "record": "demo.head"})),
+            marks(json!({"key": "demo_image.body", "format": "demo_image", "layouts": ["image"],
+                "offset": 4, "size": 12, "kind": "unknown", "name": "Body"})),
+            marks(json!({"key": "demo_image.body_big", "format": "demo_image", "layouts": ["big"],
+                "offset": 4, "size": 28, "kind": "unknown", "name": "Body"})),
+        ],
+        "records": [
+            marks(json!({"key": "demo.head", "name": "Head", "size": 4})),
+            marks(json!({"key": "demo.item", "name": "Item", "size": 2})),
+        ],
+        "fields": [
+            marks(json!({"key": "demo.head.magic", "record": "demo.head", "offset": 0, "size": 2,
+                "type": "u16be", "kind": "decoded", "doc_key": "magic", "enum": "demo.magic"})),
+            marks(json!({"key": "demo.head.mode", "record": "demo.head", "offset": 2, "size": 1,
+                "type": "bits", "mask": "0xF0", "kind": "decoded", "doc_key": "mode"})),
+            marks(json!({"key": "demo.head.rest", "record": "demo.head", "offset": 2, "size": 1,
+                "type": "bits", "mask": "0x0F", "kind": "unknown"})),
+            marks(json!({"key": "demo.head.count", "record": "demo.head", "offset": 3, "size": 1,
+                "type": "u8", "kind": "decoded", "doc_key": "count"})),
+            marks(json!({"key": "demo.item.v", "record": "demo.item", "offset": 0, "size": 2,
+                "type": "u16le", "kind": "decoded", "doc_key": "v"})),
+        ],
+    });
+    let enums = json!({
+        "schema_version": "0.1.0",
+        "spec_version": "1.0.0",
+        "enums": [marks(json!({"key": "demo.magic", "name": "Magic", "values": [
+            {"value": 1, "name": "ONE"}, {"value": 2, "name": "TWO"}], "raw_values": [9]}))],
+    });
+    let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+    vec![
+        ("fields.json", fields),
+        ("enums.json", enums),
+        ("version.json", version),
+    ]
+}
+
+fn leak(files: Vec<(&'static str, Value)>) -> &'static [(&'static str, &'static str)] {
+    let v: Vec<(&'static str, &'static str)> = files
+        .into_iter()
+        .map(|(n, v)| (n, &*Box::leak(v.to_string().into_boxed_str())))
+        .collect();
+    Box::leak(v.into_boxed_slice())
+}
+
+fn build(files: Vec<(&'static str, Value)>) -> crate::Result<Spec> {
+    Spec::new(leak(files))
+}
+
+fn with(
+    mut files: Vec<(&'static str, Value)>,
+    file: &str,
+    f: impl FnOnce(&mut Value),
+) -> Vec<(&'static str, Value)> {
+    let slot = files.iter_mut().find(|(n, _)| *n == file).unwrap();
+    f(&mut slot.1);
+    files
+}
+
+fn err(r: crate::Result<Spec>) -> String {
+    match r {
+        Ok(_) => panic!("the spec was accepted"),
+        Err(e) => {
+            assert!(matches!(e, Error::Spec(_)), "{e:?}");
+            e.to_string()
+        }
+    }
+}
+
+#[test]
+fn a_valid_spec_loads_and_answers_lookups() {
+    let s = build(demo()).expect("loads");
+    assert_eq!(s.version, "1.0.0");
+    assert_eq!(s.info.radios, ["Demo"]);
+    assert_eq!(
+        s.format("demo_image").unwrap().layout("big").unwrap().size,
+        32
+    );
+    assert!(s.format("nope").is_none());
+    assert_eq!(s.region("demo_image.head").unwrap().size, 4);
+    assert!(s.region("nope").is_none());
+    assert_eq!(s.record("demo.head").unwrap().size, 4);
+    assert_eq!(s.field("demo.head.count").unwrap().offset, 3);
+    assert_eq!(s.enumeration("demo.magic").unwrap().raw_values, [9]);
+    assert!(s.check_rule("x").is_none());
+    assert_eq!(s.regions_of("demo_image", "big").count(), 2);
+    assert_eq!(s.fields_of("demo.head").count(), 4);
+    assert_eq!(s.enum_code("demo.magic", "TWO"), Some(2));
+    assert_eq!(s.enum_name("demo.magic", 1), Some("ONE"));
+    assert_eq!(s.enum_name("demo.magic", 7), None);
+    assert_eq!(s.enum_code("nope", "A"), None);
+    assert!(s.dictionary("fields.json").unwrap().is_object());
+    assert!(s.dictionary("nope.json").is_err());
+    assert_eq!(s.dictionary_names().count(), 3);
+    assert!(s.normalisation.is_null());
+    assert!(s.normalisation_rule("x").is_none());
+    assert_eq!(s.normalisation_rules_of_kind("x").count(), 0);
+}
+
+#[test]
+fn layouts_belong_to_models() {
+    let s = build(demo()).unwrap();
+    let f = s.format("demo_image").unwrap();
+    fn names<'a>(f: &'a crate::FormatDef, m: &'a str) -> Vec<&'a str> {
+        f.layouts_for_model(m).map(|l| l.name.as_str()).collect()
+    }
+    let names = |m: &str| {
+        names(f, m)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("D1"), ["image"]);
+    assert_eq!(names("D2"), ["big"]);
+    assert!(names("D3").is_empty());
+}
+
+#[test]
+fn fields_are_ordered_by_offset_and_wider_mask_first() {
+    let s = build(demo()).unwrap();
+    let keys: Vec<&str> = s
+        .record_fields("demo.head")
+        .iter()
+        .map(|f| f.key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "demo.head.magic",
+            "demo.head.mode",
+            "demo.head.rest",
+            "demo.head.count"
+        ]
+    );
+    assert!(s.record_fields("nope").is_empty());
+}
+
+#[test]
+fn the_residual_is_the_bits_no_decoded_field_covers() {
+    let s = build(demo()).unwrap();
+    // magic (2 bytes) and count are decoded, mode is the high nibble of byte 2, the low nibble is unknown
+    assert_eq!(s.residual_mask("demo.head").unwrap(), [0, 0, 0x0F, 0]);
+    assert_eq!(s.residual_mask("demo.item").unwrap(), [0, 0]);
+    assert!(s.residual_mask("nope").is_none());
+}
+
+#[test]
+fn unknown_field_types_are_listed_for_the_kit_to_refuse() {
+    let s = build(with(demo(), "fields.json", |v| {
+        v["fields"][4]["type"] = json!("x_custom");
+        v["fields"][3]["type"] = json!("x_custom");
+    }))
+    .unwrap();
+    let builtin = |t: &str| matches!(t, "u16be" | "u16le" | "bits" | "u8");
+    assert_eq!(s.unknown_field_types(builtin), ["x_custom"]);
+    assert!(s.unknown_field_types(|_| true).is_empty());
+}
+
+#[test]
+fn a_dictionary_that_breaks_its_schema_is_refused() {
+    let e = err(build(with(demo(), "fields.json", |v| {
+        v["records"][0].as_object_mut().unwrap().remove("evidence");
+    })));
+    assert!(
+        e.contains("fields.json does not follow fields.schema.json"),
+        "{e}"
+    );
+    let e = err(build(with(demo(), "version.json", |v| {
+        v["date"] = json!(5);
+    })));
+    assert!(e.contains("version.json"), "{e}");
+}
+
+#[test]
+fn the_schema_version_must_be_the_kits() {
+    let e = err(build(with(demo(), "enums.json", |v| {
+        v["schema_version"] = json!("0.9.0")
+    })));
+    assert!(e.contains("not supported"), "{e}");
+}
+
+#[test]
+fn required_files_and_versions() {
+    let no_fields: Vec<_> = demo()
+        .into_iter()
+        .filter(|(n, _)| *n != "fields.json")
+        .collect();
+    assert!(err(build(no_fields)).contains("no fields.json"));
+    let no_version: Vec<_> = demo()
+        .into_iter()
+        .filter(|(n, _)| *n != "version.json")
+        .collect();
+    assert!(err(build(no_version)).contains("no version.json"));
+    let e = err(build(with(demo(), "version.json", |v| {
+        v["spec_version"] = json!("2.0.0")
+    })));
+    assert!(e.contains("version.json says 2.0.0"), "{e}");
+    let mut twice = demo();
+    twice.push(("fields.json", json!({})));
+    assert!(err(build(twice)).contains("listed twice"));
+}
+
+#[test]
+fn files_of_the_pack_are_kept_raw_and_bad_json_is_refused() {
+    let mut files = demo();
+    files.push(("extra.json", json!({"anything": [1, 2]})));
+    let s = build(files).unwrap();
+    assert_eq!(s.dictionary("extra.json").unwrap()["anything"][1], 2);
+    let bad: &'static [(&str, &str)] = Box::leak(Box::new([("fields.json", "{ not json")]));
+    assert!(matches!(Spec::new(bad), Err(Error::Spec(m)) if m.starts_with("fields.json:")));
+}
+
+#[test]
+fn optional_files_default_to_empty() {
+    let mut files: Vec<_> = demo()
+        .into_iter()
+        .filter(|(n, _)| *n != "enums.json")
+        .collect();
+    files = with(files, "fields.json", |v| {
+        v["fields"][0].as_object_mut().unwrap().remove("enum");
+    });
+    let s = build(files).unwrap();
+    assert!(s.enums.is_empty() && s.undecoded.is_empty() && s.check_rules.is_empty());
+}
+
+#[test]
+fn duplicate_keys_are_refused() {
+    let e = err(build(with(demo(), "fields.json", |v| {
+        let f = v["fields"][0].clone();
+        v["fields"].as_array_mut().unwrap().push(f);
+    })));
+    assert!(
+        e.contains("field \"demo.head.magic\" is defined twice"),
+        "{e}"
+    );
+}
+
+#[test]
+fn references_must_resolve() {
+    type Mutation = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, Mutation)> = vec![
+        (
+            "unknown format",
+            Box::new(|v| v["regions"][0]["format"] = json!("nope")),
+        ),
+        (
+            "has no layout",
+            Box::new(|v| v["regions"][0]["layouts"] = json!(["nope"])),
+        ),
+        (
+            "unknown record",
+            Box::new(|v| v["regions"][0]["record"] = json!("nope")),
+        ),
+        (
+            "unknown parent",
+            Box::new(|v| v["regions"][0]["parent"] = json!("nope")),
+        ),
+        (
+            "copy_of",
+            Box::new(|v| v["regions"][0]["copy_of"] = json!("nope")),
+        ),
+        (
+            "copy_of",
+            Box::new(|v| v["regions"][0]["copy_of"] = json!("demo_image.body")),
+        ),
+        (
+            "unknown embedded",
+            Box::new(|v| v["formats"][0]["embeds"] = json!("nope")),
+        ),
+        (
+            "unknown record nope",
+            Box::new(|v| v["fields"][0]["record"] = json!("nope")),
+        ),
+        (
+            "unknown element",
+            Box::new(|v| {
+                v["fields"][0]["type"] = json!("record");
+                v["fields"][0]["element"] = json!("nope");
+            }),
+        ),
+        (
+            "unknown enum",
+            Box::new(|v| v["fields"][0]["enum"] = json!("nope")),
+        ),
+        (
+            "without element",
+            Box::new(|v| v["fields"][0]["type"] = json!("record")),
+        ),
+        (
+            "union data on",
+            Box::new(|v| {
+                v["fields"][0]["union"] =
+                    json!({"tag": "demo.head.count", "cases": [{"tag": 1, "record": "demo.item"}]});
+            }),
+        ),
+        (
+            "without union data",
+            Box::new(|v| v["fields"][0]["type"] = json!("union")),
+        ),
+    ];
+    for (want, f) in cases {
+        let e = err(build(with(demo(), "fields.json", |v| f(v))));
+        assert!(e.contains(want), "{want}: {e}");
+    }
+}
+
+#[test]
+fn union_fields_are_checked() {
+    let union = |tag: &'static str, rec: &'static str, size: u64| {
+        move |v: &mut Value| {
+            v["fields"][0]["type"] = json!("union");
+            v["fields"][0]["size"] = json!(size);
+            v["fields"][0]["union"] = json!({"tag": tag, "cases": [{"tag": 1, "record": rec}]});
+        }
+    };
+    build(with(
+        demo(),
+        "fields.json",
+        union("demo.head.count", "demo.item", 2),
+    ))
+    .unwrap();
+    let e = err(build(with(
+        demo(),
+        "fields.json",
+        union("demo.item.v", "demo.item", 2),
+    )));
+    assert!(e.contains("not a field of the same record"), "{e}");
+    let e = err(build(with(
+        demo(),
+        "fields.json",
+        union("nope", "demo.item", 2),
+    )));
+    assert!(e.contains("not a field of the same record"), "{e}");
+    let e = err(build(with(
+        demo(),
+        "fields.json",
+        union("demo.head.count", "nope", 2),
+    )));
+    assert!(e.contains("unknown record nope"), "{e}");
+    let e = err(build(with(
+        demo(),
+        "fields.json",
+        union("demo.head.count", "demo.head", 2),
+    )));
+    assert!(e.contains("does not fit the union"), "{e}");
+}
+
+#[test]
+fn a_field_must_lie_inside_its_record() {
+    let e = err(build(with(demo(), "fields.json", |v| {
+        v["fields"][3]["offset"] = json!(4)
+    })));
+    assert!(e.contains("ends at byte 5"), "{e}");
+    // a variable record is exempt
+    build(with(demo(), "fields.json", |v| {
+        v["fields"][3]["offset"] = json!(4);
+        v["records"][0]["variable"] = json!(true);
+    }))
+    .unwrap();
+}
+
+#[test]
+fn a_bad_mask_is_refused() {
+    // the schema allows only whole bytes of hex digits; a mask that parses badly cannot get through it
+    let e = err(build(with(demo(), "fields.json", |v| {
+        v["fields"][1]["mask"] = json!("0xZZ")
+    })));
+    assert!(e.contains("does not follow"), "{e}");
+}
+
+#[test]
+fn regions_must_tile_every_fixed_layout() {
+    let e = err(build(with(demo(), "fields.json", |v| {
+        v["regions"][1]["offset"] = json!(5)
+    })));
+    assert!(e.contains("gap or overlap"), "{e}");
+    let e = err(build(with(demo(), "fields.json", |v| {
+        v["regions"][1]["size"] = json!(11)
+    })));
+    assert!(e.contains("the regions end at 15"), "{e}");
+    let e = err(build(with(demo(), "fields.json", |v| {
+        v["regions"] = json!([]);
+    })));
+    assert!(e.contains("has no regions"), "{e}");
+}
+
+#[test]
+fn a_variable_layout_needs_no_regions_in_the_spec() {
+    build(with(demo(), "fields.json", |v| {
+        v["formats"][0]["layouts"][1]["variable"] = json!(true);
+        v["regions"].as_array_mut().unwrap().pop();
+    }))
+    .unwrap();
+}
+
+#[test]
+fn check_rules_and_normalisation_rules_are_read() {
+    let mut files = demo();
+    files.push((
+        "check.json",
+        json!({
+            "schema_version": "0.1.0", "spec_version": "1.0.0",
+            "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
+            "codes": [marks(json!({"key": "structure", "severities": ["error"], "summary": "s", "doc": "d"}))],
+            "rules": [marks(json!({"key": "demo_size", "code": "structure", "severity": "error", "formats": ["demo_image"],
+                "input": "file", "fatal": true, "uses": [], "offset": "start", "doc": "d", "params": {"size": 16}}))],
+        }),
+    ));
+    files.push((
+        "normalisation.json",
+        json!({
+            "schema_version": "0.1.0", "spec_version": "1.0.0",
+            "rules": [marks(json!({"key": "name_len", "rule": "name", "params": {"max": 8}}))],
+        }),
+    ));
+    let s = build(files).unwrap();
+    let r = s.check_rule("demo_size").unwrap();
+    assert!(r.fatal);
+    assert_eq!(r.params["size"], 16);
+    assert_eq!(s.check_codes[0].key, "structure");
+    assert_eq!(
+        s.normalisation_rule("name_len").unwrap()["params"]["max"],
+        8
+    );
+    assert_eq!(s.normalisation_rules_of_kind("name").count(), 1);
+    assert_eq!(s.normalisation_rules_of_kind("other").count(), 0);
+}
+
+#[test]
+fn duplicate_check_rules_and_codes_are_refused() {
+    let rule = marks(
+        json!({"key": "r", "code": "structure", "severity": "error", "formats": ["demo_image"],
+        "input": "file", "fatal": false, "uses": [], "offset": "start", "doc": "d"}),
+    );
+    let code =
+        marks(json!({"key": "structure", "severities": ["error"], "summary": "s", "doc": "d"}));
+    let mk = |codes: Vec<Value>, rules: Vec<Value>| {
+        let mut files = demo();
+        files.push((
+            "check.json",
+            json!({"schema_version": "0.1.0", "spec_version": "1.0.0",
+                "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
+                "codes": codes, "rules": rules}),
+        ));
+        files
+    };
+    assert!(err(build(mk(
+        vec![code.clone()],
+        vec![rule.clone(), rule.clone()]
+    )))
+    .contains("check rule"));
+    assert!(err(build(mk(vec![code.clone(), code], vec![rule]))).contains("check code"));
+}
+
+#[test]
+fn undecoded_ranges_must_have_unique_keys() {
+    let range = marks(
+        json!({"key": "demo_image.tail", "format": "demo_image", "layouts": ["image"],
+        "kind": "unknown", "seen": "zero", "field": "demo.head.rest"}),
+    );
+    let mk = |n: usize| {
+        let mut files = demo();
+        files.push(("undecoded.json", json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "ranges": vec![range.clone(); n]})));
+        files
+    };
+    assert_eq!(build(mk(1)).unwrap().undecoded.len(), 1);
+    assert!(err(build(mk(2))).contains("undecoded range"));
+}
+
+/// The kit's own schema versions are recorded with a hash of their text: a change of a schema shows in this table,
+/// and the review sees whether the version moved with it (the spec check of the kit, SPEC R3).
+#[test]
+fn schema_versions_and_hashes_are_recorded() {
+    use sha2::{Digest, Sha256};
+    let table: Value =
+        serde_json::from_str(include_str!("../../../spec/schema/versions.json")).unwrap();
+    let rows = table["schemas"].as_object().unwrap();
+    assert_eq!(
+        rows.len(),
+        crate::schema::SCHEMAS.len(),
+        "versions.json lists every schema"
+    );
+    for (name, text) in crate::schema::SCHEMAS {
+        let row = &rows[*name];
+        let sha: String = Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            row["version"].as_str().unwrap(),
+            crate::schema::schema_version(name).unwrap(),
+            "{name}: version"
+        );
+        assert_eq!(
+            row["sha256"].as_str().unwrap(),
+            sha,
+            "{name}: the schema changed; bump x-schema-version and update versions.json"
+        );
+    }
+}
+
+#[test]
+fn models_have_a_status() {
+    let files = with(demo(), "version.json", |v| {
+        v["models"] = json!([
+            {"code": "D1", "name": "First", "verified": true},
+            {"code": "D2", "verified": false}
+        ]);
+    });
+    let s = build(files).unwrap();
+    use crate::ModelStatus::*;
+    assert_eq!(s.model_status("D1"), Verified);
+    assert_eq!(s.model_status("D2"), Unverified);
+    assert_eq!(s.model_status("D3"), Unknown);
+    assert_eq!(crate::ModelStatus::default(), Unknown);
+    assert_eq!(s.info.models[0].name.as_deref(), Some("First"));
+    // a pack without a model list knows no model
+    assert_eq!(build(demo()).unwrap().model_status("D1"), Unknown);
+}
+
+#[test]
+fn a_model_without_the_flag_is_refused() {
+    let files = with(demo(), "version.json", |v| {
+        v["models"] = json!([{"code": "D1"}]);
+    });
+    assert!(err(build(files)).contains("version.json"));
+}
+
+#[test]
+fn count_from_and_empty_text_are_checked() {
+    let add = |extra: Value| {
+        with(demo(), "fields.json", |v| {
+            v["fields"].as_array_mut().unwrap().push(marks(extra));
+        })
+    };
+    // a counted byte field whose live count is in the (doc-key-less) count byte of the same record
+    let mut f = demo();
+    f = with(f, "fields.json", |v| {
+        v["fields"][3].as_object_mut().unwrap().remove("doc_key");
+    });
+    let ok = with(f, "fields.json", |v| {
+        v["records"][0]["size"] = json!(8);
+        v["fields"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo.head.list", "record": "demo.head", "offset": 4, "size": 4, "count": 4,
+            "type": "u8", "kind": "decoded", "doc_key": "list", "count_from": "demo.head.count"})));
+    });
+    let s = build(ok).unwrap();
+    assert_eq!(
+        s.field("demo.head.list").unwrap().count_from.as_deref(),
+        Some("demo.head.count")
+    );
+    // the count field must have no doc_key (here it has one)
+    let bad = add(
+        json!({"key": "demo.item.w", "record": "demo.item", "offset": 0, "size": 1, "count": 1,
+        "type": "u8", "kind": "decoded", "doc_key": "w", "count_from": "demo.head.count"}),
+    );
+    assert!(err(build(bad)).contains("count_from"));
+    // not a counted field
+    let bad = add(
+        json!({"key": "demo.item.w", "record": "demo.item", "offset": 0, "size": 1,
+        "type": "u8", "kind": "decoded", "doc_key": "w", "count_from": "demo.item.v"}),
+    );
+    assert!(err(build(bad)).contains("count_from"));
+    // empty_text only on text
+    let bad = add(
+        json!({"key": "demo.item.t", "record": "demo.item", "offset": 0, "size": 1,
+        "type": "u8", "kind": "decoded", "doc_key": "t", "empty_text": "-"}),
+    );
+    assert!(err(build(bad)).contains("empty_text"));
+    let good = add(
+        json!({"key": "demo.item.t", "record": "demo.item", "offset": 0, "size": 2,
+        "type": "ascii", "kind": "decoded", "doc_key": "t", "empty_text": "--"}),
+    );
+    assert_eq!(
+        build(good)
+            .unwrap()
+            .field("demo.item.t")
+            .unwrap()
+            .empty_text
+            .as_deref(),
+        Some("--")
+    );
+}
+
+#[test]
+fn doc_form_is_hex_or_b64z() {
+    let ok = with(demo(), "fields.json", |v| {
+        v["regions"][1]["doc_form"] = json!("b64z");
+    });
+    assert_eq!(
+        build(ok)
+            .unwrap()
+            .region("demo_image.body")
+            .unwrap()
+            .doc_form
+            .as_deref(),
+        Some("b64z")
+    );
+    let bad = with(demo(), "fields.json", |v| {
+        v["regions"][1]["doc_form"] = json!("base64");
+    });
+    assert!(err(build(bad)).contains("fields.json"));
+}

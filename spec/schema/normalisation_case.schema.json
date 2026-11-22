@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/normalisation_case.schema.json",
+  "title": "conformance/normalisation/<case>.json: one normalisation case",
+  "x-schema-version": "0.1.0",
+  "description": "A fragment of a radio document, the fragment after the named rule of the pack's normalisation.json has been applied, and the notes the rule yields. Implementations apply the rule to `document` and must produce `expected` and exactly `notes`, in this order. A case that the pack refuses states the refusal in `refusal` (the exact text) and has an empty `expected` and no notes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rule",
+    "target",
+    "description",
+    "document",
+    "expected",
+    "notes",
+    "schema_version"
+  ],
+  "properties": {
+    "rule": {
+      "type": "string",
+      "description": "Key of a rule of the pack's normalisation.json."
+    },
+    "target": {
+      "type": "string",
+      "description": "The program or radio whose limits apply (a pack's word)."
+    },
+    "description": {
+      "type": "string"
+    },
+    "refusal": {
+      "type": "string",
+      "description": "The conversion is refused with exactly this text; `expected` is {} and `notes` is []."
+    },
+    "document": {
+      "type": "object",
+      "description": "Radio document fragment before the rule."
+    },
+    "expected": {
+      "type": "object",
+      "description": "The converted fragment (for nearest_value: the same fragment after the rule)."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The notes, in the order the rule states."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/version.schema.json",
+  "title": "spec/version.json: the version of a pack's spec",
+  "x-schema-version": "0.1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "date",
+    "radios",
+    "schema_version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "description": "Semantic version of the pack's spec; bumped on every change that alters a parse result. The libraries report it.",
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "radios": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/radio"
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Radios (or radio families) the spec describes."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    },
+    "models": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "verified"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The model code a file or a radio reports."
+          },
+          "name": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "True when the pack's facts for this model were tested against files or a radio. A known model that is not verified makes detection report the status unverified."
+          }
+        }
+      },
+      "description": "Model codes the pack knows. Detection reports verified, unverified (listed, not verified) or unknown (not listed)."
+    }
+  }
+}

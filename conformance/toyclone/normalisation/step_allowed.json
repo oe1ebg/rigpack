@@ -1,0 +1,17 @@
+{
+ "description": "a step that is allowed",
+ "document": {
+  "settings": {
+   "step_hz": 6250
+  }
+ },
+ "expected": {
+  "settings": {
+   "step_hz": 6250
+  }
+ },
+ "notes": [],
+ "rule": "writer_step",
+ "schema_version": "0.1.0",
+ "target": "TC Writer (made up)"
+}

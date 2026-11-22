@@ -1,0 +1,19 @@
+{
+ "description": "a step between two allowed values",
+ "document": {
+  "settings": {
+   "step_hz": 7500
+  }
+ },
+ "expected": {
+  "settings": {
+   "step_hz": 6250
+  }
+ },
+ "notes": [
+  "settings.step_hz: 7500 -> 6250"
+ ],
+ "rule": "writer_step",
+ "schema_version": "0.1.0",
+ "target": "TC Writer (made up)"
+}

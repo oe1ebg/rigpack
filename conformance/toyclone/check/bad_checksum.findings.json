@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "bad_checksum",
+ "findings": [
+  {
+   "code": "bad-checksum",
+   "message": "sum differs",
+   "offset": 1946,
+   "region": "tc_container.checksum",
+   "rule": "tc_checksum",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_container",
+ "input": "file",
+ "mutation": "the last byte of the checksum is flipped",
+ "schema_version": "0.1.0"
+}

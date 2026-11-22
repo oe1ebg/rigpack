@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "skip_without_used",
+ "findings": [
+  {
+   "code": "bitmap-inconsistent",
+   "message": "skipped, not used",
+   "offset": 44,
+   "region": "tc_image.bitmaps",
+   "rule": "tc_bitmap",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "slot 59 is in the skip bitmap but not in the used bitmap",
+ "schema_version": "0.1.0"
+}

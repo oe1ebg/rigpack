@@ -1,0 +1,48 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "ranges": [
+  {
+   "key": "tc_image.vendor",
+   "format": "tc_image",
+   "layouts": [
+    "a"
+   ],
+   "kind": "unknown",
+   "seen": "all zero, or 00 11 22 33 44 55 66 77 88 99 aa bb",
+   "regions": [
+    "tc_image.vendor"
+   ],
+   "offset": 1722,
+   "size": 12,
+   "values_seen": [
+    "00112233445566778899aabb"
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.vendor_b",
+   "format": "tc_image",
+   "layouts": [
+    "b"
+   ],
+   "kind": "unknown",
+   "seen": "all zero, or 00 11 22 33 44 55 66 77 88 99 aa bb",
+   "regions": [
+    "tc_image.vendor_b"
+   ],
+   "offset": 3322,
+   "size": 12,
+   "values_seen": [
+    "00112233445566778899aabb"
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

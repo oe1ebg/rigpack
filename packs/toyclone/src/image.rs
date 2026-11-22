@@ -1,0 +1,168 @@
+//! The part of the codec glue that both formats share: a part of a file (the image, or the container header) is
+//! decoded region by region into a radio document, and encoded back from one. Every fact (offsets, sizes, fields)
+//! comes from the spec; this code only says which document section a record goes to.
+
+use serde_json::{Map, Value};
+
+use rigpack_codec::format::walker::{
+    apply_unknown_hex, segment, unknown_entry_for, At, Codec, EncodeOptions,
+};
+use rigpack_codec::secrets::{self, Secrets};
+use rigpack_spec::{Error, Region, Result, Spec};
+
+/// The document section a record belongs to.
+fn section(record: &str) -> &'static str {
+    match record {
+        "tc.header" => "header",
+        "tc.bitmaps" => "slots",
+        "tc.settings" => "settings",
+        "tc.container_header" => "container",
+        _ => "channels",
+    }
+}
+
+/// What decoding a part of a file produced.
+#[derive(Default)]
+pub struct Part {
+    pub doc: Map<String, Value>,
+    pub secrets: Secrets,
+    /// Entries of `unknown_hex`, in file order.
+    pub unknown: Vec<Value>,
+    /// Keys only a lossless export holds (dotted path, value).
+    pub extra: Vec<(String, Value)>,
+}
+
+fn regions<'a>(spec: &'a Spec, format: &'a str, layout: &'a str) -> Vec<&'a Region> {
+    let mut v: Vec<&Region> = spec.regions_of(format, layout).collect();
+    v.sort_by_key(|r| r.offset);
+    v
+}
+
+/// Decode the regions of `format` in `layout` that lie at `base` of `bytes`.
+pub fn decode_part(
+    codec: &Codec,
+    format: &str,
+    layout: &str,
+    bytes: &[u8],
+    base: usize,
+    out: &mut Part,
+) -> Result<()> {
+    for r in regions(codec.spec, format, layout) {
+        if r.copy_of.is_some() {
+            continue;
+        }
+        let start = base + r.offset;
+        let slice = bytes
+            .get(start..start + r.size)
+            .ok_or_else(|| Error::parse(start, &r.key, "the file ends inside the region"))?;
+        let Some(rec) = r.record.as_deref() else {
+            if matches!(r.kind.as_str(), "zero" | "unknown" | "unused") {
+                unknown_entries(r, layout, bytes, start, out);
+            }
+            continue;
+        };
+        let size = codec.spec.record(rec).map_or(0, |x| x.size);
+        let sec = section(rec);
+        let mut items = Vec::new();
+        for i in 0..r.count.unwrap_or(1) {
+            let chunk = &slice[i * size..(i + 1) * size];
+            let at = At::new(start + i * size, &r.key);
+            let mut m = Map::new();
+            let raw = codec.decode_record(rec, chunk, at, &mut m)?;
+            if let Some(f) = raw.first() {
+                return Err(Error::parse(
+                    f.offset,
+                    &r.key,
+                    format!("{}: the bytes are not a value of the field's type", f.field),
+                ));
+            }
+            let path = if r.count.is_some() {
+                format!("{sec}.{i}")
+            } else {
+                sec.to_owned()
+            };
+            if let Some(h) = codec.residual_hex(rec, chunk)? {
+                out.extra.push((format!("{path}.unknown_hex"), h.into()));
+            }
+            if r.count.is_some() {
+                m.insert("index".into(), i.into());
+            }
+            let mut entry = Value::Object(m);
+            if rec == "tc.settings" {
+                secrets::redact_record(codec.spec, rec, &mut entry, sec, false, &mut out.secrets);
+            }
+            items.push(entry);
+        }
+        let value = if r.count.is_some() {
+            Value::Array(items)
+        } else {
+            items.pop().unwrap_or(Value::Null)
+        };
+        out.doc.insert(sec.to_owned(), value);
+    }
+    Ok(())
+}
+
+/// The `unknown_hex` entries of a region without a record: a region with `doc_form: b64z` is one entry, any other
+/// region is split into zero runs and the rest.
+fn unknown_entries(r: &Region, layout: &str, bytes: &[u8], start: usize, out: &mut Part) {
+    let end = start + r.size;
+    if r.doc_form.as_deref() == Some("b64z") {
+        let chunk = &bytes[start..end];
+        let zero = chunk.iter().all(|&b| b == 0);
+        out.unknown
+            .push(unknown_entry_for(r, layout, start, chunk, zero));
+        return;
+    }
+    for (off, len, zero) in segment(bytes, start, end, 4) {
+        out.unknown.push(unknown_entry_for(
+            r,
+            layout,
+            off,
+            &bytes[off..off + len],
+            zero,
+        ));
+    }
+}
+
+/// Encode the records of the part at `base` of `buf` from a complete document (secrets filled).
+pub fn encode_part(
+    codec: &Codec,
+    format: &str,
+    layout: &str,
+    doc: &Value,
+    buf: &mut [u8],
+    base: usize,
+) -> Result<()> {
+    for r in regions(codec.spec, format, layout) {
+        let (Some(rec), None) = (r.record.as_deref(), r.copy_of.as_deref()) else {
+            continue;
+        };
+        let size = codec.spec.record(rec).map_or(0, |x| x.size);
+        let sec = section(rec);
+        let node = doc
+            .get(sec)
+            .ok_or_else(|| Error::Document(format!("the document has no section {sec}")))?;
+        let entries: Vec<&Value> = match r.count {
+            None => vec![node],
+            Some(n) => node
+                .as_array()
+                .filter(|a| a.len() == n)
+                .ok_or_else(|| Error::Document(format!("{sec}: expected a list of {n} entries")))?
+                .iter()
+                .collect(),
+        };
+        for (i, entry) in entries.into_iter().enumerate() {
+            let at = base + r.offset + i * size;
+            codec.encode_record(rec, entry, buf, at, EncodeOptions::STRICT)?;
+            let unknown = entry.get("unknown_hex").and_then(Value::as_str);
+            codec.apply_residual(rec, &mut buf[at..at + size], unknown)?;
+        }
+    }
+    Ok(())
+}
+
+/// Write the `unknown_hex` entries of the document into `buf`.
+pub fn encode_unknown(doc: &Value, buf: &mut [u8]) -> Result<()> {
+    apply_unknown_hex(buf, doc.get("unknown_hex"), 0)
+}

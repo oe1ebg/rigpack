@@ -96,16 +96,31 @@ def test_llvm_env_finds_an_llvm_of_rustcs_major_version(tmp_path, monkeypatch):
         for n in ('llvm-cov', 'llvm-profdata'):
             (d / n).write_text('', encoding='utf-8')
 
-    def run(cmd, **kw):
-        if cmd[0] == 'rustc':
-            return subprocess.CompletedProcess(cmd, 0, 'rustc 1.99.1\nLLVM version: 23.1.3\n', '')
-        major = '23' if str(good) in cmd[0] else '22'
-        return subprocess.CompletedProcess(cmd, 0, 'Homebrew LLVM version %s.1.5\n' % major, '')
+    bare, tooled = tmp_path / 'bare', tmp_path / 'tooled'
+    bare.mkdir()
+    (tooled / 'lib' / 'rustlib' / 'aarch64-apple-darwin' / 'bin').mkdir(parents=True)
+    (tooled / 'lib' / 'rustlib' / 'aarch64-apple-darwin' / 'bin' / 'llvm-cov').write_text('', encoding='utf-8')
 
-    env = idt.llvm_env(run, which=lambda n: None, candidates=[str(other), str(good)])
+    def runner(sysroot):
+        def run(cmd, **kw):
+            if cmd[:3] == ['rustc', '--print', 'sysroot']:
+                return subprocess.CompletedProcess(cmd, 0, '%s\n' % sysroot, '')
+            if cmd[0] == 'rustc':
+                return subprocess.CompletedProcess(cmd, 0, 'rustc 1.99.1\nLLVM version: 23.1.3\n', '')
+            major = '23' if str(good) in cmd[0] else '22'
+            return subprocess.CompletedProcess(cmd, 0, 'Homebrew LLVM version %s.1.5\n' % major, '')
+        return run
+
+    env = idt.llvm_env(runner(bare), candidates=[str(other), str(good)])
     assert env == {'LLVM_COV': str(good / 'llvm-cov'), 'LLVM_PROFDATA': str(good / 'llvm-profdata')}
-    assert idt.llvm_env(run, which=lambda n: '/x/rustup', candidates=[str(good)]) == {}
-    assert idt.llvm_env(run, which=lambda n: None, candidates=[str(other)]) == {}
+    assert idt.llvm_env(runner(tooled), candidates=[str(good)]) == {}
+    assert idt.llvm_env(runner(bare), candidates=[str(other)]) == {}
+
+
+def test_a_rustc_that_cannot_run_has_no_llvm_cov():
+    def run(cmd, **kw):
+        raise OSError('no rustc')
+    assert idt.sysroot_has_llvm_cov(run) is False
 
 
 def test_npm_global_tools_install_with_npm_and_wasm_pack_adds_its_target(monkeypatch):

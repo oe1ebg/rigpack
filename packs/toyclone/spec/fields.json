@@ -1,0 +1,998 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "formats": [
+  {
+   "key": "tc_image",
+   "name": "TC-1 image",
+   "radio": "TC-1",
+   "doc": "The raw image of the made-up TC-1: header, bitmaps, settings (twice), 100 channel slots.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54434d49",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "a",
+     "size": 1734,
+     "models": [
+      "TC1A"
+     ],
+     "doc": "16-byte channel records"
+    },
+    {
+     "name": "b",
+     "size": 3334,
+     "models": [
+      "TC1B",
+      "TC1C"
+     ],
+     "doc": "32-byte channel records"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container",
+   "name": "TC-1 container (.tcx)",
+   "radio": "TC-1",
+   "embeds": "tc_image",
+   "doc": "Header with magic TOYC, a blob, the embedded image and a u16 sum checksum.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "544f5943",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 6,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "a",
+     "size": 1948,
+     "models": [
+      "TC1A"
+     ]
+    },
+    {
+     "name": "b",
+     "size": 3548,
+     "models": [
+      "TC1B",
+      "TC1C"
+     ]
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "regions": [
+  {
+   "key": "tc_image.header",
+   "format": "tc_image",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 0,
+   "size": 24,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tc.header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.bitmaps",
+   "format": "tc_image",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 24,
+   "size": 26,
+   "kind": "decoded",
+   "name": "Slot bitmaps",
+   "record": "tc.bitmaps",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.settings",
+   "format": "tc_image",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 50,
+   "size": 24,
+   "kind": "decoded",
+   "name": "Settings",
+   "record": "tc.settings",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.settings_copy",
+   "format": "tc_image",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 74,
+   "size": 24,
+   "kind": "structure",
+   "name": "Settings copy",
+   "record": "tc.settings",
+   "copy_of": "tc_image.settings",
+   "doc": "The settings, stored a second time; a build writes both equal.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.channels",
+   "format": "tc_image",
+   "layouts": [
+    "a"
+   ],
+   "offset": 98,
+   "size": 1600,
+   "kind": "decoded",
+   "name": "Channels",
+   "record": "tc.channel_a",
+   "count": 100,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.reserved",
+   "format": "tc_image",
+   "layouts": [
+    "a"
+   ],
+   "offset": 1698,
+   "size": 8,
+   "kind": "zero",
+   "name": "Reserved",
+   "doc": "Zero in every file seen.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.spare",
+   "format": "tc_image",
+   "layouts": [
+    "a"
+   ],
+   "offset": 1706,
+   "size": 16,
+   "kind": "unused",
+   "name": "Spare",
+   "doc": "Leftover bytes, kept verbatim and never checked.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.vendor",
+   "format": "tc_image",
+   "layouts": [
+    "a"
+   ],
+   "offset": 1722,
+   "size": 12,
+   "kind": "unknown",
+   "name": "Vendor area",
+   "doc": "Not decoded.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.channels_b",
+   "format": "tc_image",
+   "layouts": [
+    "b"
+   ],
+   "offset": 98,
+   "size": 3200,
+   "kind": "decoded",
+   "name": "Channels",
+   "record": "tc.channel_b",
+   "count": 100,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.reserved_b",
+   "format": "tc_image",
+   "layouts": [
+    "b"
+   ],
+   "offset": 3298,
+   "size": 8,
+   "kind": "zero",
+   "name": "Reserved",
+   "doc": "Zero in every file seen.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.spare_b",
+   "format": "tc_image",
+   "layouts": [
+    "b"
+   ],
+   "offset": 3306,
+   "size": 16,
+   "kind": "unused",
+   "name": "Spare",
+   "doc": "Leftover bytes, kept verbatim and never checked.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.vendor_b",
+   "format": "tc_image",
+   "layouts": [
+    "b"
+   ],
+   "offset": 3322,
+   "size": 12,
+   "kind": "unknown",
+   "name": "Vendor area",
+   "doc": "Not decoded.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.header",
+   "format": "tc_container",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 0,
+   "size": 20,
+   "kind": "structure",
+   "name": "Container header",
+   "record": "tc.container_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.blob",
+   "format": "tc_container",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 20,
+   "size": 192,
+   "kind": "unknown",
+   "name": "Blob",
+   "doc_form": "b64z",
+   "doc": "A large opaque block; a lossless document carries it as b64z.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.image",
+   "format": "tc_container",
+   "layouts": [
+    "a"
+   ],
+   "offset": 212,
+   "size": 1734,
+   "kind": "structure",
+   "name": "Embedded image",
+   "doc": "The tc_image bytes.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.checksum",
+   "format": "tc_container",
+   "layouts": [
+    "a"
+   ],
+   "offset": 1946,
+   "size": 2,
+   "kind": "structure",
+   "name": "Checksum",
+   "doc": "u16 little endian: sum of all bytes before it, modulo 65536.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.image_b",
+   "format": "tc_container",
+   "layouts": [
+    "b"
+   ],
+   "offset": 212,
+   "size": 3334,
+   "kind": "structure",
+   "name": "Embedded image",
+   "doc": "The tc_image bytes.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.checksum_b",
+   "format": "tc_container",
+   "layouts": [
+    "b"
+   ],
+   "offset": 3546,
+   "size": 2,
+   "kind": "structure",
+   "name": "Checksum",
+   "doc": "u16 little endian: sum of all bytes before it, modulo 65536.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "records": [
+  {
+   "key": "tc.header",
+   "name": "Image header",
+   "size": 24,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.bitmaps",
+   "name": "Slot bitmaps",
+   "size": 26,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings",
+   "name": "Settings",
+   "size": 24,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a",
+   "name": "Channel record, layout a",
+   "size": 16,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b",
+   "name": "Channel record, layout b",
+   "size": 32,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.container_header",
+   "name": "Container header",
+   "size": 20,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "key": "tc.header.magic",
+   "record": "tc.header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.header.model_code",
+   "record": "tc.header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model_code",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.header.firmware",
+   "record": "tc.header",
+   "offset": 8,
+   "size": 8,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "firmware",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.header.beep",
+   "record": "tc.header",
+   "offset": 16,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "mask": "0x80",
+   "doc_key": "beep",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.header.backlight",
+   "record": "tc.header",
+   "offset": 16,
+   "size": 1,
+   "type": "bits",
+   "kind": "decoded",
+   "mask": "0x03",
+   "doc_key": "backlight",
+   "enum": "tc.backlight",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.header.serial",
+   "record": "tc.header",
+   "offset": 18,
+   "size": 4,
+   "type": "u32be",
+   "kind": "decoded",
+   "doc_key": "serial",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.header.build",
+   "record": "tc.header",
+   "offset": 22,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "build",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.bitmaps.used",
+   "record": "tc.bitmaps",
+   "offset": 0,
+   "size": 13,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "used",
+   "bit_order": "lsb0",
+   "doc": "Slot is in use. Bits 100 to 103 are padding.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.bitmaps.skip",
+   "record": "tc.bitmaps",
+   "offset": 13,
+   "size": 13,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "skip",
+   "bit_order": "msb0",
+   "doc": "Slot is skipped by the scan. Most significant bit first.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.lock_code",
+   "record": "tc.settings",
+   "offset": 0,
+   "size": 2,
+   "type": "bcd_be",
+   "kind": "decoded",
+   "doc_key": "lock_code",
+   "secret": true,
+   "doc": "Four decimal digits.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.squelch",
+   "record": "tc.settings",
+   "offset": 2,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "squelch",
+   "range": {
+    "min": 0,
+    "max": 9
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.step",
+   "record": "tc.settings",
+   "offset": 3,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "step_hz",
+   "scale": 125,
+   "unit": "Hz",
+   "doc": "The tuning step. The made-up vendor program cannot represent every value (normalisation.json).",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.scan_count",
+   "record": "tc.settings",
+   "offset": 4,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.scan_list",
+   "record": "tc.settings",
+   "offset": 5,
+   "size": 8,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "scan_list",
+   "count": 8,
+   "count_from": "tc.settings.scan_count",
+   "doc": "Slots of the scan list; scan_count says how many are live.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.timeout",
+   "record": "tc.settings",
+   "offset": 13,
+   "size": 2,
+   "type": "u16be",
+   "kind": "decoded",
+   "doc_key": "timeout_s",
+   "scale": 5,
+   "unit": "s",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.settings.title",
+   "record": "tc.settings",
+   "offset": 15,
+   "size": 9,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "title",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.rx",
+   "record": "tc.channel_a",
+   "offset": 0,
+   "size": 4,
+   "type": "bcd_be",
+   "kind": "decoded",
+   "doc_key": "rx_hz",
+   "scale": 10,
+   "unit": "Hz",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.offset",
+   "record": "tc.channel_a",
+   "offset": 4,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "offset_khz",
+   "scale": 5,
+   "unit": "kHz",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.mode",
+   "record": "tc.channel_a",
+   "offset": 6,
+   "size": 1,
+   "type": "bits",
+   "kind": "decoded",
+   "mask": "0x07",
+   "doc_key": "mode",
+   "enum": "tc.mode",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.high_power",
+   "record": "tc.channel_a",
+   "offset": 6,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "mask": "0x08",
+   "doc_key": "high_power",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.scramble",
+   "record": "tc.channel_a",
+   "offset": 6,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "mask": "0x10",
+   "doc_key": "scramble",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.busy_lock",
+   "record": "tc.channel_a",
+   "offset": 6,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "mask": "0x20",
+   "doc_key": "busy_lock",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.tone_mode",
+   "record": "tc.channel_a",
+   "offset": 6,
+   "size": 1,
+   "type": "bits",
+   "kind": "decoded",
+   "mask": "0xC0",
+   "doc_key": "tone_mode",
+   "enum": "tc.tone_mode",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.tone",
+   "record": "tc.channel_a",
+   "offset": 7,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "tone",
+   "enum": "tc.tone",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_a.name",
+   "record": "tc.channel_a",
+   "offset": 8,
+   "size": 8,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "padding": "0xFF",
+   "char_map": {
+    "0xDF": "°"
+   },
+   "empty_text": "<empty>",
+   "doc": "An empty slot stores the placeholder <empty>; the document shows null.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b.base",
+   "record": "tc.channel_b",
+   "offset": 0,
+   "size": 16,
+   "type": "record",
+   "kind": "decoded",
+   "element": "tc.channel_a",
+   "doc": "The layout-a record, unchanged.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b.group",
+   "record": "tc.channel_b",
+   "offset": 16,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "group",
+   "range": {
+    "min": 0,
+    "max": 15
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b.talkback",
+   "record": "tc.channel_b",
+   "offset": 17,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "mask": "0x01",
+   "doc_key": "talkback",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b.priority",
+   "record": "tc.channel_b",
+   "offset": 17,
+   "size": 1,
+   "type": "bits",
+   "kind": "decoded",
+   "mask": "0x0E",
+   "doc_key": "priority",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b.dtmf",
+   "record": "tc.channel_b",
+   "offset": 18,
+   "size": 6,
+   "type": "tc_digits",
+   "kind": "decoded",
+   "doc_key": "dtmf",
+   "doc": "Packed digit string, 4 bits per digit, terminated by nibble 0xF.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.channel_b.label",
+   "record": "tc.channel_b",
+   "offset": 24,
+   "size": 8,
+   "type": "utf16le",
+   "kind": "decoded",
+   "doc_key": "label",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.container_header.magic",
+   "record": "tc.container_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.container_header.version",
+   "record": "tc.container_header",
+   "offset": 4,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "version",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.container_header.model_code",
+   "record": "tc.container_header",
+   "offset": 6,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model_code",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.container_header.tool_version",
+   "record": "tc.container_header",
+   "offset": 10,
+   "size": 10,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "tool_version",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "date": "2026-11-10",
+ "radios": [
+  "Demo"
+ ],
+ "models": [
+  {
+   "code": "D1",
+   "verified": true
+  },
+  {
+   "code": "D2",
+   "verified": false
+  }
+ ]
+}

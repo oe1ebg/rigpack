@@ -1,0 +1,22 @@
+[package]
+name = "rigpack-pack-toyclone"
+description = "Synthetic pack toyclone (made-up radio TC-1): the reference pack of the kit's file formats (SPEC R11)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# integration tier (SPEC R16): the conformance harness over conformance/toyclone
+integration = []
+
+[dependencies]
+rigpack-spec = { path = "../../crates/rigpack-spec" }
+rigpack-codec = { path = "../../crates/rigpack-codec" }
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

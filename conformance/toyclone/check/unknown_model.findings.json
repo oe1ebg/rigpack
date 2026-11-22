@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "unknown_model",
+ "findings": [
+  {
+   "code": "unknown-model",
+   "message": "model code not listed",
+   "offset": 4,
+   "region": "tc_image",
+   "rule": "model_unknown",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "the model code is TC9Z",
+ "schema_version": "0.1.0"
+}

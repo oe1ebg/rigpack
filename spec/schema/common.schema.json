@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/common.schema.json",
+  "title": "Shared definitions of the rigpack spec dictionaries",
+  "x-schema-version": "0.1.0",
+  "$defs": {
+    "evidence": {
+      "description": "C confirmed (byte-exact check or vendor-program behaviour reproduced), E empirical (seen in files or on the radio, not proven complete), ? guess.",
+      "enum": [
+        "C",
+        "E",
+        "?"
+      ]
+    },
+    "source": {
+      "description": "Generic kind of evidence. Never a path, file name, batch/probe identifier or repository name.",
+      "enum": [
+        "cat-manual",
+        "operating-manual",
+        "firmware",
+        "vendor-file",
+        "vendor-program",
+        "radio",
+        "capture"
+      ]
+    },
+    "marked": {
+      "description": "Every dictionary object carries an evidence mark and at least one generic source.",
+      "type": "object",
+      "required": [
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string",
+          "description": "One or two sentences; tables and diagrams carry the rest."
+        }
+      }
+    },
+    "key": {
+      "description": "Dotted lower-case identifier, unique within its file.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*$"
+    },
+    "ksy_ref": {
+      "description": "Optional reference into a .ksy file of the pack: <file stem>::<type path>[.<seq or instance id>].",
+      "type": "string",
+      "pattern": "^[a-z0-9_]+::[a-z0-9_]+(\\.[a-z0-9_]+)*$"
+    },
+    "radio": {
+      "description": "Name of a radio or radio family as a pack spells it (a pack's own words, never the kit's).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/-]*$"
+    },
+    "hex_mask": {
+      "type": "string",
+      "pattern": "^0x([0-9A-Fa-f]{2}){1,8}$",
+      "description": "Bit mask of the stored word, hex, whole bytes of digits (0x80, 0x03FF)."
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    },
+    "hex_bytes": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})*$",
+      "description": "Lower-case hex of bytes."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

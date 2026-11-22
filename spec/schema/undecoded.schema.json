@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/undecoded.schema.json",
+  "title": "spec/undecoded.json: byte ranges that no field decodes",
+  "x-schema-version": "0.1.0",
+  "description": "Every byte range of a format that is not decoded into the radio document, with what has been seen in it, so that a check can tell a known-undecoded range from an unexpected non-zero byte. Offsets are positions in the format; a range of <an embedded format> also applies inside every format that embeds it (fields.json formats[].embeds), shifted by the offset of the embedding region. A range names its place either by regions + offset + size (absolute, one region per layout) or by field alone (an unknown or zero field of a record, in every placement of that record, e.g. the unnamed bits of the channel record), or by both.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "ranges",
+    "schema_version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "type": "string"
+    },
+    "ranges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/range"
+      }
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  },
+  "$defs": {
+    "range": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "format",
+        "layouts",
+        "kind",
+        "seen"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "<format key>.<range name>, unique in the file."
+        },
+        "format": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "layouts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Layouts of the format the range applies to."
+        },
+        "kind": {
+          "enum": [
+            "zero",
+            "unknown",
+            "unused"
+          ],
+          "description": "zero: zero in every file seen, so a non-zero byte is unexpected. unknown: content has been seen or is possible, so any value is accepted. unused: a region of kind unused that holds arbitrary leftover content, kept verbatim and never checked."
+        },
+        "seen": {
+          "type": "string",
+          "description": "The byte values seen so far, in a few words; no file names."
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          },
+          "description": "Region keys that contain the range: one region per layout of the range."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "First byte of the range in the format; the same in every listed region."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Bytes in the range."
+        },
+        "values_seen": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{2})+$"
+          },
+          "description": "Only for kind unknown with regions: the whole content of the range (lower-case hex, size bytes) in the files seen. A range whose bytes equal one of them is not reported by `check`; any other non-zero content is a known-undecoded warning."
+        },
+        "field": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of the unknown or zero field in fields.json that the range is (or, without regions, that it repeats in every record placement)."
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true
+      },
+      "dependentRequired": {
+        "regions": [
+          "offset",
+          "size"
+        ],
+        "offset": [
+          "regions",
+          "size"
+        ],
+        "size": [
+          "regions",
+          "offset"
+        ]
+      },
+      "anyOf": [
+        {
+          "required": [
+            "regions"
+          ]
+        },
+        {
+          "required": [
+            "field"
+          ]
+        }
+      ]
+    }
+  }
+}

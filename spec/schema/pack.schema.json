@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/pack.schema.json",
+  "title": "Pack descriptor",
+  "x-schema-version": "0.1.0",
+  "description": "What a pack tells the kit about itself (ADR 0008): its id and display name, the schema version its dictionaries follow, its formats and the extra field types it registers. The kit builds it from the Pack trait; shells use it for lists and options, so no radio list lives in code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "display_name",
+    "schema_version",
+    "formats",
+    "field_types"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/key"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/semver"
+    },
+    "spec_version": {
+      "$ref": "common.schema.json#/$defs/semver",
+      "description": "Version of the pack's own spec (version.json)."
+    },
+    "radios": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/radio"
+      },
+      "uniqueItems": true
+    },
+    "formats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "common.schema.json#/$defs/key"
+          },
+          "name": {
+            "type": "string"
+          },
+          "layouts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "field_types": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "description": "Names of the extra field types the pack registers."
+    },
+    "check_rules": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      },
+      "description": "Codes of the check rules the pack adds."
+    }
+  }
+}

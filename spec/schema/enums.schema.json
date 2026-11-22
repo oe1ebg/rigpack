@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/enums.schema.json",
+  "title": "spec/enums.json",
+  "x-schema-version": "0.1.0",
+  "description": "Enumerations: raw value -> document name, with the display text of each vendor program where it differs. Values not listed are kept as raw integers in the document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "enums",
+    "schema_version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "type": "string"
+    },
+    "enums": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/enum"
+      }
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "name"
+      ],
+      "properties": {
+        "value": {
+          "type": "integer",
+          "description": "Raw stored value."
+        },
+        "name": {
+          "type": "string",
+          "description": "Value in the radio document."
+        },
+        "display": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Display text per program (a pack's own names) where it differs from name."
+        },
+        "number": {
+          "type": "number",
+          "description": "Numeric meaning, e.g. 67.0 for a CTCSS tone in Hz."
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "enum": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "name",
+        "values"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of 'number', if any."
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "raw_values": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer"
+          },
+          "description": "Stored codes that are valid but have no name: the document shows the number (values not listed stay raw integers) and `check` does not report them as unknown members."
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "models": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/radio"
+          },
+          "description": "Radios the enum applies to. Absent: every radio of the pack."
+        }
+      }
+    }
+  }
+}

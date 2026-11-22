@@ -1,0 +1,429 @@
+//! Generic byte accounting of `check` (SPEC R6, capability F17), driven by a pack's `fields.json` and
+//! `undecoded.json`. It is radio-neutral: it knows regions, kinds, records, enums and ranges, nothing about any
+//! format. A pack lists the rule [`ByteAccounting`] in its `check_rules()` (or calls [`account`] for a format that
+//! is embedded in another one, with the offset of the embedded part as `base`).
+//!
+//! What it reports, with the generic code of each finding:
+//!
+//! * `structure`: the file has fewer or more bytes than its layout (missing or trailing bytes), or the regions do
+//!   not tile the layout (a gap or an overlap: a pack that supplies run-time regions can get this wrong);
+//! * `unknown-bytes`: a non-zero byte in a region of kind `zero`, or in a range of `undecoded.json` of kind `zero`;
+//! * `known-undecoded` (warning): content in a listed `unknown` range that is neither zero nor one of its
+//!   `values_seen`;
+//! * `value`: an enum code that the enum lists neither as a value nor as a raw value, a number outside the `range`
+//!   of its field;
+//! * `unknown-version`: a version string that the `known_version` rule of `check.json` does not list (see
+//!   [`known_versions`]).
+//!
+//! A rule that has an entry in the pack's `check.json` takes code and severity from it; one without an entry uses
+//! the defaults of this module. Offsets are file offsets. Values of secret fields never appear in a message.
+
+use serde_json::Value;
+
+use rigpack_spec::{Field, Region, Spec, UndecodedRange};
+
+use super::{codes, CheckRule, Ctx, Finding, Severity};
+use crate::format::walker::{hex, stored_int};
+
+/// File size against the layout (missing or trailing bytes).
+pub const RULE_SIZE: &str = "size";
+/// The regions tile the layout.
+pub const RULE_TILING: &str = "tiling";
+/// Non-zero byte in a zero range or region.
+pub const RULE_ZERO: &str = "zero_range_nonzero";
+/// Unexpected content in a listed unknown range.
+pub const RULE_UNKNOWN: &str = "unknown_range_nonzero";
+/// Enum code or range violation of a decoded field.
+pub const RULE_VALUE: &str = "field_value";
+/// Version string that the pack does not list.
+pub const RULE_VERSION: &str = "known_version";
+
+/// Where the bytes of a format are inside the checked file.
+#[derive(Debug, Clone, Copy)]
+pub struct Mount<'a> {
+    pub format: &'a str,
+    pub layout: &'a str,
+    /// Offset in the file of offset 0 of the format (an embedded image inside a container).
+    pub base: usize,
+}
+
+/// The regions of the spec for the mount, in file order.
+pub fn spec_regions(spec: &Spec, m: &Mount) -> Vec<Region> {
+    let mut v: Vec<Region> = spec.regions_of(m.format, m.layout).cloned().collect();
+    v.sort_by_key(|r| (r.offset, r.key.len()));
+    v
+}
+
+/// The generic rule: byte accounting and version strings of the detected format, at offset 0.
+pub struct ByteAccounting;
+
+impl CheckRule for ByteAccounting {
+    fn key(&self) -> &'static str {
+        RULE_SIZE
+    }
+
+    fn code(&self) -> &'static str {
+        codes::STRUCTURE
+    }
+
+    fn run(&self, ctx: &Ctx) -> Vec<Finding> {
+        let Some(d) = ctx.detected else {
+            return Vec::new();
+        };
+        let m = Mount {
+            format: &d.format,
+            layout: &d.layout,
+            base: 0,
+        };
+        let regions = spec_regions(ctx.spec, &m);
+        let mut out = account(ctx, &m, &regions);
+        out.extend(known_versions(ctx, &m, &regions));
+        out
+    }
+}
+
+fn first_nonzero(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().position(|&b| b != 0)
+}
+
+/// Apply the generic rules to the part of the file that `m` names, with `regions` (normally [`spec_regions`]).
+pub fn account(ctx: &Ctx, m: &Mount, regions: &[Region]) -> Vec<Finding> {
+    let spec = ctx.spec;
+    let Some(layout) = spec.format(m.format).and_then(|f| f.layout(m.layout)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let avail = ctx.bytes.len().saturating_sub(m.base);
+    if avail < layout.size || (avail > layout.size && !layout.variable) {
+        let (at, what) = if avail < layout.size {
+            (ctx.bytes.len(), "missing")
+        } else {
+            (m.base + layout.size, "trailing")
+        };
+        out.push(ctx.emit(
+            RULE_SIZE,
+            (codes::STRUCTURE, Severity::Error),
+            Some(at),
+            m.format,
+            format!(
+                "{what} bytes: the file has {avail} bytes, layout {} has {}",
+                layout.name, layout.size
+            ),
+        ));
+        return out;
+    }
+    tiling(ctx, m, layout.size, layout.variable, regions, &mut out);
+    for r in regions {
+        let Some(bytes) = ctx.bytes.get(m.base + r.offset..m.base + r.offset + r.size) else {
+            continue;
+        };
+        let listed = spec
+            .undecoded
+            .iter()
+            .any(|u| u.format == m.format && u.regions.contains(&r.key) && u.offset.is_some());
+        if r.kind == "zero" && !listed {
+            span(ctx, &mut out, "zero", &r.key, m.base + r.offset, bytes, &[]);
+        }
+        if let Some(rec) = r.record.as_deref() {
+            if matches!(r.kind.as_str(), "decoded" | "structure") {
+                values(ctx, m, r, rec, &mut out);
+            }
+        }
+    }
+    ranges(ctx, m, regions, &mut out);
+    out
+}
+
+fn tiling(
+    ctx: &Ctx,
+    m: &Mount,
+    size: usize,
+    variable: bool,
+    regions: &[Region],
+    out: &mut Vec<Finding>,
+) {
+    let mut top: Vec<&Region> = regions.iter().filter(|r| r.parent.is_none()).collect();
+    top.sort_by_key(|r| r.offset);
+    let mut at = 0;
+    for r in top {
+        if r.offset != at {
+            out.push(ctx.emit(
+                RULE_TILING,
+                (codes::STRUCTURE, Severity::Error),
+                Some(m.base + at.min(r.offset)),
+                &r.key,
+                format!("the regions have a gap or overlap: expected offset {at}"),
+            ));
+        }
+        at = r.offset + r.size;
+    }
+    if at != size && !(variable && at < size) {
+        out.push(ctx.emit(
+            RULE_TILING,
+            (codes::STRUCTURE, Severity::Error),
+            Some(m.base + at.min(size)),
+            m.format,
+            format!("the regions end at {at}, the layout has {size} bytes"),
+        ));
+    }
+}
+
+/// One finding at the first non-zero byte of a zero range, or of an unknown range whose content is not known.
+fn span(
+    ctx: &Ctx,
+    out: &mut Vec<Finding>,
+    kind: &str,
+    region: &str,
+    file_off: usize,
+    bytes: &[u8],
+    values_seen: &[String],
+) {
+    let Some(i) = first_nonzero(bytes) else {
+        return;
+    };
+    match kind {
+        "zero" => out.push(ctx.emit(
+            RULE_ZERO,
+            (codes::UNKNOWN_BYTES, Severity::Error),
+            Some(file_off + i),
+            region,
+            "non-zero byte in a range that is zero in every file seen",
+        )),
+        "unknown" if !values_seen.is_empty() && !values_seen.iter().any(|v| *v == hex(bytes)) => {
+            out.push(ctx.emit(
+                RULE_UNKNOWN,
+                (codes::KNOWN_UNDECODED, Severity::Warning),
+                Some(file_off + i),
+                region,
+                "content of an undecoded range that has not been seen before",
+            ))
+        }
+        _ => {}
+    }
+}
+
+fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
+    let spec = ctx.spec;
+    let own: Vec<&UndecodedRange> = spec
+        .undecoded
+        .iter()
+        .filter(|u| u.format == m.format && u.layouts.iter().any(|l| l == m.layout))
+        .collect();
+    for u in &own {
+        if let (Some(off), Some(size)) = (u.offset, u.size) {
+            let Some(region) = u
+                .regions
+                .iter()
+                .find(|k| regions.iter().any(|r| r.key == **k))
+            else {
+                continue;
+            };
+            if let Some(bytes) = ctx.bytes.get(m.base + off..m.base + off + size) {
+                span(
+                    ctx,
+                    out,
+                    &u.kind,
+                    region,
+                    m.base + off,
+                    bytes,
+                    &u.values_seen,
+                );
+            }
+        } else if let Some(fkey) = u.field.as_deref() {
+            let Some(f) = spec.field(fkey) else { continue };
+            for r in regions
+                .iter()
+                .filter(|r| r.record.as_deref() == Some(&f.record))
+            {
+                let rsize = spec.record(&f.record).map_or(0, |x| x.size);
+                for i in 0..r.count.unwrap_or(1) {
+                    let at = m.base + r.offset + i * rsize + f.offset;
+                    let Some(mut bytes) = ctx.bytes.get(at..at + f.size).map(<[u8]>::to_vec) else {
+                        continue;
+                    };
+                    if let Some(mask) = rigpack_spec::mask_of(f).ok().flatten() {
+                        if let Some(b) = bytes.first_mut() {
+                            *b &= (mask & 0xFF) as u8;
+                        }
+                    }
+                    span(ctx, out, &u.kind, &r.key, at, &bytes, &u.values_seen);
+                }
+            }
+        }
+    }
+}
+
+fn values(ctx: &Ctx, m: &Mount, r: &Region, record: &str, out: &mut Vec<Finding>) {
+    let rsize = ctx.spec.record(record).map_or(0, |x| x.size);
+    for i in 0..r.count.unwrap_or(1) {
+        values_in(ctx, record, m.base + r.offset + i * rsize, &r.key, 0, out);
+    }
+}
+
+/// The enum and range checks of the fields of `record` at `rec` (sub-records are followed).
+fn values_in(
+    ctx: &Ctx,
+    record: &str,
+    rec: usize,
+    region: &str,
+    depth: usize,
+    out: &mut Vec<Finding>,
+) {
+    let spec = ctx.spec;
+    for f in spec.record_fields(record) {
+        if f.ty == "record" && depth < 4 {
+            let Some(el) = f.element.as_deref() else {
+                continue;
+            };
+            let size = spec.record(el).map_or(0, |x| x.size);
+            for i in 0..f.count.unwrap_or(1) {
+                values_in(ctx, el, rec + f.offset + i * size, region, depth + 1, out);
+            }
+            continue;
+        }
+        if f.count_from.is_some() || f.ty == "record" || f.ty == "union" {
+            continue;
+        }
+        if let Some(key) = &f.enum_key {
+            enum_member(ctx, f, key, rec, region, out);
+        }
+        if let Some(range) = &f.range {
+            if let Ok(v) = ctx.codec.field_doc(f, ctx.bytes, rec) {
+                range_check(ctx, f, range, &v, rec, region, out);
+            }
+        }
+    }
+}
+
+fn enum_member(ctx: &Ctx, f: &Field, key: &str, rec: usize, region: &str, out: &mut Vec<Finding>) {
+    let Some(en) = ctx.spec.enumeration(key) else {
+        return;
+    };
+    let n = f
+        .count
+        .filter(|_| f.ty != "bitmap" && f.ty != "bytes")
+        .unwrap_or(1);
+    let each = f.size / n;
+    for k in 0..n {
+        let at = rec + f.offset + k * each;
+        let Some(slice) = ctx.bytes.get(at..at + each) else {
+            continue;
+        };
+        let Ok(Some(raw)) = stored_int(f, slice) else {
+            continue;
+        };
+        let known = i64::try_from(raw)
+            .map(|c| en.values.iter().any(|v| v.value == c) || en.raw_values.contains(&c))
+            .unwrap_or(false);
+        if !known {
+            let shown = if f.secret {
+                "(secret)".to_owned()
+            } else {
+                raw.to_string()
+            };
+            out.push(ctx.emit(
+                RULE_VALUE,
+                (codes::VALUE, Severity::Error),
+                Some(at),
+                region,
+                format!("code {shown} is not in enum {key}"),
+            ));
+        }
+    }
+}
+
+fn range_check(
+    ctx: &Ctx,
+    f: &Field,
+    range: &Value,
+    v: &Value,
+    at: usize,
+    region: &str,
+    out: &mut Vec<Finding>,
+) {
+    match v {
+        Value::Array(items) => {
+            let each = f.count.map_or(f.size, |n| f.size / n.max(1));
+            for (k, item) in items.iter().enumerate() {
+                range_check(ctx, f, range, item, at + k * each, region, out);
+            }
+        }
+        Value::Number(n) => {
+            let Some(x) = n.as_f64() else { return };
+            let get = |k: &str| range.get(k).and_then(Value::as_f64);
+            let below = get("min").is_some_and(|m| x < m);
+            let above = get("max").is_some_and(|m| x > m);
+            let off_grid = get("step").is_some_and(|s| {
+                s > 0.0 && ((x - get("min").unwrap_or(0.0)) / s).fract().abs() > 1e-9
+            });
+            if below || above || off_grid {
+                let shown = if f.secret {
+                    "(secret)".to_owned()
+                } else {
+                    x.to_string()
+                };
+                out.push(ctx.emit(
+                    RULE_VALUE,
+                    (codes::VALUE, Severity::Error),
+                    Some(at + f.offset),
+                    region,
+                    format!("{}: {shown} is outside its range", f.key),
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rule `known_version` of the pack's `check.json`: `params.checks` is a list of `{"field": <field key>, "known":
+/// [<text>...]}`; the field (a text or number field of a record that a region of the mount holds) must have one of
+/// the known values. A finding has the code `unknown-version` and the offset of the field.
+pub fn known_versions(ctx: &Ctx, m: &Mount, regions: &[Region]) -> Vec<Finding> {
+    let Some(checks) = ctx
+        .spec
+        .check_rule(RULE_VERSION)
+        .and_then(|r| r.params.get("checks"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for c in checks {
+        let (Some(fkey), Some(known)) = (
+            c.get("field").and_then(Value::as_str),
+            c.get("known").and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        let Some(f) = ctx.spec.field(fkey) else {
+            continue;
+        };
+        for r in regions
+            .iter()
+            .filter(|r| r.record.as_deref() == Some(&f.record))
+        {
+            let rec = m.base + r.offset;
+            let Ok(v) = ctx.codec.field_doc(f, ctx.bytes, rec) else {
+                continue;
+            };
+            let text = match &v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let ok = known.iter().any(|k| match k {
+                Value::String(s) => *s == text,
+                other => format!("{other}") == text,
+            });
+            if !ok {
+                out.push(ctx.emit(
+                    RULE_VERSION,
+                    (codes::UNKNOWN_VERSION, Severity::Error),
+                    Some(rec + f.offset),
+                    &r.key,
+                    format!("{}: version {text:?} is not known", f.key),
+                ));
+            }
+        }
+    }
+    out
+}

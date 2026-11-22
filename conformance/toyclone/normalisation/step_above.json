@@ -1,0 +1,19 @@
+{
+ "description": "a step above the largest allowed value",
+ "document": {
+  "settings": {
+   "step_hz": 30000
+  }
+ },
+ "expected": {
+  "settings": {
+   "step_hz": 25000
+  }
+ },
+ "notes": [
+  "settings.step_hz: 30000 -> 25000"
+ ],
+ "rule": "writer_step",
+ "schema_version": "0.1.0",
+ "target": "TC Writer (made up)"
+}

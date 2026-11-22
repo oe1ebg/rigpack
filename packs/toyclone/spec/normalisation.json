@@ -1,0 +1,26 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "rules": [
+  {
+   "key": "writer_step",
+   "rule": "nearest_value",
+   "params": {
+    "path": "settings.step_hz",
+    "values": [
+     5000,
+     6250,
+     10000,
+     12500,
+     20000,
+     25000
+    ]
+   },
+   "doc": "The made-up vendor program TC Writer accepts only these steps; the radio stores any multiple of 125 Hz.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/document.schema.json",
+  "title": "Radio document, base",
+  "x-schema-version": "0.1.1",
+  "description": "The radio-centred document every rigpack library exports and imports (SPEC R5): a JSON value. This schema is the radio-neutral base. A pack extends it with its own sections (memories, settings, vendor sections) in a schema of its own that lists this one in allOf. A section the source does not carry is absent, never empty. Program-only data lives under vendor.<program>; deleting vendor leaves a complete radio description.",
+  "type": "object",
+  "required": [
+    "radio",
+    "source"
+  ],
+  "properties": {
+    "radio": {
+      "$ref": "common.schema.json#/$defs/radio",
+      "description": "The radio the document describes, as the pack names it. It is the signature of a document: a text file with a top-level radio key is a document."
+    },
+    "pack": {
+      "$ref": "common.schema.json#/$defs/key",
+      "description": "Id of the pack that wrote the document."
+    },
+    "layout": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "description": "Layout of the source format (fields.json formats[].layouts[].name)."
+    },
+    "model_code": {
+      "type": "string",
+      "description": "Model code the file or the radio reports, if it has one."
+    },
+    "source": {
+      "type": "object",
+      "description": "Informational; ignored on import.",
+      "required": [
+        "format"
+      ],
+      "properties": {
+        "format": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Format key of the input (fields.json formats[].key)."
+        },
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "size",
+            "sha256"
+          ],
+          "properties": {
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sha256": {
+              "$ref": "common.schema.json#/$defs/sha256"
+            }
+          }
+        }
+      }
+    },
+    "unknown_hex": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unknown_range"
+      },
+      "description": "Every byte range of the source that no decoded field names, so that a rebuild is byte-identical (lossless export)."
+    },
+    "vendor": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      },
+      "description": "Program-only sections, one object per program."
+    }
+  },
+  "$defs": {
+    "unknown_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "offset",
+        "length"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "zero": {
+          "type": "boolean"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "unknown_hex": {
+          "$ref": "common.schema.json#/$defs/hex_bytes"
+        },
+        "b64z": {
+          "type": "string",
+          "description": "Content of the range as a zlib stream in base64, instead of unknown_hex (large blocks). Any valid stream is accepted on import; compare decoded bytes, not text."
+        }
+      }
+    },
+    "text": {
+      "description": "Text of a fixed-size byte field: a string, or {\"hex\": ...} with the raw bytes when they are not text of the field's encoding.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hex"
+          ],
+          "properties": {
+            "hex": {
+              "$ref": "common.schema.json#/$defs/hex_bytes"
+            }
+          }
+        }
+      ]
+    },
+    "byte_value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    }
+  }
+}
