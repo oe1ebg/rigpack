@@ -211,6 +211,7 @@ dependencies = [
 name = "rigpack-proto"
 version = "0.1.0"
 dependencies = [
+ "rigpack-pack-toyclone",
  "rigpack-spec",
  "serde",
  "serde_json",

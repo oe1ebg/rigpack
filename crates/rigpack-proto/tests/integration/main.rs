@@ -1,16 +1,28 @@
+//! Run with `cargo test -p rigpack-proto --features integration`.
+//!
 //! Integration tier of the toyclone protocol (SPEC R8, R11, R16): every recorded frame sequence in
 //! `conformance/toyclone/proto/` (made by `tools/make_fixtures.py`, from its own facts) is replayed against the
 //! pack's machines. A machine must send the recorded frames exactly (no extra, none missing, each only after the
 //! recorded input before it) and reach the recorded outcome, whatever the chunking of the received bytes.
 
+#![cfg(feature = "integration")]
+
 use std::fs;
+
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use rigpack_pack_toyclone::proto::{clone_read, clone_write, live_get, live_set};
 use rigpack_proto::{Action, Machine, Outcome};
 
-use super::{json_file, root};
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone")
+}
+
+fn json_file(p: &Path) -> Value {
+    serde_json::from_slice(&fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
+}
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len())

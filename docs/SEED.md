@@ -72,7 +72,6 @@ The freeze and the switchover steps per layer are in [SWITCHOVER.md](SWITCHOVER.
 - Schemas: `fields` (`empty_text`, `count_from`, region `doc_form`, `bit_order: msb0`), `version` (`models`) and
   `document` (`b64z` in an `unknown_hex` entry) moved to 0.1.1. Dictionaries that say 0.1.0 stay valid (before 1.0 the
   minor must match, the patch may differ).
-- Schema `protocol` moved to 0.1.1 for the sequence `hints` (operator hints). Dictionaries at 0.1.0 stay valid.
 - Schema `fields` moved to 0.1.2 for the region `volatile` object (F23). Dictionaries at 0.1.0 and 0.1.1 stay valid.
 
 ## Radio-flavoured behaviour that was changed

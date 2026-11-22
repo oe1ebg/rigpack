@@ -20,8 +20,6 @@ use rigpack_codec::{
 };
 use rigpack_pack_toyclone::{toyclone_spec, TcImage, TOYCLONE};
 
-mod proto;
-
 static KIT: Kit = Kit::new(&[&TOYCLONE]);
 
 fn root() -> PathBuf {

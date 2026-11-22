@@ -4,6 +4,8 @@ import re
 
 CRATE = pathlib.Path(__file__).resolve().parents[2] / 'crates' / 'rigpack-proto'
 ALLOWED_DEPENDENCIES = {'rigpack-spec', 'serde', 'serde_json', 'thiserror'}
+# test-only: the integration tier replays the toyclone sequences through the pack's hooks (never a normal dependency)
+ALLOWED_DEV_DEPENDENCIES = {'rigpack-pack-toyclone'}
 FORBIDDEN = ('std::net', 'std::fs', 'std::time::Instant', 'SystemTime', 'async ', '.await', 'unsafe', 'std::io::Write')
 PUBLIC_TYPE = re.compile(r'pub\s+(?:struct|enum|trait|type)\s+(\w+)')
 
@@ -12,15 +14,15 @@ def sources():
     return sorted((CRATE / 'src').rglob('*.rs'))
 
 
-def dependencies(manifest):
-    """Names in the [dependencies] and [dev-dependencies] and [build-dependencies] tables."""
+def dependencies(manifest, tables=('dependencies', 'dev-dependencies', 'build-dependencies')):
+    """Names in the given dependency tables."""
     names, table = set(), None
     for line in manifest.splitlines():
         s = line.strip()
         if s.startswith('['):
             table = s.strip('[]')
             continue
-        if table in ('dependencies', 'dev-dependencies', 'build-dependencies') and '=' in s and not s.startswith('#'):
+        if table in tables and '=' in s and not s.startswith('#'):
             names.add(s.split('=', 1)[0].strip().split('.')[0])
     return names
 
@@ -35,7 +37,8 @@ def test_the_crate_exists_and_is_a_workspace_member():
 
 def test_only_the_allowed_dependencies():
     manifest = (CRATE / 'Cargo.toml').read_text(encoding='utf-8')
-    assert dependencies(manifest) == ALLOWED_DEPENDENCIES
+    assert dependencies(manifest, ('dependencies', 'build-dependencies')) == ALLOWED_DEPENDENCIES
+    assert dependencies(manifest, ('dev-dependencies',)) == ALLOWED_DEV_DEPENDENCIES
 
 
 def test_no_io_clock_async_or_unsafe_in_the_sources():
