@@ -91,7 +91,8 @@ regions of every fixed layout tile it without a gap.
 - **Regions** tile a layout. Kinds: `structure`, `decoded`, `unused`, `zero`, `unknown`. A region with a `record` and a
   `count` is an array of records. `copy_of` marks data stored twice (F10). `doc_form: "b64z"` carries a large raw
   region as zlib and base64 in a lossless document (F21). Layout `b` has its own region keys (`tc_image.channels_b`)
-  because its offsets differ.
+  because its offsets differ. `volatile` lists byte ranges (offsets from the region start) that may change between two
+  reads of an idle radio (F23); the spec load refuses empty, overlapping, unordered or out-of-region ranges.
 - **Records and fields.** A field has an offset, a size, a type and a `doc_key`, the dotted path in the document.
   Built-in types: integers of 8 to 64 bits in both byte orders, `bits`, `flag`, `bytes`, `bitmap` (`lsb0` or `msb0`),
   `bcd_le`, `bcd_be`, `ascii`, `utf8`, `utf16le`, `utf16be`, `record`, `union`. Options: `mask`, `scale`, `bias`, `enum`,

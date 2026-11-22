@@ -624,3 +624,150 @@ fn doc_form_is_hex_or_b64z() {
     });
     assert!(err(build(bad)).contains("fields.json"));
 }
+
+fn with_volatile(ranges: Value) -> crate::Result<Spec> {
+    build(with(demo(), "fields.json", |v| {
+        v["regions"][1]["volatile"] = marks(json!({"ranges": ranges}));
+    }))
+}
+
+fn range(offset: u64, size: u64, name: &str) -> Value {
+    json!({"offset": offset, "size": size, "name": name})
+}
+
+#[test]
+fn volatile_ranges_load_in_order_and_default_to_none() {
+    let s = with_volatile(json!([range(0, 2, "a"), range(2, 3, "b")])).unwrap();
+    let v = s
+        .region("demo_image.body")
+        .unwrap()
+        .volatile
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        v.ranges,
+        [
+            crate::VolatileRange {
+                offset: 0,
+                size: 2,
+                name: "a".into()
+            },
+            crate::VolatileRange {
+                offset: 2,
+                size: 3,
+                name: "b".into()
+            }
+        ]
+    );
+    let plain = build(demo()).unwrap();
+    assert!(plain.regions.iter().all(|r| r.volatile.is_none()));
+}
+
+#[test]
+fn volatile_ranges_are_checked_at_load() {
+    // (a) empty: refused by the schema or the loader, naming the file or the region.
+    let e = err(with_volatile(json!([])));
+    assert!(
+        e.contains("demo_image.body") && e.contains("no ranges"),
+        "{e}"
+    );
+    // (b) size 0, schema or loader.
+    let e = err(with_volatile(json!([range(3, 0, "z")])));
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 3") && e.contains("\"z\""),
+        "{e}"
+    );
+    // (c) past the end of the region (size 12).
+    let e = err(with_volatile(json!([range(10, 3, "far")])));
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 10") && e.contains("far"),
+        "{e}"
+    );
+    // a huge offset is refused and never panics.
+    let e = err(with_volatile(json!([range(u64::MAX - 1, 4, "huge")])));
+    assert!(e.contains("demo_image.body"), "{e}");
+    // (e) not ascending.
+    let e = err(with_volatile(json!([range(4, 1, "a"), range(2, 1, "b")])));
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 2") && e.contains("\"b\""),
+        "{e}"
+    );
+    let e = err(with_volatile(json!([range(4, 1, "a"), range(4, 1, "b")])));
+    assert!(e.contains("offset 4"), "{e}");
+    // (f) overlap.
+    let e = err(with_volatile(json!([range(2, 4, "a"), range(5, 1, "b")])));
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 5") && e.contains("overlaps"),
+        "{e}"
+    );
+    // touching ranges are fine.
+    assert!(with_volatile(json!([range(2, 4, "a"), range(6, 1, "b")])).is_ok());
+}
+
+#[test]
+fn volatile_ranges_in_the_loader_name_region_and_offset() {
+    // Direct check of the loader's own cases that the schema would not catch first.
+    use crate::spec::Volatile;
+    let s = build(demo()).unwrap();
+    let mut r = s.region("demo_image.body").unwrap().clone();
+    let mk = |ranges: Vec<crate::VolatileRange>| Volatile { ranges, doc: None };
+    let g = |o, n| crate::VolatileRange {
+        offset: o,
+        size: n,
+        name: "r".into(),
+    };
+    r.volatile = Some(mk(vec![]));
+    let e = crate::spec::check_volatile(&r, r.volatile.as_ref().unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("demo_image.body"), "{e}");
+    r.volatile = Some(mk(vec![g(7, 0)]));
+    let e = crate::spec::check_volatile(&r, r.volatile.as_ref().unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 7"),
+        "{e}"
+    );
+    r.volatile = Some(mk(vec![g(usize::MAX - 1, 4)]));
+    assert!(crate::spec::check_volatile(&r, r.volatile.as_ref().unwrap()).is_err());
+    // (d) a variable-size region.
+    r.size = 0;
+    r.volatile = Some(mk(vec![g(1, 1)]));
+    let e = crate::spec::check_volatile(&r, r.volatile.as_ref().unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 1") && e.contains("variable"),
+        "{e}"
+    );
+}
+
+#[test]
+fn volatile_schema_refuses_bad_shapes() {
+    let bad = |f: &dyn Fn(&mut Value)| {
+        let files = with(demo(), "fields.json", |v| {
+            v["regions"][1]["volatile"] = marks(json!({"ranges": [range(0, 2, "a")]}));
+            f(&mut v["regions"][1]["volatile"]);
+        });
+        let e = err(build(files));
+        assert!(e.contains("fields.json"), "{e}");
+    };
+    bad(&|v| {
+        v["ranges"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name")
+            .map(|_| ())
+            .unwrap()
+    });
+    bad(&|v| v["ranges"][0]["offset"] = json!(-1));
+    bad(&|v| v["ranges"][0]["extra"] = json!(1));
+    bad(&|v| v["extra"] = json!(1));
+    bad(&|v| {
+        v.as_object_mut().unwrap().remove("source");
+    });
+    bad(&|v| {
+        v.as_object_mut().unwrap().remove("evidence");
+    });
+}

@@ -1,7 +1,7 @@
 # rigpack
 
 **Status:** draft · **Owner:** the repository owner · **Updated:** 2026-11-22
-**Verdict:** K0 done, K1 in review (PR 1). K2 starts with the comms-layer seed (ADR 0010)
+**Verdict:** K0 done, K1 merged (PR 1), K1 catch-up in progress. K2 starts with the comms-layer seed (ADR 0010)
 
 ## Summary
 

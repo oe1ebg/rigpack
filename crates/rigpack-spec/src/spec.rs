@@ -107,6 +107,26 @@ pub struct Region {
     /// How a lossless document carries the bytes of an unknown, zero or unused region: `hex` (default) or `b64z`.
     #[serde(default)]
     pub doc_form: Option<String>,
+    /// Byte ranges that may change between two reads of an idle radio (capability F23).
+    #[serde(default)]
+    pub volatile: Option<Volatile>,
+}
+
+/// The `volatile` object of a region: bytes that may change between two reads of an idle radio.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Volatile {
+    /// Non-empty, strictly ascending, inside the region, never overlapping.
+    pub ranges: Vec<VolatileRange>,
+    #[serde(default)]
+    pub doc: Option<String>,
+}
+
+/// One range of a [`Volatile`]; `offset` counts bytes from the region start.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VolatileRange {
+    pub offset: usize,
+    pub size: usize,
+    pub name: String,
 }
 
 /// An entry of `records`: a fixed or variable structure made of fields.
@@ -370,6 +390,84 @@ pub struct Spec {
     residual: HashMap<String, Vec<u8>>,
 }
 
+/// Before the schema check: an empty `ranges` list or a size-0 range is refused here so that the error names the
+/// region and the offset, as every other `volatile` refusal does. Shapes this does not recognise go on to the schema.
+fn precheck_volatile(fields: &Value) -> Result<()> {
+    let Some(regions) = fields.get("regions").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for r in regions {
+        let (Some(key), Some(ranges)) = (
+            r.get("key").and_then(Value::as_str),
+            r.pointer("/volatile/ranges").and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        if ranges.is_empty() {
+            return Err(Error::Spec(format!("region {key}: volatile has no ranges")));
+        }
+        for g in ranges {
+            if g.get("size").and_then(Value::as_u64) == Some(0) {
+                let name = g.get("name").and_then(Value::as_str).unwrap_or("");
+                let off = g.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                return Err(Error::Spec(format!(
+                    "region {key}: volatile range {name:?} at offset {off} has size 0"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse `volatile` ranges that are empty, zero-sized, outside the region, unordered or overlapping (F23).
+pub(crate) fn check_volatile(r: &Region, v: &Volatile) -> Result<()> {
+    let bad = |m: String| Err(Error::Spec(format!("region {}: volatile {m}", r.key)));
+    if v.ranges.is_empty() {
+        return bad("has no ranges".into());
+    }
+    if r.size == 0 {
+        return bad(format!(
+            "range {:?} at offset {}: a variable-size region cannot have volatile ranges",
+            v.ranges[0].name, v.ranges[0].offset
+        ));
+    }
+    let mut prev_end = 0usize;
+    let mut prev_off: Option<usize> = None;
+    for g in &v.ranges {
+        if g.size == 0 {
+            return bad(format!(
+                "range {:?} at offset {} has size 0",
+                g.name, g.offset
+            ));
+        }
+        match g.offset.checked_add(g.size) {
+            Some(end) if end <= r.size => {
+                if prev_off.is_some_and(|p| g.offset <= p) {
+                    return bad(format!(
+                        "range {:?} at offset {} is not after the previous range (offsets must ascend strictly)",
+                        g.name, g.offset
+                    ));
+                }
+                if g.offset < prev_end {
+                    return bad(format!(
+                        "range {:?} at offset {} overlaps the previous range, which ends at {prev_end}",
+                        g.name, g.offset
+                    ));
+                }
+                prev_off = Some(g.offset);
+                prev_end = end;
+            }
+            _ => {
+                return bad(format!(
+                    "range {:?} at offset {} (size {}) ends past the region size {}",
+                    g.name, g.offset, g.size, r.size
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 fn parse_file<T: for<'de> Deserialize<'de>>(name: &str, v: &Value) -> Result<T> {
     serde_json::from_value(v.clone()).map_err(|e| Error::Spec(format!("{name}: {e}")))
 }
@@ -409,6 +507,9 @@ impl Spec {
         }
         for (file, schema_name) in schema::DICTIONARY_SCHEMAS {
             let Some(v) = raw.get(file) else { continue };
+            if *file == "fields.json" {
+                precheck_volatile(v)?;
+            }
             schema::validate(schema_name, v, file)?;
             let declared = v["schema_version"].as_str().unwrap_or_default();
             schema::check_schema_version(declared, schema_name, file)?;
@@ -529,6 +630,9 @@ impl Spec {
                 .is_some_and(|d| d != "hex" && d != "b64z")
             {
                 return bad(format!("region {}: unknown doc_form", r.key));
+            }
+            if let Some(v) = &r.volatile {
+                check_volatile(r, v)?;
             }
             if let Some(c) = &r.copy_of {
                 match self.region(c) {

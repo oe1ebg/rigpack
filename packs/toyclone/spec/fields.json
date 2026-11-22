@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.0",
+ "schema_version": "0.1.2",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -250,7 +250,21 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "volatile": {
+    "ranges": [
+     {
+      "offset": 12,
+      "size": 4,
+      "name": "idle_counter"
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ],
+    "doc": "A made-up counter that ticks while the toy radio idles."
+   }
   },
   {
    "key": "tc_image.vendor",
