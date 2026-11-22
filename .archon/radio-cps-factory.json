@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "publication": "pull-request",
+  "stack": true,
+  "target_remote": "origin",
+  "target_branch": "main",
+  "spec_file": "SPEC.md",
+  "requirement_pattern": "[RGK][0-9]+[a-z]?",
+  "required_tools": ["just", "uv", "cargo", "pnpm"],
+  "checks": [
+    {"id": "unit", "argv": ["tools/ci.sh"], "timeout_seconds": 3600},
+    {"id": "coverage", "argv": ["tools/ci.sh", "--integration", "--coverage"], "timeout_seconds": 3600}
+  ],
+  "qa_allowed_executables": ["python3", "uv", "cargo", "pnpm", "just"],
+  "protected_paths": [
+    "tools/check_deny_list.py",
+    "tools/check_no_radio_data.py",
+    ".pre-commit-config.yaml",
+    ".github/*",
+    ".archon/*"
+  ],
+  "safety_paths": [],
+  "safety_requirements": ["G3"],
+  "deny_list_env": ["RIGPACK_DENY_LIST"],
+  "allow_device_access": false,
+  "max_rounds": 4,
+  "min_free_gb": 30,
+  "max_worktrees": 30
+}
