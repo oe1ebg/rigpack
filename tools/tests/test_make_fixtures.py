@@ -265,3 +265,46 @@ def test_the_manifest_lists_every_protocol_file(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(PROTO)}
     assert listed == {p for p in files if p.startswith(PROTO)} and len(listed) == 9
+
+
+GATE = 'toyclone/gate/corpus.json'
+# classes that can only be refused, and (class, config) pairs whose frames the configuration cannot admit
+REFUSED_ONLY = {'wrong_mode', 'broken_framing'}
+NO_ADMIT = {('boundary', 'read_without_bound')}
+
+
+def test_the_gate_corpus_is_listed_and_has_every_class_and_configuration(files):
+    assert GATE in json.loads(files['MANIFEST.json'])['files']
+    c = json.loads(files[GATE])
+    assert c['protocol'] == 'packs/toyclone/spec/protocol.json' and c['seed'] == mf.GATE_SEED
+    names = [g['name'] for g in c['configs']]
+    assert len(names) == len(set(names)) >= 6
+    paths = {(g['path'], bool(g['opt_ins']), g['target'] is not None, g['bounds'] != {'image_length': 1734})
+             for g in c['configs']}
+    # read and write, each with and without the opt-in; a target identity; a session bound
+    assert {('read', False, False, False), ('read', True, False, False), ('write', False, False, False),
+            ('write', True, False, False)} <= paths
+    assert any(t for _, _, t, _ in paths) and any(b for _, _, _, b in paths)
+    assert set(c['classes']) == {'random', 'mutated', 'boundary', 'wrong_mode', 'broken_framing'}
+    for cls in c['classes']:
+        for name in names:
+            got = {x['twin']['decision'] for x in c['cases'] if x['class'] == cls and x['config'] == name}
+            if cls in REFUSED_ONLY or (cls, name) in NO_ADMIT:
+                assert got == {'refuse'}, (cls, name)
+            else:
+                assert got == {'admit', 'refuse'}, (cls, name)
+
+
+def test_the_gate_corpus_records_refinements_and_every_refusal_kind(files):
+    c = json.loads(files[GATE])
+    admits = [x['twin'] for x in c['cases'] if x['twin']['decision'] == 'admit']
+    assert any(a['refinement'] for a in admits) and not all(a['refinement'] for a in admits)
+    kinds = {x['twin']['refusal'] for x in c['cases'] if x['twin']['decision'] == 'refuse'}
+    assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
+
+
+def test_the_frame_generator_is_deterministic():
+    assert mf.gate_frames() == mf.gate_frames()
+    a, b = mf.Lcg(7), mf.Lcg(7)
+    assert [a.next(1000) for _ in range(20)] == [b.next(1000) for _ in range(20)]
+    assert a.pick('xyz') in 'xyz'

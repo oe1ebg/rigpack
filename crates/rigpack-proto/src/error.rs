@@ -64,4 +64,16 @@ pub enum ProtoError {
         /// What is wrong.
         message: String,
     },
+    /// The gate rules or the image policy of `protocol.json` are invalid, the pack type's refinements or resolvers
+    /// do not fit them, or a session enables an undeclared opt-in. Names the entry (or opt-in, layout, part) id.
+    #[error("{id}: {message}")]
+    Rules {
+        /// The entry id.
+        id: String,
+        /// What is wrong.
+        message: String,
+    },
+    /// The image-level write policy refused the image.
+    #[error("image policy: {0}")]
+    Policy(#[from] crate::write_policy::PolicyRefusal),
 }

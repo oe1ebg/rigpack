@@ -3,7 +3,9 @@
 //!
 //! * Read: `ident`, every read block in plan order (a `Progress` after each), `Done(Image)`.
 //! * Write: `ident`, a full backup read that ends in `SaveBackup(image)`, every write block in plan order with an
-//!   answer after each, the end frame when the sequence has an `end` step and the hooks have a frame, `Done`.
+//!   answer after each, the end frame when the sequence has an `end` step and the hooks have a frame, `Done`. The
+//!   image is an [`ApprovedImage`] of the write policy; a backup block that differs from the backup the image was
+//!   approved against ends the run with `unexpected-answer` at that block, before any write frame.
 //!
 //! The step names are `ident`, `read_block`, `write_block` and `end`; their framings and timeouts are the spec's.
 
@@ -11,6 +13,7 @@ use crate::action::{Action, Millis, Outcome, Reason};
 use crate::error::{ProtoError, Result};
 use crate::machine::{AnswerError, Core, Flow, Resolved};
 use crate::plan::{Block, BlockPlan, Protocol, SequenceKind};
+use crate::write_policy::ApprovedImage;
 
 /// What the pack supplies in code: frames and answer checks.
 pub trait BlockHooks {
@@ -63,7 +66,7 @@ pub struct BlockClone<H: BlockHooks> {
     core: Core,
     hooks: H,
     plan: BlockPlan,
-    write_image: Option<Vec<u8>>,
+    write_image: Option<ApprovedImage>,
     image: Vec<u8>,
     phase: Phase,
     ident: Resolved,
@@ -78,13 +81,14 @@ impl<H: BlockHooks> BlockClone<H> {
         BlockClone::build(protocol, sequence, hooks, None)
     }
 
-    /// A write run of `image`. An image of the wrong size does not fail here: the run ends with `image-size` before
-    /// anything is sent. The sequence needs `ident`, `read_block` (the backup) and `write_block`; `end` is optional.
+    /// A write run of an image the write policy approved ([`crate::ImagePolicy::approve`]); there is no write of
+    /// plain bytes. An image of the wrong size does not fail here: the run ends with `image-size` before anything is
+    /// sent. The sequence needs `ident`, `read_block` (the backup) and `write_block`; `end` is optional.
     pub fn write(
         protocol: &Protocol,
         sequence: &str,
         hooks: H,
-        image: Vec<u8>,
+        image: ApprovedImage,
     ) -> Result<BlockClone<H>> {
         BlockClone::build(protocol, sequence, hooks, Some(image))
     }
@@ -93,7 +97,7 @@ impl<H: BlockHooks> BlockClone<H> {
         protocol: &Protocol,
         sequence: &str,
         hooks: H,
-        write_image: Option<Vec<u8>>,
+        write_image: Option<ApprovedImage>,
     ) -> Result<BlockClone<H>> {
         let seq = protocol.sequence(sequence, SequenceKind::BlockClone)?;
         let has = |s: &str| seq.steps.iter().any(|x| x == s);
@@ -167,7 +171,10 @@ impl<H: BlockHooks> BlockClone<H> {
                     self.enter(Phase::End, now, out);
                     return;
                 };
-                let img = self.write_image.as_deref().unwrap_or_default();
+                let img = self
+                    .write_image
+                    .as_ref()
+                    .map_or(&[][..], ApprovedImage::image);
                 let a = b.address as usize;
                 let f = self.hooks.write_frame(&b, &img[a..a + b.length]);
                 let size = self.hooks.write_answer_size(&b);
@@ -189,9 +196,15 @@ impl<H: BlockHooks> BlockClone<H> {
             Phase::Ident => self.hooks.check_ident(frame),
             Phase::Read(i) | Phase::Backup(i) => {
                 let b = self.plan.read[i];
+                let a = b.address as usize;
+                let approved = match (phase, &self.write_image) {
+                    (Phase::Backup(_), Some(w)) => w.backup().get(a..a + b.length),
+                    _ => None,
+                };
                 self.hooks.read_answer(&b, frame).and_then(|d| {
-                    if d.len() == b.length {
-                        let a = b.address as usize;
+                    if approved.is_some_and(|want| want != d.as_slice()) {
+                        Err(AnswerError::Unexpected)
+                    } else if d.len() == b.length {
                         self.image[a..a + b.length].copy_from_slice(&d);
                         Ok(())
                     } else {
@@ -219,7 +232,7 @@ impl<H: BlockHooks> Flow for BlockClone<H> {
 
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         if let Some(img) = &self.write_image {
-            if img.len() != self.plan.image_size {
+            if img.image().len() != self.plan.image_size {
                 self.core
                     .fail_at(out, Reason::ImageSize, "image_size", None, None);
                 return;

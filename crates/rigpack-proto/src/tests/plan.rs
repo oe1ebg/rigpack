@@ -58,6 +58,7 @@ fn broken_references_and_schema_violations_are_refused() {
     .is_err());
     let mut v = demo_json();
     v.as_object_mut().unwrap().remove("block_plan");
+    v.as_object_mut().unwrap().remove("image_policy");
     let p = Protocol::from_value(&v).unwrap();
     assert!(p.block_plan().is_err());
     assert!(p

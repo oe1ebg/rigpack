@@ -1,8 +1,14 @@
 {
-  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 part 1 adds rigpack-proto at 90 percent (a '*' in a pattern also matches '/', so subdirectories are included); rigpack-io and the gate follow at 100 percent.",
-  "floors": [],
+  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 part 1 adds rigpack-proto at 90 percent (a '*' in a pattern also matches '/', so subdirectories are included); K2 part 2 adds the gate and the image write policy of rigpack-proto at 100 percent of lines and regions, and the Python reference twin tools/protocol_gate.py at 100 percent branch; rigpack-io follows.",
+  "floors": [
+    {
+      "pattern": "tools/protocol_gate.py",
+      "kind": "branch",
+      "min": 100
+    }
+  ],
   "rust": {
-    "comment": "Line-coverage floors from the lcov of one cargo llvm-cov run over the unit and the integration tier. A group sums the lines of every file matching an include pattern and no exclude pattern. Test modules and test kits do not count.",
+    "comment": "Line-coverage floors from the lcov of one cargo llvm-cov run over the unit and the integration tier. A group sums the lines of every file matching an include pattern and no exclude pattern. Test modules and test kits do not count. A group with \"regions\": true must reach its floor in region coverage too (from the JSON export of the same run, cargo llvm-cov report --json; stable LLVM, a region per short-circuit operand and match arm).",
     "floors": [
       {
         "name": "rigpack-codec",
@@ -46,6 +52,24 @@
           "*tests.rs"
         ],
         "min": 90
+      },
+      {
+        "name": "gate",
+        "include": [
+          "crates/rigpack-proto/src/gate/*.rs"
+        ],
+        "exclude": [],
+        "min": 100,
+        "regions": true
+      },
+      {
+        "name": "write_policy",
+        "include": [
+          "crates/rigpack-proto/src/write_policy/*.rs"
+        ],
+        "exclude": [],
+        "min": 100,
+        "regions": true
       }
     ]
   }
