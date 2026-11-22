@@ -46,7 +46,22 @@ def problems_of(tree, **kw):
 def test_the_repository_passes():
     problems, notes = sc.check(ROOT)
     assert problems == []
-    assert '1 packs' in notes[0]
+    assert '2 packs' in notes[0]
+
+
+def test_the_toypacket_dictionaries_pass_without_a_protocol_file(tmp_path):
+    shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
+    shutil.copytree(ROOT / 'packs' / 'toypacket', tmp_path / 'packs' / 'toypacket',
+                    ignore=shutil.ignore_patterns('target', 'tests'))
+    assert problems_of(tmp_path) == []
+    assert not (tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json').exists()
+    fields = tmp_path / 'packs' / 'toypacket' / 'spec' / 'fields.json'
+    d = load(fields)
+    # a fixed layout must be tiled by its regions: the variable layout is what lets the pack supply them at run time
+    d['formats'][0]['layouts'][0].pop('variable')
+    d['formats'][0]['layouts'][0]['size'] = 33
+    save(fields, d)
+    assert any('layout main' in x for x in problems_of(tmp_path))
 
 
 def test_main_returns_the_exit_code(tree, capsys):

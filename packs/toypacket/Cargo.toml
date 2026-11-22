@@ -1,0 +1,23 @@
+[package]
+name = "rigpack-pack-toypacket"
+description = "Synthetic pack toypacket (made-up radio TP-1): the reference pack of run-time tables and a sealed container (SPEC R11)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# integration tier (SPEC R16): the conformance harness over conformance/toypacket
+integration = []
+
+[dependencies]
+rigpack-spec = { path = "../../crates/rigpack-spec" }
+rigpack-codec = { path = "../../crates/rigpack-codec" }
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+rigpack-pack-toyclone = { path = "../toyclone" }
+
+[lints]
+workspace = true

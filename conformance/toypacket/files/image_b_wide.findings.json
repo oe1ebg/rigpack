@@ -1,0 +1,9 @@
+{
+ "base": "image_b_wide",
+ "case": "image_b_wide",
+ "findings": [],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

@@ -398,9 +398,73 @@ volatile byte after a write, and drop (at a block write or after the write) and 
 attempts, or never. The recorded driver scenarios are in `conformance/toyclone/driver/` (one directory per scenario,
 one transcript per line the driver opens).
 
+## 11. The toypacket pack: run-time tables and a sealed container
+
+`packs/toypacket` (crate `rigpack-pack-toypacket`, made-up radio TP-1) is the second reference pack. This part has the
+file side only: there is no `protocol.json`, no gate rule, no machine and no driver yet; the protocol side follows in
+the next part. Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
+`check.json`, `version.json`), every statement with an evidence mark.
+
+### The image and its directory
+
+`tp_image` has one variable layout, `main`. Its spec has the header region only; everything else is found at run time:
+
+    header (32)   directory (8 bytes per entry)   tables, one after the other, in the order of the directory
+
+The header names the number of directory entries and the size of the image. An entry has the table id, flags and the
+offset, record size and record count of the table. The ids are an enum (`tp.table`); which record a table holds, and
+whether it is an array or a single record, is in the `params` of the format. There are three tables: `channels`
+(spec record 16 bytes), `zones` (20 bytes) and `settings` (one record, 12 bytes). The record size of a table in a
+*file* may differ from the spec's. The pack therefore
+
+* overrides `Format::regions`: it reads the directory and returns regions that tile the file without a gap or an
+  overlap (the header, the directory, one region per table that has records). A directory that does not describe a
+  sound image is a parse error with an offset and a region. A region gets its `record` only when the size in the file
+  is the spec's, so that a reader which decodes regions with the spec's record size never misplaces a field;
+* decodes with `Codec::decode_record_sized` and encodes with `Codec::encode_record_sized`: only the fields that lie
+  completely inside the size are decoded. The bytes of the other fields that exist (a cut field's first byte, or the
+  bytes behind the spec's record) are kept in `unknown_hex`, built from `Codec::residual_mask_sized` plus the cut fields.
+  Offsets, counts, the entry count and the total size are derived on build; the document's `directory` keeps the table
+  and the record size of each entry.
+
+The records show a UTF-16LE name with a padding (`tp.channel.name`, zero padded; `tp.zone.name`, space padded), an enum
+with a raw number that has no name (`tp.mode`, code 7), range fields (`power`, `dwell_ms`, `depth`, `volume`), an
+undecoded range (the reserved bytes of the header, kind `zero`, in `undecoded.json`) and one secret (the PIN of the
+settings, a made-up four-digit number). The secret is redacted in every export, written to the secrets document of a
+lossless export and handled on import as for toyclone (secrets document, original file, or refused).
+
+### The container
+
+`tp_container` (`.tpc`) is a plain 16-byte header (magic, version, body length, image length, checksum) and a body.
+The body is the image **compressed** with a made-up run-length scheme (F4) and then **obfuscated** by XOR with a repeating
+key (F3). The key is one fact, `params.xor_key_hex` of the format. The scheme has exactly one canonical encoding: a
+control byte below `0x80` starts that many plus one literal bytes, `0x80` to `0xFE` repeats the next byte three to 129
+times, `0xFF` is invalid; the encoder is greedy. The decoder accepts any valid stream. A stream that is valid but not
+canonical keeps its bytes: the lossless document has `container.stream_hex` only then, and a build uses it (it must
+decode to the image of the document), so the file is rebuilt byte for byte. Without it a build recompresses. A
+checksum mismatch, a truncated stream, a bad control byte and a wrong length are parse errors with an offset and the
+region `tp_container.header` or `tp_container.body`; none panics. `views()` gives the file and the decompressed image
+with its run-time regions (offsets inside the image).
+
+### Checks
+
+The generic codes apply (`structure`, `unknown-bytes`, `value`, `unknown-version`, the model codes, `round-trip`), done
+from the directory of the file because the generic accounting works from fixed layouts. The pack adds `tp-directory` (a
+table that is outside the image, overlaps another, leaves a gap, is listed twice or has an id the spec does not name)
+and `tp-checksum` (the container checksum). Findings in the image inside a container have offsets inside the image.
+
+### Fixtures
+
+`tools/make_fixtures_toypacket.py` (called by `tools/make_fixtures.py`, from its own copy of the facts) writes
+`conformance/toypacket/files/` (images with channel records of 16, 20 and 15 bytes, an empty-ish image, an edit pair,
+three containers, one with a non-canonical body; each with plain and lossless documents, a secrets document, a detect
+and a findings sidecar) and `conformance/toypacket/check/` (mutants with their expected findings). The integration
+harness replays all of them (`cargo test -p rigpack-pack-toypacket --features integration`); a Kit that holds both
+synthetic packs detects every fixture of both as exactly one format of one pack.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;
 K2 part 1 adds its protocol and machines (section 8), K2 part 2 its gate rules and image policy (section 9), K2 part 4
-its driver pack and fake radio (section 10). `toypacket` covers the packet protocol and the table directory
-and comes in K2. Between them they cover the capability matrix (`docs/CAPABILITIES.md`).
+its driver pack and fake radio (section 10). `toypacket` covers the table directory and a sealed container (section
+11); its packet protocol follows in K2. Between them they cover the capability matrix (`docs/CAPABILITIES.md`).

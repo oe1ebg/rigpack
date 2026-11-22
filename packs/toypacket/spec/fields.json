@@ -1,0 +1,650 @@
+{
+ "schema_version": "0.1.2",
+ "spec_version": "1.0.0",
+ "formats": [
+  {
+   "key": "tp_image",
+   "name": "TP-1 image",
+   "radio": "TP-1",
+   "doc": "The raw image of the made-up TP-1: a header, a directory of tables and the tables. Offsets, record sizes and counts of the tables are read from the directory at run time.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54504b54",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 32,
+     "variable": true,
+     "models": [
+      "TP1A",
+      "TP1B",
+      "TP1C"
+     ],
+     "doc": "Size is the image header; the total size is a field of the header."
+    }
+   ],
+   "params": {
+    "tables": {
+     "channels": {
+      "record": "tp.channel",
+      "array": true
+     },
+     "zones": {
+      "record": "tp.zone",
+      "array": true
+     },
+     "settings": {
+      "record": "tp.settings",
+      "array": false
+     }
+    }
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_container",
+   "name": "TP-1 container (.tpc)",
+   "radio": "TP-1",
+   "embeds": "tp_image",
+   "doc": "A plain header, then the image compressed with a made-up run-length scheme (one canonical encoding) and XORed with a repeating key.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54504b43",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 16,
+     "variable": true
+    }
+   ],
+   "params": {
+    "xor_key_hex": "5ac3179e2d",
+    "rle": "control byte c: below 0x80 = c+1 literal bytes follow; 0x80..0xFE = (c-0x80+3) copies of the next byte; 0xFF is invalid. Canonical: greedy, a run of 3 or more equal bytes (at most 129) is a repeat, everything else is literal (at most 128 per token)",
+    "checksum": "u16 sum of the stored (obfuscated) body bytes"
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "regions": [
+  {
+   "key": "tp_image.header",
+   "format": "tp_image",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 32,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tp.header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_container.header",
+   "format": "tp_container",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 16,
+   "kind": "structure",
+   "name": "Container header",
+   "record": "tp.container_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_container.body",
+   "format": "tp_container",
+   "layouts": [
+    "main"
+   ],
+   "offset": 16,
+   "size": 0,
+   "size_rule": "the rest of the file",
+   "kind": "unknown",
+   "name": "Body",
+   "doc": "The image, compressed and obfuscated.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "records": [
+  {
+   "key": "tp.header",
+   "name": "Image header",
+   "size": 32,
+   "doc": "Bytes 22 to 31 are reserved.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dir_entry",
+   "name": "Directory entry",
+   "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.channel",
+   "name": "Channel record",
+   "size": 16,
+   "doc": "The size in a file may differ; only the fields that fit are decoded.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.zone",
+   "name": "Zone record",
+   "size": 20,
+   "doc": "The size in a file may differ; only the fields that fit are decoded.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.settings",
+   "name": "Settings",
+   "size": 12,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.container_header",
+   "name": "Container header",
+   "size": 16,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "key": "tp.header.magic",
+   "record": "tp.header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.header.model_code",
+   "record": "tp.header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model_code",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.header.firmware",
+   "record": "tp.header",
+   "offset": 8,
+   "size": 8,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "firmware",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.header.table_count",
+   "record": "tp.header",
+   "offset": 16,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc": "Entries of the directory; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.header.total_size",
+   "record": "tp.header",
+   "offset": 18,
+   "size": 4,
+   "type": "u32le",
+   "kind": "decoded",
+   "doc": "Size of the image; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dir_entry.table",
+   "record": "tp.dir_entry",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "table",
+   "enum": "tp.table",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dir_entry.flags",
+   "record": "tp.dir_entry",
+   "offset": 1,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "flags",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dir_entry.offset",
+   "record": "tp.dir_entry",
+   "offset": 2,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc": "Offset of the table; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dir_entry.record_size",
+   "record": "tp.dir_entry",
+   "offset": 4,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "record_size",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dir_entry.count",
+   "record": "tp.dir_entry",
+   "offset": 6,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc": "Records of the table; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.channel.freq_khz",
+   "record": "tp.channel",
+   "offset": 0,
+   "size": 4,
+   "type": "u32le",
+   "kind": "decoded",
+   "doc_key": "freq_khz",
+   "unit": "kHz",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.channel.name",
+   "record": "tp.channel",
+   "offset": 4,
+   "size": 8,
+   "type": "utf16le",
+   "kind": "decoded",
+   "doc_key": "name",
+   "chars": 4,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.channel.mode",
+   "record": "tp.channel",
+   "offset": 12,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "mode",
+   "enum": "tp.mode",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.channel.power",
+   "record": "tp.channel",
+   "offset": 13,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "power",
+   "range": {
+    "min": 0,
+    "max": 3
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.channel.dwell",
+   "record": "tp.channel",
+   "offset": 14,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "dwell_ms",
+   "unit": "ms",
+   "scale": 10,
+   "range": {
+    "min": 0,
+    "max": 5000
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.zone.name",
+   "record": "tp.zone",
+   "offset": 0,
+   "size": 16,
+   "type": "utf16le",
+   "kind": "decoded",
+   "doc_key": "name",
+   "chars": 8,
+   "padding": "U+0020",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.zone.members",
+   "record": "tp.zone",
+   "offset": 16,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "members",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.zone.first",
+   "record": "tp.zone",
+   "offset": 17,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "first_channel",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.zone.locked",
+   "record": "tp.zone",
+   "offset": 18,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "doc_key": "locked",
+   "mask": "0x01",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.zone.depth",
+   "record": "tp.zone",
+   "offset": 19,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "depth",
+   "range": {
+    "min": 0,
+    "max": 8
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.settings.pin",
+   "record": "tp.settings",
+   "offset": 0,
+   "size": 2,
+   "type": "bcd_be",
+   "kind": "decoded",
+   "doc_key": "pin",
+   "secret": true,
+   "doc": "Four decimal digits.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.settings.volume",
+   "record": "tp.settings",
+   "offset": 2,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "volume",
+   "range": {
+    "min": 0,
+    "max": 15
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.settings.language",
+   "record": "tp.settings",
+   "offset": 3,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "language",
+   "enum": "tp.language",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.settings.label",
+   "record": "tp.settings",
+   "offset": 4,
+   "size": 8,
+   "type": "utf16le",
+   "kind": "decoded",
+   "doc_key": "label",
+   "chars": 4,
+   "padding": "U+0020",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.container_header.magic",
+   "record": "tp.container_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.container_header.version",
+   "record": "tp.container_header",
+   "offset": 4,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "version",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.container_header.body_len",
+   "record": "tp.container_header",
+   "offset": 6,
+   "size": 4,
+   "type": "u32le",
+   "kind": "decoded",
+   "doc": "Bytes of the body; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.container_header.image_len",
+   "record": "tp.container_header",
+   "offset": 10,
+   "size": 4,
+   "type": "u32le",
+   "kind": "decoded",
+   "doc": "Bytes of the image; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.container_header.checksum",
+   "record": "tp.container_header",
+   "offset": 14,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc": "u16 sum of the stored body; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

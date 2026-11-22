@@ -1,0 +1,74 @@
+{
+ "channels": [
+  {
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "Nar",
+   "power": 1
+  },
+  {
+   "freq_khz": 145000,
+   "index": 1,
+   "mode": "AM",
+   "name": "Row",
+   "power": 2
+  }
+ ],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 15,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 19,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  }
+ ],
+ "header": {
+  "firmware": "1.10",
+  "magic": "TPKT",
+  "model_code": "TP1C"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "New",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 3
+ },
+ "source": {
+  "file": {
+   "sha256": "4b336324220c66706e3d4ddc07353c0f4ed35d3ad371ac322554616e19311d19",
+   "size": 136
+  },
+  "format": "tp_image"
+ },
+ "zones": [
+  {
+   "first_channel": 0,
+   "index": 0,
+   "locked": false,
+   "members": 1,
+   "name": "Z"
+  },
+  {
+   "first_channel": 1,
+   "index": 1,
+   "locked": true,
+   "members": 2,
+   "name": "Zwei"
+  }
+ ]
+}

@@ -13,9 +13,9 @@ hook and a pack implements the mechanism).
 | --- | --- | --- | --- | --- | --- | --- |
 | F1 | Binary image of records at fixed offsets, several image layouts | codec | R4, R5 | K1 | toyclone image | covered |
 | F2 | Container around an image: header, version strings, embedded image | codec hook | R7 | K1 | toyclone container | covered |
-| F3 | Container body obfuscated or encrypted with a key | pack | R7 (`Format`) | K2 | toypacket container | planned |
-| F4 | Image or payload compressed, rebuilt byte-identical | pack | R5, R7 | K2 | toypacket container | planned |
-| F5 | Self-describing table directory: tables, record sizes and counts known only at run time | codec | R4 (run-time regions) | K2 | toypacket image | planned |
+| F3 | Container body obfuscated or encrypted with a key | pack | R7 (`Format`) | K2 | toypacket container: `the_body_is_obfuscated_and_the_key_applied_twice_is_the_identity` | covered |
+| F4 | Image or payload compressed, rebuilt byte-identical | pack | R5, R7 | K2 | toypacket container: `the_run_length_scheme_has_one_canonical_encoding_and_reads_any_stream`, `a_valid_but_non_canonical_body_keeps_its_stream` | covered |
+| F5 | Self-describing table directory: tables, record sizes and counts known only at run time | codec | R4 (run-time regions) | K2 | toypacket image: `records_of_two_sizes_parse_and_rebuild_byte_for_byte`, `the_regions_tile_the_file_and_the_generic_check_finds_no_structure_error` | covered |
 | F6 | Layout generation detected from content, records of different sizes per generation | codec | R4 (variants, run-time size) | K1 | toyclone variants | covered |
 | F7 | Integers of all widths and byte orders, bits, flags, masks, BCD, bitmaps, scale | codec | R4 | K1 | codec unit tests | covered |
 | F8 | Fixed-width text in ASCII or UTF-16, padding byte, placeholder text for an empty slot | codec | R4 | K1 | toyclone, toypacket | covered |

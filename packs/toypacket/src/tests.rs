@@ -1,0 +1,646 @@
+//! Unit tests of the toypacket pack: data-free (the images are built here from documents), fast.
+
+use serde_json::{json, Value};
+
+use rigpack_codec::format::walker::At;
+use rigpack_codec::secrets::SecretsSource;
+use rigpack_codec::{
+    ExportMode, ExportOptions, Format, ImportOptions, Kit, Pack, Parsed, Severity,
+};
+
+use crate::image::{self, residual_mask, skipped_fields};
+use crate::seal::{self, checksum, compress, decompress, xor};
+use crate::{tp_codec, tp_spec, TpContainer, TpImage, CONTAINER, IMAGE, TOYPACKET};
+
+static KIT: Kit = Kit::new(&[&TOYPACKET]);
+
+fn doc_with(cs: usize, zs: usize, channels: usize) -> Value {
+    let names = ["Home", "Tür1", "Air", ""];
+    let modes = [json!("FM"), json!("NFM"), json!("AM"), json!(7)];
+    let chans: Vec<Value> = (0..channels)
+        .map(|i| {
+            json!({"freq_khz": 446006 + i, "name": names[i % 4], "mode": modes[i % 4].clone(),
+                   "power": i % 4, "dwell_ms": 30 * i})
+        })
+        .collect();
+    json!({
+        "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+        "directory": [
+            {"table": "channels", "flags": 0, "record_size": cs},
+            {"table": "zones", "flags": 0, "record_size": zs},
+            {"table": "settings", "flags": 0, "record_size": 12}],
+        "channels": chans,
+        "zones": [{"name": "Local", "members": 3, "first_channel": 0, "locked": true, "depth": 2}],
+        "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+    })
+}
+
+fn image_of(cs: usize, zs: usize) -> Vec<u8> {
+    image::encode(&tp_codec(), &doc_with(cs, zs, 4)).unwrap()
+}
+
+fn plain(p: &Parsed) -> Value {
+    p.export(ExportOptions {
+        mode: ExportMode::Plain,
+        ..ExportOptions::default()
+    })
+    .unwrap()
+}
+
+fn lossless(p: &Parsed) -> Value {
+    p.export(ExportOptions {
+        mode: ExportMode::Lossless,
+        ..ExportOptions::default()
+    })
+    .unwrap()
+}
+
+fn edit(bytes: &[u8], at: usize, value: &[u8]) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    b[at..at + value.len()].copy_from_slice(value);
+    b
+}
+
+fn container_of(image: &[u8], version: usize) -> Vec<u8> {
+    seal::seal(tp_spec(), version, &compress(image), image.len()).unwrap()
+}
+
+fn findings(bytes: &[u8]) -> Vec<(String, String, Option<usize>)> {
+    KIT.check(bytes)
+        .unwrap()
+        .findings
+        .iter()
+        .map(|f| (f.code.clone(), f.rule.clone(), f.offset))
+        .collect()
+}
+
+#[test]
+fn the_pack_is_valid_and_describes_itself() {
+    KIT.validate().unwrap();
+    assert_eq!(TOYPACKET.id(), "toypacket");
+    assert!(TOYPACKET.display_name().contains("synthetic"));
+    assert_eq!(TOYPACKET.formats().len(), 2);
+    assert!(TOYPACKET.field_types().is_empty());
+    assert_eq!(TOYPACKET.check_rules().len(), 2);
+    assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));
+}
+
+// ------------------------------------------------------------------------------------ run-time tables
+
+#[test]
+fn records_of_two_sizes_parse_and_rebuild_byte_for_byte() {
+    for (cs, zs) in [(16, 20), (15, 19), (20, 24), (14, 20)] {
+        let bytes = image_of(cs, zs);
+        let parsed = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "sizes {cs} {zs}");
+        let d = plain(&parsed);
+        assert_eq!(d["directory"][0]["record_size"], cs);
+        assert_eq!(d["channels"][1]["dwell_ms"].is_null(), cs < 16, "{cs}");
+        assert_eq!(d["zones"][0]["depth"].is_null(), zs < 20, "{zs}");
+    }
+}
+
+#[test]
+fn a_field_beyond_the_run_time_size_is_not_decoded_and_its_bytes_are_kept() {
+    let codec = tp_codec();
+    let mut rec = vec![0u8; 16];
+    rec[14] = 0x2A;
+    rec[15] = 0x01;
+    let mut out = serde_json::Map::new();
+    let d = codec
+        .decode_record_sized("tp.channel", &rec, 15, At::new(0, "t"), &mut out)
+        .unwrap();
+    assert_eq!(d.skipped, ["tp.channel.dwell"]);
+    assert!(!out.contains_key("dwell_ms") && out.contains_key("power"));
+    assert_eq!(
+        skipped_fields(tp_spec(), "tp.channel", 15),
+        ["tp.channel.dwell"]
+    );
+    assert!(skipped_fields(tp_spec(), "tp.channel", 16).is_empty());
+    // the mask keeps byte 14 (it exists), nothing of the decoded fields, and all bytes behind the spec's record
+    let m = residual_mask(&codec, "tp.channel", 15).unwrap();
+    assert_eq!((m[13], m[14]), (0, 0xFF));
+    assert!(residual_mask(&codec, "tp.channel", 20).unwrap()[16..]
+        .iter()
+        .all(|&b| b == 0xFF));
+    // the kept byte is in the lossless document and comes back
+    let mut doc = doc_with(15, 20, 2);
+    doc["channels"][0]["unknown_hex"] = json!(format!("{}2a", "00".repeat(14)));
+    let bytes = image::encode(&codec, &doc).unwrap();
+    let parsed = KIT.parse(&bytes).unwrap();
+    assert_eq!(
+        lossless(&parsed)["channels"][0]["unknown_hex"],
+        doc["channels"][0]["unknown_hex"]
+    );
+    assert_eq!(KIT.build(&parsed).unwrap(), bytes);
+}
+
+#[test]
+fn the_regions_tile_the_file_and_the_generic_check_finds_no_structure_error() {
+    for (cs, zs, n) in [(16, 20, 4), (15, 19, 2), (20, 24, 0), (16, 20, 1)] {
+        let bytes = image::encode(&tp_codec(), &doc_with(cs, zs, n)).unwrap();
+        let regions = TpImage.regions(tp_spec(), &bytes).unwrap();
+        let mut at = 0;
+        for r in &regions {
+            assert_eq!(r.offset, at, "{}", r.key);
+            at += r.size;
+        }
+        assert_eq!(at, bytes.len());
+        assert!(regions.iter().any(|r| r.key == "tp_image.header"));
+        let ch = regions.iter().find(|r| r.key == "tp_image.channels");
+        assert_eq!(ch.is_some(), n > 0);
+        // a record of another size than the spec's is not named, so no reader misplaces its fields
+        if let Some(r) = ch {
+            assert_eq!(r.record.is_some(), cs == 16);
+        }
+        assert!(KIT
+            .check(&bytes)
+            .unwrap()
+            .findings
+            .iter()
+            .all(|f| f.code != "structure"));
+    }
+    assert!(TpImage
+        .regions(tp_spec(), &edit(&image_of(16, 20), 4, b"TP1A")[..40])
+        .is_err());
+}
+
+#[test]
+fn names_enums_and_ranges_round_trip_in_both_directions() {
+    let bytes = image_of(16, 20);
+    let parsed = KIT.parse(&bytes).unwrap();
+    let d = plain(&parsed);
+    assert_eq!(d["channels"][1]["name"], "Tür1");
+    assert_eq!(d["channels"][3]["name"], "");
+    assert_eq!(d["channels"][3]["mode"], 7); // a raw code without a name
+    assert_eq!(d["channels"][1]["mode"], "NFM");
+    assert_eq!(d["channels"][2]["dwell_ms"], 60);
+    assert_eq!(d["zones"][0]["name"], "Local");
+    assert_eq!(d["settings"]["language"], "de");
+    // UTF-16LE on the wire, zero padded; zone names space padded
+    let ch = 56;
+    assert_eq!(&bytes[ch + 16 + 4..ch + 16 + 8], &[b'T', 0, 0xFC, 0]);
+    let zone = ch + 4 * 16;
+    assert_eq!(&bytes[zone + 10..zone + 12], &[0x20, 0]);
+    // an unknown raw code is kept as a number and written back
+    let odd = edit(&bytes, ch + 12, &[5]);
+    let p = KIT.parse(&odd).unwrap();
+    assert_eq!(plain(&p)["channels"][0]["mode"], 5);
+    assert_eq!(KIT.build(&p).unwrap(), odd);
+    // a name and a number written from a document, then read again
+    let mut doc = doc_with(16, 20, 4);
+    doc["channels"][0]["name"] = json!("Ä€");
+    doc["channels"][0]["mode"] = json!("AM");
+    doc["channels"][0]["dwell_ms"] = json!(5000);
+    let back = KIT
+        .parse(&image::encode(&tp_codec(), &doc).unwrap())
+        .unwrap();
+    let b = plain(&back);
+    assert_eq!(
+        (
+            &b["channels"][0]["name"],
+            &b["channels"][0]["mode"],
+            &b["channels"][0]["dwell_ms"]
+        ),
+        (&json!("Ä€"), &json!("AM"), &json!(5000))
+    );
+}
+
+#[test]
+fn documents_that_cannot_be_built_are_refused() {
+    let codec = tp_codec();
+    type Spoil = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, Spoil)> = vec![
+        (
+            "no header",
+            Box::new(|d| {
+                d.as_object_mut().unwrap().remove("header");
+            }),
+        ),
+        (
+            "directory not a list",
+            Box::new(|d| d["directory"] = json!(5)),
+        ),
+        (
+            "entry without table",
+            Box::new(|d| d["directory"][0] = json!({"flags": 0})),
+        ),
+        (
+            "unknown table",
+            Box::new(|d| d["directory"][0]["table"] = json!("nope")),
+        ),
+        (
+            "zero record size",
+            Box::new(|d| d["directory"][0]["record_size"] = json!(0)),
+        ),
+        (
+            "no table section",
+            Box::new(|d| {
+                d.as_object_mut().unwrap().remove("zones");
+            }),
+        ),
+        ("table not a list", Box::new(|d| d["zones"] = json!("x"))),
+        (
+            "bad residual",
+            Box::new(|d| d["channels"][0]["unknown_hex"] = json!("zz")),
+        ),
+        (
+            "value out of the field",
+            Box::new(|d| d["channels"][0]["power"] = json!(300)),
+        ),
+    ];
+    for (what, f) in cases {
+        let mut d = doc_with(16, 20, 4);
+        f(&mut d);
+        assert!(image::encode(&codec, &d).is_err(), "{what}");
+    }
+}
+
+#[test]
+fn a_secret_is_redacted_and_comes_back_from_each_source() {
+    let bytes = image_of(16, 20);
+    let parsed = KIT.parse(&bytes).unwrap();
+    let doc = lossless(&parsed);
+    assert_eq!(doc["settings"]["pin"], json!({"redacted": true}));
+    assert!(!plain(&parsed).to_string().contains("7316"));
+    let sec = parsed.secrets_document().unwrap();
+    let with = |s| {
+        KIT.import(
+            &doc,
+            &ImportOptions {
+                secrets: s,
+                ..ImportOptions::default()
+            },
+        )
+    };
+    assert_eq!(with(SecretsSource::Document(sec)).unwrap(), bytes);
+    assert_eq!(
+        with(SecretsSource::Original(parsed.secrets())).unwrap(),
+        bytes
+    );
+    let e = with(SecretsSource::Refuse).unwrap_err().to_string();
+    assert!(e.contains("redacted") && !e.contains("7316"));
+}
+
+// ------------------------------------------------------------------------------------ compression and key
+
+#[test]
+fn the_run_length_scheme_has_one_canonical_encoding_and_reads_any_stream() {
+    let mut data = vec![7u8; 3];
+    data.extend([1, 2, 3, 3, 4]);
+    data.extend(vec![9u8; 200]);
+    data.extend((0..300).map(|i| (i % 251) as u8 ^ 0x55));
+    let s = compress(&data);
+    assert_eq!(decompress(&s, data.len()).unwrap(), data);
+    // 7 7 7 is a repeat, 1 2 3 3 4 literal, the run of 200 is 129 + 71, then literals of at most 128
+    assert_eq!(&s[..2], &[0x80, 7]);
+    assert_eq!(&s[2..8], &[4, 1, 2, 3, 3, 4]);
+    assert_eq!(&s[8..12], &[0x80 + 126, 9, 0x80 + 68, 9]);
+    assert_eq!(s[12], 127);
+    // two equal bytes are literal, three are a repeat; 129 equal bytes are one token, 130 are two
+    assert_eq!(compress(&[5, 5]), [1, 5, 5]);
+    assert_eq!(compress(&[5, 5, 5]), [0x80, 5]);
+    assert_eq!(compress(&[5; 129]), [0xFE, 5]);
+    assert_eq!(compress(&[5; 130]), [0xFE, 5, 0, 5]);
+    assert_eq!(compress(&[]), Vec::<u8>::new());
+    // a valid stream that is not canonical is still read
+    let loose = [2u8, 5, 5, 5];
+    assert_eq!(decompress(&loose, 3).unwrap(), [5, 5, 5]);
+    assert_ne!(compress(&[5, 5, 5]), loose);
+}
+
+#[test]
+fn a_bad_stream_is_an_error_with_an_offset() {
+    for (stream, want, at) in [
+        (vec![0xFFu8, 1], 1usize, 0usize),
+        (vec![3, 1, 2], 4, 0), // a literal of 4 bytes runs past the end
+        (vec![0x80], 3, 0),    // a repeat without its byte
+        (vec![0x80, 1], 2, 0), // more than wanted
+        (vec![1, 1, 1], 1, 0), // a literal too long
+        (vec![0, 1], 2, 2),    // fewer than wanted
+    ] {
+        let (got, msg) = decompress(&stream, want).unwrap_err();
+        assert_eq!(got, at, "{stream:?}: {msg}");
+    }
+}
+
+#[test]
+fn the_body_is_obfuscated_and_the_key_applied_twice_is_the_identity() {
+    let key = seal::key(tp_spec()).unwrap();
+    assert_eq!(key.len(), 5);
+    let image = image_of(16, 20);
+    let stream = compress(&image);
+    let sealed = seal::seal(tp_spec(), 1, &stream, image.len()).unwrap();
+    let body = &sealed[seal::header_size(tp_spec())..];
+    assert_ne!(body, stream.as_slice());
+    assert_eq!(xor(body, &key), stream);
+    assert_eq!(xor(&xor(&stream, &key), &key), stream);
+    assert_eq!(checksum(&[0xFF, 0xFF, 2]), 0x0200);
+}
+
+// ------------------------------------------------------------------------------------ the container
+
+#[test]
+fn a_container_rebuilds_byte_for_byte_and_embeds_the_image() {
+    let image = image_of(20, 24);
+    let c = container_of(&image, 2);
+    let parsed = KIT.parse(&c).unwrap();
+    assert_eq!(parsed.detected().format, CONTAINER);
+    assert_eq!(KIT.build(&parsed).unwrap(), c);
+    assert_eq!(seal::unseal(tp_spec(), &c).unwrap().image, image);
+    let d = lossless(&parsed);
+    assert_eq!(d["container"], json!({"magic": "TPKC", "version": 2}));
+    // an export imports to the same container
+    let again = KIT
+        .import(
+            &d,
+            &ImportOptions {
+                secrets: SecretsSource::Original(parsed.secrets()),
+                ..ImportOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(again, c);
+    // the views: the file and the embedded image with the run-time regions
+    let views = KIT.views(&parsed).unwrap();
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[0].format, CONTAINER);
+    assert_eq!(views[1].format, IMAGE);
+    assert_eq!(views[1].bytes.as_ref(), image.as_slice());
+    let keys: Vec<_> = views[1]
+        .regions
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|r| r.key.as_str())
+        .collect();
+    assert!(keys.contains(&"tp_image.channels") && keys.contains(&"tp_image.zones"));
+}
+
+#[test]
+fn a_valid_but_non_canonical_body_keeps_its_stream() {
+    let image = image_of(16, 20);
+    let mut literal = Vec::new();
+    for chunk in image.chunks(128) {
+        literal.push((chunk.len() - 1) as u8);
+        literal.extend(chunk);
+    }
+    assert_ne!(literal, compress(&image));
+    let c = seal::seal(tp_spec(), 1, &literal, image.len()).unwrap();
+    let parsed = KIT.parse(&c).unwrap();
+    assert_eq!(KIT.build(&parsed).unwrap(), c);
+    assert!(!seal::unseal(tp_spec(), &c).unwrap().canonical);
+    assert!(lossless(&parsed)["container"]["stream_hex"].is_string());
+    assert!(plain(&parsed)["container"].get("stream_hex").is_none());
+    // a stream of the document that does not decode to its image
+    let mut d = lossless(&parsed);
+    d["container"]["stream_hex"] = json!("00ff");
+    let o = ImportOptions {
+        secrets: SecretsSource::Original(parsed.secrets()),
+        ..ImportOptions::default()
+    };
+    assert!(KIT.import(&d, &o).is_err());
+    d["container"]["stream_hex"] = json!("not hex");
+    assert!(KIT.import(&d, &o).is_err());
+    d["container"].as_object_mut().unwrap().remove("version");
+    assert!(KIT.import(&d, &o).is_err());
+}
+
+#[test]
+fn a_damaged_container_is_an_error_with_an_offset_and_a_region_and_never_a_panic() {
+    let image = image_of(16, 20);
+    let stream = compress(&image);
+    let head = seal::header_size(tp_spec());
+    let good = container_of(&image, 1);
+    let mut bad_sum = good.clone();
+    bad_sum[14] ^= 1;
+    let truncated_body =
+        seal::seal(tp_spec(), 1, &stream[..stream.len() - 1], image.len()).unwrap();
+    let mut bad_run = stream.clone();
+    bad_run[0] = 0xFF;
+    let bad_run = seal::seal(tp_spec(), 1, &bad_run, image.len()).unwrap();
+    let wrong_len = seal::seal(tp_spec(), 1, &stream, image.len() + 1).unwrap();
+    let short_len = {
+        let mut c = good.clone();
+        c.truncate(head + 3);
+        c
+    };
+    for (what, bytes, offset) in [
+        ("checksum", bad_sum, 14),
+        (
+            "truncated body",
+            truncated_body,
+            head + decompress(&stream[..stream.len() - 1], image.len())
+                .unwrap_err()
+                .0,
+        ),
+        ("bad run length", bad_run, head),
+        ("image length", wrong_len, head + stream.len()),
+        ("body length", short_len, head),
+    ] {
+        let e = seal::unseal(tp_spec(), &bytes).unwrap_err();
+        let l = e.location().unwrap_or_else(|| panic!("{what}: {e}"));
+        assert_eq!(
+            (l.offset, l.region.starts_with("tp_container")),
+            (offset, true),
+            "{what}: {e}"
+        );
+    }
+    assert!(seal::unseal(tp_spec(), &good[..5]).is_err());
+    assert!(KIT.parse(&good[..5]).is_err());
+    // an embedded image that is not one is a parse error, too
+    let junk = seal::seal(tp_spec(), 1, &compress(&[9u8; 40]), 40).unwrap();
+    assert!(TpContainer.parse(tp_spec(), &junk).is_err());
+}
+
+// ------------------------------------------------------------------------------------ detection
+
+#[test]
+fn detection_is_by_content_and_sane() {
+    let bytes = image_of(16, 20);
+    assert!(TpImage.detect(&bytes).is_some());
+    assert!(TpImage.identify_loose(&bytes[..10]));
+    assert!(TpImage.detect(&bytes[..bytes.len() - 1]).is_none());
+    assert!(TpImage.detect(&edit(&bytes, 0, b"XXXX")).is_none());
+    assert!(TpImage.detect(&edit(&bytes, 4, b"T P ")).is_none());
+    assert!(TpImage.detect(&edit(&bytes, 16, &[200, 0])).is_none()); // the directory runs past the file
+    assert!(TpImage.detect(&bytes[..3]).is_none());
+    let c = container_of(&bytes, 1);
+    assert!(TpContainer.detect(&c).is_some() && TpImage.detect(&c).is_none());
+    assert!(TpContainer.detect(&c[..c.len() - 1]).is_none());
+    assert!(TpContainer.identify_loose(&c[..6]));
+    assert!(TpImage.parse(tp_spec(), &c).is_err() && TpContainer.parse(tp_spec(), &bytes).is_err());
+    let (_, f, d) = KIT.detect(&bytes).unwrap();
+    assert_eq!((f.key(), d.model.as_deref()), (IMAGE, Some("TP1A")));
+    assert!(KIT.check(b"nothing like it").is_err());
+}
+
+// ------------------------------------------------------------------------------------ checks
+
+#[test]
+fn a_clean_image_and_container_have_no_findings() {
+    let bytes = image_of(16, 20);
+    assert!(findings(&bytes).is_empty());
+    assert!(findings(&image_of(15, 19)).is_empty());
+    assert!(findings(&container_of(&bytes, 2)).is_empty());
+}
+
+#[test]
+fn the_directory_rule_names_each_kind_of_problem() {
+    let bytes = image_of(16, 20);
+    let l = image::read_layout(tp_spec(), &bytes).unwrap();
+    let (e0, e1, e2) = (l.entries[0].at, l.entries[1].at, l.entries[2].at);
+    let word = |v: usize| (v as u16).to_le_bytes();
+    let tp = |code: &str, rule: &str, at: usize| (code.to_owned(), rule.to_owned(), Some(at));
+    let off = |e: usize, v: usize| edit(&bytes, e + 2, &word(v));
+    let cases = vec![
+        (
+            "overlap",
+            off(e2, l.entries[2].offset - 4),
+            vec![tp("tp-directory", "tp_directory", e2 + 2)],
+        ),
+        (
+            "outside",
+            off(e2, 0xF000),
+            vec![tp("tp-directory", "tp_directory", e2 + 2)],
+        ),
+        (
+            "gap",
+            off(e0, l.entries[0].offset + 4),
+            vec![
+                tp("tp-directory", "tp_directory", e0 + 2),
+                tp("tp-directory", "tp_directory", e1 + 2),
+            ],
+        ),
+        (
+            "unknown table",
+            edit(&bytes, e0, &[9]),
+            vec![tp("tp-directory", "tp_directory", e0)],
+        ),
+        (
+            "twice",
+            edit(&bytes, e1, &[1]),
+            vec![tp("tp-directory", "tp_directory", e1)],
+        ),
+        (
+            "zero size",
+            edit(&bytes, e0 + 4, &[0, 0]),
+            vec![
+                tp("tp-directory", "tp_directory", e0 + 4),
+                tp("tp-directory", "tp_directory", e1 + 2),
+            ],
+        ),
+        (
+            "settings count",
+            edit(&bytes, e2 + 6, &[2, 0]),
+            vec![tp("tp-directory", "tp_directory", e2 + 6)],
+        ),
+    ];
+    for (what, b, want) in cases {
+        let got = findings(&b);
+        assert_eq!(got, want, "{what}");
+    }
+    // the entries are fine but the tables end early: the image is longer than they say
+    let short = edit(&bytes, e1 + 6, &[0, 0]);
+    let got = findings(&short);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "tp-directory");
+    assert!(TpImage.regions(tp_spec(), &short).is_err());
+}
+
+#[test]
+fn the_size_rule_and_the_header_errors() {
+    let bytes = image_of(16, 20);
+    let n = bytes.len();
+    let st = |code: &str, at: usize| (code.to_owned(), "size".to_owned(), Some(at));
+    assert_eq!(findings(&bytes[..n - 10]), [st("structure", n - 10)]);
+    assert_eq!(
+        findings(&[bytes.clone(), vec![0; 5]].concat()),
+        [st("structure", n)]
+    );
+    assert_eq!(findings(&bytes[..20]), [st("structure", 20)]); // inside the header
+    assert_eq!(findings(&bytes[..40]), [st("structure", 40)]); // inside the directory
+    assert!(image::read_layout(tp_spec(), &bytes[..10]).is_err());
+    assert!(image::sound_layout(tp_spec(), &[bytes.clone(), vec![0]].concat()).is_err());
+}
+
+#[test]
+fn zero_ranges_versions_enums_and_ranges_are_checked() {
+    let bytes = image_of(16, 20);
+    let tp = |code: &str, rule: &str, at: usize| (code.to_owned(), rule.to_owned(), Some(at));
+    assert_eq!(
+        findings(&edit(&bytes, 25, &[1])),
+        [tp("unknown-bytes", "zero_range_nonzero", 25)]
+    );
+    assert_eq!(
+        findings(&edit(&bytes, 8, b"9.99    ")),
+        [tp("unknown-version", "known_version", 8)]
+    );
+    assert_eq!(
+        findings(&edit(&bytes, 56 + 16 + 12, &[9])),
+        [tp("value", "field_value", 56 + 16 + 12)]
+    );
+    let st = 56 + 4 * 16 + 20;
+    assert_eq!(
+        findings(&edit(&bytes, st + 2, &[99])),
+        [tp("value", "field_value", st + 2)]
+    );
+    // dwell above its range: raw 600 is 6000 ms
+    assert_eq!(
+        findings(&edit(&bytes, 56 + 14, &600u16.to_le_bytes())),
+        [tp("value", "field_value", 56 + 14)]
+    );
+    // a model that is not listed or not verified: warnings
+    let r = KIT.check(&edit(&bytes, 4, b"TP9Z")).unwrap();
+    assert_eq!(
+        (r.findings[0].code.as_str(), r.findings[0].severity),
+        ("unknown-model", Severity::Warning)
+    );
+    let r = KIT.check(&edit(&bytes, 4, b"TP1C")).unwrap();
+    assert_eq!(r.findings[0].code, "unverified-model");
+    assert!(r.ok());
+}
+
+#[test]
+fn the_container_rules_report_the_checksum_the_stream_and_the_embedded_image() {
+    let image = image_of(16, 20);
+    let c = container_of(&image, 1);
+    let tp = |code: &str, rule: &str, at: usize| (code.to_owned(), rule.to_owned(), Some(at));
+    let mut sum = c.clone();
+    sum[14] ^= 0xFF;
+    assert_eq!(findings(&sum), [tp("tp-checksum", "tp_checksum", 14)]);
+    assert_eq!(
+        findings(&edit(&c, 4, &[9, 0])),
+        [tp("unknown-version", "known_version", 4)]
+    );
+    assert_eq!(
+        findings(&c[..c.len() - 3]),
+        [tp("structure", "tp_container", c.len() - 3)]
+    );
+    let mut stream = compress(&image);
+    stream[0] = 0xFF;
+    let bad = seal::seal(tp_spec(), 1, &stream, image.len()).unwrap();
+    assert_eq!(findings(&bad), [tp("structure", "tp_container", 16)]);
+    // a finding in the embedded image has an offset inside the image
+    let inner = container_of(&edit(&image, 25, &[1]), 1);
+    assert_eq!(
+        findings(&inner),
+        [tp("unknown-bytes", "zero_range_nonzero", 25)]
+    );
+    // a document is checked, too
+    let parsed = KIT.parse(&image).unwrap();
+    let text = serde_json::to_vec(&plain(&parsed)).unwrap();
+    assert!(KIT.check(&text).unwrap().findings.is_empty());
+}
+
+#[test]
+fn a_diff_of_two_images_lists_the_edit() {
+    let a = image_of(16, 20);
+    let mut d = doc_with(16, 20, 4);
+    d["channels"][1]["name"] = json!("Tür2");
+    let b = image::encode(&tp_codec(), &d).unwrap();
+    let (pa, pb) = (KIT.parse(&a).unwrap(), KIT.parse(&b).unwrap());
+    let r = KIT.diff(&pa, &pb, &Default::default()).unwrap();
+    assert_eq!(r.named.len(), 1, "{:?}", r.named);
+    assert!(r.ranges.is_empty());
+}

@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "bad_stream",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "bad control byte",
+   "offset": 16,
+   "region": "tp_container.body",
+   "rule": "tp_container",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_container",
+ "input": "file",
+ "mutation": "the first control byte of the stream is 0xFF (checksum fixed)",
+ "schema_version": "0.1.0"
+}

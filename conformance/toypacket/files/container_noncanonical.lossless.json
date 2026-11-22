@@ -1,0 +1,80 @@
+{
+ "channels": [
+  {
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "Nar",
+   "power": 1,
+   "unknown_hex": "00000000000000000000000000002a"
+  },
+  {
+   "freq_khz": 145000,
+   "index": 1,
+   "mode": "AM",
+   "name": "Row",
+   "power": 2
+  }
+ ],
+ "container": {
+  "magic": "TPKC",
+  "stream_hex": "7f54504b5454503143312e31302020202003008800000000000000000000000000010038000f000200020056001300020003007c000c00010036ce06004e0061007200000001012a6836020052006f00770000000202005a0020002000200020002000200020000100005a00770065006900200020002000200002010110480300074e00650077002000",
+  "version": 2
+ },
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 15,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 19,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  }
+ ],
+ "header": {
+  "firmware": "1.10",
+  "magic": "TPKT",
+  "model_code": "TP1C"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "New",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 3
+ },
+ "source": {
+  "file": {
+   "sha256": "1af1bf67b3c4419e2e92ab7ec789f742648a074c813512a76193dfc8e942b842",
+   "size": 154
+  },
+  "format": "tp_container"
+ },
+ "zones": [
+  {
+   "first_channel": 0,
+   "index": 0,
+   "locked": false,
+   "members": 1,
+   "name": "Z"
+  },
+  {
+   "first_channel": 1,
+   "index": 1,
+   "locked": true,
+   "members": 2,
+   "name": "Zwei"
+  }
+ ]
+}
