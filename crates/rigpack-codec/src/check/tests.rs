@@ -356,6 +356,7 @@ fn check_report_valid(r: &Report) -> rigpack_spec::Result<()> {
     )
 }
 
+/// REQ-3 (R6): `ok` is true exactly when no finding has severity error.
 #[test]
 fn ok_means_no_error_finding_and_is_serialised() {
     let empty = Report::default();
@@ -381,6 +382,7 @@ fn ok_means_no_error_finding_and_is_serialised() {
     assert_eq!(serde_json::to_value(&err).unwrap()["ok"], false);
 }
 
+/// REQ-5 (R16, R3, R6): unit tier, reports validate against the schema.
 #[test]
 fn serialised_reports_follow_the_check_report_schema() {
     // a file report with error and warning findings and notes

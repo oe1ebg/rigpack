@@ -348,6 +348,7 @@ fn assert_report(report: &rigpack_codec::Report, what: &str) {
     assert_eq!(report.ok(), report.errors() == 0, "{what}");
 }
 
+/// REQ-6 (R16, R2, R6): integration tier over every fixture and mutant; `ok` equals "no error finding".
 #[test]
 fn detect_results_and_check_reports_follow_the_kit_result_schemas() {
     let mut count = 0;
