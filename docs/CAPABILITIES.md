@@ -50,7 +50,7 @@ hook and a pack implements the mechanism).
 | P9 | Backup before a write, read-back and compare after it, verification pass | io | R10 | K2 | both fake radios | planned |
 | P10 | Refusal on a model, firmware or image-size mismatch before any write | io | R10 | K2 | both fake radios | planned |
 | P11 | Optional commands behind declared opt-ins (for example a clock set in a write session) | proto | R9 | K2 | toyclone opt-in `tc_diagnostics` (read only): `the_diagnostic_read_needs_its_opt_in_and_never_opens_on_the_write_path`, gate corpus; toypacket opt-in on the write path follows | covered |
-| P12 | Capture and transcript decoding, with the gate's verdict per frame | io | R10 | K2 | transcript replay | planned |
+| P12 | Capture and transcript decoding, with the gate's verdict per frame | io | R10 | K2 | transcript replay and capture: `rigpack-io` `tests::capture` (a capture of a synthetic run parses back into its transcript), integration `a_capture_of_the_clone_read_parses_back_and_replays_to_the_same_outcome`, schema `transcript.schema.json` | covered |
 | P13 | Device discovery by USB vendor and product id, and serial port classification | io | R10 | K2 | port classification test | planned |
 | P14 | A second device identity for a maintenance mode, refused by the read and write paths | io, proto | R9, R10 | K2 | toypacket identity | planned |
 | P15 | Reconnect after the radio restarts or the device enumerates again | io | R10 | K2 | fake radio disconnect | planned |

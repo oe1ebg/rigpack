@@ -14,6 +14,14 @@ SEEDED = [
     'crates/jayt-core/src/protocol/session/io.rs',
     'crates/jayt-core/src/protocol/session/params.rs',
 ]
+SERIAL = [
+    'crates/jayt-serial/src/transport.rs',
+    'crates/jayt-serial/src/serial.rs',
+    'crates/jayt-serial/src/fake.rs',
+    'crates/jayt-serial/src/transcript.rs',
+    'crates/jayt-serial/src/capture.rs',
+    'crates/jayt-serial/src/hex.rs',
+]
 
 
 def seed_text():
@@ -41,9 +49,9 @@ def test_the_comms_section_names_the_seed_commit_date_and_method():
     assert 'Not seeded' in body and 'catch-up' in body and 'freeze' in body
 
 
-def test_the_mapping_has_exactly_the_five_jayt_paths():
+def test_the_mapping_has_exactly_the_five_proto_paths_and_the_six_serial_paths():
     jayt = [p for row in comms_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(SEEDED)
+    assert sorted(jayt) == sorted(SEEDED + SERIAL)
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
@@ -56,6 +64,13 @@ def test_every_rigpack_path_in_the_mapping_exists():
 def test_the_codec_mapping_is_not_disturbed():
     codec = [p for p in re.findall(r'`(crates/jayt-core/[^`]+)`', section(seed_text(), 'Mapping', 2))]
     assert codec and not set(codec) & set(SEEDED)
+
+
+def test_the_unseeded_list_defers_the_driver_files():
+    body = comms_section()
+    for name in ('driver.rs', 'backup.rs', 'live.rs', 'identity.rs', 'plans.rs'):
+        assert name in body, name
+    assert 'crates/rigpack-io/src/driver' in body
 
 
 def test_the_unseeded_list_is_generic_and_defers_the_gate():

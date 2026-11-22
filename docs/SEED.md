@@ -143,11 +143,11 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 ## Comms layer (K2)
 
 The radio-neutral protocol framework of jayt, generalised (SPEC R2, R8, ADR 0010). This is part 1 of K2: the machines,
-the framers and the protocol schema. The gate, the write policy and the I/O crate follow in part 2.
+the framers and the protocol schema. The gate and the write policy followed in part 2, the I/O crate (`rigpack-io`) in part 3.
 
 - **Source:** jayt at commit `ab883f2` (2026-11-22), read with `git show` from the sibling repository. No history was copied
   and the jayt tree was not written.
-- **Method:** only the five files below were used as sources. The ideas were kept (sans-IO machines, events in and
+- **Method:** only the files below were used as sources (five of `jayt-core` for the machines, six of `jayt-serial` for the transports). The ideas were kept (sans-IO machines, events in and
   actions out, one wait in force, timings from the spec, a shared receive buffer) and the code was rewritten around
   a generic `Machine` trait, three framers and two machine kinds. Every command string, terminator, model code,
   baud table and frame layout of a real radio was left out or turned into data (`protocol.json`). The unit tests are new:
@@ -164,6 +164,13 @@ the framers and the protocol schema. The gate, the write policy and the I/O crat
 | `crates/jayt-core/src/protocol/session/io.rs` | `crates/rigpack-proto/src/machine.rs`, `crates/rigpack-proto/src/block_clone.rs`, `crates/rigpack-proto/src/live_memory.rs` | The shared core (framer, the wait in force, the way a run ends) and two generic machine kinds. The per-radio flows became pack hooks. |
 | `crates/jayt-core/src/protocol/session/params.rs` | `crates/rigpack-proto/src/plan.rs`, `spec/schema/protocol.schema.json`, `packs/toyclone/spec/protocol.json` | Timings and plans are read from `protocol.json` (kit schema 0.1.0) and validated at load. Nothing is searched by the text of a step. |
 | (new, no jayt source) | `crates/rigpack-proto/src/testkit.rs` | New file. The synthetic demo protocol the unit tests use (feature `testkit` or tests). |
+| `crates/jayt-serial/src/transport.rs` | `crates/rigpack-io/src/transport.rs`, `crates/rigpack-io/src/error.rs` | Two traits (ADR 0013) instead of one: a byte-stream transport and a packet transport. Every send takes a `GatedFrame` by value; no raw send, no raw control transfer, no access to the inner port. `Control` is a closed typed enum (line, modem lines, timeout, reset). One error enum. |
+| `crates/jayt-serial/src/serial.rs` | `crates/rigpack-io/src/serial.rs` | The serial transport over `serialport` (no system library), built over a boxed port so a test double can stand in. The line settings come from the spec's `Action::Configure`; an unsupported data-bits or stop-bits value is refused by name. |
+| `crates/jayt-serial/src/fake.rs` | `crates/rigpack-io/src/fake.rs` | A stream fake and a packet fake with a virtual clock, scripted by a transcript. Radio-neutral error injection (drop, replace, truncate, xor, disconnect) and three ways to deliver bytes. |
+| `crates/jayt-serial/src/transcript.rs` | `crates/rigpack-io/src/transcript.rs`, `spec/schema/transcript.schema.json` | The transcript format is a generic kit schema (0.1.0). Load, save and replay into a fake; a recorder lives in `capture.rs`. |
+| `crates/jayt-serial/src/capture.rs` | `crates/rigpack-io/src/capture.rs` | A recorder and a debug capture around any transport; the capture lines carry the gate path and the admitting entry of each sent frame (P12) and parse back into a transcript. |
+| `crates/jayt-serial/src/hex.rs` | `crates/rigpack-io/src/hex.rs` | Lowercase hex with a strict decoder whose error gives the character offset. |
+| (new, no jayt source) | `crates/rigpack-io/src/lib.rs`, `crates/rigpack-io/src/tests/mod.rs`, `crates/rigpack-io/tests/integration/main.rs`, `crates/rigpack-io/tests/integration/harness.rs` | New files. Module list, unit tests (data-free, a serial test double) and the integration tier with a test-only session harness. |
 | (new, no jayt source) | `crates/rigpack-proto/src/tests/mod.rs`, `crates/rigpack-proto/src/tests/plan.rs`, `crates/rigpack-proto/src/tests/clone.rs`, `crates/rigpack-proto/src/tests/framer.rs`, `crates/rigpack-proto/src/tests/live.rs` | New files. Unit-test modules for the plan loader, the block-clone machine, the framers and the live-memory machine. They are written new and use the synthetic demo protocol only. |
 
 ### Not seeded
@@ -171,6 +178,7 @@ the framers and the protocol schema. The gate, the write policy and the I/O crat
 - The per-radio session modules (one per radio family). They are radio-specific; the generic parts are in the machine kinds above.
 - `protocol/gate.rs` and the image-level write policy: deferred to the gate change (SPEC R9). Until then no gate key is accepted in `protocol.json`.
 - The operator hints of the sequences (capability P17) and the rate search and rate change (P6): later parts of K2.
+- `driver.rs`, `backup.rs`, `live.rs`, `identity.rs` and `plans.rs` of jayt-serial (the session driver, the backup, the live session, the identity check and the plans): deferred to the driver change (`crates/rigpack-io/src/driver`, a safety path).
 - All jayt tests that use a real-radio spec or fixture.
 
 ### Catch-up and freeze

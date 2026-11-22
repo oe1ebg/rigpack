@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/transcript.schema.json",
+  "title": "A transport transcript",
+  "x-schema-version": "0.1.0",
+  "description": "What a transport saw, event by event (SPEC R10): frames sent, bytes or packets received at a time on the transport's clock, time passing, a disconnect and typed control settings. A fake transport replays it; a recorder writes it; a debug capture parses back into it. Other top-level keys are allowed, so a recorded protocol sequence with its outcome is a valid transcript.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "events"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "stream",
+        "packet"
+      ],
+      "description": "stream (the default): received bytes are a stream. packet: each recv event is one packet."
+    },
+    "description": {
+      "type": "string"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    }
+  },
+  "$defs": {
+    "hex": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})*$",
+      "description": "Lowercase hexadecimal, an even number of digits."
+    },
+    "millis": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event": {
+      "description": "Exactly one of: send, recv (with its time), tick, disconnect, control.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "send"
+          ],
+          "properties": {
+            "send": {
+              "$ref": "#/$defs/hex"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "recv"
+          ],
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/millis"
+            },
+            "recv": {
+              "$ref": "#/$defs/hex"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tick"
+          ],
+          "properties": {
+            "tick": {
+              "$ref": "#/$defs/millis"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "disconnect"
+          ],
+          "properties": {
+            "disconnect": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "control"
+          ],
+          "properties": {
+            "control": {
+              "$ref": "#/$defs/control"
+            }
+          }
+        }
+      ]
+    },
+    "control": {
+      "description": "A typed control setting. There is no raw control transfer.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "rate",
+            "data_bits",
+            "parity",
+            "stop_bits"
+          ],
+          "properties": {
+            "kind": {
+              "const": "line"
+            },
+            "rate": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "data_bits": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "parity": {
+              "enum": [
+                "none",
+                "even",
+                "odd"
+              ]
+            },
+            "stop_bits": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "dtr",
+            "rts"
+          ],
+          "properties": {
+            "kind": {
+              "const": "modem"
+            },
+            "dtr": {
+              "type": "boolean"
+            },
+            "rts": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ms"
+          ],
+          "properties": {
+            "kind": {
+              "const": "timeout"
+            },
+            "ms": {
+              "$ref": "#/$defs/millis"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "reset"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

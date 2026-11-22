@@ -25,7 +25,11 @@ allow = [
 ]
 confidence-threshold = 0.9
 # a licence exception for one crate needs the owner's decision and is added here with its reason
-exceptions = []
+exceptions = [
+    # serialport (MPL-2.0) is the serial transport of rigpack-io. The owner approved this one exception with the
+    # specification of the rigpack-io change (K2 part 3); MPL-2.0 stays out of the global allow list.
+    { crate = "serialport", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

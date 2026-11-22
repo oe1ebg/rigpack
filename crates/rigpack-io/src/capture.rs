@@ -1,0 +1,241 @@
+//! Recording and debug capture. Both wrap a transport, pass every operation through and report what happened:
+//!
+//! * [`Recorder`] appends the events of a [`Transcript`]: sends, receives with the clock time, a timeout as a
+//!   `tick`, a disconnect and controls.
+//! * [`Capture`] writes one debug line per event to an `io::Write`: the time, the direction and the hex, and for a
+//!   sent frame the gate's verdict: the path and the admitting entry (P12). [`parse_capture`] reads the lines back
+//!   into a transcript.
+//!
+//! Neither exposes the transport inside: there is no way to send around the wrapper.
+//!
+//! Capture format, one event per line (`#` starts a comment):
+//!
+//! ```text
+//! <ms> send <hex> path=<read|write> entry=<id>
+//! <ms> recv <hex>
+//! <ms> timeout
+//! <ms> disconnect
+//! <ms> control <json>
+//! ```
+
+use std::io::Write;
+
+use rigpack_proto::{GatedFrame, Millis};
+
+use crate::error::{IoError, Result};
+use crate::hex;
+use crate::transcript::{control_from_json, control_to_json, Event, Kind, Transcript};
+use crate::transport::{Control, PacketTransport, StreamTransport};
+
+mod sealed {
+    use super::*;
+
+    /// Where a wrapper reports its events. Sealed: the two sinks of this module.
+    pub trait Sink {
+        /// An event at `time`; for a send, the gate's path and entry.
+        fn event(
+            &mut self,
+            time: Millis,
+            event: Event,
+            verdict: Option<(String, String)>,
+        ) -> Result<()>;
+    }
+}
+use sealed::Sink;
+
+/// The sink of [`Recorder`]: the events.
+#[derive(Debug, Default)]
+pub struct Events(Vec<Event>);
+
+impl Sink for Events {
+    fn event(&mut self, _: Millis, event: Event, _: Option<(String, String)>) -> Result<()> {
+        self.0.push(event);
+        Ok(())
+    }
+}
+
+/// The sink of [`Capture`]: a writer.
+pub struct Lines<W: Write>(W);
+
+impl<W: Write> Sink for Lines<W> {
+    fn event(
+        &mut self,
+        time: Millis,
+        event: Event,
+        verdict: Option<(String, String)>,
+    ) -> Result<()> {
+        let line = match (&event, verdict) {
+            (Event::Send(b), Some((path, entry))) => {
+                format!("{time} send {} path={path} entry={entry}", hex::encode(b))
+            }
+            (Event::Send(b), None) => format!("{time} send {}", hex::encode(b)),
+            (Event::Recv { bytes, .. }, _) => format!("{time} recv {}", hex::encode(bytes)),
+            (Event::Tick(_), _) => format!("{time} timeout"),
+            (Event::Disconnect, _) => format!("{time} disconnect"),
+            (Event::Control(c), _) => format!("{time} control {}", control_to_json(c)),
+        };
+        writeln!(self.0, "{line}").map_err(|e| IoError::Io {
+            operation: "capture".into(),
+            source: e,
+        })
+    }
+}
+
+/// A transport that reports each operation to a sink.
+pub struct Tap<T, S> {
+    inner: T,
+    sink: S,
+}
+
+/// A transport that records a [`Transcript`].
+pub type Recorder<T> = Tap<T, Events>;
+/// A transport that writes a debug capture.
+pub type Capture<T, W> = Tap<T, Lines<W>>;
+
+impl<T> Tap<T, Events> {
+    /// Record what happens on `inner`.
+    pub fn record(inner: T) -> Recorder<T> {
+        Tap {
+            inner,
+            sink: Events::default(),
+        }
+    }
+
+    /// The events recorded so far, as a transcript of `kind`.
+    pub fn transcript(&self, kind: Kind) -> Transcript {
+        Transcript::new(kind, self.sink.0.clone())
+    }
+}
+
+impl<T, W: Write> Tap<T, Lines<W>> {
+    /// Capture what happens on `inner` to `writer`.
+    pub fn capture(inner: T, writer: W) -> Capture<T, W> {
+        Tap {
+            inner,
+            sink: Lines(writer),
+        }
+    }
+
+    /// Give back the writer.
+    pub fn into_writer(self) -> W {
+        self.sink.0
+    }
+}
+
+fn verdict(frame: &GatedFrame) -> (String, String) {
+    (frame.path().to_string(), frame.entry().to_string())
+}
+
+impl<T: StreamTransport, S: Sink> StreamTransport for Tap<T, S> {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        let (bytes, v) = (frame.bytes().to_vec(), verdict(&frame));
+        self.inner.send(frame)?;
+        self.sink
+            .event(self.inner.now(), Event::Send(bytes), Some(v))
+    }
+
+    fn recv(&mut self, deadline: Millis) -> Result<Vec<u8>> {
+        let got = self.inner.recv(deadline);
+        let at = self.inner.now();
+        let event = match &got {
+            Ok(bytes) => Event::Recv {
+                at,
+                bytes: bytes.clone(),
+            },
+            Err(IoError::Timeout) => Event::Tick(at),
+            Err(IoError::Disconnected) => Event::Disconnect,
+            Err(_) => return got,
+        };
+        self.sink.event(at, event, None)?;
+        got
+    }
+
+    fn now(&self) -> Millis {
+        self.inner.now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        self.inner.apply(control.clone())?;
+        self.sink
+            .event(self.inner.now(), Event::Control(control), None)
+    }
+}
+
+impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        let (bytes, v) = (frame.bytes().to_vec(), verdict(&frame));
+        self.inner.send(frame)?;
+        self.sink
+            .event(self.inner.now(), Event::Send(bytes), Some(v))
+    }
+
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+        let got = self.inner.recv(timeout, max_len);
+        let at = self.inner.now();
+        let event = match &got {
+            Ok(bytes) => Event::Recv {
+                at,
+                bytes: bytes.clone(),
+            },
+            Err(IoError::Timeout) => Event::Tick(at),
+            Err(IoError::Disconnected) => Event::Disconnect,
+            Err(_) => return got,
+        };
+        self.sink.event(at, event, None)?;
+        got
+    }
+
+    fn now(&self) -> Millis {
+        self.inner.now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        self.inner.apply(control.clone())?;
+        self.sink
+            .event(self.inner.now(), Event::Control(control), None)
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.inner.reset()?;
+        self.sink
+            .event(self.inner.now(), Event::Control(Control::Reset), None)
+    }
+}
+
+/// Read a capture back into a transcript of `kind`. A bad line is refused naming its event index (the number of
+/// events before it).
+pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
+    let mut events = Vec::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let at = events.len();
+        let bad = |m: &str| IoError::transcript(at, format!("capture line {line:?}: {m}"));
+        let mut words = line.splitn(3, ' ');
+        let time: Millis = words
+            .next()
+            .and_then(|t| t.parse().ok())
+            .ok_or_else(|| bad("no time"))?;
+        let what = words.next().ok_or_else(|| bad("no event"))?;
+        let rest = words.next().unwrap_or_default();
+        let first = rest.split(' ').next().unwrap_or_default();
+        let frame = || hex::decode(first).map_err(|e| bad(&e.to_string()));
+        events.push(match what {
+            "send" => Event::Send(frame()?),
+            "recv" => Event::Recv {
+                at: time,
+                bytes: frame()?,
+            },
+            "timeout" => Event::Tick(time),
+            "disconnect" => Event::Disconnect,
+            "control" => {
+                let v = serde_json::from_str(rest).map_err(|e| bad(&e.to_string()))?;
+                Event::Control(control_from_json(&v, at)?)
+            }
+            _ => return Err(bad("unknown event")),
+        });
+    }
+    Ok(Transcript::new(kind, events))
+}

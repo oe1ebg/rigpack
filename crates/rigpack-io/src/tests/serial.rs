@@ -1,0 +1,349 @@
+//! The serial transport over a test double of `serialport::SerialPort`. No device is opened.
+
+use std::collections::VecDeque;
+use std::io::{self, ErrorKind, Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serialport::{ClearBuffer, DataBits, FlowControl, Parity, SerialPort, StopBits};
+
+use super::{ident, settings};
+use crate::serial::{SerialTransport, DEFAULT_READ_TIMEOUT_MS};
+use crate::{Control, IoError, StreamTransport};
+
+#[derive(Default)]
+struct State {
+    reads: VecDeque<io::Result<Vec<u8>>>,
+    writes: Vec<Vec<u8>>,
+    log: Vec<String>,
+    write_error: Option<ErrorKind>,
+    setter_error: Option<serialport::ErrorKind>,
+    timeout: Duration,
+}
+
+#[derive(Clone, Default)]
+struct Double(Arc<Mutex<State>>);
+
+impl Double {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0.lock().unwrap()
+    }
+
+    fn log(&self, s: String) -> serialport::Result<()> {
+        let mut st = self.state();
+        st.log.push(s);
+        match st.setter_error {
+            Some(k) => Err(serialport::Error::new(k, "double")),
+            None => Ok(()),
+        }
+    }
+
+    fn transport(&self) -> SerialTransport {
+        SerialTransport::from_port(Box::new(self.clone()))
+    }
+}
+
+impl Read for Double {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.state().reads.pop_front() {
+            Some(Ok(b)) => {
+                buf[..b.len()].copy_from_slice(&b);
+                Ok(b.len())
+            }
+            Some(Err(e)) => Err(e),
+            None => Err(io::Error::new(ErrorKind::TimedOut, "quiet")),
+        }
+    }
+}
+
+impl Write for Double {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(k) = self.state().write_error {
+            return Err(io::Error::new(k, "double"));
+        }
+        self.state().writes.push(buf.to_vec());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SerialPort for Double {
+    fn name(&self) -> Option<String> {
+        None
+    }
+    fn baud_rate(&self) -> serialport::Result<u32> {
+        Ok(0)
+    }
+    fn data_bits(&self) -> serialport::Result<DataBits> {
+        Ok(DataBits::Eight)
+    }
+    fn flow_control(&self) -> serialport::Result<FlowControl> {
+        Ok(FlowControl::None)
+    }
+    fn parity(&self) -> serialport::Result<Parity> {
+        Ok(Parity::None)
+    }
+    fn stop_bits(&self) -> serialport::Result<StopBits> {
+        Ok(StopBits::One)
+    }
+    fn timeout(&self) -> Duration {
+        self.state().timeout
+    }
+    fn set_baud_rate(&mut self, baud_rate: u32) -> serialport::Result<()> {
+        self.log(format!("baud {baud_rate}"))
+    }
+    fn set_data_bits(&mut self, data_bits: DataBits) -> serialport::Result<()> {
+        self.log(format!("data {data_bits}"))
+    }
+    fn set_flow_control(&mut self, _: FlowControl) -> serialport::Result<()> {
+        Ok(())
+    }
+    fn set_parity(&mut self, parity: Parity) -> serialport::Result<()> {
+        self.log(format!("parity {parity:?}"))
+    }
+    fn set_stop_bits(&mut self, stop_bits: StopBits) -> serialport::Result<()> {
+        self.log(format!("stop {stop_bits}"))
+    }
+    fn set_timeout(&mut self, timeout: Duration) -> serialport::Result<()> {
+        self.state().timeout = timeout;
+        self.log(format!("timeout {}", timeout.as_millis()))
+    }
+    fn write_request_to_send(&mut self, level: bool) -> serialport::Result<()> {
+        self.log(format!("rts {level}"))
+    }
+    fn write_data_terminal_ready(&mut self, level: bool) -> serialport::Result<()> {
+        self.log(format!("dtr {level}"))
+    }
+    fn read_clear_to_send(&mut self) -> serialport::Result<bool> {
+        Ok(false)
+    }
+    fn read_data_set_ready(&mut self) -> serialport::Result<bool> {
+        Ok(false)
+    }
+    fn read_ring_indicator(&mut self) -> serialport::Result<bool> {
+        Ok(false)
+    }
+    fn read_carrier_detect(&mut self) -> serialport::Result<bool> {
+        Ok(false)
+    }
+    fn bytes_to_read(&self) -> serialport::Result<u32> {
+        Ok(0)
+    }
+    fn bytes_to_write(&self) -> serialport::Result<u32> {
+        Ok(0)
+    }
+    fn clear(&self, _: ClearBuffer) -> serialport::Result<()> {
+        Ok(())
+    }
+    fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
+        Ok(Box::new(self.clone()))
+    }
+    fn set_break(&self) -> serialport::Result<()> {
+        Ok(())
+    }
+    fn clear_break(&self) -> serialport::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_line_settings_map_to_the_typed_setters() {
+    let d = Double::default();
+    let mut t = d.transport();
+    t.apply(Control::Line(settings())).unwrap();
+    assert_eq!(
+        d.state().log,
+        ["baud 9600", "data Eight", "parity Even", "stop Two"]
+    );
+    for (bits, name) in [(5, "data Five"), (6, "data Six"), (7, "data Seven")] {
+        let mut s = settings();
+        s.data_bits = bits;
+        d.state().log.clear();
+        t.apply(Control::Line(s)).unwrap();
+        assert_eq!(d.state().log[1], name);
+    }
+    for (p, name) in [
+        (rigpack_proto::Parity::None, "parity None"),
+        (rigpack_proto::Parity::Odd, "parity Odd"),
+    ] {
+        let mut s = settings();
+        s.parity = p;
+        s.stop_bits = 1;
+        d.state().log.clear();
+        t.apply(Control::Line(s)).unwrap();
+        assert_eq!(d.state().log[2], name);
+        assert_eq!(d.state().log[3], "stop One");
+    }
+}
+
+#[test]
+fn an_unsupported_line_value_is_refused_naming_the_setting() {
+    let d = Double::default();
+    let mut t = d.transport();
+    let mut s = settings();
+    s.data_bits = 9;
+    let e = t.apply(Control::Line(s)).unwrap_err();
+    assert!(matches!(&e, IoError::Unsupported(m) if m.contains("data_bits")));
+    let mut s = settings();
+    s.stop_bits = 3;
+    let e = t.apply(Control::Line(s)).unwrap_err();
+    assert!(matches!(&e, IoError::Unsupported(m) if m.contains("stop_bits")));
+    assert!(d.state().log.is_empty());
+}
+
+#[test]
+fn modem_lines_timeout_and_reset() {
+    let d = Double::default();
+    let mut t = d.transport();
+    t.apply(Control::ModemLines {
+        dtr: true,
+        rts: false,
+    })
+    .unwrap();
+    assert_eq!(d.state().log, ["dtr true", "rts false"]);
+    t.apply(Control::Timeout(120)).unwrap();
+    assert_eq!(d.state().timeout, Duration::from_millis(120));
+    assert!(matches!(
+        t.apply(Control::Reset),
+        Err(IoError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn a_setter_that_fails_is_an_error_and_a_missing_device_is_disconnected() {
+    let d = Double::default();
+    let mut t = d.transport();
+    d.state().setter_error = Some(serialport::ErrorKind::NoDevice);
+    assert!(matches!(
+        t.apply(Control::Timeout(1)),
+        Err(IoError::Disconnected)
+    ));
+    d.state().setter_error = Some(serialport::ErrorKind::InvalidInput);
+    let e = t
+        .apply(Control::ModemLines {
+            dtr: false,
+            rts: false,
+        })
+        .unwrap_err();
+    assert!(matches!(e, IoError::Io { .. }));
+    assert!(t.apply(Control::Line(settings())).is_err());
+}
+
+#[test]
+fn a_send_writes_exactly_the_frame_once() {
+    let d = Double::default();
+    let mut t = d.transport();
+    t.send(ident()).unwrap();
+    assert_eq!(d.state().writes, [vec![0x54, 0x43, 0x3f, 0x0d, 0x0a]]);
+}
+
+#[test]
+fn a_broken_pipe_or_not_connected_on_write_is_disconnected() {
+    for k in [ErrorKind::BrokenPipe, ErrorKind::NotConnected] {
+        let d = Double::default();
+        d.state().write_error = Some(k);
+        assert!(matches!(
+            d.transport().send(ident()),
+            Err(IoError::Disconnected)
+        ));
+    }
+    let d = Double::default();
+    d.state().write_error = Some(ErrorKind::PermissionDenied);
+    let e = d.transport().send(ident()).unwrap_err();
+    assert!(matches!(&e, IoError::Io { operation, .. } if operation == "write"));
+}
+
+#[test]
+fn a_receive_gathers_partial_reads_until_the_line_is_quiet() {
+    let d = Double::default();
+    d.state().reads.extend([
+        Ok(vec![1, 2]),
+        Ok(vec![3]),
+        Err(io::Error::new(ErrorKind::WouldBlock, "again")),
+        Ok(vec![9]),
+    ]);
+    let mut t = d.transport();
+    let deadline = t.now() + 1000;
+    assert_eq!(t.recv(deadline).unwrap(), vec![1, 2, 3]);
+    assert_eq!(t.recv(deadline).unwrap(), vec![9]);
+    assert!(t.now() < deadline);
+}
+
+#[test]
+fn a_receive_reads_until_the_deadline_when_the_line_never_goes_quiet() {
+    let d = Double::default();
+    d.state()
+        .reads
+        .extend((0..).take(50).map(|i| Ok(vec![i as u8])));
+    let mut t = d.transport();
+    t.apply(Control::Timeout(5)).unwrap();
+    let got = t.recv(t.now() + 5).unwrap();
+    assert!(!got.is_empty());
+    // the wait was capped by the deadline, not the read timeout of 5 ms
+    assert!(d.state().timeout <= Duration::from_millis(5));
+}
+
+#[test]
+fn an_os_timeout_becomes_timeout() {
+    let d = Double::default();
+    let mut t = d.transport();
+    let deadline = t.now() + 20;
+    assert!(matches!(t.recv(deadline), Err(IoError::Timeout)));
+    assert!(t.now() >= deadline);
+    d.state().reads.push_back(Ok(vec![]));
+    let deadline = t.now() + 10;
+    assert!(matches!(t.recv(deadline), Err(IoError::Timeout)));
+    // a deadline that has passed
+    assert!(matches!(t.recv(0), Err(IoError::Timeout)));
+}
+
+#[test]
+fn a_broken_pipe_or_not_connected_on_read_is_disconnected() {
+    for k in [ErrorKind::BrokenPipe, ErrorKind::NotConnected] {
+        let d = Double::default();
+        d.state().reads.push_back(Err(io::Error::new(k, "gone")));
+        let mut t = d.transport();
+        assert!(matches!(t.recv(t.now() + 100), Err(IoError::Disconnected)));
+    }
+    let d = Double::default();
+    d.state()
+        .reads
+        .push_back(Err(io::Error::new(ErrorKind::PermissionDenied, "no")));
+    let mut t = d.transport();
+    let e = t.recv(t.now() + 100).unwrap_err();
+    assert!(matches!(&e, IoError::Io { operation, .. } if operation == "read"));
+    // a setter failure while waiting
+    let d = Double::default();
+    d.state().setter_error = Some(serialport::ErrorKind::NoDevice);
+    let mut t = d.transport();
+    assert!(matches!(t.recv(t.now() + 100), Err(IoError::Disconnected)));
+}
+
+#[test]
+fn the_default_read_timeout_is_applied() {
+    let d = Double::default();
+    let mut t = d.transport();
+    let _ = t.recv(t.now() + 60);
+    // the first wait is the read timeout (shorter than the deadline)
+    assert!(d
+        .state()
+        .log
+        .first()
+        .is_some_and(|l| l == &format!("timeout {DEFAULT_READ_TIMEOUT_MS}")));
+}
+
+#[test]
+fn opening_a_path_that_does_not_exist_is_an_io_error() {
+    let path = if cfg!(windows) {
+        "COM987"
+    } else {
+        "/nonexistent/rigpack-no-such-port"
+    };
+    match SerialTransport::open(path, &settings()) {
+        Err(IoError::Io { operation, .. }) => assert!(operation.starts_with("open")),
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("opened"),
+    }
+}

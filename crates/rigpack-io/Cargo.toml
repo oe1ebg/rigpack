@@ -1,0 +1,30 @@
+[package]
+name = "rigpack-io"
+description = "Transports of rigpack: a byte-stream and a packet trait that send only gated frames, a serial transport, fake radios with a virtual clock, transcripts and a debug capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# integration tier (SPEC R16): the toyclone sequences over the fakes, through a test-only harness
+integration = []
+
+[dependencies]
+rigpack-proto = { path = "../rigpack-proto" }
+rigpack-spec = { path = "../rigpack-spec" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+serialport.workspace = true
+
+[dev-dependencies]
+rigpack-pack-toyclone = { path = "../../packs/toyclone" }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+required-features = ["integration"]
+
+[lints]
+workspace = true

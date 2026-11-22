@@ -1,5 +1,5 @@
 {
-  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 part 1 adds rigpack-proto at 90 percent (a '*' in a pattern also matches '/', so subdirectories are included); K2 part 2 adds the gate and the image write policy of rigpack-proto at 100 percent of lines and regions, and the Python reference twin tools/protocol_gate.py at 100 percent branch; rigpack-io follows.",
+  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 part 1 adds rigpack-proto at 90 percent (a '*' in a pattern also matches '/', so subdirectories are included); K2 part 2 adds the gate and the image write policy of rigpack-proto at 100 percent of lines and regions, and the Python reference twin tools/protocol_gate.py at 100 percent branch; K2 part 3 adds rigpack-io at 90 percent.",
   "floors": [
     {
       "pattern": "tools/protocol_gate.py",
@@ -39,6 +39,17 @@
         "exclude": [
           "*tests.rs",
           "*/testkit.rs",
+          "*/src/tests/*"
+        ],
+        "min": 90
+      },
+      {
+        "name": "rigpack-io",
+        "include": [
+          "crates/rigpack-io/src/*.rs"
+        ],
+        "exclude": [
+          "*tests.rs",
           "*/src/tests/*"
         ],
         "min": 90
