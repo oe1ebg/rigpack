@@ -533,7 +533,7 @@ fn the_manifest_lists_every_file_with_its_hash() {
         seen += 1;
     }
     let mut on_disk = 0;
-    for dir in ["files", "check", "normalisation"] {
+    for dir in ["files", "check", "normalisation", "proto"] {
         on_disk += fs::read_dir(root().join(dir)).unwrap().count();
     }
     assert_eq!(

@@ -414,6 +414,181 @@ def blob_pattern(n):
     return bytes((i // 8) % 251 for i in range(n))
 
 
+# ---- recorded protocol sequences (conformance/toyclone/proto/)
+# The facts of the made-up serial protocol are written down a second time here, on purpose (as the file facts are),
+# so that this generator checks packs/toyclone/spec/protocol.json and the pack's hooks independently:
+#   block read request 52 addr(2) len(2) chk, answer 41 addr(2) len(2) data chk, refusal 15 ...
+#   block write 57 addr(2) len(2) data chk, answer 06 addr(2) 00 00 chk
+#   ident "TC?\r\n" -> "TCOK TC1A\r\n"; end "TCEND\r\n" -> "TCDONE\r\n"; live commands end with CR, refusal "ERR\r"
+PROTO_IMAGE_SIZE = 1734
+PROTO_BLOCK = 256
+PROTO_TIMEOUT = {'ident': 500, 'read_block': 800, 'write_block': 800, 'end': 500, 'live': 300}
+PROTO_CHUNK = 100   # a block answer arrives in chunks of this size
+
+
+def p_sum(b):
+    return sum(b) & 0xFF
+
+
+def p_seal(b):
+    return bytes(b) + bytes([p_sum(b)])
+
+
+def p_blocks(size=PROTO_IMAGE_SIZE, block=PROTO_BLOCK):
+    return [(a, min(block, size - a)) for a in range(0, size, block)]
+
+
+def p_head(kind, addr, n):
+    return bytes([kind, addr >> 8, addr & 0xFF, n >> 8, n & 0xFF])
+
+
+def p_read_req(addr, n):
+    return p_seal(p_head(0x52, addr, n))
+
+
+def p_read_ans(addr, data):
+    return p_seal(p_head(0x41, addr, len(data)) + bytes(data))
+
+
+def p_write_req(addr, data):
+    return p_seal(p_head(0x57, addr, len(data)) + bytes(data))
+
+
+def p_ack(addr):
+    return p_seal(bytes([0x06, addr >> 8, addr & 0xFF, 0, 0]))
+
+
+def p_nak(addr, n=0):
+    return p_seal(p_head(0x15, addr, n))
+
+
+IDENT_REQ, IDENT_ANS = b'TC?\r\n', b'TCOK TC1A\r\n'
+END_REQ, END_ANS = b'TCEND\r\n', b'TCDONE\r\n'
+
+
+class Recorder:
+    """Builds the event list of one sequence; the clock is the caller's (milliseconds)."""
+
+    def __init__(self):
+        self.events, self.now = [], 0
+
+    def send(self, frame):
+        self.events.append({'send': bytes(frame).hex()})
+
+    def recv(self, data, chunk=0):
+        data = bytes(data)
+        parts = [data[i:i + chunk] for i in range(0, len(data), chunk)] if chunk else [data]
+        for part in parts:
+            self.now += 5
+            self.events.append({'recv': part.hex(), 'at': self.now})
+
+    def tick(self, at):
+        self.now = at
+        self.events.append({'tick': at})
+
+    def disconnect(self):
+        self.events.append({'disconnect': True})
+
+
+def proto_sequence(name, description, machine, inputs, rec, outcome):
+    return {'name': name, 'description': description, 'machine': machine, 'inputs': inputs,
+            'events': rec.events, 'outcome': outcome, 'schema_version': SCHEMA_VERSION}
+
+
+def clone_read_events(image, rec, upto=None, fault=None):
+    """ident, then the read blocks; `fault` (kind) is applied to the block at index `upto`."""
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    for i, (a, n) in enumerate(p_blocks()):
+        rec.send(p_read_req(a, n))
+        if i == upto:
+            return a
+        rec.recv(p_read_ans(a, image[a:a + n]), PROTO_CHUNK)
+    return None
+
+
+def proto_fixtures(images):
+    basic = image_bytes(images['image_a_basic'])
+    edit = image_bytes(images['image_a_edit'])
+    assert len(basic) == len(edit) == PROTO_IMAGE_SIZE
+    out = {}
+    f_basic, f_edit = 'files/image_a_basic.tcimg', 'files/image_a_edit.tcimg'
+
+    rec = Recorder()
+    clone_read_events(basic, rec)
+    out['clone_read'] = proto_sequence('clone_read', 'Clone read of image_a_basic: ident, then every block in order.',
+                                       'clone_read', {}, rec, {'done': {'image': f_basic}})
+
+    rec = Recorder()
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    for a, n in p_blocks():
+        rec.send(p_read_req(a, n))
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    for a, n in p_blocks():
+        rec.send(p_write_req(a, edit[a:a + n]))
+        rec.recv(p_ack(a))
+    rec.send(END_REQ)
+    rec.recv(END_ANS)
+    out['clone_write'] = proto_sequence(
+        'clone_write', 'Clone write of image_a_edit to a radio that holds image_a_basic: ident, backup read, block '
+        'writes, end frame.', 'clone_write', {'image': f_edit, 'radio_holds': f_basic}, rec,
+        {'save_backup': f_basic, 'done': {'completed': True}})
+
+    rec = Recorder()
+    rec.send(b'VOL?\r')
+    rec.recv(b'VOL=12\r')
+    rec.send(b'BL?\r')
+    rec.recv(b'BL=2\r')
+    out['live_get'] = proto_sequence('live_get', 'Live get of two items.', 'live_get',
+                                     {'keys': ['volume', 'backlight']}, rec,
+                                     {'done': {'values': [['volume', 12], ['backlight', 'high']]}})
+
+    rec = Recorder()
+    rec.send(b'VOL 7\r')
+    rec.recv(b'VOL 7\r')
+    rec.send(b'SQL 3\r')
+    rec.recv(b'OK\r')
+    out['live_set'] = proto_sequence('live_set', 'Live set of two items: one echoed, one answered with OK.',
+                                     'live_set', {'pairs': [['volume', 7], ['squelch', 3]]}, rec,
+                                     {'done': {'completed': True}})
+
+    def failed(reason, step, address):
+        return {'failed': {'reason': reason, 'step': step, 'address': address, 'key': None}}
+
+    # error cases: the read of block index 1 (address 256) goes wrong
+    a1, n1 = p_blocks()[1]
+    good = p_read_ans(a1, basic[a1:a1 + n1])
+
+    rec = Recorder()
+    clone_read_events(basic, rec, upto=1)
+    rec.tick(rec.now + PROTO_TIMEOUT['read_block'] + 1)
+    out['error_timeout'] = proto_sequence('error_timeout', 'No answer to the block read at 256.', 'clone_read', {},
+                                          rec, failed('timeout', 'read_block', a1))
+    rec = Recorder()
+    clone_read_events(basic, rec, upto=1)
+    rec.recv(p_nak(a1))
+    out['error_nak'] = proto_sequence('error_nak', 'The radio refuses the block read at 256.', 'clone_read', {},
+                                      rec, failed('nak', 'read_block', a1))
+    rec = Recorder()
+    clone_read_events(basic, rec, upto=1)
+    rec.recv(good[:PROTO_CHUNK])
+    rec.tick(rec.now + PROTO_TIMEOUT['read_block'] + 1)
+    out['error_short_answer'] = proto_sequence('error_short_answer', 'Part of the answer at 256, then silence.',
+                                               'clone_read', {}, rec, failed('short-answer', 'read_block', a1))
+    rec = Recorder()
+    clone_read_events(basic, rec, upto=1)
+    rec.recv(good[:-1] + bytes([good[-1] ^ 0xFF]), PROTO_CHUNK)
+    out['error_checksum'] = proto_sequence('error_checksum', 'A wrong checksum in the answer at 256.', 'clone_read',
+                                           {}, rec, failed('checksum', 'read_block', a1))
+    rec = Recorder()
+    clone_read_events(basic, rec, upto=1)
+    rec.disconnect()
+    out['error_disconnect'] = proto_sequence('error_disconnect', 'The radio is gone during the read at 256.',
+                                             'clone_read', {}, rec, failed('disconnected', 'read_block', a1))
+    return out
+
+
 def build_fixtures():
     """-> {relative path: bytes} of every conformance file of toyclone."""
     files = {}
@@ -525,6 +700,8 @@ def build_fixtures():
             'document': {'settings': {'step_hz': x}}, 'expected': {'settings': {'step_hz': to}},
             'notes': [] if to == x else ['settings.step_hz: %d -> %d' % (x, to)],
             'schema_version': SCHEMA_VERSION})
+    for name, seq in proto_fixtures(images).items():
+        put_json('toyclone/proto/%s.json' % name, seq)
     return files
 
 

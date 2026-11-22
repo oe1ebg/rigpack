@@ -1,0 +1,39 @@
+{
+ "description": "Live set of two items: one echoed, one answered with OK.",
+ "events": [
+  {
+   "send": "564f4c20370d"
+  },
+  {
+   "at": 5,
+   "recv": "564f4c20370d"
+  },
+  {
+   "send": "53514c20330d"
+  },
+  {
+   "at": 10,
+   "recv": "4f4b0d"
+  }
+ ],
+ "inputs": {
+  "pairs": [
+   [
+    "volume",
+    7
+   ],
+   [
+    "squelch",
+    3
+   ]
+  ]
+ },
+ "machine": "live_set",
+ "name": "live_set",
+ "outcome": {
+  "done": {
+   "completed": true
+  }
+ },
+ "schema_version": "0.1.0"
+}

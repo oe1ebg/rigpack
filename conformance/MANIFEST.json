@@ -296,6 +296,42 @@
   "toyclone/normalisation/step_tie.json": {
    "sha256": "b0d6b61dfd874206d0ccffdaa26c505c55345910c9c496a3c791adcd46666b70",
    "size": 334
+  },
+  "toyclone/proto/clone_read.json": {
+   "sha256": "56e90e03cedfd0c4373124122922c0ae1ecbcd991668e221bfacf67982bbf459",
+   "size": 4913
+  },
+  "toyclone/proto/clone_write.json": {
+   "sha256": "ef64683e641e79e1e5d7ca304143f17db1b1215e1bd9ec3839e5c51958d2f6ab",
+   "size": 9221
+  },
+  "toyclone/proto/error_checksum.json": {
+   "sha256": "b23975d383fd25436e0ef153c938c641b86d4e3b7bc43e6e912f21ec890c7257",
+   "size": 1717
+  },
+  "toyclone/proto/error_disconnect.json": {
+   "sha256": "766f55fc664f3be064f33b703855209401b1f563b2bc41e6c0b861b9b0d30978",
+   "size": 1125
+  },
+  "toyclone/proto/error_nak.json": {
+   "sha256": "9a199aae1f916dffe1badd8daf07cf3171fe4447315224ac2f6b82c68a3ef753",
+   "size": 1125
+  },
+  "toyclone/proto/error_short_answer.json": {
+   "sha256": "235aaa9803c722a81cabece7b335c2312e42562ea1ae5e296f6ad14b149502c4",
+   "size": 1355
+  },
+  "toyclone/proto/error_timeout.json": {
+   "sha256": "8fa718398161cf7417df187d1f47ce88ac1e44f8e94e5003d0e4140ae0fb794b",
+   "size": 1104
+  },
+  "toyclone/proto/live_get.json": {
+   "sha256": "9cbc11ac667097157c8cb4329b1b1cfeb7e2bc2aefdbbea7df0d597a0b79f884",
+   "size": 486
+  },
+  "toyclone/proto/live_set.json": {
+   "sha256": "a834baf3e85ce30f1ceb101cedaf0b734a27b9de76b0cce27bb831af08027fd7",
+   "size": 478
   }
  },
  "generator": "tools/make_fixtures.py"

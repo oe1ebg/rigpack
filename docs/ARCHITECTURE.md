@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** planned. K0 creates only the tooling. The layout below comes from `SPEC.md` (Design) and is built in K1 to K4.
+**Status:** K1 is built (`rigpack-spec`, `rigpack-codec`, `toyclone`). K2 part 1 added `rigpack-proto` (machines and framers); the gate, the write policy and `rigpack-io` are still to come. The layout below comes from `SPEC.md` (Design) and is built in K1 to K4.
 
 rigpack has radio-neutral layers. A product links them with its packs. A pack supplies one radio family's spec and radio-specific code.
 
@@ -10,7 +10,7 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | --- | --- | --- |
 | `crates/rigpack-spec` | schema types, embedding helpers, schema versions | K1 |
 | `crates/rigpack-codec` | field codec, regions, documents, diff, YAML, dump, normalise, check framework | K1 |
-| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds, gate, image-level write policy | K2 |
+| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds (delivered, K2 part 1); gate and image-level write policy (still to come) | K2 |
 | `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | K2 |
 | `crates/rigpack-cli` | CLI and MCP shell (library) | K3 |
 | `crates/rigpack-py`, `crates/rigpack-wasm` | binding helpers | K3 |
@@ -41,3 +41,9 @@ A product depends on rigpack and on its pack crates. It builds its binaries from
 ## Seed
 
 K1 copies the radio-neutral modules of jayt at one commit (`645c729`), without history. [SEED.md](SEED.md) records the jayt commit, the mapping of jayt paths to rigpack paths, what was generalised, what was dropped, and where the pack interface differs from ADR 0008.
+
+The comms layer was seeded in K2 part 1 at jayt `ab883f2` (see [SEED.md](SEED.md#comms-layer-k2)). `rigpack-proto` is sans-IO:
+a machine takes events (`start`, `feed`, `tick`, `disconnected`, with the time passed in) and returns actions (`Send`,
+`Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, `Configure`). A `Send` carries plain frame bytes. The gate, which
+alone may turn them into transport values, is the next change.
+

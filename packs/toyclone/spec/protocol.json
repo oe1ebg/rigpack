@@ -1,0 +1,241 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "transport": {
+  "rate": 19200,
+  "data_bits": 8,
+  "parity": "even",
+  "stop_bits": 1,
+  "inter_frame_ms": 10,
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up synthetic data of the toyclone pack; it describes no real radio. Serial settings of the toy clone cable."
+ },
+ "framings": [
+  {
+   "key": "ident_line",
+   "kind": "terminator",
+   "terminator": "0d0a",
+   "max_length": 64,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Text lines of the ident and end frames end with CR LF."
+  },
+  {
+   "key": "block_answer",
+   "kind": "length_prefixed",
+   "length_offset": 3,
+   "length_width": 2,
+   "byte_order": "be",
+   "adjust": 6,
+   "max_length": 512,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Block read answers: kind byte, address, data length, data, checksum. The frame is the data length plus 6 bytes."
+  },
+  {
+   "key": "block_ack",
+   "kind": "fixed_size",
+   "size": 6,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Block write answers have a fixed size of 6 bytes."
+  },
+  {
+   "key": "live_line",
+   "kind": "terminator",
+   "terminator": "0d",
+   "max_length": 64,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Live commands and their answers end with CR."
+  }
+ ],
+ "block_plan": {
+  "image_size": 1734,
+  "block_size": 256,
+  "read": [
+   {
+    "start": 0,
+    "length": 1734
+   }
+  ],
+  "write": [
+   {
+    "start": 0,
+    "length": 1734
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Layout a of the toy image (1734 bytes) in blocks of 256 bytes; the last block has 198 bytes."
+ },
+ "items": [
+  {
+   "key": "volume",
+   "get": "VOL?",
+   "set": "VOL {value}",
+   "answer_prefix": "VOL=",
+   "set_answer": "echo",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Volume, decimal; a set is answered with the command."
+  },
+  {
+   "key": "squelch",
+   "get": "SQL?",
+   "set": "SQL {value}",
+   "answer_prefix": "SQL=",
+   "set_answer": "OK",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Squelch level, decimal; a set is answered with OK."
+  },
+  {
+   "key": "backlight",
+   "get": "BL?",
+   "set": "BL {value}",
+   "answer_prefix": "BL=",
+   "set_answer": "OK",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Backlight, the code of the tc.backlight enum in decimal; a set is answered with OK."
+  }
+ ],
+ "steps": [
+  {
+   "key": "ident",
+   "framing": "ident_line",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "read_block",
+   "framing": "block_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "write_block",
+   "framing": "block_ack",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "end",
+   "framing": "ident_line",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "live_get",
+   "framing": "live_line",
+   "timeout_ms": 300,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "live_set",
+   "framing": "live_line",
+   "timeout_ms": 300,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "sequences": [
+  {
+   "key": "clone_read",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "clone_write",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block",
+    "write_block",
+    "end"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Keep the cable in place until the end frame is acknowledged."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "live_get",
+   "kind": "live_memory",
+   "steps": [
+    "live_get"
+   ],
+   "nak": "ERR",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "live_set",
+   "kind": "live_memory",
+   "steps": [
+    "live_set"
+   ],
+   "nak": "ERR",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}
