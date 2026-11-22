@@ -114,3 +114,58 @@ def test_run_rust_needs_the_lcov_file(tmp_path, capsys):
     good = tmp_path / "g.lcov"
     good.write_text("SF:/x/a.rs\nDA:1,1\nend_of_record\n", encoding="utf-8")
     assert C.run_rust({"rust": {"floors": []}}, good) == 0
+
+
+LLVM_JSON = json.dumps({"data": [{"files": [
+    {"filename": "/repo/crates/rigpack-codec/src/format/a.rs", "summary": {"regions": {"covered": 9, "count": 10}}},
+    {"filename": "/repo/crates/rigpack-codec/src/format/sub/build.rs", "summary": {"regions": {"covered": 4, "count": 4}}},
+]}]})
+
+
+def test_parse_llvm_json_reads_the_region_summaries():
+    regions = C.parse_llvm_json(LLVM_JSON)
+    assert regions["/repo/crates/rigpack-codec/src/format/a.rs"] == (9, 10)
+    assert C.parse_llvm_json("{}") == {}
+
+
+def test_a_group_below_its_region_floor_fails():
+    lines = {"/repo/crates/rigpack-codec/src/format/a.rs": (3, 3), "/repo/crates/rigpack-codec/src/format/sub/build.rs": (2, 2)}
+    group = dict(GROUPS[0], min=100, regions=True)
+    rows, failures = C.evaluate_rust(lines, [group], root=ROOT, regions=C.parse_llvm_json(LLVM_JSON))
+    by = {r[0]: r for r in rows}
+    assert by["format"][6] is True                      # 100 % of the lines
+    assert by["format regions"][2:4] == (13, 14)        # 13 of 14 regions
+    assert by["format regions"][6] is False
+    assert failures == ["format: region coverage 92.9 % < floor 100 %"]
+    rows, failures = C.evaluate_rust(lines, [dict(group, min=90)], root=ROOT, regions=C.parse_llvm_json(LLVM_JSON))
+    assert failures == []
+
+
+def test_a_region_group_without_region_data_fails():
+    lines = {"/repo/crates/rigpack-codec/src/format/a.rs": (3, 3)}
+    group = dict(GROUPS[0], min=100, regions=True)
+    _, failures = C.evaluate_rust(lines, [group], root=ROOT, regions={})
+    assert any("no region data" in f for f in failures)
+
+
+def test_run_rust_reads_the_region_export(tmp_path, capsys):
+    lcov = tmp_path / "rust.lcov"
+    lcov.write_text(LCOV.replace("/repo/", str(C.ROOT) + "/"), encoding="utf-8")
+    floors = {"rust": {"floors": [dict(GROUPS[0], min=0, regions=True)]}}
+    assert C.run_rust(floors, lcov, tmp_path / "missing.json") == 1
+    assert "missing.json is missing" in capsys.readouterr().err
+    export = tmp_path / "rust.json"
+    export.write_text(LLVM_JSON.replace("/repo/", str(C.ROOT) + "/"), encoding="utf-8")
+    assert C.run_rust(floors, lcov, export) == 0
+    assert "format regions" in capsys.readouterr().out
+    floors["rust"]["floors"][0]["min"] = 99
+    assert C.run_rust(floors, lcov, export) == 1
+
+
+def test_the_gate_and_the_write_policy_have_line_and_region_floors_of_100():
+    floors = json.loads((pathlib.Path(__file__).resolve().parents[1] / "coverage_floors.json").read_text(encoding="utf-8"))
+    by = {g["name"]: g for g in floors["rust"]["floors"]}
+    for name in ("gate", "write_policy"):
+        assert by[name]["min"] == 100 and by[name]["regions"] is True
+    assert by["rigpack-proto"]["min"] == 90
+    assert {"pattern": "tools/protocol_gate.py", "kind": "branch", "min": 100} in floors["floors"]

@@ -11,6 +11,10 @@ b64z form uses zlib stored blocks, whose bytes are the same on every platform).
     make_fixtures.py --check    regenerate in a temporary directory and compare with conformance/ (exit 1 on a difference)
     make_fixtures.py --out DIR  write into DIR instead of conformance/
 
+The gate corpus (conformance/toyclone/gate/corpus.json) holds frames of five classes, made with a fixed-seed
+generator of its own (not Python's random module, so the bytes are the same on every Python), under several gate
+configurations, each with the decision of the reference twin tools/protocol_gate.py over the pack's protocol.json.
+
 The layout of the files (the same facts as packs/toyclone/spec/, written down a second time on purpose):
 
     image, layout a (1734 bytes), layout b (3334 bytes):
@@ -28,6 +32,9 @@ import struct
 import sys
 import tempfile
 import zlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import protocol_gate  # noqa: E402  (the reference twin decides the gate corpus)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
@@ -589,6 +596,123 @@ def proto_fixtures(images):
     return out
 
 
+# ---- the differential gate corpus (conformance/toyclone/gate/corpus.json, ADR 0012)
+# Frames are built from the protocol facts above and the made-up live commands; the decisions come from the reference
+# twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus (crates/rigpack-proto/tests/integration).
+GATE_SEED = 0x7C1A
+LIVE_KEYS = ('VOL', 'SQL', 'BL')
+GATE_CONFIGS = [
+    {'name': 'read', 'path': 'read', 'opt_ins': [], 'target': None, 'bounds': {'image_length': PROTO_IMAGE_SIZE}},
+    {'name': 'read_opt_in', 'path': 'read', 'opt_ins': ['tc_diagnostics'], 'target': None,
+     'bounds': {'image_length': PROTO_IMAGE_SIZE}},
+    {'name': 'read_without_bound', 'path': 'read', 'opt_ins': [], 'target': None, 'bounds': {}},
+    {'name': 'write', 'path': 'write', 'opt_ins': [], 'target': None, 'bounds': {'image_length': PROTO_IMAGE_SIZE}},
+    {'name': 'write_opt_in', 'path': 'write', 'opt_ins': ['tc_diagnostics'], 'target': None,
+     'bounds': {'image_length': PROTO_IMAGE_SIZE}},
+    {'name': 'write_target', 'path': 'write', 'opt_ins': [], 'target': 'TC1B',
+     'bounds': {'image_length': PROTO_IMAGE_SIZE}},
+    {'name': 'write_bound', 'path': 'write', 'opt_ins': [], 'target': 'TC1A', 'bounds': {'image_length': 1024}},
+]
+GATE_CLASSES = ('random', 'mutated', 'boundary', 'wrong_mode', 'broken_framing')
+
+
+class Lcg:
+    """A 64-bit linear congruential generator (Knuth's MMIX constants): the same numbers on every Python."""
+
+    def __init__(self, seed):
+        self.state = seed
+
+    def next(self, n):
+        self.state = (self.state * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+        return (self.state >> 33) % n
+
+    def pick(self, seq):
+        return seq[self.next(len(seq))]
+
+
+def live(text):
+    return text.encode('ascii') + b'\r'
+
+
+def admitted_seeds():
+    """Frames the toyclone machines send: ident, block reads and writes of the plan, end, live get and set forms."""
+    seeds = [IDENT_REQ, END_REQ, b'TCDIAG?\r\n']
+    seeds += [p_read_req(a, n) for a, n in p_blocks()]
+    seeds += [p_write_req(a, bytes((a + i) & 0xFF for i in range(n))) for a, n in p_blocks()[:2]]
+    seeds += [live(k + '?') for k in LIVE_KEYS]
+    seeds += [live('VOL 7'), live('SQL 3'), live('BL 1'), live('BL 2')]
+    return seeds
+
+
+def gate_frames():
+    """(class, frame) pairs, in a fixed order."""
+    rng = Lcg(GATE_SEED)
+    out = []
+    for _ in range(24):
+        if rng.next(3) == 0:
+            out.append(('random', bytes(rng.next(256) for _ in range(1 + rng.next(10)))))
+        else:
+            key = rng.pick(LIVE_KEYS + ('XX', 'LCK', 'TC'))
+            sep = rng.pick(('?', ' ', ' ', ''))
+            value = str(rng.next(40)) if sep == ' ' else ''
+            term = rng.pick(('\r', '\r', '\r\n', ''))
+            out.append(('random', (key + sep + value + term).encode('ascii')))
+    seeds = admitted_seeds()
+    for _ in range(30):
+        f = bytearray(rng.pick(seeds))
+        op = rng.next(3)
+        at = rng.next(len(f))
+        if op == 0:
+            f[at] = (f[at] + 1 + rng.next(255)) & 0xFF
+        elif op == 1:
+            del f[at]
+        else:
+            f.insert(at, rng.next(256))
+        out.append(('mutated', bytes(f)))
+    out += [('mutated', f) for f in seeds]
+    edge = PROTO_IMAGE_SIZE
+    for a, n in ((0, 1), (0, 256), (edge - 256, 256), (edge - 255, 256), (edge - 1, 1), (edge, 1), (0, 0),
+                 (0, 257), (1024 - 256, 256), (1024 - 255, 256)):
+        out.append(('boundary', p_read_req(a, n)))
+    for a, n in ((0, 1), (edge - 4, 4), (edge - 3, 4), (1024 - 4, 4), (1024 - 3, 4), (0, 256), (0, 257)):
+        out.append(('boundary', p_write_req(a, bytes(n))))
+    for text in ('VOL 0', 'VOL 31', 'VOL 32', 'SQL 0', 'SQL 9', 'SQL 10', 'BL 0', 'BL 2', 'BL 3', 'BL 9', 'BL 10'):
+        out.append(('boundary', live(text)))
+    for kind in (0x41, 0x57, 0x53, 0x15):
+        out.append(('wrong_mode', p_seal(p_head(kind, 0, 16))))
+    for kind in (0x52, 0x41, 0x58):
+        out.append(('wrong_mode', p_seal(p_head(kind, 0, 4) + bytes(4))))
+    for text in ('VOX 7', 'BLL 1', 'SQ 3', 'vol 7'):
+        out.append(('wrong_mode', live(text)))
+    read, write = p_read_req(0, 16), p_write_req(0, bytes(4))
+    broken = [read[:-1] + bytes([read[-1] ^ 1]), read + b'\x00', read[:-1], write[:-1] + bytes([write[-1] ^ 0xFF]),
+              write[:-2] + write[-1:], p_seal(p_head(0x57, 0, 5) + bytes(4)), b'VOL 7', b'VOL 7\r\r', b'VOL 7a\r',
+              b'VOL \r', b'TC?\r', b'TCEND\n']
+    out += [('broken_framing', f) for f in broken]
+    return out
+
+
+def gate_corpus():
+    proto = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    gates = [(c['name'], protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds']))
+             for c in GATE_CONFIGS]
+    cases = []
+    for cls, frame in gate_frames():
+        for name, gate in gates:
+            cases.append({'class': cls, 'config': name, 'frame': frame.hex(), 'twin': gate.check(frame)})
+    return {
+        'comment': 'Differential gate corpus of the made-up toyclone protocol (ADR 0012). Made by tools/make_fixtures.py '
+                   'with a fixed seed; the decisions are those of the reference twin tools/protocol_gate.py, which '
+                   'implements no refinement. Without a refinement the Rust gate must decide exactly the same; with '
+                   'one, every Rust admit is a twin admit with the same entry.',
+        'protocol': 'packs/toyclone/spec/protocol.json',
+        'seed': GATE_SEED,
+        'classes': list(GATE_CLASSES),
+        'configs': GATE_CONFIGS,
+        'cases': cases,
+    }
+
+
 def build_fixtures():
     """-> {relative path: bytes} of every conformance file of toyclone."""
     files = {}
@@ -702,6 +826,7 @@ def build_fixtures():
             'schema_version': SCHEMA_VERSION})
     for name, seq in proto_fixtures(images).items():
         put_json('toyclone/proto/%s.json' % name, seq)
+    put_json('toyclone/gate/corpus.json', gate_corpus())
     return files
 
 

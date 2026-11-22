@@ -18,19 +18,26 @@
 //! * [`Action::SaveBackup`]: the write run's full backup; before the first block-write `Send`.
 //! * [`Action::Done`] / [`Action::Failed`]: exactly one of them ends a run; the machine returns nothing afterwards.
 //!
-//! # No transport, no gate
+//! # The gate and the write policy
 //!
-//! The frame bytes of a `Send` are not a transport value. Only the gate may turn frame bytes into transport values
-//! (SPEC R9, the next change). This crate defines no transport and writes to no device, and it holds no gate and no
-//! write policy; nothing in it widens or replaces one.
+//! * [`gate`]: the only way from frame bytes to a [`GatedFrame`] (SPEC R9, ADR 0012).
+//!   Only the gate may turn frame bytes into transport values. Rules come only from a
+//!   compiled-in pack type ([`GatePack`]); run-time inputs ([`Session`]) only narrow. The machines keep emitting plain
+//!   bytes in [`Action::Send`]; [`Gate::gate_actions`] turns them into gated frames on the path of the run.
+//! * [`write_policy`]: the image-level write policy. [`BlockClone::write`] takes only an [`ApprovedImage`], so a change
+//!   outside the writable ranges is refused before any machine or frame exists.
+//!
+//! This crate defines no transport and writes to no device.
 
 pub mod action;
 pub mod block_clone;
 pub mod error;
 pub mod framer;
+pub mod gate;
 pub mod live_memory;
 pub mod machine;
 pub mod plan;
+pub mod write_policy;
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
@@ -39,9 +46,14 @@ pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSett
 pub use block_clone::{BlockClone, BlockHooks};
 pub use error::{ProtoError, Result};
 pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, TerminatorFramer};
+pub use gate::{
+    FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame, Refinement, Refusal,
+    Session,
+};
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
 pub use plan::{Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol};
+pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 
 #[cfg(test)]
 mod tests;

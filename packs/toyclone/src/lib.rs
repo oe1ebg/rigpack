@@ -7,7 +7,9 @@
 //! * `tc_image`: the raw image. Layout `a` (1734 bytes, 16-byte channel records) or `b` (3334 bytes, 32-byte
 //!   records with more fields); the model code in the header selects the layout.
 //! * `proto`: the made-up serial protocol (a block clone and live get and set) as machines of `rigpack-proto`,
-//!   defined once in `spec/protocol.json`.
+//!   defined once in `spec/protocol.json`, each behind the gate of its path; a write goes through the image policy.
+//! * `gate`: the gate pack type [`gate::TcGate`]: the rules and the image policy of `spec/protocol.json`, one
+//!   refinement (backlight codes) and one resolver (the vendor bytes of the backup's layout).
 //! * `tc_container` (`.tcx`): a header (magic `TOYC`, container version, model code, tool version), a 192-byte
 //!   blob, the embedded image and a u16 sum.
 
@@ -18,6 +20,7 @@ use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, 
 
 mod digits;
 mod formats;
+pub mod gate;
 pub mod image;
 pub mod proto;
 mod rules;

@@ -1,8 +1,9 @@
-use crate::testkit::{demo_protocol, drive, DemoHooks, DemoRadio, Fault};
+use crate::testkit::{approved, demo_protocol, drive, DemoHooks, DemoRadio, Fault};
 use crate::{Action, BlockClone, Failure, Machine, Outcome, Reason};
 
 const IMG: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-const NEW: [u8; 10] = [9, 9, 9, 9, 8, 8, 8, 8, 7, 7];
+// the demo policy preserves bytes 0 and 1 (the header) and lets 2..10 change
+const NEW: [u8; 10] = [1, 2, 9, 9, 8, 8, 8, 8, 7, 7];
 
 fn read(fault: Fault, chunk: usize) -> Vec<Action> {
     let mut m = BlockClone::read(&demo_protocol(), "demo_read", DemoHooks).unwrap();
@@ -10,7 +11,13 @@ fn read(fault: Fault, chunk: usize) -> Vec<Action> {
 }
 
 fn write(seq: &str, image: Vec<u8>, fault: Fault) -> (Vec<Action>, DemoRadio) {
-    let mut m = BlockClone::write(&demo_protocol(), seq, DemoHooks, image).unwrap();
+    let backup = if image.len() == IMG.len() {
+        IMG.to_vec()
+    } else {
+        image.clone()
+    };
+    let mut m =
+        BlockClone::write(&demo_protocol(), seq, DemoHooks, approved(&backup, &image)).unwrap();
     let mut r = DemoRadio::new(IMG.to_vec(), fault);
     (drive(&mut m, &mut r, 0), r)
 }
@@ -220,7 +227,7 @@ fn an_ack_with_a_bad_checksum_is_a_checksum_failure() {
         &demo_protocol(),
         "demo_write_plain",
         DemoHooks,
-        NEW.to_vec(),
+        approved(&IMG, &NEW),
     )
     .unwrap();
     let mut r = DemoRadio::new(IMG.to_vec(), Fault::None);
@@ -253,7 +260,7 @@ fn an_unexpected_ack_form_is_unexpected() {
         &demo_protocol(),
         "demo_write_plain",
         DemoHooks,
-        NEW.to_vec(),
+        approved(&IMG, &NEW),
     )
     .unwrap();
     let mut r = DemoRadio::new(IMG.to_vec(), Fault::None);
@@ -284,7 +291,7 @@ fn a_sequence_without_the_needed_steps_is_refused() {
     assert!(BlockClone::read(&p, "demo_get", DemoHooks).is_err());
     assert!(BlockClone::read(&p, "nope", DemoHooks).is_err());
     // a read sequence has no write_block step
-    assert!(BlockClone::write(&p, "demo_read", DemoHooks, vec![0; 10]).is_err());
+    assert!(BlockClone::write(&p, "demo_read", DemoHooks, approved(&IMG, &IMG)).is_err());
 }
 
 #[test]
@@ -310,4 +317,29 @@ fn reasons_have_stable_codes() {
         key: Some("k".into()),
     };
     assert_eq!(f.to_string(), "nak in step s at address 0x0010 (item k)");
+}
+
+#[test]
+fn a_backup_that_differs_from_the_approved_one_ends_the_run_before_any_write() {
+    // the image was approved against IMG, but the radio now holds something else at block 4
+    let mut held = IMG.to_vec();
+    held[5] = 0x55;
+    let mut m = BlockClone::write(
+        &demo_protocol(),
+        "demo_write",
+        DemoHooks,
+        approved(&IMG, &NEW),
+    )
+    .unwrap();
+    let mut r = DemoRadio::new(held, Fault::None);
+    let a = drive(&mut m, &mut r, 0);
+    let f = failed(&a);
+    assert_eq!(
+        (f.reason, f.step.as_str(), f.address),
+        (Reason::UnexpectedAnswer, "read_block", Some(4))
+    );
+    assert!(!a
+        .iter()
+        .any(|x| matches!(x, Action::Send(f) if f[0] == 0x57)));
+    assert!(!a.iter().any(|x| matches!(x, Action::SaveBackup(_))));
 }

@@ -137,8 +137,8 @@ pub enum Action {
     /// Frame bytes the machine wants sent.
     ///
     /// These are plain frame bytes, not a transport value.
-    /// Only the gate may turn frame bytes into transport values (SPEC R9, the next change).
-    /// Until then nothing sends them to a device.
+    /// Only the gate may turn frame bytes into transport values (SPEC R9): [`crate::Gate::gate_actions`] turns every
+    /// `Send` into a [`crate::GatedFrame`] on the path of the run, or refuses it.
     Send(Vec<u8>),
     /// From now on the machine waits for input until this deadline, on the caller's monotonic clock in
     /// milliseconds. If nothing completes by then, the caller calls `tick`. Only the last `Wait` is in force.

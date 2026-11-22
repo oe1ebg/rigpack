@@ -201,7 +201,8 @@ refuses (`SecretsSource::Refuse`). toyclone marks the lock code in the settings 
   (`transport`), the `framings` (terminator, length-prefixed, fixed-size), the `block_plan` (image size, block size,
   ordered read and write ranges; ranges that overlap or leave the image are refused when the spec is loaded), the live
   `items` (get and set command texts, answer prefix, form of a set answer), the `steps` (the framing and the timeout of
-  one answer) and the `sequences` (ordered step lists, `block_clone` or `live_memory`). Gate entries are not accepted yet.
+  one answer) and the `sequences` (ordered step lists, `block_clone` or `live_memory`). From schema 0.2.0 the same file
+  holds the gate rules and the image write policy (section 9).
 - **Hooks**, in code: for a block clone, `BlockHooks` (ident request and check, block read request and answer with its
   checksum, block write frame and ack, optional end frame); for live memory, `ItemHooks` (value encode and decode).
   The pack exposes public constructors for its machines (`proto::clone_read`, `clone_write`, `live_get`, `live_set` in
@@ -214,11 +215,13 @@ write run's full backup image, before the first block write), and exactly one `D
 the machine returns nothing.
 
 **The frame bytes of a `Send` are not a transport value.** Only the gate may turn frame bytes into the values that a
-transport accepts (the next change, R9). This change has no gate, no write policy and no transport.
+transport accepts (R9, section 9): `Gate::gate_actions` turns every `Send` into a `GatedFrame` on the path of the run.
 
-A block-clone read runs `ident`, then every read block in plan order, and ends in `Done(Image)`. A write runs `ident`,
-a full backup read (`SaveBackup`), every write block with an ack after each, the optional end frame, and ends in
-`Done`. A write of an image of the wrong size ends in `Failed(image-size)` before any `Send`. A live get sends one
+A block-clone read runs `ident`, then every read block in plan order, and ends in `Done(Image)`. A write takes only an
+`ApprovedImage` of the write policy (section 9). It runs `ident`, a full backup read (`SaveBackup`), every write block
+with an ack after each, the optional end frame, and ends in `Done`. A backup block that differs from the backup the
+image was approved against ends the run in `Failed(unexpected-answer)` at that block, before any write frame. A write of
+an image of the wrong size ends in `Failed(image-size)` before any `Send`. A live get sends one
 command per item key and ends in `Done(values in request order)`; a set sends one command per pair and checks each
 answer. A command is sent only after the answer to the previous one. A key that the spec does not list is refused when
 the machine is built, before any `Send`.
@@ -267,8 +270,69 @@ whether the chunks are replayed as recorded or one byte at a time. The sequences
 `live_get`, `live_set` and the error cases `error_timeout`, `error_nak`, `error_short_answer`, `error_checksum` and
 `error_disconnect`.
 
+## 9. The gate and the image write policy
+
+The gate (ADR 0012, `rigpack_proto::gate`) and the image-level write policy (`rigpack_proto::write_policy`) are the
+kit's mechanism; the rules are the pack's, in `spec/protocol.json` (schema 0.2.0), and every entry keeps its evidence
+mark. `docs/SAFETY.md` has the invariants.
+
+- **`frame_layouts`**: named layouts for structured matchers. `binary`: fields (`name`, `offset`, `width` 1, 2 or 4,
+  `byte_order`), an optional `length` field with an `adjust` (frame length = value + adjust), an optional `checksum`
+  (`sum8`: the byte at `at` is the sum of `start`..`end`, modulo 256) and an optional `payload` span with a nested
+  `layout`. Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
+  `value_type` (`text` or `decimal`); the fields are `key` and `value`.
+- **`read_allowlist`, `write_set`, `deny`**: entries with a unique `id` (unique across the four lists) and a `match`:
+  `literal` (`bytes`, hex, whole frame), `regex` (`pattern`, the portable subset: printable ASCII, `.`, groups, `|`,
+  classes, `* + ? {n} {n,} {n,m}`, `\xHH \d \n \r \t` and escaped meta characters, matched over the whole frame
+  read as Latin-1 with dot-all; anchors, lookaround, backreferences, flags and `\w \s \b` are refused) or
+  `structured` (`layout` and `where`, a list of predicates: `{"field", "equals"}`, `{"field", "one_of"}`,
+  `{"field", "range": [lo, hi]}`, `{"address_range": {"address", "length", "lo", "hi", "bound"?}}`, `{"frame_length":
+  [min, max]}`, `{"payload_length": [min, max]}` and `{"payload": [predicates of the nested layout]}`). The framing
+  and the checksum of the layout are checked first; a frame that does not parse does not match. Allow entries may
+  carry `opt_in`, `targets` and `refinement`; deny entries may carry `except` (allow entry ids) and nothing else.
+- **`opt_ins`**: `id`, `description` and the `paths` (`read`, `write`) the opt-in may open.
+- **`image_policy`**: `writable` ranges and `preserved` parts (a static range, or a `resolver` of the pack). Static
+  ranges lie inside the image of the block plan and a writable range overlaps no other writable range and no static
+  preserved part.
+
+`tools/spec_check.py` and the Rust loader refuse an invalid rule set and name the entry id. In code a pack supplies one
+type that implements `GatePack`: `PROTOCOL` (the same `protocol.json`, `include_str!`), `REFINEMENTS` (named predicates
+over the frame's layout fields; they can only narrow an entry, never admit by themselves) and `RESOLVERS` (functions
+that find preserved ranges in the backup image). Every name the dictionary uses must be provided, and every provided
+name must be used. The gate and the policy are generic over that type; no function takes rules at run time:
+
+    let gate = Gate::<TcGate>::new(GatePath::Write, &Session { opt_ins: &[], target: Some("TC1A"),
+                                                              bounds: &[("image_length", 1734)] })?;
+    let frame = gate.check(&bytes)?;                         // GatedFrame or Refusal
+    let image = ImagePolicy::<TcGate>::load()?.approve(&backup, new_image)?;   // ApprovedImage or PolicyRefusal
+    let machine = BlockClone::write(&protocol, "clone_write", hooks, image)?;
+
+A refusal is `Denied {deny}`, `NotAdmitted {path}`, `OptInDisabled {entry, opt_in}` or `BoundExceeded {entry, bound}`.
+A policy refusal names the offset and the region (the preserved part id, or `outside writable ranges`) of the first
+offending byte, a size mismatch, or a resolver range outside the image.
+
+### The gate rules of toyclone
+
+All made up: `rd_ident`, `rd_block` (structured, the end capped by the session bound `image_length`), `rd_live_get`
+(regex) and `rd_diagnostics` (behind the read-only opt-in `tc_diagnostics`) on the read path; `wr_block` (structured,
+targets `TC1A`), `wr_volume`, `wr_squelch`, `wr_backlight` (text layout; the refinement `tc_backlight_code` narrows it to
+the codes of `tc.backlight`) and `wr_end` in the write set; the deny entry `dn_unlisted_set` refuses every live set form
+except through the three set entries. The image policy lets the channels and the trailer change and keeps the header
+(static) and the vendor bytes of the backup's layout (resolver `tc_vendor_area`). `proto::gated_clone_read`,
+`gated_clone_write`, `gated_live_get` and `gated_live_set` put each machine behind the gate of its path.
+
+### The differential corpus
+
+`conformance/toyclone/gate/corpus.json`, made by `tools/make_fixtures.py` with a fixed seed: frames of the classes
+`random`, `mutated`, `boundary`, `wrong_mode` and `broken_framing` under several configurations (read and write, with and
+without the opt-in, with a target identity, with a session bound, without the bound), each with the decision of the
+reference twin `tools/protocol_gate.py`. The twin reads only the dictionary and implements no refinement. The Rust
+integration tier replays the corpus: without a refinement both decide the same (decision, refusal kind and the named
+entry, deny id, opt-in or bound); with one, every Rust admit is a twin admit with the same entry.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;
-K2 part 1 adds its protocol and machines (section 8); the fake radio and the gate follow in K2. `toypacket` covers the packet protocol and the table directory
+K2 part 1 adds its protocol and machines (section 8), K2 part 2 its gate rules and image policy (section 9); the fake
+radio follows in K2. `toypacket` covers the packet protocol and the table directory
 and comes in K2. Between them they cover the capability matrix (`docs/CAPABILITIES.md`).

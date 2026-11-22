@@ -55,7 +55,9 @@ pub enum FramingKind {
     },
 }
 
-fn hex_bytes<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<u8>, D::Error> {
+pub(crate) fn hex_bytes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<u8>, D::Error> {
     let s = String::deserialize(d)?;
     (0..s.len())
         .step_by(2)
@@ -243,6 +245,7 @@ impl Protocol {
     pub fn from_value(v: &Value) -> Result<Protocol> {
         rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
+        crate::gate::rules::Rules::load(v)?;
         let f: File = serde_json::from_value(v.clone())
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
         let mut keys = BTreeSet::new();

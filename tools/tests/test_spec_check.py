@@ -310,8 +310,8 @@ def test_a_protocol_dictionary_must_follow_its_schema(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.pop('schema_version'))
     assert any('protocol.json: does not follow protocol.schema.json' in x and 'schema_version' in x
                for x in problems_of(tree))
-    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json' in x
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.1.0'))
+    assert any('protocol.json: schema_version 0.1.0 is not supported by protocol.schema.json' in x
                for x in problems_of(tree))
 
 
@@ -327,3 +327,69 @@ def test_protocol_references_and_block_ranges_are_checked(tree):
     for needle in ('names the unknown framing nope', 'names the unknown step nowhere', 'is defined twice',
                    'range at 50 overlaps', 'range at 1700 leaves the image'):
         assert any(needle in x for x in found), (needle, found)
+
+
+def _entry(d, id_):
+    for name in ('read_allowlist', 'write_set', 'deny'):
+        for e in d.get(name, []):
+            if e['id'] == id_:
+                return e
+    raise KeyError(id_)
+
+
+def _gate_problem(tree, fn, id_, needle):
+    edit_dictionary(tree, 'protocol.json', fn)
+    found = problems_of(tree)
+    want = 'toyclone/protocol.json: %s: ' % id_
+    assert any(want in x and needle in x for x in found), (id_, needle, found)
+
+
+def test_an_unknown_match_kind_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'rd_ident').update(match={'kind': 'glob', 'bytes': '00'}), 'rd_ident',
+                  'unknown match kind glob')
+
+
+def test_an_unknown_predicate_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'rd_block')['match']['where'].append({'field': 'kind', 'gt': 1}),
+                  'rd_block', 'unknown predicate gt')
+
+
+def test_an_undeclared_opt_in_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'rd_live_get').update(opt_in='tc_nope'), 'rd_live_get',
+                  'names the undeclared opt-in tc_nope')
+
+
+def test_a_refinement_in_a_deny_entry_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'dn_unlisted_set').update(refinement='tc_backlight_code'),
+                  'dn_unlisted_set', 'a deny entry cannot carry refinement')
+
+
+def test_an_except_id_that_is_not_an_allow_entry_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'dn_unlisted_set')['except'].append('tc_diagnostics'), 'dn_unlisted_set',
+                  'except names tc_diagnostics, which is not an allow entry')
+
+
+def test_a_duplicate_id_across_the_gate_lists_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'wr_end').update(id='rd_ident'), 'rd_ident', 'the id is used twice')
+    _gate_problem(tree, lambda d: d['opt_ins'][0].update(id='dn_unlisted_set'), 'dn_unlisted_set',
+                  'the id is used twice')
+
+
+def test_an_undeclared_layout_or_field_is_refused(tree):
+    _gate_problem(tree, lambda d: _entry(d, 'rd_block')['match'].update(layout='tc_nope'), 'rd_block',
+                  'names the undeclared layout tc_nope')
+    _gate_problem(tree, lambda d: _entry(d, 'wr_block')['match']['where'].append({'field': 'mode', 'equals': 1}),
+                  'wr_block', 'the layout tc_block_data has no field mode')
+
+
+@pytest.mark.parametrize('pattern', ['(?=VOL)VOL\\?\\r', '(VOL)\\1', '(?<!X)VOL'])
+def test_a_regex_outside_the_portable_subset_is_refused(tree, pattern):
+    _gate_problem(tree, lambda d: _entry(d, 'rd_live_get')['match'].update(pattern=pattern), 'rd_live_get',
+                  'the regex is outside the portable subset')
+
+
+def test_overlapping_policy_ranges_and_ranges_beyond_the_image_are_refused(tree):
+    _gate_problem(tree, lambda d: d['image_policy']['preserved'][0].update(length=99), 'channels',
+                  'the writable range overlaps the preserved range header')
+    _gate_problem(tree, lambda d: d['image_policy']['writable'][1].update(length=37), 'trailer',
+                  'the range 1698..1735 leaves the 1734-byte image')

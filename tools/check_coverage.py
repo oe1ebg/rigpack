@@ -2,13 +2,17 @@
 """Combine the coverage data of a test run, write the reports and enforce the floors.
 
 Usage: uv run --group dev tools/check_coverage.py [--python] [--rust] [--floors tools/coverage_floors.json]
+       [--lcov coverage/rust.lcov] [--llvm-json coverage/rust.json]
 
 --python (the default when neither flag is given): reads the parallel data files written under coverage/ by
 `coverage run`, writes coverage/python.xml, coverage/html/ and coverage/python.json, prints a table for the files
 named in the floors file and exits 1 when any floor is missed.
 --rust: reads the lcov file `cargo llvm-cov` wrote (coverage/rust.lcov, one run over the unit and the integration
 tier), sums the line coverage of each group in the "rust" section of the floors file and exits 1 when a group is
-below its floor, matches no file, or the lcov file is missing. The floors live in tools/coverage_floors.json (SPEC R16).
+below its floor, matches no file, or the lcov file is missing. A group with "regions": true must also reach its floor
+in region coverage (stable LLVM regions: every short-circuit operand and match arm is a region), read from the JSON
+export of the same run (`cargo llvm-cov report --json --output-path coverage/rust.json`). The floors live in
+tools/coverage_floors.json (SPEC R16).
 """
 import argparse
 import fnmatch
@@ -70,21 +74,40 @@ def parse_lcov(text):
     return {name: (sum(1 for h in d.values() if h > 0), len(d)) for name, d in files.items()}
 
 
+def parse_llvm_json(text):
+    """Return {path: (covered_regions, total_regions)} from the JSON export of llvm-cov (`cargo llvm-cov report --json`).
+
+    The file summaries are llvm-cov's own: a generic function counts as its best-covered instantiation."""
+    out = {}
+    for data in json.loads(text).get("data", []):
+        for f in data.get("files", []):
+            r = f["summary"]["regions"]
+            out[f["filename"].replace("\\", "/")] = (r["covered"], r["count"])
+    return out
+
+
 def _matches(rel, patterns):
     return any(fnmatch.fnmatchcase(rel, p) for p in patterns)
 
 
-def evaluate_rust(files, groups, root=None):
+def _relative(files, root):
+    out = {}
+    for name, counts in files.items():
+        out[name[len(root):] if name.startswith(root) else name] = counts
+    return out
+
+
+def evaluate_rust(files, groups, root=None, regions=None):
     """Return (rows, failures) for parse_lcov's result and the "rust" floor groups of the floors file.
 
     A group sums the lines of every file whose repository-relative path matches one of its "include" patterns and
-    none of its "exclude" patterns (test modules and test kits are not what the floor is about).
+    none of its "exclude" patterns (test modules and test kits are not what the floor is about). A group with
+    "regions": true also sums the regions of the same files from `regions` (parse_llvm_json's result) and adds a row
+    "<name> regions"; it fails when `regions` is missing or below the floor.
     """
     root = (root or ROOT).as_posix().rstrip("/") + "/"
-    rel_files = {}
-    for name, counts in files.items():
-        rel = name[len(root):] if name.startswith(root) else name
-        rel_files[rel] = counts
+    rel_files = _relative(files, root)
+    rel_regions = _relative(regions or {}, root)
     rows, failures = [], []
     for group in groups:
         matched = sorted(
@@ -101,10 +124,22 @@ def evaluate_rust(files, groups, root=None):
         rows.append((group["name"], len(matched), covered, total, got, group["min"], ok))
         if not ok:
             failures.append(f"{group['name']}: line coverage {got:.1f} % < floor {group['min']} %")
+        if group.get("regions"):
+            known = [f for f in matched if f in rel_regions]
+            if len(known) != len(matched):
+                failures.append(f"{group['name']}: no region data for {sorted(set(matched) - set(known))}")
+                continue
+            covered = sum(rel_regions[f][0] for f in known)
+            total = sum(rel_regions[f][1] for f in known)
+            got = percent(covered, total)
+            ok = got >= group["min"]
+            rows.append((group["name"] + " regions", len(known), covered, total, got, group["min"], ok))
+            if not ok:
+                failures.append(f"{group['name']}: region coverage {got:.1f} % < floor {group['min']} %")
     return rows, failures
 
 
-def run_rust(floors, lcov_path):
+def run_rust(floors, lcov_path, json_path=None):
     if not lcov_path.exists():
         print(f"check_coverage: {lcov_path} is missing (run tools/ci.sh --coverage so cargo llvm-cov writes it)", file=sys.stderr)
         return 1
@@ -112,8 +147,17 @@ def run_rust(floors, lcov_path):
     if not files:
         print(f"check_coverage: {lcov_path} holds no records", file=sys.stderr)
         return 1
-    rows, failures = evaluate_rust(files, floors["rust"]["floors"])
-    print(f"{'group':28} {'files':>5} {'lines':>11} {'got %':>7} {'floor %':>8}")
+    groups = floors["rust"]["floors"]
+    regions = None
+    if any(g.get("regions") for g in groups):
+        json_path = Path(json_path or ROOT / "coverage" / "rust.json")
+        if not json_path.exists():
+            print(f"check_coverage: {json_path} is missing (tools/ci.sh --coverage writes it with cargo llvm-cov report --json)",
+                  file=sys.stderr)
+            return 1
+        regions = parse_llvm_json(json_path.read_text(encoding="utf-8"))
+    rows, failures = evaluate_rust(files, groups, regions=regions)
+    print(f"{'group':28} {'files':>5} {'covered':>11} {'got %':>7} {'floor %':>8}")
     for name, n, cov_, tot, got, mn, ok in rows:
         print(f"{name:28} {n:5} {cov_:5}/{tot:<5} {got:7.1f} {mn:8} {'ok' if ok else 'MISSED'}")
     for f in failures:
@@ -127,12 +171,14 @@ def main(argv=None):
     ap.add_argument("--python", action="store_true", help="check the Python floors (default)")
     ap.add_argument("--rust", action="store_true", help="check the Rust floors from the lcov file")
     ap.add_argument("--lcov", default=str(ROOT / "coverage" / "rust.lcov"))
+    ap.add_argument("--llvm-json", default=str(ROOT / "coverage" / "rust.json"),
+                    help="the JSON export of the same run (region counts)")
     args = ap.parse_args(argv)
     floors = json.loads(Path(args.floors).read_text(encoding="utf-8"))
     if args.rust and not args.python:
-        return run_rust(floors, Path(args.lcov))
+        return run_rust(floors, Path(args.lcov), Path(args.llvm_json))
     if args.rust:
-        rc = run_rust(floors, Path(args.lcov))
+        rc = run_rust(floors, Path(args.lcov), Path(args.llvm_json))
         return max(rc, main_python(floors))
     return main_python(floors)
 

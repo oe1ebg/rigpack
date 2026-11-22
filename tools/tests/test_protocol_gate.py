@@ -1,0 +1,520 @@
+"""Tests for tools/protocol_gate.py, the reference twin of the gate (SPEC R9, ADR 0012).
+
+Unit tier (data-free): a made-up demo dictionary built here, the same made-up facts as the testkit demo of
+crates/rigpack-proto. Integration tier (marked): the gate corpus of conformance/toyclone/gate is replayed against the twin.
+"""
+import copy
+import json
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import protocol_gate as pg  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+M = {'evidence': '?', 'source': ['capture']}
+
+
+def w(d):
+    return dict(d, **M)
+
+
+def field(name, offset, width, order=None):
+    f = {'name': name, 'offset': offset, 'width': width}
+    if order:
+        f['byte_order'] = order
+    return f
+
+
+OP3 = [field('op', 0, 1), field('addr', 1, 1), field('len', 2, 1)]
+SUM = {'kind': 'sum8', 'start': 0, 'end': -1, 'at': -1}
+
+
+def demo():
+    return copy.deepcopy({
+        'schema_version': '0.2.0', 'spec_version': '1.0.0',
+        'block_plan': w({'image_size': 10, 'block_size': 4, 'read': [{'start': 0, 'length': 10}],
+                         'write': [{'start': 0, 'length': 10}]}),
+        'frame_layouts': [
+            w({'key': 'blk_req', 'kind': 'binary', 'fields': OP3, 'checksum': SUM}),
+            w({'key': 'blk_write', 'kind': 'binary', 'fields': OP3, 'length': {'field': 'len', 'adjust': 4},
+               'checksum': SUM, 'payload': {'start': 3, 'end': -1}}),
+            w({'key': 'env', 'kind': 'binary', 'fields': [field('head', 0, 1), field('size', 1, 2, 'le')],
+               'length': {'field': 'size', 'adjust': 4}, 'checksum': {'kind': 'sum8', 'start': 1, 'end': -1, 'at': -1},
+               'payload': {'start': 3, 'end': -1, 'layout': 'inner'}}),
+            w({'key': 'inner', 'kind': 'binary', 'fields': [
+                field('cmd', 0, 2, 'be'), field('sel', 2, 1), field('mode', 3, 1), field('addr', 4, 4, 'le'),
+                field('n', 8, 2, 'le')]}),
+            w({'key': 'line', 'kind': 'text', 'terminator': '0a', 'separator': '20', 'value_type': 'decimal'}),
+            w({'key': 'tline', 'kind': 'text', 'terminator': '0a', 'separator': '3d', 'value_type': 'text'}),
+        ],
+        'opt_ins': [w({'id': 'diag', 'description': 'A made-up diagnostic read.', 'paths': ['read']}),
+                    w({'id': 'expert', 'description': 'A made-up wide mode set.', 'paths': ['read', 'write']})],
+        'read_allowlist': [
+            w({'id': 'r_ident', 'match': {'kind': 'literal', 'bytes': b'ID\n'.hex()}}),
+            w({'id': 'r_block', 'match': {'kind': 'structured', 'layout': 'blk_req', 'where': [
+                {'field': 'op', 'equals': 0x52}, {'frame_length': [4, 4]},
+                {'address_range': {'address': 'addr', 'length': 'len', 'lo': 0, 'hi': 10, 'bound': 'image_length'}}]}}),
+            w({'id': 'r_get', 'match': {'kind': 'regex', 'pattern': '[GM]\\?\\n'}}),
+            w({'id': 'r_diag', 'match': {'kind': 'literal', 'bytes': b'DIAG\n'.hex()}, 'opt_in': 'diag'}),
+            w({'id': 'r_ctl', 'match': {'kind': 'structured', 'layout': 'env', 'where': [
+                {'field': 'head', 'equals': 0xAA}, {'payload_length': [10, 10]},
+                {'payload': [{'field': 'cmd', 'equals': 0x0102}, {'field': 'sel', 'one_of': [1, 2]},
+                             {'field': 'mode', 'range': [0, 3]},
+                             {'address_range': {'address': 'addr', 'length': 'n', 'lo': 16, 'hi': 4096}}]}]}}),
+            w({'id': 'r_name', 'match': {'kind': 'structured', 'layout': 'tline', 'where': [
+                {'field': 'key', 'equals': 'NAME'}, {'field': 'value', 'one_of': ['A', 'B']}]}}),
+        ],
+        'write_set': [
+            w({'id': 'w_block', 'match': {'kind': 'structured', 'layout': 'blk_write', 'where': [
+                {'field': 'op', 'equals': 0x57}, {'payload_length': [1, 4]},
+                {'address_range': {'address': 'addr', 'length': 'len', 'lo': 0, 'hi': 10, 'bound': 'image_length'}}]},
+               'targets': ['DEMO1']}),
+            w({'id': 'w_gain', 'match': {'kind': 'structured', 'layout': 'line', 'where': [
+                {'field': 'key', 'equals': 'G'}, {'field': 'value', 'range': [0, 15]}]}}),
+            w({'id': 'w_mode', 'match': {'kind': 'structured', 'layout': 'line', 'where': [
+                {'field': 'key', 'equals': 'M'}, {'field': 'value', 'range': [0, 9]}]}, 'refinement': 'demo_even'}),
+            w({'id': 'w_any_mode', 'match': {'kind': 'structured', 'layout': 'line', 'where': [
+                {'field': 'key', 'equals': 'M'}]}, 'opt_in': 'expert'}),
+            w({'id': 'w_end', 'match': {'kind': 'literal', 'bytes': b'END\n'.hex()}}),
+        ],
+        'deny': [
+            w({'id': 'd_set', 'match': {'kind': 'regex', 'pattern': '[A-Z] [0-9]+\\n'}, 'except': ['w_gain', 'w_mode']}),
+            w({'id': 'd_erase', 'match': {'kind': 'literal', 'bytes': b'ERASE\n'.hex()}}),
+            w({'id': 'd_mode_query', 'match': {'kind': 'literal', 'bytes': b'M?\n'.hex()}}),
+        ],
+        'image_policy': w({'writable': [w({'id': 'body', 'start': 2, 'length': 8})],
+                           'preserved': [w({'id': 'head', 'start': 0, 'length': 2}),
+                                         w({'id': 'marked', 'resolver': 'demo_marked'})]}),
+    })
+
+
+# ---------------------------------------------------------------------------------------------- frame helpers
+
+def sealed(b):
+    b = bytes(b)
+    return b + bytes([sum(b) & 0xFF])
+
+
+def rd(addr, n):
+    return sealed([0x52, addr, n])
+
+
+def wr(addr, data):
+    return sealed(bytes([0x57, addr, len(data)]) + bytes(data))
+
+
+def env(payload):
+    body = len(payload).to_bytes(2, 'little') + bytes(payload)
+    return b'\xaa' + body + bytes([sum(body) & 0xFF])
+
+
+def inner(cmd, sel, mode, addr, n):
+    return cmd.to_bytes(2, 'big') + bytes([sel, mode]) + addr.to_bytes(4, 'little') + n.to_bytes(2, 'little')
+
+
+def ctl(sel=1, mode=0, addr=16, n=1):
+    return env(inner(0x0102, sel, mode, addr, n))
+
+
+def gate(path='read', opt_ins=(), target=None, bounds=None, proto=None):
+    return pg.Gate(proto or demo(), path, opt_ins, target, {'image_length': 10} if bounds is None else bounds)
+
+
+def admits(g, frame):
+    d = g.check(frame)
+    assert d['decision'] == 'admit', (frame, d)
+    return d['entry']
+
+
+def refusal(g, frame):
+    d = g.check(frame)
+    assert d['decision'] == 'refuse', (frame, d)
+    return d
+
+
+def entry(d, id_):
+    for name in ('read_allowlist', 'write_set', 'deny'):
+        for e in d.get(name, []):
+            if e['id'] == id_:
+                return e
+    raise KeyError(id_)
+
+
+def layout(d, key):
+    return next(x for x in d['frame_layouts'] if x['key'] == key)
+
+
+def problems_after(fn):
+    d = demo()
+    fn(d)
+    return pg.problems(d)
+
+
+def refused(fn, id_, needle):
+    found = problems_after(fn)
+    assert any(p.startswith(id_ + ': ') and needle in p for p in found), found
+
+
+# ---------------------------------------------------------------------------------------------- the loader
+
+def test_the_demo_and_the_toyclone_dictionaries_load():
+    assert pg.problems(demo()) == []
+    assert pg.load(demo())['read_allowlist']
+    toy = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    assert pg.problems(toy) == []
+    assert pg.problems({}) == []
+
+
+def test_the_loader_raises_naming_the_first_problem():
+    d = demo()
+    entry(d, 'r_ident')['match'] = {'kind': 'glob'}
+    with pytest.raises(pg.RuleError, match='^r_ident: unknown match kind glob'):
+        pg.load(d)
+
+
+@pytest.mark.parametrize('match, needle', [
+    ({'kind': 'glob', 'bytes': '00'}, 'unknown match kind glob'),
+    ({'kind': 'literal', 'pattern': 'x'}, 'exactly the keys bytes, kind'),
+    ({'kind': 'literal', 'bytes': ''}, 'lower-case hex'),
+    ({'kind': 'literal', 'bytes': '4A'}, 'lower-case hex'),
+    ({'kind': 'literal', 'bytes': 7}, 'lower-case hex'),
+    ({'kind': 'regex', 'pattern': 3}, 'the pattern is not a text'),
+    ({'kind': 'structured', 'layout': 'nope', 'where': []}, 'names the undeclared layout nope'),
+    ({'kind': 'structured', 'layout': 'blk_req', 'where': {}}, 'where must be a list of predicates'),
+])
+def test_match_shapes_are_checked(match, needle):
+    refused(lambda d: entry(d, 'r_ident').update(match=match), 'r_ident', needle)
+
+
+@pytest.mark.parametrize('pred, needle', [
+    ({'field': 'op', 'gt': 1}, 'unknown predicate gt'),
+    ({'field': 'op', 'equals': 1, 'range': [0, 1]}, 'unknown predicate'),
+    ({'size': [1, 2]}, 'unknown predicate size'),
+    ({'frame_length': [1, 2], 'payload_length': [1, 2]}, 'unknown predicate'),
+    (7, 'a predicate must be an object'),
+    ({'field': 'nope', 'equals': 1}, 'the layout blk_req has no field nope'),
+    ({'field': 'op', 'equals': True}, 'a bad equals value'),
+    ({'field': 'op', 'equals': 1.5}, 'a bad equals value'),
+    ({'field': 'op', 'one_of': []}, 'a bad one_of value'),
+    ({'field': 'op', 'one_of': [1, None]}, 'a bad one_of value'),
+    ({'field': 'op', 'range': [2, 1]}, 'a bad range value'),
+    ({'field': 'op', 'range': [-1, 2]}, 'a bad range value'),
+    ({'field': 'op', 'range': 1}, 'a bad range value'),
+    ({'frame_length': [5, 4]}, 'a bad frame_length value'),
+    ({'address_range': 1}, 'address_range needs'),
+    ({'address_range': {'address': 'addr', 'length': 'len', 'lo': 0}}, 'address_range needs'),
+    ({'address_range': {'address': 'addr', 'length': 'len', 'lo': 0, 'hi': 1, 'cap': 'x'}}, 'address_range needs'),
+    ({'address_range': {'address': 'addr', 'length': 'len', 'lo': 2, 'hi': 1}}, 'a bad address_range value'),
+    ({'address_range': {'address': 'addr', 'length': 'len', 'lo': 0, 'hi': 1, 'bound': 3}}, 'a bad address_range value'),
+    ({'address_range': {'address': 'nope', 'length': 'len', 'lo': 0, 'hi': 1}}, 'has no field nope'),
+    ({'payload_length': [1, 2]}, 'payload_length on the layout blk_req, which has no payload'),
+])
+def test_predicates_are_checked(pred, needle):
+    refused(lambda d: entry(d, 'r_block')['match'].update(where=[pred]), 'r_block', needle)
+
+
+def test_payload_predicates_need_a_payload_with_a_layout():
+    refused(lambda d: entry(d, 'w_block')['match'].update(where=[{'payload': []}]), 'w_block',
+            'payload on the layout blk_write, whose payload has no layout')
+    refused(lambda d: entry(d, 'w_block')['match'].update(where=[{'payload_length': [3]}]), 'w_block',
+            'a bad payload_length value')
+    refused(lambda d: entry(d, 'r_ctl')['match'].update(where=[{'payload': [{'field': 'head', 'equals': 1}]}]),
+            'r_ctl', 'the layout inner has no field head')
+    refused(lambda d: entry(d, 'r_name')['match'].update(where=[{'field': 'size', 'equals': 1}]), 'r_name',
+            'the layout tline has no field size')
+    # values of the other kind are valid; they just never match
+    assert problems_after(lambda d: entry(d, 'r_block')['match'].update(where=[{'field': 'op', 'one_of': ['x', -1]}])) == []
+
+
+def test_entries_are_checked():
+    refused(lambda d: entry(d, 'r_get').update(opt_in='nope'), 'r_get', 'names the undeclared opt-in nope')
+    refused(lambda d: entry(d, 'w_gain').update({'except': ['w_mode']}), 'w_gain', 'except is only for deny entries')
+    for k, v in (('refinement', 'demo_even'), ('opt_in', 'diag'), ('targets', ['X'])):
+        refused(lambda d: entry(d, 'd_erase').update({k: v}), 'd_erase', 'a deny entry cannot carry %s' % k)
+    refused(lambda d: entry(d, 'd_set').update({'except': ['w_gain', 'd_erase']}), 'd_set',
+            'except names d_erase, which is not an allow entry')
+    refused(lambda d: entry(d, 'w_gain').update(id='r_get'), 'r_get', 'the id is used twice')
+    refused(lambda d: d['opt_ins'][0].update(id='w_end'), 'w_end', 'the id is used twice')
+
+
+BAD_REGEX = ['(?=G)G', '(?!x)x', '(?<=a)b', '(G)\\1', '(?P<k>G)', '(?i)g', '^G', 'G$', '\\w+', '\\s', '\\bG', '\\x4',
+             '\\xZZ', '\\', '*G', 'G{2', 'G{,3}', 'G{3,1}', 'G{1001}', 'G{99999}', 'G{1,x}', 'G*?', 'G++', 'G{2}{3}',
+             '(G', '(*G)', 'G|*', 'G)', 'G]', 'G}', '[G', '[]', '[[]', '[a-]', '[a&&b]', '[a~~b]', '[^^]', '[z-a]',
+             '[\\d-z]', '[a-\\d]', '[\\q]', 'é', '\t']
+GOOD_REGEX = ['', 'G|M', '(G|)M', '(?:G)+', '[GM]\\?\\n', '[^\\x00-\\x1f]{1,3}',
+              '\\d{2,}\\.\\-\\/\\{\\}\\[\\]\\(\\)\\|\\*\\+\\?\\^\\$\\\\', '[\\]\\[\\-\\^\\d]', '\\x7f\\xFF.\\r\\t',
+              'a{0}b{3}c{1,1000}']
+
+
+@pytest.mark.parametrize('pattern', BAD_REGEX)
+def test_a_regex_outside_the_portable_subset_is_refused(pattern):
+    assert pg.regex_problem(pattern)
+    refused(lambda d: entry(d, 'r_get')['match'].update(pattern=pattern), 'r_get',
+            'the regex is outside the portable subset')
+
+
+@pytest.mark.parametrize('pattern', GOOD_REGEX)
+def test_portable_patterns_pass(pattern):
+    assert pg.regex_problem(pattern) is None
+
+
+def test_layouts_are_checked():
+    refused(lambda d: d['frame_layouts'].append(copy.deepcopy(d['frame_layouts'][0])), 'blk_req',
+            'the layout is defined twice')
+    refused(lambda d: layout(d, 'blk_req')['fields'][1].update(name='op'), 'blk_req', 'a field name is used twice')
+    refused(lambda d: layout(d, 'blk_write')['length'].update(field='size'), 'blk_write',
+            'the length field size is not a field of the layout')
+    refused(lambda d: layout(d, 'env')['payload'].update(layout='nope'), 'env',
+            'the payload names the undeclared layout nope')
+    refused(lambda d: layout(d, 'env')['payload'].update(layout='env'), 'env', 'the payload layouts form a cycle')
+
+    def two_cycle(d):
+        layout(d, 'inner')['payload'] = {'start': 0, 'end': -1, 'layout': 'env'}
+    refused(two_cycle, 'env', 'the payload layouts form a cycle')
+
+
+def test_the_image_policy_is_checked():
+    refused(lambda d: d['image_policy']['writable'][0].update(length=9), 'body',
+            'the range 2..11 leaves the 10-byte image')
+    refused(lambda d: d['image_policy']['preserved'][0].update(length=3), 'body',
+            'the writable range overlaps the preserved range head')
+    refused(lambda d: d['image_policy']['writable'].append(w({'id': 'more', 'start': 9, 'length': 1})), 'more',
+            'the writable range overlaps the writable range body')
+    refused(lambda d: d['image_policy']['preserved'][1].update(id='body'), 'body', 'the policy part id is used twice')
+    refused(lambda d: d.pop('block_plan'), 'image_policy', 'needs a block_plan (the image size)')
+    assert problems_after(lambda d: d['image_policy']['preserved'].append(w({'id': 'h2', 'start': 1, 'length': 1}))) == []
+
+
+# ---------------------------------------------------------------------------------------------- deciding
+
+def test_each_kind_admits_and_the_write_path_includes_the_read_path():
+    g = gate()
+    assert admits(g, b'ID\n') == 'r_ident'
+    assert admits(g, b'G?\n') == 'r_get'
+    assert admits(g, rd(0, 4)) == 'r_block'
+    assert admits(g, ctl()) == 'r_ctl'
+    assert admits(g, b'NAME=A\n') == 'r_name'
+    x = gate('write')
+    assert admits(x, wr(0, [1, 2, 3, 4])) == 'w_block'
+    assert admits(x, b'G 5\n') == 'w_gain'
+    assert admits(x, b'END\n') == 'w_end'
+    assert admits(x, b'ID\n') == 'r_ident'
+    assert x.check(b'ID\n') == {'decision': 'admit', 'entry': 'r_ident', 'path': 'write', 'refinement': False}
+
+
+def test_literal_and_regex_match_the_whole_frame():
+    g = gate()
+    for f in (b'ID\n\n', b'ID', b'xID\n', b'G?\nG?\n', b'g?\n', b'G?\r'):
+        assert refusal(g, f) == {'decision': 'refuse', 'refusal': 'not_admitted', 'path': 'read'}
+
+
+def test_predicates_at_and_around_their_edges():
+    g = gate()
+    bad_op = sealed([0x53, 0, 4])
+    assert refusal(g, bad_op)['refusal'] == 'not_admitted'
+    assert refusal(g, env(inner(0x0201, 1, 0, 16, 1)))['refusal'] == 'not_admitted'
+    assert [g.check(ctl(sel=s))['decision'] for s in (0, 1, 2, 3)] == ['refuse', 'admit', 'admit', 'refuse']
+    assert [g.check(ctl(mode=m))['decision'] for m in (0, 3, 4)] == ['admit', 'admit', 'refuse']
+    assert admits(g, b'NAME=B\n') == 'r_name'
+    for f in (b'NAME=C\n', b'NAME\n', b'NAMX=A\n'):
+        assert refusal(g, f)['refusal'] == 'not_admitted'
+    assert [g.check(rd(a, n))['decision'] for a, n in ((6, 4), (0, 10), (7, 4), (0, 11))] == \
+        ['admit', 'admit', 'refuse', 'refuse']
+    assert [g.check(ctl(addr=a, n=n))['decision'] for a, n in ((16, 0), (15, 1), (4090, 6), (4090, 7))] == \
+        ['admit', 'refuse', 'admit', 'refuse']
+    assert refusal(g, sealed([0x52, 0, 4, 0]))['refusal'] == 'not_admitted'   # frame_length
+    assert refusal(g, env(inner(0x0102, 1, 0, 16, 1) + b'\x00'))['refusal'] == 'not_admitted'   # payload_length
+    x = gate('write')
+    assert [admits(x, f) for f in (b'G 0\n', b'G 15\n', b'G 015\n')] == ['w_gain'] * 3
+    assert refusal(x, b'G 16\n') == {'decision': 'refuse', 'refusal': 'denied', 'deny': 'd_set'}
+    assert admits(x, wr(0, [9])) == 'w_block'
+    for f in (wr(0, []), wr(0, [1, 2, 3, 4, 5])):
+        assert refusal(x, f)['refusal'] == 'not_admitted'
+
+
+def test_broken_framing_does_not_match():
+    g = gate()
+    bad_sum = rd(0, 4)[:-1] + bytes([rd(0, 4)[-1] ^ 1])
+    long_env = bytearray(ctl())
+    long_env[1] = 11
+    bad_env = ctl()[:-1] + bytes([ctl()[-1] ^ 0x80])
+    for f in (bad_sum, b'\x52\x00', bytes(long_env), bad_env, b'NAME=A', b'NAME=A\n\n', b'NAME=A\nX\n'):
+        assert refusal(g, f)['refusal'] == 'not_admitted', f
+    x = gate('write')
+    short = sealed([0x57, 0, 3, 1, 2])
+    for f in (short, b'G 5', b'G 5x\n', b'G \n', b'G -1\n', b'G 1234567890123456789\n'):
+        assert x.check(f)['decision'] == 'refuse', f
+
+
+@pytest.mark.parametrize('ck, payload', [
+    ({'kind': 'sum8', 'start': 3, 'end': 1, 'at': -1}, None),
+    ({'kind': 'sum8', 'start': 0, 'end': -1, 'at': 99}, None),
+    ({'kind': 'sum8', 'start': 0, 'end': -1, 'at': -99}, None),
+    ({'kind': 'sum8', 'start': 0, 'end': 99, 'at': -1}, None),
+    (SUM, {'start': 5, 'end': 3}),
+])
+def test_spans_that_leave_the_frame_do_not_match(ck, payload):
+    d = demo()
+    layout(d, 'blk_req')['checksum'] = ck
+    if payload:
+        layout(d, 'blk_req')['payload'] = payload
+    assert refusal(gate(proto=d), rd(0, 4))['refusal'] == 'not_admitted'
+    d = demo()
+    layout(d, 'blk_req')['checksum'] = {'kind': 'sum8', 'start': 0, 'end': 3, 'at': 3}
+    assert admits(gate(proto=d), rd(0, 4)) == 'r_block'
+
+
+def test_a_nested_payload_that_does_not_parse_does_not_match():
+    d = demo()
+    entry(d, 'r_ctl')['match']['where'] = [{'payload': [{'field': 'sel', 'equals': 1}]}]
+    g = gate(proto=d)
+    assert admits(g, ctl(addr=0, n=0)) == 'r_ctl'
+    assert refusal(g, env(b'\x01\x02\x01'))['refusal'] == 'not_admitted'
+
+
+def test_a_predicate_of_the_other_value_kind_never_matches():
+    d = demo()
+    entry(d, 'w_gain')['match']['where'] = [{'field': 'key', 'equals': 7}]
+    entry(d, 'w_end')['match'] = {'kind': 'structured', 'layout': 'blk_write', 'where': [{'field': 'op', 'equals': 'W'}]}
+    entry(d, 'w_any_mode')['match']['where'] = [{'field': 'key', 'range': [0, 9]}]
+    del entry(d, 'w_any_mode')['opt_in']
+    entry(d, 'w_mode')['match']['where'] = [{'address_range': {'address': 'key', 'length': 'value', 'lo': 0, 'hi': 99}}]
+    del d['deny']
+    x = gate('write', proto=d)
+    for f in (b'G 5\n', b'M 3\n'):
+        assert refusal(x, f)['refusal'] == 'not_admitted', f
+    assert admits(x, wr(0, [1])) == 'w_block'
+
+
+def test_refinements_are_not_implemented_the_twin_admits_the_kit_match_and_flags_it():
+    x = gate('write')
+    assert x.check(b'M 3\n') == {'decision': 'admit', 'entry': 'w_mode', 'path': 'write', 'refinement': True}
+
+
+def test_deny_wins_and_is_lifted_only_when_every_admitter_is_excepted():
+    r = gate()
+    assert refusal(r, b'M?\n') == {'decision': 'refuse', 'refusal': 'denied', 'deny': 'd_mode_query'}
+    assert refusal(r, b'ERASE\n')['deny'] == 'd_erase'
+    assert admits(gate('write'), b'M 2\n') == 'w_mode'
+    assert refusal(gate('write', ['expert']), b'M 2\n')['deny'] == 'd_set'
+    assert refusal(gate('write'), b'Q 1\n')['deny'] == 'd_set'
+
+
+def test_paths_and_opt_ins():
+    r = gate('read', ['expert'])
+    assert refusal(r, b'END\n') == {'decision': 'refuse', 'refusal': 'not_admitted', 'path': 'read'}
+    assert refusal(r, b'G 5\n')['refusal'] == 'denied'
+    off = {'decision': 'refuse', 'refusal': 'opt_in_disabled', 'entry': 'r_diag', 'opt_in': 'diag'}
+    assert refusal(gate(), b'DIAG\n') == off
+    assert admits(gate('read', ['diag']), b'DIAG\n') == 'r_diag'
+    assert refusal(gate('write', ['diag']), b'DIAG\n') == off
+    d = demo()
+    del d['deny']
+    assert refusal(gate('write', proto=d), b'M 77\n') == \
+        {'decision': 'refuse', 'refusal': 'opt_in_disabled', 'entry': 'w_any_mode', 'opt_in': 'expert'}
+    assert admits(gate('write', ['expert'], proto=d), b'M 77\n') == 'w_any_mode'
+
+
+def test_construction_errors():
+    with pytest.raises(pg.RuleError, match='nope: enabling an undeclared opt-in'):
+        gate('read', ['diag', 'nope'])
+    with pytest.raises(pg.RuleError, match='unknown path'):
+        gate('sideways')
+    d = demo()
+    entry(d, 'r_get')['match']['pattern'] = '(?=x)'
+    with pytest.raises(pg.RuleError, match='^r_get: '):
+        gate(proto=d)
+
+
+def test_session_bounds_and_targets_only_narrow():
+    exceeded = {'decision': 'refuse', 'refusal': 'bound_exceeded', 'entry': 'r_block', 'bound': 'image_length'}
+    assert refusal(gate(bounds={'image_length': 6}), rd(6, 4)) == exceeded
+    assert admits(gate(bounds={'image_length': 6}), rd(2, 4)) == 'r_block'
+    assert refusal(gate(bounds={}), rd(0, 1)) == exceeded
+    assert admits(gate('write', target='DEMO1'), wr(0, [1])) == 'w_block'
+    assert refusal(gate('write', target='OTHER'), wr(0, [1]))['refusal'] == 'not_admitted'
+    d = demo()
+    entry(d, 'r_block')['match']['where'] = [
+        {'address_range': {'address': 'addr', 'length': 'len', 'lo': 0, 'hi': 10, 'bound': 'first'}},
+        {'address_range': {'address': 'addr', 'length': 'len', 'lo': 0, 'hi': 10, 'bound': 'second'}},
+        {'field': 'op', 'equals': 0x52}]
+    assert refusal(gate(proto=d), rd(0, 4))['bound'] == 'first'
+    assert refusal(gate(proto=d), sealed([0x51, 0, 4]))['refusal'] == 'not_admitted'
+    d = demo()
+    entry(d, 'd_erase')['match'] = copy.deepcopy(entry(d, 'r_block')['match'])
+    assert refusal(gate(proto=d, bounds={}), rd(0, 4))['deny'] == 'd_erase'
+    frames = [b'ID\n', b'G?\n', b'M?\n', b'DIAG\n', b'END\n', b'G 5\n', b'M 4\n', b'M 3\n', b'NAME=A\n', rd(0, 4),
+              rd(6, 4), wr(0, [1, 2]), wr(6, [1, 2, 3, 4]), ctl()]
+    for path in ('read', 'write'):
+        for opt in ((), ('diag',), ('expert',)):
+            base = gate(path, opt)
+            for target, bounds in (('DEMO1', None), ('OTHER', None), (None, {'image_length': 6}), (None, {})):
+                narrow = gate(path, opt, target, bounds)
+                for f in frames:
+                    a, b = base.check(f), narrow.check(f)
+                    if b['decision'] == 'admit':
+                        assert a['decision'] == 'admit' and a['entry'] == b['entry'], f
+
+
+def test_main_prints_one_decision_per_frame(tmp_path, capsys):
+    p = tmp_path / 'protocol.json'
+    p.write_text(json.dumps(demo()), encoding='utf-8')
+    assert pg.main([str(p), '--path', 'read', '--bound', 'image_length=10', b'ID\n'.hex(), rd(0, 4).hex()]) == 0
+    out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [o['entry'] for o in out] == ['r_ident', 'r_block']
+    assert pg.main([str(p), '--path', 'write', '--opt-in', 'nope']) == 1
+    assert 'enabling an undeclared opt-in' in capsys.readouterr().err
+    assert pg.main([str(p), '--path', 'write', '--target', 'DEMO1', '--opt-in', 'expert']) == 0
+
+
+def test_the_twin_holds_no_frame_of_the_pack():
+    """Every rule comes from the dictionary: no literal, pattern or key of the toyclone pack is in the twin's source."""
+    source = (ROOT / 'tools' / 'protocol_gate.py').read_text(encoding='utf-8')
+    toy = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    needles = set()
+    for name in ('read_allowlist', 'write_set', 'deny'):
+        for e in toy[name]:
+            m = e['match']
+            if m['kind'] == 'literal':
+                raw = bytes.fromhex(m['bytes'])
+                needles |= {m['bytes'], raw.decode('latin-1').strip(), repr(raw)[2:-1]}
+            elif m['kind'] == 'regex':
+                needles.add(m['pattern'])
+            else:
+                for p in m['where']:
+                    if isinstance(p.get('equals'), str):
+                        needles.add(p['equals'])
+    for lay in toy['frame_layouts']:
+        if lay['kind'] == 'text':
+            needles |= {lay['terminator'], lay['separator']}
+    for item in toy['items']:
+        needles |= {item['get'], item['set'].split(' ')[0]}
+    assert len(needles) > 8
+    for n in needles:
+        # as a string literal anywhere, and as plain text when it is long enough to mean something
+        assert "'%s'" % n not in source and '"%s"' % n not in source, n
+        assert len(n) < 4 or n not in source, n
+
+
+@pytest.mark.integration
+def test_the_twin_reproduces_the_recorded_corpus():
+    corpus = json.loads((ROOT / 'conformance' / 'toyclone' / 'gate' / 'corpus.json').read_text(encoding='utf-8'))
+    proto = json.loads((ROOT / corpus['protocol']).read_text(encoding='utf-8'))
+    gates = {c['name']: pg.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds']) for c in corpus['configs']}
+    assert len(corpus['cases']) > 500
+    for case in corpus['cases']:
+        assert gates[case['config']].check(bytes.fromhex(case['frame'])) == case['twin'], case
+
+
+def test_the_script_runs_as_a_program(tmp_path, monkeypatch, capsys):
+    import runpy
+    p = tmp_path / 'protocol.json'
+    p.write_text(json.dumps(demo()), encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['protocol_gate.py', str(p), '--path', 'read', b'ID\n'.hex()])
+    with pytest.raises(SystemExit) as done:
+        runpy.run_path(str(ROOT / 'tools' / 'protocol_gate.py'), run_name='__main__')
+    assert done.value.code == 0
+    assert json.loads(capsys.readouterr().out)['entry'] == 'r_ident'

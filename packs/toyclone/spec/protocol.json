@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.0",
+ "schema_version": "0.2.0",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -237,5 +237,383 @@
     "capture"
    ]
   }
- ]
+ ],
+ "frame_layouts": [
+  {
+   "key": "tc_block_request",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "kind",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "length",
+     "offset": 3,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block request: kind byte, address and data length (big endian), checksum over everything before it."
+  },
+  {
+   "key": "tc_block_data",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "kind",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "length",
+     "offset": 3,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 6
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 5,
+    "end": -1
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block write: kind byte, address, data length, the data and the checksum; the frame is the data length plus 6."
+  },
+  {
+   "key": "tc_live",
+   "kind": "text",
+   "terminator": "0d",
+   "separator": "20",
+   "value_type": "decimal",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A live set form: key, a space, a decimal value, CR."
+  }
+ ],
+ "opt_ins": [
+  {
+   "id": "tc_diagnostics",
+   "description": "Allows the made-up diagnostic read of the toy radio.",
+   "paths": [
+    "read"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A read-only opt-in: it never opens on the write path."
+  }
+ ],
+ "read_allowlist": [
+  {
+   "id": "rd_ident",
+   "match": {
+    "kind": "literal",
+    "bytes": "54433f0d0a"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The ident request."
+  },
+  {
+   "id": "rd_block",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_block_request",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 82
+     },
+     {
+      "frame_length": [
+       6,
+       6
+      ]
+     },
+     {
+      "field": "length",
+      "range": [
+       1,
+       256
+      ]
+     },
+     {
+      "address_range": {
+       "address": "address",
+       "length": "length",
+       "lo": 0,
+       "hi": 1734,
+       "bound": "image_length"
+      }
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block read inside the image; the session bound image_length caps the end."
+  },
+  {
+   "id": "rd_live_get",
+   "match": {
+    "kind": "regex",
+    "pattern": "(?:VOL|SQL|BL)\\?\\r"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The live get forms."
+  },
+  {
+   "id": "rd_diagnostics",
+   "match": {
+    "kind": "literal",
+    "bytes": "5443444941473f0d0a"
+   },
+   "opt_in": "tc_diagnostics",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A made-up diagnostic read, only with the opt-in tc_diagnostics."
+  }
+ ],
+ "write_set": [
+  {
+   "id": "wr_block",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_block_data",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 87
+     },
+     {
+      "payload_length": [
+       1,
+       256
+      ]
+     },
+     {
+      "address_range": {
+       "address": "address",
+       "length": "length",
+       "lo": 0,
+       "hi": 1734,
+       "bound": "image_length"
+      }
+     }
+    ]
+   },
+   "targets": [
+    "TC1A"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block write inside the image, for the model of layout a only."
+  },
+  {
+   "id": "wr_volume",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_live",
+    "where": [
+     {
+      "field": "key",
+      "equals": "VOL"
+     },
+     {
+      "field": "value",
+      "range": [
+       0,
+       31
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Volume set, 0 to 31."
+  },
+  {
+   "id": "wr_squelch",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_live",
+    "where": [
+     {
+      "field": "key",
+      "equals": "SQL"
+     },
+     {
+      "field": "value",
+      "range": [
+       0,
+       9
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Squelch set, 0 to 9."
+  },
+  {
+   "id": "wr_backlight",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_live",
+    "where": [
+     {
+      "field": "key",
+      "equals": "BL"
+     },
+     {
+      "field": "value",
+      "range": [
+       0,
+       9
+      ]
+     }
+    ]
+   },
+   "refinement": "tc_backlight_code",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Backlight set; the refinement narrows the value to the codes of the tc.backlight enum."
+  },
+  {
+   "id": "wr_end",
+   "match": {
+    "kind": "literal",
+    "bytes": "5443454e440d0a"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The end frame of a clone write."
+  }
+ ],
+ "deny": [
+  {
+   "id": "dn_unlisted_set",
+   "match": {
+    "kind": "regex",
+    "pattern": "[A-Z]{2,4} [0-9]{1,4}\\r"
+   },
+   "except": [
+    "wr_volume",
+    "wr_squelch",
+    "wr_backlight"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Every live set form is refused unless one of the listed set entries admits it."
+  }
+ ],
+ "image_policy": {
+  "writable": [
+   {
+    "id": "channels",
+    "start": 98,
+    "length": 1600,
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "The channel records of layout a."
+   },
+   {
+    "id": "trailer",
+    "start": 1698,
+    "length": 36,
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Reserved, spare and vendor bytes of layout a."
+   }
+  ],
+  "preserved": [
+   {
+    "id": "header",
+    "start": 0,
+    "length": 24,
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "The header with the model code and the firmware."
+   },
+   {
+    "id": "vendor_area",
+    "resolver": "tc_vendor_area",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "The vendor bytes of the backup's layout; the whole image when the layout cannot be told."
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "A write may change the channels and the trailer; the header and the vendor bytes stay as in the backup."
+ }
 }

@@ -3,9 +3,12 @@
 //! Integration tier of the toyclone protocol (SPEC R8, R11, R16): every recorded frame sequence in
 //! `conformance/toyclone/proto/` (made by `tools/make_fixtures.py`, from its own facts) is replayed against the
 //! pack's machines. A machine must send the recorded frames exactly (no extra, none missing, each only after the
-//! recorded input before it) and reach the recorded outcome, whatever the chunking of the received bytes.
+//! recorded input before it) and reach the recorded outcome, whatever the chunking of the received bytes. The gate
+//! corpus `conformance/toyclone/gate/corpus.json` is replayed against the toyclone gate (`gate.rs`).
 
 #![cfg(feature = "integration")]
+
+mod gate;
 
 use std::fs;
 
@@ -39,7 +42,13 @@ fn machine(seq: &Value) -> Box<dyn Machine> {
     let inputs = &seq["inputs"];
     match seq["machine"].as_str().unwrap() {
         "clone_read" => Box::new(clone_read().unwrap()),
-        "clone_write" => Box::new(clone_write(file(inputs["image"].as_str().unwrap())).unwrap()),
+        "clone_write" => Box::new(
+            clone_write(
+                &file(inputs["radio_holds"].as_str().unwrap()),
+                file(inputs["image"].as_str().unwrap()),
+            )
+            .unwrap(),
+        ),
         "live_get" => {
             let keys: Vec<&str> = inputs["keys"]
                 .as_array()

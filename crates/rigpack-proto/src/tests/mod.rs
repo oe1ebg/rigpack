@@ -1,7 +1,9 @@
-//! Unit tier of rigpack-proto: framers, plan, both machines and the failure reasons, with the in-crate demo
+//! Unit tier of rigpack-proto: framers, plan, both machines and the failure reasons, the gate and the write policy, with the in-crate demo
 //! protocol (`testkit`).
 
 mod clone;
 mod framer;
+mod gate;
 mod live;
 mod plan;
+mod write_policy;

@@ -1,9 +1,11 @@
-"""rigpack-proto stays sans-IO and gate-free (ADR 0007, SPEC R8, G3): its manifest and sources are scanned."""
+"""rigpack-proto stays sans-IO, and the gate is the only maker of gated frames (ADR 0007, ADR 0012, SPEC R8, R9, G3):
+its manifest and sources are scanned."""
 import pathlib
 import re
 
 CRATE = pathlib.Path(__file__).resolve().parents[2] / 'crates' / 'rigpack-proto'
-ALLOWED_DEPENDENCIES = {'rigpack-spec', 'serde', 'serde_json', 'thiserror'}
+# regex: the portable regex subset of gate entries (the schema validator of rigpack-spec uses it already)
+ALLOWED_DEPENDENCIES = {'rigpack-spec', 'serde', 'serde_json', 'thiserror', 'regex'}
 # test-only: the integration tier replays the toyclone sequences through the pack's hooks (never a normal dependency)
 ALLOWED_DEV_DEPENDENCIES = {'rigpack-pack-toyclone'}
 FORBIDDEN = ('std::net', 'std::fs', 'std::time::Instant', 'SystemTime', 'async ', '.await', 'unsafe', 'std::io::Write')
@@ -49,9 +51,21 @@ def test_no_io_clock_async_or_unsafe_in_the_sources():
             assert word not in text, '%s uses %r' % (path.relative_to(CRATE), word)
 
 
-def test_no_gate_and_no_write_policy_module():
+def test_only_the_gate_makes_gated_frames_and_only_the_policy_approves_images():
     src = CRATE / 'src'
-    assert not list(src.glob('gate*')) and not list(src.glob('write_policy*'))
+    assert (src / 'gate' / 'mod.rs').is_file() and (src / 'write_policy' / 'mod.rs').is_file()
+    for path in sources():
+        rel = path.relative_to(src).as_posix()
+        text = path.read_text(encoding='utf-8')
+        if 'GatedFrame::new(' in text or re.search(literal('GatedFrame'), text):
+            assert rel.startswith('gate/'), rel
+        if re.search(literal('ApprovedImage'), text):
+            assert rel.startswith('write_policy/'), rel
+
+
+def literal(name):
+    """A struct literal of `name` (not its definition, an impl block or a return type)."""
+    return r'(?<!struct )(?<!impl )(?<!-> )\b%s \{' % name
 
 
 def test_no_public_transport_type_apart_from_the_settings():

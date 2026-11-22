@@ -1,0 +1,608 @@
+//! The rules loader: the gate sections and the image policy of `protocol.json` (schema 0.2.0), checked and compiled.
+//! It refuses an invalid rule set with an error that names the entry id; `tools/spec_check.py` (through
+//! `tools/protocol_gate.py`) refuses the same rule sets.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::layout::Layout;
+use super::matcher::{portable_regex, Matcher, Pred, Scalar};
+use super::GatePath;
+use crate::error::{ProtoError, Result};
+use crate::plan::SCHEMA;
+
+/// An allow or deny entry, compiled.
+#[derive(Debug, Clone)]
+pub(crate) struct Entry {
+    pub id: String,
+    pub matcher: Matcher,
+    pub opt_in: Option<String>,
+    pub refinement: Option<String>,
+    pub targets: Option<Vec<String>>,
+    pub except: Vec<String>,
+}
+
+/// A part of the image policy: a static range or a resolver name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PartDef {
+    Static(usize, usize),
+    Resolver(String),
+}
+
+/// The image policy, checked against the image size of the block plan.
+#[derive(Debug, Clone)]
+pub(crate) struct PolicyDef {
+    pub writable: Vec<(String, usize, usize)>,
+    pub preserved: Vec<(String, PartDef)>,
+}
+
+/// The compiled rules of a protocol dictionary.
+#[derive(Debug, Clone)]
+pub(crate) struct Rules {
+    pub layouts: BTreeMap<String, Layout>,
+    pub read: Vec<Entry>,
+    pub write: Vec<Entry>,
+    pub deny: Vec<Entry>,
+    pub opt_ins: BTreeMap<String, Vec<GatePath>>,
+    pub policy: Option<PolicyDef>,
+}
+
+#[derive(Deserialize)]
+struct RawEntry {
+    id: String,
+    #[serde(rename = "match")]
+    matcher: serde_json::Map<String, Value>,
+    opt_in: Option<String>,
+    refinement: Option<String>,
+    targets: Option<Vec<String>>,
+    #[serde(rename = "except")]
+    except_ids: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct RawOptIn {
+    id: String,
+    paths: Vec<GatePath>,
+}
+
+#[derive(Deserialize)]
+struct RawPart {
+    id: String,
+    start: Option<usize>,
+    length: Option<usize>,
+    resolver: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawPolicy {
+    writable: Vec<RawPart>,
+    #[serde(default)]
+    preserved: Vec<RawPart>,
+}
+
+#[derive(Deserialize)]
+struct RawPlan {
+    image_size: usize,
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    #[serde(default)]
+    frame_layouts: Vec<Layout>,
+    #[serde(default)]
+    read_allowlist: Vec<RawEntry>,
+    #[serde(default)]
+    write_set: Vec<RawEntry>,
+    #[serde(default)]
+    deny: Vec<RawEntry>,
+    #[serde(default)]
+    opt_ins: Vec<RawOptIn>,
+    image_policy: Option<RawPolicy>,
+    block_plan: Option<RawPlan>,
+}
+
+fn kind_keys(kind: &str) -> Option<&'static [&'static str]> {
+    match kind {
+        "literal" => Some(&["bytes", "kind"]),
+        "regex" => Some(&["kind", "pattern"]),
+        "structured" => Some(&["kind", "layout", "where"]),
+        _ => None,
+    }
+}
+
+fn pair(v: &Value) -> Option<(u64, u64)> {
+    match v.as_array().map(Vec::as_slice) {
+        Some([a, b]) => match (a.as_u64(), b.as_u64()) {
+            (Some(a), Some(b)) if a <= b => Some((a, b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn scalar(v: &Value) -> Option<Scalar> {
+    match v {
+        Value::String(s) => Some(Scalar::Text(s.clone())),
+        Value::Number(n) => n
+            .as_i64()
+            .map(i128::from)
+            .or(n.as_u64().map(i128::from))
+            .map(Scalar::Int),
+        _ => None,
+    }
+}
+
+fn hex(s: &str) -> Option<Vec<u8>> {
+    let ok = !s.is_empty()
+        && s.len().is_multiple_of(2)
+        && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    ok.then(|| {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or_default())
+            .collect()
+    })
+}
+
+struct Loader {
+    problems: Vec<(String, String)>,
+    layouts: BTreeMap<String, Layout>,
+}
+
+impl Loader {
+    fn bad(&mut self, who: &str, message: String) {
+        self.problems.push((who.to_string(), message));
+    }
+
+    fn layouts(&mut self, layouts: Vec<Layout>) {
+        for lay in layouts {
+            let key = lay.key().to_string();
+            if self.layouts.contains_key(&key) {
+                self.bad(&key, "the layout is defined twice".into());
+            }
+            self.layouts.insert(key, lay);
+        }
+        let known: BTreeSet<String> = self.layouts.keys().cloned().collect();
+        let mut problems = Vec::new();
+        for lay in self.layouts.values_mut() {
+            let Layout::Binary {
+                key,
+                fields,
+                length,
+                payload,
+                ..
+            } = lay
+            else {
+                continue;
+            };
+            let names: BTreeSet<&String> = fields.iter().map(|f| &f.name).collect();
+            if names.len() != fields.len() {
+                problems.push((key.clone(), "a field name is used twice".to_string()));
+            }
+            if let Some(l) = length {
+                match fields.iter().position(|f| f.name == l.field) {
+                    Some(i) => l.index = i,
+                    None => problems.push((
+                        key.clone(),
+                        format!("the length field {} is not a field of the layout", l.field),
+                    )),
+                }
+            }
+            if let Some(inner) = payload.as_ref().and_then(|p| p.layout.as_ref()) {
+                if !known.contains(inner) {
+                    problems.push((
+                        key.clone(),
+                        format!("the payload names the undeclared layout {inner}"),
+                    ));
+                }
+            }
+        }
+        for key in self.layouts.keys() {
+            let mut chain = vec![key];
+            let mut cur = &self.layouts[key];
+            while let Some(next) = cur
+                .payload_def()
+                .and_then(|p| p.layout.as_ref())
+                .filter(|l| known.contains(*l))
+            {
+                if chain.contains(&next) {
+                    problems.push((key.clone(), "the payload layouts form a cycle".into()));
+                    break;
+                }
+                chain.push(next);
+                cur = &self.layouts[next];
+            }
+        }
+        self.problems.extend(problems);
+    }
+
+    fn entry(&mut self, e: &RawEntry) -> Option<Matcher> {
+        let who = e.id.as_str();
+        let m = &e.matcher;
+        let kind = m.get("kind").and_then(Value::as_str).unwrap_or_default();
+        let Some(keys) = kind_keys(kind) else {
+            self.bad(who, format!("unknown match kind {kind}"));
+            return None;
+        };
+        let have: BTreeSet<&str> = m.keys().map(String::as_str).collect();
+        if have != keys.iter().copied().collect() {
+            self.bad(
+                who,
+                format!("a {kind} match has exactly the keys {}", keys.join(", ")),
+            );
+            return None;
+        }
+        match kind {
+            "literal" => {
+                let b = m["bytes"].as_str().and_then(hex);
+                if b.is_none() {
+                    self.bad(
+                        who,
+                        "literal bytes must be lower-case hex of at least one byte".into(),
+                    );
+                }
+                b.map(Matcher::Literal)
+            }
+            "regex" => {
+                let r = match m["pattern"].as_str() {
+                    Some(p) => portable_regex(p),
+                    None => Err("the pattern is not a text".to_string()),
+                };
+                match r {
+                    Ok(r) => Some(Matcher::Regex(r)),
+                    Err(problem) => {
+                        self.bad(
+                            who,
+                            format!("the regex is outside the portable subset: {problem}"),
+                        );
+                        None
+                    }
+                }
+            }
+            _ => {
+                let name = m["layout"].as_str().unwrap_or_default().to_string();
+                if !self.layouts.contains_key(&name) {
+                    self.bad(who, format!("names the undeclared layout {name}"));
+                    return None;
+                }
+                let preds = self.where_list(who, &name, &m["where"])?;
+                Some(Matcher::Structured(name, preds))
+            }
+        }
+    }
+
+    fn where_list(&mut self, who: &str, layout: &str, v: &Value) -> Option<Vec<Pred>> {
+        let Some(list) = v.as_array() else {
+            self.bad(who, "where must be a list of predicates".into());
+            return None;
+        };
+        let mut out = Vec::new();
+        let mut ok = true;
+        for p in list {
+            match self.predicate(who, layout, p) {
+                Some(p) => out.push(p),
+                None => ok = false,
+            }
+        }
+        ok.then_some(out)
+    }
+
+    fn field(&mut self, who: &str, layout: &str, name: &Value) -> Option<String> {
+        let name = name.as_str().unwrap_or_default();
+        if self.layouts[layout].has_field(name) {
+            Some(name.to_string())
+        } else {
+            self.bad(who, format!("the layout {layout} has no field {name}"));
+            None
+        }
+    }
+
+    fn predicate(&mut self, who: &str, layout: &str, p: &Value) -> Option<Pred> {
+        let Some(obj) = p.as_object() else {
+            self.bad(who, "a predicate must be an object".into());
+            return None;
+        };
+        if let Some(fname) = obj.get("field") {
+            let kinds: Vec<&String> = obj.keys().filter(|k| *k != "field").collect();
+            let kind = match kinds.as_slice() {
+                [k] if ["equals", "one_of", "range"].contains(&k.as_str()) => k.as_str(),
+                _ => {
+                    let names: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+                    self.bad(who, format!("unknown predicate {}", names.join(", ")));
+                    return None;
+                }
+            };
+            let f = self.field(who, layout, fname);
+            let v = &obj[kind];
+            let pred = match kind {
+                "equals" => scalar(v).map(|s| Pred::Equals(String::new(), s)),
+                "one_of" => v
+                    .as_array()
+                    .filter(|a| !a.is_empty())
+                    .and_then(|a| a.iter().map(scalar).collect::<Option<Vec<_>>>())
+                    .map(|s| Pred::OneOf(String::new(), s)),
+                _ => pair(v).map(|(lo, hi)| Pred::Range(String::new(), lo, hi)),
+            };
+            if pred.is_none() {
+                self.bad(who, format!("a bad {kind} value"));
+            }
+            return match (f, pred) {
+                (Some(f), Some(Pred::Equals(_, s))) => Some(Pred::Equals(f, s)),
+                (Some(f), Some(Pred::OneOf(_, s))) => Some(Pred::OneOf(f, s)),
+                (Some(f), Some(Pred::Range(_, lo, hi))) => Some(Pred::Range(f, lo, hi)),
+                _ => None,
+            };
+        }
+        let (kind, v) = match obj.iter().next() {
+            Some((k, v))
+                if obj.len() == 1
+                    && ["address_range", "frame_length", "payload_length", "payload"]
+                        .contains(&k.as_str()) =>
+            {
+                (k.as_str(), v)
+            }
+            _ => {
+                let names: Vec<&str> = obj.keys().map(String::as_str).collect();
+                self.bad(who, format!("unknown predicate {}", names.join(", ")));
+                return None;
+            }
+        };
+        match kind {
+            "address_range" => self.address_range(who, layout, v),
+            "frame_length" => {
+                let r = pair(v).map(|(lo, hi)| Pred::FrameLength(lo, hi));
+                if r.is_none() {
+                    self.bad(who, "a bad frame_length value".into());
+                }
+                r
+            }
+            _ => {
+                let Some(pl) = self.layouts[layout].payload_def() else {
+                    self.bad(
+                        who,
+                        format!("{kind} on the layout {layout}, which has no payload"),
+                    );
+                    return None;
+                };
+                let inner = pl.layout.clone().filter(|l| self.layouts.contains_key(l));
+                if kind == "payload_length" {
+                    let r = pair(v).map(|(lo, hi)| Pred::PayloadLength(lo, hi));
+                    if r.is_none() {
+                        self.bad(who, "a bad payload_length value".into());
+                    }
+                    return r;
+                }
+                let Some(inner) = inner else {
+                    self.bad(
+                        who,
+                        format!("payload on the layout {layout}, whose payload has no layout"),
+                    );
+                    return None;
+                };
+                let preds = self.where_list(who, &inner, v)?;
+                Some(Pred::Payload(inner, preds))
+            }
+        }
+    }
+
+    fn address_range(&mut self, who: &str, layout: &str, v: &Value) -> Option<Pred> {
+        let obj = v.as_object().filter(|o| {
+            ["address", "length", "lo", "hi"]
+                .iter()
+                .all(|k| o.contains_key(*k))
+                && o.keys()
+                    .all(|k| ["address", "length", "lo", "hi", "bound"].contains(&k.as_str()))
+        });
+        let Some(obj) = obj else {
+            self.bad(
+                who,
+                "address_range needs address, length, lo, hi and an optional bound".into(),
+            );
+            return None;
+        };
+        let address = self.field(who, layout, &obj["address"]);
+        let length = self.field(who, layout, &obj["length"]);
+        let range = pair(&Value::Array(vec![obj["lo"].clone(), obj["hi"].clone()]));
+        let bound = obj.get("bound").map(Value::as_str);
+        let (Some((lo, hi)), Some(bound)) = (range, bound.unwrap_or(Some(""))) else {
+            self.bad(who, "a bad address_range value".into());
+            return None;
+        };
+        Some(Pred::Address {
+            address: address?,
+            length: length?,
+            lo,
+            hi,
+            bound: obj.get("bound").map(|_| bound.to_string()),
+        })
+    }
+
+    fn policy(&mut self, policy: Option<RawPolicy>, plan: Option<RawPlan>) -> Option<PolicyDef> {
+        let policy = policy?;
+        let Some(plan) = plan else {
+            self.bad("image_policy", "needs a block_plan (the image size)".into());
+            return None;
+        };
+        let size = plan.image_size;
+        let mut ids = BTreeSet::new();
+        let mut spans = Vec::new();
+        let mut def = PolicyDef {
+            writable: Vec::new(),
+            preserved: Vec::new(),
+        };
+        for (kind, parts) in [
+            ("writable", &policy.writable),
+            ("preserved", &policy.preserved),
+        ] {
+            for part in parts {
+                if !ids.insert(part.id.as_str()) {
+                    self.bad(&part.id, "the policy part id is used twice".into());
+                }
+                let p = match (part.start, part.length, &part.resolver) {
+                    (Some(start), Some(length), _) => {
+                        let end = start + length;
+                        if end > size {
+                            self.bad(
+                                &part.id,
+                                format!("the range {start}..{end} leaves the {size}-byte image"),
+                            );
+                        }
+                        spans.push((start, end, kind, part.id.clone()));
+                        PartDef::Static(start, end)
+                    }
+                    (_, _, r) => PartDef::Resolver(r.clone().unwrap_or_default()),
+                };
+                match (kind, p) {
+                    ("writable", PartDef::Static(s, e)) => {
+                        def.writable.push((part.id.clone(), s, e))
+                    }
+                    (_, p) => def.preserved.push((part.id.clone(), p)),
+                }
+            }
+        }
+        spans.sort();
+        for (i, (_, e1, k1, id1)) in spans.iter().enumerate() {
+            for (s2, _, k2, id2) in &spans[i + 1..] {
+                if s2 < e1 && (*k1 == "writable" || *k2 == "writable") {
+                    self.bad(id2, format!("the {k2} range overlaps the {k1} range {id1}"));
+                }
+            }
+        }
+        Some(def)
+    }
+}
+
+fn spec_err(message: String) -> ProtoError {
+    ProtoError::Spec {
+        step: "protocol.json".to_string(),
+        message,
+    }
+}
+
+impl Rules {
+    /// The rules of a protocol dictionary: validated against the kit schema, then checked. The first problem is the
+    /// error; it names the entry id.
+    pub(crate) fn load(v: &Value) -> Result<Rules> {
+        rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
+            .map_err(|e| spec_err(e.to_string()))?;
+        let raw: Raw = serde_json::from_value(v.clone()).map_err(|e| spec_err(e.to_string()))?;
+        let mut l = Loader {
+            problems: Vec::new(),
+            layouts: BTreeMap::new(),
+        };
+        l.layouts(raw.frame_layouts);
+        let opt_in_ids: Vec<String> = raw.opt_ins.iter().map(|o| o.id.clone()).collect();
+        let opt_ins: BTreeMap<String, Vec<GatePath>> =
+            raw.opt_ins.into_iter().map(|o| (o.id, o.paths)).collect();
+        let mut seen = BTreeSet::new();
+        let lists = [&raw.read_allowlist, &raw.write_set, &raw.deny];
+        let ids = lists
+            .iter()
+            .flat_map(|l| l.iter().map(|e| e.id.clone()))
+            .chain(opt_in_ids);
+        for id in ids {
+            if !seen.insert(id.clone()) {
+                l.bad(
+                    &id,
+                    "the id is used twice (ids are unique across the gate lists)".into(),
+                );
+            }
+        }
+        let allow: BTreeSet<&String> = raw
+            .read_allowlist
+            .iter()
+            .chain(&raw.write_set)
+            .map(|e| &e.id)
+            .collect();
+        let mut compiled: [Vec<Entry>; 3] = Default::default();
+        for (n, list) in lists.iter().enumerate() {
+            for e in list.iter() {
+                if n < 2 {
+                    if e.except_ids.is_some() {
+                        l.bad(&e.id, "except is only for deny entries".into());
+                    }
+                    if let Some(o) = e.opt_in.as_ref().filter(|o| !opt_ins.contains_key(*o)) {
+                        l.bad(&e.id, format!("names the undeclared opt-in {o}"));
+                    }
+                } else {
+                    let carried = [
+                        ("refinement", e.refinement.is_some()),
+                        ("opt_in", e.opt_in.is_some()),
+                        ("targets", e.targets.is_some()),
+                    ];
+                    for (k, _) in carried.iter().filter(|(_, has)| *has) {
+                        l.bad(&e.id, format!("a deny entry cannot carry {k}"));
+                    }
+                    for x in e.except_ids.iter().flatten().filter(|x| !allow.contains(x)) {
+                        l.bad(
+                            &e.id,
+                            format!("except names {x}, which is not an allow entry"),
+                        );
+                    }
+                }
+                if let Some(matcher) = l.entry(e) {
+                    compiled[n].push(Entry {
+                        id: e.id.clone(),
+                        matcher,
+                        opt_in: e.opt_in.clone(),
+                        refinement: e.refinement.clone(),
+                        targets: e.targets.clone(),
+                        except: e.except_ids.clone().unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        let policy = l.policy(raw.image_policy, raw.block_plan);
+        if let Some((id, message)) = l.problems.into_iter().next() {
+            return Err(ProtoError::Rules { id, message });
+        }
+        let [read, write, deny] = compiled;
+        Ok(Rules {
+            layouts: l.layouts,
+            read,
+            write,
+            deny,
+            opt_ins,
+            policy,
+        })
+    }
+
+    /// Check the names the dictionary uses against what the pack type provides: every refinement and resolver an
+    /// entry names is provided, and every provided one is named.
+    pub(crate) fn bind(&self, refinements: &[&str], resolvers: &[&str]) -> Result<()> {
+        let entries = self.read.iter().chain(&self.write);
+        let named: BTreeSet<&str> = entries.filter_map(|e| e.refinement.as_deref()).collect();
+        let used: BTreeSet<&str> = self
+            .policy
+            .iter()
+            .flat_map(|p| &p.preserved)
+            .filter_map(|(_, p)| match p {
+                PartDef::Resolver(r) => Some(r.as_str()),
+                PartDef::Static(..) => None,
+            })
+            .collect();
+        let bad = |id: &str, message: String| {
+            Err(ProtoError::Rules {
+                id: id.to_string(),
+                message,
+            })
+        };
+        for (what, named, provided) in [
+            ("refinement", &named, refinements),
+            ("resolver", &used, resolvers),
+        ] {
+            if let Some(n) = named.iter().find(|n| !provided.contains(n)) {
+                return bad(n, format!("the pack type provides no {what} {n}"));
+            }
+            if let Some(p) = provided.iter().find(|p| !named.contains(*p)) {
+                return bad(
+                    p,
+                    format!("the pack type provides the {what} {p}, which no entry names"),
+                );
+            }
+        }
+        Ok(())
+    }
+}

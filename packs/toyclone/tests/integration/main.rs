@@ -533,7 +533,7 @@ fn the_manifest_lists_every_file_with_its_hash() {
         seen += 1;
     }
     let mut on_disk = 0;
-    for dir in ["files", "check", "normalisation", "proto"] {
+    for dir in ["files", "check", "normalisation", "proto", "gate"] {
         on_disk += fs::read_dir(root().join(dir)).unwrap().count();
     }
     assert_eq!(
@@ -569,4 +569,53 @@ fn volatile_bytes_are_listed_and_never_touch_parse_build_or_check() {
     // layout b has no volatile range
     let b = fs::read(root().join("files").join("image_b_basic.tcimg")).unwrap();
     assert!(volatile_spans(&TcImage.regions(toyclone_spec(), &b).unwrap()).is_empty());
+}
+
+/// Every frame of the recorded protocol sequences (`conformance/toyclone/proto/`, made by `tools/make_fixtures.py`)
+/// passes the toyclone gate on the path of its machine and names the entry of its kind (SPEC R9, ADR 0012).
+#[test]
+fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
+    use rigpack_pack_toyclone::proto::gate;
+    use rigpack_proto::GatePath;
+
+    let mut n = 0;
+    for entry in fs::read_dir(root().join("proto")).unwrap() {
+        let p = entry.unwrap().path();
+        let seq = json_file(&p);
+        let path = match seq["machine"].as_str().unwrap() {
+            "clone_read" | "live_get" => GatePath::Read,
+            _ => GatePath::Write,
+        };
+        let g = gate(path, &[], Some("TC1A")).unwrap();
+        for ev in seq["events"].as_array().unwrap() {
+            let Some(hex) = ev.get("send").and_then(Value::as_str) else {
+                continue;
+            };
+            let frame: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            let want = match frame.as_slice() {
+                b"TC?\r\n" => "rd_ident",
+                b"TCEND\r\n" => "wr_end",
+                [0x52, ..] => "rd_block",
+                [0x57, ..] => "wr_block",
+                [.., b'?', b'\r'] => "rd_live_get",
+                [b'V', ..] => "wr_volume",
+                [b'S', ..] => "wr_squelch",
+                _ => "wr_backlight",
+            };
+            let got = g
+                .check(&frame)
+                .unwrap_or_else(|r| panic!("{}: {hex}: {r}", p.display()));
+            assert_eq!(
+                (got.entry(), got.path()),
+                (want, path),
+                "{}: {hex}",
+                p.display()
+            );
+            n += 1;
+        }
+    }
+    assert!(n > 20, "{n} recorded frames");
 }

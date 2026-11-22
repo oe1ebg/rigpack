@@ -17,7 +17,11 @@ What it checks:
 3. Unique keys, and cross-references that resolve: regions to formats, layouts, records and copies; fields to records,
    elements, enums and union tags; undecoded ranges to formats, layouts, regions and fields; check rules to formats and
    codes. Fields lie inside their record, regions tile every fixed layout without a gap, every field type is built in or
-   registered by the pack's Rust code (`fn name(&self) -> &'static str` of a `FieldType`).
+   registered by the pack's Rust code (`fn name(&self) -> &'static str` of a `FieldType`). The gate rules and the
+   image policy of protocol.json (schema 0.2.0) pass the loader of tools/protocol_gate.py: known match kinds and
+   predicates, declared opt-ins, layouts and fields, no refinement in a deny entry, except ids that are allow entries,
+   unique ids across the gate lists, the portable regex subset, and policy ranges inside the image without a
+   writable range overlapping another or a static preserved part. Each problem names the entry id.
 4. The documents under conformance/ follow their schemas: `*.findings.json` (findings.schema.json),
    `normalisation/*.json` (normalisation_case.schema.json), `*.plain.json` and `*.lossless.json` (document.schema.json).
 
@@ -32,6 +36,9 @@ import re
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import protocol_gate  # noqa: E402  (the gate-rule loader shared with the reference twin)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -271,7 +278,8 @@ def check_semantics(d, where, types, problems):
 
 def check_protocol(proto, where, problems):
     """References inside protocol.json: steps to framings, sequences to steps, block ranges inside the image and
-    without overlap (the same rules rigpack-proto applies when it builds the plan)."""
+    without overlap (the same rules rigpack-proto applies when it builds the plan), and the gate rules and the image
+    policy (tools/protocol_gate.py, the same refusals as the Rust loader)."""
     if not proto:
         return
     at = where + '/protocol.json'
@@ -295,6 +303,8 @@ def check_protocol(proto, where, problems):
         for (_, e1), (s2, _) in zip(spans, spans[1:]):
             if s2 < e1:
                 problems.append('%s: block_plan.%s: range at %d overlaps another range' % (at, direction, s2))
+    for problem in protocol_gate.problems(proto):
+        problems.append('%s: %s' % (at, problem))
 
 
 def check_pack(pack_dir, schemas, registry, versions, problems):

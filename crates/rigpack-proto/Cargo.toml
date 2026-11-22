@@ -1,6 +1,6 @@
 [package]
 name = "rigpack-proto"
-description = "Sans-IO protocol machines of rigpack: framers, a block-clone machine and a live-memory machine, driven by a pack's protocol.json"
+description = "Sans-IO protocol layer of rigpack: framers, a block-clone machine, a live-memory machine, the gate and the image write policy, driven by a pack's protocol.json"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,8 @@ rigpack-spec = { path = "../rigpack-spec" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# the portable regex subset of gate entries (already the schema validator's dependency in rigpack-spec)
+regex.workspace = true
 
 [dev-dependencies]
 rigpack-pack-toyclone = { path = "../../packs/toyclone" }
