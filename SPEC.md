@@ -143,7 +143,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 ## Open questions
 
 - **Q1** ~~Does the kit keep a Python reference twin of the gate with a differential corpus, as jayt has (`tools/protocol_gate.py`)? Decided by the owner before K2. Blocks the first slice: no.~~ Closed: yes (owner, 2026-11-22). See R9 and the K2 plan row.
-- **Q2** Which USB crate for native USB bulk, and how WebUSB fits the JS transports. The builder proposes it in an ADR in K2. Blocks the first slice: no.
+- **Q2** ~~Which USB crate for native USB bulk, and how WebUSB fits the JS transports. The builder proposes it in an ADR in K2.~~ Closed: ADR 0013, accepted by the owner (2026-11-22): nusb behind a feature, packet transport with typed control operations, WebUSB in K3.
 - **Q3** ~~When does jayt M6 merge (the seed commit)?~~ Closed: M6 merged on 2026-11-10, the codec layer is seeded from jayt `645c729`. Later layers: ADR 0010.
 
 ## Plan

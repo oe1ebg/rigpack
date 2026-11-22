@@ -16,3 +16,5 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted | 2026-11-10 |
 | [0010](0010-seed-and-freeze-per-layer.md) | Seed and freeze jayt per layer | accepted | 2026-11-22 |
 | [0011](0011-factory-delivery-and-automation-signing.md) | Changes delivered by the factory, signed with an automation identity | accepted | 2026-11-22 |
+| [0012](0012-gate-matcher-model-and-image-write-policy.md) | Gate matcher model and image-level write policy | accepted | 2026-11-22 |
+| [0013](0013-usb-transport.md) | USB transport | accepted | 2026-11-22 |
