@@ -8,6 +8,7 @@
 //! * [`document`]: the radio document, export and import options, parsed files.
 //! * [`secrets`]: secret fields (R20).
 //! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
+//! * [`volatile`]: volatile byte ranges as file spans (F23).
 //! * [`diff`], [`dump`], [`yaml`]: diff by meaning, region dumps, the YAML form of a document.
 //! * [`testkit`] (feature `testkit` or tests): a small synthetic pack for tests.
 
@@ -21,6 +22,7 @@ pub mod format;
 pub mod normalise;
 pub mod pack;
 pub mod secrets;
+pub mod volatile;
 pub mod yaml;
 
 #[cfg(any(test, feature = "testkit"))]
@@ -35,3 +37,4 @@ pub use format::Format;
 pub use pack::{Kit, Pack};
 pub use rigpack_spec::{embed_spec, Error, Location, Result, Spec};
 pub use secrets::{Secrets, SecretsSource};
+pub use volatile::{volatile_spans, VolatileSpan};

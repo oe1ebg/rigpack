@@ -71,6 +71,7 @@ This file covers the codec layer. The comms layer (K2) and the shell layer (K3) 
 - Schemas: `fields` (`empty_text`, `count_from`, region `doc_form`, `bit_order: msb0`), `version` (`models`) and
   `document` (`b64z` in an `unknown_hex` entry) moved to 0.1.1. Dictionaries that say 0.1.0 stay valid (before 1.0 the
   minor must match, the patch may differ).
+- Schema `fields` moved to 0.1.2 for the region `volatile` object (F23). Dictionaries at 0.1.0 and 0.1.1 stay valid.
 
 ## Radio-flavoured behaviour that was changed
 
@@ -134,6 +135,6 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 | `spec.rs`: the dictionaries are embedded by a separate spec crate | structure | Not needed: rigpack embeds one `Spec` per pack already (`embed_spec!`). |
 | `spec.rs`: operator hints on protocol sequences (what the person at the radio does, in order) | radio-neutral | Planned: capability P17, protocol schema, K2. |
 | `lib.rs`: import returns notes next to the bytes | radio-neutral | Planned with F18 (conversion with notes), K3. |
-| field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Planned: capability F23. Schema and codec in the K1 catch-up; the read-back compare (R10) uses it in K2. |
+| field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Ported: capability F23, fields schema 0.1.2; the read-back compare (R10) uses it in K2. |
 | `protocol.schema.json`: operator hints | radio-neutral | Planned with P17, K2. |
 | `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Planned: R12 binding API schema, K3. Detect and check-report shapes are reviewed in the K1 catch-up. |

@@ -16,7 +16,8 @@ pub mod validate;
 pub use error::{Error, Location, Result};
 pub use spec::{
     mask_of, CheckCode, CheckRule, Enum, EnumValue, Field, FormatDef, Layout, ModelInfo,
-    ModelStatus, Record, Region, Spec, UndecodedRange, UnionCase, UnionDef, VersionInfo,
+    ModelStatus, Record, Region, Spec, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile,
+    VolatileRange,
 };
 
 #[cfg(test)]

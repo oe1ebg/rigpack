@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.1",
+  "x-schema-version": "0.1.2",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -248,7 +248,55 @@
             "b64z"
           ],
           "description": "How a lossless document carries the bytes of a region of kind unknown, zero or unused: hex (default) or b64z (zlib, then base64) for large blocks."
+        },
+        "volatile": {
+          "$ref": "#/$defs/volatile"
         }
+      }
+    },
+    "volatile": {
+      "description": "Bytes of the region that may change between two reads of an idle radio. A whole-image compare leaves them out. The file offset of a range is the region offset plus the range offset.",
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "ranges"
+      ],
+      "properties": {
+        "ranges": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "offset",
+              "size",
+              "name"
+            ],
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes from the start of the region."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true
       }
     },
     "record": {

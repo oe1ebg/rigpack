@@ -15,8 +15,10 @@ use rigpack_codec::diff::DiffOptions;
 use rigpack_codec::format::walker::{b64z_decode, b64z_encode, hex};
 use rigpack_codec::normalise;
 use rigpack_codec::secrets::SecretsSource;
-use rigpack_codec::{ExportMode, ExportOptions, ImportOptions, Kit};
-use rigpack_pack_toyclone::{toyclone_spec, TOYCLONE};
+use rigpack_codec::{
+    volatile_spans, ExportMode, ExportOptions, Format, ImportOptions, Kit, VolatileSpan,
+};
+use rigpack_pack_toyclone::{toyclone_spec, TcImage, TOYCLONE};
 
 static KIT: Kit = Kit::new(&[&TOYCLONE]);
 
@@ -492,4 +494,33 @@ fn the_manifest_lists_every_file_with_its_hash() {
         seen, on_disk,
         "every file under conformance/toyclone is in the manifest"
     );
+}
+
+#[test]
+fn volatile_bytes_are_listed_and_never_touch_parse_build_or_check() {
+    let path = root().join("files").join("image_a_basic.tcimg");
+    let bytes = fs::read(&path).unwrap();
+    let regions = TcImage.regions(toyclone_spec(), &bytes).unwrap();
+    let spans = volatile_spans(&regions);
+    assert_eq!(
+        spans,
+        [VolatileSpan {
+            region: "tc_image.spare".into(),
+            name: "idle_counter".into(),
+            offset: 1718,
+            size: 4,
+        }]
+    );
+    let before = rows(&KIT.check(&bytes).unwrap());
+    let mut changed = bytes.clone();
+    for b in &mut changed[1718..1722] {
+        *b = b.wrapping_add(0x5b) ^ 0xa5;
+    }
+    assert_ne!(changed, bytes);
+    let parsed = KIT.parse(&changed).unwrap();
+    assert_eq!(KIT.build(&parsed).unwrap(), changed, "parse -> build");
+    assert_eq!(rows(&KIT.check(&changed).unwrap()), before);
+    // layout b has no volatile range
+    let b = fs::read(root().join("files").join("image_b_basic.tcimg")).unwrap();
+    assert!(volatile_spans(&TcImage.regions(toyclone_spec(), &b).unwrap()).is_empty());
 }

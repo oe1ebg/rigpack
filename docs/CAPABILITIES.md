@@ -33,7 +33,7 @@ hook and a pack implements the mechanism).
 | F20 | Diff by meaning, matched by name, independent of record positions | codec | R5 | K1 | toyclone diff | covered |
 | F21 | Large raw blocks carried compressed and encoded in a lossless document | codec | R5 | K1 | toyclone container | covered |
 | F22 | Model detection with a status: verified, known but unverified (with a warning), unknown | codec | R6, R7 | K1 | toyclone unverified model | covered |
-| F23 | Volatile byte ranges: bytes that change between two reads of an idle radio, left out of whole-image compares | codec, io | R5, R10 | K1 catch-up, K2 | toyclone image, fake radio read-back | planned |
+| F23 | Volatile byte ranges: bytes that change between two reads of an idle radio, left out of whole-image compares | codec, io | R5, R10 | K1 catch-up, K2 | toyclone image (volatile range in the spare region), fake radio read-back (K2: the read-back compare, R10, uses it) | covered |
 
 ## Radio protocols
 
