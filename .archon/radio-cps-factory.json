@@ -16,8 +16,8 @@
     "tools/check_deny_list.py",
     "tools/check_no_radio_data.py",
     ".pre-commit-config.yaml",
-    ".github/*",
-    ".archon/*"
+    ".github/**",
+    ".archon/**"
   ],
   "safety_paths": [
     "crates/rigpack-proto/src/gate/**",
