@@ -1,0 +1,22 @@
+[package]
+name = "rigpack-proto"
+description = "Sans-IO protocol machines of rigpack: framers, a block-clone machine and a live-memory machine, driven by a pack's protocol.json"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# a small synthetic demo protocol (made-up facts) for the tests of this crate
+testkit = []
+# integration tier (SPEC R16): none yet in this crate; the toyclone pack replays the recorded sequences
+integration = []
+
+[dependencies]
+rigpack-spec = { path = "../rigpack-spec" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

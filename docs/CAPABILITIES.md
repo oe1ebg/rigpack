@@ -39,9 +39,9 @@ hook and a pack implements the mechanism).
 
 | # | Mechanism | Layer | Requirement | Milestone | Toy test | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Text commands with a terminator: identity, live get and set of single items, menu items | proto | R8 (live memory) | K2 | toyclone live | planned |
-| P2 | Block frames with address, length, key or checksum over a serial byte stream | proto | R8 (block clone) | K2 | toyclone clone | planned |
-| P3 | Clone transfer of a whole image as one stream | proto | R8 | K2 | toyclone clone | planned |
+| P1 | Text commands with a terminator: identity, live get and set of single items, menu items | proto | R8 (live memory) | K2 | toyclone live: sequences `live_get` and `live_set` (`conformance/toyclone/proto/`), tests `packs/toyclone/tests/integration/proto.rs` and `rigpack-proto` `tests::live` | covered |
+| P2 | Block frames with address, length, key or checksum over a serial byte stream | proto | R8 (block clone) | K2 | toyclone clone: sequences `clone_read`, `clone_write` and the five `error_*` (`conformance/toyclone/proto/`), tests `packs/toyclone/tests/integration/proto.rs` and `rigpack-proto` `tests::clone` | covered |
+| P3 | Clone transfer of a whole image as one stream | proto | R8 | K2 | toyclone clone: `the_clone_sequences_cover_the_whole_image` | covered |
 | P4 | Binary packets with a header, length and checksum over USB bulk transfers | proto, io | R8, R10 | K2 | toypacket session | planned |
 | P5 | Enter and leave a programming mode, optionally with a password | proto | R8 | K2 | toypacket session | planned |
 | P6 | Serial rate search and rate change in a session | io | R10 | K2 | toyclone link | planned |
@@ -55,4 +55,4 @@ hook and a pack implements the mechanism).
 | P14 | A second device identity for a maintenance mode, refused by the read and write paths | io, proto | R9, R10 | K2 | toypacket identity | planned |
 | P15 | Reconnect after the radio restarts or the device enumerates again | io | R10 | K2 | fake radio disconnect | planned |
 | P16 | A closing command after a write (save, restart) that the write set must name | proto | R8, R9 | K2 | toyclone write | planned |
-| P17 | Operator hints per protocol sequence: what the person at the radio does, in order, shown by every shell | proto, shells | R8, R13, R15 | K2 | toyclone clone sequence | planned |
+| P17 | Operator hints per protocol sequence: what the person at the radio does, in order, shown by every shell | proto, shells | R8, R13, R15 | K2 | toyclone clone sequences: `the_clone_sequences_carry_operator_hints` | covered |

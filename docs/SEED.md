@@ -1,7 +1,7 @@
 # Seed
 
 The kit's first code is a copy of the radio-neutral modules of jayt, generalised (SPEC R2, ADR 0004, ADR 0010).
-This file covers the codec layer. The comms layer (K2) and the shell layer (K3) get their own seed SHA here.
+This file covers the codec layer first, then the comms layer (K2, part 1). The shell layer (K3) gets its own seed SHA here.
 The freeze and the switchover steps per layer are in [SWITCHOVER.md](SWITCHOVER.md).
 
 - **Source:** jayt at commit `645c729`, read with `git show` from the sibling repository. No history was copied.
@@ -72,6 +72,7 @@ The freeze and the switchover steps per layer are in [SWITCHOVER.md](SWITCHOVER.
 - Schemas: `fields` (`empty_text`, `count_from`, region `doc_form`, `bit_order: msb0`), `version` (`models`) and
   `document` (`b64z` in an `unknown_hex` entry) moved to 0.1.1. Dictionaries that say 0.1.0 stay valid (before 1.0 the
   minor must match, the patch may differ).
+- Schema `protocol` moved to 0.1.1 for the sequence `hints` (operator hints). Dictionaries at 0.1.0 stay valid.
 - Schema `fields` moved to 0.1.2 for the region `volatile` object (F23). Dictionaries at 0.1.0 and 0.1.1 stay valid.
 
 ## Radio-flavoured behaviour that was changed
@@ -139,3 +140,42 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 | field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Ported: capability F23, fields schema 0.1.2; the read-back compare (R10) uses it in K2. |
 | `protocol.schema.json`: operator hints | radio-neutral | Planned with P17, K2. |
 | `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Ported: the detect and check-report shapes as kit schemas `detect.schema.json` and `check_report.schema.json` 0.1.0, with `ok` (no error finding) added to the check report. Left out: `image_state` and `sd_kind` (radio-specific; the general form is the `attributes` map), the CLI line shapes with `file` (R13, K3), the absent-key-as-null convention and the strict-mode meaning of `ok` (binding API, R12, K3). Planned: `binding_api`, diff, dump, info, convert, build result, machine results and MCP results (R12, K3). |
+
+## Comms layer (K2)
+
+The radio-neutral protocol framework of jayt, generalised (SPEC R2, R8, ADR 0010). This is part 1 of K2: the machines,
+the framers and the protocol schema. The gate, the write policy and the I/O crate follow in part 2.
+
+- **Source:** jayt at commit `ab883f2` (2026-11-22), read with `git show` from the sibling repository. No history was copied
+  and the jayt tree was not written.
+- **Method:** only the five files below were used as sources. The ideas were kept (sans-IO machines, events in and
+  actions out, one wait in force, timings from the spec, a shared receive buffer) and the code was rewritten around
+  a generic `Machine` trait, three framers and two machine kinds. Every command string, terminator, model code,
+  baud table and frame layout of a real radio was left out or turned into data (`protocol.json`). The unit tests are new:
+  they use a synthetic demo protocol (`crates/rigpack-proto/src/testkit.rs`).
+
+### Mapping (comms)
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `crates/jayt-core/src/protocol/frames.rs` | `crates/rigpack-proto/src/framer.rs`, `crates/rigpack-proto/src/plan.rs` | The per-radio frame codecs were dropped. What stays is the idea of a frame cut from a byte stream: three pluggable framers (terminator, length-prefixed, fixed-size) chosen by the spec's `framing` entry. |
+| `crates/jayt-core/src/protocol/mod.rs` | `crates/rigpack-proto/src/lib.rs` | Module list and re-exports. The `gate` module and its re-exports are left out until the gate change. |
+| (new, no jayt source) | `crates/rigpack-proto/src/error.rs` | New file. The error type `ProtoError` of the comms layer (plan loading and machine failures). |
+| `crates/jayt-core/src/protocol/session/mod.rs` | `crates/rigpack-proto/src/action.rs`, `crates/rigpack-proto/src/machine.rs` | The `Machine` trait and the actions. `Send` carries plain frame bytes (jayt's `Sent` is made by the gate); `Wait` is a deadline on the caller's clock instead of a countdown; `Configure` replaces the baud action; the backup is `SaveBackup` without a callback. Failure reasons are a closed enum with stable codes. |
+| `crates/jayt-core/src/protocol/session/io.rs` | `crates/rigpack-proto/src/machine.rs`, `crates/rigpack-proto/src/block_clone.rs`, `crates/rigpack-proto/src/live_memory.rs` | The shared core (framer, the wait in force, the way a run ends) and two generic machine kinds. The per-radio flows became pack hooks. |
+| `crates/jayt-core/src/protocol/session/params.rs` | `crates/rigpack-proto/src/plan.rs`, `spec/schema/protocol.schema.json`, `packs/toyclone/spec/protocol.json` | Timings and plans are read from `protocol.json` (kit schema 0.1.0) and validated at load. Nothing is searched by the text of a step. |
+| (new, no jayt source) | `crates/rigpack-proto/src/testkit.rs` | New file. The synthetic demo protocol the unit tests use (feature `testkit` or tests). |
+| (new, no jayt source) | `crates/rigpack-proto/src/tests/mod.rs`, `crates/rigpack-proto/src/tests/plan.rs`, `crates/rigpack-proto/src/tests/clone.rs`, `crates/rigpack-proto/src/tests/framer.rs`, `crates/rigpack-proto/src/tests/live.rs` | New files. Unit-test modules for the plan loader, the block-clone machine, the framers and the live-memory machine. They are written new and use the synthetic demo protocol only. |
+
+### Not seeded
+
+- The per-radio session modules (one per radio family). They are radio-specific; the generic parts are in the machine kinds above.
+- `protocol/gate.rs` and the image-level write policy: deferred to the gate change (SPEC R9). Until then no gate key is accepted in `protocol.json`.
+- The operator hints of the sequences (capability P17) and the rate search and rate change (P6): later parts of K2.
+- All jayt tests that use a real-radio spec or fixture.
+
+### Catch-up and freeze
+
+The comms layer is not frozen in jayt yet. The catch-up with jayt's changes since `ab883f2` and the freeze (ADR 0010) happen
+after the gate is seeded, because the layer is only complete with it.
+

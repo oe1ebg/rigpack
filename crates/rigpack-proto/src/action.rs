@@ -1,0 +1,161 @@
+//! What a machine returns: the [`Action`]s, the [`Outcome`] of a finished run and the [`Failure`] of a failed one.
+
+use std::fmt;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// A point in time or a span, in milliseconds on the caller's monotonic clock. The machines never read a clock.
+pub type Millis = u64;
+
+/// Parity of the serial line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Parity {
+    /// No parity bit.
+    None,
+    /// Even parity.
+    Even,
+    /// Odd parity.
+    Odd,
+}
+
+/// The settings of the serial line a run needs (the `transport` of `protocol.json`). A machine hands them to the
+/// caller in [`Action::Configure`]; the caller applies them to its own port.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TransportSettings {
+    /// Bits per second.
+    pub rate: u32,
+    /// Data bits per character.
+    pub data_bits: u8,
+    /// Parity.
+    pub parity: Parity,
+    /// Stop bits.
+    pub stop_bits: u8,
+    /// Pause the caller keeps between two sent frames, in milliseconds.
+    pub inter_frame_ms: Millis,
+}
+
+/// Why a run failed. A closed list with stable codes ([`Reason::code`]); `docs/PACKS.md` has the same table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reason {
+    /// A deadline passed with no complete answer and nothing buffered.
+    Timeout,
+    /// The radio refused a frame.
+    Nak,
+    /// A deadline passed with a partial answer buffered.
+    ShortAnswer,
+    /// The checksum of an answer is wrong.
+    Checksum,
+    /// The caller reported that the radio is gone.
+    Disconnected,
+    /// A complete answer of the wrong form, or of the wrong ident.
+    UnexpectedAnswer,
+    /// The image to write does not have the size of the plan.
+    ImageSize,
+}
+
+impl Reason {
+    /// Every reason, in the order of the documentation.
+    pub const ALL: [Reason; 7] = [
+        Reason::Timeout,
+        Reason::Nak,
+        Reason::ShortAnswer,
+        Reason::Checksum,
+        Reason::Disconnected,
+        Reason::UnexpectedAnswer,
+        Reason::ImageSize,
+    ];
+
+    /// The stable code: `timeout`, `nak`, `short-answer`, `checksum`, `disconnected`, `unexpected-answer` or
+    /// `image-size`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Reason::Timeout => "timeout",
+            Reason::Nak => "nak",
+            Reason::ShortAnswer => "short-answer",
+            Reason::Checksum => "checksum",
+            Reason::Disconnected => "disconnected",
+            Reason::UnexpectedAnswer => "unexpected-answer",
+            Reason::ImageSize => "image-size",
+        }
+    }
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+/// A failed run: the reason, the step it happened in and, where it applies, the block address or the item key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// Why.
+    pub reason: Reason,
+    /// The step (the region name of the protocol) the run was in.
+    pub step: String,
+    /// The block address, for a block step.
+    pub address: Option<u32>,
+    /// The item key, for a live step.
+    pub key: Option<String>,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} in step {}", self.reason, self.step)?;
+        if let Some(a) = self.address {
+            write!(f, " at address {a:#06x}")?;
+        }
+        if let Some(k) = &self.key {
+            write!(f, " (item {k})")?;
+        }
+        Ok(())
+    }
+}
+
+/// The result of a run that succeeded.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// A clone read: the image.
+    Image(Vec<u8>),
+    /// A live get: the values, in request order.
+    Values(Vec<(String, Value)>),
+    /// A clone write or a live set that every answer accepted.
+    Completed,
+}
+
+/// One thing the caller has to do. A call into a machine returns these in order.
+///
+/// Order rules: a run starts with at most one `Configure`, before the first `Send`; every `Send` is followed in the
+/// same list by a `Wait`; `Progress` comes before the `Send` of the next step; a run ends with exactly one `Done` or
+/// `Failed`, and the machine returns nothing after it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Apply these serial settings before anything is sent.
+    Configure(TransportSettings),
+    /// Frame bytes the machine wants sent.
+    ///
+    /// These are plain frame bytes, not a transport value.
+    /// Only the gate may turn frame bytes into transport values (SPEC R9, the next change).
+    /// Until then nothing sends them to a device.
+    Send(Vec<u8>),
+    /// From now on the machine waits for input until this deadline, on the caller's monotonic clock in
+    /// milliseconds. If nothing completes by then, the caller calls `tick`. Only the last `Wait` is in force.
+    Wait(Millis),
+    /// How far the run is: the step, blocks or items done and the total. It changes nothing that is sent.
+    Progress {
+        /// The step.
+        step: String,
+        /// Done so far.
+        done: usize,
+        /// In total.
+        total: usize,
+    },
+    /// The write run holds the full backup it read. The caller stores it; no write frame is emitted before this.
+    SaveBackup(Vec<u8>),
+    /// The run ended well. The last action.
+    Done(Outcome),
+    /// The run failed. The last action; no `Send` follows it.
+    Failed(Failure),
+}
