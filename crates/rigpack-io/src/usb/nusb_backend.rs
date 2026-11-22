@@ -1,0 +1,156 @@
+//! The only file that forwards to the `nusb` crate: device listing, open, claim, bulk transfers and reset. It holds
+//! no logic beyond forwarding and the mapping of errors (excluded from the coverage floor, see
+//! `tools/coverage_floors.json`; the fake backend serves every test).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
+use nusb::{Device, DeviceInfo, Endpoint, Interface, MaybeFuture};
+use rigpack_proto::Millis;
+
+use super::{DeviceEntry, UsbBackend, UsbDevice};
+use crate::error::{IoError, Result};
+
+/// The system's USB stack. A listed device is kept by the number of its listing, so that `open` opens the one that
+/// was found.
+#[derive(Default)]
+pub(crate) struct NusbBackend {
+    listed: Vec<DeviceInfo>,
+}
+
+fn map_error(operation: &str, e: nusb::Error) -> IoError {
+    match e.kind() {
+        nusb::ErrorKind::Disconnected => IoError::Disconnected,
+        _ => IoError::Io {
+            operation: operation.to_string(),
+            source: e.into(),
+        },
+    }
+}
+
+fn map_transfer(operation: &str, e: TransferError) -> IoError {
+    match e {
+        TransferError::Cancelled => IoError::Timeout,
+        TransferError::Disconnected => IoError::Disconnected,
+        other => IoError::Io {
+            operation: operation.to_string(),
+            source: std::io::Error::other(other.to_string()),
+        },
+    }
+}
+
+impl UsbBackend for NusbBackend {
+    fn list(&mut self) -> Result<Vec<DeviceEntry>> {
+        self.listed = nusb::list_devices()
+            .wait()
+            .map_err(|e| map_error("list devices", e))?
+            .collect();
+        Ok(self
+            .listed
+            .iter()
+            .enumerate()
+            .map(|(i, d)| DeviceEntry {
+                address: i as u64,
+                vendor_id: d.vendor_id(),
+                product_id: d.product_id(),
+            })
+            .collect())
+    }
+
+    fn open(&mut self, address: u64) -> Result<Box<dyn UsbDevice>> {
+        let info = usize::try_from(address)
+            .ok()
+            .and_then(|i| self.listed.get(i))
+            .ok_or(IoError::Disconnected)?;
+        let device = info.open().wait().map_err(|e| map_error("open", e))?;
+        Ok(Box::new(NusbDevice {
+            device,
+            interface: None,
+            out: HashMap::new(),
+            inn: HashMap::new(),
+            start: Instant::now(),
+        }))
+    }
+}
+
+struct NusbDevice {
+    device: Device,
+    interface: Option<Interface>,
+    out: HashMap<u8, Endpoint<Bulk, Out>>,
+    inn: HashMap<u8, Endpoint<Bulk, In>>,
+    start: Instant,
+}
+
+impl NusbDevice {
+    fn interface(&self) -> Result<&Interface> {
+        self.interface
+            .as_ref()
+            .ok_or_else(|| IoError::Unsupported("no interface is claimed".to_string()))
+    }
+}
+
+impl UsbDevice for NusbDevice {
+    fn set_configuration(&mut self, configuration: u8) -> Result<()> {
+        self.device
+            .set_configuration(configuration)
+            .wait()
+            .map_err(|e| map_error("set configuration", e))
+    }
+
+    fn claim(&mut self, interface: u8) -> Result<()> {
+        let i = self
+            .device
+            .claim_interface(interface)
+            .wait()
+            .map_err(|e| map_error("claim interface", e))?;
+        self.interface = Some(i);
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.device
+            .reset()
+            .wait()
+            .map_err(|e| map_error("reset", e))
+    }
+
+    fn max_packet_size(&mut self, endpoint: u8) -> Result<usize> {
+        if !self.out.contains_key(&endpoint) {
+            let ep = self
+                .interface()?
+                .endpoint::<Bulk, Out>(endpoint)
+                .map_err(|e| map_error("open endpoint", e))?;
+            self.out.insert(endpoint, ep);
+        }
+        Ok(self.out[&endpoint].max_packet_size())
+    }
+
+    fn bulk_out(&mut self, endpoint: u8, data: &[u8], timeout: Millis) -> Result<()> {
+        self.max_packet_size(endpoint)?;
+        let ep = self.out.get_mut(&endpoint).expect("opened above");
+        let c = ep.transfer_blocking(Buffer::from(data), Duration::from_millis(timeout));
+        c.status.map_err(|e| map_transfer("write", e))
+    }
+
+    fn bulk_in(&mut self, endpoint: u8, buffer_size: usize, timeout: Millis) -> Result<Vec<u8>> {
+        if !self.inn.contains_key(&endpoint) {
+            let ep = self
+                .interface()?
+                .endpoint::<Bulk, In>(endpoint)
+                .map_err(|e| map_error("open endpoint", e))?;
+            self.inn.insert(endpoint, ep);
+        }
+        let ep = self.inn.get_mut(&endpoint).expect("opened above");
+        // an IN buffer is a multiple of the max packet size
+        let mps = ep.max_packet_size().max(1);
+        let len = buffer_size.div_ceil(mps) * mps;
+        let c = ep.transfer_blocking(Buffer::new(len), Duration::from_millis(timeout));
+        c.status.map_err(|e| map_transfer("read", e))?;
+        Ok(c.buffer[..c.actual_len].to_vec())
+    }
+
+    fn now(&self) -> Millis {
+        Millis::try_from(self.start.elapsed().as_millis()).unwrap_or(Millis::MAX)
+    }
+}

@@ -241,6 +241,36 @@ the block address or the item key.
 | `unexpected-answer` | A complete answer of the wrong form or ident (or a frame that the framing cannot cut). |
 | `image-size` | The image to write does not have the size of the plan. |
 
+### USB settings (schema 0.3.0)
+
+A pack whose radio talks over USB bulk endpoints adds the optional `usb` object to `protocol.json` (schema
+`protocol.schema.json` 0.3.0; the serial `transport` object stays required). `rigpack-proto` loads it into
+`UsbSettings`; `rigpack-io` (feature `usb`) opens the device with it. A dictionary must follow the kit's minor version
+before 1.0, so a 0.2.0 dictionary moves to 0.3.0 with no other change. A made-up example (ids and endpoints are
+guesses, `[?]`):
+
+```json
+"usb": {
+  "match": {"vendor_id": 4660, "product_id": 22136},
+  "interface": 0,
+  "endpoint_out": 2,
+  "endpoint_in": 129,
+  "in_buffer_size": 64,
+  "send_timeout_ms": 500,
+  "recv_timeout_ms": 500,
+  "zero_length_packets": false,
+  "reset_on_start": false,
+  "reenumeration": {"attempts": 3, "interval_ms": 200},
+  "evidence": "?",
+  "source": ["capture"]
+}
+```
+
+`endpoint_out` has the direction bit clear (1..15), `endpoint_in` has it set (0x81..0x8F, written as decimal in
+JSON); `in_buffer_size` is at least 1. `zero_length_packets` and `reset_on_start` default to false; without
+`reenumeration` the opener makes one search. If the radio's USB bridge needs more than configuration, claim and reset,
+the product or pack supplies a `UsbAdapter` at compile time; the kit has no bridge-chip adapter.
+
 ### The made-up protocol of toyclone
 
 `packs/toyclone/spec/protocol.json` defines it; this is a description, not a second definition. The serial line is

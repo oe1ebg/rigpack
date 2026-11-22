@@ -7,6 +7,7 @@
 //!   injection and several ways to deliver bytes.
 //! * [`transcript`]: the transcript format (`spec/schema/transcript.schema.json`), load, save and replay.
 //! * [`capture`]: a recorder and a debug capture, with the gate's verdict for each sent frame (P12).
+//! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
 //! * [`hex`]: the hex encoding of both.
 //!
 //! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
@@ -22,6 +23,8 @@ pub mod hex;
 pub mod serial;
 pub mod transcript;
 pub mod transport;
+#[cfg(feature = "usb")]
+pub mod usb;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
@@ -34,7 +37,7 @@ pub use fake::{
 pub use hex::HexError;
 pub use serial::{SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Transcript};
-pub use transport::{Control, Opener, PacketTransport, StreamTransport};
+pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 
 #[cfg(test)]
 mod tests;

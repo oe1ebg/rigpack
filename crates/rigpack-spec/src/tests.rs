@@ -781,7 +781,7 @@ fn protocol_json() -> Value {
         v
     };
     json!({
-        "schema_version": "0.2.0",
+        "schema_version": "0.3.0",
         "spec_version": "1.0.0",
         "transport": with_mark(json!({"rate": 9600, "data_bits": 8, "parity": "none", "stop_bits": 1, "inter_frame_ms": 0})),
         "framings": [with_mark(json!({"key": "line", "kind": "terminator", "terminator": "0a", "max_length": 16}))],

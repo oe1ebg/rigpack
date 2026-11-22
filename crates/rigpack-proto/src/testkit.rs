@@ -20,7 +20,7 @@ use crate::write_policy::{ApprovedImage, ImagePolicy, Resolver};
 /// The demo `protocol.json` (schema 0.2.0, with gate rules and an image policy), compiled in as the demo pack type's
 /// dictionary.
 pub const DEMO_PROTOCOL: &str = r#"{
- "schema_version": "0.2.0",
+ "schema_version": "0.3.0",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 9600,

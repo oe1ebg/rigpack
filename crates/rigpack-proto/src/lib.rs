@@ -6,6 +6,7 @@
 //! * [`framer`]: the terminator, length-prefixed and fixed-size framers the spec's `framing` entries choose.
 //! * [`plan`]: `protocol.json` parsed once ([`Protocol`]): transport settings, framings, steps with their timeouts,
 //!   sequences, the block plan and the live items.
+//! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0).
 //! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
@@ -41,6 +42,7 @@ pub mod gate;
 pub mod live_memory;
 pub mod machine;
 pub mod plan;
+pub mod usb_settings;
 pub mod write_policy;
 
 #[cfg(any(test, feature = "testkit"))]
@@ -58,6 +60,7 @@ pub use gate::{
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
 pub use plan::{Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol};
+pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 
 #[cfg(test)]

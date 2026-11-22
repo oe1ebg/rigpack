@@ -5,13 +5,16 @@
 //! through a test-only harness that gates every send with the toyclone gate of the machine's path. Injected
 //! errors end in their documented failure reasons, and a capture of a run parses back into a transcript. The driver
 //! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`), and a disconnect ends a driver session
-//! whatever the machine answers (`disconnect.rs`).
+//! whatever the machine answers (`disconnect.rs`). With the `usb` feature, the USB packet transport and its opener run over
+//! a fake backend (`usb.rs`).
 
 #![cfg(feature = "integration")]
 
 mod disconnect;
 mod driver;
 mod harness;
+#[cfg(feature = "usb")]
+mod usb;
 
 use std::fs;
 use std::path::{Path, PathBuf};

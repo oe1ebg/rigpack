@@ -1,0 +1,121 @@
+//! [`UsbPacketTransport`]: the packet transport over a USB device's bulk endpoints.
+
+use std::rc::Rc;
+
+use rigpack_proto::{GatedFrame, Millis, UsbSettings};
+
+use super::{UsbAdapter, UsbDevice, UsbOperation};
+use crate::error::{IoError, Result};
+use crate::transport::{Control, PacketTransport};
+
+/// One gated frame is one bulk OUT transfer; one receive is one bulk IN transfer.
+pub struct UsbPacketTransport {
+    device: Box<dyn UsbDevice>,
+    settings: UsbSettings,
+    adapter: Rc<dyn UsbAdapter>,
+    recv_timeout: Millis,
+    out_packet_size: Option<usize>,
+    started: bool,
+    dead: bool,
+}
+
+impl UsbPacketTransport {
+    /// A transport over an opened device whose interface is claimed.
+    pub(crate) fn new(
+        device: Box<dyn UsbDevice>,
+        settings: UsbSettings,
+        adapter: Rc<dyn UsbAdapter>,
+    ) -> UsbPacketTransport {
+        UsbPacketTransport {
+            device,
+            recv_timeout: settings.recv_timeout_ms,
+            settings,
+            adapter,
+            out_packet_size: None,
+            started: false,
+            dead: false,
+        }
+    }
+
+    /// Run a device call; a disconnect ends the transport for good (nothing is sent on a dead link).
+    fn guarded<T>(&mut self, call: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.dead {
+            return Err(IoError::Disconnected);
+        }
+        let r = call(self);
+        if matches!(r, Err(IoError::Disconnected)) {
+            self.dead = true;
+        }
+        r
+    }
+
+    pub(crate) fn run(&mut self, op: UsbOperation) -> Result<()> {
+        match op {
+            UsbOperation::SetConfiguration(c) => self.device.set_configuration(c),
+            UsbOperation::ClaimInterface(i) => self.device.claim(i),
+            UsbOperation::Reset => self.device.reset(),
+            UsbOperation::RecvTimeout(ms) => {
+                self.recv_timeout = ms;
+                Ok(())
+            }
+        }
+    }
+}
+
+impl PacketTransport for UsbPacketTransport {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        self.guarded(|t| {
+            if !t.started {
+                t.started = true;
+                if t.settings.reset_on_start {
+                    t.device.reset()?;
+                }
+            }
+            let bytes = frame.bytes();
+            let (ep, timeout) = (t.settings.endpoint_out, t.settings.send_timeout_ms);
+            t.device.bulk_out(ep, bytes, timeout)?;
+            if t.settings.zero_length_packets && !bytes.is_empty() {
+                let size = match t.out_packet_size {
+                    Some(size) => size,
+                    None => {
+                        let size = t.device.max_packet_size(ep)?;
+                        t.out_packet_size = Some(size);
+                        size
+                    }
+                };
+                if bytes.len().is_multiple_of(size) {
+                    t.device.bulk_out(ep, &[], timeout)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+        self.guarded(|t| {
+            let timeout = if timeout == 0 {
+                t.recv_timeout
+            } else {
+                timeout
+            };
+            let mut packet =
+                t.device
+                    .bulk_in(t.settings.endpoint_in, t.settings.in_buffer_size, timeout)?;
+            packet.truncate(max_len);
+            Ok(packet)
+        })
+    }
+
+    fn now(&self) -> Millis {
+        self.device.now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        let op = self.adapter.operation(&control)?;
+        self.guarded(|t| t.run(op))
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.guarded(|t| t.device.reset())
+    }
+}

@@ -56,10 +56,18 @@ step "rust"
 if [ -f Cargo.toml ]; then
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --all-features -- -D warnings
+  # without the usb feature (the default build) rigpack-io compiles on its own and does not depend on nusb
+  cargo clippy -p rigpack-io --all-targets -- -D warnings
+  DEFAULT_TREE=$(cargo tree -p rigpack-io -e normal --prefix none)
+  if grep -q '^nusb ' <<<"$DEFAULT_TREE"; then
+    echo "error: the default-feature dependency tree of rigpack-io contains nusb (it belongs behind the usb feature)" >&2
+    exit 1
+  fi
   if [ "$COVERAGE" = 1 ]; then
     # one measured run over the selected tiers (unit, plus integration when asked) -> one lcov. Floors: tools/coverage_floors.json
     mkdir -p coverage; rm -f coverage/rust.lcov
-    if [ "$INTEGRATION" = 1 ]; then FEAT=(--features integration); else FEAT=(); fi
+    # the usb feature is on, so that crates/rigpack-io/src/usb is measured
+    if [ "$INTEGRATION" = 1 ]; then FEAT=(--features integration,usb); else FEAT=(--features usb); fi
     eval "$(uv run -q tools/install_dev_tools.py --llvm-env)"  # a Rust without llvm-tools: point cargo-llvm-cov at a matching LLVM
     # no stdin: an install prompt of cargo-llvm-cov fails the step instead of hanging it
     cargo llvm-cov --workspace ${FEAT[@]+"${FEAT[@]}"} --lcov --output-path coverage/rust.lcov </dev/null
@@ -69,6 +77,9 @@ if [ -f Cargo.toml ]; then
   else
     cargo test --workspace
     if [ "$INTEGRATION" = 1 ]; then cargo test --workspace --features integration; fi
+    # the USB packet transport (ADR 0013): rigpack-io's tests with the off-by-default usb feature
+    cargo test -p rigpack-io --features usb
+    if [ "$INTEGRATION" = 1 ]; then cargo test -p rigpack-io --features integration,usb; fi
   fi
 else skip "no Cargo workspace yet"; fi
 
