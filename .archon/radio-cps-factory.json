@@ -19,9 +19,21 @@
     ".github/*",
     ".archon/*"
   ],
-  "safety_paths": [],
+  "safety_paths": [
+    "crates/rigpack-proto/src/gate/**",
+    "crates/rigpack-proto/src/gate.rs",
+    "crates/rigpack-proto/src/write_policy/**",
+    "crates/rigpack-proto/src/write_policy.rs",
+    "crates/rigpack-io/src/driver/**",
+    "crates/rigpack-io/src/driver.rs",
+    "tools/protocol_gate*.py"
+  ],
   "safety_requirements": ["G3"],
   "deny_list_env": ["RIGPACK_DENY_LIST"],
+  "oracles": [
+    {"id": "a", "source_env": "RIGPACK_ORACLE_A", "fixtures": [], "checks": []},
+    {"id": "b", "source_env": "RIGPACK_ORACLE_B", "fixtures": [], "checks": []}
+  ],
   "allow_device_access": false,
   "max_rounds": 4,
   "min_free_gb": 30,
