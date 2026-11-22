@@ -120,4 +120,46 @@ mod tests {
             .to_string();
         assert!(many.contains("more than one format (a/x, b/y)"), "{many}");
     }
+
+    fn detect_valid(v: &serde_json::Value) -> Result<()> {
+        rigpack_spec::schema::validate("detect.schema.json", v, "detect result")
+    }
+
+    #[test]
+    fn serialised_detections_follow_the_detect_schema() {
+        use crate::testkit::demo_spec;
+        let spec = demo_spec();
+        let mut d = Detected::new("f", "l", "R", 3);
+        d.pack = "demo".into();
+        detect_valid(&serde_json::to_value(&d).unwrap()).unwrap();
+        for (code, status) in [("D1", "verified"), ("D2", "unverified"), ("ZZ", "unknown")] {
+            let mut d = d.clone().with_model(spec, code, 5);
+            d.attributes.insert("marker".into(), "x".into());
+            d.notes.push("a note".into());
+            let j = serde_json::to_value(&d).unwrap();
+            assert_eq!(j["model_status"], status);
+            detect_valid(&j).unwrap();
+        }
+    }
+
+    #[test]
+    fn malformed_detections_fail_the_detect_schema() {
+        use crate::testkit::demo_spec;
+        let mut d = Detected::new("f", "l", "R", 3).with_model(demo_spec(), "D1", 5);
+        d.pack = "demo".into();
+        let v = serde_json::to_value(&d).unwrap();
+        detect_valid(&v).unwrap();
+        let mut extra = v.clone();
+        extra["image_state"] = serde_json::json!("x");
+        assert!(detect_valid(&extra).is_err());
+        let mut null_model = v.clone();
+        null_model["model"] = serde_json::Value::Null;
+        assert!(detect_valid(&null_model).is_err());
+        let mut no_attrs = v.clone();
+        no_attrs.as_object_mut().unwrap().remove("attributes");
+        assert!(detect_valid(&no_attrs).is_err());
+        let mut bad_attr = v.clone();
+        bad_attr["attributes"] = serde_json::json!({"k": 1});
+        assert!(detect_valid(&bad_attr).is_err());
+    }
 }

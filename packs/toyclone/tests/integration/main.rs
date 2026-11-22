@@ -333,6 +333,51 @@ fn check_reports_exactly_the_expected_findings_on_every_fixture_and_mutant() {
     }
 }
 
+fn assert_schema(schema: &str, v: &Value, what: &str) {
+    rigpack_spec::schema::validate(schema, v, what).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn assert_report(report: &rigpack_codec::Report, what: &str) {
+    let v = serde_json::to_value(report).unwrap();
+    assert_schema("check_report.schema.json", &v, what);
+    let no_error = report
+        .findings
+        .iter()
+        .all(|f| f.severity != rigpack_codec::Severity::Error);
+    assert_eq!(v["ok"], no_error, "{what}");
+    assert_eq!(report.ok(), report.errors() == 0, "{what}");
+}
+
+#[test]
+fn detect_results_and_check_reports_follow_the_kit_result_schemas() {
+    let mut count = 0;
+    for dir in ["files", "check"] {
+        for (name, path) in fixtures(dir) {
+            let bytes = fs::read(&path).unwrap();
+            if dir == "files" {
+                let (_, _, d) = KIT.detect(&bytes).unwrap();
+                let v = serde_json::to_value(&d).unwrap();
+                assert_schema("detect.schema.json", &v, &format!("{name}: detect"));
+            }
+            assert_report(&KIT.check(&bytes).unwrap(), &format!("{dir}/{name}"));
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+    let mut docs = 0;
+    for entry in fs::read_dir(root().join("files")).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.to_string_lossy().ends_with(".plain.json") {
+            continue;
+        }
+        let report = KIT.check(&fs::read(&path).unwrap()).unwrap();
+        assert!(report.format.is_none(), "{}", path.display());
+        assert_report(&report, &path.display().to_string());
+        docs += 1;
+    }
+    assert!(docs > 0);
+}
+
 #[test]
 fn a_check_of_a_clean_fixture_has_no_round_trip_finding_and_no_notes() {
     for (name, path) in fixtures("files") {

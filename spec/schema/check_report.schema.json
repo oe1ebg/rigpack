@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/check_report.schema.json",
+  "title": "The result of check (the JSON form of a check report)",
+  "x-schema-version": "0.1.0",
+  "description": "What `check` returns for one file or document (SPEC R3, R6). `ok` is true when no finding has severity error.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "findings",
+    "notes",
+    "ok"
+  ],
+  "properties": {
+    "format": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The format key the input was identified as; null for a document."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "findings.schema.json#/$defs/finding"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Rules that were not evaluated, with the reason."
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "True when no finding has severity error."
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/detect.schema.json",
+  "title": "The result of content detection (the JSON form of a detected file)",
+  "x-schema-version": "0.1.0",
+  "description": "What `detect` returns for one input (SPEC R2, R3). Optional keys are absent when they do not apply, never null. Facts of a detector that are specific to one radio go into `attributes`, by name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "pack",
+    "format",
+    "layout",
+    "radio",
+    "size",
+    "attributes",
+    "notes"
+  ],
+  "properties": {
+    "pack": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Id of the pack whose format matched."
+    },
+    "format": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Format key of the pack's fields.json."
+    },
+    "layout": {
+      "type": "string",
+      "description": "Layout name within the format."
+    },
+    "radio": {
+      "$ref": "common.schema.json#/$defs/radio"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Size of the input in bytes."
+    },
+    "model": {
+      "type": "string",
+      "description": "The model code the file reports, if the format has one."
+    },
+    "model_status": {
+      "enum": [
+        "verified",
+        "unverified",
+        "unknown"
+      ],
+      "description": "What the pack's model list says about `model`."
+    },
+    "model_offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Offset of the model code in the file."
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Facts the detector found that a pack carries along, by name. Radio-specific detector facts go here."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Deviations from the full detection rule that do not stop identification."
+    }
+  }
+}
