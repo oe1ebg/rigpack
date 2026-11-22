@@ -3,6 +3,9 @@
 //! replayed through the pack: detection, documents, rebuild, the lossless round trip, secrets, check mutants, diff.
 //! Detection is also run with both synthetic packs in one kit: every fixture is one format of one pack.
 //!
+//! The radio side (module `radio`) replays the recorded packet sequences of `conformance/toypacket/proto/` through the
+//! machines behind the gate over rigpack-io's packet fake, and the gate corpus of `conformance/toypacket/gate/`.
+//!
 //! Run with `cargo test -p rigpack-pack-toypacket --features integration`.
 #![cfg(feature = "integration")]
 
@@ -19,6 +22,8 @@ use rigpack_codec::yaml;
 use rigpack_codec::{ExportMode, ExportOptions, Format, ImportOptions, Kit};
 use rigpack_pack_toyclone::TOYCLONE;
 use rigpack_pack_toypacket::{image, seal, tp_spec, TpImage, TOYPACKET};
+
+mod radio;
 
 static KIT: Kit = Kit::new(&[&TOYPACKET]);
 static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
@@ -604,7 +609,7 @@ fn the_manifest_lists_every_file_with_its_hash() {
         assert_eq!(row["size"], data.len(), "{rel}");
         seen += 1;
     }
-    let on_disk: usize = ["files", "check"]
+    let on_disk: usize = ["files", "check", "proto", "gate"]
         .iter()
         .map(|d| fs::read_dir(root().join(d)).unwrap().count())
         .sum();

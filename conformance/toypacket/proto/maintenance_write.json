@@ -1,0 +1,34 @@
+{
+ "description": "A radio with the maintenance identity: the write stops at the ident, nothing after the ident frame is sent.",
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a00f4"
+  },
+  {
+   "send": "a5000850037a00000000007a"
+  },
+  {
+   "at": 10,
+   "recv": "a50011d0037a007e54504d54312e30312020202006"
+  }
+ ],
+ "inputs": {
+  "image": "proto/radio_maint_edit.tpimg",
+  "radio_holds": "proto/radio_maint.tpimg"
+ },
+ "machine": "write_image",
+ "name": "maintenance_write",
+ "outcome": {
+  "failed": {
+   "address": null,
+   "key": null,
+   "reason": "unexpected-answer",
+   "step": "ident"
+  }
+ },
+ "schema_version": "0.1.0"
+}

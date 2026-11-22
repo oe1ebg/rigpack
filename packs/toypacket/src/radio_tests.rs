@@ -1,0 +1,1213 @@
+//! Unit tests of the toypacket radio side: the machines against the fake radio (every `Send` passes
+//! `Gate::gate_actions` on the path of the run before the radio sees it), the fake radio, the gate rules, the image
+//! policy, the resolver and the driver pack. Data-free: the images are built here from documents.
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Value};
+
+use rigpack_proto::{
+    Action, ApprovedImage, DriverPack, Failure, Gate, GatePath, GatedAction, Machine, Outcome,
+    PolicyRefusal, ProtoError, Protocol, Reason, Refusal, Session,
+};
+
+use crate::driver::{self, approve, identity, worst_case_stream};
+use crate::fake_radio::{FakeRadio, Fault, Reply, Who};
+use crate::gate::{locked_zones, TpGate};
+use crate::image;
+use crate::proto::{
+    self, announce_message, cmd, entry_message, message, mode, packet, protocol, read_entries,
+    read_image, write_image, PASSWORD,
+};
+use crate::seal::{compress, decompress};
+use crate::tp_codec;
+
+// ---------------------------------------------------------------------------------------------- images
+
+fn doc(zones: Value, channel_name: &str) -> Value {
+    json!({
+        "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+        "directory": [
+            {"table": "channels", "flags": 0, "record_size": 16},
+            {"table": "zones", "flags": 0, "record_size": 20},
+            {"table": "settings", "flags": 0, "record_size": 12}],
+        "channels": [
+            {"freq_khz": 446006, "name": "Home", "mode": "NFM", "power": 2, "dwell_ms": 300},
+            {"freq_khz": 145500, "name": "Rel", "mode": "FM", "power": 1, "dwell_ms": 0},
+            {"freq_khz": 433500, "name": channel_name, "mode": 7, "power": 3, "dwell_ms": 5000},
+            {"freq_khz": 118250, "name": "Air", "mode": "AM", "power": 0, "dwell_ms": 120}],
+        "zones": zones,
+        "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+    })
+}
+
+fn two_zones() -> Value {
+    json!([
+        {"name": "Local", "members": 3, "first_channel": 0, "locked": false, "depth": 2},
+        {"name": "Far", "members": 1, "first_channel": 3, "locked": true, "depth": 8}])
+}
+
+/// The image of the fake radio: 172 bytes, the size of the plan. Zone 1 is locked.
+fn base() -> Vec<u8> {
+    image::encode(&tp_codec(), &doc(two_zones(), "Dor1")).unwrap()
+}
+
+/// The same image with another name in channel 2 (inside the writable table area).
+fn edited() -> Vec<u8> {
+    image::encode(&tp_codec(), &doc(two_zones(), "Dor2")).unwrap()
+}
+
+fn with_model(image: &[u8], model: &[u8; 4]) -> Vec<u8> {
+    let mut b = image.to_vec();
+    b[4..8].copy_from_slice(model);
+    b
+}
+
+const CHANNELS_AT: usize = 56;
+const ZONES_AT: usize = 120;
+const LOCKED_ZONE_AT: usize = ZONES_AT + 20;
+
+// ---------------------------------------------------------------------------------------------- a run
+
+#[derive(Debug)]
+enum Ev {
+    Send(Vec<u8>),
+    Act(Action),
+}
+
+struct Run {
+    log: Vec<Ev>,
+    refusal: Option<Refusal>,
+}
+
+impl Run {
+    fn sent(&self) -> Vec<Vec<u8>> {
+        self.log
+            .iter()
+            .filter_map(|e| match e {
+                Ev::Send(f) => Some(f.clone()),
+                Ev::Act(_) => None,
+            })
+            .collect()
+    }
+
+    fn end(&self) -> &Action {
+        match self.log.last() {
+            Some(Ev::Act(a)) => a,
+            other => panic!("the run did not end with an action: {other:?}"),
+        }
+    }
+
+    fn failure(&self) -> &Failure {
+        match self.end() {
+            Action::Failed(f) => f,
+            other => panic!("not failed: {other:?}"),
+        }
+    }
+
+    fn acts(&self) -> Vec<&Action> {
+        self.log
+            .iter()
+            .filter_map(|e| match e {
+                Ev::Act(a) => Some(a),
+                Ev::Send(_) => None,
+            })
+            .collect()
+    }
+}
+
+fn gate(path: GatePath) -> Gate<TpGate> {
+    driver::gate(path, &[], Some("TP1A"), Some(worst_case_stream(172) as u64)).unwrap()
+}
+
+/// Drive `m` against `radio` through `gate`: the machine's actions pass the gate, the gated frames go to the fake,
+/// the answers come back in chunks of `chunk` bytes (0: whole).
+fn run_with(m: &mut dyn Machine, radio: &mut FakeRadio, gate: &Gate<TpGate>, chunk: usize) -> Run {
+    let mut run = Run {
+        log: Vec::new(),
+        refusal: None,
+    };
+    let (mut now, mut rounds) = (0, 0);
+    let mut actions = m.start(now);
+    loop {
+        let gated = match gate.gate_actions(actions) {
+            Ok(g) => g,
+            Err(r) => {
+                run.refusal = Some(r);
+                m.disconnected();
+                return run;
+            }
+        };
+        let (mut send, mut over) = (None, false);
+        for g in gated {
+            match g {
+                GatedAction::Send(f) => {
+                    run.log.push(Ev::Send(f.bytes().to_vec()));
+                    send = Some(f.into_send());
+                }
+                GatedAction::Other(a) => {
+                    over |= matches!(a, Action::Done(_) | Action::Failed(_));
+                    run.log.push(Ev::Act(a));
+                }
+            }
+        }
+        rounds += 1;
+        assert!(rounds < 200, "the run does not end");
+        if over {
+            return run;
+        }
+        let Some(frame) = send else {
+            // nothing to send and no end: the machine waits (a short answer); time passes
+            now += 10_000;
+            actions = m.tick(now);
+            continue;
+        };
+        now += 5;
+        actions = match radio.handle(&frame) {
+            Reply::Packet(p) => {
+                let size = if chunk == 0 { p.len().max(1) } else { chunk };
+                p.chunks(size).flat_map(|c| m.feed(c, now)).collect()
+            }
+            Reply::Silence => {
+                now += 10_000;
+                m.tick(now)
+            }
+            Reply::Gone => m.disconnected(),
+        };
+    }
+}
+
+fn run(m: &mut dyn Machine, radio: &mut FakeRadio, path: GatePath) -> Run {
+    run_with(m, radio, &gate(path), 0)
+}
+
+fn radio(image: Vec<u8>) -> FakeRadio {
+    FakeRadio::new(image, Who::Normal)
+}
+
+fn write_run(
+    backup: Vec<u8>,
+    new: Vec<u8>,
+    radio_image: Vec<u8>,
+    chunk: usize,
+) -> (Run, FakeRadio) {
+    let mut m = write_image(approve(&backup, new).unwrap()).unwrap();
+    let mut r = radio(radio_image);
+    let stream = driver::worst_case_stream(172) as u64;
+    let g = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(stream)).unwrap();
+    (run_with(&mut m, &mut r, &g, chunk), r)
+}
+
+fn failed(reason: Reason, step: &str, address: Option<u32>) -> Action {
+    Action::Failed(Failure {
+        reason,
+        step: step.to_string(),
+        address,
+        key: None,
+    })
+}
+
+/// A good answer to `command` with `body`.
+fn ans(command: u16, body: &[u8]) -> Vec<u8> {
+    proto::answer(command, proto::STATUS_OK, body)
+}
+
+/// The payload of a request frame.
+fn payload(frame: &[u8]) -> &[u8] {
+    &frame[3..frame.len() - 1]
+}
+
+// ---------------------------------------------------------------------------------------------- machines
+
+#[test]
+fn the_fake_image_has_the_size_of_the_plan() {
+    assert_eq!(base().len(), protocol().block_plan().unwrap().image_size);
+    assert_eq!(edited().len(), 172);
+    assert_ne!(base(), edited());
+}
+
+#[test]
+fn a_read_returns_the_image_and_emits_no_configure() {
+    for chunk in [0, 1] {
+        let image = base();
+        let mut m = read_image().unwrap();
+        let mut r = radio(image.clone());
+        let out = run_with(&mut m, &mut r, &gate(GatePath::Read), chunk);
+        assert_eq!(out.end(), &Action::Done(Outcome::Image(image.clone())));
+        assert!(out
+            .acts()
+            .iter()
+            .all(|a| !matches!(a, Action::Configure(_))));
+        // enter, ident, three blocks, leave
+        assert_eq!(out.sent().len(), 6);
+        assert!(!r.entered());
+        let progress: Vec<_> = out
+            .acts()
+            .into_iter()
+            .filter_map(|a| match a {
+                Action::Progress { step, done, total } => Some((step.as_str(), *done, *total)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            progress,
+            vec![
+                ("read_block", 1, 3),
+                ("read_block", 2, 3),
+                ("read_block", 3, 3)
+            ]
+        );
+    }
+    // the first action of the machine is a Send, with its Wait: no Configure without a serial transport
+    let first = read_image().unwrap().start(0);
+    assert!(matches!(first[0], Action::Send(_)) && matches!(first[1], Action::Wait(_)));
+}
+
+#[test]
+fn the_machines_have_no_serial_transport_but_the_protocol_has_usb_settings() {
+    let p: &Protocol = protocol();
+    assert!(p.transport.is_none());
+    let usb = p.usb().expect("usb settings");
+    assert_eq!((usb.endpoint_out, usb.endpoint_in), (0x02, 0x82));
+}
+
+#[test]
+fn entries_are_read_by_table_and_entry_id() {
+    let image = base();
+    let mut m = read_entries(&[(1, 0), (2, 1), (3, 0)]).unwrap();
+    let out = run(&mut m, &mut radio(image.clone()), GatePath::Read);
+    let want = |at: usize, n: usize| Value::from(proto::hex(&image[at..at + n]));
+    let Action::Done(Outcome::Values(v)) = out.end() else {
+        panic!("{:?}", out.end())
+    };
+    assert_eq!(
+        v,
+        &vec![
+            ("1/0".to_string(), want(CHANNELS_AT, 16)),
+            ("2/1".to_string(), want(LOCKED_ZONE_AT, 20)),
+            ("3/0".to_string(), want(160, 12)),
+        ]
+    );
+    // an entry the radio does not hold is refused
+    let mut m = read_entries(&[(1, 9)]).unwrap();
+    let out = run(&mut m, &mut radio(image.clone()), GatePath::Read);
+    let f = out.failure();
+    assert_eq!(
+        (f.reason, f.step.as_str(), f.key.as_deref()),
+        (Reason::Nak, "read_entry", Some("1/9"))
+    );
+    // a table id outside the range of the rule is refused by the gate; the entry frame never reaches the radio
+    let mut m = read_entries(&[(9, 0)]).unwrap();
+    let out = run(&mut m, &mut radio(image), GatePath::Read);
+    assert_eq!(
+        out.refusal,
+        Some(Refusal::NotAdmitted {
+            path: GatePath::Read
+        })
+    );
+    assert_eq!(out.sent().len(), 2);
+    let mut m = read_entries(&[]).unwrap();
+    let out = run(&mut m, &mut radio(base()), GatePath::Read);
+    assert_eq!(out.end(), &Action::Done(Outcome::Values(vec![])));
+}
+
+#[test]
+fn a_write_installs_the_approved_image_after_a_backup_and_an_announce() {
+    for chunk in [0, 1] {
+        let (backup, new) = (base(), edited());
+        let (out, r) = write_run(backup.clone(), new.clone(), backup.clone(), chunk);
+        assert_eq!(
+            out.end(),
+            &Action::Done(Outcome::Completed),
+            "{:?}",
+            out.refusal
+        );
+        assert_eq!(r.image(), &new[..]);
+        // SaveBackup is the radio's previous image, and comes before the announce and every write frame
+        let stream = compress(&new);
+        let pos = |f: &dyn Fn(&Ev) -> bool| out.log.iter().position(f).unwrap();
+        let saved = pos(&|e| matches!(e, Ev::Act(Action::SaveBackup(b)) if b == &backup));
+        let announce = pos(
+            &|e| matches!(e, Ev::Send(f) if f == &announce_message(stream.len() as u32, new.len() as u32)),
+        );
+        let first_write =
+            pos(&|e| matches!(e, Ev::Send(f) if payload(f)[..2] == cmd::WRITE.to_be_bytes()));
+        assert!(saved < announce && announce < first_write);
+        // the blocks tile [0, transfer length) and the stream they carry decompresses to the image
+        let mut next = 0;
+        let mut got = Vec::new();
+        for f in out.sent() {
+            let p = payload(&f);
+            if p[..2] != cmd::WRITE.to_be_bytes() {
+                continue;
+            }
+            let (a, l) = (
+                usize::from(u16::from_be_bytes([p[4], p[5]])),
+                usize::from(u16::from_be_bytes([p[6], p[7]])),
+            );
+            assert_eq!(a, next, "no gap and no overlap");
+            assert!(a + l <= stream.len(), "inside the announced length");
+            assert!(l <= 64 && l == p.len() - 8);
+            got.extend_from_slice(&p[8..]);
+            next = a + l;
+        }
+        assert_eq!(next, stream.len());
+        assert_eq!(decompress(&got, new.len()).unwrap(), new);
+        // enter, ident, three backup blocks, announce, the stream, leave
+        assert_eq!(out.sent().len(), 2 + 3 + 1 + stream.len().div_ceil(64) + 1);
+    }
+}
+
+#[test]
+fn a_changed_backup_ends_the_write_before_any_write_frame() {
+    let backup = base();
+    let mut other = backup.clone();
+    other[CHANNELS_AT + 70 - 16] ^= 0x55; // inside the table area, in the second read block
+    let (out, r) = write_run(backup.clone(), edited(), other, 0);
+    let f = out.failure();
+    assert_eq!(
+        (f.reason, f.step.as_str(), f.address),
+        (Reason::UnexpectedAnswer, "read_block", Some(64))
+    );
+    assert!(out
+        .sent()
+        .iter()
+        .all(|f| payload(f)[..2] != cmd::ANNOUNCE.to_be_bytes()
+            && payload(f)[..2] != cmd::WRITE.to_be_bytes()));
+    assert!(!out
+        .acts()
+        .iter()
+        .any(|a| matches!(a, Action::SaveBackup(_))));
+    assert_eq!(
+        r.image(),
+        &{
+            let mut b = backup;
+            b[CHANNELS_AT + 70 - 16] ^= 0x55;
+            b
+        }[..]
+    );
+}
+
+#[test]
+fn an_image_of_another_size_ends_the_write_before_anything_is_sent() {
+    let small = image::encode(&tp_codec(), &{
+        let mut d = doc(two_zones(), "Dor1");
+        d["zones"] = json!([]);
+        d["channels"] = json!([]);
+        d
+    })
+    .unwrap();
+    assert_ne!(small.len(), 172);
+    let mut m = write_image(approve(&small, small.clone()).unwrap()).unwrap();
+    let out = run(&mut m, &mut radio(base()), GatePath::Write);
+    assert!(out.sent().is_empty());
+    assert_eq!(out.failure().reason, Reason::ImageSize);
+    assert_eq!(out.failure().step, "image_size");
+}
+
+#[test]
+fn a_maintenance_identity_ends_every_machine_at_the_ident_step() {
+    let maintenance = with_model(&base(), b"TPMT");
+    let (enter, ident) = (
+        message(
+            cmd::ENTER,
+            mode::PROGRAMMING,
+            0,
+            PASSWORD.len() as u16,
+            PASSWORD,
+        ),
+        message(cmd::IDENT, mode::NORMAL, 0, 0, &[]),
+    );
+    let machines: Vec<(Box<dyn Machine>, GatePath)> = vec![
+        (Box::new(read_image().unwrap()), GatePath::Read),
+        (Box::new(read_entries(&[(1, 0)]).unwrap()), GatePath::Read),
+        (
+            Box::new(
+                write_image(approve(&maintenance, with_model(&edited(), b"TPMT")).unwrap())
+                    .unwrap(),
+            ),
+            GatePath::Write,
+        ),
+    ];
+    for (mut m, path) in machines {
+        let mut r = FakeRadio::new(maintenance.clone(), Who::Maintenance);
+        let out = run(&mut *m, &mut r, path);
+        assert_eq!(out.end(), &failed(Reason::UnexpectedAnswer, "ident", None));
+        assert_eq!(out.sent(), vec![enter.clone(), ident.clone()]);
+    }
+}
+
+#[test]
+fn a_wrong_password_ends_in_a_refusal_at_the_enter_step() {
+    let mut m = read_image().unwrap();
+    let mut r = FakeRadio::with_password(base(), Who::Normal, b"other");
+    let out = run(&mut m, &mut r, GatePath::Read);
+    assert_eq!(out.end(), &failed(Reason::Nak, "enter", None));
+    assert_eq!(out.sent().len(), 1);
+}
+
+#[test]
+fn every_injected_error_ends_in_its_reason_and_step_and_nothing_is_sent_after_it() {
+    // packet 0 enter, 1 ident, 2 block at 0, 3 block at 64
+    let cases = [
+        (Fault::NoAnswer(3), Reason::Timeout),
+        (Fault::ShortAnswer(3), Reason::ShortAnswer),
+        (Fault::BadChecksum(3), Reason::Checksum),
+        (Fault::Nak(3), Reason::Nak),
+        (Fault::Disconnect(3), Reason::Disconnected),
+    ];
+    for (fault, reason) in cases {
+        for chunk in [0, 1] {
+            let mut m = read_image().unwrap();
+            let mut r = radio(base()).with_fault(fault);
+            let out = run_with(&mut m, &mut r, &gate(GatePath::Read), chunk);
+            assert_eq!(
+                out.end(),
+                &failed(reason, "read_block", Some(64)),
+                "{fault:?}"
+            );
+            assert_eq!(out.sent().len(), 4, "{fault:?}: no Send after the failure");
+        }
+    }
+    // an error at the ident step names that step
+    let mut m = read_image().unwrap();
+    let out = run(
+        &mut m,
+        &mut radio(base()).with_fault(Fault::Nak(1)),
+        GatePath::Read,
+    );
+    assert_eq!(out.end(), &failed(Reason::Nak, "ident", None));
+    // a complete answer of the wrong form
+    let mut m = read_image().unwrap();
+    let mut r = radio(base());
+    let mut actions = m.start(0);
+    assert!(matches!(actions[0], Action::Send(_)));
+    actions = m.feed(&packet(&[1, 2, 3, 4]), 1);
+    assert!(
+        matches!(actions.last(), Some(Action::Failed(f)) if f.reason == Reason::UnexpectedAnswer)
+    );
+    assert!(m.feed(&[0], 2).is_empty() && m.tick(99_999).is_empty());
+    assert_eq!(r.handle(&[0]), Reply::Silence);
+}
+
+#[test]
+fn the_answer_check_names_each_kind_of_refusal() {
+    use rigpack_proto::AnswerError::{Checksum, Nak, Unexpected};
+    let ok = ans(cmd::IDENT, &[1, 2]);
+    assert_eq!(proto::check_answer(cmd::IDENT, &ok), Ok(&[1u8, 2][..]));
+    assert_eq!(proto::check_answer(cmd::READ, &ok), Err(Unexpected));
+    assert_eq!(proto::check_answer(cmd::IDENT, &ok[..5]), Err(Unexpected));
+    let mut bad = ok.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    assert_eq!(proto::check_answer(cmd::IDENT, &bad), Err(Checksum));
+    let mut sync = ok.clone();
+    sync[0] = 0;
+    let n = sync.len() - 1;
+    sync[n] = sync[..n].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    assert_eq!(proto::check_answer(cmd::IDENT, &sync), Err(Unexpected));
+    assert_eq!(
+        proto::check_answer(cmd::IDENT, &ans(cmd::IDENT, &[])),
+        Ok(&[][..])
+    );
+    let nak = proto::answer(cmd::IDENT, proto::STATUS_NAK, &[]);
+    assert_eq!(proto::check_answer(cmd::IDENT, &nak), Err(Nak));
+    let odd = proto::answer(cmd::IDENT, 0x33, &[]);
+    assert_eq!(proto::check_answer(cmd::IDENT, &odd), Err(Unexpected));
+    // the ident body must have the class and 12 bytes
+    let mut m = read_image().unwrap();
+    m.start(0);
+    m.feed(&ans(cmd::ENTER, &[]), 1);
+    let a = m.feed(&ans(cmd::IDENT, &[1, 2, 3]), 2);
+    assert!(
+        matches!(a.last(), Some(Action::Failed(f)) if f.reason == Reason::UnexpectedAnswer && f.step == "ident")
+    );
+}
+
+#[test]
+fn wrong_bodies_of_the_other_answers_are_refused() {
+    let drive = |m: &mut dyn Machine, replies: &[Vec<u8>]| -> Action {
+        let mut a = m.start(0);
+        for (i, r) in replies.iter().enumerate() {
+            a = m.feed(r, i as u64 + 1);
+        }
+        a.pop().unwrap()
+    };
+    let head = [ans(cmd::ENTER, &[]), ident_good()];
+    let bad = |a: &Action, step: &str| {
+        assert!(
+            matches!(a, Action::Failed(f) if f.reason == Reason::UnexpectedAnswer && f.step == step),
+            "{a:?}"
+        );
+    };
+    // a block answer of the wrong address, of the wrong length
+    let mut r = head.to_vec();
+    r.push(ans(cmd::READ, &[0, 1, 0, 64]));
+    bad(&drive(&mut read_image().unwrap(), &r), "read_block");
+    let mut r = head.to_vec();
+    r.push(ans(cmd::READ, &[0, 0, 0, 64, 1, 2]));
+    bad(&drive(&mut read_image().unwrap(), &r), "read_block");
+    // an entry answer that names another record, or has a wrong size byte
+    let mut r = head.to_vec();
+    r.push(ans(cmd::READ_ENTRY, &[2, 0, 0, 1, 7]));
+    bad(
+        &drive(&mut read_entries(&[(1, 0)]).unwrap(), &r),
+        "read_entry",
+    );
+    let mut r = head.to_vec();
+    r.push(ans(cmd::READ_ENTRY, &[1, 0, 0, 3, 7]));
+    bad(
+        &drive(&mut read_entries(&[(1, 0)]).unwrap(), &r),
+        "read_entry",
+    );
+    let mut r = head.to_vec();
+    r.push(ans(cmd::READ_ENTRY, &[1]));
+    bad(
+        &drive(&mut read_entries(&[(1, 0)]).unwrap(), &r),
+        "read_entry",
+    );
+    // a leave answer with a body
+    let mut r = head.to_vec();
+    r.push(ans(cmd::READ_ENTRY, &[1, 0, 0, 1, 7]));
+    r.push(ans(cmd::LEAVE, &[1]));
+    bad(&drive(&mut read_entries(&[(1, 0)]).unwrap(), &r), "leave");
+    // an announce answer with a body, a write answer with another address
+    let mut m = write_image(approve(&base(), edited()).unwrap()).unwrap();
+    let image = base();
+    let mut r = head.to_vec();
+    for a in [0usize, 64, 128] {
+        let n = 64.min(172 - a);
+        let mut body = vec![(a >> 8) as u8, a as u8, 0, n as u8];
+        body.extend_from_slice(&image[a..a + n]);
+        r.push(ans(cmd::READ, &body));
+    }
+    let mut with_body = r.clone();
+    with_body.push(ans(cmd::ANNOUNCE, &[9]));
+    bad(&drive(&mut m, &with_body), "announce");
+    let mut m = write_image(approve(&base(), edited()).unwrap()).unwrap();
+    r.push(ans(cmd::ANNOUNCE, &[]));
+    r.push(ans(cmd::WRITE, &[0, 1, 0, 1]));
+    bad(&drive(&mut m, &r), "write_block");
+}
+
+fn ident_good() -> Vec<u8> {
+    let mut body = vec![proto::CLASS_NORMAL];
+    body.extend_from_slice(&base()[4..16]);
+    ans(cmd::IDENT, &body)
+}
+
+// ---------------------------------------------------------------------------------------------- fake radio
+
+#[test]
+fn the_fake_radio_needs_the_password_and_the_programming_mode() {
+    let enter = |md: u8, pw: &[u8]| message(cmd::ENTER, md, 0, pw.len() as u16, pw);
+    let mut r = radio(base());
+    // nothing works before the enter
+    for f in [
+        message(cmd::IDENT, mode::NORMAL, 0, 0, &[]),
+        message(cmd::READ, mode::NORMAL, 0, 8, &[]),
+        entry_message(1, 0),
+        announce_message(10, 10),
+        message(cmd::WRITE, mode::NORMAL, 0, 1, &[1]),
+        message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]),
+        message(cmd::CLOCK, mode::NORMAL, 5, 0, &[]),
+    ] {
+        let Reply::Packet(a) = r.handle(&f) else {
+            panic!()
+        };
+        assert_eq!(payload(&a)[3], proto::STATUS_NAK);
+    }
+    assert!(!r.entered());
+    // a wrong password and the maintenance mode are refused
+    for f in [
+        enter(mode::PROGRAMMING, b"nope"),
+        enter(mode::MAINTENANCE, PASSWORD),
+        enter(mode::PROGRAMMING, b""),
+    ] {
+        let Reply::Packet(a) = r.handle(&f) else {
+            panic!()
+        };
+        assert_eq!(payload(&a)[3], proto::STATUS_NAK);
+        assert!(!r.entered());
+    }
+    let Reply::Packet(a) = r.handle(&enter(mode::PROGRAMMING, PASSWORD)) else {
+        panic!()
+    };
+    assert_eq!(payload(&a)[3], proto::STATUS_OK);
+    assert!(r.entered());
+    assert_eq!(r.packets(), 7 + 3 + 1);
+}
+
+#[test]
+fn the_maintenance_identity_answers_the_ident_with_the_maintenance_class() {
+    for (who, class) in [
+        (Who::Normal, proto::CLASS_NORMAL),
+        (Who::Maintenance, proto::CLASS_MAINTENANCE),
+    ] {
+        let mut r = FakeRadio::new(with_model(&base(), b"TPMT"), who);
+        r.handle(&message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD));
+        let Reply::Packet(a) = r.handle(&message(cmd::IDENT, mode::NORMAL, 0, 0, &[])) else {
+            panic!()
+        };
+        let body = &payload(&a)[4..];
+        assert_eq!(body[0], class);
+        assert_eq!(&body[1..5], b"TPMT");
+        assert_eq!(&body[5..], &base()[8..16]);
+    }
+}
+
+fn entered() -> FakeRadio {
+    let mut r = radio(base());
+    r.handle(&message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD));
+    r
+}
+
+fn status(r: &mut FakeRadio, frame: &[u8]) -> Option<u8> {
+    match r.handle(frame) {
+        Reply::Packet(a) => Some(payload(&a)[3]),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_stream_that_is_short_or_longer_than_announced_is_not_installed() {
+    let new = edited();
+    let stream = compress(&new);
+    let (t, i) = (stream.len() as u32, new.len() as u32);
+    let blocks: Vec<(usize, Vec<u8>)> = (0..stream.len())
+        .step_by(64)
+        .map(|a| (a, stream[a..(a + 64).min(stream.len())].to_vec()))
+        .collect();
+    let send = |r: &mut FakeRadio, blocks: &[(usize, Vec<u8>)]| {
+        for (a, d) in blocks {
+            assert_eq!(
+                status(
+                    r,
+                    &message(cmd::WRITE, mode::NORMAL, *a as u16, d.len() as u16, d)
+                ),
+                Some(0)
+            );
+        }
+    };
+    let leave = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
+    // exact: installed
+    let mut r = entered();
+    assert_eq!(status(&mut r, &announce_message(t, i)), Some(0));
+    send(&mut r, &blocks);
+    assert_eq!(status(&mut r, &leave), Some(0));
+    assert_eq!(r.image(), &new[..]);
+    assert!(!r.entered());
+    // short: one block missing
+    let mut r = entered();
+    status(&mut r, &announce_message(t, i));
+    send(&mut r, &blocks[..blocks.len() - 1]);
+    assert_eq!(status(&mut r, &leave), Some(proto::STATUS_NAK));
+    assert_eq!(r.image(), &base()[..]);
+    // longer: a block beyond the announced length is refused, so is the announce of another image length
+    let mut r = entered();
+    status(&mut r, &announce_message(t - 1, i));
+    let last = &blocks[blocks.len() - 1];
+    assert_eq!(
+        status(
+            &mut r,
+            &message(
+                cmd::WRITE,
+                mode::NORMAL,
+                last.0 as u16,
+                last.1.len() as u16,
+                &last.1
+            )
+        ),
+        Some(proto::STATUS_NAK)
+    );
+    let mut r = entered();
+    status(&mut r, &announce_message(t, i + 1));
+    send(&mut r, &blocks);
+    assert_eq!(status(&mut r, &leave), Some(proto::STATUS_NAK));
+    assert_eq!(r.image(), &base()[..]);
+    // a write without an announce, an empty announce, a block of length zero
+    let mut r = entered();
+    assert_eq!(
+        status(&mut r, &message(cmd::WRITE, mode::NORMAL, 0, 1, &[1])),
+        Some(proto::STATUS_NAK)
+    );
+    assert_eq!(
+        status(&mut r, &announce_message(0, 5)),
+        Some(proto::STATUS_NAK)
+    );
+    assert_eq!(
+        status(&mut r, &announce_message(5, 0)),
+        Some(proto::STATUS_NAK)
+    );
+    status(&mut r, &announce_message(5, 5));
+    assert_eq!(
+        status(&mut r, &message(cmd::WRITE, mode::NORMAL, 0, 0, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    // a stream that is not a stream: the leave is refused
+    status(&mut r, &message(cmd::WRITE, mode::NORMAL, 0, 5, &[0xFF; 5]));
+    assert_eq!(status(&mut r, &leave), Some(proto::STATUS_NAK));
+}
+
+#[test]
+fn the_remaining_commands_and_malformed_packets() {
+    let mut r = entered();
+    // reads outside the image, and of length zero
+    assert_eq!(
+        status(&mut r, &message(cmd::READ, mode::NORMAL, 170, 8, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    assert_eq!(
+        status(&mut r, &message(cmd::READ, mode::NORMAL, 0, 0, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    assert_eq!(
+        status(&mut r, &message(cmd::READ, mode::NORMAL, 0, 8, &[])),
+        Some(0)
+    );
+    // entries: a table, an entry beyond the count
+    assert_eq!(status(&mut r, &entry_message(3, 0)), Some(0));
+    assert_eq!(
+        status(&mut r, &entry_message(3, 1)),
+        Some(proto::STATUS_NAK)
+    );
+    // the clock, within a day and beyond
+    assert_eq!(
+        status(&mut r, &message(cmd::CLOCK, mode::NORMAL, 1439, 0, &[])),
+        Some(0)
+    );
+    assert_eq!(r.clock(), Some(1439));
+    assert_eq!(
+        status(&mut r, &message(cmd::CLOCK, mode::NORMAL, 1440, 0, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    // another selector, an unknown command, a leave with the unsafe mode, a write of an inconsistent length
+    let mut odd = message(cmd::READ, mode::NORMAL, 0, 8, &[]);
+    odd[5] = 0x7B;
+    let n = odd.len() - 1;
+    odd[n] = odd[..n].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    assert_eq!(status(&mut r, &odd), Some(proto::STATUS_NAK));
+    assert_eq!(
+        status(&mut r, &message(0x5999, mode::NORMAL, 0, 0, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    assert_eq!(
+        status(&mut r, &message(cmd::LEAVE, mode::UNSAFE_LEAVE, 0, 0, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    assert!(r.entered());
+    status(&mut r, &announce_message(20, 20));
+    assert_eq!(
+        status(&mut r, &message(cmd::WRITE, mode::NORMAL, 0, 4, &[1, 2, 3])),
+        Some(proto::STATUS_NAK)
+    );
+    // a leave without a transfer
+    assert_eq!(
+        status(&mut r, &message(cmd::LEAVE, mode::NORMAL, 0, 0, &[])),
+        Some(proto::STATUS_NAK)
+    );
+    // malformed packets get no answer: short, wrong sync, wrong length, wrong checksum
+    let good = message(cmd::IDENT, mode::NORMAL, 0, 0, &[]);
+    let mut sync = good.clone();
+    sync[0] = 0;
+    let mut length = good.clone();
+    length[2] += 1;
+    let mut sum = good.clone();
+    *sum.last_mut().unwrap() ^= 1;
+    for f in [&good[..5], &sync[..], &length[..], &sum[..]] {
+        assert_eq!(r.handle(f), Reply::Silence);
+    }
+    // a directory the fake cannot read: an entry request is refused
+    let mut broken = FakeRadio::new(vec![0; 10], Who::Normal);
+    broken.handle(&message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD));
+    assert_eq!(
+        status(&mut broken, &entry_message(1, 0)),
+        Some(proto::STATUS_NAK)
+    );
+    // a table that does not fit its image
+    let mut tall = base();
+    tall[32 + 2] = 0xFF;
+    tall[32 + 3] = 0xFF;
+    let mut broken = FakeRadio::new(tall, Who::Normal);
+    broken.handle(&message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD));
+    assert_eq!(
+        status(&mut broken, &entry_message(1, 0)),
+        Some(proto::STATUS_NAK)
+    );
+}
+
+// ---------------------------------------------------------------------------------------------- gate
+
+fn denied(r: Result<rigpack_proto::GatedFrame, Refusal>) -> String {
+    match r {
+        Err(Refusal::Denied { deny }) => deny,
+        other => panic!("not denied: {:?}", other.map(|g| g.entry().to_string())),
+    }
+}
+
+#[test]
+fn the_rules_load_on_both_paths_and_admit_every_frame_of_the_machines_by_the_expected_entry() {
+    for path in [GatePath::Read, GatePath::Write] {
+        Gate::<TpGate>::new(path, &Session::default()).unwrap();
+    }
+    rigpack_proto::ImagePolicy::<TpGate>::load().unwrap();
+    // reads
+    let out = run(
+        &mut read_image().unwrap(),
+        &mut radio(base()),
+        GatePath::Read,
+    );
+    let entries: Vec<String> = out
+        .sent()
+        .iter()
+        .map(|f| gate(GatePath::Read).check(f).unwrap().entry().to_string())
+        .collect();
+    assert_eq!(
+        entries,
+        ["rd_enter", "rd_ident", "rd_block", "rd_block", "rd_block", "rd_leave"]
+    );
+    let out = run(
+        &mut read_entries(&[(1, 0)]).unwrap(),
+        &mut radio(base()),
+        GatePath::Read,
+    );
+    let entries: Vec<String> = out
+        .sent()
+        .iter()
+        .map(|f| gate(GatePath::Read).check(f).unwrap().entry().to_string())
+        .collect();
+    assert_eq!(entries, ["rd_enter", "rd_ident", "rd_entry", "rd_leave"]);
+    // writes: the write path admits the read path's entries too
+    let (out, _) = write_run(base(), edited(), base(), 0);
+    let g = gate(GatePath::Write);
+    let entries: Vec<String> = out
+        .sent()
+        .iter()
+        .map(|f| g.check(f).unwrap().entry().to_string())
+        .collect();
+    assert_eq!(
+        &entries[..6],
+        [
+            "rd_enter",
+            "rd_ident",
+            "rd_block",
+            "rd_block",
+            "rd_block",
+            "wr_announce"
+        ]
+    );
+    assert!(entries[6..entries.len() - 1]
+        .iter()
+        .all(|e| e == "wr_block"));
+    assert_eq!(entries.last().unwrap(), "rd_leave");
+}
+
+#[test]
+fn the_maintenance_enter_and_the_unsafe_leave_are_denied_on_both_paths() {
+    for path in [GatePath::Read, GatePath::Write] {
+        let g = gate(path);
+        for md in [mode::MAINTENANCE, mode::NORMAL, 0x01, 0xFF] {
+            let f = message(cmd::ENTER, md, 0, 6, PASSWORD);
+            assert_eq!(denied(g.check(&f)), "dn_enter_other", "{path:?} {md:#x}");
+        }
+        assert_eq!(
+            denied(g.check(&message(cmd::LEAVE, mode::UNSAFE_LEAVE, 0, 0, &[]))),
+            "dn_leave_unsafe"
+        );
+        // the programming-mode enter is the one the deny entry lets through
+        assert_eq!(
+            g.check(&message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD))
+                .unwrap()
+                .entry(),
+            "rd_enter"
+        );
+    }
+}
+
+fn listed(cmd_: u16, md: u8) -> bool {
+    matches!(
+        (cmd_, md),
+        (cmd::ENTER, mode::PROGRAMMING) | (cmd::IDENT | cmd::LEAVE, mode::NORMAL)
+    )
+}
+
+#[test]
+fn every_command_the_protocol_does_not_list_is_refused_on_the_read_path() {
+    let read = gate(GatePath::Read);
+    let write = gate(GatePath::Write);
+    let mut checked = 0;
+    // every command code with the two common mode values, and every mode value with the listed commands
+    let pairs = (0..=u16::MAX)
+        .flat_map(|c| [(c, mode::NORMAL), (c, mode::PROGRAMMING)])
+        .chain(
+            [
+                cmd::ENTER,
+                cmd::LEAVE,
+                cmd::IDENT,
+                cmd::READ,
+                cmd::READ_ENTRY,
+                cmd::ANNOUNCE,
+                cmd::WRITE,
+                cmd::CLOCK,
+            ]
+            .into_iter()
+            .flat_map(|c| (0..=255u8).map(move |m| (c, m))),
+        );
+    for (c, md) in pairs {
+        let f = message(c, md, 0, 0, &[]);
+        let got = read.check(&f);
+        assert_eq!(got.is_ok(), listed(c, md), "read {c:#06x} {md:#04x}");
+        if c == cmd::ENTER && md != mode::PROGRAMMING {
+            assert_eq!(denied(got), "dn_enter_other");
+        }
+        // the write path admits what the read path admits; of the rest only the write set's own forms
+        if listed(c, md) {
+            assert!(write.check(&f).is_ok());
+        } else if c != cmd::CLOCK {
+            assert!(write.check(&f).is_err(), "write {c:#06x} {md:#04x}");
+        }
+        checked += 1;
+    }
+    assert!(checked > 130_000);
+    // every write-set form is refused on the read path
+    let stream_block = message(cmd::WRITE, mode::NORMAL, 0, 4, &[1, 2, 3, 4]);
+    let announce = announce_message(10, 20);
+    let clock = message(cmd::CLOCK, mode::NORMAL, 100, 0, &[]);
+    for f in [&stream_block, &announce, &clock] {
+        assert_eq!(
+            read.check(f).err(),
+            Some(Refusal::NotAdmitted {
+                path: GatePath::Read
+            })
+        );
+        assert!(write_gate_admits(f));
+    }
+}
+
+fn write_gate_admits(f: &[u8]) -> bool {
+    let g = driver::gate(GatePath::Write, &["tp_clock"], Some("TP1A"), Some(100)).unwrap();
+    g.check(f).is_ok()
+}
+
+#[test]
+fn an_address_outside_the_announced_length_or_the_image_is_refused_with_the_bound() {
+    // the announced length is the bound of the write session
+    let g = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(100)).unwrap();
+    let fits = message(cmd::WRITE, mode::NORMAL, 36, 64, &[0; 64]);
+    assert_eq!(g.check(&fits).unwrap().entry(), "wr_block");
+    let beyond = message(cmd::WRITE, mode::NORMAL, 37, 64, &[0; 64]);
+    assert_eq!(
+        g.check(&beyond).err(),
+        Some(Refusal::BoundExceeded {
+            entry: "wr_block".into(),
+            bound: "transfer_length".into()
+        })
+    );
+    // without the bound the write path refuses a stream block
+    let g = driver::gate(GatePath::Write, &[], Some("TP1A"), None).unwrap();
+    assert!(matches!(g.check(&fits), Err(Refusal::BoundExceeded { .. })));
+    // a read beyond the session's image_length
+    let g = Gate::<TpGate>::new(
+        GatePath::Read,
+        &Session {
+            opt_ins: &[],
+            target: None,
+            bounds: &[("image_length", 100)],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        g.check(&message(cmd::READ, mode::NORMAL, 36, 64, &[]))
+            .unwrap()
+            .entry(),
+        "rd_block"
+    );
+    assert_eq!(
+        g.check(&message(cmd::READ, mode::NORMAL, 37, 64, &[]))
+            .err(),
+        Some(Refusal::BoundExceeded {
+            entry: "rd_block".into(),
+            bound: "image_length".into()
+        })
+    );
+    // the static range of the dictionary: beyond the image, and beyond the worst-case stream
+    let g = gate(GatePath::Write);
+    assert!(matches!(
+        g.check(&message(cmd::READ, mode::NORMAL, 172, 1, &[])),
+        Err(Refusal::NotAdmitted { .. })
+    ));
+    assert!(matches!(
+        g.check(&message(cmd::WRITE, mode::NORMAL, 256, 1, &[0])),
+        Err(Refusal::NotAdmitted { .. })
+    ));
+    // a write run whose announced length is exceeded by its machine ends with the refusal and sends nothing more
+    let mut m = write_image(approve(&base(), edited()).unwrap()).unwrap();
+    let narrow = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(10)).unwrap();
+    let out = run_with(&mut m, &mut radio(base()), &narrow, 0);
+    assert!(matches!(
+        out.refusal,
+        Some(Refusal::BoundExceeded { .. } | Refusal::NotAdmitted { .. })
+    ));
+    assert!(out.sent().len() <= 6);
+    let _: Option<&ProtoError> = None;
+}
+
+#[test]
+fn the_opt_in_is_write_only_and_must_be_declared() {
+    let clock = message(cmd::CLOCK, mode::NORMAL, 600, 0, &[]);
+    let closed = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(100)).unwrap();
+    assert_eq!(
+        closed.check(&clock).err(),
+        Some(Refusal::OptInDisabled {
+            entry: "wr_clock".into(),
+            opt_in: "tp_clock".into()
+        })
+    );
+    let open = driver::gate(GatePath::Write, &["tp_clock"], Some("TP1A"), Some(100)).unwrap();
+    assert_eq!(open.check(&clock).unwrap().entry(), "wr_clock");
+    let read = driver::gate(GatePath::Read, &["tp_clock"], Some("TP1A"), None).unwrap();
+    assert!(read.check(&clock).is_err());
+    assert!(driver::gate(GatePath::Write, &["nope"], None, None).is_err());
+    // the fake radio sets the clock when the gate lets the frame through
+    let mut r = entered();
+    let g = open.check(&clock).unwrap();
+    assert_eq!(status(&mut r, g.bytes()), Some(0));
+    assert_eq!(r.clock(), Some(600));
+}
+
+// ---------------------------------------------------------------------------------------------- image policy
+
+#[test]
+fn an_image_change_is_approved_only_inside_the_writable_table_area() {
+    let backup = base();
+    assert!(approve(&backup, edited()).is_ok());
+    let change = |at: usize| {
+        let mut b = backup.clone();
+        b[at] ^= 0x10;
+        approve(&backup, b)
+    };
+    let refused = |r: Result<ApprovedImage, ProtoError>| match r {
+        Err(ProtoError::Policy(PolicyRefusal::Changed { offset, region })) => (offset, region),
+        other => panic!("{:?}", other.map(|_| ())),
+    };
+    assert_eq!(refused(change(5)), (5, "identity_header".to_string()));
+    assert_eq!(refused(change(9)), (9, "identity_header".to_string()));
+    assert_eq!(refused(change(40)), (40, "directory".to_string()));
+    // a record the backup marks as locked
+    assert_eq!(
+        refused(change(LOCKED_ZONE_AT + 3)),
+        (LOCKED_ZONE_AT + 3, "locked_zones".to_string())
+    );
+    // the unlocked zone and the channels may change
+    assert!(change(ZONES_AT + 3).is_ok() && change(CHANNELS_AT + 3).is_ok() && change(171).is_ok());
+    // outside every writable range: an image that is longer than the table area
+    let mut long = backup.clone();
+    long.extend_from_slice(&[0; 8]);
+    let mut longer = long.clone();
+    longer[175] = 9;
+    assert_eq!(
+        refused(approve(&long, longer)),
+        (175, "outside writable ranges".to_string())
+    );
+    // a size mismatch is refused too
+    assert!(matches!(
+        approve(&backup, vec![0; 3]),
+        Err(ProtoError::Policy(PolicyRefusal::Size { .. }))
+    ));
+}
+
+#[test]
+fn the_resolver_preserves_the_locked_zone_records_of_the_backup() {
+    let b = base();
+    assert_eq!(locked_zones(&b), vec![LOCKED_ZONE_AT..LOCKED_ZONE_AT + 20]);
+    // no locked zone
+    let doc_open = {
+        let mut z = two_zones();
+        z[1]["locked"] = json!(false);
+        image::encode(&tp_codec(), &doc(z, "Dor1")).unwrap()
+    };
+    assert!(locked_zones(&doc_open).is_empty());
+    // no zones table in the directory
+    let no_zones = image::encode(&tp_codec(), &{
+        let mut d = doc(json!([]), "Dor1");
+        d["directory"] = json!([
+            {"table": "channels", "flags": 0, "record_size": 16},
+            {"table": "settings", "flags": 0, "record_size": 12}]);
+        d.as_object_mut().unwrap().remove("zones");
+        d
+    })
+    .unwrap();
+    assert!(locked_zones(&no_zones).is_empty());
+    // zone records too narrow to hold the locked byte
+    let narrow = image::encode(&tp_codec(), &{
+        let mut d = doc(two_zones(), "Dor1");
+        d["directory"][1]["record_size"] = json!(18);
+        d
+    })
+    .unwrap();
+    assert!(locked_zones(&narrow).is_empty());
+    // an unreadable directory and a table that leaves the backup: the whole image is preserved
+    assert_eq!(locked_zones(&[1, 2, 3]), vec![0..3]);
+    assert_eq!(locked_zones(&b[..150]), vec![0..150]);
+}
+
+// ---------------------------------------------------------------------------------------------- driver pack
+
+#[test]
+fn the_identity_of_an_image_and_the_refusal_of_the_maintenance_identity() {
+    let id = identity(&base()).unwrap();
+    assert_eq!(
+        (id.model.as_str(), id.firmware.as_str(), id.size),
+        ("TP1A", "1.01", 172)
+    );
+    assert_eq!(<TpGate as DriverPack>::identity(&base()), Some(id.clone()));
+    // the maintenance identity, an unknown model, no magic, another size: no identity
+    assert!(identity(&with_model(&base(), b"TPMT")).is_none());
+    assert!(identity(&with_model(&base(), b"TP9Z")).is_none());
+    let mut no_magic = base();
+    no_magic[0] = b'X';
+    assert!(identity(&no_magic).is_none());
+    assert!(identity(&base()[..100]).is_none());
+    let mut odd = base();
+    odd[8] = 0xFF;
+    assert!(identity(&odd).is_none());
+    // the session targets the model and carries both bounds
+    let s = <TpGate as DriverPack>::session(&id);
+    assert_eq!(s.target, Some("TP1A"));
+    let bounds: BTreeSet<(&str, u64)> = s.bounds.iter().copied().collect();
+    assert_eq!(
+        bounds,
+        BTreeSet::from([("image_length", 172), ("transfer_length", 174)])
+    );
+    Gate::<TpGate>::new(GatePath::Write, &s).unwrap();
+    assert!(<TpGate as DriverPack>::regions(&id).len() <= 32);
+}
+
+#[test]
+fn the_driver_pack_builds_the_machines() {
+    let id = identity(&base()).unwrap();
+    let mut read = <TpGate as DriverPack>::read_machine(&id).unwrap();
+    let out = run(&mut *read, &mut radio(base()), GatePath::Read);
+    assert_eq!(out.end(), &Action::Done(Outcome::Image(base())));
+    let approved = approve(&base(), edited()).unwrap();
+    let mut write = <TpGate as DriverPack>::write_machine(&id, approved).unwrap();
+    let out = run(&mut *write, &mut radio(base()), GatePath::Write);
+    assert_eq!(out.end(), &Action::Done(Outcome::Completed));
+}
+
+#[test]
+fn the_worst_case_stream_bounds_every_compressed_image_of_its_size() {
+    assert_eq!(worst_case_stream(172), 174);
+    assert_eq!(worst_case_stream(128), 129);
+    assert_eq!(worst_case_stream(129), 131);
+    let alternating: Vec<u8> = (0..172u32).map(|i| (i % 2) as u8).collect();
+    assert_eq!(compress(&alternating).len(), 174);
+    for data in [
+        vec![0; 172],
+        base(),
+        edited(),
+        (0..172u8).collect::<Vec<_>>(),
+        alternating,
+    ] {
+        assert!(compress(&data).len() <= worst_case_stream(data.len()));
+    }
+}

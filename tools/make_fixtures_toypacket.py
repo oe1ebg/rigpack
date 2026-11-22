@@ -25,13 +25,33 @@ The facts (the same as packs/toypacket/spec/, written down a second time on purp
       body: the image compressed (control byte c: below 0x80 = c+1 literal bytes follow; 0x80 to 0xFE = c-0x80+3
       copies of the next byte; the canonical encoding is greedy with repeats of 3 to 129 bytes and literals of at most
       128), then XORed with the repeating key 5a c3 17 9e 2d.
+
+The radio side (conformance/toypacket/proto/ and gate/), the facts of the made-up packet protocol, written down a
+second time (the pack has them in spec/protocol.json and packs/toypacket/src/proto.rs):
+
+    packet:    A5 len(2 be) payload chk; len = payload length; chk = sum of all bytes before it, modulo 256
+    request:   cmd(2 be) selector(7A) mode address(2 be) length(2 be) data
+               read entry: cmd selector mode table(1) entry(2 be);  announce: cmd selector mode transfer(4) image(4)
+    commands:  5001 enter (mode 50 programming, 4D maintenance), 5002 leave (mode 00; EE unsafe), 5003 ident,
+               5101 read block, 5102 read entry, 5201 announce, 5202 write block, 5301 clock (opt-in tp_clock)
+    answer:    (cmd|8000)(2) selector status(00 good, 15 refused) body
+               ident body: class(01 normal, 7E maintenance) model(4) firmware(8)
+               read body: address(2) length(2) data;  entry body: table entry(2) size(1) data;  write body: address
+               length
+    write:     enter, ident, backup read, announce (stream length, image length), the compressed stream in blocks of 64
+               (address and length address the stream), leave (the radio installs the image)
 """
 import hashlib
 import json
+import pathlib
 import struct
+import sys
 
 RADIO = 'TP-1'
 PACK = 'toypacket'
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import protocol_gate  # noqa: E402  (the reference twin decides the gate corpus)
 SCHEMA_VERSION = '0.1.0'
 KEY = bytes.fromhex('5ac3179e2d')
 HEAD = 32
@@ -396,4 +416,356 @@ def build_fixtures():
            container_bytes(edit(a, 25, b'\x01'), 1),
            'a non-zero byte in the reserved range of the embedded image (offset inside the image)',
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])
+    files.update(radio_files())
+    return files
+
+
+# ---------------------------------------------------------------------------------------------- the radio side
+
+SYNC, SEL = 0xA5, 0x7A
+ENTER, LEAVE, IDENT, READ, RENTRY, ANNOUNCE, WRITE, CLOCK = 0x5001, 0x5002, 0x5003, 0x5101, 0x5102, 0x5201, 0x5202, 0x5301
+PROGRAMMING, MAINTENANCE, NORMAL, UNSAFE_LEAVE = 0x50, 0x4D, 0x00, 0xEE
+PASSWORD = b'tp-pw1'
+IMAGE_SIZE, BLOCK = 172, 64
+STEP_TIMEOUT = {'enter': 500, 'ident': 500, 'read_block': 800, 'read_entry': 800, 'announce': 800,
+                'write_block': 800, 'leave': 1500}
+PROTO_SCHEMA_VERSION = '0.1.0'
+
+
+def seal(payload):
+    f = bytes([SYNC]) + struct.pack('>H', len(payload)) + bytes(payload)
+    return f + bytes([sum(f) & 0xFF])
+
+
+def message(cmd, mode, address=0, length=0, data=b'', selector=SEL):
+    return seal(struct.pack('>HBBHH', cmd, selector, mode, address, length) + data)
+
+
+def entry_request(table, entry):
+    return seal(struct.pack('>HBBBH', RENTRY, SEL, NORMAL, table, entry))
+
+
+def announce_request(transfer, image):
+    return seal(struct.pack('>HBBII', ANNOUNCE, SEL, NORMAL, transfer, image))
+
+
+def answer(cmd, body=b'', status=0x00):
+    return seal(struct.pack('>HBB', cmd | 0x8000, SEL, status) + body)
+
+
+def enter_request():
+    return message(ENTER, PROGRAMMING, 0, len(PASSWORD), PASSWORD)
+
+
+def stream_blocks(stream):
+    return [(a, stream[a:a + BLOCK]) for a in range(0, len(stream), BLOCK)]
+
+
+def radio_images():
+    """(normal, edited, maintenance, maintenance edited): 172 bytes each, from the facts of the image."""
+    images = fixture_images()
+    normal = image_bytes(images['image_a_basic'])
+    edited = image_bytes(images['image_a_edit'])
+    assert len(normal) == len(edited) == IMAGE_SIZE
+    maint = edit(normal, 4, b'TPMT')
+    maint_edited = edit(edited, 4, b'TPMT')
+    return normal, edited, maint, maint_edited
+
+
+class Recorder:
+    """The event list of one sequence; the clock is the recorder's (milliseconds)."""
+
+    def __init__(self):
+        self.events, self.now = [], 0
+
+    def send(self, frame):
+        self.events.append({'send': bytes(frame).hex()})
+
+    def recv(self, data):
+        self.now += 5
+        self.events.append({'recv': bytes(data).hex(), 'at': self.now})
+
+    def tick(self, at):
+        self.now = at
+        self.events.append({'tick': at})
+
+    def disconnect(self):
+        self.events.append({'disconnect': True})
+
+
+def ident_answer(image, maintenance=False):
+    return answer(IDENT, bytes([0x7E if maintenance else 0x01]) + image[4:16])
+
+
+def head_events(rec, image, maintenance=False):
+    rec.send(enter_request())
+    rec.recv(answer(ENTER))
+    rec.send(message(IDENT, NORMAL))
+    rec.recv(ident_answer(image, maintenance))
+
+
+def read_events(rec, image, upto=None):
+    """enter, ident, the read blocks; stops after the request of the block with index `upto`."""
+    head_events(rec, image)
+    for i, a in enumerate(range(0, IMAGE_SIZE, BLOCK)):
+        n = min(BLOCK, IMAGE_SIZE - a)
+        rec.send(message(READ, NORMAL, a, n))
+        if i == upto:
+            return a
+        rec.recv(answer(READ, struct.pack('>HH', a, n) + image[a:a + n]))
+    return None
+
+
+def seq(name, description, machine, inputs, rec, outcome):
+    return {'name': name, 'description': description, 'machine': machine, 'inputs': inputs, 'events': rec.events,
+            'outcome': outcome, 'schema_version': PROTO_SCHEMA_VERSION}
+
+
+def failed(reason, step, address=None, key=None):
+    return {'failed': {'reason': reason, 'step': step, 'address': address, 'key': key}}
+
+
+def radio_sequences(normal, edited, maint, maint_edited):
+    out = {}
+    f_normal, f_edit = 'proto/radio_normal.tpimg', 'proto/radio_edit.tpimg'
+    f_maint, f_maint_edit = 'proto/radio_maint.tpimg', 'proto/radio_maint_edit.tpimg'
+
+    rec = Recorder()
+    read_events(rec, normal)
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    out['read_image'] = seq('read_image', 'Read of the whole image: enter, ident, every block, leave.', 'read_image',
+                            {'radio_holds': f_normal}, rec, {'done': {'image': f_normal}})
+
+    rec = Recorder()
+    head_events(rec, normal)
+    wanted = [(1, 0), (1, 3), (2, 1), (3, 0)]
+    values = []
+    for table, entry in wanted:
+        directory = {1: (56, 16), 2: (120, 20), 3: (160, 12)}[table]
+        at = directory[0] + entry * directory[1]
+        record = normal[at:at + directory[1]]
+        rec.send(entry_request(table, entry))
+        rec.recv(answer(RENTRY, bytes([table]) + struct.pack('>H', entry) + bytes([len(record)]) + record))
+        values.append(['%d/%d' % (table, entry), record.hex()])
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    out['read_entries'] = seq('read_entries', 'Read of four table records by table id and entry id.', 'read_entries',
+                              {'radio_holds': f_normal, 'entries': [list(w) for w in wanted]}, rec,
+                              {'done': {'values': values}})
+
+    rec = Recorder()
+    head_events(rec, normal)
+    for a in range(0, IMAGE_SIZE, BLOCK):
+        n = min(BLOCK, IMAGE_SIZE - a)
+        rec.send(message(READ, NORMAL, a, n))
+        rec.recv(answer(READ, struct.pack('>HH', a, n) + normal[a:a + n]))
+    stream = compress(edited)
+    rec.send(announce_request(len(stream), len(edited)))
+    rec.recv(answer(ANNOUNCE))
+    for a, chunk in stream_blocks(stream):
+        rec.send(message(WRITE, NORMAL, a, len(chunk), chunk))
+        rec.recv(answer(WRITE, struct.pack('>HH', a, len(chunk))))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    out['write_image'] = seq('write_image', 'Write of radio_edit to a radio that holds radio_normal: enter, ident, '
+                             'backup read, announce, the compressed stream in blocks, leave.', 'write_image',
+                             {'image': f_edit, 'radio_holds': f_normal}, rec,
+                             {'save_backup': f_normal, 'done': {'completed': True}})
+
+    rec = Recorder()
+    head_events(rec, maint, maintenance=True)
+    out['maintenance_read'] = seq('maintenance_read', 'A radio with the maintenance identity: the read stops at the '
+                                  'ident.', 'read_image', {'radio_holds': f_maint}, rec,
+                                  failed('unexpected-answer', 'ident'))
+    rec = Recorder()
+    head_events(rec, maint, maintenance=True)
+    out['maintenance_write'] = seq('maintenance_write', 'A radio with the maintenance identity: the write stops at '
+                                   'the ident, nothing after the ident frame is sent.', 'write_image',
+                                   {'image': f_maint_edit, 'radio_holds': f_maint}, rec,
+                                   failed('unexpected-answer', 'ident'))
+
+    rec = Recorder()
+    rec.send(enter_request())
+    rec.recv(answer(ENTER, status=0x15))
+    out['error_password'] = seq('error_password', 'The radio refuses the password.', 'read_image', {}, rec,
+                                failed('nak', 'enter'))
+    a1 = BLOCK
+    good = answer(READ, struct.pack('>HH', a1, BLOCK) + normal[a1:a1 + BLOCK])
+    rec = Recorder()
+    read_events(rec, normal, upto=1)
+    rec.tick(rec.now + STEP_TIMEOUT['read_block'] + 1)
+    out['error_timeout'] = seq('error_timeout', 'No answer to the block read at 64.', 'read_image', {}, rec,
+                               failed('timeout', 'read_block', a1))
+    rec = Recorder()
+    read_events(rec, normal, upto=1)
+    rec.recv(good[:len(good) // 2])
+    rec.tick(rec.now + STEP_TIMEOUT['read_block'] + 1)
+    out['error_short_answer'] = seq('error_short_answer', 'Half of the answer at 64, then silence.', 'read_image', {},
+                                    rec, failed('short-answer', 'read_block', a1))
+    rec = Recorder()
+    read_events(rec, normal, upto=1)
+    rec.recv(good[:-1] + bytes([good[-1] ^ 0xFF]))
+    out['error_checksum'] = seq('error_checksum', 'A wrong checksum in the answer at 64.', 'read_image', {}, rec,
+                                failed('checksum', 'read_block', a1))
+    rec = Recorder()
+    read_events(rec, normal, upto=1)
+    rec.recv(answer(READ, status=0x15))
+    out['error_nak'] = seq('error_nak', 'The radio refuses the block read at 64.', 'read_image', {}, rec,
+                           failed('nak', 'read_block', a1))
+    rec = Recorder()
+    read_events(rec, normal, upto=1)
+    rec.disconnect()
+    out['error_disconnect'] = seq('error_disconnect', 'The radio is gone during the read at 64.', 'read_image', {},
+                                  rec, failed('disconnected', 'read_block', a1))
+    return out
+
+
+# ---- the differential gate corpus (conformance/toypacket/gate/corpus.json, ADR 0012)
+
+GATE_SEED = 0x7A11
+GATE_CONFIGS = [
+    {'name': 'read', 'path': 'read', 'opt_ins': [], 'target': None, 'bounds': {'image_length': IMAGE_SIZE}},
+    {'name': 'read_opt_in', 'path': 'read', 'opt_ins': ['tp_clock'], 'target': None,
+     'bounds': {'image_length': IMAGE_SIZE}},
+    {'name': 'read_without_bound', 'path': 'read', 'opt_ins': [], 'target': None, 'bounds': {}},
+    {'name': 'write', 'path': 'write', 'opt_ins': [], 'target': None,
+     'bounds': {'image_length': IMAGE_SIZE, 'transfer_length': 174}},
+    {'name': 'write_opt_in', 'path': 'write', 'opt_ins': ['tp_clock'], 'target': None,
+     'bounds': {'image_length': IMAGE_SIZE, 'transfer_length': 174}},
+    {'name': 'write_target', 'path': 'write', 'opt_ins': [], 'target': 'TP1C',
+     'bounds': {'image_length': IMAGE_SIZE, 'transfer_length': 174}},
+    {'name': 'write_narrow', 'path': 'write', 'opt_ins': [], 'target': 'TP1A',
+     'bounds': {'image_length': IMAGE_SIZE, 'transfer_length': 100}},
+    {'name': 'write_without_bound', 'path': 'write', 'opt_ins': [], 'target': None, 'bounds': {}},
+]
+GATE_CLASSES = ('random', 'mutated', 'boundary', 'wrong_mode', 'broken_framing')
+
+
+class Lcg:
+    """A 64-bit linear congruential generator (Knuth's MMIX constants): the same numbers on every Python."""
+
+    def __init__(self, seed):
+        self.state = seed
+
+    def next(self, n):
+        self.state = (self.state * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+        return (self.state >> 33) % n
+
+    def pick(self, seq_):
+        return seq_[self.next(len(seq_))]
+
+
+def admitted_seeds():
+    """Frames the machines send, and the clock set."""
+    seeds = [enter_request(), message(IDENT, NORMAL), message(LEAVE, NORMAL), message(CLOCK, NORMAL, 600),
+             entry_request(1, 3), entry_request(3, 0), announce_request(90, IMAGE_SIZE)]
+    seeds += [message(READ, NORMAL, a, min(BLOCK, IMAGE_SIZE - a)) for a in range(0, IMAGE_SIZE, BLOCK)]
+    seeds += [message(WRITE, NORMAL, a, 8, bytes(range(a, a + 8))) for a in (0, 64)]
+    return seeds
+
+
+def reseal(payload):
+    return seal(bytes(payload))
+
+
+def gate_frames():
+    """(class, frame) pairs, in a fixed order."""
+    rng = Lcg(GATE_SEED)
+    out = []
+    for _ in range(20):
+        out.append(('random', bytes(rng.next(256) for _ in range(1 + rng.next(24)))))
+    for _ in range(14):
+        out.append(('random', reseal(bytes(rng.next(256) for _ in range(rng.next(20))))))
+    seeds = admitted_seeds()
+    for _ in range(40):
+        f = bytearray(rng.pick(seeds))
+        op = rng.next(3)
+        at = rng.next(len(f))
+        if op == 0:
+            f[at] = (f[at] + 1 + rng.next(255)) & 0xFF
+        elif op == 1:
+            del f[at]
+        else:
+            f.insert(at, rng.next(256))
+        out.append(('mutated', bytes(f)))
+    for _ in range(40):
+        payload = bytearray(rng.pick(seeds)[3:-1])
+        payload[rng.next(len(payload))] = rng.next(256)
+        out.append(('mutated', reseal(payload)))
+    out += [('mutated', f) for f in seeds]
+    # boundary: addresses and lengths at the image, stream and range edges, the id ranges, the length bounds
+    for a, n in ((0, 1), (0, 64), (108, 64), (109, 64), (171, 1), (172, 1), (0, 0), (0, 65), (100, 72), (173, 0),
+                 (0, 172), (1, 172)):
+        out.append(('boundary', message(READ, NORMAL, a, n)))
+    for a, n in ((0, 1), (110, 64), (111, 64), (36, 64), (37, 64), (192, 64), (193, 64), (0, 64), (0, 65),
+                 (255, 1), (256, 1), (0, 0)):
+        out.append(('boundary', message(WRITE, NORMAL, a, n, bytes(n))))
+    out.append(('boundary', message(WRITE, NORMAL, 0, 4, bytes(3))))
+    out.append(('boundary', message(WRITE, NORMAL, 0, 4, bytes(5))))
+    for t, e in ((0, 0), (1, 0), (3, 255), (3, 256), (4, 0), (2, 65535), (1, 255)):
+        out.append(('boundary', entry_request(t, e)))
+    for tr, im in ((1, 1), (174, 172), (256, 172), (257, 172), (100, 173), (100, 0), (0, 100), (100, 172)):
+        out.append(('boundary', announce_request(tr, im)))
+    for minute in (0, 1439, 1440, 65535):
+        out.append(('boundary', message(CLOCK, NORMAL, minute)))
+    out.append(('boundary', message(ENTER, PROGRAMMING, 0, 24, bytes(24))))
+    out.append(('boundary', message(ENTER, PROGRAMMING, 0, 25, bytes(25))))
+    out.append(('boundary', message(ENTER, PROGRAMMING, 0, 0)))
+    # wrong mode or selector, inside the inner message
+    for cmd in (ENTER, LEAVE, IDENT):
+        for mode in (0x01, MAINTENANCE, UNSAFE_LEAVE, 0xFF):
+            out.append(('wrong_mode', message(cmd, mode)))
+    out.append(('wrong_mode', message(ENTER, MAINTENANCE, 0, len(PASSWORD), PASSWORD)))
+    out.append(('wrong_mode', message(ENTER, NORMAL, 0, len(PASSWORD), PASSWORD)))
+    for cmd in (READ, WRITE, CLOCK):
+        for mode in (0x01, PROGRAMMING):
+            out.append(('wrong_mode', message(cmd, mode, 0, 4, bytes(4) if cmd == WRITE else b'')))
+    for cmd in (READ, IDENT, LEAVE, CLOCK):
+        out.append(('wrong_mode', message(cmd, NORMAL, 0, 4, selector=0x7B)))
+    for cmd in (0x0000, 0x5000, 0x5004, 0x5103, 0x5203, 0x5302, 0x8001, 0xD001, 0xFFFF):
+        out.append(('wrong_mode', message(cmd, NORMAL)))
+    # broken framing
+    read = message(READ, NORMAL, 0, 16)
+    write = message(WRITE, NORMAL, 0, 4, bytes(4))
+    bad_len = bytearray(read)
+    bad_len[2] += 1
+    broken = [read[:-1] + bytes([read[-1] ^ 1]), read + b'\x00', read[:-1], read[1:], b'', bytes([SYNC]),
+              bytes([0x5A]) + read[1:], bytes(bad_len), write[:-1] + bytes([write[-1] ^ 0xFF]), write[:-2] + write[-1:],
+              seal(bytes(5)), seal(b''), seal(struct.pack('>HBB', READ, SEL, NORMAL)), read[:3] + read[3:6]]
+    out += [('broken_framing', f) for f in broken]
+    return out
+
+
+def gate_corpus():
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    gates = [(c['name'], protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds']))
+             for c in GATE_CONFIGS]
+    cases = []
+    for cls, frame in gate_frames():
+        for name, gate in gates:
+            cases.append({'class': cls, 'config': name, 'frame': frame.hex(), 'twin': gate.check(frame)})
+    return {
+        'comment': 'Differential gate corpus of the made-up toypacket protocol (ADR 0012). Made by '
+                   'tools/make_fixtures.py with a fixed seed; the decisions are those of the reference twin '
+                   'tools/protocol_gate.py, which implements no refinement. The toypacket gate registers none, so '
+                   'the Rust gate must decide exactly the same.',
+        'protocol': 'packs/toypacket/spec/protocol.json',
+        'seed': GATE_SEED,
+        'classes': list(GATE_CLASSES),
+        'configs': GATE_CONFIGS,
+        'cases': cases,
+    }
+
+
+def radio_files():
+    """The images, the recorded sequences and the gate corpus of the radio side."""
+    files = {}
+    normal, edited, maint, maint_edited = radio_images()
+    for name, blob in (('radio_normal', normal), ('radio_edit', edited), ('radio_maint', maint),
+                       ('radio_maint_edit', maint_edited)):
+        files['toypacket/proto/%s.tpimg' % name] = blob
+    for name, doc in radio_sequences(normal, edited, maint, maint_edited).items():
+        files['toypacket/proto/%s.json' % name] = (json.dumps(doc, indent=1, sort_keys=True) + '\n').encode('utf-8')
+    files['toypacket/gate/corpus.json'] = (json.dumps(gate_corpus(), indent=1, sort_keys=True) + '\n').encode('utf-8')
     return files

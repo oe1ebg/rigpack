@@ -10,19 +10,31 @@
 //!   canonical encoding (F4) and XORed with a repeating key (F3). A stream that is valid but not canonical keeps
 //!   its bytes in the lossless document, so a build gives the file back.
 //!
-//! This part has the file side only; the protocol side follows. See `docs/PACKS.md`.
+//! The radio side is a packet protocol over USB (`spec/protocol.json`, schema 0.3.1, no serial transport):
+//!
+//! * [`proto`]: the frames and the sans-IO machines (`read_image`, `read_entries`, `write_image`).
+//! * [`gate`]: [`TpGate`], the compiled-in gate pack type: rules, image policy and one resolver.
+//! * [`driver`]: `DriverPack` for [`TpGate`], the image approval and the session gate.
+//! * [`fake_radio`]: a stateful, sans-IO fake TP-1 with error injection.
+//!
+//! See `docs/PACKS.md`.
 
 use std::sync::OnceLock;
 
 use rigpack_codec::format::walker::Codec;
 use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, Spec};
 
+pub mod driver;
+pub mod fake_radio;
 mod formats;
+pub mod gate;
 pub mod image;
+pub mod proto;
 mod rules;
 pub mod seal;
 
 pub use formats::{TpContainer, TpImage, IMAGE_MAGIC};
+pub use gate::TpGate;
 pub use image::IMAGE;
 pub use rules::{TpChecksum, TpImageRule};
 pub use seal::CONTAINER;
@@ -43,7 +55,8 @@ pub fn tp_spec() -> &'static Spec {
                 "enums.json",
                 "undecoded.json",
                 "check.json",
-                "version.json"
+                "version.json",
+                "protocol.json"
             ]
         )
         .expect("the toypacket spec is valid")
@@ -91,5 +104,7 @@ impl Pack for ToyPacket {
     }
 }
 
+#[cfg(test)]
+mod radio_tests;
 #[cfg(test)]
 mod tests;

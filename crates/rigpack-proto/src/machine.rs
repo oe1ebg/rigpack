@@ -11,7 +11,8 @@ use crate::plan::{FramingDef, Protocol};
 /// Machines are deterministic: the same events give the same actions. A run ends with exactly one `Done` or
 /// `Failed`; every call after that returns no action.
 pub trait Machine {
-    /// Begin the run. Emits `Configure` (the spec's transport settings) before the first `Send`.
+    /// Begin the run. Emits `Configure` (the spec's serial settings, when it declares a serial transport) before the
+    /// first `Send`.
     fn start(&mut self, now: Millis) -> Vec<Action>;
     /// Bytes arrived. Chunking does not matter: the machine buffers an incomplete frame.
     fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action>;
@@ -111,9 +112,12 @@ impl Core {
         &self.protocol
     }
 
-    /// Emit `Configure`.
+    /// Emit `Configure` when the protocol declares a serial transport. A protocol with only a `usb` object has
+    /// none, and nothing is emitted: the caller opens the packet transport from [`Protocol::usb`].
     pub fn configure(&self, out: &mut Vec<Action>) {
-        out.push(Action::Configure(self.protocol.transport.clone()));
+        if let Some(t) = &self.protocol.transport {
+            out.push(Action::Configure(t.clone()));
+        }
     }
 
     /// Emit a `Send` and its `Wait`, and expect the answer of `step`. `size` overrides a fixed-size framing.

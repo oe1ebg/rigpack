@@ -22,7 +22,8 @@ def test_generation_is_deterministic(files):
 
 
 def test_every_file_is_under_conformance_toypacket(files):
-    assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/')) for p in files)
+    assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/'))
+                         for p in files)
 
 
 def test_the_committed_files_are_what_the_generator_makes(files):
@@ -120,3 +121,138 @@ def test_every_mutant_differs_from_its_base_and_lists_its_findings(files):
     codes = {f['code'] for rel, d in files.items() if rel.startswith('toypacket/check/') and rel.endswith('.findings.json')
              for f in json.loads(d)['findings']}
     assert {'tp-directory', 'tp-checksum', 'structure', 'value'} <= codes
+
+
+# ---------------------------------------------------------------------------------------------- the radio side
+
+def sequences(files):
+    return {rel.split('/')[-1][:-5]: json.loads(d) for rel, d in files.items()
+            if rel.startswith('toypacket/proto/') and rel.endswith('.json')}
+
+
+def frames_of(seq):
+    return [bytes.fromhex(e['send']) for e in seq['events'] if 'send' in e]
+
+
+def valid_packet(frame):
+    return (len(frame) >= 4 and frame[0] == tp.SYNC and struct.unpack('>H', frame[1:3])[0] + 4 == len(frame)
+            and sum(frame[:-1]) & 0xFF == frame[-1])
+
+
+def test_the_recorded_sequences_have_the_documented_layout(files):
+    seqs = sequences(files)
+    assert set(seqs) == {'read_image', 'read_entries', 'write_image', 'maintenance_read', 'maintenance_write',
+                         'error_password', 'error_timeout', 'error_short_answer', 'error_checksum', 'error_nak',
+                         'error_disconnect'}
+    for name, seq in seqs.items():
+        assert set(seq) == {'name', 'description', 'schema_version', 'machine', 'inputs', 'events', 'outcome'}, name
+        assert seq['name'] == name and seq['machine'] in ('read_image', 'read_entries', 'write_image')
+        assert set(seq['outcome']) <= {'done', 'failed', 'save_backup'}
+        last = 0
+        for e in seq['events']:
+            assert len(e) <= 2 and set(e) <= {'send', 'recv', 'at', 'tick', 'disconnect'}, (name, e)
+            if 'recv' in e:
+                assert e['at'] > last
+                last = e['at']
+            if 'send' in e:
+                assert valid_packet(bytes.fromhex(e['send'])), (name, e)
+        for e in seq['events']:
+            if 'recv' in e and e['recv'] and name not in ('error_short_answer', 'error_checksum'):
+                assert valid_packet(bytes.fromhex(e['recv'])), (name, e)
+
+
+def test_every_frame_has_a_correct_envelope_length_and_checksum(files):
+    n = 0
+    for name, seq in sequences(files).items():
+        for frame in frames_of(seq):
+            assert valid_packet(frame), name
+            payload = frame[3:-1]
+            assert payload[2] == tp.SEL
+            n += 1
+    assert n > 30
+    # the helpers build what the documentation says
+    p = tp.message(tp.READ, 0, 64, 64)
+    assert p == bytes([0xA5, 0, 8]) + struct.pack('>HBBHH', tp.READ, tp.SEL, 0, 64, 64) + p[-1:]
+    assert valid_packet(tp.entry_request(3, 1)) and valid_packet(tp.announce_request(90, 172))
+    assert len(tp.entry_request(3, 1)) == 11 and len(tp.announce_request(90, 172)) == 16
+    assert valid_packet(tp.answer(tp.IDENT, b'x'))
+
+
+def test_the_write_image_compresses_back_and_every_block_lies_inside_the_announced_length(files):
+    seq = sequences(files)['write_image']
+    normal, edited, _, _ = tp.radio_images()
+    stream = tp.compress(edited)
+    assert tp.decompress(stream) == edited
+    sent = frames_of(seq)
+    announce = [f for f in sent if struct.unpack('>H', f[3:5])[0] == tp.ANNOUNCE]
+    assert len(announce) == 1
+    transfer, image = struct.unpack('>II', announce[0][7:15])
+    assert (transfer, image) == (len(stream), len(edited))
+    writes = [f for f in sent if struct.unpack('>H', f[3:5])[0] == tp.WRITE]
+    assert sent.index(announce[0]) < sent.index(writes[0])
+    got, nxt = b'', 0
+    for f in writes:
+        address, length = struct.unpack('>HH', f[7:11])
+        data = f[11:-1]
+        assert address == nxt and length == len(data) and address + length <= transfer
+        got += data
+        nxt = address + length
+    assert nxt == transfer and tp.decompress(got) == edited
+    reads = [f for f in sent if struct.unpack('>H', f[3:5])[0] == tp.READ]
+    assert [struct.unpack('>HH', f[7:11]) for f in reads] == [(0, 64), (64, 64), (128, 44)]
+    assert seq['outcome']['save_backup'] == 'proto/radio_normal.tpimg'
+    assert normal != edited
+
+
+def test_the_images_of_the_radio_side(files):
+    normal, edited, maint, maint_edited = tp.radio_images()
+    assert {len(x) for x in (normal, edited, maint, maint_edited)} == {tp.IMAGE_SIZE}
+    assert maint[4:8] == b'TPMT' and normal[4:8] == b'TP1A' and maint[8:] == normal[8:]
+    assert files['toypacket/proto/radio_normal.tpimg'] == normal
+    assert files['toypacket/proto/radio_maint_edit.tpimg'] == maint_edited
+    # the edit is inside the channel table (the writable area of the policy), nowhere else
+    diff = [i for i in range(len(normal)) if normal[i] != edited[i]]
+    assert diff and all(56 <= i < 120 for i in diff)
+
+
+def test_the_maintenance_sequences_stop_at_the_ident(files):
+    for name in ('maintenance_read', 'maintenance_write'):
+        seq = sequences(files)[name]
+        assert len(frames_of(seq)) == 2
+        assert seq['outcome']['failed'] == {'reason': 'unexpected-answer', 'step': 'ident', 'address': None,
+                                            'key': None}
+        ident = bytes.fromhex([e for e in seq['events'] if 'recv' in e][1]['recv'])
+        assert ident[3 + 4] == 0x7E
+    err = sequences(files)['error_password']
+    assert err['outcome']['failed']['reason'] == 'nak' and err['outcome']['failed']['step'] == 'enter'
+
+
+def test_the_gate_corpus_is_deterministic_and_its_twin_decisions_are_recomputed_identically(files):
+    corpus = json.loads(files['toypacket/gate/corpus.json'])
+    assert files['toypacket/gate/corpus.json'] == tp.radio_files()['toypacket/gate/corpus.json']
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    gates = {c['name']: tp.protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds'])
+             for c in corpus['configs']}
+    for case in corpus['cases']:
+        assert gates[case['config']].check(bytes.fromhex(case['frame'])) == case['twin']
+    assert {c['class'] for c in corpus['cases']} == set(tp.GATE_CLASSES)
+    assert {c['config'] for c in corpus['cases']} == {c['name'] for c in tp.GATE_CONFIGS}
+    kinds = {c['twin'].get('refusal') for c in corpus['cases'] if c['twin']['decision'] == 'refuse'}
+    assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
+    entries = {c['twin']['entry'] for c in corpus['cases'] if c['twin']['decision'] == 'admit'}
+    assert entries == {'rd_enter', 'rd_ident', 'rd_block', 'rd_entry', 'rd_leave', 'wr_announce', 'wr_block',
+                       'wr_clock'}
+    assert all(c['twin']['refinement'] is False for c in corpus['cases'] if c['twin']['decision'] == 'admit')
+    denied = {c['twin']['deny'] for c in corpus['cases'] if c['twin'].get('refusal') == 'denied'}
+    assert denied == {'dn_enter_other', 'dn_leave_unsafe'}
+    assert len(corpus['cases']) == len(tp.gate_frames()) * len(tp.GATE_CONFIGS)
+
+
+def test_the_lcg_and_the_frame_builders_are_stable():
+    a, b = tp.Lcg(1), tp.Lcg(1)
+    assert [a.next(1000) for _ in range(5)] == [b.next(1000) for _ in range(5)]
+    assert tp.Lcg(2).pick('abc') in 'abc'
+    assert tp.gate_frames() == tp.gate_frames()
+    assert tp.stream_blocks(bytes(130)) == [(0, bytes(64)), (64, bytes(64)), (128, bytes(2))]
+    assert tp.reseal(b'\x01\x02') == tp.seal(b'\x01\x02')
+    assert tp.admitted_seeds()
