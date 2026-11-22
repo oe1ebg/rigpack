@@ -14,11 +14,13 @@
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //! 7. The pack's image policy approves the image against the backup (`policy-refused`).
 //! 8. The write session runs the write machine of the [`rigpack_proto::ApprovedImage`] on the write path. Its
-//!    `SaveBackup` must have the saved digest (`backup-digest`). The driver ends the write on any disconnect
+//!    `SaveBackup` must have the saved digest (`backup-digest`). A frame that announces a session bound (the pack's
+//!    [`DriverPack::announced`]) narrows that bound for the rest of the write session; a larger value, or a bound
+//!    the static session lacks, ends it before that frame is sent (`announced-bound`). The driver ends the write on any disconnect
 //!    (`write-disconnected`), whatever the machine answers; nothing is retried, reopened or sent again. On a read
 //!    path a machine that answers a disconnect with frames ends the session with `send-after-disconnect`.
-//! 9. The driver reconnects through the [`Opener`], a bounded number of attempts spaced on the injected [`Clock`]
-//!    (`reconnect-exhausted`).
+//! 9. The driver reconnects through the [`Opener`] (or the [`PacketOpener`]), a bounded number of attempts spaced
+//!    on the injected [`Clock`] (`reconnect-exhausted`). This is the only reopen of a run.
 //! 10. A fresh read-path session reads the image back; it is compared with the approved image, leaving out the
 //!     volatile ranges of the layout's regions (`readback-mismatch` names the offset, the region, the expected and
 //!     the read byte).
@@ -26,11 +28,15 @@
 //! Every action batch of a machine goes through the gate of the session's own path, built with the pack's
 //! session; a refused batch sends nothing (`gate-refused`). A failed run is `machine-failed` with the reason.
 //!
-//! The session loop serves stream transports. Packet-transport sessions and live sets through the driver are not
-//! built yet. The generic [`Driver`] holds no branch (llvm-cov counts a generic function by its best
-//! instantiation); the logic is in non-generic code over a table of the pack's functions.
+//! [`Driver::write`] runs the sessions over stream transports, [`Driver::write_packets`] over packet transports. Both
+//! share one rule order and one session loop over an internal link ([`link`]); a packet receive takes at most the
+//! `in_buffer_size` of the pack's declared USB settings, and a pack without them cannot run a packet session
+//! (`pack`, before anything is opened). Live sets through the driver are not built yet. The generic [`Driver`] holds
+//! no branch (llvm-cov counts a generic function by its best instantiation); the logic is in non-generic code over
+//! a table of the pack's functions.
 
 mod backup;
+pub(crate) mod link;
 mod readback;
 pub(crate) mod session;
 #[cfg(test)]
@@ -42,12 +48,13 @@ use std::time::Duration;
 
 use rigpack_proto::{
     ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis, ProtoError,
-    Protocol,
+    Protocol, Session,
 };
 use rigpack_spec::Region;
 
 use crate::error::DriverError;
-use crate::transport::Opener;
+use crate::transport::{Opener, PacketOpener};
+use link::{LinkOpener, Packets, Streams};
 
 pub(crate) use session::GateFn;
 
@@ -154,6 +161,10 @@ pub struct Driver<P: DriverPack + 'static> {
     pack: PhantomData<fn() -> P>,
 }
 
+/// The gate of a path for an identity, with the bounds a write session narrowed.
+pub(crate) type GateOf =
+    fn(GatePath, &Identity, &[(&'static str, u64)]) -> Result<GateFn, ProtoError>;
+
 /// A machine factory of a pack.
 type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
@@ -163,18 +174,70 @@ pub(crate) struct PackFns {
     pub(crate) read: fn(&Identity) -> MachineResult,
     pub(crate) write: fn(&Identity, ApprovedImage) -> MachineResult,
     pub(crate) regions: fn(&Identity) -> &'static [Region],
-    pub(crate) gate: fn(GatePath, &Identity) -> Result<GateFn, ProtoError>,
+    /// The gate of a path for an identity, with the session bounds a write session narrowed.
+    pub(crate) gate: GateOf,
+    /// The static session bounds of an identity.
+    pub(crate) bounds: fn(&Identity) -> Vec<(String, u64)>,
+    /// The bound a gated write-path frame announces.
+    pub(crate) announced: fn(&[u8]) -> Option<(&'static str, u64)>,
     pub(crate) approve: fn(&[u8], Vec<u8>) -> Result<ApprovedImage, DriverError>,
     pub(crate) protocol: &'static str,
 }
 
-/// The gate of `path` for the pack type, narrowed by its session for `identity`.
+/// The static bounds of `session`, each replaced by its narrowed value when `narrowed` names it. A name the static
+/// session lacks is never added.
+pub(crate) fn narrow_bounds<'a>(
+    bounds: &[(&'a str, u64)],
+    narrowed: &[(&'static str, u64)],
+) -> Vec<(&'a str, u64)> {
+    bounds
+        .iter()
+        .map(|&(name, value)| {
+            let v = narrowed.iter().find(|(n, _)| *n == name).map(|&(_, v)| v);
+            (name, v.unwrap_or(value).min(value))
+        })
+        .collect()
+}
+
+/// The gate of `path` for the pack type, narrowed by its session for `identity` and by the `narrowed` bounds.
 fn gate_of<P: DriverPack + 'static>(
     path: GatePath,
     identity: &Identity,
+    narrowed: &[(&'static str, u64)],
 ) -> Result<GateFn, ProtoError> {
-    Gate::<P>::new(path, &P::session(identity))
-        .map(|g| Box::new(move |actions| g.gate_actions(actions)) as GateFn)
+    let session = P::session(identity);
+    let bounds = narrow_bounds(session.bounds, narrowed);
+    Gate::<P>::new(
+        path,
+        &Session {
+            bounds: &bounds,
+            ..session
+        },
+    )
+    .map(|g| Box::new(move |actions| g.gate_actions(actions)) as GateFn)
+}
+
+/// The static session bounds of the pack type for `identity`.
+fn bounds_of<P: DriverPack>(identity: &Identity) -> Vec<(String, u64)> {
+    P::session(identity)
+        .bounds
+        .iter()
+        .map(|&(name, value)| (name.to_string(), value))
+        .collect()
+}
+
+/// The receive size of a packet session: the `in_buffer_size` of the USB settings of `protocol`.
+pub(crate) fn packet_size(protocol: &str) -> Result<usize, DriverError> {
+    protocol_of(protocol)
+        .and_then(|p| {
+            p.usb()
+                .map(|u| u.in_buffer_size)
+                .ok_or_else(|| ProtoError::Spec {
+                    step: "usb".to_string(),
+                    message: "a packet session needs the pack's usb settings".to_string(),
+                })
+        })
+        .map_err(DriverError::Pack)
 }
 
 /// The image policy of the pack type, applied.
@@ -194,34 +257,82 @@ impl<P: DriverPack + 'static> Driver<P> {
         }
     }
 
-    /// Write `image` (or plan it, without the live flag). `opener` opens the line for each session; `clock` is
-    /// what the driver waits on.
+    /// The table of the pack type's functions.
+    pub(crate) fn fns() -> PackFns {
+        PackFns {
+            identity: P::identity,
+            read: P::read_machine,
+            write: P::write_machine,
+            regions: P::regions,
+            gate: gate_of::<P>,
+            bounds: bounds_of::<P>,
+            announced: P::announced,
+            approve: approve_of::<P>,
+            protocol: P::PROTOCOL,
+        }
+    }
+
+    /// Write `image` (or plan it, without the live flag) over stream transports. `opener` opens the line for each
+    /// session; `clock` is what the driver waits on.
     pub fn write(
         &self,
         image: Vec<u8>,
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
-        let pack = PackFns {
-            identity: P::identity,
-            read: P::read_machine,
-            write: P::write_machine,
-            regions: P::regions,
-            gate: gate_of::<P>,
-            approve: approve_of::<P>,
-            protocol: P::PROTOCOL,
-        };
-        run(&pack, &self.pack_id, &self.options, image, opener, clock)
+        let pack = Self::fns();
+        run(
+            &pack,
+            &self.pack_id,
+            &self.options,
+            image,
+            &mut Streams(opener),
+            clock,
+        )
+    }
+
+    /// Write `image` (or plan it, without the live flag) over packet transports, with the same rules and the same
+    /// session loop as [`Driver::write`]. `opener` opens the device for each session and finds it again for the
+    /// read-back; a receive takes at most the `in_buffer_size` of the pack's USB settings. A pack without USB
+    /// settings fails with a `pack` error before anything is opened.
+    pub fn write_packets(
+        &self,
+        image: Vec<u8>,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<Report, DriverError> {
+        run_packets(
+            &Self::fns(),
+            &self.pack_id,
+            &self.options,
+            image,
+            opener,
+            clock,
+        )
     }
 }
 
-/// Steps 1 to 3, then the live write.
-fn run(
+/// The packet entry point: the receive size from the pack's USB settings, then the rule order of [`run`].
+fn run_packets(
     pack: &PackFns,
     pack_id: &str,
     options: &DriverOptions,
     image: Vec<u8>,
-    opener: &mut dyn Opener,
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+) -> Result<Report, DriverError> {
+    let max_len = packet_size(pack.protocol)?;
+    let mut packets = Packets { opener, max_len };
+    run(pack, pack_id, options, image, &mut packets, clock)
+}
+
+/// Steps 1 to 3, then the live write.
+pub(crate) fn run(
+    pack: &PackFns,
+    pack_id: &str,
+    options: &DriverOptions,
+    image: Vec<u8>,
+    opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
 ) -> Result<Report, DriverError> {
     let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
@@ -258,6 +369,16 @@ fn run(
     }
 }
 
+/// The pack's `protocol.json`, parsed.
+fn protocol_of(text: &str) -> Result<Protocol, ProtoError> {
+    serde_json::from_str(text)
+        .map_err(|e| ProtoError::Spec {
+            step: "protocol.json".to_string(),
+            message: e.to_string(),
+        })
+        .and_then(|v| Protocol::from_value(&v))
+}
+
 /// The dry-run plan: the block counts come from the pack's protocol.
 pub(crate) fn plan(
     protocol: &str,
@@ -265,12 +386,7 @@ pub(crate) fn plan(
     image_size: usize,
     missing: Vec<&'static str>,
 ) -> Result<DryRunPlan, DriverError> {
-    let (read, write) = serde_json::from_str(protocol)
-        .map_err(|e| ProtoError::Spec {
-            step: "protocol.json".to_string(),
-            message: e.to_string(),
-        })
-        .and_then(|v| Protocol::from_value(&v))
+    let (read, write) = protocol_of(protocol)
         .and_then(|p| p.block_plan().map(|b| (b.read.len(), b.write.len())))
         .map_err(DriverError::Pack)?;
     let session = |name, path, write_blocks| PlannedSession {
@@ -336,17 +452,17 @@ impl Live<'_> {
         &self,
         identity: Identity,
         image: Vec<u8>,
-        opener: &mut dyn Opener,
+        opener: &mut dyn LinkOpener,
         clock: &mut dyn Clock,
     ) -> Result<Written, DriverError> {
         let pack = self.pack;
-        let link = opener.open().map_err(DriverError::Io)?;
+        let link = opener.open_link().map_err(DriverError::Io)?;
         let backup = session::read(pack, &identity, link, clock, "backup")?;
         check_identity(&identity, (pack.identity)(&backup), backup.len())?;
         let saved = backup::save(self.dir, self.pack_id, &identity, &backup)?;
         let approved = (pack.approve)(&backup, image)?;
         let expected = approved.image().to_vec();
-        let link = opener.open().map_err(DriverError::Io)?;
+        let link = opener.open_link().map_err(DriverError::Io)?;
         session::write(pack, &identity, approved, link, clock, &saved.sha256)?;
         let (link, attempts) = session::reconnect(
             opener,

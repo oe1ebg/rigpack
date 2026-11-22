@@ -1,5 +1,8 @@
 //! A fake USB backend: it scripts bulk transfers, timeouts, zero-length packets, disconnects and re-enumeration
 //! under a new bus address. For the tests of this crate and the integration tier. Every id and address is made up.
+//!
+//! An optional responder answers each OUT transfer (a sans-IO fake radio, say): what it returns is queued as the next
+//! IN step, after the steps already queued.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -28,6 +31,9 @@ struct Dev {
     max_packet: usize,
 }
 
+/// Answers one OUT transfer: the IN step it causes, or `None` for no answer.
+pub type Responder = Box<dyn FnMut(&[u8]) -> Option<InStep>>;
+
 #[derive(Default)]
 struct State {
     devices: Vec<Dev>,
@@ -42,6 +48,7 @@ struct State {
     outs: Vec<(u8, Vec<u8>)>,
     ins: VecDeque<InStep>,
     now: Millis,
+    responder: Option<Responder>,
 }
 
 /// The scripting and inspection handle of the fake backend. Clones share the state.
@@ -97,6 +104,11 @@ impl FakeUsb {
     /// Queue an IN step.
     pub fn push_in(&self, step: InStep) {
         self.state.borrow_mut().ins.push_back(step);
+    }
+
+    /// Answer every later OUT transfer with `responder`.
+    pub fn respond_with(&self, responder: impl FnMut(&[u8]) -> Option<InStep> + 'static) {
+        self.state.borrow_mut().responder = Some(Box::new(responder));
     }
 
     /// Unplug every device now: transfers on an open device fail with `Disconnected`, searches find nothing.
@@ -228,7 +240,11 @@ impl UsbDevice for FakeDevice {
 
     fn bulk_out(&mut self, endpoint: u8, data: &[u8], _timeout: Millis) -> Result<()> {
         self.alive()?;
-        self.state.borrow_mut().outs.push((endpoint, data.to_vec()));
+        let mut s = self.state.borrow_mut();
+        s.outs.push((endpoint, data.to_vec()));
+        if let Some(step) = s.responder.as_mut().and_then(|r| r(data)) {
+            s.ins.push_back(step);
+        }
         Ok(())
     }
 

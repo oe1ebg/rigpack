@@ -609,9 +609,16 @@ fn the_manifest_lists_every_file_with_its_hash() {
         assert_eq!(row["size"], data.len(), "{rel}");
         seen += 1;
     }
-    let on_disk: usize = ["files", "check", "proto", "gate"]
+    fn count(dir: &std::path::Path) -> usize {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| if p.is_dir() { count(&p) } else { 1 })
+            .sum()
+    }
+    let on_disk: usize = ["files", "check", "proto", "gate", "driver"]
         .iter()
-        .map(|d| fs::read_dir(root().join(d)).unwrap().count())
+        .map(|d| count(&root().join(d)))
         .sum();
     assert_eq!(
         seen, on_disk,

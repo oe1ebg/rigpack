@@ -883,3 +883,939 @@ fn every_error_has_a_stable_code() {
         assert!(e.to_string().starts_with(code), "{e}");
     }
 }
+
+/// Packet sessions (G3, R9, R10): the driver over a packet link, with the synthetic toypacket pack and its sans-IO
+/// fake radio behind a test-only packet transport on a virtual clock. Data-free: the images are built here.
+mod packets {
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::rc::Rc;
+
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_pack_toypacket::driver::worst_case_stream;
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Fault, Reply, Who};
+    use rigpack_pack_toypacket::proto::{announce_message, cmd, message, mode};
+    use rigpack_pack_toypacket::seal::compress;
+    use rigpack_pack_toypacket::{image as tp_image, tp_codec, TpGate};
+    use rigpack_proto::{
+        Action, ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine,
+        Millis, Outcome, ProtoError, Reason, Refinement, Refusal, Resolver, Session,
+    };
+    use serde_json::{json, Value};
+
+    use super::{backup_dir, dry, err, sha, written};
+    use crate::driver::link::Packets;
+    use crate::driver::{packet_size, plan, run, GateFn};
+    use crate::{
+        Control, Driver, DriverError, DriverOptions, IoError, PacketOpener, PacketTransport,
+        Report, SentFrame,
+    };
+
+    /// The answer latency of the test link.
+    const LATENCY: Millis = 3;
+    /// The reconnect pause of these tests (no other sleep of a run has this length).
+    const DELAY: Millis = 777;
+    /// The in_buffer_size of the toypacket USB settings.
+    const IN_BUFFER: usize = 256;
+
+    fn doc(channel: &str, model: &str, firmware: &str) -> Value {
+        json!({
+            "header": {"magic": "TPKT", "model_code": model, "firmware": firmware},
+            "directory": [
+                {"table": "channels", "flags": 0, "record_size": 16},
+                {"table": "zones", "flags": 0, "record_size": 20},
+                {"table": "settings", "flags": 0, "record_size": 12}],
+            "channels": [
+                {"freq_khz": 446006, "name": "Home", "mode": "NFM", "power": 2, "dwell_ms": 300},
+                {"freq_khz": 145500, "name": "Rel", "mode": "FM", "power": 1, "dwell_ms": 0},
+                {"freq_khz": 433500, "name": channel, "mode": 7, "power": 3, "dwell_ms": 5000},
+                {"freq_khz": 118250, "name": "Air", "mode": "AM", "power": 0, "dwell_ms": 120}],
+            "zones": [
+                {"name": "Local", "members": 3, "first_channel": 0, "locked": false, "depth": 2},
+                {"name": "Far", "members": 1, "first_channel": 3, "locked": true, "depth": 8}],
+            "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+        })
+    }
+
+    fn build(channel: &str, model: &str, firmware: &str) -> Vec<u8> {
+        tp_image::encode(&tp_codec(), &doc(channel, model, firmware)).unwrap()
+    }
+
+    /// What the radio holds before the write.
+    fn held() -> Vec<u8> {
+        build("Dor1", "TP1A", "1.01")
+    }
+
+    /// The image to write: another name in channel 2.
+    fn edited() -> Vec<u8> {
+        build("Dor2", "TP1A", "1.01")
+    }
+
+    /// The length of the compressed stream of the edited image (what the write session announces).
+    fn stream_len() -> u64 {
+        compress(&edited()).len() as u64
+    }
+
+    #[derive(Clone, Copy)]
+    enum Cut {
+        Send { open: usize, send: usize },
+        Recv { open: usize, send: usize },
+    }
+
+    /// The radio, the virtual clock and what the links saw, shared by the opener, its links and the clock.
+    #[derive(Clone)]
+    struct Bench {
+        radio: Rc<RefCell<FakeRadio>>,
+        now: Rc<Cell<Millis>>,
+        opens: Rc<Cell<usize>>,
+        /// Open attempts (1 for the first) that fail.
+        fail_opens: Rc<RefCell<Vec<usize>>>,
+        cut: Option<Cut>,
+        /// Frames that reached the radio: the line they came on and the frame.
+        sent: Rc<RefCell<Vec<(usize, SentFrame)>>>,
+        /// Receives: timeout and max_len.
+        recvs: Rc<RefCell<Vec<(Millis, usize)>>>,
+        sleeps: Rc<RefCell<Vec<Millis>>>,
+        applied: Rc<RefCell<Vec<Control>>>,
+        after_cut: Rc<Cell<usize>>,
+    }
+
+    impl Bench {
+        fn new(radio: FakeRadio) -> Bench {
+            Bench {
+                radio: Rc::new(RefCell::new(radio)),
+                now: Rc::default(),
+                opens: Rc::default(),
+                fail_opens: Rc::default(),
+                cut: None,
+                sent: Rc::default(),
+                recvs: Rc::default(),
+                sleeps: Rc::default(),
+                applied: Rc::default(),
+                after_cut: Rc::default(),
+            }
+        }
+
+        fn holding(image: Vec<u8>) -> Bench {
+            Bench::new(FakeRadio::new(image, Who::Normal))
+        }
+
+        fn cut(mut self, cut: Cut) -> Bench {
+            self.cut = Some(cut);
+            self
+        }
+
+        fn failing(self, opens: impl IntoIterator<Item = usize>) -> Bench {
+            self.fail_opens.borrow_mut().extend(opens);
+            self
+        }
+
+        fn frames(&self) -> Vec<SentFrame> {
+            self.sent.borrow().iter().map(|(_, f)| f.clone()).collect()
+        }
+
+        fn write_frames(&self) -> usize {
+            self.frames()
+                .iter()
+                .filter(|f| f.path == GatePath::Write)
+                .count()
+        }
+
+        fn entries(&self) -> Vec<String> {
+            self.frames().into_iter().map(|f| f.entry).collect()
+        }
+
+        fn reconnect_sleeps(&self) -> usize {
+            self.sleeps.borrow().iter().filter(|&&s| s == DELAY).count()
+        }
+    }
+
+    struct Clocked(Bench);
+
+    impl crate::Clock for Clocked {
+        fn sleep(&mut self, ms: Millis) {
+            self.0.sleeps.borrow_mut().push(ms);
+            self.0.now.set(self.0.now.get() + ms);
+        }
+    }
+
+    struct Link {
+        bench: Bench,
+        open: usize,
+        sends: usize,
+        dead: bool,
+        pending: Option<(Millis, Vec<u8>)>,
+    }
+
+    impl PacketOpener for Bench {
+        fn open(&mut self) -> crate::Result<Box<dyn PacketTransport>> {
+            self.opens.set(self.opens.get() + 1);
+            if self.fail_opens.borrow().contains(&self.opens.get()) {
+                return Err(IoError::Disconnected);
+            }
+            Ok(Box::new(Link {
+                bench: self.clone(),
+                open: self.opens.get(),
+                sends: 0,
+                dead: false,
+                pending: None,
+            }))
+        }
+    }
+
+    impl PacketTransport for Link {
+        fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
+            let b = self.bench.clone();
+            if self.dead {
+                b.after_cut.set(b.after_cut.get() + 1);
+                return Err(IoError::Disconnected);
+            }
+            self.sends += 1;
+            if matches!(b.cut, Some(Cut::Send { open, send }) if (open, send) == (self.open, self.sends))
+            {
+                self.dead = true;
+                return Err(IoError::Disconnected);
+            }
+            let f = SentFrame {
+                path: frame.path(),
+                entry: frame.entry().to_string(),
+                bytes: frame.into_send(),
+            };
+            let reply = b.radio.borrow_mut().handle(&f.bytes);
+            b.sent.borrow_mut().push((self.open, f));
+            self.pending = match reply {
+                Reply::Packet(p) => Some((b.now.get() + LATENCY, p)),
+                Reply::Silence => None,
+                Reply::Gone => {
+                    self.dead = true;
+                    None
+                }
+            };
+            Ok(())
+        }
+
+        fn recv(&mut self, timeout: Millis, max_len: usize) -> crate::Result<Vec<u8>> {
+            let b = self.bench.clone();
+            b.recvs.borrow_mut().push((timeout, max_len));
+            let cut = matches!(b.cut, Some(Cut::Recv { open, send }) if (open, send) == (self.open, self.sends));
+            if self.dead || cut {
+                self.dead = true;
+                return Err(IoError::Disconnected);
+            }
+            let deadline = b.now.get() + timeout;
+            match self.pending.take().filter(|(at, _)| *at <= deadline) {
+                Some((at, mut bytes)) => {
+                    b.now.set(b.now.get().max(at));
+                    bytes.truncate(max_len);
+                    Ok(bytes)
+                }
+                None => {
+                    b.now.set(deadline);
+                    Err(IoError::Timeout)
+                }
+            }
+        }
+
+        fn now(&self) -> Millis {
+            self.bench.now.get()
+        }
+
+        fn apply(&mut self, control: Control) -> crate::Result<()> {
+            self.bench.applied.borrow_mut().push(control);
+            Ok(())
+        }
+
+        fn reset(&mut self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    // ------------------------------------------------------------------ a pack with synthetic machines
+
+    /// Turns the pack's own machine into the machine of a test.
+    type Make = Box<dyn FnOnce(Box<dyn Machine>) -> Box<dyn Machine>>;
+
+    thread_local! {
+        /// Read sessions (backup, read-back) in order; when empty, the pack's own machine.
+        static READS: RefCell<VecDeque<Make>> = RefCell::default();
+        /// Write sessions; when empty, the pack's own machine.
+        static WRITES: RefCell<VecDeque<Make>> = RefCell::default();
+        /// The bound name the announce frame announces instead of `transfer_length`.
+        static ANNOUNCE_AS: Cell<Option<&'static str>> = const { Cell::new(None) };
+        /// What the synthetic machines were asked: `start`, `feed`, `tick`, `disconnected`.
+        static CALLS: RefCell<Vec<&'static str>> = RefCell::default();
+    }
+
+    fn on_read(make: impl FnOnce(Box<dyn Machine>) -> Box<dyn Machine> + 'static) {
+        READS.with(|r| r.borrow_mut().push_back(Box::new(make)));
+    }
+
+    fn on_write(make: impl FnOnce(Box<dyn Machine>) -> Box<dyn Machine> + 'static) {
+        WRITES.with(|r| r.borrow_mut().push_back(Box::new(make)));
+    }
+
+    fn calls() -> Vec<&'static str> {
+        CALLS.with(|c| c.borrow().clone())
+    }
+
+    /// toypacket with the machines of the test.
+    struct TpTest;
+
+    impl GatePack for TpTest {
+        const PROTOCOL: &'static str = <TpGate as GatePack>::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = <TpGate as GatePack>::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = <TpGate as GatePack>::RESOLVERS;
+    }
+
+    fn made(
+        queue: &'static std::thread::LocalKey<RefCell<VecDeque<Make>>>,
+        own: Result<Box<dyn Machine>, ProtoError>,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        let make = queue.with(|q| q.borrow_mut().pop_front());
+        own.map(|m| match make {
+            Some(f) => f(m),
+            None => m,
+        })
+    }
+
+    impl DriverPack for TpTest {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TpGate::identity(image)
+        }
+
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            made(&READS, TpGate::read_machine(identity))
+        }
+
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            made(&WRITES, TpGate::write_machine(identity, image))
+        }
+
+        fn session(identity: &Identity) -> Session<'_> {
+            TpGate::session(identity)
+        }
+
+        fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+            TpGate::regions(identity)
+        }
+
+        fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
+            let a = TpGate::announced(frame)?;
+            Some(ANNOUNCE_AS.with(Cell::get).map_or(a, |name| (name, a.1)))
+        }
+    }
+
+    /// A machine that plays its batches in order, whatever the radio answers, then ends with `Done`.
+    struct Scripted {
+        batches: VecDeque<Vec<Action>>,
+        on_disconnect: Vec<Action>,
+    }
+
+    impl Scripted {
+        fn boxed(batches: Vec<Vec<Action>>, on_disconnect: Vec<Action>) -> Box<dyn Machine> {
+            Box::new(Scripted {
+                batches: batches.into(),
+                on_disconnect,
+            })
+        }
+
+        fn next(&mut self, call: &'static str) -> Vec<Action> {
+            CALLS.with(|c| c.borrow_mut().push(call));
+            self.batches
+                .pop_front()
+                .unwrap_or_else(|| vec![Action::Done(Outcome::Completed)])
+        }
+    }
+
+    impl Machine for Scripted {
+        fn start(&mut self, _now: Millis) -> Vec<Action> {
+            self.next("start")
+        }
+
+        fn feed(&mut self, _bytes: &[u8], _now: Millis) -> Vec<Action> {
+            self.next("feed")
+        }
+
+        fn tick(&mut self, _now: Millis) -> Vec<Action> {
+            self.next("tick")
+        }
+
+        fn disconnected(&mut self) -> Vec<Action> {
+            CALLS.with(|c| c.borrow_mut().push("disconnected"));
+            self.on_disconnect.clone()
+        }
+    }
+
+    /// The pack's own machine with every batch edited.
+    struct Edited {
+        inner: Box<dyn Machine>,
+        edit: Box<dyn FnMut(Vec<Action>) -> Vec<Action>>,
+    }
+
+    impl Machine for Edited {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            let a = self.inner.start(now);
+            (self.edit)(a)
+        }
+
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            let a = self.inner.feed(bytes, now);
+            (self.edit)(a)
+        }
+
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            let a = self.inner.tick(now);
+            (self.edit)(a)
+        }
+
+        fn disconnected(&mut self) -> Vec<Action> {
+            self.inner.disconnected()
+        }
+    }
+
+    fn send(frame: Vec<u8>) -> Action {
+        Action::Send(frame)
+    }
+
+    fn wait() -> Action {
+        Action::Wait(1_000_000)
+    }
+
+    fn data(address: u16, length: u16) -> Vec<u8> {
+        message(
+            cmd::WRITE,
+            mode::NORMAL,
+            address,
+            length,
+            &vec![0u8; usize::from(length)],
+        )
+    }
+
+    fn announce(transfer: u32) -> Vec<u8> {
+        announce_message(transfer, 172)
+    }
+
+    // ------------------------------------------------------------------ runs
+
+    fn options(dir: Option<&std::path::Path>, live: bool) -> DriverOptions {
+        DriverOptions {
+            live,
+            backup_dir: dir.map(std::path::Path::to_path_buf),
+            reconnect_attempts: 4,
+            reconnect_delay_ms: DELAY,
+        }
+    }
+
+    fn write_with<P: DriverPack + 'static>(
+        bench: &Bench,
+        name: &str,
+        image: Vec<u8>,
+    ) -> Result<Report, DriverError> {
+        let dir = backup_dir(&format!("packet-{name}"));
+        let r = Driver::<P>::new("toypacket", options(Some(&dir), true)).write_packets(
+            image,
+            &mut bench.clone(),
+            &mut Clocked(bench.clone()),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        r
+    }
+
+    fn write(bench: &Bench, name: &str) -> Result<Report, DriverError> {
+        write_with::<TpTest>(bench, name, edited())
+    }
+
+    fn bound_exceeded(e: &DriverError) -> bool {
+        matches!(e, DriverError::GateRefused { path: GatePath::Write, refusal: Refusal::BoundExceeded { entry, bound } }
+            if entry == "wr_block" && bound == "transfer_length")
+    }
+
+    // ------------------------------------------------------------------ REQ-1: the rule order over packets
+
+    #[test]
+    fn a_dry_run_over_packets_plans_like_the_stream_driver_and_opens_nothing() {
+        let b = Bench::holding(held());
+        let dir = backup_dir("packet-dry");
+        for opts in [
+            DriverOptions::default(),
+            options(Some(&dir), false),
+            options(None, false),
+        ] {
+            let p = dry(
+                Driver::<TpGate>::new("toypacket", opts.clone()).write_packets(
+                    edited(),
+                    &mut b.clone(),
+                    &mut Clocked(b.clone()),
+                ),
+            );
+            let id = TpGate::identity(&edited()).unwrap();
+            let expected = plan(TpGate::PROTOCOL, id.clone(), 172, p.missing.clone()).unwrap();
+            assert_eq!(p, expected);
+            assert_eq!(id.model, "TP1A");
+            let blocks: Vec<(&str, GatePath, usize, usize)> = p
+                .sessions
+                .iter()
+                .map(|s| (s.name, s.path, s.read_blocks, s.write_blocks))
+                .collect();
+            assert_eq!(
+                blocks,
+                [
+                    ("backup", GatePath::Read, 3, 0),
+                    ("write", GatePath::Write, 3, 3),
+                    ("read-back", GatePath::Read, 3, 0)
+                ]
+            );
+            assert!(p.missing.contains(&"live flag"));
+        }
+        assert_eq!(b.opens.get(), 0);
+        assert!(b.sent.borrow().is_empty() && b.sleeps.borrow().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_live_packet_write_needs_a_backup_directory_and_a_pack_with_usb_settings() {
+        let b = Bench::holding(held());
+        let e = err(
+            Driver::<TpGate>::new("toypacket", options(None, true)).write_packets(
+                edited(),
+                &mut b.clone(),
+                &mut Clocked(b.clone()),
+            ),
+        );
+        assert_eq!(e.code(), "backup-dir-missing");
+        // toyclone declares no usb settings: no packet session, before anything is opened (even a dry run)
+        for live in [false, true] {
+            let e = err(
+                Driver::<TcGate>::new("toyclone", options(None, live)).write_packets(
+                    super::edited(),
+                    &mut b.clone(),
+                    &mut Clocked(b.clone()),
+                ),
+            );
+            assert_eq!(e.code(), "pack", "{e}");
+            assert!(e.to_string().contains("usb"), "{e}");
+        }
+        assert_eq!(packet_size("not json").unwrap_err().code(), "pack");
+        assert_eq!(packet_size(TpGate::PROTOCOL).unwrap(), IN_BUFFER);
+        // an image the pack cannot tell (the maintenance identity) is refused before anything is opened
+        let maint = build("Dor2", "TPMT", "1.01");
+        let e = err(write_with::<TpGate>(&b, "maint-image", maint));
+        assert_eq!(e.code(), "image-unknown");
+        assert_eq!(b.opens.get(), 0);
+    }
+
+    #[test]
+    fn a_live_packet_write_backs_up_writes_with_the_announced_bound_reconnects_and_reads_back() {
+        let b = Bench::holding(held());
+        let dir = backup_dir("packet-live");
+        let w = written(
+            Driver::<TpGate>::new("toypacket", options(Some(&dir), true)).write_packets(
+                edited(),
+                &mut b.clone(),
+                &mut Clocked(b.clone()),
+            ),
+        );
+        assert_eq!(b.radio.borrow().image(), edited().as_slice());
+        assert_eq!(w.identity.model, "TP1A");
+        assert_eq!(w.sha256, sha(&held()));
+        assert!(w
+            .backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains(&w.sha256));
+        assert_eq!(fs::read(&w.backup).unwrap(), held());
+        assert!(w.sidecar.is_file());
+        assert_eq!(w.reconnect_attempts, 1);
+        assert_eq!(b.opens.get(), 3);
+        // backup (enter, ident, 3 reads, leave), write (enter, ident, 3 reads, announce, the stream, leave), read-back
+        let blocks = stream_len().div_ceil(64) as usize;
+        let lines: Vec<(usize, GatePath)> =
+            b.sent.borrow().iter().map(|(l, f)| (*l, f.path)).collect();
+        assert_eq!(lines.len(), 6 + 6 + blocks + 1 + 6);
+        assert!(lines[..6].iter().all(|l| *l == (1, GatePath::Read)));
+        assert!(lines[6..13 + blocks]
+            .iter()
+            .all(|l| *l == (2, GatePath::Write)));
+        assert!(lines[13 + blocks..]
+            .iter()
+            .all(|l| *l == (3, GatePath::Read)));
+        let entries = b.entries();
+        assert_eq!(entries.iter().filter(|e| *e == "wr_announce").count(), 1);
+        assert_eq!(entries.iter().filter(|e| *e == "wr_block").count(), blocks);
+        // every receive asks for one packet of the pack's in_buffer_size, waiting what is left to the deadline
+        let recvs = b.recvs.borrow();
+        assert_eq!(recvs.len(), lines.len());
+        assert!(recvs.iter().all(|&(t, n)| n == IN_BUFFER && t > 0));
+        assert_eq!(
+            recvs[0].0, 500,
+            "the enter step's timeout, sent at the link's now"
+        );
+        assert_eq!(b.reconnect_sleeps(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refused_batch_on_a_packet_link_sends_nothing_even_after_admissible_frames() {
+        let b = Bench::holding(held());
+        on_read(|_| {
+            Scripted::boxed(
+                vec![vec![
+                    send(message(cmd::IDENT, mode::NORMAL, 0, 0, &[])),
+                    send(data(0, 4)),
+                    wait(),
+                ]],
+                vec![],
+            )
+        });
+        let e = err(write(&b, "refused-read"));
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: Refusal::NotAdmitted { .. }
+                }
+            ),
+            "{e:?}"
+        );
+        assert!(b.sent.borrow().is_empty());
+        assert_eq!(b.opens.get(), 1);
+    }
+
+    #[test]
+    fn identity_and_policy_refusals_end_the_run_before_the_write_session_opens() {
+        let mut locked_zone = edited();
+        locked_zone[140] ^= 0x01;
+        let cases: Vec<(&str, Vec<u8>, Vec<u8>)> = vec![
+            ("model-mismatch", build("Dor1", "TP1B", "1.01"), edited()),
+            ("firmware-mismatch", build("Dor1", "TP1A", "1.00"), edited()),
+            ("policy-refused", held(), locked_zone),
+        ];
+        for (code, radio, image) in cases {
+            let b = Bench::holding(radio);
+            let e = err(write_with::<TpGate>(&b, code, image));
+            assert_eq!(e.code(), code, "{e}");
+            assert_eq!(b.opens.get(), 1, "{code}");
+            assert_eq!(b.write_frames(), 0, "{code}");
+        }
+        // a backup the pack cannot tell (a short image) is refused the same way
+        let b = Bench::holding(held());
+        on_read(|_| {
+            Scripted::boxed(
+                vec![vec![Action::Done(Outcome::Image(vec![0; 100]))]],
+                vec![],
+            )
+        });
+        let e = err(write(&b, "backup-unknown"));
+        assert_eq!(e.code(), "backup-unknown");
+        assert_eq!(b.opens.get(), 1);
+    }
+
+    #[test]
+    fn a_passed_deadline_ticks_the_machine_without_a_receive_and_configure_reaches_the_link() {
+        let b = Bench::holding(held());
+        CALLS.with(|c| c.borrow_mut().clear());
+        let line = super::super::settings();
+        on_read(move |_| {
+            Scripted::boxed(
+                vec![
+                    vec![
+                        Action::Configure(line),
+                        send(message(cmd::IDENT, mode::NORMAL, 0, 0, &[])),
+                    ],
+                    vec![Action::Failed(rigpack_proto::Failure {
+                        reason: Reason::Timeout,
+                        step: "ident".into(),
+                        address: None,
+                        key: None,
+                    })],
+                ],
+                vec![],
+            )
+        });
+        let e = err(write(&b, "ticked"));
+        assert_eq!(e.code(), "machine-failed");
+        assert_eq!(calls(), ["start", "tick"]);
+        assert!(b.recvs.borrow().is_empty(), "no receive after the deadline");
+        assert_eq!(b.applied.borrow().len(), 1);
+        assert_eq!(b.frames().len(), 1);
+    }
+
+    // ------------------------------------------------------------------ REQ-2: disconnects and the reconnect
+
+    #[test]
+    fn a_packet_disconnect_in_the_write_session_ends_it_without_a_reconnect() {
+        for (i, cut) in [
+            Cut::Send { open: 2, send: 7 },
+            Cut::Recv { open: 2, send: 7 },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = Bench::holding(held()).cut(cut);
+            let e = err(write(&b, &format!("cut-write-{i}")));
+            assert!(
+                matches!(&e, DriverError::WriteDisconnected { failure } if failure.reason == Reason::Disconnected),
+                "{e:?}"
+            );
+            assert_eq!(b.opens.get(), 2);
+            assert_eq!(b.after_cut.get(), 0);
+            assert_eq!(b.reconnect_sleeps(), 0);
+            assert!(b.sent.borrow().iter().all(|(l, _)| *l <= 2));
+        }
+        // a radio that is gone after an answer of the write session ends it the same way
+        let b = Bench::new(FakeRadio::new(held(), Who::Normal).with_fault(Fault::Disconnect(8)));
+        let e = err(write(&b, "gone-write"));
+        assert_eq!(e.code(), "write-disconnected");
+        assert_eq!(b.opens.get(), 2);
+    }
+
+    #[test]
+    fn a_read_machine_that_answers_a_packet_disconnect_with_frames_sends_none_of_them() {
+        let b = Bench::holding(held()).cut(Cut::Recv { open: 1, send: 1 });
+        let ident = message(cmd::IDENT, mode::NORMAL, 0, 0, &[]);
+        let again = ident.clone();
+        on_read(move |_| {
+            Scripted::boxed(
+                vec![vec![send(ident), Action::Wait(500)]],
+                vec![send(again.clone()), send(again)],
+            )
+        });
+        let e = err(write(&b, "send-after"));
+        assert!(
+            matches!(
+                &e,
+                DriverError::SendAfterDisconnect {
+                    session: "backup",
+                    frames: 2
+                }
+            ),
+            "{e:?}"
+        );
+        assert_eq!(b.frames().len(), 1);
+        assert_eq!(b.after_cut.get(), 0);
+        assert_eq!(b.opens.get(), 1);
+    }
+
+    #[test]
+    fn the_packet_driver_reconnects_through_the_packet_opener_with_spaced_attempts() {
+        let b = Bench::holding(held()).failing([3, 4]);
+        let w = written(write(&b, "reconnect"));
+        assert_eq!(w.reconnect_attempts, 3);
+        assert_eq!(b.reconnect_sleeps(), 3);
+        assert_eq!(b.opens.get(), 5);
+        assert_eq!(b.radio.borrow().image(), edited().as_slice());
+
+        let b = Bench::holding(held()).failing(3..=6);
+        let e = err(write(&b, "exhausted"));
+        assert!(
+            matches!(e, DriverError::ReconnectExhausted { attempts: 4 }),
+            "{e:?}"
+        );
+        assert_eq!(b.reconnect_sleeps(), 4);
+        assert_eq!(b.opens.get(), 6);
+    }
+
+    // ------------------------------------------------------------------ REQ-3: narrowing an announced bound
+
+    /// A write session of a synthetic machine: its batches, after the pack's own machine is dropped.
+    fn scripted_write(batches: Vec<Vec<Action>>) {
+        on_write(move |_| Scripted::boxed(batches, vec![]));
+    }
+
+    #[test]
+    fn a_data_frame_beyond_the_announced_length_is_refused_and_never_sent() {
+        let l: u16 = 40;
+        // the same frame ending at the announced length is admitted
+        let b = Bench::holding(held());
+        scripted_write(vec![
+            vec![send(announce(l.into())), wait()],
+            vec![send(data(0, l)), wait()],
+        ]);
+        let e = err(write(&b, "narrow-at"));
+        assert_ne!(e.code(), "gate-refused", "{e}");
+        assert_eq!(b.entries().iter().filter(|e| *e == "wr_block").count(), 1);
+        // one byte further is refused by the narrowed bound, though the static bound admits it
+        assert!(u64::from(l) + 1 < worst_case_stream(172) as u64);
+        let b = Bench::holding(held());
+        scripted_write(vec![
+            vec![send(announce(l.into())), wait()],
+            vec![send(data(0, l + 1)), wait()],
+        ]);
+        let e = err(write(&b, "narrow-beyond"));
+        assert!(bound_exceeded(&e), "{e:?}");
+        assert_eq!(b.entries().last().map(String::as_str), Some("wr_announce"));
+        assert_eq!(b.opens.get(), 2);
+    }
+
+    #[test]
+    fn a_batch_with_the_announce_and_a_frame_beyond_it_sends_neither() {
+        let b = Bench::holding(held());
+        scripted_write(vec![vec![send(announce(40)), send(data(0, 41)), wait()]]);
+        let e = err(write(&b, "narrow-batch"));
+        assert!(bound_exceeded(&e), "{e:?}");
+        assert_eq!(b.write_frames(), 0);
+    }
+
+    #[test]
+    fn a_second_announcement_narrows_further_and_never_widens() {
+        let b = Bench::holding(held());
+        scripted_write(vec![
+            vec![send(announce(60)), wait()],
+            vec![send(announce(40)), wait()],
+            vec![send(data(0, 41)), wait()],
+        ]);
+        let e = err(write(&b, "narrow-twice"));
+        assert!(bound_exceeded(&e), "{e:?}");
+        assert_eq!(b.write_frames(), 2);
+
+        let b = Bench::holding(held());
+        scripted_write(vec![
+            vec![send(announce(40)), wait()],
+            vec![send(announce(60)), wait()],
+        ]);
+        let e = err(write(&b, "widen"));
+        assert!(
+            matches!(&e, DriverError::AnnouncedBound { bound, announced: 60, limit: Some(40) } if bound == "transfer_length"),
+            "{e:?}"
+        );
+        assert_eq!(e.code(), "announced-bound");
+        assert!(e.to_string().contains("transfer_length"), "{e}");
+        assert_eq!(b.write_frames(), 1, "the larger announcement is not sent");
+    }
+
+    #[test]
+    fn an_announcement_above_the_static_bound_or_of_an_unknown_bound_is_never_sent() {
+        let limit = worst_case_stream(172) as u64;
+        let b = Bench::holding(held());
+        scripted_write(vec![vec![send(announce(limit as u32 + 1)), wait()]]);
+        let e = err(write(&b, "above-static"));
+        assert!(
+            matches!(&e, DriverError::AnnouncedBound { announced, limit: Some(l), .. } if *announced == limit + 1 && *l == limit),
+            "{e:?}"
+        );
+        assert_eq!(b.write_frames(), 0);
+
+        let b = Bench::holding(held());
+        ANNOUNCE_AS.with(|a| a.set(Some("no_such_bound")));
+        scripted_write(vec![vec![send(announce(40)), wait()]]);
+        let e = err(write(&b, "unknown-bound"));
+        ANNOUNCE_AS.with(|a| a.set(None));
+        assert!(
+            matches!(&e, DriverError::AnnouncedBound { bound, limit: None, .. } if bound == "no_such_bound"),
+            "{e:?}"
+        );
+        assert!(e.to_string().contains("no such bound"), "{e}");
+        assert_eq!(b.write_frames(), 0);
+    }
+
+    thread_local! {
+        /// The gates a run built: path and the narrowed bounds.
+        static GATES: RefCell<Vec<(GatePath, crate::driver::session::Narrowed)>> = RefCell::default();
+    }
+
+    fn recording(
+        path: GatePath,
+        identity: &Identity,
+        narrowed: &[(&'static str, u64)],
+    ) -> Result<GateFn, ProtoError> {
+        GATES.with(|g| g.borrow_mut().push((path, narrowed.to_vec())));
+        (Driver::<TpGate>::fns().gate)(path, identity, narrowed)
+    }
+
+    fn failing_when_narrowed(
+        path: GatePath,
+        identity: &Identity,
+        narrowed: &[(&'static str, u64)],
+    ) -> Result<GateFn, ProtoError> {
+        if narrowed.is_empty() {
+            return recording(path, identity, narrowed);
+        }
+        Err(ProtoError::Spec {
+            step: "gate".into(),
+            message: "test".into(),
+        })
+    }
+
+    fn run_fns(
+        b: &Bench,
+        pack: &crate::driver::PackFns,
+        name: &str,
+    ) -> Result<Report, DriverError> {
+        let dir = backup_dir(&format!("packet-fns-{name}"));
+        let mut opener = b.clone();
+        let r = run(
+            pack,
+            "toypacket",
+            &options(Some(&dir), true),
+            edited(),
+            &mut Packets {
+                opener: &mut opener,
+                max_len: IN_BUFFER,
+            },
+            &mut Clocked(b.clone()),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        r
+    }
+
+    #[test]
+    fn the_narrowing_lasts_for_the_write_session_only() {
+        GATES.with(|g| g.borrow_mut().clear());
+        let b = Bench::holding(held());
+        let mut pack = Driver::<TpGate>::fns();
+        pack.gate = recording;
+        written(run_fns(&b, &pack, "scope"));
+        let gates = GATES.with(|g| g.borrow().clone());
+        assert_eq!(
+            gates,
+            [
+                (GatePath::Read, vec![]),
+                (GatePath::Write, vec![]),
+                (GatePath::Write, vec![("transfer_length", stream_len())]),
+                (GatePath::Read, vec![]),
+            ]
+        );
+        // a gate that cannot be rebuilt ends the write before the announcing frame is sent
+        let b = Bench::holding(held());
+        pack.gate = failing_when_narrowed;
+        let e = err(run_fns(&b, &pack, "rebuild"));
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(!b.entries().contains(&"wr_announce".to_string()));
+    }
+
+    #[test]
+    fn narrowed_bounds_replace_only_static_bounds_and_only_downwards() {
+        use crate::driver::narrow_bounds;
+        let s = [("a", 10), ("b", 20)];
+        assert_eq!(narrow_bounds(&s, &[]), s);
+        assert_eq!(narrow_bounds(&s, &[("b", 5)]), [("a", 10), ("b", 5)]);
+        assert_eq!(narrow_bounds(&s, &[("b", 50), ("c", 1)]), s);
+    }
+
+    #[test]
+    fn a_pack_without_the_hook_announces_nothing() {
+        let frame = announce(40);
+        assert_eq!(TcGate::announced(&frame), None);
+        assert_eq!(TpGate::announced(&frame), Some(("transfer_length", 40)));
+    }
+
+    #[test]
+    fn an_edited_write_machine_still_runs_through_the_driver() {
+        // the pack's own machine behind the test wrapper: the write completes as without it
+        let b = Bench::holding(held());
+        on_write(|inner| {
+            Box::new(Edited {
+                inner,
+                edit: Box::new(|a| a),
+            })
+        });
+        written(write(&b, "edited-plain"));
+        assert_eq!(b.radio.borrow().image(), edited().as_slice());
+    }
+}

@@ -1211,3 +1211,367 @@ fn the_worst_case_stream_bounds_every_compressed_image_of_its_size() {
         assert!(compress(&data).len() <= worst_case_stream(data.len()));
     }
 }
+
+// ---------------------------------------------------------------------------------------------- the driver
+
+#[test]
+fn the_announce_frame_announces_the_transfer_length_and_no_other_frame_does() {
+    for n in [1u32, 40, 174, 0x0102_0304] {
+        assert_eq!(
+            driver::announced(&announce_message(n, 172)),
+            Some(("transfer_length", u64::from(n)))
+        );
+        assert_eq!(
+            <TpGate as DriverPack>::announced(&announce_message(n, 172)),
+            Some(("transfer_length", u64::from(n)))
+        );
+    }
+    let others = [
+        message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD),
+        message(cmd::IDENT, mode::NORMAL, 0, 0, &[]),
+        message(cmd::READ, mode::NORMAL, 0, 64, &[]),
+        message(cmd::WRITE, mode::NORMAL, 0, 4, &[1, 2, 3, 4]),
+        message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]),
+        entry_message(1, 0),
+    ];
+    for f in &others {
+        assert_eq!(driver::announced(f), None, "{f:02x?}");
+    }
+    // a frame of another form: too short, another sync byte, another selector, another length
+    let a = announce_message(40, 172);
+    let mut sync = a.clone();
+    sync[0] ^= 0xFF;
+    let mut selector = a.clone();
+    selector[5] ^= 0xFF;
+    let mut longer = payload(&a).to_vec();
+    longer.push(0);
+    for f in [
+        vec![],
+        vec![0xA5],
+        a[..4].to_vec(),
+        sync,
+        selector,
+        packet(&longer),
+    ] {
+        assert_eq!(driver::announced(&f), None, "{f:02x?}");
+    }
+}
+
+/// The driver of rigpack-io over a packet link to the fake radio: one radio, three lines.
+mod through_the_driver {
+    use std::cell::{Cell, RefCell};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use rigpack_io::{
+        Clock, Control, Driver, DriverError, DriverOptions, IoError, PacketOpener, PacketTransport,
+        Report,
+    };
+    use rigpack_proto::{
+        Action, ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine,
+        Millis, ProtoError, Refinement, Refusal, Resolver, Session,
+    };
+
+    use super::{base, edited, with_model};
+    use crate::driver::worst_case_stream;
+    use crate::fake_radio::{FakeRadio, Reply, Who};
+    use crate::gate::TpGate;
+    use crate::proto::{cmd, message, mode};
+    use crate::seal::compress;
+
+    #[derive(Clone)]
+    struct Line {
+        radio: Rc<RefCell<FakeRadio>>,
+        now: Rc<Cell<Millis>>,
+        opens: Rc<Cell<usize>>,
+        /// Frames that reached the radio: path and admitting entry.
+        sent: Rc<RefCell<Vec<(GatePath, String)>>>,
+        pending: Option<Vec<u8>>,
+    }
+
+    impl Line {
+        fn new(radio: FakeRadio) -> Line {
+            Line {
+                radio: Rc::new(RefCell::new(radio)),
+                now: Rc::default(),
+                opens: Rc::default(),
+                sent: Rc::default(),
+                pending: None,
+            }
+        }
+
+        fn entries(&self, entry: &str) -> usize {
+            self.sent
+                .borrow()
+                .iter()
+                .filter(|(_, e)| e == entry)
+                .count()
+        }
+    }
+
+    impl PacketOpener for Line {
+        fn open(&mut self) -> rigpack_io::Result<Box<dyn PacketTransport>> {
+            self.opens.set(self.opens.get() + 1);
+            Ok(Box::new(Line {
+                pending: None,
+                ..self.clone()
+            }))
+        }
+    }
+
+    impl PacketTransport for Line {
+        fn send(&mut self, frame: GatedFrame) -> rigpack_io::Result<()> {
+            self.sent
+                .borrow_mut()
+                .push((frame.path(), frame.entry().to_string()));
+            self.pending = match self.radio.borrow_mut().handle(&frame.into_send()) {
+                Reply::Packet(p) => Some(p),
+                Reply::Silence => None,
+                Reply::Gone => return Err(IoError::Disconnected),
+            };
+            Ok(())
+        }
+
+        fn recv(&mut self, timeout: Millis, max_len: usize) -> rigpack_io::Result<Vec<u8>> {
+            self.now.set(self.now.get() + 1);
+            match self.pending.take() {
+                Some(mut p) => {
+                    p.truncate(max_len);
+                    Ok(p)
+                }
+                None => {
+                    self.now.set(self.now.get() + timeout);
+                    Err(IoError::Timeout)
+                }
+            }
+        }
+
+        fn now(&self) -> Millis {
+            self.now.get()
+        }
+
+        fn apply(&mut self, _control: Control) -> rigpack_io::Result<()> {
+            Ok(())
+        }
+
+        fn reset(&mut self) -> rigpack_io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Counted(Rc<Cell<Millis>>);
+
+    impl Clock for Counted {
+        fn sleep(&mut self, ms: Millis) {
+            self.0.set(self.0.get() + ms);
+        }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "rigpack-toypacket-driver-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write<P: DriverPack + 'static>(
+        line: &Line,
+        name: &str,
+        image: Vec<u8>,
+        live: bool,
+    ) -> Result<Report, DriverError> {
+        let d = dir(name);
+        let options = DriverOptions {
+            live,
+            backup_dir: Some(d.clone()),
+            reconnect_attempts: 2,
+            reconnect_delay_ms: 50,
+        };
+        let r = Driver::<P>::new("toypacket", options).write_packets(
+            image,
+            &mut line.clone(),
+            &mut Counted(Rc::clone(&line.now)),
+        );
+        fs::remove_dir_all(&d).unwrap();
+        r
+    }
+
+    #[test]
+    fn a_live_write_through_the_driver_installs_the_approved_image() {
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let w = match write::<TpGate>(&line, "live", edited(), true) {
+            Ok(Report::Written(w)) => w,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(line.radio.borrow().image(), edited().as_slice());
+        assert_eq!(line.opens.get(), 3);
+        assert_eq!(w.reconnect_attempts, 1);
+        let name = w.backup.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            name.starts_with("toypacket-") && name.contains(&w.sha256),
+            "{name}"
+        );
+        // the backup and its sidecar existed until the directory was removed: the digest names the radio's image
+        assert_eq!(w.sha256, rigpack_codec::format::walker::sha256_hex(&base()));
+        let blocks = compress(&edited()).len().div_ceil(64);
+        assert_eq!(line.entries("wr_announce"), 1);
+        assert_eq!(line.entries("wr_block"), blocks);
+    }
+
+    #[test]
+    fn the_backup_and_its_sidecar_are_on_disk_after_the_write() {
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let d = dir("files");
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(d.clone()),
+            reconnect_attempts: 1,
+            reconnect_delay_ms: 0,
+        };
+        let r = Driver::<TpGate>::new("toypacket", options).write_packets(
+            edited(),
+            &mut line.clone(),
+            &mut Counted(Rc::clone(&line.now)),
+        );
+        let Ok(Report::Written(w)) = r else {
+            panic!("{r:?}")
+        };
+        assert_eq!(fs::read(&w.backup).unwrap(), base());
+        let side: serde_json::Value =
+            serde_json::from_slice(&fs::read(&w.sidecar).unwrap()).unwrap();
+        assert_eq!(side["sha256"], w.sha256.as_str());
+        assert_eq!(side["model"], "TP1A");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// toypacket whose write machine appends a data block at the announced length to the batch of the announce.
+    struct Overrun;
+
+    impl GatePack for Overrun {
+        const PROTOCOL: &'static str = <TpGate as GatePack>::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = <TpGate as GatePack>::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = <TpGate as GatePack>::RESOLVERS;
+    }
+
+    struct Appending(Box<dyn Machine>);
+
+    impl Appending {
+        fn edit(mut out: Vec<Action>) -> Vec<Action> {
+            let announced = out.iter().find_map(|a| match a {
+                Action::Send(f) => crate::driver::announced(f),
+                _ => None,
+            });
+            if let Some((_, at)) = announced {
+                let at = at as u16;
+                out.push(Action::Send(message(cmd::WRITE, mode::NORMAL, at, 1, &[0])));
+            }
+            out
+        }
+    }
+
+    impl Machine for Appending {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            Self::edit(self.0.start(now))
+        }
+
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            Self::edit(self.0.feed(bytes, now))
+        }
+
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            Self::edit(self.0.tick(now))
+        }
+
+        fn disconnected(&mut self) -> Vec<Action> {
+            self.0.disconnected()
+        }
+    }
+
+    impl DriverPack for Overrun {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TpGate::identity(image)
+        }
+
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::read_machine(identity)
+        }
+
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::write_machine(identity, image).map(|m| Box::new(Appending(m)) as _)
+        }
+
+        fn session(identity: &Identity) -> Session<'_> {
+            TpGate::session(identity)
+        }
+
+        fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+            TpGate::regions(identity)
+        }
+
+        fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
+            TpGate::announced(frame)
+        }
+    }
+
+    #[test]
+    fn a_data_block_at_the_announced_length_is_refused_before_it_is_sent() {
+        let stream = compress(&edited()).len();
+        assert!(
+            stream < worst_case_stream(172),
+            "the static bound admits it"
+        );
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let e = write::<Overrun>(&line, "overrun", edited(), true).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::GateRefused { path: GatePath::Write, refusal: Refusal::BoundExceeded { bound, .. } } if bound == "transfer_length"),
+            "{e:?}"
+        );
+        // backup: enter, ident, three reads, leave; write: enter, ident, three reads. Neither the announce nor the
+        // appended block reached the radio.
+        assert_eq!(line.radio.borrow().packets(), 6 + 5);
+        assert_eq!(line.entries("wr_announce") + line.entries("wr_block"), 0);
+        assert_eq!(line.radio.borrow().image(), base().as_slice());
+    }
+
+    #[test]
+    fn a_radio_with_the_maintenance_identity_is_refused_in_the_backup_session() {
+        let line = Line::new(FakeRadio::new(base(), Who::Maintenance));
+        let e = write::<TpGate>(&line, "maint", edited(), true).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "backup", failure } if failure.step == "ident" && failure.reason.code() == "unexpected-answer"),
+            "{e:?}"
+        );
+        assert_eq!(line.radio.borrow().packets(), 2);
+        assert_eq!(line.opens.get(), 1);
+        // an image with the maintenance identity is refused before anything is opened
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let e = write::<TpGate>(&line, "maint-image", with_model(&edited(), b"TPMT"), true)
+            .unwrap_err();
+        assert_eq!(e.code(), "image-unknown");
+        assert_eq!(line.opens.get(), 0);
+    }
+
+    #[test]
+    fn a_dry_run_of_a_toypacket_image_opens_nothing() {
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let Ok(Report::DryRun(p)) = write::<TpGate>(&line, "dry", edited(), false) else {
+            panic!("not a dry run")
+        };
+        let s: Vec<(&str, usize, usize)> = p
+            .sessions
+            .iter()
+            .map(|s| (s.name, s.read_blocks, s.write_blocks))
+            .collect();
+        assert_eq!(s, [("backup", 3, 0), ("write", 3, 3), ("read-back", 3, 0)]);
+        assert_eq!(p.missing, ["live flag"]);
+        assert_eq!(line.opens.get(), 0);
+        assert_eq!(line.radio.borrow().packets(), 0);
+    }
+}

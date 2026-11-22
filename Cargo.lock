@@ -377,6 +377,7 @@ dependencies = [
  "nusb",
  "rigpack-codec",
  "rigpack-pack-toyclone",
+ "rigpack-pack-toypacket",
  "rigpack-proto",
  "rigpack-spec",
  "serde",

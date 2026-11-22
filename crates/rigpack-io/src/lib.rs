@@ -11,7 +11,8 @@
 //! * [`hex`]: the hex encoding of both.
 //!
 //! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
-//!   policy, the gated write, a bounded reconnect and the read-back compare (SPEC R10, ADR 0014; a safety path).
+//!   policy, the gated write with run-time narrowing of an announced bound, a bounded reconnect and the read-back
+//!   compare, over stream or packet transports (SPEC R10, ADR 0014; a safety path).
 //!
 //! The transports do not apply `inter_frame_ms`; the session loop of the driver does.
 
@@ -32,7 +33,8 @@ pub use driver::{
 };
 pub use error::{DriverError, IoError, Result};
 pub use fake::{
-    Delivery, FakeOpener, Injection, InjectionKind, PacketFake, SentFrame, SharedFake, StreamFake,
+    Delivery, FakeOpener, FakePacketOpener, Injection, InjectionKind, PacketFake, SentFrame,
+    SharedFake, SharedPacketFake, StreamFake,
 };
 pub use hex::HexError;
 pub use serial::{SerialOpener, SerialTransport};

@@ -33,7 +33,7 @@ fn settings() -> UsbSettings {
 }
 
 #[derive(Clone, Default)]
-struct VirtualClock(Rc<RefCell<Vec<Millis>>>);
+pub(super) struct VirtualClock(Rc<RefCell<Vec<Millis>>>);
 
 impl Clock for VirtualClock {
     fn sleep(&mut self, ms: Millis) {
@@ -334,4 +334,142 @@ fn without_a_reenumeration_object_every_open_is_one_search() {
     assert!(o.open().is_err());
     assert_eq!(fake.searches() - before, 1);
     assert!(sleeps.borrow().is_empty() && slept.borrow().is_empty());
+}
+
+#[test]
+fn a_responder_answers_each_out_transfer_after_the_queued_steps() {
+    let fake = bus(64);
+    fake.push_in(InStep::Packet(vec![9]));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&seen);
+    fake.respond_with(move |out: &[u8]| {
+        log.borrow_mut().push(out.to_vec());
+        match out.len() {
+            5 => Some(InStep::Packet(vec![0xAA; 12])),
+            _ => None,
+        }
+    });
+    let mut t = open(&fake, settings());
+    t.send(ident()).unwrap();
+    t.send(block0()).unwrap();
+    // the queued step first, then the answer of the first OUT (cut to the buffer); the second OUT has none
+    assert_eq!(t.recv(100, 64).unwrap(), vec![9]);
+    assert_eq!(t.recv(100, 64).unwrap(), vec![0xAA; 8]);
+    assert!(matches!(t.recv(100, 64), Err(IoError::Timeout)));
+    assert_eq!(seen.borrow().len(), 2);
+    // a responder can unplug the device: the IN transfer after that OUT reports the disconnect
+    fake.respond_with(|_: &[u8]| Some(InStep::Disconnect));
+    t.send(ident()).unwrap();
+    assert!(matches!(t.recv(100, 64), Err(IoError::Disconnected)));
+}
+
+/// The driver over a UsbOpener of the fake backend, with the toypacket fake radio answering every OUT transfer.
+mod through_the_driver {
+    use std::cell::{Cell, RefCell};
+    use std::fs;
+    use std::rc::Rc;
+
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Reply, Who};
+    use rigpack_pack_toypacket::{image, tp_codec, TpGate};
+    use rigpack_proto::{DriverPack, GatePack, Millis, Protocol, Reenumeration, UsbSettings};
+    use serde_json::json;
+
+    use super::VirtualClock;
+    use crate::usb::fake::{FakeUsb, InStep};
+    use crate::{Clock, Driver, DriverOptions, Report};
+
+    const DELAY: Millis = 333;
+
+    fn build(channel: &str) -> Vec<u8> {
+        let doc = json!({
+            "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+            "directory": [
+                {"table": "channels", "flags": 0, "record_size": 16},
+                {"table": "zones", "flags": 0, "record_size": 20},
+                {"table": "settings", "flags": 0, "record_size": 12}],
+            "channels": [{"freq_khz": 446006, "name": channel, "mode": "NFM", "power": 2, "dwell_ms": 300}],
+            "zones": [{"name": "Local", "members": 1, "first_channel": 0, "locked": false, "depth": 2}],
+            "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+        });
+        let mut b = image::encode(&tp_codec(), &doc).unwrap();
+        b.resize(172, 0);
+        b
+    }
+
+    /// The pack's usb settings, with a re-enumeration of three searches.
+    fn settings() -> UsbSettings {
+        let v: serde_json::Value = serde_json::from_str(TpGate::PROTOCOL).unwrap();
+        let mut s = Protocol::from_value(&v).unwrap().usb().unwrap().clone();
+        s.reenumeration = Some(Reenumeration {
+            attempts: 3,
+            interval_ms: 10,
+        });
+        s
+    }
+
+    /// The driver's clock: the reconnect pause is when the device re-enumerates under a new address.
+    struct Replug {
+        fake: FakeUsb,
+        settings: UsbSettings,
+        now: Rc<Cell<Millis>>,
+    }
+
+    impl Clock for Replug {
+        fn sleep(&mut self, ms: Millis) {
+            self.now.set(self.now.get() + ms);
+            if ms == DELAY {
+                let m = self.settings.device;
+                self.fake.unplug_all();
+                self.fake
+                    .plug_at_search(self.fake.searches() + 2, m.vendor_id, m.product_id, 64);
+            }
+        }
+    }
+
+    #[test]
+    fn a_device_that_re_enumerates_after_the_write_is_found_again_for_the_read_back() {
+        let (held, edited) = (build("Dor1"), build("Dor2"));
+        assert!(TpGate::identity(&held).is_some(), "a valid image");
+        let fake = FakeUsb::new();
+        let m = settings().device;
+        let first = fake.plug(m.vendor_id, m.product_id, 64);
+        let radio = Rc::new(RefCell::new(FakeRadio::new(held, Who::Normal)));
+        let r = Rc::clone(&radio);
+        fake.respond_with(move |out: &[u8]| match r.borrow_mut().handle(out) {
+            Reply::Packet(p) => Some(InStep::Packet(p)),
+            Reply::Silence => None,
+            Reply::Gone => Some(InStep::Disconnect),
+        });
+        let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+        let dir = std::env::temp_dir().join(format!("rigpack-usb-driver-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            reconnect_attempts: 2,
+            reconnect_delay_ms: DELAY,
+        };
+        let mut clock = Replug {
+            fake: fake.clone(),
+            settings: settings(),
+            now: Rc::default(),
+        };
+        let report = Driver::<TpGate>::new("toypacket", options).write_packets(
+            edited.clone(),
+            &mut opener,
+            &mut clock,
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        let Ok(Report::Written(w)) = report else {
+            panic!("{report:?}")
+        };
+        assert_eq!(w.reconnect_attempts, 1);
+        let opened = fake.opened();
+        assert_eq!(opened.len(), 3);
+        assert_eq!(opened[..2], [first, first]);
+        assert_ne!(opened[2], first, "the read-back runs on the new address");
+        assert_eq!(radio.borrow().image(), edited.as_slice());
+        assert_eq!(radio.borrow().packets(), fake.outs().len());
+    }
 }

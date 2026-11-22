@@ -1,8 +1,16 @@
-//! The session loop over a stream transport, and the reconnect.
+//! The one session loop, over a stream or a packet link ([`super::link`]), and the reconnect.
 //!
 //! A session starts its machine, gates every action batch on the session's path, applies `Configure` as a typed
 //! line [`Control`] and keeps `inter_frame_ms` between two sends, waits for answers until the machine's deadline
-//! on the transport's clock, and hands the machine bytes and ticks until it ends with `Done` or `Failed`.
+//! on the link's clock, and hands the machine bytes and ticks until it ends with `Done` or `Failed`.
+//!
+//! The whole batch is gated before anything in it is performed: a refused frame ends the session, and nothing of
+//! its batch is sent. On the write path every frame the gate admitted is shown to the pack's `announced` hook, in
+//! batch order. A frame that announces a session bound narrows it: the gate of the rest of the session, the rest of
+//! the same batch included, is rebuilt from the pack's static session with that bound set to the announced value. A
+//! bound only narrows: an announced value above the bound in force, or a bound the static session lacks, ends the
+//! write session before the announcing frame is sent (`announced-bound`). The narrowing lasts for that write session
+//! only.
 //!
 //! A disconnect ends the session in the driver, whatever the machine answers: the machine is asked once for its
 //! failure, and no further frame reaches that link. On the write path the session ends with `write-disconnected`;
@@ -15,12 +23,16 @@ use rigpack_proto::{
     Reason, Refusal,
 };
 
+use super::link::{Link, LinkOpener};
 use super::{Clock, PackFns};
 use crate::error::{DriverError, IoError};
-use crate::transport::{Control, Opener, StreamTransport};
+use crate::transport::Control;
 
 /// A gate of one path, as a function of an action batch.
 pub(crate) type GateFn = Box<dyn Fn(Vec<Action>) -> Result<Vec<GatedAction>, Refusal>>;
+
+/// The session bounds a write session narrowed: name and value in force.
+pub(crate) type Narrowed = Vec<(&'static str, u64)>;
 
 /// How a batch ended.
 enum Step {
@@ -30,9 +42,12 @@ enum Step {
 }
 
 struct Session<'a> {
-    link: Box<dyn StreamTransport>,
+    link: Box<dyn Link>,
     clock: &'a mut dyn Clock,
+    pack: &'a PackFns,
+    identity: &'a Identity,
     gate: GateFn,
+    narrowed: Narrowed,
     path: GatePath,
     digest: &'a str,
     deadline: Millis,
@@ -44,15 +59,16 @@ struct Session<'a> {
 pub(crate) fn read(
     pack: &PackFns,
     identity: &Identity,
-    link: Box<dyn StreamTransport>,
+    link: Box<dyn Link>,
     clock: &mut dyn Clock,
     name: &'static str,
 ) -> Result<Vec<u8>, DriverError> {
     (pack.read)(identity)
-        .and_then(|m| (pack.gate)(GatePath::Read, identity).map(|g| (m, g)))
+        .and_then(|m| (pack.gate)(GatePath::Read, identity, &[]).map(|g| (m, g)))
         .map_err(DriverError::Pack)
         .and_then(|(mut m, gate)| {
-            Session::new(link, clock, gate, GatePath::Read, "").drive(&mut *m, name)
+            Session::new(link, clock, (pack, identity), gate, GatePath::Read, "")
+                .drive(&mut *m, name)
         })
 }
 
@@ -62,30 +78,31 @@ pub(crate) fn write(
     pack: &PackFns,
     identity: &Identity,
     image: ApprovedImage,
-    link: Box<dyn StreamTransport>,
+    link: Box<dyn Link>,
     clock: &mut dyn Clock,
     saved: &str,
 ) -> Result<(), DriverError> {
     (pack.write)(identity, image)
-        .and_then(|m| (pack.gate)(GatePath::Write, identity).map(|g| (m, g)))
+        .and_then(|m| (pack.gate)(GatePath::Write, identity, &[]).map(|g| (m, g)))
         .map_err(DriverError::Pack)
         .and_then(|(mut m, gate)| {
-            Session::new(link, clock, gate, GatePath::Write, saved).drive(&mut *m, "write")
+            Session::new(link, clock, (pack, identity), gate, GatePath::Write, saved)
+                .drive(&mut *m, "write")
         })
         .map(drop)
 }
 
-/// Open the line again: at most `attempts` times, each after `delay` milliseconds on the clock. Returns the line and
+/// Open the link again: at most `attempts` times, each after `delay` milliseconds on the clock. Returns the link and
 /// the attempt that opened it (1 for the first).
 pub(crate) fn reconnect(
-    opener: &mut dyn Opener,
+    opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
     attempts: u32,
     delay: Millis,
-) -> Result<(Box<dyn StreamTransport>, u32), DriverError> {
+) -> Result<(Box<dyn Link>, u32), DriverError> {
     for n in 1..=attempts {
         clock.sleep(delay);
-        if let Ok(link) = opener.open() {
+        if let Ok(link) = opener.open_link() {
             return Ok((link, n));
         }
     }
@@ -107,8 +124,9 @@ fn check_digest(saved: &str, backup: &[u8]) -> Result<(), DriverError> {
 
 impl<'a> Session<'a> {
     fn new(
-        link: Box<dyn StreamTransport>,
+        link: Box<dyn Link>,
         clock: &'a mut dyn Clock,
+        (pack, identity): (&'a PackFns, &'a Identity),
         gate: GateFn,
         path: GatePath,
         digest: &'a str,
@@ -116,7 +134,10 @@ impl<'a> Session<'a> {
         Session {
             link,
             clock,
+            pack,
+            identity,
             gate,
+            narrowed: Vec::new(),
             path,
             digest,
             deadline: 0,
@@ -133,9 +154,7 @@ impl<'a> Session<'a> {
     ) -> Result<Vec<u8>, DriverError> {
         let mut actions = machine.start(self.link.now());
         loop {
-            let path = self.path;
-            let gated = (self.gate)(actions)
-                .map_err(|refusal| DriverError::GateRefused { path, refusal })?;
+            let gated = self.gate_batch(actions)?;
             let next = match self.perform(gated) {
                 Ok(Step::Wait) => self.receive(machine),
                 Ok(Step::Done(image)) => return Ok(image),
@@ -154,6 +173,57 @@ impl<'a> Session<'a> {
                 }
                 Err(e) => return Err(e),
             };
+        }
+    }
+
+    /// Gate a whole batch, one action after the other, before anything in it is performed. On the write path a
+    /// frame that announces a bound narrows the gate of every later action.
+    fn gate_batch(&mut self, actions: Vec<Action>) -> Result<Vec<GatedAction>, DriverError> {
+        let path = self.path;
+        let mut out = Vec::with_capacity(actions.len());
+        for action in actions {
+            let gated = (self.gate)(vec![action])
+                .map_err(|refusal| DriverError::GateRefused { path, refusal })?;
+            gated.iter().try_for_each(|g| self.narrow(g))?;
+            out.extend(gated);
+        }
+        Ok(out)
+    }
+
+    /// Narrow the write gate when `gated` is a frame that announces a session bound. The announced value must not
+    /// exceed the bound in force, and the static session must have the bound.
+    fn narrow(&mut self, gated: &GatedAction) -> Result<(), DriverError> {
+        let announced = match (self.path, gated) {
+            (GatePath::Write, GatedAction::Send(frame)) => (self.pack.announced)(frame.bytes()),
+            _ => None,
+        };
+        let Some((bound, value)) = announced else {
+            return Ok(());
+        };
+        let limit = self
+            .narrowed
+            .iter()
+            .find(|(name, _)| *name == bound)
+            .map(|&(_, v)| v)
+            .or_else(|| {
+                (self.pack.bounds)(self.identity)
+                    .into_iter()
+                    .find(|(name, _)| name == bound)
+                    .map(|(_, v)| v)
+            });
+        match limit {
+            Some(limit) if value <= limit => {
+                self.narrowed.retain(|(name, _)| *name != bound);
+                self.narrowed.push((bound, value));
+                self.gate = (self.pack.gate)(GatePath::Write, self.identity, &self.narrowed)
+                    .map_err(DriverError::Pack)?;
+                Ok(())
+            }
+            limit => Err(DriverError::AnnouncedBound {
+                bound: bound.to_string(),
+                announced: value,
+                limit,
+            }),
         }
     }
 

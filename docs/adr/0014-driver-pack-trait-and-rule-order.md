@@ -35,8 +35,8 @@ disconnect during the write must never be retried.
 
 Option 1. `rigpack_proto::DriverPack` (`crates/rigpack-proto/src/driver_pack.rs`) has exactly these items:
 `identity(image) -> Option<Identity { model, firmware, size }>` (the size of the pack's read plan for the model),
-`read_machine(&Identity)`, `write_machine(&Identity, ApprovedImage)`, `session(&Identity) -> Session` and
-`regions(&Identity) -> &'static [Region]`. The driver `rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`,
+`read_machine(&Identity)`, `write_machine(&Identity, ApprovedImage)`, `session(&Identity) -> Session`,
+`regions(&Identity) -> &'static [Region]` and `announced(frame) -> Option<(bound, value)>` (default: nothing). The driver `rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`,
 a safety path) runs a write in this order:
 
 1. Image-only checks before any frame or transport use: identity detectable (`image-unknown`), image length equals
@@ -56,7 +56,8 @@ a safety path) runs a write in this order:
    only with the saved digest (`backup-digest`, both digests). A disconnect ends the write (`write-disconnected`);
    the driver never retries, reopens or resends a write frame. On any disconnect the driver itself ends the session
    and hands no further frame to that link, whatever the machine answers (`write-disconnected` on the write path,
-   `send-after-disconnect` on a read path when the machine answers with frames).
+   `send-after-disconnect` on a read path when the machine answers with frames). A gated write-path frame that
+   announces a session bound (`announced`) narrows that bound for the rest of the write session: see below.
 9. A bounded reconnect through the transport's opener, the attempts spaced on the injected clock
    (`reconnect-exhausted`, with the attempt count).
 10. The read-back runs over a fresh read-path session (new gate, new read machine) and is compared with
@@ -68,6 +69,23 @@ refused batch sends nothing (`gate-refused`). A failed machine run is `machine-f
 opens one line per session through an `Opener` (the serial opener reopens its port path; the fake opener hands out
 scripted fakes).
 
+**Packet sessions.** `Driver::write_packets` takes a `PacketOpener` and keeps this rule order unchanged; both entry
+points share one rule-order function and one session loop over an internal link. A packet receive asks for one
+packet, waits at most the time left to the machine's deadline, and takes at most the `in_buffer_size` of the pack's
+declared USB settings; when the deadline has passed, the machine is ticked without a receive. A pack without USB
+settings cannot run a packet session (`pack`, before anything is opened). The disconnect rules of step 8 hold
+unchanged, and the only reopen is the bounded reconnect of step 9 through the `PacketOpener`, which finds a
+re-enumerated device by its declared match.
+
+**Run-time narrowing (ADR 0012).** On the write path only, the driver shows each gated `Send` frame, in batch order,
+to the pack's `announced` hook. When a frame announces `(bound, value)`, the driver rebuilds the write gate from the
+pack's static session with that bound set to `min(bound in force, value)`; the new gate gates every later frame of the
+session, the rest of the same batch included. The whole batch is gated before anything in it is sent. An announced
+value above the bound in force, or a bound the static session lacks, ends the write session before the announcing
+frame is sent (`announced-bound`, naming the bound, the value and the limit); the value is never clamped and sent
+anyway. The narrowing lasts for that write session; the backup and the read-back use the static session. The gate
+itself is unchanged.
+
 ## Consequences
 
 - Good: a pack adds its radio to the driver with five associated functions and no run-time input; the rule order and
@@ -78,5 +96,8 @@ scripted fakes).
 - Bad: the backup file name holds the pack id that the caller passes; the trait has no id of its own.
 - Bad: the block-clone machine already stops at a backup block that differs from the approved backup, so the digest
   check of `SaveBackup` is a second line that only a misbehaving write machine reaches.
-- Follow-ups: packet-transport sessions, live sets through the driver and partial writes (P8) come later; the reconnect
-  after a USB re-enumeration comes with the USB transport and toypacket.
+- Good: the narrowed bound comes from the bytes the radio actually receives, so it cannot disagree with them, and
+  the `Action` enum and every existing machine stay unchanged.
+- Bad: a narrowed gate is rebuilt from the pack's dictionary once per announcing frame.
+- Follow-ups: live sets through the driver and partial writes (P8) come later. Packet-transport sessions, the
+  reconnect after a USB re-enumeration and the narrowing of an announced bound are built (K2 part 6b2).

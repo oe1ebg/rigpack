@@ -191,6 +191,20 @@ pub enum DriverError {
         /// The frames the machine asked to send.
         frames: usize,
     },
+    /// A frame of the write session announced a session bound above the bound in force, or a bound the pack's static
+    /// session lacks. A bound only narrows: the driver ended the write session before that frame was sent.
+    #[error(
+        "announced-bound: a write frame announces {bound} = {announced}, above the bound in force ({})",
+        .limit.map_or_else(|| "none: the session has no such bound".to_string(), |l| l.to_string())
+    )]
+    AnnouncedBound {
+        /// The bound.
+        bound: String,
+        /// The value the frame announces.
+        announced: u64,
+        /// The bound in force (`None` when the static session lacks it).
+        limit: Option<u64>,
+    },
     /// The radio did not come back for the read-back.
     #[error("reconnect-exhausted: no connection after {attempts} attempts")]
     ReconnectExhausted {
@@ -244,6 +258,7 @@ impl DriverError {
             DriverError::BackupDigest { .. } => "backup-digest",
             DriverError::WriteDisconnected { .. } => "write-disconnected",
             DriverError::SendAfterDisconnect { .. } => "send-after-disconnect",
+            DriverError::AnnouncedBound { .. } => "announced-bound",
             DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
             DriverError::Pack(_) => "pack",

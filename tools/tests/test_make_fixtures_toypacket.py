@@ -22,7 +22,8 @@ def test_generation_is_deterministic(files):
 
 
 def test_every_file_is_under_conformance_toypacket(files):
-    assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/'))
+    assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
+                                                      'toypacket/driver/'))
                          for p in files)
 
 
@@ -256,3 +257,77 @@ def test_the_lcg_and_the_frame_builders_are_stable():
     assert tp.stream_blocks(bytes(130)) == [(0, bytes(64)), (64, bytes(64)), (128, bytes(2))]
     assert tp.reseal(b'\x01\x02') == tp.seal(b'\x01\x02')
     assert tp.admitted_seeds()
+
+
+# ---- the driver transcripts
+
+DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'maintenance_identity', 'read_back_mismatch',
+                    'reconnect_then_read_back', 'success']
+
+
+def driver_scenario(files, name):
+    """The transcripts of a scenario, in file order: [(file name, document)]."""
+    prefix = 'toypacket/driver/%s/' % name
+    return [(k[len(prefix):], json.loads(v)) for k, v in sorted(files.items()) if k.startswith(prefix)]
+
+
+def sends(doc):
+    return [e['send'] for e in doc['events'] if 'send' in e]
+
+
+def test_every_driver_scenario_exists(files):
+    names = sorted({k.split('/')[2] for k in files if k.startswith('toypacket/driver/')})
+    assert names == DRIVER_SCENARIOS
+    for name in names:
+        docs = driver_scenario(files, name)
+        for i, (file, doc) in enumerate(docs, 1):
+            assert file.startswith('%02d-' % i)
+            assert doc['driver']['scenario'] == name
+            assert not any('control' in e for e in doc['events'])
+            assert doc['driver']['expect'] == docs[0][1]['driver']['expect']
+
+
+def test_the_driver_files_are_in_the_manifest_with_their_hash(files):
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    driver = [k for k in files if k.startswith('toypacket/driver/')]
+    assert driver
+    for k in driver:
+        assert k in manifest, k
+        assert tp.sha(files[k]) == manifest[k]['sha256']
+        assert len(files[k]) == manifest[k]['size']
+
+
+def test_disconnect_during_write_has_no_reopen_or_read_back(files):
+    docs = driver_scenario(files, 'disconnect_during_write')
+    assert [d['driver']['session'] for _, d in docs] == ['backup', 'write']
+    assert docs[1][1]['events'][-1] == {'disconnect': True}
+
+
+def test_maintenance_identity_backup_has_two_sends(files):
+    docs = driver_scenario(files, 'maintenance_identity')
+    assert len(docs) == 1 and len(sends(docs[0][1])) == 2
+
+
+def test_the_write_session_announces_the_compressed_length(files):
+    _, edited = tp.radio_images()[:2]
+    stream = tp.compress(edited)
+    for _, doc in driver_scenario(files, 'success'):
+        if doc['driver']['session'] != 'write':
+            continue
+        frames = sends(doc)
+        announce = bytes.fromhex(frames[5])
+        assert announce == tp.announce_request(len(stream), tp.IMAGE_SIZE)
+        blocks = [bytes.fromhex(f) for f in frames[6:-1]]
+        assert blocks == [tp.message(tp.WRITE, tp.NORMAL, a, len(c), c) for a, c in tp.stream_blocks(stream)]
+        assert bytes.fromhex(frames[-1]) == tp.message(tp.LEAVE, tp.NORMAL)
+
+
+def test_the_corrupt_byte_is_in_a_channel_record(files):
+    assert tp.HEAD + 3 * tp.ENTRY <= tp.DRIVER_CORRUPT_AT < tp.HEAD + 3 * tp.ENTRY + 4 * 16
+    docs = driver_scenario(files, 'read_back_mismatch')
+    assert docs[0][1]['driver']['corrupt_at'] == tp.DRIVER_CORRUPT_AT
+    assert driver_scenario(files, 'success')[0][1]['driver']['corrupt_at'] is None
+
+
+def test_the_driver_fixtures_are_deterministic():
+    assert tp.driver_files() == tp.driver_files()

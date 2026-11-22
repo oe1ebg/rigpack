@@ -533,6 +533,66 @@
    "sha256": "fbdbb4eb7cb7ef106d4c03979c7365abdacfce508a0fdca1b43c605bd9456cf5",
    "size": 172
   },
+  "toypacket/driver/disconnect_during_write/01-backup.json": {
+   "sha256": "56ed17ce93d97d4dd6934e2000288ba1f4b2d32f38095f181a05da96d980d5d4",
+   "size": 1374
+  },
+  "toypacket/driver/disconnect_during_write/02-write.json": {
+   "sha256": "1b062a258126c5ab40090e89bedb10600ba4e58c337f9a5bb47b87bbf68340ed",
+   "size": 1822
+  },
+  "toypacket/driver/firmware_mismatch/01-backup.json": {
+   "sha256": "52220ce02c204987d2882b99f5600ad0a5931693eed6d16dddfc1f46fb94aab5",
+   "size": 1362
+  },
+  "toypacket/driver/maintenance_identity/01-backup.json": {
+   "sha256": "de268df345bacf29a6a13fad6e6b74a42c006ef77d1c9aee0d95d912a592cd8b",
+   "size": 631
+  },
+  "toypacket/driver/read_back_mismatch/01-backup.json": {
+   "sha256": "23f7a6954894477adcc304a6edbbd402fba27011bdf935b85a60cb924d1cccff",
+   "size": 1351
+  },
+  "toypacket/driver/read_back_mismatch/02-write.json": {
+   "sha256": "e0ef2ec6d8084f7bbe20bfd256188a34f467b2d183da68e4ae6adc2645db419d",
+   "size": 2100
+  },
+  "toypacket/driver/read_back_mismatch/03-read-back.json": {
+   "sha256": "0911551037325c5b60d3f464766e972fce651f112d3ba9e817d0c3bbd8e439b2",
+   "size": 1357
+  },
+  "toypacket/driver/reconnect_then_read_back/01-backup.json": {
+   "sha256": "2c3bf63bfcbf949b539585f31a697b546a25e8d7d6a0dd3ae33b849a63c560f5",
+   "size": 1351
+  },
+  "toypacket/driver/reconnect_then_read_back/02-write.json": {
+   "sha256": "ed1a3d1485eb205fd58a9142293a77a670e1e3625965edcbb666a8b3d1b8cba4",
+   "size": 2100
+  },
+  "toypacket/driver/reconnect_then_read_back/03-reopen.json": {
+   "sha256": "b51b31c72c3eaa8e65af1b98d1cf95325c0117613a2c71669c3e2cd7b2c77df9",
+   "size": 383
+  },
+  "toypacket/driver/reconnect_then_read_back/04-reopen.json": {
+   "sha256": "e172244fbf52914d91a851c5da60a398de951d04ab7de92d5d1b01937a68b2c8",
+   "size": 383
+  },
+  "toypacket/driver/reconnect_then_read_back/05-read-back.json": {
+   "sha256": "02ca8f7e463415c967ba5fb2b8022bb2e4a1ecbf59e54d93105e6177eb5c68c0",
+   "size": 1357
+  },
+  "toypacket/driver/success/01-backup.json": {
+   "sha256": "1500a50960897154a97b980e7b8dc1693ef503b326ea21539e083b2d2a839cbc",
+   "size": 1333
+  },
+  "toypacket/driver/success/02-write.json": {
+   "sha256": "92bf55a8bfdbbbd35dda34e11bc27f4d641a84545dc38d520d1db4b8389b05c2",
+   "size": 2082
+  },
+  "toypacket/driver/success/03-read-back.json": {
+   "sha256": "75cb465389a44b2e60e2f6f4c5ea849283daa068b58cc005b1505e02fed5924b",
+   "size": 1339
+  },
   "toypacket/files/container_a.detect.json": {
    "sha256": "f252db8bacfc9be05d1b44dcd2835d5dfd129615a36dce40beefe51954917503",
    "size": 142

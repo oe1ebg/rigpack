@@ -375,9 +375,18 @@ associated functions only (no run-time value):
 - `session(&Identity) -> Session`: the gate session of a run (opt-ins, target, bounds). It only narrows.
 - `regions(&Identity) -> &'static [Region]`: the regions of the identity's layout; their volatile ranges are left out of
   the read-back compare.
+- `announced(frame) -> Option<(bound, value)>` (optional, the default announces nothing): the session bound a gated
+  write-path frame announces, and its value, for a protocol whose write session first announces a length (a transfer
+  length, say). The driver calls it only on the write path, for the bytes of each frame its gate admitted, in batch
+  order. From that frame on it gates the write session with the bound set to the smaller of the bound in force and the
+  announced value. A bound only narrows: a larger value, or a bound the pack's `session` lacks, ends the write session
+  before the announcing frame is sent (`announced-bound`). Read the value from the frame's own bytes, so the narrowed
+  bound and what the radio receives cannot disagree; return `None` for every other frame.
 
 The driver gates every frame on the path of its session (backup and read-back: read; write: write), so the
-pack's rules decide what reaches the radio.
+pack's rules decide what reaches the radio. `Driver::write` runs the sessions over a stream transport and an
+`Opener`; `Driver::write_packets` runs the same rules over a packet transport and a `PacketOpener`, and needs the
+pack's `usb` settings (a receive takes at most their `in_buffer_size`).
 
     let driver = Driver::<TcGate>::new("toyclone", DriverOptions { live: true, backup_dir: Some(dir), ..Default::default() });
     let report = driver.write(image, &mut SerialOpener::new(port, settings), &mut SystemClock)?;
@@ -497,9 +506,11 @@ error that names it; the machines of a `packet` sequence are the pack's.
   policy lets the table area change and preserves the header, the directory and, through the pack resolver
   `tp_locked_zones`, the zone records the backup marks as locked. `DriverPack` gives the identity from the image
   header (none for the maintenance identity and for unknown models), the machines, a session with the static bounds
-  (`image_length` and the worst-case compressed size as `transfer_length`) and the regions. Narrowing
-  `transfer_length` to the announced length per write is done by `driver::gate` in the tests; the driver's packet
-  session follows.
+  (`image_length` and the worst-case compressed size as `transfer_length`) and the regions. `driver::announced`
+  reads the announced transfer length from an announce frame, so the driver narrows `transfer_length` to the length
+  of the compressed stream for the rest of each write session; a data block beyond it is refused before it is sent.
+  The packet sessions of the driver run against the fake radio (`radio_tests::through_the_driver`) and the recorded
+  driver scenarios of `conformance/toypacket/driver/` (replayed by the integration tier of `rigpack-io`).
 - **Fake radio** (`fake_radio.rs`): a stateful, sans-IO responder: wrong password refused, commands outside the
   programming mode refused, ident (normal or maintenance class), read by address and by entry, announce, stream blocks
   into a buffer of the announced length, and a leave that installs the image only when exactly the announced length

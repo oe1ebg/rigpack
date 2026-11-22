@@ -7,7 +7,8 @@
 //!   only an [`ApprovedImage`] ([`approve`] is the way to one).
 //! * The gate session targets the identity's model and carries two static session bounds: `image_length`, the size of
 //!   the image, and `transfer_length`, the worst-case size of its compressed stream. A write run narrows
-//!   `transfer_length` to the announced length (see [`gate`]); a bound only narrows.
+//!   `transfer_length` to the announced length: [`announced`] reads it from the announce frame, and the driver
+//!   rebuilds its write gate with the smaller bound (see also [`gate`]); a bound only narrows.
 //! * The regions are those the spec lists for `tp_image` (the regions of an image that has run-time tables are
 //!   found from its directory, see `TpImage`).
 
@@ -19,7 +20,9 @@ use rigpack_proto::{
 use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
-use crate::proto::{protocol, read_image, write_image, IMAGE_LENGTH, TRANSFER_LENGTH};
+use crate::proto::{
+    cmd, protocol, read_image, write_image, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
+};
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
 /// The text of a header field of the image, if the bytes hold it.
@@ -56,6 +59,20 @@ pub fn identity(image: &[u8]) -> Option<Identity> {
         firmware: firmware.trim_end().to_string(),
         size: image_size(),
     })
+}
+
+/// The bound an announce frame announces: (`transfer_length`, the length of the compressed stream it announces).
+/// Every other frame announces nothing. The driver calls it only for frames its write gate admitted.
+pub fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
+    let n = frame.len();
+    let payload = frame.get(3..n.checked_sub(1)?)?;
+    let is_announce = frame[0] == SYNC
+        && payload.len() == 12
+        && payload[..2] == cmd::ANNOUNCE.to_be_bytes()
+        && payload[2] == SELECTOR;
+    let length = payload.get(4..8).filter(|_| is_announce)?;
+    let value = length.iter().fold(0u64, |a, &b| (a << 8) | u64::from(b));
+    Some((TRANSFER_LENGTH, value))
 }
 
 /// The session bounds of every driver session: the image size and the worst-case stream size of it.
@@ -135,5 +152,9 @@ impl DriverPack for TpGate {
 
     fn regions(_identity: &Identity) -> &'static [Region] {
         regions()
+    }
+
+    fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
+        announced(frame)
     }
 }

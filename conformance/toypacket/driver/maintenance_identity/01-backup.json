@@ -1,0 +1,28 @@
+{
+ "description": "The radio answers the ident with the maintenance class: the backup read stops after the ident, nothing else is sent. Session 1: backup.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "machine-failed",
+  "image": "toypacket/proto/radio_edit.tpimg",
+  "path": "read",
+  "scenario": "maintenance_identity",
+  "session": "backup"
+ },
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a00f4"
+  },
+  {
+   "send": "a5000850037a00000000007a"
+  },
+  {
+   "at": 10,
+   "recv": "a50011d0037a007e54504d54312e30312020202006"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

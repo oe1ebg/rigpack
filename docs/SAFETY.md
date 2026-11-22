@@ -42,8 +42,8 @@ in this order. Every error has a stable code (`DriverError::code`).
 | 5 | The backup's identity matches the image's, in this order (each error names both values) | `model-mismatch`, `firmware-mismatch`, `size-mismatch`, `backup-unknown` |
 | 6 | The backup is saved as `<pack id>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256, rigpack version), both flushed to disk before any write-path frame; an equal existing file is kept, a different one is never overwritten | `backup-exists-different`, `backup-io` |
 | 7 | The pack's image policy approves the image against the backup | `policy-refused` |
-| 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); the driver raises `write-disconnected` on any transport disconnect during the write, whatever the write machine answers, with no retry, reopen or resend | `backup-digest`, `write-disconnected`, `machine-failed` |
-| 9 | A bounded reconnect through the transport's opener, the attempts spaced on the injected clock | `reconnect-exhausted` |
+| 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); a frame that announces a session bound narrows it for the rest of the write session, and a larger or unknown announced bound ends the session before that frame is sent; the driver raises `write-disconnected` on any transport disconnect during the write, whatever the write machine answers, with no retry, reopen or resend | `backup-digest`, `announced-bound`, `gate-refused`, `write-disconnected`, `machine-failed` |
+| 9 | A bounded reconnect through the transport's opener (`Opener` or `PacketOpener`), the attempts spaced on the injected clock; the only reopen of a run | `reconnect-exhausted` |
 | 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions (names the offset, the region, the expected and the read byte) | `readback-mismatch` |
 
 Every action batch of every session goes through `Gate::gate_actions` of the session's own path (read for the backup
@@ -62,11 +62,39 @@ and the number of frames, none of them sent). The reconnect before the read-back
 | --- | --- |
 | `write-disconnected` | The transport reported a disconnect (on send or on receive) during the write session; the driver ended it, whatever the write machine answered |
 | `send-after-disconnect` | After a disconnect on a read path (backup or read-back), the machine answered with frames instead of its failure; the driver sent none and ended the session |
+| `announced-bound` | A write frame announced a session bound above the bound in force, or a bound the pack's static session lacks; the driver ended the write session before that frame was sent |
 
 The session loop applies `Configure` as a typed line
 `Control` before the first send of each session and keeps `inter_frame_ms` between two sends.
 
-Not built yet: packet-transport sessions, live sets through the driver, partial writes (P8).
+### Packet sessions
+
+`Driver::write_packets` runs the same rule order over packet transports, through the same session loop as
+`Driver::write` (one implementation over an internal link). The same gate applies: every batch is gated on the
+session's path before anything in it is performed, only `GatedFrame`s reach the packet link, and a refused batch
+sends nothing. The disconnect rules above hold unchanged. A receive asks for one packet, waits at most the time left
+to the machine's deadline, and takes at most the `in_buffer_size` of the pack's declared USB settings; a pack without
+them cannot run a packet session (`pack`, before anything is opened). The driver reopens a device only between the
+write session and the read-back, through the `PacketOpener` (the USB opener finds a re-enumerated device by its
+declared match, never by its old address), with the bounded, spaced attempts of step 9. A disconnect inside the write
+session is never retried or reopened.
+
+### Run-time narrowing of a session bound
+
+A pack can name a session bound that a write-path frame announces (`DriverPack::announced`, ADR 0012, ADR 0014): a
+transfer length, say. The driver asks the hook only on the write path, for each frame the gate admitted, in batch
+order. When a frame announces a value, the driver rebuilds the write gate from the pack's static session with that
+bound set to the smaller of the bound in force and the announced value; every later frame of the session, the rest of
+the same batch included, is gated with it, so a data frame that ends beyond the announced length is refused
+(`gate-refused`, `BoundExceeded` on that bound) and nothing of its batch is sent.
+
+- It only narrows. An announced value above the bound in force, or a bound the static session lacks, ends the write
+  session before the announcing frame is sent (`announced-bound`). The value is never clamped and sent anyway, and a
+  bound is never added.
+- It is scoped to one write session. The backup, the read-back and any later run use the pack's static session.
+- It changes no gate rule and no gate semantics: the static session is the pack's, compiled in.
+
+Not built yet: live sets through the driver, partial writes (P8).
 
 ## Tiers
 
