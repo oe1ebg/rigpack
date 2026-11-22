@@ -19,7 +19,15 @@
     ".github/*",
     ".archon/*"
   ],
-  "safety_paths": [],
+  "safety_paths": [
+    "crates/rigpack-proto/src/gate/**",
+    "crates/rigpack-proto/src/gate.rs",
+    "crates/rigpack-proto/src/write_policy/**",
+    "crates/rigpack-proto/src/write_policy.rs",
+    "crates/rigpack-io/src/driver/**",
+    "crates/rigpack-io/src/driver.rs",
+    "tools/protocol_gate*.py"
+  ],
   "safety_requirements": ["G3"],
   "deny_list_env": ["RIGPACK_DENY_LIST"],
   "oracles": [
