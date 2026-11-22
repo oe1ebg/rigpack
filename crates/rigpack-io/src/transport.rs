@@ -102,3 +102,10 @@ pub trait PacketTransport {
     /// Reset the device.
     fn reset(&mut self) -> Result<()>;
 }
+
+/// Opens a stream transport: the first time, and again after the radio went away (a reconnect). The serial
+/// opener opens its port path again; the fake opener hands out the next scripted fake.
+pub trait Opener {
+    /// Open the line. An error is a failed attempt.
+    fn open(&mut self) -> Result<Box<dyn StreamTransport>>;
+}

@@ -11,6 +11,9 @@ b64z form uses zlib stored blocks, whose bytes are the same on every platform).
     make_fixtures.py --check    regenerate in a temporary directory and compare with conformance/ (exit 1 on a difference)
     make_fixtures.py --out DIR  write into DIR instead of conformance/
 
+The driver transcripts (conformance/toyclone/driver/) are one directory per scenario of the driver, with one transcript
+per line the driver opens, in order.
+
 The gate corpus (conformance/toyclone/gate/corpus.json) holds frames of five classes, made with a fixed-seed
 generator of its own (not Python's random module, so the bytes are the same on every Python), under several gate
 configurations, each with the decision of the reference twin tools/protocol_gate.py over the pack's protocol.json.
@@ -596,6 +599,95 @@ def proto_fixtures(images):
     return out
 
 
+# ---- driver transcripts (conformance/toyclone/driver/<scenario>/NN-<session>.json, SPEC R10)
+# One directory per scenario, one transcript per line the driver opens, numbered in the order of the opens: the
+# backup read (read path), the write session (write path: ident, its own backup read, the block writes, the end
+# frame), failed reopen attempts (a transcript that is only a disconnect), the read-back (read path). Each transcript
+# also names the image the driver writes and the result the scenario ends with ("ok" or an error code).
+DRIVER_LINE = {'kind': 'line', 'rate': 19200, 'data_bits': 8, 'parity': 'even', 'stop_bits': 1}
+DRIVER_CORRUPT_AT = 300            # a byte of the channel records, inverted after the write
+DRIVER_VOLATILE_AT = 1706 + 12     # the made-up idle counter of the spare region (layout a)
+
+
+def d_session():
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    return rec
+
+
+def d_read(radio):
+    rec = d_session()
+    clone_read_events(radio, rec)
+    return rec
+
+
+def d_write(radio, new, drop_at=None):
+    rec = d_session()
+    clone_read_events(radio, rec)
+    for i, (a, n) in enumerate(p_blocks()):
+        rec.send(p_write_req(a, new[a:a + n]))
+        if i == drop_at:
+            rec.disconnect()
+            return rec
+        rec.recv(p_ack(a))
+    rec.send(END_REQ)
+    rec.recv(END_ANS)
+    return rec
+
+
+def d_gone():
+    rec = Recorder()
+    rec.disconnect()
+    return rec
+
+
+def driver_fixtures(images):
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the driver scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    edit = image_bytes(images['image_a_edit'])
+    b_basic = image_bytes(images['image_b_basic'])
+    f_edit, f_b = 'toyclone/files/image_a_edit.tcimg', 'toyclone/files/image_b_basic.tcimg'
+
+    def edited(data, at, value):
+        b = bytearray(data)
+        b[at:at + len(value)] = value
+        return bytes(b)
+
+    corrupt = edited(edit, DRIVER_CORRUPT_AT, bytes([edit[DRIVER_CORRUPT_AT] ^ 0xFF]))
+    volatile = edited(edit, DRIVER_VOLATILE_AT, bytes([(edit[DRIVER_VOLATILE_AT] + 1) & 0xFF]))
+    ok = [('backup', 'read', d_read(basic)), ('write', 'write', d_write(basic, edit))]
+    scenarios = [
+        ('success', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal.', f_edit,
+         'ok', ok + [('read-back', 'read', d_read(edit))]),
+        ('model_mismatch', 'The radio holds image_a_basic with the model code TC1B: refused after the backup read.',
+         f_edit, 'model-mismatch', [('backup', 'read', d_read(edited(basic, 4, b'TC1B')))]),
+        ('firmware_mismatch', 'The radio holds image_a_basic with the firmware 1.00: refused after the backup read.',
+         f_edit, 'firmware-mismatch', [('backup', 'read', d_read(edited(basic, 8, ascii_field('1.00', 8, 0x20))))]),
+        ('size_mismatch', 'A layout b image for a radio of layout b: the one block plan reads 1734 bytes, the image '
+         'has 3334.', f_b, 'size-mismatch', [('backup', 'read', d_read(b_basic))]),
+        ('disconnect_during_write', 'The radio is gone after the block write at 256: the write ends, nothing is '
+         'retried.', f_edit, 'write-disconnected',
+         [ok[0], ('write', 'write', d_write(basic, edit, drop_at=1))]),
+        ('reconnect_then_read_back', 'After the write the radio is gone for two reopen attempts, then read back '
+         'equal.', f_edit, 'ok',
+         ok + [('reopen', 'read', d_gone()), ('reopen', 'read', d_gone()), ('read-back', 'read', d_read(edit))]),
+        ('read_back_mismatch', 'After the write the radio holds byte %d inverted: the read-back names it.'
+         % DRIVER_CORRUPT_AT, f_edit, 'readback-mismatch', ok + [('read-back', 'read', d_read(corrupt))]),
+        ('volatile_difference', 'After the write the idle counter of the spare region changed: not a difference.',
+         f_edit, 'ok', ok + [('read-back', 'read', d_read(volatile))]),
+    ]
+    out = {}
+    for name, text, image, expect, sessions in scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': rec.events,
+                'driver': {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
+                           'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None},
+            }
+    return out
+
+
 # ---- the differential gate corpus (conformance/toyclone/gate/corpus.json, ADR 0012)
 # Frames are built from the protocol facts above and the made-up live commands; the decisions come from the reference
 # twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus (crates/rigpack-proto/tests/integration).
@@ -827,6 +919,8 @@ def build_fixtures():
     for name, seq in proto_fixtures(images).items():
         put_json('toyclone/proto/%s.json' % name, seq)
     put_json('toyclone/gate/corpus.json', gate_corpus())
+    for rel, doc in driver_fixtures(images).items():
+        put_json('toyclone/driver/' + rel, doc)
     return files
 
 

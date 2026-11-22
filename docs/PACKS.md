@@ -330,9 +330,47 @@ reference twin `tools/protocol_gate.py`. The twin reads only the dictionary and 
 integration tier replays the corpus: without a refinement both decide the same (decision, refusal kind and the named
 entry, deny id, opt-in or bound); with one, every Rust admit is a twin admit with the same entry.
 
+## 10. The driver pack
+
+The driver of `rigpack-io` (`rigpack_io::Driver<P>`, ADR 0014, `docs/SAFETY.md`) writes an image to a radio of a
+compiled-in pack type. The pack type implements `rigpack_proto::DriverPack`, an extension of its `GatePack`, with
+associated functions only (no run-time value):
+
+- `identity(image) -> Option<Identity>`: the model, the firmware and the size of the pack's read plan for the model, as
+  the image holds them; `None` when the pack cannot tell the model.
+- `read_machine(&Identity)`: a machine that reads the whole image (the backup and the read-back).
+- `write_machine(&Identity, ApprovedImage)`: the write machine. Its only image input is an `ApprovedImage` of the
+  pack's image policy; nothing takes raw bytes for writing.
+- `session(&Identity) -> Session`: the gate session of a run (opt-ins, target, bounds). It only narrows.
+- `regions(&Identity) -> &'static [Region]`: the regions of the identity's layout; their volatile ranges are left out of
+  the read-back compare.
+
+The driver gates every frame on the path of its session (backup and read-back: read; write: write), so the
+pack's rules decide what reaches the radio.
+
+    let driver = Driver::<TcGate>::new("toyclone", DriverOptions { live: true, backup_dir: Some(dir), ..Default::default() });
+    let report = driver.write(image, &mut SerialOpener::new(port, settings), &mut SystemClock)?;
+
+### The driver pack of toyclone
+
+`packs/toyclone/src/driver.rs` implements it for `TcGate`: the identity is the model code and the firmware of the header
+and the size of the model's layout (1734 for layout `a`, 3334 for layout `b`); the read machine is `clone_read`, the
+write machine the `clone_write` sequence; the session targets the model and sets the bound `image_length` to the image
+size of the block plan; the regions are those of the layout of `tc_image` (the spare region of layout `a` has the
+volatile range `idle_counter`). The protocol has one block plan (layout `a`), so a radio of layout `b` is read with it
+and the driver's size check refuses the write. With the feature `testkit` two variants serve the driver's tests:
+`TcNarrowRead` (a session whose bound refuses block reads above 512) and `TcTamperedBackup` (a write machine that
+reports a changed backup).
+
+`packs/toyclone/src/fake_radio.rs` is a stateful, sans-IO fake TC-1: it holds an image, answers the block clone and
+applies writes, and can change its model or firmware, change a byte between two reads, corrupt a byte or alter a
+volatile byte after a write, and drop (at a block write or after the write) and come back after a number of reopen
+attempts, or never. The recorded driver scenarios are in `conformance/toyclone/driver/` (one directory per scenario,
+one transcript per line the driver opens).
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;
-K2 part 1 adds its protocol and machines (section 8), K2 part 2 its gate rules and image policy (section 9); the fake
-radio follows in K2. `toypacket` covers the packet protocol and the table directory
+K2 part 1 adds its protocol and machines (section 8), K2 part 2 its gate rules and image policy (section 9), K2 part 4
+its driver pack and fake radio (section 10). `toypacket` covers the packet protocol and the table directory
 and comes in K2. Between them they cover the capability matrix (`docs/CAPABILITIES.md`).

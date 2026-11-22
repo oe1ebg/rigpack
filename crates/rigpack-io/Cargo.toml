@@ -1,6 +1,6 @@
 [package]
 name = "rigpack-io"
-description = "Transports of rigpack: a byte-stream and a packet trait that send only gated frames, a serial transport, fake radios with a virtual clock, transcripts and a debug capture"
+description = "Transports and the driver of rigpack: a byte-stream and a packet trait that send only gated frames, a serial transport, fake radios with a virtual clock, transcripts, a debug capture and the gated write driver"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,13 +13,17 @@ integration = []
 [dependencies]
 rigpack-proto = { path = "../rigpack-proto" }
 rigpack-spec = { path = "../rigpack-spec" }
+# volatile spans of the read-back compare and the SHA-256 of a backup (rigpack_codec::format::walker::sha256_hex)
+rigpack-codec = { path = "../rigpack-codec" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 serialport.workspace = true
 
 [dev-dependencies]
-rigpack-pack-toyclone = { path = "../../packs/toyclone" }
+rigpack-pack-toyclone = { path = "../../packs/toyclone", features = ["testkit"] }
+# an independent SHA-256 in the driver tests
+sha2.workspace = true
 
 [[test]]
 name = "integration"

@@ -9,9 +9,13 @@
 //! * [`capture`]: a recorder and a debug capture, with the gate's verdict for each sent frame (P12).
 //! * [`hex`]: the hex encoding of both.
 //!
-//! The transports do not apply `inter_frame_ms`; the session loop of the driver does. No driver lives here yet.
+//! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
+//!   policy, the gated write, a bounded reconnect and the read-back compare (SPEC R10, ADR 0014; a safety path).
+//!
+//! The transports do not apply `inter_frame_ms`; the session loop of the driver does.
 
 pub mod capture;
+pub mod driver;
 pub mod error;
 pub mod fake;
 pub mod hex;
@@ -20,12 +24,17 @@ pub mod transcript;
 pub mod transport;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
-pub use error::{IoError, Result};
-pub use fake::{Delivery, Injection, InjectionKind, PacketFake, SentFrame, StreamFake};
+pub use driver::{
+    Clock, Driver, DriverOptions, DryRunPlan, PlannedSession, Report, SystemClock, Written,
+};
+pub use error::{DriverError, IoError, Result};
+pub use fake::{
+    Delivery, FakeOpener, Injection, InjectionKind, PacketFake, SentFrame, SharedFake, StreamFake,
+};
 pub use hex::HexError;
-pub use serial::SerialTransport;
+pub use serial::{SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Transcript};
-pub use transport::{Control, PacketTransport, StreamTransport};
+pub use transport::{Control, Opener, PacketTransport, StreamTransport};
 
 #[cfg(test)]
 mod tests;

@@ -33,7 +33,7 @@ hook and a pack implements the mechanism).
 | F20 | Diff by meaning, matched by name, independent of record positions | codec | R5 | K1 | toyclone diff | covered |
 | F21 | Large raw blocks carried compressed and encoded in a lossless document | codec | R5 | K1 | toyclone container | covered |
 | F22 | Model detection with a status: verified, known but unverified (with a warning), unknown | codec | R6, R7 | K1 | toyclone unverified model | covered |
-| F23 | Volatile byte ranges: bytes that change between two reads of an idle radio, left out of whole-image compares | codec, io | R5, R10 | K1 catch-up, K2 | toyclone image (volatile range in the spare region), fake radio read-back (K2: the read-back compare, R10, uses it) | covered |
+| F23 | Volatile byte ranges: bytes that change between two reads of an idle radio, left out of whole-image compares | codec, io | R5, R10 | K1 catch-up, K2 | toyclone image (volatile range in the spare region); the driver's read-back compare leaves it out: `rigpack-io` `tests::driver::a_changed_volatile_byte_is_not_a_read_back_difference`, driver scenario `volatile_difference` | covered |
 
 ## Radio protocols
 
@@ -47,13 +47,13 @@ hook and a pack implements the mechanism).
 | P6 | Serial rate search and rate change in a session | io | R10 | K2 | toyclone link | planned |
 | P7 | Write of a transformed image, where frame addresses point into the transformed data | proto | R9 (image-level policy) | K2 | toypacket write | planned |
 | P8 | Partial write of changed blocks only | proto | R8, R9 | K2 | toyclone partial write | planned |
-| P9 | Backup before a write, read-back and compare after it, verification pass | io | R10 | K2 | both fake radios | planned |
-| P10 | Refusal on a model, firmware or image-size mismatch before any write | io | R10 | K2 | both fake radios | planned |
+| P9 | Backup before a write, read-back and compare after it, verification pass | io | R10 | K2 | toyclone fake radio and driver scenarios `conformance/toyclone/driver/`: `rigpack-io` `tests::driver::a_live_write_backs_up_writes_reconnects_and_reads_back`, `a_corrupted_byte_fails_the_read_back_by_offset_region_and_bytes`, integration `every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode`; toypacket follows | covered |
+| P10 | Refusal on a model, firmware or image-size mismatch before any write | io | R10 | K2 | toyclone fake radio: `rigpack-io` `tests::driver::the_backup_identity_must_match_the_image`, `image_only_checks_come_before_any_frame_in_dry_run_and_live`, driver scenarios `model_mismatch`, `firmware_mismatch`, `size_mismatch`; toypacket follows | covered |
 | P11 | Optional commands behind declared opt-ins (for example a clock set in a write session) | proto | R9 | K2 | toyclone opt-in `tc_diagnostics` (read only): `the_diagnostic_read_needs_its_opt_in_and_never_opens_on_the_write_path`, gate corpus; toypacket opt-in on the write path follows | covered |
 | P12 | Capture and transcript decoding, with the gate's verdict per frame | io | R10 | K2 | transcript replay and capture: `rigpack-io` `tests::capture` (a capture of a synthetic run parses back into its transcript), integration `a_capture_of_the_clone_read_parses_back_and_replays_to_the_same_outcome`, schema `transcript.schema.json` | covered |
 | P13 | Device discovery by USB vendor and product id, and serial port classification | io | R10 | K2 | port classification test | planned |
 | P14 | A second device identity for a maintenance mode, refused by the read and write paths | io, proto | R9, R10 | K2 | toypacket identity | planned |
-| P15 | Reconnect after the radio restarts or the device enumerates again | io | R10 | K2 | fake radio disconnect | planned |
+| P15 | Reconnect after the radio restarts or the device enumerates again | io | R10 | K2 | stream reconnect: toyclone fake radio, `rigpack-io` `tests::driver::the_driver_reconnects_with_spaced_attempts_before_the_read_back`, `a_radio_that_never_comes_back_exhausts_the_reconnect`, driver scenario `reconnect_then_read_back`; the packet re-enumeration comes with the USB transport and toypacket | partial |
 | P16 | A closing command after a write (save, restart) that the write set must name | proto | R8, R9 | K2 | toyclone write: entry `wr_end`, `every_recorded_frame_is_admitted_on_the_path_of_its_machine` | covered |
 | P17 | Operator hints per protocol sequence: what the person at the radio does, in order, shown by every shell | proto, shells | R8, R13, R15 | K2 | toyclone clone sequences: `the_clone_sequences_carry_operator_hints` | covered |
 | P18 | Gate over keyed text set forms, binary frames with length and checksum, nested inner messages with mode or selector fields, deny with exceptions, run-time narrowing by target and session bound | proto | R9 | K2 | toyclone gate rules and `rigpack-proto` `tests::gate` (demo envelope with a nested message), differential corpus `conformance/toyclone/gate/` | covered |

@@ -536,6 +536,10 @@ fn the_manifest_lists_every_file_with_its_hash() {
     for dir in ["files", "check", "normalisation", "proto", "gate"] {
         on_disk += fs::read_dir(root().join(dir)).unwrap().count();
     }
+    // the driver transcripts: one directory per scenario
+    for scenario in fs::read_dir(root().join("driver")).unwrap() {
+        on_disk += fs::read_dir(scenario.unwrap().path()).unwrap().count();
+    }
     assert_eq!(
         seen, on_disk,
         "every file under conformance/toyclone is in the manifest"
@@ -618,4 +622,117 @@ fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
         }
     }
     assert!(n > 20, "{n} recorded frames");
+}
+
+mod fake_radio {
+    //! The fake radio against the recorded driver scenarios of `conformance/toyclone/driver/` (made by
+    //! `tools/make_fixtures.py` from its own facts): it answers every recorded send with exactly the recorded bytes.
+
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    use rigpack_pack_toyclone::driver::identity;
+    use rigpack_pack_toyclone::fake_radio::{DropAt, FakeRadio};
+
+    use super::{json_file, root};
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn file(name: &str) -> Vec<u8> {
+        fs::read(root().join("files").join(name)).unwrap()
+    }
+
+    /// The radio of each scenario, as the generator describes it.
+    fn radio(scenario: &str) -> FakeRadio {
+        let basic = FakeRadio::new(file("image_a_basic.tcimg"));
+        match scenario {
+            "model_mismatch" => basic.with_model("TC1B"),
+            "firmware_mismatch" => basic.with_firmware("1.00"),
+            "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
+            "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(2), None),
+            "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
+            "read_back_mismatch" => basic.corrupt_after_write(300),
+            "volatile_difference" => basic.alter_volatile_after_write(),
+            _ => basic,
+        }
+    }
+
+    #[test]
+    fn the_identity_of_every_image_fixture() {
+        let want = [
+            ("image_a_basic.tcimg", "TC1A", "1.01", 1734),
+            ("image_a_edit.tcimg", "TC1A", "1.01", 1734),
+            ("image_a_empty.tcimg", "TC1A", "1.00", 1734),
+            ("image_b_basic.tcimg", "TC1B", "1.10", 3334),
+            ("image_b_unverified.tcimg", "TC1C", "1.10", 3334),
+        ];
+        for (name, model, firmware, size) in want {
+            let id = identity(&file(name)).unwrap();
+            assert_eq!(
+                (id.model.as_str(), id.firmware.as_str(), id.size),
+                (model, firmware, size),
+                "{name}"
+            );
+        }
+        let unknown = fs::read(root().join("check/unknown_model.tcimg")).unwrap();
+        assert_eq!(identity(&unknown), None);
+    }
+
+    #[test]
+    fn the_fake_radio_answers_every_recorded_driver_session() {
+        let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let manifest = json_file(&root().join("../MANIFEST.json"));
+        for key in manifest["files"].as_object().unwrap().keys() {
+            if let Some(rest) = key.strip_prefix("toyclone/driver/") {
+                let (s, f) = rest.split_once('/').unwrap();
+                all.entry(s.to_string()).or_default().push(f.to_string());
+            }
+        }
+        assert_eq!(all.len(), 8);
+        for (scenario, mut files) in all {
+            files.sort();
+            let mut radio = radio(&scenario);
+            for f in files {
+                let doc = json_file(&root().join("driver").join(&scenario).join(&f));
+                let events = doc["events"].as_array().unwrap();
+                let gone = events
+                    .first()
+                    .is_some_and(|e| e.get("disconnect").is_some());
+                assert_eq!(radio.reopen(), !gone, "{scenario}/{f}");
+                if gone {
+                    continue;
+                }
+                let mut i = 0;
+                while i < events.len() {
+                    let Some(send) = events[i]["send"].as_str() else {
+                        i += 1;
+                        continue;
+                    };
+                    let mut want = Vec::new();
+                    let mut dropped = false;
+                    i += 1;
+                    while i < events.len() && events[i].get("send").is_none() {
+                        if let Some(r) = events[i]["recv"].as_str() {
+                            want.extend(unhex(r));
+                        }
+                        dropped |= events[i].get("disconnect").is_some();
+                        i += 1;
+                    }
+                    let got = radio.answer(&unhex(send));
+                    let what = format!("{scenario}/{f}: send {send}");
+                    if dropped {
+                        assert_eq!(got, None, "{what}");
+                        assert!(!radio.connected(), "{what}");
+                    } else {
+                        assert_eq!(got, Some(want), "{what}");
+                    }
+                }
+            }
+        }
+    }
 }

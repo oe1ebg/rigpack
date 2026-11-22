@@ -308,3 +308,101 @@ def test_the_frame_generator_is_deterministic():
     a, b = mf.Lcg(7), mf.Lcg(7)
     assert [a.next(1000) for _ in range(20)] == [b.next(1000) for _ in range(20)]
     assert a.pick('xyz') in 'xyz'
+
+
+DRIVER = 'toyclone/driver/'
+DRIVER_EXPECT = {
+    'success': ('ok', ['backup', 'write', 'read-back']),
+    'model_mismatch': ('model-mismatch', ['backup']),
+    'firmware_mismatch': ('firmware-mismatch', ['backup']),
+    'size_mismatch': ('size-mismatch', ['backup']),
+    'disconnect_during_write': ('write-disconnected', ['backup', 'write']),
+    'reconnect_then_read_back': ('ok', ['backup', 'write', 'reopen', 'reopen', 'read-back']),
+    'read_back_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
+    'volatile_difference': ('ok', ['backup', 'write', 'read-back']),
+}
+
+
+def driver_docs(files):
+    """scenario -> [(file name, document)] in file order."""
+    out = {}
+    for p in sorted(files):
+        if p.startswith(DRIVER):
+            scenario, name = p[len(DRIVER):].split('/')
+            out.setdefault(scenario, []).append((name, json.loads(files[p])))
+    return out
+
+
+def blocks_of(events):
+    """The data of the block-read answers of a session, put together."""
+    got = b''.join(bytes.fromhex(e['recv']) for e in events if 'recv' in e)
+    got = got[len(mf.IDENT_ANS):]
+    data, pos = b'', 0
+    while pos < len(got) and got[pos] == 0x41:
+        n = int.from_bytes(got[pos + 3:pos + 5], 'big')
+        data += got[pos + 5:pos + 5 + n]
+        pos += n + 6
+    return data
+
+
+def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(files):
+    docs = driver_docs(files)
+    assert sorted(docs) == sorted(DRIVER_EXPECT)
+    for scenario, sessions in docs.items():
+        expect, names = DRIVER_EXPECT[scenario]
+        assert [n for n, _ in sessions] == ['%02d-%s.json' % (i, s) for i, s in enumerate(names, 1)]
+        for _, d in sessions:
+            assert d['schema_version'] == mf.SCHEMA_VERSION and d['description']
+            assert d['driver']['scenario'] == scenario and d['driver']['expect'] == expect
+            assert d['driver']['path'] == ('write' if d['driver']['session'] == 'write' else 'read')
+            assert d['driver']['image'] in files
+            if d['driver']['session'] == 'reopen':
+                assert d['events'] == [{'disconnect': True}]
+            else:
+                # a line control first, then the ident
+                assert d['events'][0] == {'control': mf.DRIVER_LINE}
+                assert d['events'][1] == {'send': mf.IDENT_REQ.hex()}
+
+
+def test_every_driver_transcript_follows_the_transcript_schema(files):
+    import jsonschema
+    schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
+    assert schema['x-schema-version'] == '0.1.0'
+    docs = driver_docs(files)
+    for sessions in docs.values():
+        for _, d in sessions:
+            jsonschema.validate(d, schema)
+
+
+def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
+    docs = driver_docs(files)
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    edit = files['toyclone/files/image_a_edit.tcimg']
+    b_basic = files['toyclone/files/image_b_basic.tcimg']
+    success = dict(docs['success'])
+    assert blocks_of(success['01-backup.json']['events']) == basic
+    assert blocks_of(success['03-read-back.json']['events']) == edit
+    writes = [bytes.fromhex(e['send']) for e in success['02-write.json']['events']
+              if 'send' in e and e['send'].startswith('57')]
+    assert b''.join(w[5:-1] for w in writes) == edit
+    assert dict(docs['size_mismatch'])['01-backup.json']['events'] and \
+        blocks_of(dict(docs['size_mismatch'])['01-backup.json']['events']) == b_basic[:1734]
+    model = blocks_of(dict(docs['model_mismatch'])['01-backup.json']['events'])
+    assert model[4:8] == b'TC1B' and model[8:] == basic[8:]
+    firmware = blocks_of(dict(docs['firmware_mismatch'])['01-backup.json']['events'])
+    assert firmware[8:16] == b'1.00    '
+    # the read-back differences: one inverted byte, one volatile byte
+    bad = blocks_of(dict(docs['read_back_mismatch'])['03-read-back.json']['events'])
+    assert [i for i in range(len(edit)) if bad[i] != edit[i]] == [mf.DRIVER_CORRUPT_AT]
+    vol = blocks_of(dict(docs['volatile_difference'])['03-read-back.json']['events'])
+    assert [i for i in range(len(edit)) if vol[i] != edit[i]] == [mf.DRIVER_VOLATILE_AT]
+    # the write that is cut off: two block writes, then the disconnect
+    cut = dict(docs['disconnect_during_write'])['02-write.json']['events']
+    assert cut[-1] == {'disconnect': True}
+    assert sum(1 for e in cut if 'send' in e and e['send'].startswith('57')) == 2
+
+
+def test_the_manifest_lists_every_driver_transcript(files):
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    listed = {p for p in manifest if p.startswith(DRIVER)}
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 19

@@ -1,0 +1,139 @@
+//! The driver against every recorded driver scenario of `conformance/toyclone/driver/` (SPEC R10, R16): each
+//! scenario's transcripts, in order, are the lines a fake opener hands out; the driver writes the scenario's image
+//! with the toyclone driver pack and ends with the scenario's expected result, in every delivery mode.
+
+use std::collections::BTreeMap;
+use std::fs;
+
+use serde_json::Value;
+
+use rigpack_io::{Clock, Delivery, Driver, DriverOptions, FakeOpener, Report, Transcript};
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_proto::{GatePath, Millis};
+
+use super::root;
+
+/// A virtual clock: it only counts.
+struct Counted(Millis);
+
+impl Clock for Counted {
+    fn sleep(&mut self, ms: Millis) {
+        self.0 += ms;
+    }
+}
+
+/// The scenarios named by the manifest: scenario -> its transcripts in file order (name, document).
+fn scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
+    let mut out: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
+    for key in manifest["files"].as_object().unwrap().keys() {
+        let Some(rest) = key.strip_prefix("toyclone/driver/") else {
+            continue;
+        };
+        let (scenario, file) = rest.split_once('/').unwrap();
+        let doc: Value = serde_json::from_slice(&fs::read(root().join(key)).unwrap()).unwrap();
+        out.entry(scenario.to_string())
+            .or_default()
+            .push((file.to_string(), doc));
+    }
+    for v in out.values_mut() {
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    out
+}
+
+fn path_of(doc: &Value) -> GatePath {
+    match doc["driver"]["path"].as_str() {
+        Some("write") => GatePath::Write,
+        _ => GatePath::Read,
+    }
+}
+
+#[test]
+fn every_driver_transcript_validates_and_names_its_scenario() {
+    let all = scenarios();
+    let names: Vec<&str> = all.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "disconnect_during_write",
+            "firmware_mismatch",
+            "model_mismatch",
+            "read_back_mismatch",
+            "reconnect_then_read_back",
+            "size_mismatch",
+            "success",
+            "volatile_difference"
+        ]
+    );
+    for (name, files) in &all {
+        for (i, (file, doc)) in files.iter().enumerate() {
+            assert!(file.starts_with(&format!("{:02}-", i + 1)), "{name}/{file}");
+            Transcript::from_json(doc).unwrap_or_else(|e| panic!("{name}/{file}: {e}"));
+            assert_eq!(doc["driver"]["scenario"], name.as_str());
+            assert_eq!(doc["driver"]["expect"], files[0].1["driver"]["expect"]);
+        }
+    }
+}
+
+#[test]
+fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
+    for (name, files) in scenarios() {
+        let first = &files[0].1["driver"];
+        let expect = first["expect"].as_str().unwrap();
+        let image = fs::read(root().join(first["image"].as_str().unwrap())).unwrap();
+        for delivery in [Delivery::AsRecorded, Delivery::ByByte, Delivery::Chunks(7)] {
+            let what = format!("{name} {delivery:?}");
+            let dir = std::env::temp_dir()
+                .join(format!("rigpack-driver-it-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let transcripts: Vec<Transcript> = files
+                .iter()
+                .map(|(_, d)| Transcript::from_json(d).unwrap())
+                .collect();
+            let mut opener = FakeOpener::new(transcripts).with_delivery(delivery);
+            let driver = Driver::<TcGate>::new(
+                "toyclone",
+                DriverOptions {
+                    live: true,
+                    backup_dir: Some(dir.clone()),
+                    reconnect_attempts: 3,
+                    reconnect_delay_ms: 100,
+                },
+            );
+            let mut clock = Counted(0);
+            let result = driver.write(image.clone(), &mut opener, &mut clock);
+            let got = match &result {
+                Ok(Report::Written(_)) => "ok",
+                Ok(other) => panic!("{what}: {other:?}"),
+                Err(e) => e.code(),
+            };
+            assert_eq!(got, expect, "{what}: {result:?}");
+            // every scripted line was opened, and every recorded frame was sent on the path of its session
+            assert_eq!(opener.attempts(), files.len(), "{what}");
+            let live: Vec<&Value> = files
+                .iter()
+                .map(|(_, d)| d)
+                .filter(|d| d["driver"]["session"] != "reopen")
+                .collect();
+            assert_eq!(opener.links().len(), live.len(), "{what}");
+            for (link, doc) in opener.links().iter().zip(live) {
+                let fake = link.borrow();
+                assert_eq!(fake.unconsumed_sends(), 0, "{what}: a send is left");
+                assert!(
+                    fake.sent().iter().all(|f| f.path == path_of(doc)),
+                    "{what}: a frame on another path"
+                );
+                assert!(!fake.sent().is_empty() && fake.now() > 0, "{what}");
+            }
+            if expect == "readback-mismatch" {
+                let at = first["corrupt_at"].as_u64().unwrap() as usize;
+                let e = result.unwrap_err().to_string();
+                assert!(e.contains(&format!("{at:#06x}")), "{what}: {e}");
+            }
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}

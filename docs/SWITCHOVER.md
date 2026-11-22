@@ -84,6 +84,15 @@ Seeded in part 1 at jayt `ab883f2` (see [SEED.md](SEED.md#comms-layer-k2)). The 
 - `crates/jayt-core/src/protocol/session/io.rs`
 - `crates/jayt-core/src/protocol/session/params.rs`
 
+The driver paths of jayt-serial mapped in part 4 (the radio-neutral driver, `crates/rigpack-io/src/driver`):
+
+- `crates/jayt-serial/src/driver.rs`
+- `crates/jayt-serial/src/backup.rs`
+- `crates/jayt-serial/src/identity.rs`
+- `crates/jayt-serial/src/plans.rs`
+
+`crates/jayt-serial/src/live.rs` is planned (live set through the driver) and stays free.
+
 These paths stay free in jayt until the catch-up and freeze (ADR 0010), which come after the gate is seeded. No freeze
 applies yet, so no `Kit-Port:` trailer is needed, and the layer has no entry in jayt's `tools/kit_frozen_paths.json`
 yet.

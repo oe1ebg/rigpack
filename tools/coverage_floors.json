@@ -1,5 +1,5 @@
 {
-  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 part 1 adds rigpack-proto at 90 percent (a '*' in a pattern also matches '/', so subdirectories are included); K2 part 2 adds the gate and the image write policy of rigpack-proto at 100 percent of lines and regions, and the Python reference twin tools/protocol_gate.py at 100 percent branch; K2 part 3 adds rigpack-io at 90 percent.",
+  "comment": "Coverage floors (SPEC R16). Patterns are relative to the repository root with '/' separators. kind 'branch': percent of statements plus branches covered (100 means no missed line or branch). kind 'line': percent of statements covered. K1 measures the rigpack-codec and rigpack-spec crates and the toyclone pack (90 percent each); K2 part 1 adds rigpack-proto at 90 percent (a '*' in a pattern also matches '/', so subdirectories are included); K2 part 2 adds the gate and the image write policy of rigpack-proto at 100 percent of lines and regions, and the Python reference twin tools/protocol_gate.py at 100 percent branch; K2 part 3 adds rigpack-io at 90 percent; K2 part 4 adds the driver of rigpack-io (crates/rigpack-io/src/driver) at 100 percent of lines and regions, while the rigpack-io group (90 percent) still includes it and the rigpack-proto group (90 percent) now includes driver_pack.rs.",
   "floors": [
     {
       "pattern": "tools/protocol_gate.py",
@@ -77,6 +77,15 @@
         "name": "write_policy",
         "include": [
           "crates/rigpack-proto/src/write_policy/*.rs"
+        ],
+        "exclude": [],
+        "min": 100,
+        "regions": true
+      },
+      {
+        "name": "driver",
+        "include": [
+          "crates/rigpack-io/src/driver/*.rs"
         ],
         "exclude": [],
         "min": 100,

@@ -1,0 +1,241 @@
+//! The TC-1 as a [`DriverPack`] (ADR 0014): what the radio-neutral driver of `rigpack-io` needs from this pack.
+//!
+//! * The identity of an image: the model code and the firmware of its header, and the size of the model's layout.
+//!   An image without the magic or with a model code the spec does not list has none.
+//! * The read machine is [`crate::proto::clone_read`]; the write machine is the `clone_write` sequence over an
+//!   [`ApprovedImage`]. The protocol has one block plan (layout `a`): a radio of layout `b` is read with it, so its
+//!   backup has the plan's size, and the driver's size check refuses the write.
+//! * The gate session targets the identity's model and caps block addresses with the session bound `image_length`
+//!   (the image size of the block plan).
+//! * The regions are those of the identity's layout of `tc_image` (the spare region of layout `a` has a volatile
+//!   range).
+//!
+//! With the feature `testkit` (and in this crate's tests) two variants exist for the driver's tests: one whose
+//! session narrows the read path, and one whose write machine reports a changed backup.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use rigpack_proto::{
+    ApprovedImage, BlockClone, DriverPack, Identity, Machine, ProtoError, Session,
+};
+use rigpack_spec::Region;
+
+use crate::gate::TcGate;
+use crate::proto::{clone_read, protocol, TcHooks, IMAGE_LENGTH};
+use crate::{layout_of, toyclone_spec, IMAGE};
+
+/// The text of a header field of the image, if the bytes hold it.
+fn header_text<'a>(image: &'a [u8], key: &str) -> Option<&'a str> {
+    let f = toyclone_spec().field(key)?;
+    std::str::from_utf8(image.get(f.offset..f.offset + f.size)?).ok()
+}
+
+/// The identity of a TC-1 image: model code, firmware (without its padding) and the size of the model's layout.
+pub fn identity(image: &[u8]) -> Option<Identity> {
+    let spec = toyclone_spec();
+    layout_of(spec, IMAGE, image)?;
+    let model = header_text(image, "tc.header.model_code")?;
+    let layout = spec
+        .format(IMAGE)?
+        .layouts
+        .iter()
+        .find(|l| l.models.iter().any(|m| m == model))?;
+    let firmware = header_text(image, "tc.header.firmware")?;
+    Some(Identity {
+        model: model.to_string(),
+        firmware: firmware.trim_end().to_string(),
+        size: layout.size,
+    })
+}
+
+/// The regions of every layout of `tc_image`, by layout name, sorted by offset.
+fn layouts() -> &'static BTreeMap<String, Vec<Region>> {
+    static R: OnceLock<BTreeMap<String, Vec<Region>>> = OnceLock::new();
+    R.get_or_init(|| {
+        let spec = toyclone_spec();
+        spec.format(IMAGE)
+            .map(|f| f.layouts.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .map(|l| {
+                let mut v: Vec<Region> = spec.regions_of(IMAGE, &l.name).cloned().collect();
+                v.sort_by_key(|r| r.offset);
+                (l.name.clone(), v)
+            })
+            .collect()
+    })
+}
+
+/// The regions of the layout of a model (none for a model the spec does not list).
+pub fn regions_of_model(model: &str) -> &'static [Region] {
+    let spec = toyclone_spec();
+    spec.format(IMAGE)
+        .and_then(|f| {
+            f.layouts
+                .iter()
+                .find(|l| l.models.iter().any(|m| m == model))
+        })
+        .and_then(|l| layouts().get(&l.name))
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The session bounds of every toyclone driver session: `image_length` is the image size of the block plan.
+fn bounds() -> &'static [(&'static str, u64)] {
+    static B: OnceLock<[(&'static str, u64); 1]> = OnceLock::new();
+    B.get_or_init(|| {
+        let size = protocol().block_plan().map_or(0, |p| p.image_size as u64);
+        [(IMAGE_LENGTH, size)]
+    })
+}
+
+/// The write machine of the `clone_write` sequence over an approved image.
+fn write_machine(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+    BlockClone::write(protocol(), "clone_write", TcHooks, image).map(|m| Box::new(m) as _)
+}
+
+impl DriverPack for TcGate {
+    fn identity(image: &[u8]) -> Option<Identity> {
+        identity(image)
+    }
+
+    fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        clone_read().map(|m| Box::new(m) as _)
+    }
+
+    fn write_machine(
+        _identity: &Identity,
+        image: ApprovedImage,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        write_machine(image)
+    }
+
+    fn session(identity: &Identity) -> Session<'_> {
+        Session {
+            opt_ins: &[],
+            target: Some(&identity.model),
+            bounds: bounds(),
+        }
+    }
+
+    fn regions(identity: &Identity) -> &'static [Region] {
+        regions_of_model(&identity.model)
+    }
+}
+
+#[cfg(any(test, feature = "testkit"))]
+pub use variants::{TcNarrowRead, TcTamperedBackup, NARROW_READ_BOUND};
+
+#[cfg(any(test, feature = "testkit"))]
+mod variants {
+    //! Variants of the TC-1 driver pack for the driver's tests. Same rules, same image policy.
+
+    use rigpack_proto::{
+        Action, ApprovedImage, DriverPack, GatePack, Identity, Machine, Millis, ProtoError,
+        Refinement, Resolver, Session,
+    };
+    use rigpack_spec::Region;
+
+    use crate::gate::TcGate;
+    use crate::proto::IMAGE_LENGTH;
+
+    /// The `image_length` bound of [`TcNarrowRead`]: block reads that end above it are refused.
+    pub const NARROW_READ_BOUND: u64 = 512;
+
+    /// The TC-1 with a session that narrows both paths: block addresses end at [`NARROW_READ_BOUND`].
+    pub struct TcNarrowRead;
+
+    /// The TC-1 whose write machine reports a backup with its first byte inverted (a machine that does not hold
+    /// what the driver saved).
+    pub struct TcTamperedBackup;
+
+    macro_rules! same_rules {
+        ($t:ty) => {
+            impl GatePack for $t {
+                const PROTOCOL: &'static str = TcGate::PROTOCOL;
+                const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+                const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
+            }
+        };
+    }
+    same_rules!(TcNarrowRead);
+    same_rules!(TcTamperedBackup);
+
+    impl DriverPack for TcNarrowRead {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::read_machine(identity)
+        }
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::write_machine(identity, image)
+        }
+        fn session(identity: &Identity) -> Session<'_> {
+            Session {
+                bounds: &[(IMAGE_LENGTH, NARROW_READ_BOUND)],
+                ..TcGate::session(identity)
+            }
+        }
+        fn regions(identity: &Identity) -> &'static [Region] {
+            TcGate::regions(identity)
+        }
+    }
+
+    /// A write machine whose `SaveBackup` bytes have the first byte inverted.
+    struct Tampered(Box<dyn Machine>);
+
+    impl Tampered {
+        fn pass(actions: Vec<Action>) -> Vec<Action> {
+            actions
+                .into_iter()
+                .map(|a| match a {
+                    Action::SaveBackup(mut b) => {
+                        b[0] ^= 0xff;
+                        Action::SaveBackup(b)
+                    }
+                    other => other,
+                })
+                .collect()
+        }
+    }
+
+    impl Machine for Tampered {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            Tampered::pass(self.0.start(now))
+        }
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            Tampered::pass(self.0.feed(bytes, now))
+        }
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            Tampered::pass(self.0.tick(now))
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            Tampered::pass(self.0.disconnected())
+        }
+    }
+
+    impl DriverPack for TcTamperedBackup {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::read_machine(identity)
+        }
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::write_machine(identity, image).map(|m| Box::new(Tampered(m)) as _)
+        }
+        fn session(identity: &Identity) -> Session<'_> {
+            TcGate::session(identity)
+        }
+        fn regions(identity: &Identity) -> &'static [Region] {
+            TcGate::regions(identity)
+        }
+    }
+}
