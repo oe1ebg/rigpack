@@ -1,6 +1,6 @@
 # 0012. Gate matcher model and image-level write policy
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-22
 
 ## Context
@@ -182,6 +182,7 @@ The refinements get their own unit tests in the pack, with 100% branch coverage.
 - Good: the change keeps the seed gate's semantics. A change to them needs the owner's approval (SPEC Build handoff).
 - Bad: refinements stay outside the exact differential check. Only the subset property and the pack's own tests cover
   them.
-- Bad: run-time narrowing is new compared with the seed gate's single target parameter. The owner should confirm it.
-- Follow-ups: schema additions for `structured` and the policy parts (R3, S2); the gate, the policy module and the
+- Bad: run-time narrowing is new compared with the seed gate's single target parameter. Confirmed by the owner
+  with this ADR (2026-11-22).
+- Follow-ups: schema additions for `structured` and the policy parts (R3, K2); the gate, the policy module and the
   twin in K2.

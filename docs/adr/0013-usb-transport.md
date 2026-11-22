@@ -1,6 +1,6 @@
 # 0013. USB transport
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-22
 
 ## Context
@@ -81,6 +81,7 @@ function that sends arbitrary bytes.
 - Good: one pure-Rust dependency behind an off-by-default feature, with licences that `deny.toml` already allows.
 - Good: the fake, transcript and error-injection transports implement the packet trait, so CI talks to no device.
 - Good: no chip or radio fact enters the kit, and no machine can send a raw control transfer.
-- Bad: the owner has to approve the new dependency, and SPEC Q2 stays open until the owner accepts this ADR.
+- Bad: one more dependency. The owner approved nusb with this ADR (2026-11-22); the version is pinned and
+  `cargo deny` runs when the code lands.
 - Follow-ups for K3, platform limits: a driver binding on Windows (WinUSB) for vendor interfaces; device permissions
   on Linux; browser blocks on some interface classes; a new device permission after re-enumeration.

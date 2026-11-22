@@ -65,7 +65,7 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 | Safety invariants | - | decided | the kit enforces them; packs supply the rules | owner, round 3 |
 | Visibility | - | decided | private now, public with jayt and the Hytera product | owner |
 | Python reference gate twin | - | decided | yes: Python reference gate in tools/ plus a fixed-seed differential corpus (R9, K2) | owner, 2026-11-22 |
-| USB crate and browser USB | - | open | builder proposes in an ADR | builder, K2 |
+| USB crate and browser USB | - | decided | nusb behind an off-by-default `usb` feature; WebUSB in K3 (ADR 0013) | owner, 2026-11-22 |
 
 ## Rounds
 - Round 1: seed, two synthetic packs, freeze. Settled C2 and C3.
@@ -88,3 +88,4 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 - Detect and check-report schemas ported (2026-11-22): `detect.schema.json` and `check_report.schema.json` 0.1.0 describe what `rigpack-codec` returns; the check report gains `ok` (no error finding; no strict mode yet). Left out: `image_state` and `sd_kind` (radio-specific, general form is `attributes`), the CLI line shapes with `file` (R13, K3), absent-keys-as-null and strict-mode `ok` (R12, K3). Optional detect keys stay absent when they do not apply. Conformance sidecars are expected-value subsets and are not validated against the detect schema.
 - Q1 decided by the owner (2026-11-22): the kit keeps a Python reference gate twin in `tools/` with a fixed-seed differential corpus. Applied in SPEC Q1 (closed), R9 (acceptance) and the K2 plan row.
 - K2 ADRs 0012 (gate matcher model and image-level write policy) and 0013 (USB transport) proposed (2026-11-22). Both oracles consulted in generic words; Q2 points at ADR 0013 and stays open.
+- ADRs 0012 and 0013 accepted by the owner (2026-11-22), including run-time narrowing of the gate and the nusb dependency. Q2 closed.
