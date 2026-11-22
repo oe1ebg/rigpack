@@ -299,3 +299,31 @@ def test_kaitai_failures_are_reported(tree, monkeypatch):
         stderr = ''
     monkeypatch.setattr(sc.subprocess, 'run', lambda *a, **k: Ok())
     assert sc.check(tree, kaitai=True)[0] == []
+
+
+def test_a_protocol_dictionary_must_follow_its_schema(tree):
+    assert problems_of(tree) == []
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(read_allowlist=[]))
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
+    edit_dictionary(tree, 'protocol.json', lambda d: d.pop('read_allowlist'))
+    assert problems_of(tree) == []
+    edit_dictionary(tree, 'protocol.json', lambda d: d.pop('schema_version'))
+    assert any('protocol.json: does not follow protocol.schema.json' in x and 'schema_version' in x
+               for x in problems_of(tree))
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json' in x
+               for x in problems_of(tree))
+
+
+def test_protocol_references_and_block_ranges_are_checked(tree):
+    def damage(d):
+        d['steps'][0]['framing'] = 'nope'
+        d['sequences'][0]['steps'].append('nowhere')
+        d['framings'].append(copy.deepcopy(d['framings'][0]))
+        d['block_plan']['read'] = [{'start': 0, 'length': 100}, {'start': 50, 'length': 10},
+                                   {'start': 1700, 'length': 100}]
+    edit_dictionary(tree, 'protocol.json', damage)
+    found = problems_of(tree)
+    for needle in ('names the unknown framing nope', 'names the unknown step nowhere', 'is defined twice',
+                   'range at 50 overlaps', 'range at 1700 leaves the image'):
+        assert any(needle in x for x in found), (needle, found)

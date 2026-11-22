@@ -1,0 +1,42 @@
+{
+ "description": "Live get of two items.",
+ "events": [
+  {
+   "send": "564f4c3f0d"
+  },
+  {
+   "at": 5,
+   "recv": "564f4c3d31320d"
+  },
+  {
+   "send": "424c3f0d"
+  },
+  {
+   "at": 10,
+   "recv": "424c3d320d"
+  }
+ ],
+ "inputs": {
+  "keys": [
+   "volume",
+   "backlight"
+  ]
+ },
+ "machine": "live_get",
+ "name": "live_get",
+ "outcome": {
+  "done": {
+   "values": [
+    [
+     "volume",
+     12
+    ],
+    [
+     "backlight",
+     "high"
+    ]
+   ]
+  }
+ },
+ "schema_version": "0.1.0"
+}

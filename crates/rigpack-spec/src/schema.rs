@@ -59,6 +59,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/pack.schema.json"),
     ),
     (
+        "protocol.schema.json",
+        include_str!("../../../spec/schema/protocol.schema.json"),
+    ),
+    (
         "undecoded.schema.json",
         include_str!("../../../spec/schema/undecoded.schema.json"),
     ),
@@ -75,6 +79,7 @@ pub const DICTIONARY_SCHEMAS: &[(&str, &str)] = &[
     ("enums.json", "enums.schema.json"),
     ("fields.json", "fields.schema.json"),
     ("normalisation.json", "normalisation.schema.json"),
+    ("protocol.json", "protocol.schema.json"),
     ("undecoded.json", "undecoded.schema.json"),
     ("version.json", "version.schema.json"),
 ];

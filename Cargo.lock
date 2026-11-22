@@ -201,9 +201,20 @@ name = "rigpack-pack-toyclone"
 version = "0.1.0"
 dependencies = [
  "rigpack-codec",
+ "rigpack-proto",
  "rigpack-spec",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "rigpack-proto"
+version = "0.1.0"
+dependencies = [
+ "rigpack-spec",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

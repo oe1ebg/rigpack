@@ -45,6 +45,10 @@
       "version": "0.1.0",
       "sha256": "9ed88c7ffa4cc86ae480b2bf4d343aab67ca9eba79c2cc6f39c2123719865e91"
     },
+    "protocol.schema.json": {
+      "version": "0.1.0",
+      "sha256": "a6385c9ce0481f5164288e82041321d1eac84b24ad4c19e39b34c47a63d09810"
+    },
     "undecoded.schema.json": {
       "version": "0.1.0",
       "sha256": "b3b76e633b72d8e1c16530eef07eceb258eb94604281fae3e6cea2d9729db04c"

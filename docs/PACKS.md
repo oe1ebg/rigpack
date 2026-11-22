@@ -11,11 +11,11 @@ layout, value and name in it is invented, and it describes no real radio. This p
 
 - An id and a display name.
 - Its spec, embedded with `embed_spec!`: field dictionary, regions, enums, undecoded ranges, check rules, normalisation
-  rules, model list. K2 adds protocol data (frames, commands, `read_allowlist`, `write_set`, `deny`, opt-ins).
+  rules, model list, and protocol data (`protocol.json`: transport, framing, block plan, item commands, steps and sequences). The gate (`read_allowlist`, `write_set`, `deny`, opt-ins) follows with the gate change.
 - One `Format` per file format: content detection, parse, build and import.
 - Extra field types, when a value needs code (`FieldType`).
 - Check rules with their own finding codes (`CheckRule`).
-- Later (K2): protocol machines, gate matchers, writable image ranges.
+- Hooks for the protocol machines (`BlockHooks`, `ItemHooks`) and public constructors of its machines (section 8). Later (K2): gate matchers, writable image ranges.
 
 ## Rules for packs
 
@@ -46,7 +46,7 @@ product. `Kit::detect`, `parse`, `build`, `import`, `check`, `diff` and `views` 
 
 ```
 packs/toyclone/
-  Cargo.toml            depends on rigpack-spec and rigpack-codec; feature `integration`
+  Cargo.toml            depends on rigpack-spec, rigpack-codec and rigpack-proto; feature `integration`
   spec/                 the dictionaries, JSON, validated against spec/schema/
     fields.json           formats, layouts, regions, records, fields
     enums.json            enums
@@ -54,11 +54,13 @@ packs/toyclone/
     check.json            finding codes and the rule table
     normalisation.json    rules for values a vendor program cannot represent
     version.json          spec version, radios, model list with a `verified` flag
+    protocol.json         the made-up serial protocol: transport, framings, block plan, items, steps, sequences
   src/lib.rs            the Spec in a OnceLock, the Pack, the static lists
   src/formats.rs        the Format implementations
   src/image.rs          decode and encode of the regions of a part of a file
   src/digits.rs         the pack field type
   src/rules.rs          the check rules
+  src/proto.rs          the protocol hooks (checksum, frames, value codecs) and the machine constructors
   tests/integration/    the conformance replay (feature `integration`)
 conformance/toyclone/   fixtures made by tools/make_fixtures.py
 ```
@@ -186,10 +188,87 @@ refuses (`SecretsSource::Refuse`). toyclone marks the lock code in the settings 
   documents, rebuilds the bytes, round-trips the lossless export, tests the three secrets cases, checks the mutants,
   diffs two files that differ in one edit and applies the normalisation cases. Run it with
   `cargo test -p rigpack-pack-toyclone --features integration`.
-- Coverage floors are in `tools/coverage_floors.json`. The pack has 90 percent.
+- `conformance/toyclone/proto/` holds the recorded frame sequences of the protocol (section 8). The integration tier
+  replays each one (`tests/integration/proto.rs`).
+- Coverage floors are in `tools/coverage_floors.json`. The pack and `rigpack-proto` have 90 percent each.
+
+## 8. The protocol and its machines
+
+`rigpack-proto` (sans-IO) runs a protocol as a machine: events in (`start(now)`, `feed(bytes, now)`, `tick(now)`,
+`disconnected()`; the caller passes the time), actions out. A pack gives it data and hooks:
+
+- **Data**, `spec/protocol.json` (kit schema `protocol.schema.json`, the single definition): the serial settings
+  (`transport`), the `framings` (terminator, length-prefixed, fixed-size), the `block_plan` (image size, block size,
+  ordered read and write ranges; ranges that overlap or leave the image are refused when the spec is loaded), the live
+  `items` (get and set command texts, answer prefix, form of a set answer), the `steps` (the framing and the timeout of
+  one answer) and the `sequences` (ordered step lists, `block_clone` or `live_memory`). Gate entries are not accepted yet.
+- **Hooks**, in code: for a block clone, `BlockHooks` (ident request and check, block read request and answer with its
+  checksum, block write frame and ack, optional end frame); for live memory, `ItemHooks` (value encode and decode).
+  The pack exposes public constructors for its machines (`proto::clone_read`, `clone_write`, `live_get`, `live_set` in
+  toyclone). The `Pack` trait does not change in this change: `Pack::machines()` (ADR 0008) would make `rigpack-codec`
+  depend on `rigpack-proto`, so it comes with the gate.
+
+The actions, in order: `Configure` (the serial settings, once, before the first `Send`), `Send` (frame bytes, always
+followed by a `Wait` with the deadline `now` plus the step's timeout), `Progress` (step, done, total), `SaveBackup` (the
+write run's full backup image, before the first block write), and exactly one `Done` or `Failed` at the end. After that
+the machine returns nothing.
+
+**The frame bytes of a `Send` are not a transport value.** Only the gate may turn frame bytes into the values that a
+transport accepts (the next change, R9). This change has no gate, no write policy and no transport.
+
+A block-clone read runs `ident`, then every read block in plan order, and ends in `Done(Image)`. A write runs `ident`,
+a full backup read (`SaveBackup`), every write block with an ack after each, the optional end frame, and ends in
+`Done`. A write of an image of the wrong size ends in `Failed(image-size)` before any `Send`. A live get sends one
+command per item key and ends in `Done(values in request order)`; a set sends one command per pair and checks each
+answer. A command is sent only after the answer to the previous one. A key that the spec does not list is refused when
+the machine is built, before any `Send`.
+
+### Failure reasons
+
+A closed list with stable codes (`rigpack_proto::Reason`). Each `Failed` carries the step name and, where it applies,
+the block address or the item key.
+
+| Code | Meaning |
+| --- | --- |
+| `timeout` | A deadline passed with no complete answer and nothing buffered. |
+| `nak` | The radio refused a frame. |
+| `short-answer` | A deadline passed with a partial answer buffered. |
+| `checksum` | The checksum of the answer is wrong. |
+| `disconnected` | The caller reported a disconnect. |
+| `unexpected-answer` | A complete answer of the wrong form or ident (or a frame that the framing cannot cut). |
+| `image-size` | The image to write does not have the size of the plan. |
+
+### The made-up protocol of toyclone
+
+`packs/toyclone/spec/protocol.json` defines it; this is a description, not a second definition. The serial line is
+19200 baud, 8 data bits, even parity, one stop bit. The ident is a text line (`TC?`, answered with `TCOK` and a model
+code of layout `a`). The block clone moves the 1734 bytes of layout `a` in blocks of 256 bytes. A block read request is a
+kind byte, the address and the length (two bytes each) and a checksum; the answer repeats the header, adds the data and
+a checksum, and is cut by a length-prefixed framing. A write frame carries the data; its answer is a fixed-size ack, or
+a refusal with another kind byte. An optional end frame closes the clone. The live commands are CR-terminated text:
+`volume`, `squelch` and `backlight` have a get and a set form, a refusal is `ERR`. Every byte value, text, rate and
+timeout is invented.
+
+### Recorded sequences
+
+`conformance/toyclone/proto/<name>.json`, made by `tools/make_fixtures.py` from its own facts. Layout of a file:
+
+- `name`, `description`, `schema_version`;
+- `machine`: `clone_read`, `clone_write`, `live_get` or `live_set`;
+- `inputs`: `image` and `radio_holds` (clone write, paths relative to `conformance/toyclone/`), `keys` (live get) or
+  `pairs` (live set);
+- `events`, in order: `{"send": hex}` (a frame the machine must send), `{"recv": hex, "at": ms}` (bytes that arrive, one
+  chunk), `{"tick": ms}` (the clock reaches this time) and `{"disconnect": true}`; the machine starts at time 0;
+- `outcome`: `{"done": {"image": path}}`, `{"done": {"values": [[key, value], ...]}}` or `{"done": {"completed": true}}`
+  (a write also has `"save_backup": path`), or `{"failed": {"reason", "step", "address", "key"}}` with the codes above.
+
+A replay must send exactly the recorded frames, each only after the recorded input before it, and reach the outcome,
+whether the chunks are replayed as recorded or one byte at a time. The sequences are `clone_read`, `clone_write`,
+`live_get`, `live_set` and the error cases `error_timeout`, `error_nak`, `error_short_answer`, `error_checksum` and
+`error_disconnect`.
 
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;
-the protocol machines and the fake radio follow in K2. `toypacket` covers the packet protocol and the table directory
+K2 part 1 adds its protocol and machines (section 8); the fake radio and the gate follow in K2. `toypacket` covers the packet protocol and the table directory
 and comes in K2. Between them they cover the capability matrix (`docs/CAPABILITIES.md`).

@@ -1,0 +1,326 @@
+//! The protocol of a pack as the machines use it: `protocol.json` parsed once, every reference resolved, the block
+//! plan expanded into blocks and checked.
+
+use std::collections::BTreeSet;
+
+use rigpack_spec::Spec;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::action::{Millis, TransportSettings};
+use crate::error::{ProtoError, Result};
+
+/// The kit schema that `protocol.json` follows.
+pub const SCHEMA: &str = "protocol.schema.json";
+
+/// Byte order of a length field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ByteOrder {
+    /// Big endian.
+    Be,
+    /// Little endian.
+    Le,
+}
+
+/// The kind and the parameters of a framing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FramingKind {
+    /// A frame ends with the terminator bytes.
+    Terminator {
+        /// The terminator.
+        #[serde(deserialize_with = "hex_bytes")]
+        terminator: Vec<u8>,
+        /// Longest frame, terminator included.
+        max_length: usize,
+    },
+    /// A frame holds its length.
+    LengthPrefixed {
+        /// Offset of the length field in the frame.
+        length_offset: usize,
+        /// Width of the field: 1, 2 or 4.
+        length_width: usize,
+        /// Byte order of the field.
+        byte_order: ByteOrder,
+        /// Added to the field's value to get the frame length.
+        adjust: i64,
+        /// Longest frame.
+        max_length: usize,
+    },
+    /// Every frame has this size.
+    FixedSize {
+        /// The size.
+        size: usize,
+    },
+}
+
+fn hex_bytes<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<u8>, D::Error> {
+    let s = String::deserialize(d)?;
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(serde::de::Error::custom))
+        .collect()
+}
+
+/// A framing entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FramingDef {
+    /// The key steps refer to.
+    pub key: String,
+    /// Kind and parameters.
+    #[serde(flatten)]
+    pub kind: FramingKind,
+}
+
+/// A step: the framing of its answer and the time the machine waits for it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StepDef {
+    /// The step name.
+    pub key: String,
+    /// The framing key of the answer.
+    pub framing: String,
+    /// The wait for the answer, in milliseconds.
+    pub timeout_ms: Millis,
+}
+
+/// Which machine runs a sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SequenceKind {
+    /// The block-clone machine.
+    BlockClone,
+    /// The live-memory machine.
+    LiveMemory,
+}
+
+/// An ordered list of steps.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SequenceDef {
+    /// The sequence name.
+    pub key: String,
+    /// The machine kind.
+    pub kind: SequenceKind,
+    /// The step keys, in order.
+    pub steps: Vec<String>,
+    /// The answer text that means the radio refused a command (live sequences).
+    pub nak: Option<String>,
+}
+
+/// A live item.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ItemDef {
+    /// The item key.
+    pub key: String,
+    /// The get command text.
+    pub get: String,
+    /// The set command text, with `{value}` where the encoded value goes.
+    pub set: String,
+    /// The prefix of a get answer.
+    pub answer_prefix: String,
+    /// `echo` (the radio answers with the command) or the literal answer text.
+    pub set_answer: String,
+}
+
+/// A block of the image: its address and its length in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    /// Image offset of the first byte.
+    pub address: u32,
+    /// Number of bytes.
+    pub length: usize,
+}
+
+/// The clone plan: the blocks to read and to write, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockPlan {
+    /// Size of the image.
+    pub image_size: usize,
+    /// The blocks of a read, in order.
+    pub read: Vec<Block>,
+    /// The blocks of a write, in order.
+    pub write: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+struct RangeDef {
+    start: usize,
+    length: usize,
+}
+
+#[derive(Deserialize)]
+struct PlanDef {
+    image_size: usize,
+    block_size: usize,
+    read: Vec<RangeDef>,
+    write: Vec<RangeDef>,
+}
+
+#[derive(Deserialize)]
+struct File {
+    transport: TransportSettings,
+    framings: Vec<FramingDef>,
+    #[serde(default)]
+    block_plan: Option<PlanDef>,
+    #[serde(default)]
+    items: Vec<ItemDef>,
+    steps: Vec<StepDef>,
+    sequences: Vec<SequenceDef>,
+}
+
+fn blocks(step: &str, ranges: &[RangeDef], block_size: usize, image: usize) -> Result<Vec<Block>> {
+    let bad = |address: usize, message: &str| ProtoError::Plan {
+        step: step.to_string(),
+        address: address as u32,
+        message: message.to_string(),
+    };
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for r in ranges {
+        let end = r.start.saturating_add(r.length);
+        if end > image {
+            return Err(bad(
+                r.start,
+                &format!("range of {} bytes leaves the {image}-byte image", r.length),
+            ));
+        }
+        spans.push((r.start, end));
+    }
+    let mut sorted = spans.clone();
+    sorted.sort_unstable();
+    for w in sorted.windows(2) {
+        if w[1].0 < w[0].1 {
+            return Err(bad(w[1].0, "range overlaps another range"));
+        }
+    }
+    let mut out = Vec::new();
+    for (start, end) in spans {
+        let mut a = start;
+        while a < end {
+            let length = block_size.min(end - a);
+            out.push(Block {
+                address: a as u32,
+                length,
+            });
+            a += length;
+        }
+    }
+    Ok(out)
+}
+
+/// `protocol.json`, parsed and checked.
+#[derive(Debug, Clone)]
+pub struct Protocol {
+    /// The serial settings.
+    pub transport: TransportSettings,
+    framings: Vec<FramingDef>,
+    steps: Vec<StepDef>,
+    sequences: Vec<SequenceDef>,
+    items: Vec<ItemDef>,
+    plan: Option<BlockPlan>,
+}
+
+fn spec_err(step: &str, message: String) -> ProtoError {
+    ProtoError::Spec {
+        step: step.to_string(),
+        message,
+    }
+}
+
+impl Protocol {
+    /// The protocol of a pack's spec (its `protocol.json`).
+    pub fn from_spec(spec: &Spec) -> Result<Protocol> {
+        let v = spec
+            .dictionary("protocol.json")
+            .map_err(|e| spec_err("protocol.json", e.to_string()))?;
+        Protocol::from_value(v)
+    }
+
+    /// The protocol from a `protocol.json` value: validated against the kit schema, references resolved, the block
+    /// plan expanded and checked.
+    pub fn from_value(v: &Value) -> Result<Protocol> {
+        rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
+            .map_err(|e| spec_err("protocol.json", e.to_string()))?;
+        let f: File = serde_json::from_value(v.clone())
+            .map_err(|e| spec_err("protocol.json", e.to_string()))?;
+        let mut keys = BTreeSet::new();
+        for k in f.framings.iter().map(|x| &x.key) {
+            if !keys.insert(k) {
+                return Err(spec_err(
+                    "framings",
+                    format!("framing {k:?} is listed twice"),
+                ));
+            }
+        }
+        for s in &f.steps {
+            if !keys.contains(&s.framing) {
+                return Err(spec_err(&s.key, format!("no framing {:?}", s.framing)));
+            }
+        }
+        let step_keys: BTreeSet<&String> = f.steps.iter().map(|s| &s.key).collect();
+        if step_keys.len() != f.steps.len() {
+            return Err(spec_err("steps", "a step is listed twice".to_string()));
+        }
+        for q in &f.sequences {
+            if let Some(s) = q.steps.iter().find(|s| !step_keys.contains(s)) {
+                return Err(spec_err(&q.key, format!("no step {s:?}")));
+            }
+        }
+        let plan = match &f.block_plan {
+            None => None,
+            Some(p) => Some(BlockPlan {
+                image_size: p.image_size,
+                read: blocks("block_plan.read", &p.read, p.block_size, p.image_size)?,
+                write: blocks("block_plan.write", &p.write, p.block_size, p.image_size)?,
+            }),
+        };
+        Ok(Protocol {
+            transport: f.transport,
+            framings: f.framings,
+            steps: f.steps,
+            sequences: f.sequences,
+            items: f.items,
+            plan,
+        })
+    }
+
+    /// A framing by key.
+    pub fn framing(&self, key: &str) -> Result<&FramingDef> {
+        self.framings
+            .iter()
+            .find(|f| f.key == key)
+            .ok_or_else(|| spec_err("framings", format!("no framing {key:?}")))
+    }
+
+    /// A step by key.
+    pub fn step(&self, key: &str) -> Result<&StepDef> {
+        self.steps
+            .iter()
+            .find(|s| s.key == key)
+            .ok_or_else(|| spec_err("steps", format!("no step {key:?}")))
+    }
+
+    /// A sequence by key, of the given machine kind.
+    pub fn sequence(&self, key: &str, kind: SequenceKind) -> Result<&SequenceDef> {
+        let q = self
+            .sequences
+            .iter()
+            .find(|s| s.key == key)
+            .ok_or_else(|| spec_err("sequences", format!("no sequence {key:?}")))?;
+        if q.kind != kind {
+            return Err(spec_err(key, format!("is not a {kind:?} sequence")));
+        }
+        Ok(q)
+    }
+
+    /// An item by key.
+    pub fn item(&self, key: &str) -> Option<&ItemDef> {
+        self.items.iter().find(|i| i.key == key)
+    }
+
+    /// The block plan, when the spec has one.
+    pub fn block_plan(&self) -> Result<&BlockPlan> {
+        self.plan
+            .as_ref()
+            .ok_or_else(|| spec_err("block_plan", "the spec has no block plan".to_string()))
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rigpack-spec", "crates/rigpack-codec", "packs/toyclone"]
+members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "packs/toyclone"]
 
 [workspace.package]
 version = "0.1.0"

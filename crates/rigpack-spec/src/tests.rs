@@ -771,3 +771,49 @@ fn volatile_schema_refuses_bad_shapes() {
         v.as_object_mut().unwrap().remove("evidence");
     });
 }
+
+fn protocol_json() -> Value {
+    let mark = json!({"evidence": "?", "source": ["capture"]});
+    let with_mark = |mut v: Value| {
+        v.as_object_mut()
+            .unwrap()
+            .extend(mark.as_object().unwrap().clone());
+        v
+    };
+    json!({
+        "schema_version": "0.1.0",
+        "spec_version": "1.0.0",
+        "transport": with_mark(json!({"rate": 9600, "data_bits": 8, "parity": "none", "stop_bits": 1, "inter_frame_ms": 0})),
+        "framings": [with_mark(json!({"key": "line", "kind": "terminator", "terminator": "0a", "max_length": 16}))],
+        "steps": [with_mark(json!({"key": "ident", "framing": "line", "timeout_ms": 100}))],
+        "sequences": [with_mark(json!({"key": "read", "kind": "live_memory", "steps": ["ident"]}))]
+    })
+}
+
+#[test]
+fn a_protocol_dictionary_follows_its_schema_and_version() {
+    let mut files = demo();
+    files.push(("protocol.json", protocol_json()));
+    let s = build(files.clone()).unwrap();
+    assert!(s.dictionary("protocol.json").unwrap().is_object());
+
+    let e = err(build(with(files.clone(), "protocol.json", |v| {
+        v["read_allowlist"] = json!([]);
+    })));
+    assert!(
+        e.contains("protocol.json does not follow protocol.schema.json"),
+        "{e}"
+    );
+    let e = err(build(with(files.clone(), "protocol.json", |v| {
+        v["framings"][0]["max_length"] = json!("long");
+    })));
+    assert!(e.contains("protocol.json"), "{e}");
+    let e = err(build(with(files.clone(), "protocol.json", |v| {
+        v["schema_version"] = json!("0.2.0");
+    })));
+    assert!(e.contains("not supported"), "{e}");
+    let e = err(build(with(files, "protocol.json", |v| {
+        v.as_object_mut().unwrap().remove("schema_version");
+    })));
+    assert!(e.contains("protocol.json"), "{e}");
+}

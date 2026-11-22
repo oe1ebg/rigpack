@@ -13,6 +13,7 @@ integration = []
 [dependencies]
 rigpack-spec = { path = "../../crates/rigpack-spec" }
 rigpack-codec = { path = "../../crates/rigpack-codec" }
+rigpack-proto = { path = "../../crates/rigpack-proto" }
 serde_json.workspace = true
 
 [dev-dependencies]

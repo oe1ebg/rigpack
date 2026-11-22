@@ -38,6 +38,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DICTIONARY_SCHEMAS = {
     'fields.json': 'fields.schema.json',
     'enums.json': 'enums.schema.json',
+    'protocol.json': 'protocol.schema.json',
     'undecoded.json': 'undecoded.schema.json',
     'check.json': 'check.schema.json',
     'normalisation.json': 'normalisation.schema.json',
@@ -250,6 +251,7 @@ def check_semantics(d, where, types, problems):
         for k in r['formats']:
             if k not in formats:
                 problems.append('%s: unknown format %s' % (at, k))
+    check_protocol(d.get('protocol.json'), where, problems)
     fv = fields.get('spec_version')
     for name, doc in d.items():
         if name != 'version.json' and doc.get('spec_version') not in (None, fv):
@@ -265,6 +267,34 @@ def check_semantics(d, where, types, problems):
                 if codes_models and m not in codes_models:
                     problems.append('%s/fields.json: layout %s of %s names model %s, which version.json does not list'
                                     % (where, lay['name'], f['key'], m))
+
+
+def check_protocol(proto, where, problems):
+    """References inside protocol.json: steps to framings, sequences to steps, block ranges inside the image and
+    without overlap (the same rules rigpack-proto applies when it builds the plan)."""
+    if not proto:
+        return
+    at = where + '/protocol.json'
+    framings = [f['key'] for f in proto.get('framings', [])]
+    steps = [s['key'] for s in proto.get('steps', [])]
+    duplicates(framings, 'framing', at, problems)
+    duplicates(steps, 'step', at, problems)
+    for s in proto.get('steps', []):
+        if s['framing'] not in framings:
+            problems.append('%s: step %s names the unknown framing %s' % (at, s['key'], s['framing']))
+    for q in proto.get('sequences', []):
+        for s in q['steps']:
+            if s not in steps:
+                problems.append('%s: sequence %s names the unknown step %s' % (at, q['key'], s))
+    plan = proto.get('block_plan')
+    for direction in ('read', 'write'):
+        spans = sorted((r['start'], r['start'] + r['length']) for r in (plan or {}).get(direction, []))
+        for start, end in spans:
+            if end > plan['image_size']:
+                problems.append('%s: block_plan.%s: range at %d leaves the image' % (at, direction, start))
+        for (_, e1), (s2, _) in zip(spans, spans[1:]):
+            if s2 < e1:
+                problems.append('%s: block_plan.%s: range at %d overlaps another range' % (at, direction, s2))
 
 
 def check_pack(pack_dir, schemas, registry, versions, problems):
