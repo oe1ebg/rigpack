@@ -76,10 +76,17 @@ Jayt's safety behaviour and gate tests must not change in a switchover (ADR 0004
 
 ## Comms layer (K2)
 
-Not seeded yet. Its jayt paths are free: no freeze applies and no trailer is needed.
+Seeded in part 1 at jayt `ab883f2` (see [SEED.md](SEED.md#comms-layer-k2)). The five jayt paths that were seeded:
 
-When the kit seeds the layer (K2), the layer gets a seed SHA in [SEED.md](SEED.md), a section here, and an entry in
-jayt's `tools/kit_frozen_paths.json`.
+- `crates/jayt-core/src/protocol/frames.rs`
+- `crates/jayt-core/src/protocol/mod.rs`
+- `crates/jayt-core/src/protocol/session/mod.rs`
+- `crates/jayt-core/src/protocol/session/io.rs`
+- `crates/jayt-core/src/protocol/session/params.rs`
+
+These paths stay free in jayt until the catch-up and freeze (ADR 0010), which come after the gate is seeded. No freeze
+applies yet, so no `Kit-Port:` trailer is needed, and the layer has no entry in jayt's `tools/kit_frozen_paths.json`
+yet.
 
 ### Switch steps
 

@@ -39,8 +39,8 @@ hook and a pack implements the mechanism).
 
 | # | Mechanism | Layer | Requirement | Milestone | Toy test | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Text commands with a terminator: identity, live get and set of single items, menu items | proto | R8 (live memory) | K2 | toyclone live | planned |
-| P2 | Block frames with address, length, key or checksum over a serial byte stream | proto | R8 (block clone) | K2 | toyclone clone | planned |
+| P1 | Text commands with a terminator: identity, live get and set of single items, menu items | proto | R8 (live memory) | K2 | toyclone live: sequences `live_get` and `live_set` (`conformance/toyclone/proto/`), tests `packs/toyclone/tests/integration/proto.rs` and `rigpack-proto` `tests::live` | covered |
+| P2 | Block frames with address, length, key or checksum over a serial byte stream | proto | R8 (block clone) | K2 | toyclone clone: sequences `clone_read`, `clone_write` and the five `error_*` (`conformance/toyclone/proto/`), tests `packs/toyclone/tests/integration/proto.rs` and `rigpack-proto` `tests::clone` | covered |
 | P3 | Clone transfer of a whole image as one stream | proto | R8 | K2 | toyclone clone | planned |
 | P4 | Binary packets with a header, length and checksum over USB bulk transfers | proto, io | R8, R10 | K2 | toypacket session | planned |
 | P5 | Enter and leave a programming mode, optionally with a password | proto | R8 | K2 | toypacket session | planned |

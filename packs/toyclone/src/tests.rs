@@ -286,3 +286,202 @@ fn the_codec_and_the_spec_are_shared() {
     assert_eq!(container_sum(&[1, 2, 3, 4, 5]), 6);
     assert_eq!(container_sum(&[]), 0);
 }
+
+mod protocol {
+    use rigpack_proto::{
+        Action, AnswerError, Block, BlockHooks, FramingKind, ItemHooks, Machine, Outcome,
+        ProtoError,
+    };
+
+    use super::*;
+    use crate::proto::{
+        checksum, clone_read, clone_write, live_get, live_set, protocol, TcHooks, IDENT_MODEL,
+    };
+
+    fn block(address: u32, length: usize) -> Block {
+        Block { address, length }
+    }
+
+    #[test]
+    fn the_spec_has_a_protocol_that_covers_layout_a() {
+        assert!(toyclone_spec().dictionary("protocol.json").is_ok());
+        let plan = protocol().block_plan().unwrap();
+        assert_eq!(plan.image_size, size(IMAGE, "a"));
+        let covered: usize = plan.read.iter().map(|b| b.length).sum();
+        assert_eq!(covered, 1734);
+        assert_eq!(plan.read[0].address, 0);
+        assert!(plan
+            .read
+            .windows(2)
+            .all(|w| w[1].address as usize == w[0].address as usize + w[0].length));
+    }
+
+    #[test]
+    fn the_protocol_uses_two_kinds_of_framing() {
+        let kinds: Vec<&FramingKind> = ["block_answer", "block_ack", "live_line"]
+            .iter()
+            .map(|k| &protocol().framing(k).unwrap().kind)
+            .collect();
+        assert!(matches!(kinds[0], FramingKind::LengthPrefixed { .. }));
+        assert!(matches!(kinds[1], FramingKind::FixedSize { size: 6 }));
+        assert!(matches!(kinds[2], FramingKind::Terminator { .. }));
+    }
+
+    #[test]
+    fn the_ident_names_a_model_of_layout_a() {
+        let layout = toyclone_spec()
+            .format(IMAGE)
+            .unwrap()
+            .layouts_for_model(IDENT_MODEL)
+            .map(|l| l.name.clone())
+            .next();
+        assert_eq!(layout, Some("a".to_string()));
+        assert!(TcHooks
+            .check_ident(format!("TCOK {IDENT_MODEL}\r\n").as_bytes())
+            .is_ok());
+        assert_eq!(
+            TcHooks.check_ident(b"TCOK TC1B\r\n"),
+            Err(AnswerError::Unexpected)
+        );
+    }
+
+    #[test]
+    fn block_frames_have_address_length_and_checksum() {
+        let b = block(0x0100, 3);
+        assert_eq!(
+            TcHooks.read_request(&b),
+            vec![0x52, 1, 0, 0, 3, 0x52 + 1 + 3]
+        );
+        let w = TcHooks.write_frame(&b, &[7, 8, 9]);
+        assert_eq!(&w[..8], &[0x57, 1, 0, 0, 3, 7, 8, 9]);
+        assert_eq!(w[8], checksum(&w[..8]));
+    }
+
+    #[test]
+    fn read_answers_are_checked() {
+        let b = block(0, 2);
+        let seal = |mut v: Vec<u8>| {
+            v.push(checksum(&v));
+            v
+        };
+        let good = seal(vec![0x41, 0, 0, 0, 2, 5, 6]);
+        assert_eq!(TcHooks.read_answer(&b, &good), Ok(vec![5, 6]));
+        let mut bad = good.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert_eq!(TcHooks.read_answer(&b, &bad), Err(AnswerError::Checksum));
+        assert_eq!(
+            TcHooks.read_answer(&b, &seal(vec![0x15, 0, 0, 0, 0])),
+            Err(AnswerError::Nak)
+        );
+        assert_eq!(
+            TcHooks.read_answer(&b, &seal(vec![0x41, 0, 9, 0, 2, 5, 6])),
+            Err(AnswerError::Unexpected)
+        );
+        assert_eq!(
+            TcHooks.read_answer(&b, &seal(vec![0x99, 0, 0, 0, 2, 5, 6])),
+            Err(AnswerError::Unexpected)
+        );
+        assert_eq!(TcHooks.read_answer(&b, &[]), Err(AnswerError::Unexpected));
+        assert_eq!(
+            TcHooks.read_answer(&b, &[0x41, 0x41]),
+            Err(AnswerError::Unexpected)
+        );
+    }
+
+    #[test]
+    fn write_acks_and_the_end_frame_are_checked() {
+        let b = block(0x0200, 4);
+        let seal = |mut v: Vec<u8>| {
+            v.push(checksum(&v));
+            v
+        };
+        assert_eq!(
+            TcHooks.check_write_ack(&b, &seal(vec![6, 2, 0, 0, 0])),
+            Ok(())
+        );
+        assert_eq!(
+            TcHooks.check_write_ack(&b, &seal(vec![0x15, 2, 0, 0, 0])),
+            Err(AnswerError::Nak)
+        );
+        assert_eq!(
+            TcHooks.check_write_ack(&b, &seal(vec![6, 3, 0, 0, 0])),
+            Err(AnswerError::Unexpected)
+        );
+        assert_eq!(
+            TcHooks.check_write_ack(&b, &[6, 2, 0, 0, 0, 0]),
+            Err(AnswerError::Checksum)
+        );
+        assert_eq!(
+            TcHooks.check_write_ack(&b, &[6]),
+            Err(AnswerError::Unexpected)
+        );
+        assert_eq!(TcHooks.end_frame(), Some(b"TCEND\r\n".to_vec()));
+        assert!(TcHooks.check_end(b"TCDONE\r\n").is_ok());
+        assert!(TcHooks.check_end(b"no\r\n").is_err());
+    }
+
+    #[test]
+    fn item_values_are_encoded_and_decoded() {
+        let item = |k: &str| protocol().item(k).unwrap().clone();
+        assert_eq!(
+            TcHooks.encode(&item("volume"), &json!(12)),
+            Ok("12".to_string())
+        );
+        assert_eq!(
+            TcHooks.encode(&item("backlight"), &json!("high")),
+            Ok("2".to_string())
+        );
+        assert_eq!(
+            TcHooks.encode(&item("backlight"), &json!(1)),
+            Ok("1".to_string())
+        );
+        assert!(TcHooks.encode(&item("backlight"), &json!("dim")).is_err());
+        assert!(TcHooks.encode(&item("volume"), &json!(-1)).is_err());
+        assert_eq!(TcHooks.decode(&item("volume"), b"12"), Ok(json!(12)));
+        assert_eq!(TcHooks.decode(&item("backlight"), b"0"), Ok(json!("off")));
+        assert!(TcHooks.decode(&item("backlight"), b"9").is_err());
+        assert!(TcHooks.decode(&item("volume"), b"x").is_err());
+        assert!(TcHooks.decode(&item("volume"), &[0xff]).is_err());
+    }
+
+    #[test]
+    fn the_constructors_refuse_a_wrong_request() {
+        assert!(clone_read().is_ok());
+        assert!(clone_write(vec![0; 1734]).is_ok());
+        assert!(matches!(
+            live_get(&["volume", "nope"]),
+            Err(ProtoError::UnknownItem { key, .. }) if key == "nope"
+        ));
+        assert!(live_set(&[("nope", json!(1))]).is_err());
+        assert!(live_set(&[("volume", json!("x"))]).is_err());
+    }
+
+    #[test]
+    fn a_write_of_the_wrong_size_fails_before_any_send() {
+        let mut m = clone_write(vec![0; 10]).unwrap();
+        let a = m.start(0);
+        assert_eq!(a.len(), 1);
+        assert!(matches!(&a[0], Action::Failed(f) if f.reason.code() == "image-size"));
+    }
+
+    #[test]
+    fn a_live_get_sends_the_command_of_the_spec() {
+        let mut m = live_get(&["volume"]).unwrap();
+        let a = m.start(0);
+        assert!(a.contains(&Action::Send(b"VOL?\r".to_vec())));
+        let a = m.feed(b"VOL=3\r", 1);
+        assert_eq!(
+            a.last(),
+            Some(&Action::Done(Outcome::Values(vec![(
+                "volume".into(),
+                json!(3)
+            )])))
+        );
+        let mut m = live_set(&[("squelch", json!(4))]).unwrap();
+        assert!(m.start(0).contains(&Action::Send(b"SQL 4\r".to_vec())));
+        assert_eq!(
+            m.feed(b"OK\r", 1).last(),
+            Some(&Action::Done(Outcome::Completed))
+        );
+    }
+}

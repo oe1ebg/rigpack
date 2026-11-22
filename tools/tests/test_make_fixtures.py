@@ -199,3 +199,69 @@ def test_the_unverified_model_has_its_warning(files):
     assert [(x['code'], x['offset']) for x in f['findings']] == [('unverified-model', 4)]
     d = json.loads(files['toyclone/files/image_b_unverified.detect.json'])
     assert d['model_status'] == 'unverified'
+
+
+PROTO = 'toyclone/proto/'
+FAILED_REASONS = {'timeout', 'nak', 'short-answer', 'checksum', 'disconnected', 'unexpected-answer', 'image-size'}
+
+
+def proto_docs(files):
+    return {p[len(PROTO):-len('.json')]: json.loads(files[p]) for p in files if p.startswith(PROTO)}
+
+
+def test_the_recorded_protocol_sequences_are_all_there(files):
+    docs = proto_docs(files)
+    assert sorted(docs) == ['clone_read', 'clone_write', 'error_checksum', 'error_disconnect', 'error_nak',
+                            'error_short_answer', 'error_timeout', 'live_get', 'live_set']
+    for name, d in docs.items():
+        assert d['name'] == name and d['machine'] in ('clone_read', 'clone_write', 'live_get', 'live_set')
+        assert d['events'] and ('done' in d['outcome']) != ('failed' in d['outcome'])
+
+
+def test_every_error_sequence_names_a_documented_failed_reason(files):
+    errors = {n: d for n, d in proto_docs(files).items() if n.startswith('error_')}
+    assert len(errors) == 5
+    reasons = set()
+    for d in errors.values():
+        f = d['outcome']['failed']
+        assert f['reason'] in FAILED_REASONS and f['step'] and 'address' in f and 'key' in f
+        reasons.add(f['reason'])
+    assert reasons == {'timeout', 'nak', 'short-answer', 'checksum', 'disconnected'}
+
+
+def test_the_clone_sequences_hold_the_fixture_images(files):
+    docs = proto_docs(files)
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    edit = files['toyclone/files/image_a_edit.tcimg']
+    assert docs['clone_read']['outcome']['done']['image'] == 'files/image_a_basic.tcimg'
+    assert docs['clone_write']['outcome']['save_backup'] == 'files/image_a_basic.tcimg'
+    assert docs['clone_write']['inputs']['image'] == 'files/image_a_edit.tcimg'
+    # the answers of the read blocks, put together, are the image
+    got = b''
+    for ev in docs['clone_read']['events'][2:]:
+        if 'recv' in ev:
+            got += bytes.fromhex(ev['recv'])
+    stripped = b''
+    pos = 0
+    while pos < len(got):
+        n = int.from_bytes(got[pos + 3:pos + 5], 'big')
+        stripped += got[pos + 5:pos + 5 + n]
+        pos += n + 6
+    assert stripped == basic and len(basic) == len(edit) == 1734
+    # a write frame carries the edited bytes
+    writes = [bytes.fromhex(e['send']) for e in docs['clone_write']['events'] if 'send' in e and e['send'].startswith('57')]
+    assert b''.join(w[5:-1] for w in writes) == edit
+    assert all(w[-1] == sum(w[:-1]) % 256 for w in writes)
+
+
+def test_the_live_sequences_use_the_cr_terminated_commands(files):
+    docs = proto_docs(files)
+    assert [e['send'] for e in docs['live_get']['events'] if 'send' in e] == [b'VOL?\r'.hex(), b'BL?\r'.hex()]
+    assert docs['live_get']['outcome']['done']['values'] == [['volume', 12], ['backlight', 'high']]
+    assert docs['live_set']['inputs']['pairs'] == [['volume', 7], ['squelch', 3]]
+
+
+def test_the_manifest_lists_every_protocol_file(files):
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    listed = {p for p in manifest if p.startswith(PROTO)}
+    assert listed == {p for p in files if p.startswith(PROTO)} and len(listed) == 9

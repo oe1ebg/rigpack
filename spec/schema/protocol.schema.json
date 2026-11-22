@@ -1,0 +1,486 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
+  "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
+  "x-schema-version": "0.1.0",
+  "description": "What the protocol machines of rigpack-proto need from a pack (SPEC R8): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts and the sequences. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. Gate entries (read allowlist, write set, deny, opt-ins) are not part of 0.1.0: they are added together with the gate (SPEC R9), so a protocol.json that carries them is refused.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "spec_version",
+    "transport",
+    "framings",
+    "steps",
+    "sequences"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/semver"
+    },
+    "spec_version": {
+      "type": "string"
+    },
+    "transport": {
+      "$ref": "#/$defs/transport"
+    },
+    "framings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/framing"
+      }
+    },
+    "block_plan": {
+      "$ref": "#/$defs/block_plan"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "sequences": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/sequence"
+      }
+    }
+  },
+  "$defs": {
+    "transport": {
+      "description": "Serial settings the machine hands to the caller in its Configure action. inter_frame_ms is the pause the caller keeps between two sent frames.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rate",
+        "data_bits",
+        "parity",
+        "stop_bits",
+        "inter_frame_ms",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "rate": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "data_bits": {
+          "enum": [
+            5,
+            6,
+            7,
+            8
+          ]
+        },
+        "parity": {
+          "enum": [
+            "none",
+            "even",
+            "odd"
+          ]
+        },
+        "stop_bits": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "inter_frame_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "framing": {
+      "oneOf": [
+        {
+          "description": "A frame ends with the terminator bytes (one or more).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "terminator",
+            "max_length",
+            "evidence",
+            "source"
+          ],
+          "properties": {
+            "key": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "kind": {
+              "const": "terminator"
+            },
+            "terminator": {
+              "$ref": "common.schema.json#/$defs/hex_bytes",
+              "minLength": 2
+            },
+            "max_length": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "evidence": {
+              "$ref": "common.schema.json#/$defs/evidence"
+            },
+            "source": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "common.schema.json#/$defs/source"
+              }
+            },
+            "doc": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "A frame holds a length field; the frame length is the field's value plus adjust (header and trailer bytes the field does not count).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "length_offset",
+            "length_width",
+            "byte_order",
+            "adjust",
+            "max_length",
+            "evidence",
+            "source"
+          ],
+          "properties": {
+            "key": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "kind": {
+              "const": "length_prefixed"
+            },
+            "length_offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "length_width": {
+              "enum": [
+                1,
+                2,
+                4
+              ]
+            },
+            "byte_order": {
+              "enum": [
+                "be",
+                "le"
+              ]
+            },
+            "adjust": {
+              "type": "integer"
+            },
+            "max_length": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "evidence": {
+              "$ref": "common.schema.json#/$defs/evidence"
+            },
+            "source": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "common.schema.json#/$defs/source"
+              }
+            },
+            "doc": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "Every frame has the same size; a machine step may override it for one answer.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "size",
+            "evidence",
+            "source"
+          ],
+          "properties": {
+            "key": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "kind": {
+              "const": "fixed_size"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "evidence": {
+              "$ref": "common.schema.json#/$defs/evidence"
+            },
+            "source": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "common.schema.json#/$defs/source"
+              }
+            },
+            "doc": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "block_plan": {
+      "description": "The clone: image size, block size and the ordered address ranges that are read and written. A range is cut into blocks of block_size; the last block of a range may be shorter. Ranges must not overlap and must lie inside the image.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image_size",
+        "block_size",
+        "read",
+        "write",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "image_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "block_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "read": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start",
+              "length"
+            ],
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "write": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start",
+              "length"
+            ],
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "item": {
+      "description": "A live item: the get command text, the set command with a {value} placeholder, the prefix of a get answer and the form of a set answer (echo, or the literal answer text). The framing's terminator is appended to a command by the machine.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "get",
+        "set",
+        "answer_prefix",
+        "set_answer",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "get": {
+          "type": "string",
+          "minLength": 1
+        },
+        "set": {
+          "type": "string",
+          "minLength": 1
+        },
+        "answer_prefix": {
+          "type": "string",
+          "minLength": 1
+        },
+        "set_answer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "step": {
+      "description": "A step of a sequence: the framing of the answer to the frame sent in it and how long the machine waits for that answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "framing",
+        "timeout_ms",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "framing": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "sequence": {
+      "description": "An ordered list of step keys. A live sequence may name the answer text that means the radio refused a command (nak).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "steps",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "kind": {
+          "enum": [
+            "block_clone",
+            "live_memory"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          }
+        },
+        "nak": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
