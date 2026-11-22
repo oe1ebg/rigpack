@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.1.0",
-  "description": "What the protocol machines of rigpack-proto need from a pack (SPEC R8): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts and the sequences. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. Gate entries (read allowlist, write set, deny, opt-ins) are not part of 0.1.0: they are added together with the gate (SPEC R9), so a protocol.json that carries them is refused.",
+  "x-schema-version": "0.2.0",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -57,6 +57,44 @@
       "items": {
         "$ref": "#/$defs/sequence"
       }
+    },
+    "frame_layouts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/frame_layout"
+      }
+    },
+    "read_allowlist": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/gate_entry"
+      }
+    },
+    "write_set": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/gate_entry"
+      }
+    },
+    "deny": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/gate_entry"
+      }
+    },
+    "opt_ins": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/opt_in"
+      }
+    },
+    "image_policy": {
+      "$ref": "#/$defs/image_policy"
     }
   },
   "$defs": {
@@ -473,6 +511,448 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "frame_layout": {
+      "oneOf": [
+        {
+          "description": "A binary frame: named integer fields at fixed offsets. Envelope: an optional length field (the frame length is its value plus adjust) and an optional checksum of a closed kit kind. A payload span may carry a nested layout. Negative offsets of the checksum and payload count from the end of the frame (-1 is the last byte).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "fields",
+            "evidence",
+            "source"
+          ],
+          "properties": {
+            "key": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "kind": {
+              "const": "binary"
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "offset",
+                  "width"
+                ],
+                "properties": {
+                  "name": {
+                    "$ref": "common.schema.json#/$defs/key"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "width": {
+                    "enum": [
+                      1,
+                      2,
+                      4
+                    ]
+                  },
+                  "byte_order": {
+                    "enum": [
+                      "be",
+                      "le"
+                    ],
+                    "description": "Default be."
+                  }
+                }
+              }
+            },
+            "length": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "adjust"
+              ],
+              "properties": {
+                "field": {
+                  "$ref": "common.schema.json#/$defs/key"
+                },
+                "adjust": {
+                  "type": "integer"
+                }
+              }
+            },
+            "checksum": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "start",
+                "end",
+                "at"
+              ],
+              "description": "sum8: the byte at `at` is the sum of the bytes from start to end (exclusive), modulo 256.",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "sum8"
+                  ]
+                },
+                "start": {
+                  "type": "integer"
+                },
+                "end": {
+                  "type": "integer"
+                },
+                "at": {
+                  "type": "integer"
+                }
+              }
+            },
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "start",
+                "end"
+              ],
+              "properties": {
+                "start": {
+                  "type": "integer"
+                },
+                "end": {
+                  "type": "integer"
+                },
+                "layout": {
+                  "$ref": "common.schema.json#/$defs/key"
+                }
+              }
+            },
+            "evidence": {
+              "$ref": "common.schema.json#/$defs/evidence"
+            },
+            "source": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "common.schema.json#/$defs/source"
+              }
+            },
+            "doc": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "A text frame: a key, then optionally the separator and a value, then the terminator. The fields are `key` (text, Latin-1) and `value` (text, or decimal: ASCII digits only).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "terminator",
+            "separator",
+            "value_type",
+            "evidence",
+            "source"
+          ],
+          "properties": {
+            "key": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "kind": {
+              "const": "text"
+            },
+            "terminator": {
+              "$ref": "common.schema.json#/$defs/hex_bytes",
+              "minLength": 2
+            },
+            "separator": {
+              "$ref": "common.schema.json#/$defs/hex_bytes",
+              "minLength": 2
+            },
+            "value_type": {
+              "enum": [
+                "text",
+                "decimal"
+              ]
+            },
+            "evidence": {
+              "$ref": "common.schema.json#/$defs/evidence"
+            },
+            "source": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "common.schema.json#/$defs/source"
+              }
+            },
+            "doc": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "gate_entry": {
+      "description": "A gate entry with a stable unique id. `match.kind` is literal (bytes: hex, whole-frame equality), regex (pattern: the portable subset, whole frame read as Latin-1, dot-all) or structured (layout and where: predicates equals, one_of, range, address_range, frame_length, payload_length, payload). Allow entries may carry opt_in, refinement (a pack predicate ANDed with the match) and targets; deny entries may carry except (allow entry ids).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "match",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "match": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          }
+        },
+        "opt_in": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "refinement": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "except": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "opt_in": {
+      "description": "An opt-in: entries that name it are enabled only when the caller enables it, and only on the paths listed here (an opt-in limited to read never opens on the write path).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description",
+        "paths",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "image_policy": {
+      "description": "The image-level write policy: a byte may differ from the backup only inside a writable range and outside every preserved part. A preserved part is a static range or a resolver of the pack that finds ranges in the backup.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "writable",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "writable": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "start",
+              "length",
+              "evidence",
+              "source"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "common.schema.json#/$defs/key"
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "evidence": {
+                "$ref": "common.schema.json#/$defs/evidence"
+              },
+              "source": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "common.schema.json#/$defs/source"
+                }
+              },
+              "doc": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "preserved": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "start",
+                  "length",
+                  "evidence",
+                  "source"
+                ],
+                "properties": {
+                  "id": {
+                    "$ref": "common.schema.json#/$defs/key"
+                  },
+                  "start": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "length": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "evidence": {
+                    "$ref": "common.schema.json#/$defs/evidence"
+                  },
+                  "source": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/source"
+                    }
+                  },
+                  "doc": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "resolver",
+                  "evidence",
+                  "source"
+                ],
+                "properties": {
+                  "id": {
+                    "$ref": "common.schema.json#/$defs/key"
+                  },
+                  "resolver": {
+                    "$ref": "common.schema.json#/$defs/key"
+                  },
+                  "evidence": {
+                    "$ref": "common.schema.json#/$defs/evidence"
+                  },
+                  "source": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/source"
+                    }
+                  },
+                  "doc": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
           }
         },
         "evidence": {

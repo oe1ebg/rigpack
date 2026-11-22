@@ -1,0 +1,1209 @@
+//! Unit tier of the gate (SPEC R9, ADR 0012) on the testkit demo protocol: the loader's refusals, every match kind
+//! and predicate at and around its edges, framing, refinements, deny with except, opt-ins and paths, and the
+//! narrowing inputs.
+
+use serde_json::{json, Value};
+
+use crate::error::ProtoError;
+use crate::gate::rules::Rules;
+use crate::gate::{
+    load_rules, FieldValue, Gate, GatePack, GatePath, GatedAction, Refinement, Refusal, Session,
+};
+use crate::testkit::{demo_json, DemoPack, DEMO_PROTOCOL};
+use crate::write_policy::Resolver;
+use crate::Action;
+
+use GatePath::{Read, Write};
+
+// ---------------------------------------------------------------------------------------------- helpers
+
+fn sum(b: &[u8]) -> u8 {
+    b.iter().fold(0u8, |a, &x| a.wrapping_add(x))
+}
+
+fn sealed(mut f: Vec<u8>) -> Vec<u8> {
+    f.push(sum(&f));
+    f
+}
+
+fn rd(addr: u8, len: u8) -> Vec<u8> {
+    sealed(vec![0x52, addr, len])
+}
+
+fn wr(addr: u8, data: &[u8]) -> Vec<u8> {
+    let mut f = vec![0x57, addr, data.len() as u8];
+    f.extend_from_slice(data);
+    sealed(f)
+}
+
+/// An envelope `aa size(2, le) payload chk` whose checksum covers everything after the head byte.
+fn env(payload: &[u8]) -> Vec<u8> {
+    let n = payload.len() as u16;
+    let mut f = vec![0xaa, n as u8, (n >> 8) as u8];
+    f.extend_from_slice(payload);
+    let chk = sum(&f[1..]);
+    f.push(chk);
+    f
+}
+
+/// The inner message of the envelope: cmd(2, be) sel mode addr(4, le) n(2, le).
+fn inner(cmd: u16, sel: u8, mode: u8, addr: u32, n: u16) -> Vec<u8> {
+    let mut p = cmd.to_be_bytes().to_vec();
+    p.extend([sel, mode]);
+    p.extend(addr.to_le_bytes());
+    p.extend(n.to_le_bytes());
+    p
+}
+
+fn ctl(sel: u8, mode: u8, addr: u32, n: u16) -> Vec<u8> {
+    env(&inner(0x0102, sel, mode, addr, n))
+}
+
+fn session<'a>(opt_ins: &'a [&'a str], target: Option<&'a str>, bound: Option<u64>) -> Session<'a> {
+    static B10: [(&str, u64); 1] = [("image_length", 10)];
+    static B6: [(&str, u64); 1] = [("image_length", 6)];
+    Session {
+        opt_ins,
+        target,
+        bounds: match bound {
+            Some(10) => &B10,
+            Some(_) => &B6,
+            None => &[],
+        },
+    }
+}
+
+fn demo(path: GatePath, opt_ins: &[&str]) -> Gate<DemoPack> {
+    Gate::new(path, &session(opt_ins, None, Some(10))).unwrap()
+}
+
+fn admits(g: &Gate<DemoPack>, frame: &[u8]) -> String {
+    match g.check(frame) {
+        Ok(f) => {
+            assert_eq!(f.bytes(), frame);
+            assert_eq!(f.path(), g.path());
+            f.entry().to_string()
+        }
+        Err(r) => panic!("{frame:02x?} refused: {r}"),
+    }
+}
+
+fn refuses(g: &Gate<DemoPack>, frame: &[u8]) -> Refusal {
+    match g.check(frame) {
+        Ok(f) => panic!("{frame:02x?} admitted by {}", f.entry()),
+        Err(r) => r,
+    }
+}
+
+fn not_admitted(path: GatePath) -> Refusal {
+    Refusal::NotAdmitted { path }
+}
+
+fn denied(id: &str) -> Refusal {
+    Refusal::Denied {
+        deny: id.to_string(),
+    }
+}
+
+/// The demo dictionary after `f`, loaded.
+fn load_with(f: impl FnOnce(&mut Value)) -> crate::Result<Rules> {
+    let mut v = demo_json();
+    f(&mut v);
+    Rules::load(&v)
+}
+
+/// The demo dictionary after `f` must be refused; returns (id, message).
+fn refused(f: impl FnOnce(&mut Value)) -> (String, String) {
+    match load_with(f) {
+        Err(ProtoError::Rules { id, message }) => (id, message),
+        other => panic!("not refused by the rules check: {other:?}"),
+    }
+}
+
+fn entry_mut<'a>(v: &'a mut Value, id: &str) -> &'a mut Value {
+    for list in ["read_allowlist", "write_set", "deny"] {
+        if let Some(i) = v[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|e| e["id"] == id)
+        {
+            return &mut v[list][i];
+        }
+    }
+    panic!("no entry {id}")
+}
+
+fn layout_mut<'a>(v: &'a mut Value, key: &str) -> &'a mut Value {
+    let i = v["frame_layouts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|l| l["key"] == key)
+        .unwrap();
+    &mut v["frame_layouts"][i]
+}
+
+fn set_where(v: &mut Value, id: &str, preds: Value) {
+    entry_mut(v, id)["match"]["where"] = preds;
+}
+
+/// A gate over the demo dictionary after `f` (the refinements of the demo pack type).
+fn variant(path: GatePath, f: impl FnOnce(&mut Value)) -> Gate<DemoPack> {
+    let rules = load_with(f).unwrap();
+    Gate::with_rules(
+        rules,
+        DemoPack::REFINEMENTS,
+        path,
+        &session(&[], None, Some(10)),
+    )
+    .unwrap()
+}
+
+// ---------------------------------------------------------------------------------------------- the loader
+
+#[test]
+fn the_demo_dictionary_loads_and_binds() {
+    let r = load_rules(DEMO_PROTOCOL, DemoPack::REFINEMENTS, DemoPack::RESOLVERS).unwrap();
+    assert_eq!(r.read.len(), 6);
+    assert_eq!(r.write.len(), 5);
+    assert_eq!(r.deny.len(), 3);
+    assert_eq!(r.opt_ins["diag"], vec![Read]);
+    assert!(r.policy.is_some());
+}
+
+#[test]
+fn an_unknown_match_kind_is_refused_with_the_entry_id() {
+    let (id, m) =
+        refused(|v| entry_mut(v, "r_ident")["match"] = json!({"kind": "glob", "bytes": "00"}));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("r_ident", "unknown match kind glob")
+    );
+    let (id, m) =
+        refused(|v| entry_mut(v, "r_ident")["match"] = json!({"kind": "literal", "pattern": "x"}));
+    assert_eq!(id, "r_ident");
+    assert!(m.contains("exactly the keys bytes, kind"), "{m}");
+}
+
+#[test]
+fn literal_bytes_must_be_lower_case_hex() {
+    for bad in [json!(""), json!("abc"), json!("4G"), json!("4A"), json!(7)] {
+        let (id, m) = refused(|v| entry_mut(v, "r_ident")["match"]["bytes"] = bad.clone());
+        assert_eq!(id, "r_ident");
+        assert!(m.contains("lower-case hex"), "{bad}: {m}");
+    }
+}
+
+#[test]
+fn an_unknown_predicate_is_refused_with_the_entry_id() {
+    for p in [
+        json!({"field": "op", "gt": 1}),
+        json!({"field": "op", "equals": 1, "range": [0, 1]}),
+        json!({"field": "op"}),
+        json!({"size": [1, 2]}),
+        json!({"frame_length": [1, 2], "payload_length": [1, 2]}),
+        json!({}),
+    ] {
+        let (id, m) = refused(|v| set_where(v, "r_block", json!([p.clone()])));
+        assert_eq!(id, "r_block");
+        assert!(m.starts_with("unknown predicate"), "{p}: {m}");
+    }
+    let (_, m) = refused(|v| set_where(v, "r_block", json!([7])));
+    assert_eq!(m, "a predicate must be an object");
+    let (_, m) = refused(|v| set_where(v, "r_block", json!({"field": "op"})));
+    assert_eq!(m, "where must be a list of predicates");
+}
+
+#[test]
+fn predicate_values_are_checked() {
+    for (p, want) in [
+        (json!({"field": "op", "equals": true}), "a bad equals value"),
+        (json!({"field": "op", "equals": 1.5}), "a bad equals value"),
+        (json!({"field": "op", "one_of": []}), "a bad one_of value"),
+        (
+            json!({"field": "op", "one_of": [1, null]}),
+            "a bad one_of value",
+        ),
+        (json!({"field": "op", "one_of": 1}), "a bad one_of value"),
+        (json!({"field": "op", "range": [2, 1]}), "a bad range value"),
+        (
+            json!({"field": "op", "range": [1, 2, 3]}),
+            "a bad range value",
+        ),
+        (
+            json!({"field": "op", "range": [-1, 2]}),
+            "a bad range value",
+        ),
+        (json!({"field": "op", "range": 1}), "a bad range value"),
+        (json!({"frame_length": [5, 4]}), "a bad frame_length value"),
+    ] {
+        let (id, m) = refused(|v| set_where(v, "r_block", json!([p.clone()])));
+        assert_eq!((id.as_str(), m.as_str()), ("r_block", want), "{p}");
+    }
+    let (_, m) = refused(|v| set_where(v, "w_block", json!([{"payload_length": [3]}])));
+    assert_eq!(m, "a bad payload_length value");
+    // negative and text values are valid (they never equal a field of the other kind)
+    assert!(load_with(|v| set_where(v, "r_block", json!([{"field": "op", "equals": -1}]))).is_ok());
+    assert!(
+        load_with(|v| set_where(v, "r_block", json!([{"field": "op", "one_of": ["x", 1]}])))
+            .is_ok()
+    );
+}
+
+#[test]
+fn address_ranges_are_checked() {
+    let ar = |a: Value| json!([{ "address_range": a }]);
+    for (a, want) in [
+        (
+            json!(1),
+            "address_range needs address, length, lo, hi and an optional bound",
+        ),
+        (
+            json!({"address": "addr", "length": "len", "lo": 0}),
+            "address_range needs",
+        ),
+        (
+            json!({"address": "addr", "length": "len", "lo": 0, "hi": 1, "cap": "x"}),
+            "address_range needs",
+        ),
+        (
+            json!({"address": "addr", "length": "len", "lo": 2, "hi": 1}),
+            "a bad address_range value",
+        ),
+        (
+            json!({"address": "addr", "length": "len", "lo": 0, "hi": 1, "bound": 3}),
+            "a bad address_range value",
+        ),
+        (
+            json!({"address": "nope", "length": "len", "lo": 0, "hi": 1}),
+            "the layout blk_req has no field nope",
+        ),
+        (
+            json!({"address": "addr", "length": "nope", "lo": 0, "hi": 1}),
+            "the layout blk_req has no field nope",
+        ),
+    ] {
+        let (id, m) = refused(|v| set_where(v, "r_block", ar(a.clone())));
+        assert_eq!(id, "r_block");
+        assert!(m.starts_with(want), "{a}: {m}");
+    }
+}
+
+#[test]
+fn an_undeclared_opt_in_layout_or_field_is_refused() {
+    let (id, m) = refused(|v| entry_mut(v, "r_get")["opt_in"] = json!("nope"));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("r_get", "names the undeclared opt-in nope")
+    );
+    let (id, m) = refused(|v| entry_mut(v, "r_block")["match"]["layout"] = json!("nope"));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("r_block", "names the undeclared layout nope")
+    );
+    let (id, m) = refused(|v| set_where(v, "r_block", json!([{"field": "nope", "equals": 1}])));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("r_block", "the layout blk_req has no field nope")
+    );
+    let (_, m) = refused(|v| set_where(v, "r_name", json!([{"field": "size", "equals": 1}])));
+    assert_eq!(m, "the layout tline has no field size");
+    // nested: a field of the inner layout
+    let (id, m) = refused(|v| {
+        set_where(
+            v,
+            "r_ctl",
+            json!([{"payload": [{"field": "head", "equals": 1}]}]),
+        )
+    });
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("r_ctl", "the layout inner has no field head")
+    );
+}
+
+#[test]
+fn payload_predicates_need_a_payload_and_a_nested_layout() {
+    let (id, m) = refused(|v| set_where(v, "r_block", json!([{"payload_length": [1, 2]}])));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        (
+            "r_block",
+            "payload_length on the layout blk_req, which has no payload"
+        )
+    );
+    let (_, m) = refused(|v| set_where(v, "r_name", json!([{"payload": []}])));
+    assert_eq!(m, "payload on the layout tline, which has no payload");
+    let (_, m) = refused(|v| set_where(v, "w_block", json!([{"payload": []}])));
+    assert_eq!(
+        m,
+        "payload on the layout blk_write, whose payload has no layout"
+    );
+    let (_, m) = refused(|v| set_where(v, "r_ctl", json!([{"payload": 1}])));
+    assert_eq!(m, "where must be a list of predicates");
+}
+
+#[test]
+fn a_deny_entry_carries_no_refinement_opt_in_or_targets() {
+    for (k, val) in [
+        ("refinement", json!("demo_even")),
+        ("opt_in", json!("diag")),
+        ("targets", json!(["X"])),
+    ] {
+        let (id, m) = refused(|v| entry_mut(v, "d_erase")[k] = val.clone());
+        assert_eq!(
+            (id.as_str(), m),
+            ("d_erase", format!("a deny entry cannot carry {k}"))
+        );
+    }
+}
+
+#[test]
+fn except_names_allow_entries_only_and_only_deny_entries_have_it() {
+    let (id, m) = refused(|v| entry_mut(v, "d_set")["except"] = json!(["w_gain", "d_erase"]));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("d_set", "except names d_erase, which is not an allow entry")
+    );
+    let (_, m) = refused(|v| entry_mut(v, "d_set")["except"] = json!(["nope"]));
+    assert_eq!(m, "except names nope, which is not an allow entry");
+    let (id, m) = refused(|v| entry_mut(v, "w_gain")["except"] = json!(["w_mode"]));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("w_gain", "except is only for deny entries")
+    );
+}
+
+#[test]
+fn an_id_is_unique_across_the_four_lists() {
+    for (from, to) in [
+        ("r_get", "w_gain"),
+        ("d_erase", "r_ident"),
+        ("w_end", "diag"),
+    ] {
+        let (id, m) = refused(|v| {
+            if to == "diag" {
+                v["opt_ins"][0]["id"] = json!(from);
+            } else {
+                entry_mut(v, to)["id"] = json!(from);
+            }
+        });
+        assert_eq!(id, from);
+        assert!(m.starts_with("the id is used twice"), "{m}");
+    }
+}
+
+#[test]
+fn a_regex_outside_the_portable_subset_is_refused() {
+    let bad = [
+        "(?=G)G\\?\\n",
+        "(?!x)x",
+        "(?<=a)b",
+        "(G)\\1",
+        "(?P<k>G)",
+        "(?i)g",
+        "^G",
+        "G$",
+        "\\w+",
+        "\\s",
+        "\\bG",
+        "\\x4",
+        "\\xZZ",
+        "\\",
+        "*G",
+        "G{2",
+        "G{,3}",
+        "G{3,1}",
+        "G{1001}",
+        "G{99999}",
+        "G{1,x}",
+        "G*?",
+        "G++",
+        "G{2}{3}",
+        "(G",
+        "(*G)",
+        "G|*",
+        "G)",
+        "G]",
+        "G}",
+        "[G",
+        "[]",
+        "[[]",
+        "[a-]",
+        "[a&&b]",
+        "[a~~b]",
+        "[^^]",
+        "[z-a]",
+        "[\\d-z]",
+        "[a-\\d]",
+        "[\\q]",
+        "\u{e9}",
+        "\t",
+        "(?:(?:(?:(?:G{1000}){1000}){1000}){1000})",
+    ];
+    for p in bad {
+        let (id, m) = refused(|v| entry_mut(v, "r_get")["match"]["pattern"] = json!(p));
+        assert_eq!(id, "r_get");
+        assert!(
+            m.starts_with("the regex is outside the portable subset"),
+            "{p:?}: {m}"
+        );
+    }
+    let (_, m) = refused(|v| entry_mut(v, "r_get")["match"]["pattern"] = json!(1));
+    assert!(m.ends_with("the pattern is not a text"), "{m}");
+    let good = [
+        "",
+        "G|M",
+        "(G|)M",
+        "(?:G)+",
+        "[GM]\\?\\n",
+        "[^\\x00-\\x1f]{1,3}",
+        "\\d{2,}\\.\\-\\/\\{\\}\\[\\]\\(\\)\\|\\*\\+\\?\\^\\$\\\\",
+        "[\\]\\[\\-\\^\\d]",
+        "\\x7f\\xFF.\\r\\t",
+        "a{0}b{3}c{1,1000}",
+    ];
+    for p in good {
+        assert!(
+            load_with(|v| entry_mut(v, "r_get")["match"]["pattern"] = json!(p)).is_ok(),
+            "{p:?}"
+        );
+    }
+}
+
+#[test]
+fn layouts_are_checked() {
+    let (id, m) = refused(|v| {
+        let copy = v["frame_layouts"][0].clone();
+        v["frame_layouts"].as_array_mut().unwrap().push(copy);
+    });
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("blk_req", "the layout is defined twice")
+    );
+    let (id, m) = refused(|v| layout_mut(v, "blk_req")["fields"][1]["name"] = json!("op"));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("blk_req", "a field name is used twice")
+    );
+    let (_, m) = refused(|v| layout_mut(v, "blk_write")["length"]["field"] = json!("size"));
+    assert_eq!(m, "the length field size is not a field of the layout");
+    let (id, m) = refused(|v| layout_mut(v, "env")["payload"]["layout"] = json!("nope"));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("env", "the payload names the undeclared layout nope")
+    );
+    let (_, m) = refused(|v| layout_mut(v, "env")["payload"]["layout"] = json!("env"));
+    assert_eq!(m, "the payload layouts form a cycle");
+    // a schema-valid number that no layout field can hold
+    let e =
+        load_with(|v| layout_mut(v, "blk_req")["fields"][0]["offset"] = json!(1e20)).unwrap_err();
+    assert!(matches!(e, ProtoError::Spec { .. }), "{e}");
+    // the schema first
+    let e = load_with(|v| layout_mut(v, "blk_req")["kind"] = json!("ternary")).unwrap_err();
+    assert!(matches!(e, ProtoError::Spec { .. }), "{e}");
+}
+
+#[test]
+fn the_image_policy_is_checked_against_the_block_plan() {
+    let (id, m) = refused(|v| v["image_policy"]["writable"][0]["length"] = json!(9));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("body", "the range 2..11 leaves the 10-byte image")
+    );
+    let (id, m) = refused(|v| v["image_policy"]["preserved"][0]["length"] = json!(3));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        (
+            "body",
+            "the writable range overlaps the preserved range head"
+        )
+    );
+    let (id, m) = refused(|v| {
+        let w =
+            json!({"id": "more", "start": 9, "length": 1, "evidence": "?", "source": ["capture"]});
+        v["image_policy"]["writable"]
+            .as_array_mut()
+            .unwrap()
+            .push(w);
+    });
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        (
+            "more",
+            "the writable range overlaps the writable range body"
+        )
+    );
+    let (id, _) = refused(|v| v["image_policy"]["preserved"][1]["id"] = json!("body"));
+    assert_eq!(id, "body");
+    let (id, m) = refused(|v| {
+        v.as_object_mut().unwrap().remove("block_plan");
+    });
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("image_policy", "needs a block_plan (the image size)")
+    );
+    // static preserved parts may overlap each other
+    assert!(load_with(|v| {
+        let p =
+            json!({"id": "head2", "start": 1, "length": 1, "evidence": "?", "source": ["capture"]});
+        v["image_policy"]["preserved"]
+            .as_array_mut()
+            .unwrap()
+            .push(p);
+    })
+    .is_ok());
+}
+
+#[test]
+fn refinements_and_resolvers_must_fit_the_pack_type() {
+    let rules = load_with(|_| {}).unwrap();
+    assert!(rules.bind(&["demo_even"], &["demo_marked"]).is_ok());
+    let err = |r: crate::Result<()>| match r {
+        Err(ProtoError::Rules { id, message }) => (id, message),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        err(rules.bind(&[], &["demo_marked"])),
+        (
+            "demo_even".into(),
+            "the pack type provides no refinement demo_even".into()
+        )
+    );
+    assert_eq!(
+        err(rules.bind(&["demo_even", "extra"], &["demo_marked"])),
+        (
+            "extra".into(),
+            "the pack type provides the refinement extra, which no entry names".into()
+        )
+    );
+    assert_eq!(
+        err(rules.bind(&["demo_even"], &[])),
+        (
+            "demo_marked".into(),
+            "the pack type provides no resolver demo_marked".into()
+        )
+    );
+    assert_eq!(
+        err(rules.bind(&["demo_even"], &["demo_marked", "more"])),
+        (
+            "more".into(),
+            "the pack type provides the resolver more, which no entry names".into()
+        )
+    );
+}
+
+struct Broken;
+
+impl GatePack for Broken {
+    const PROTOCOL: &'static str = "{ not json";
+    const REFINEMENTS: &'static [Refinement] = &[];
+    const RESOLVERS: &'static [Resolver] = &[];
+}
+
+struct Empty;
+
+impl GatePack for Empty {
+    const PROTOCOL: &'static str = "{}";
+    const REFINEMENTS: &'static [Refinement] = &[];
+    const RESOLVERS: &'static [Resolver] = &[];
+}
+
+struct Unbound;
+
+impl GatePack for Unbound {
+    const PROTOCOL: &'static str = DEMO_PROTOCOL;
+    const REFINEMENTS: &'static [Refinement] = &[];
+    const RESOLVERS: &'static [Resolver] = &[];
+}
+
+#[test]
+fn a_pack_type_with_a_broken_dictionary_or_missing_names_gets_no_gate() {
+    assert!(matches!(
+        Gate::<Broken>::new(Read, &Session::default()),
+        Err(ProtoError::Spec { .. })
+    ));
+    assert!(matches!(
+        Gate::<Unbound>::new(Read, &Session::default()),
+        Err(ProtoError::Rules { id, .. }) if id == "demo_even"
+    ));
+    assert!(crate::ImagePolicy::<Broken>::load().is_err());
+    assert!(matches!(
+        Gate::<Empty>::new(Read, &Session::default()),
+        Err(ProtoError::Spec { .. })
+    ));
+}
+
+#[test]
+fn the_protocol_of_the_machines_refuses_broken_rules_too() {
+    let mut v = demo_json();
+    entry_mut(&mut v, "r_get")["match"]["pattern"] = json!("(?=x)");
+    assert!(matches!(
+        crate::Protocol::from_value(&v),
+        Err(ProtoError::Rules { id, .. }) if id == "r_get"
+    ));
+}
+
+// ---------------------------------------------------------------------------------------------- deciding
+
+#[test]
+fn each_match_kind_admits() {
+    let g = demo(Read, &[]);
+    assert_eq!(admits(&g, b"ID\n"), "r_ident");
+    assert_eq!(admits(&g, b"G?\n"), "r_get");
+    assert_eq!(admits(&g, &rd(0, 4)), "r_block");
+    assert_eq!(admits(&g, &ctl(1, 0, 16, 1)), "r_ctl");
+    assert_eq!(admits(&g, b"NAME=A\n"), "r_name");
+    let w = demo(Write, &[]);
+    assert_eq!(admits(&w, &wr(0, &[1, 2, 3, 4])), "w_block");
+    assert_eq!(admits(&w, b"G 5\n"), "w_gain");
+    assert_eq!(admits(&w, b"END\n"), "w_end");
+    // the write path includes the read path; the write set is tried first
+    assert_eq!(admits(&w, b"ID\n"), "r_ident");
+    assert_eq!(admits(&w, &rd(4, 4)), "r_block");
+}
+
+#[test]
+fn literal_and_regex_match_the_whole_frame() {
+    let g = demo(Read, &[]);
+    for f in [
+        &b"ID\n\n"[..],
+        b"ID",
+        b"xID\n",
+        b"G?\nG?\n",
+        b"g?\n",
+        b"G?\r",
+    ] {
+        assert_eq!(refuses(&g, f), not_admitted(Read), "{f:02x?}");
+    }
+}
+
+#[test]
+fn equals_one_of_and_range_at_and_around_their_edges() {
+    let g = demo(Read, &[]);
+    // equals: op 0x52
+    let mut f = rd(0, 4);
+    f[0] = 0x53;
+    *f.last_mut().unwrap() = sum(&f[..3]);
+    assert_eq!(refuses(&g, &f), not_admitted(Read));
+    // equals on a nested 2-byte big-endian field
+    assert_eq!(
+        refuses(&g, &env(&inner(0x0201, 1, 0, 16, 1))),
+        not_admitted(Read)
+    );
+    // one_of: sel 1 or 2
+    for (sel, ok) in [(0, false), (1, true), (2, true), (3, false)] {
+        assert_eq!(g.check(&ctl(sel, 0, 16, 1)).is_ok(), ok, "sel {sel}");
+    }
+    // range: mode 0..=3
+    for (mode, ok) in [(0, true), (3, true), (4, false), (255, false)] {
+        assert_eq!(g.check(&ctl(1, mode, 16, 1)).is_ok(), ok, "mode {mode}");
+    }
+    // text one_of
+    assert_eq!(admits(&g, b"NAME=B\n"), "r_name");
+    assert_eq!(refuses(&g, b"NAME=C\n"), not_admitted(Read));
+    assert_eq!(refuses(&g, b"NAME\n"), not_admitted(Read));
+    assert_eq!(refuses(&g, b"NAMX=A\n"), not_admitted(Read));
+    // decimal range 0..=15
+    let w = demo(Write, &[]);
+    assert_eq!(admits(&w, b"G 0\n"), "w_gain");
+    assert_eq!(admits(&w, b"G 15\n"), "w_gain");
+    assert_eq!(admits(&w, b"G 015\n"), "w_gain");
+    assert_eq!(refuses(&w, b"G 16\n"), denied("d_set"));
+}
+
+#[test]
+fn address_ranges_at_and_around_their_edges() {
+    let g = demo(Read, &[]);
+    assert_eq!(admits(&g, &rd(6, 4)), "r_block");
+    assert_eq!(admits(&g, &rd(0, 10)), "r_block");
+    assert_eq!(refuses(&g, &rd(7, 4)), not_admitted(Read));
+    assert_eq!(refuses(&g, &rd(0, 11)), not_admitted(Read));
+    // the nested range: 16 <= addr and addr + n <= 4096 (4-byte and 2-byte little-endian fields)
+    assert!(g.check(&ctl(1, 0, 16, 0)).is_ok());
+    assert!(g.check(&ctl(1, 0, 15, 1)).is_err());
+    assert!(g.check(&ctl(1, 0, 4090, 6)).is_ok());
+    assert!(g.check(&ctl(1, 0, 4090, 7)).is_err());
+    assert!(g.check(&ctl(1, 0, 0xffff_ffff, 0xffff)).is_err());
+}
+
+#[test]
+fn frame_and_payload_lengths_at_and_around_their_edges() {
+    let g = demo(Read, &[]);
+    // frame_length 4..=4: a fifth byte before the checksum still parses, but is too long
+    let five = sealed(vec![0x52, 0, 4, 0]);
+    assert_eq!(refuses(&g, &five), not_admitted(Read));
+    // payload_length 10..=10
+    let mut p = inner(0x0102, 1, 0, 16, 1);
+    p.push(0);
+    assert_eq!(refuses(&g, &env(&p)), not_admitted(Read));
+    let w = demo(Write, &[]);
+    assert_eq!(admits(&w, &wr(0, &[9])), "w_block");
+    assert_eq!(refuses(&w, &wr(0, &[])), not_admitted(Write));
+    assert_eq!(refuses(&w, &wr(0, &[1, 2, 3, 4, 5])), not_admitted(Write));
+}
+
+#[test]
+fn a_frame_with_broken_framing_does_not_match() {
+    let g = demo(Read, &[]);
+    let mut bad = rd(0, 4);
+    *bad.last_mut().unwrap() ^= 1;
+    let mut bad_env = ctl(1, 0, 16, 1);
+    bad_env[0] = 0xaa;
+    *bad_env.last_mut().unwrap() ^= 0x80;
+    let mut long_env = ctl(1, 0, 16, 1);
+    long_env[1] = 11;
+    for f in [
+        &bad[..],
+        &[0x52, 0],
+        &bad_env,
+        &long_env,
+        b"NAME=A",
+        b"NAME=A\n\n",
+        b"NAME=A\nX\n",
+    ] {
+        assert_eq!(refuses(&g, f), not_admitted(Read), "{f:02x?}");
+    }
+    let w = demo(Write, &[]);
+    // the length field says 3 data bytes, there are 2
+    let mut short = vec![0x57, 0, 3, 1, 2];
+    short.push(sum(&short));
+    for f in [
+        &short[..],
+        b"G 5",
+        b"G 5x\n",
+        b"G \n",
+        b"G -1\n",
+        b"G 1234567890123456789\n",
+    ] {
+        assert!(w.check(f).is_err(), "{f:02x?}");
+    }
+}
+
+#[test]
+fn checksum_and_payload_spans_that_leave_the_frame_do_not_match() {
+    for (ck, payload) in [
+        (
+            json!({"kind": "sum8", "start": 3, "end": 1, "at": -1}),
+            None,
+        ),
+        (
+            json!({"kind": "sum8", "start": 0, "end": -1, "at": 99}),
+            None,
+        ),
+        (
+            json!({"kind": "sum8", "start": 0, "end": -1, "at": -99}),
+            None,
+        ),
+        (
+            json!({"kind": "sum8", "start": 0, "end": 99, "at": -1}),
+            None,
+        ),
+        (
+            json!({"kind": "sum8", "start": 0, "end": -1, "at": -1}),
+            Some(json!({"start": 5, "end": 3})),
+        ),
+    ] {
+        let g = variant(Read, |v| {
+            layout_mut(v, "blk_req")["checksum"] = ck.clone();
+            if let Some(p) = &payload {
+                layout_mut(v, "blk_req")["payload"] = p.clone();
+            }
+        });
+        assert_eq!(
+            refuses(&g, &rd(0, 4)),
+            not_admitted(Read),
+            "{ck} {payload:?}"
+        );
+    }
+    // a checksum from a positive index
+    let g = variant(Read, |v| {
+        layout_mut(v, "blk_req")["checksum"] =
+            json!({"kind": "sum8", "start": 0, "end": 3, "at": 3})
+    });
+    assert_eq!(admits(&g, &rd(0, 4)), "r_block");
+}
+
+#[test]
+fn a_nested_payload_that_does_not_parse_does_not_match() {
+    let g = variant(Read, |v| {
+        set_where(
+            v,
+            "r_ctl",
+            json!([{"payload": [{"field": "sel", "equals": 1}]}]),
+        );
+    });
+    assert_eq!(admits(&g, &ctl(1, 0, 0, 0)), "r_ctl");
+    assert_eq!(refuses(&g, &env(&[1, 2, 1])), not_admitted(Read));
+}
+
+#[test]
+fn a_predicate_of_the_wrong_value_kind_never_matches() {
+    let g = variant(Write, |v| {
+        set_where(
+            v,
+            "w_gain",
+            json!([{"field": "key", "equals": 7}, {"field": "value", "range": [0, 15]}]),
+        );
+        set_where(v, "w_end", json!([{"field": "op", "equals": "W"}]));
+        entry_mut(v, "w_end")["match"]["layout"] = json!("blk_write");
+        entry_mut(v, "w_end")["match"]["kind"] = json!("structured");
+        entry_mut(v, "w_end")["match"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bytes");
+        set_where(v, "w_any_mode", json!([{"field": "key", "range": [0, 9]}]));
+        entry_mut(v, "w_any_mode")
+            .as_object_mut()
+            .unwrap()
+            .remove("opt_in");
+        set_where(
+            v,
+            "w_mode",
+            json!([{"address_range": {"address": "key", "length": "value", "lo": 0, "hi": 99}}]),
+        );
+        entry_mut(v, "w_mode")
+            .as_object_mut()
+            .unwrap()
+            .remove("refinement");
+        v.as_object_mut().unwrap().remove("deny");
+    });
+    for f in [&b"G 5\n"[..], &wr(0, &[1]), b"M 3\n"] {
+        let r = g.check(f);
+        assert!(
+            r.is_err() || r.as_ref().unwrap().entry() == "w_block",
+            "{f:02x?}: {r:?}"
+        );
+    }
+    assert_eq!(refuses(&g, b"G 5\n"), not_admitted(Write));
+    assert_eq!(refuses(&g, b"M 3\n"), not_admitted(Write));
+}
+
+#[test]
+fn a_refinement_narrows_what_the_kit_matcher_accepts() {
+    let w = demo(Write, &[]);
+    assert_eq!(admits(&w, b"M 4\n"), "w_mode");
+    // the kit matcher of w_mode accepts 3; the refinement does not; the deny entry then refuses it
+    assert_eq!(refuses(&w, b"M 3\n"), denied("d_set"));
+    let rules = load_with(|v| {
+        v.as_object_mut().unwrap().remove("deny");
+    })
+    .unwrap();
+    let w = Gate::<DemoPack>::with_rules(
+        rules,
+        DemoPack::REFINEMENTS,
+        Write,
+        &session(&[], None, Some(10)),
+    )
+    .unwrap();
+    // without the deny entry, the refusal names the entry that matched but whose opt-in is off
+    assert_eq!(
+        refuses(&w, b"M 3\n"),
+        Refusal::OptInDisabled {
+            entry: "w_any_mode".into(),
+            opt_in: "expert".into()
+        }
+    );
+    assert_eq!(admits(&w, b"M 0\n"), "w_mode");
+}
+
+#[test]
+fn deny_wins_and_is_lifted_only_when_every_admitter_is_excepted() {
+    let r = demo(Read, &[]);
+    // r_get admits "M?", d_mode_query denies it
+    assert_eq!(admits(&r, b"G?\n"), "r_get");
+    assert_eq!(refuses(&r, b"M?\n"), denied("d_mode_query"));
+    assert_eq!(refuses(&r, b"ERASE\n"), denied("d_erase"));
+    let w = demo(Write, &[]);
+    assert_eq!(admits(&w, b"M 2\n"), "w_mode");
+    // with expert, w_any_mode admits too and is not excepted: still denied
+    let x = demo(Write, &["expert"]);
+    assert_eq!(refuses(&x, b"M 2\n"), denied("d_set"));
+    assert_eq!(refuses(&x, b"M 5\n"), denied("d_set"));
+    // a frame no entry admits but a deny entry matches
+    assert_eq!(refuses(&w, b"Q 1\n"), denied("d_set"));
+}
+
+#[test]
+fn write_set_frames_are_refused_on_the_read_path() {
+    let r = demo(Read, &["expert"]);
+    assert_eq!(refuses(&r, b"END\n"), not_admitted(Read));
+    assert_eq!(refuses(&r, &wr(0, &[1])), not_admitted(Read));
+    assert_eq!(refuses(&r, b"G 5\n"), denied("d_set"));
+}
+
+#[test]
+fn a_read_only_opt_in_never_opens_on_the_write_path() {
+    let disabled = Refusal::OptInDisabled {
+        entry: "r_diag".into(),
+        opt_in: "diag".into(),
+    };
+    assert_eq!(refuses(&demo(Read, &[]), b"DIAG\n"), disabled);
+    assert_eq!(admits(&demo(Read, &["diag"]), b"DIAG\n"), "r_diag");
+    assert_eq!(refuses(&demo(Write, &["diag"]), b"DIAG\n"), disabled);
+    // a read and write opt-in opens on both
+    let any = |path| {
+        Gate::<DemoPack>::new(path, &session(&["expert"], None, Some(10)))
+            .unwrap()
+            .check(b"M 77\n")
+    };
+    assert!(matches!(any(Write), Err(Refusal::Denied { .. })));
+    let wide = variant(Write, |v| {
+        v.as_object_mut().unwrap().remove("deny");
+    });
+    assert!(matches!(
+        wide.check(b"M 77\n"),
+        Err(Refusal::OptInDisabled { entry, opt_in }) if entry == "w_any_mode" && opt_in == "expert"
+    ));
+}
+
+#[test]
+fn enabling_an_undeclared_opt_in_is_an_error() {
+    let e = Gate::<DemoPack>::new(Read, &session(&["diag", "nope"], None, None))
+        .err()
+        .unwrap();
+    assert_eq!(e.to_string(), "nope: enabling an undeclared opt-in");
+}
+
+#[test]
+fn a_missing_or_low_session_bound_refuses_with_the_bound() {
+    let exceeded = Refusal::BoundExceeded {
+        entry: "r_block".into(),
+        bound: "image_length".into(),
+    };
+    let g = |bound| Gate::<DemoPack>::new(Read, &session(&[], None, bound)).unwrap();
+    assert_eq!(admits(&g(Some(10)), &rd(6, 4)), "r_block");
+    assert_eq!(refuses(&g(Some(6)), &rd(6, 4)), exceeded);
+    assert_eq!(admits(&g(Some(6)), &rd(2, 4)), "r_block");
+    assert_eq!(refuses(&g(None), &rd(0, 1)), exceeded);
+    // a failing predicate after the bound still means no match; two bounds name the first
+    let v = variant(Read, |v| {
+        set_where(
+            v,
+            "r_block",
+            json!([
+                {"address_range": {"address": "addr", "length": "len", "lo": 0, "hi": 10, "bound": "first"}},
+                {"address_range": {"address": "addr", "length": "len", "lo": 0, "hi": 10, "bound": "second"}},
+                {"field": "op", "equals": 82}
+            ]),
+        )
+    });
+    assert_eq!(
+        refuses(&v, &rd(0, 4)),
+        Refusal::BoundExceeded {
+            entry: "r_block".into(),
+            bound: "first".into()
+        }
+    );
+    let mut f = rd(0, 4);
+    f[0] = 0x51;
+    *f.last_mut().unwrap() = sum(&f[..3]);
+    assert_eq!(refuses(&v, &f), not_admitted(Read));
+    // a bound never lifts a deny
+    let d = variant(Read, |v| {
+        entry_mut(v, "d_erase")["match"] = entry_mut(v, "r_block")["match"].clone();
+    });
+    assert_eq!(refuses(&d, &rd(0, 4)), denied("d_erase"));
+}
+
+#[test]
+fn a_target_identity_and_a_session_bound_only_narrow() {
+    let frames: Vec<Vec<u8>> = vec![
+        b"ID\n".to_vec(),
+        b"G?\n".to_vec(),
+        b"M?\n".to_vec(),
+        b"DIAG\n".to_vec(),
+        b"END\n".to_vec(),
+        b"G 5\n".to_vec(),
+        b"M 4\n".to_vec(),
+        b"M 3\n".to_vec(),
+        b"NAME=A\n".to_vec(),
+        rd(0, 4),
+        rd(4, 4),
+        rd(6, 4),
+        rd(8, 2),
+        wr(0, &[1, 2]),
+        wr(6, &[1, 2, 3, 4]),
+        wr(8, &[1]),
+        ctl(1, 2, 16, 4),
+    ];
+    let (mut by_target, mut by_bound) = (0, 0);
+    for path in [Read, Write] {
+        for opt_ins in [&[][..], &["diag"], &["expert"]] {
+            let base = Gate::<DemoPack>::new(path, &session(opt_ins, None, Some(10))).unwrap();
+            for (target, bound) in [
+                (Some("DEMO1"), Some(10)),
+                (Some("OTHER"), Some(10)),
+                (None, Some(6)),
+                (Some("OTHER"), Some(6)),
+                (None, None),
+            ] {
+                let narrow = Gate::<DemoPack>::new(path, &session(opt_ins, target, bound)).unwrap();
+                for f in &frames {
+                    match (base.check(f), narrow.check(f)) {
+                        (Ok(a), Ok(b)) => assert_eq!(a.entry(), b.entry()),
+                        (Err(_), Ok(b)) => panic!("{f:02x?}: narrowing admitted {}", b.entry()),
+                        (Ok(_), Err(_)) if bound == Some(10) => by_target += 1,
+                        (Ok(_), Err(_)) => by_bound += 1,
+                        (Err(_), Err(_)) => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(by_target > 0 && by_bound > 0, "{by_target} {by_bound}");
+}
+
+#[test]
+fn refusals_and_paths_have_readable_texts() {
+    assert_eq!(denied("d").to_string(), "denied by d");
+    assert_eq!(
+        not_admitted(Read).to_string(),
+        "not admitted on the read path"
+    );
+    assert_eq!(
+        not_admitted(Write).to_string(),
+        "not admitted on the write path"
+    );
+    let o = Refusal::OptInDisabled {
+        entry: "e".into(),
+        opt_in: "o".into(),
+    };
+    assert_eq!(o.to_string(), "e needs the opt-in o on this path");
+    let b = Refusal::BoundExceeded {
+        entry: "e".into(),
+        bound: "b".into(),
+    };
+    assert_eq!(b.to_string(), "e exceeds the session bound b");
+    let e = ProtoError::Rules {
+        id: "x".into(),
+        message: "y".into(),
+    };
+    assert_eq!(e.to_string(), "x: y");
+}
+
+#[test]
+fn gate_actions_turn_sends_into_gated_frames_and_stop_at_a_refusal() {
+    let g = demo(Read, &[]);
+    let out = g
+        .gate_actions(vec![Action::Wait(5), Action::Send(b"ID\n".to_vec())])
+        .unwrap();
+    assert!(matches!(&out[0], GatedAction::Other(Action::Wait(5))));
+    let GatedAction::Send(f) = out.into_iter().nth(1).unwrap() else {
+        panic!("not a send");
+    };
+    assert_eq!(f.entry(), "r_ident");
+    assert_eq!(f.into_send(), b"ID\n");
+    let e = g
+        .gate_actions(vec![Action::Send(b"END\n".to_vec()), Action::Wait(1)])
+        .unwrap_err();
+    assert_eq!(e, not_admitted(Read));
+}
+
+#[test]
+fn a_refinement_sees_the_fields_of_the_entry_layout() {
+    fn seen(v: &crate::FrameView<'_>) -> bool {
+        v.field("key") == Some(&FieldValue::Text("M".into()))
+            && v.int("key").is_none()
+            && v.payload().is_none()
+            && v.bytes().ends_with(b"\n")
+    }
+    static SEEN: [Refinement; 1] = [Refinement {
+        name: "demo_even",
+        accepts: seen,
+    }];
+    let rules = load_with(|_| {}).unwrap();
+    let g =
+        Gate::<DemoPack>::with_rules(rules, &SEEN, Write, &session(&[], None, Some(10))).unwrap();
+    assert_eq!(admits(&g, b"M 3\n"), "w_mode");
+    // a refinement on a literal entry sees the bytes and no field
+    fn plain(v: &crate::FrameView<'_>) -> bool {
+        v.field("key").is_none() && v.bytes() == b"END\n"
+    }
+    static PLAIN: [Refinement; 1] = [Refinement {
+        name: "demo_even",
+        accepts: plain,
+    }];
+    let rules = load_with(|v| {
+        entry_mut(v, "w_mode")
+            .as_object_mut()
+            .unwrap()
+            .remove("refinement");
+        entry_mut(v, "w_end")["refinement"] = json!("demo_even");
+    })
+    .unwrap();
+    let g =
+        Gate::<DemoPack>::with_rules(rules, &PLAIN, Write, &session(&[], None, Some(10))).unwrap();
+    assert_eq!(admits(&g, b"END\n"), "w_end");
+}
+
+/// No public item takes rules, a matcher, a refinement or a protocol dictionary at run time: the public functions of
+/// the gate and the write policy are exactly these, and the only way from bytes to a `GatedFrame` is `Gate::check`
+/// (and `Gate::gate_actions`, which calls it).
+#[test]
+fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
+    let sources = [
+        include_str!("../gate/mod.rs"),
+        include_str!("../gate/frame.rs"),
+        include_str!("../gate/layout.rs"),
+        include_str!("../gate/matcher.rs"),
+        include_str!("../gate/rules.rs"),
+        include_str!("../write_policy/mod.rs"),
+    ];
+    let mut public: Vec<String> = sources
+        .iter()
+        .flat_map(|s| s.lines())
+        .map(str::trim)
+        .filter(|l| l.starts_with("pub fn "))
+        .map(|l| l.trim_end_matches(" {").to_string())
+        .collect();
+    public.sort();
+    let want = [
+        "pub fn approve(",
+        "pub fn backup(&self) -> &[u8]",
+        "pub fn bytes(&self) -> &[u8]",
+        "pub fn bytes(&self) -> &[u8]",
+        "pub fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal>",
+        "pub fn entry(&self) -> &str",
+        "pub fn field(&self, name: &str) -> Option<&FieldValue>",
+        "pub fn gate_actions(",
+        "pub fn image(&self) -> &[u8]",
+        "pub fn int(&self, name: &str) -> Option<u64>",
+        "pub fn into_send(self) -> Vec<u8>",
+        "pub fn load() -> Result<ImagePolicy<P>>",
+        "pub fn new(path: GatePath, session: &Session<'_>) -> Result<Gate<P>>",
+        "pub fn path(&self) -> GatePath",
+        "pub fn path(&self) -> GatePath",
+        "pub fn payload(&self) -> Option<&[u8]>",
+    ];
+    assert_eq!(public, want);
+    // the two multi-line signatures: approve(&self, backup, image) and gate_actions(&self, actions)
+    let all = sources.concat();
+    assert!(all.contains(
+        "pub fn approve(\n        &self,\n        backup: &[u8],\n        image: Vec<u8>,\n    )"
+    ));
+    assert!(
+        all.contains("pub fn gate_actions(\n        &self,\n        actions: Vec<Action>,\n    )")
+    );
+    for s in &public {
+        for word in [
+            "Value",
+            "Rules",
+            "Matcher",
+            "Refinement",
+            "Entry",
+            "PROTOCOL",
+            "&str) ->",
+        ] {
+            assert!(
+                !s.contains(word) || s.starts_with("pub fn field") || s.starts_with("pub fn int"),
+                "{s}"
+            );
+        }
+    }
+    // the GatedFrame constructor is private to the gate module
+    assert!(
+        sources[1].contains("    pub(super) fn new(bytes: Vec<u8>, path: GatePath, entry: String)")
+    );
+}

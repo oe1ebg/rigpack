@@ -63,6 +63,8 @@ if [ -f Cargo.toml ]; then
     eval "$(uv run -q tools/install_dev_tools.py --llvm-env)"  # a Rust without llvm-tools: point cargo-llvm-cov at a matching LLVM
     # no stdin: an install prompt of cargo-llvm-cov fails the step instead of hanging it
     cargo llvm-cov --workspace ${FEAT[@]+"${FEAT[@]}"} --lcov --output-path coverage/rust.lcov </dev/null
+    # the region counts of the same run (the gate and the write policy have a region floor)
+    cargo llvm-cov report --json --output-path coverage/rust.json </dev/null
     uv run --group dev tools/check_coverage.py --rust
   else
     cargo test --workspace

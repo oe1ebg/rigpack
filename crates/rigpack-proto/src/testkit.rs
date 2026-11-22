@@ -1,58 +1,396 @@
-//! A synthetic demo protocol (made-up facts) for the tests of this crate, with its hooks and a scripted radio.
+//! A synthetic demo protocol (made-up facts) for the tests of this crate, with its hooks, its gate rules and image
+//! policy (the pack type [`DemoPack`], one refinement and one resolver) and a scripted radio.
 //!
 //! Image of 10 bytes in blocks of 4 (4, 4, 2). Block read: request `52 addr len chk`, answer `41 len data.. chk`
 //! (length-prefixed). Block write: `57 addr len data.. chk`, answer `06 06` (fixed size) or `15 15` (refused). Text
 //! commands end with `0a`. Every number and text is invented.
 
-use serde_json::{json, Value};
+use std::ops::Range;
+
+use serde_json::Value;
 
 use crate::action::Action;
 use crate::block_clone::BlockHooks;
+use crate::gate::{FieldValue, FrameView, GatePack, Refinement};
 use crate::live_memory::ItemHooks;
 use crate::machine::{AnswerError, Machine};
 use crate::plan::{Block, ItemDef, Protocol};
+use crate::write_policy::{ApprovedImage, ImagePolicy, Resolver};
 
-/// The demo `protocol.json`.
+/// The demo `protocol.json` (schema 0.2.0, with gate rules and an image policy), compiled in as the demo pack type's
+/// dictionary.
+pub const DEMO_PROTOCOL: &str = r#"{
+ "schema_version": "0.2.0",
+ "spec_version": "1.0.0",
+ "transport": {
+  "rate": 9600,
+  "data_bits": 8,
+  "parity": "none",
+  "stop_bits": 1,
+  "inter_frame_ms": 5,
+  "evidence": "?",
+  "source": ["capture"]
+ },
+ "framings": [
+  {
+   "key": "line",
+   "kind": "terminator",
+   "terminator": "0a",
+   "max_length": 32,
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "blk",
+   "kind": "length_prefixed",
+   "length_offset": 1,
+   "length_width": 1,
+   "byte_order": "be",
+   "adjust": 3,
+   "max_length": 16,
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {"key": "ack", "kind": "fixed_size", "size": 2, "evidence": "?", "source": ["capture"]}
+ ],
+ "block_plan": {
+  "image_size": 10,
+  "block_size": 4,
+  "read": [{"start": 0, "length": 10}],
+  "write": [{"start": 0, "length": 10}],
+  "evidence": "?",
+  "source": ["capture"]
+ },
+ "items": [
+  {
+   "key": "gain",
+   "get": "G?",
+   "set": "G {value}",
+   "answer_prefix": "G=",
+   "set_answer": "echo",
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "mode",
+   "get": "M?",
+   "set": "M {value}",
+   "answer_prefix": "M=",
+   "set_answer": "OK",
+   "evidence": "?",
+   "source": ["capture"]
+  }
+ ],
+ "steps": [
+  {"key": "ident", "framing": "line", "timeout_ms": 100, "evidence": "?", "source": ["capture"]},
+  {"key": "read_block", "framing": "blk", "timeout_ms": 200, "evidence": "?", "source": ["capture"]},
+  {"key": "write_block", "framing": "ack", "timeout_ms": 200, "evidence": "?", "source": ["capture"]},
+  {"key": "end", "framing": "line", "timeout_ms": 100, "evidence": "?", "source": ["capture"]},
+  {"key": "live_get", "framing": "line", "timeout_ms": 50, "evidence": "?", "source": ["capture"]},
+  {"key": "live_set", "framing": "line", "timeout_ms": 50, "evidence": "?", "source": ["capture"]}
+ ],
+ "sequences": [
+  {
+   "key": "demo_read",
+   "kind": "block_clone",
+   "steps": ["ident", "read_block"],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "demo_write",
+   "kind": "block_clone",
+   "steps": ["ident", "read_block", "write_block", "end"],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "demo_write_plain",
+   "kind": "block_clone",
+   "steps": ["ident", "read_block", "write_block"],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "demo_get",
+   "kind": "live_memory",
+   "steps": ["live_get"],
+   "nak": "ERR",
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "demo_set",
+   "kind": "live_memory",
+   "steps": ["live_set"],
+   "nak": "ERR",
+   "evidence": "?",
+   "source": ["capture"]
+  }
+ ],
+ "frame_layouts": [
+  {
+   "key": "blk_req",
+   "kind": "binary",
+   "fields": [
+    {"name": "op", "offset": 0, "width": 1},
+    {"name": "addr", "offset": 1, "width": 1},
+    {"name": "len", "offset": 2, "width": 1}
+   ],
+   "checksum": {"kind": "sum8", "start": 0, "end": -1, "at": -1},
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "blk_write",
+   "kind": "binary",
+   "fields": [
+    {"name": "op", "offset": 0, "width": 1},
+    {"name": "addr", "offset": 1, "width": 1},
+    {"name": "len", "offset": 2, "width": 1}
+   ],
+   "length": {"field": "len", "adjust": 4},
+   "checksum": {"kind": "sum8", "start": 0, "end": -1, "at": -1},
+   "payload": {"start": 3, "end": -1},
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "env",
+   "kind": "binary",
+   "fields": [{"name": "head", "offset": 0, "width": 1}, {"name": "size", "offset": 1, "width": 2, "byte_order": "le"}],
+   "length": {"field": "size", "adjust": 4},
+   "checksum": {"kind": "sum8", "start": 1, "end": -1, "at": -1},
+   "payload": {"start": 3, "end": -1, "layout": "inner"},
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "inner",
+   "kind": "binary",
+   "fields": [
+    {"name": "cmd", "offset": 0, "width": 2, "byte_order": "be"},
+    {"name": "sel", "offset": 2, "width": 1},
+    {"name": "mode", "offset": 3, "width": 1},
+    {"name": "addr", "offset": 4, "width": 4, "byte_order": "le"},
+    {"name": "n", "offset": 8, "width": 2, "byte_order": "le"}
+   ],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "line",
+   "kind": "text",
+   "terminator": "0a",
+   "separator": "20",
+   "value_type": "decimal",
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "key": "tline",
+   "kind": "text",
+   "terminator": "0a",
+   "separator": "3d",
+   "value_type": "text",
+   "evidence": "?",
+   "source": ["capture"]
+  }
+ ],
+ "opt_ins": [
+  {
+   "id": "diag",
+   "description": "A made-up diagnostic read.",
+   "paths": ["read"],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "expert",
+   "description": "A made-up wide mode set.",
+   "paths": ["read", "write"],
+   "evidence": "?",
+   "source": ["capture"]
+  }
+ ],
+ "read_allowlist": [
+  {"id": "r_ident", "match": {"kind": "literal", "bytes": "49440a"}, "evidence": "?", "source": ["capture"]},
+  {
+   "id": "r_block",
+   "match": {
+    "kind": "structured",
+    "layout": "blk_req",
+    "where": [
+     {"field": "op", "equals": 82},
+     {"frame_length": [4, 4]},
+     {"address_range": {"address": "addr", "length": "len", "lo": 0, "hi": 10, "bound": "image_length"}}
+    ]
+   },
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "r_get",
+   "match": {"kind": "regex", "pattern": "[GM]\\?\\n"},
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "r_diag",
+   "match": {"kind": "literal", "bytes": "444941470a"},
+   "opt_in": "diag",
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "r_ctl",
+   "match": {
+    "kind": "structured",
+    "layout": "env",
+    "where": [
+     {"field": "head", "equals": 170},
+     {"payload_length": [10, 10]},
+     {
+      "payload": [
+       {"field": "cmd", "equals": 258},
+       {"field": "sel", "one_of": [1, 2]},
+       {"field": "mode", "range": [0, 3]},
+       {"address_range": {"address": "addr", "length": "n", "lo": 16, "hi": 4096}}
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "r_name",
+   "match": {
+    "kind": "structured",
+    "layout": "tline",
+    "where": [{"field": "key", "equals": "NAME"}, {"field": "value", "one_of": ["A", "B"]}]
+   },
+   "evidence": "?",
+   "source": ["capture"]
+  }
+ ],
+ "write_set": [
+  {
+   "id": "w_block",
+   "match": {
+    "kind": "structured",
+    "layout": "blk_write",
+    "where": [
+     {"field": "op", "equals": 87},
+     {"payload_length": [1, 4]},
+     {"address_range": {"address": "addr", "length": "len", "lo": 0, "hi": 10, "bound": "image_length"}}
+    ]
+   },
+   "targets": ["DEMO1"],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "w_gain",
+   "match": {
+    "kind": "structured",
+    "layout": "line",
+    "where": [{"field": "key", "equals": "G"}, {"field": "value", "range": [0, 15]}]
+   },
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "w_mode",
+   "match": {
+    "kind": "structured",
+    "layout": "line",
+    "where": [{"field": "key", "equals": "M"}, {"field": "value", "range": [0, 9]}]
+   },
+   "refinement": "demo_even",
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "w_any_mode",
+   "match": {"kind": "structured", "layout": "line", "where": [{"field": "key", "equals": "M"}]},
+   "opt_in": "expert",
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {"id": "w_end", "match": {"kind": "literal", "bytes": "454e440a"}, "evidence": "?", "source": ["capture"]}
+ ],
+ "deny": [
+  {
+   "id": "d_set",
+   "match": {"kind": "regex", "pattern": "[A-Z] [0-9]+\\n"},
+   "except": ["w_gain", "w_mode"],
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "d_erase",
+   "match": {"kind": "literal", "bytes": "45524153450a"},
+   "evidence": "?",
+   "source": ["capture"]
+  },
+  {
+   "id": "d_mode_query",
+   "match": {"kind": "literal", "bytes": "4d3f0a"},
+   "evidence": "?",
+   "source": ["capture"]
+  }
+ ],
+ "image_policy": {
+  "writable": [{"id": "body", "start": 2, "length": 8, "evidence": "?", "source": ["capture"]}],
+  "preserved": [
+   {"id": "head", "start": 0, "length": 2, "evidence": "?", "source": ["capture"]},
+   {"id": "marked", "resolver": "demo_marked", "evidence": "?", "source": ["capture"]}
+  ],
+  "evidence": "?",
+  "source": ["capture"]
+ }
+}"#;
+
+/// The demo `protocol.json` as a value.
 pub fn demo_json() -> Value {
-    let m = json!({"evidence": "?", "source": ["capture"]});
-    let with = |mut v: Value| {
-        v.as_object_mut()
-            .unwrap()
-            .extend(m.as_object().unwrap().clone());
-        v
-    };
-    json!({
-        "schema_version": "0.1.0",
-        "spec_version": "1.0.0",
-        "transport": with(json!({"rate": 9600, "data_bits": 8, "parity": "none", "stop_bits": 1, "inter_frame_ms": 5})),
-        "framings": [
-            with(json!({"key": "line", "kind": "terminator", "terminator": "0a", "max_length": 32})),
-            with(json!({"key": "blk", "kind": "length_prefixed", "length_offset": 1, "length_width": 1,
-                        "byte_order": "be", "adjust": 3, "max_length": 16})),
-            with(json!({"key": "ack", "kind": "fixed_size", "size": 2}))
-        ],
-        "block_plan": with(json!({"image_size": 10, "block_size": 4,
-            "read": [{"start": 0, "length": 10}], "write": [{"start": 0, "length": 10}]})),
-        "items": [
-            with(json!({"key": "gain", "get": "G?", "set": "G {value}", "answer_prefix": "G=", "set_answer": "echo"})),
-            with(json!({"key": "mode", "get": "M?", "set": "M {value}", "answer_prefix": "M=", "set_answer": "OK"}))
-        ],
-        "steps": [
-            with(json!({"key": "ident", "framing": "line", "timeout_ms": 100})),
-            with(json!({"key": "read_block", "framing": "blk", "timeout_ms": 200})),
-            with(json!({"key": "write_block", "framing": "ack", "timeout_ms": 200})),
-            with(json!({"key": "end", "framing": "line", "timeout_ms": 100})),
-            with(json!({"key": "live_get", "framing": "line", "timeout_ms": 50})),
-            with(json!({"key": "live_set", "framing": "line", "timeout_ms": 50}))
-        ],
-        "sequences": [
-            with(json!({"key": "demo_read", "kind": "block_clone", "steps": ["ident", "read_block"]})),
-            with(json!({"key": "demo_write", "kind": "block_clone", "steps": ["ident", "read_block", "write_block", "end"]})),
-            with(json!({"key": "demo_write_plain", "kind": "block_clone", "steps": ["ident", "read_block", "write_block"]})),
-            with(json!({"key": "demo_get", "kind": "live_memory", "steps": ["live_get"], "nak": "ERR"})),
-            with(json!({"key": "demo_set", "kind": "live_memory", "steps": ["live_set"], "nak": "ERR"}))
-        ]
-    })
+    serde_json::from_str(DEMO_PROTOCOL).expect("the demo protocol is JSON")
+}
+
+/// Refinement of the demo: a mode set value must be even.
+fn demo_even(v: &FrameView<'_>) -> bool {
+    matches!(v.field("value"), Some(FieldValue::Int(n)) if n % 2 == 0)
+}
+
+/// Resolver of the demo: every byte of the backup that is `ff` is preserved.
+fn demo_marked(backup: &[u8]) -> Vec<Range<usize>> {
+    (0..backup.len())
+        .filter(|&i| backup[i] == 0xff)
+        .map(|i| i..i + 1)
+        .collect()
+}
+
+/// The demo pack type: its dictionary, one refinement and one resolver.
+pub struct DemoPack;
+
+impl GatePack for DemoPack {
+    const PROTOCOL: &'static str = DEMO_PROTOCOL;
+    const REFINEMENTS: &'static [Refinement] = &[Refinement {
+        name: "demo_even",
+        accepts: demo_even,
+    }];
+    const RESOLVERS: &'static [Resolver] = &[Resolver {
+        name: "demo_marked",
+        resolve: demo_marked,
+    }];
+}
+
+/// The approved demo image `image` against `backup`.
+pub fn approved(backup: &[u8], image: &[u8]) -> ApprovedImage {
+    ImagePolicy::<DemoPack>::load()
+        .expect("the demo policy loads")
+        .approve(backup, image.to_vec())
+        .expect("the demo image is approved")
 }
 
 /// The demo protocol, parsed.

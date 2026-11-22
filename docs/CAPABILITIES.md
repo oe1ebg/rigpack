@@ -49,10 +49,12 @@ hook and a pack implements the mechanism).
 | P8 | Partial write of changed blocks only | proto | R8, R9 | K2 | toyclone partial write | planned |
 | P9 | Backup before a write, read-back and compare after it, verification pass | io | R10 | K2 | both fake radios | planned |
 | P10 | Refusal on a model, firmware or image-size mismatch before any write | io | R10 | K2 | both fake radios | planned |
-| P11 | Optional commands behind declared opt-ins (for example a clock set in a write session) | proto | R9 | K2 | toypacket opt-in | planned |
+| P11 | Optional commands behind declared opt-ins (for example a clock set in a write session) | proto | R9 | K2 | toyclone opt-in `tc_diagnostics` (read only): `the_diagnostic_read_needs_its_opt_in_and_never_opens_on_the_write_path`, gate corpus; toypacket opt-in on the write path follows | covered |
 | P12 | Capture and transcript decoding, with the gate's verdict per frame | io | R10 | K2 | transcript replay | planned |
 | P13 | Device discovery by USB vendor and product id, and serial port classification | io | R10 | K2 | port classification test | planned |
 | P14 | A second device identity for a maintenance mode, refused by the read and write paths | io, proto | R9, R10 | K2 | toypacket identity | planned |
 | P15 | Reconnect after the radio restarts or the device enumerates again | io | R10 | K2 | fake radio disconnect | planned |
-| P16 | A closing command after a write (save, restart) that the write set must name | proto | R8, R9 | K2 | toyclone write | planned |
+| P16 | A closing command after a write (save, restart) that the write set must name | proto | R8, R9 | K2 | toyclone write: entry `wr_end`, `every_recorded_frame_is_admitted_on_the_path_of_its_machine` | covered |
 | P17 | Operator hints per protocol sequence: what the person at the radio does, in order, shown by every shell | proto, shells | R8, R13, R15 | K2 | toyclone clone sequences: `the_clone_sequences_carry_operator_hints` | covered |
+| P18 | Gate over keyed text set forms, binary frames with length and checksum, nested inner messages with mode or selector fields, deny with exceptions, run-time narrowing by target and session bound | proto | R9 | K2 | toyclone gate rules and `rigpack-proto` `tests::gate` (demo envelope with a nested message), differential corpus `conformance/toyclone/gate/` | covered |
+| P19 | Image-level write policy: writable ranges, static and resolved preserved parts, refusal before any frame | proto | R9, R10 | K2 | toyclone `image_changes_outside_the_writable_ranges_are_refused_before_any_frame`, `rigpack-proto` `tests::write_policy` | covered |

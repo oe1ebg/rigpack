@@ -12,10 +12,11 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use rigpack_proto::{
-    AnswerError, Block, BlockClone, BlockHooks, ItemDef, ItemHooks, LiveMemory, ProtoError,
-    Protocol,
+    Action, AnswerError, Block, BlockClone, BlockHooks, Gate, GatePath, GatedAction, ImagePolicy,
+    ItemDef, ItemHooks, LiveMemory, Machine, Millis, ProtoError, Protocol, Refusal, Session,
 };
 
+use crate::gate::TcGate;
 use crate::toyclone_spec;
 
 /// The model code that answers the ident of layout `a` (made up).
@@ -161,9 +162,12 @@ pub fn clone_read() -> Result<BlockClone<TcHooks>, ProtoError> {
     BlockClone::read(protocol(), "clone_read", TcHooks)
 }
 
-/// A machine that writes `image` to the radio, after a full backup read.
-pub fn clone_write(image: Vec<u8>) -> Result<BlockClone<TcHooks>, ProtoError> {
-    BlockClone::write(protocol(), "clone_write", TcHooks, image)
+/// A machine that writes `image` to the radio, after a full backup read. The image-level write policy of the pack
+/// checks `image` against `backup` (the image read from the radio before) first: a change outside the writable ranges
+/// is refused here, before any machine or frame exists.
+pub fn clone_write(backup: &[u8], image: Vec<u8>) -> Result<BlockClone<TcHooks>, ProtoError> {
+    let approved = ImagePolicy::<TcGate>::load()?.approve(backup, image)?;
+    BlockClone::write(protocol(), "clone_write", TcHooks, approved)
 }
 
 /// A machine that reads the live items `keys`.
@@ -174,4 +178,116 @@ pub fn live_get(keys: &[&str]) -> Result<LiveMemory<TcHooks>, ProtoError> {
 /// A machine that sets the live items of `pairs`.
 pub fn live_set(pairs: &[(&str, Value)]) -> Result<LiveMemory<TcHooks>, ProtoError> {
     LiveMemory::set(protocol(), "live_set", TcHooks, pairs)
+}
+
+/// The session bound every toyclone gate carries: the image size of the block plan caps block addresses.
+pub const IMAGE_LENGTH: &str = "image_length";
+
+/// The gate of `path` for the toyclone pack type, with the enabled opt-ins, an optional target identity (a model
+/// code) and the session bound `image_length` set to the image size of the block plan.
+pub fn gate(
+    path: GatePath,
+    opt_ins: &[&str],
+    target: Option<&str>,
+) -> Result<Gate<TcGate>, ProtoError> {
+    let size = protocol().block_plan()?.image_size as u64;
+    Gate::new(
+        path,
+        &Session {
+            opt_ins,
+            target,
+            bounds: &[(IMAGE_LENGTH, size)],
+        },
+    )
+}
+
+/// A machine of the pack behind the gate of its path: every `Send` comes out as a [`rigpack_proto::GatedFrame`]. A
+/// refused frame ends the run: the machine is told the radio is gone, and the refusal is returned.
+pub struct Gated<M: Machine> {
+    machine: M,
+    gate: Gate<TcGate>,
+}
+
+impl<M: Machine> Gated<M> {
+    /// `machine` behind `gate`.
+    pub fn new(machine: M, gate: Gate<TcGate>) -> Gated<M> {
+        Gated { machine, gate }
+    }
+
+    /// The gate's path.
+    pub fn path(&self) -> GatePath {
+        self.gate.path()
+    }
+
+    fn pass(&mut self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
+        let out = self.gate.gate_actions(actions);
+        if out.is_err() {
+            self.machine.disconnected();
+        }
+        out
+    }
+
+    /// [`Machine::start`], gated.
+    pub fn start(&mut self, now: Millis) -> Result<Vec<GatedAction>, Refusal> {
+        let a = self.machine.start(now);
+        self.pass(a)
+    }
+
+    /// [`Machine::feed`], gated.
+    pub fn feed(&mut self, bytes: &[u8], now: Millis) -> Result<Vec<GatedAction>, Refusal> {
+        let a = self.machine.feed(bytes, now);
+        self.pass(a)
+    }
+
+    /// [`Machine::tick`], gated.
+    pub fn tick(&mut self, now: Millis) -> Result<Vec<GatedAction>, Refusal> {
+        let a = self.machine.tick(now);
+        self.pass(a)
+    }
+}
+
+/// [`clone_read`] behind the read-path gate.
+pub fn gated_clone_read(
+    opt_ins: &[&str],
+    target: Option<&str>,
+) -> Result<Gated<BlockClone<TcHooks>>, ProtoError> {
+    Ok(Gated::new(
+        clone_read()?,
+        gate(GatePath::Read, opt_ins, target)?,
+    ))
+}
+
+/// [`clone_write`] (through the image policy) behind the write-path gate.
+pub fn gated_clone_write(
+    backup: &[u8],
+    image: Vec<u8>,
+    opt_ins: &[&str],
+    target: Option<&str>,
+) -> Result<Gated<BlockClone<TcHooks>>, ProtoError> {
+    let machine = clone_write(backup, image)?;
+    Ok(Gated::new(machine, gate(GatePath::Write, opt_ins, target)?))
+}
+
+/// [`live_get`] behind the read-path gate.
+pub fn gated_live_get(
+    keys: &[&str],
+    opt_ins: &[&str],
+    target: Option<&str>,
+) -> Result<Gated<LiveMemory<TcHooks>>, ProtoError> {
+    Ok(Gated::new(
+        live_get(keys)?,
+        gate(GatePath::Read, opt_ins, target)?,
+    ))
+}
+
+/// [`live_set`] behind the write-path gate.
+pub fn gated_live_set(
+    pairs: &[(&str, Value)],
+    opt_ins: &[&str],
+    target: Option<&str>,
+) -> Result<Gated<LiveMemory<TcHooks>>, ProtoError> {
+    Ok(Gated::new(
+        live_set(pairs)?,
+        gate(GatePath::Write, opt_ins, target)?,
+    ))
 }

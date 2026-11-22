@@ -447,7 +447,7 @@ mod protocol {
     #[test]
     fn the_constructors_refuse_a_wrong_request() {
         assert!(clone_read().is_ok());
-        assert!(clone_write(vec![0; 1734]).is_ok());
+        assert!(clone_write(&[0; 1734], vec![0; 1734]).is_ok());
         assert!(matches!(
             live_get(&["volume", "nope"]),
             Err(ProtoError::UnknownItem { key, .. }) if key == "nope"
@@ -458,7 +458,8 @@ mod protocol {
 
     #[test]
     fn a_write_of_the_wrong_size_fails_before_any_send() {
-        let mut m = clone_write(vec![0; 10]).unwrap();
+        // the policy approves an unchanged image of any size; the machine refuses the size before any send
+        let mut m = clone_write(&[0; 10], vec![0; 10]).unwrap();
         let a = m.start(0);
         assert_eq!(a.len(), 1);
         assert!(matches!(&a[0], Action::Failed(f) if f.reason.code() == "image-size"));
@@ -483,5 +484,334 @@ mod protocol {
             m.feed(b"OK\r", 1).last(),
             Some(&Action::Done(Outcome::Completed))
         );
+    }
+}
+
+mod gate_rules {
+    use rigpack_proto::{
+        Action, Block, BlockHooks, Gate, GatePath, GatedAction, Machine, PolicyRefusal, ProtoError,
+        Refusal, Session,
+    };
+    use serde_json::json;
+
+    use super::blank;
+    use crate::gate::{vendor_area, TcGate};
+    use crate::proto::{
+        clone_write, gate, gated_clone_read, gated_clone_write, gated_live_get, gated_live_set,
+        live_get, live_set, protocol, Gated, TcHooks, IMAGE_LENGTH,
+    };
+
+    fn admit(path: GatePath, frame: &[u8]) -> String {
+        match gate(path, &[], None).unwrap().check(frame) {
+            Ok(g) => {
+                assert_eq!(g.path(), path);
+                g.entry().to_string()
+            }
+            Err(r) => panic!("{path} {frame:02x?}: {r}"),
+        }
+    }
+
+    fn refuse(path: GatePath, opt_ins: &[&str], frame: &[u8]) -> Refusal {
+        gate(path, opt_ins, None)
+            .unwrap()
+            .check(frame)
+            .expect_err("refused")
+    }
+
+    fn denied(id: &str) -> Refusal {
+        Refusal::Denied {
+            deny: id.to_string(),
+        }
+    }
+
+    fn first_send(actions: &[Action]) -> Vec<u8> {
+        actions
+            .iter()
+            .find_map(|a| match a {
+                Action::Send(f) => Some(f.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn every_frame_of_the_machines_is_admitted_on_its_path_with_the_expected_entry() {
+        let plan = protocol().block_plan().unwrap();
+        for path in [GatePath::Read, GatePath::Write] {
+            assert_eq!(admit(path, &TcHooks.ident_request()), "rd_ident");
+            for b in &plan.read {
+                assert_eq!(admit(path, &TcHooks.read_request(b)), "rd_block");
+            }
+            for key in ["volume", "squelch", "backlight"] {
+                let f = first_send(&live_get(&[key]).unwrap().start(0));
+                assert_eq!(admit(path, &f), "rd_live_get");
+            }
+        }
+        for b in &plan.write {
+            let f = TcHooks.write_frame(b, &vec![0x5a; b.length]);
+            assert_eq!(admit(GatePath::Write, &f), "wr_block");
+            assert_eq!(
+                refuse(GatePath::Read, &[], &f),
+                Refusal::NotAdmitted {
+                    path: GatePath::Read
+                }
+            );
+        }
+        assert_eq!(
+            admit(GatePath::Write, &TcHooks.end_frame().unwrap()),
+            "wr_end"
+        );
+        for (key, value, entry) in [
+            ("volume", json!(7), "wr_volume"),
+            ("squelch", json!(3), "wr_squelch"),
+            ("backlight", json!("off"), "wr_backlight"),
+            ("backlight", json!("low"), "wr_backlight"),
+            ("backlight", json!("high"), "wr_backlight"),
+        ] {
+            let f = first_send(&live_set(&[(key, value)]).unwrap().start(0));
+            assert_eq!(admit(GatePath::Write, &f), entry, "{f:02x?}");
+        }
+    }
+
+    #[test]
+    fn set_forms_outside_the_write_set_and_other_frames_are_refused() {
+        for path in [GatePath::Read, GatePath::Write] {
+            // an unknown key, a backlight code outside the enum (the refinement), a value out of range
+            for f in [
+                &b"LCK 1\r"[..],
+                b"BL 3\r",
+                b"BL 9\r",
+                b"VOL 32\r",
+                b"SQL 10\r",
+            ] {
+                assert_eq!(refuse(path, &[], f), denied("dn_unlisted_set"), "{f:02x?}");
+            }
+            for f in [
+                &b"TC!\r\n"[..],
+                b"VOL?",
+                b"XYZ?\r",
+                b"",
+                &[0x52, 0, 0, 0, 1, 0x54],
+            ] {
+                assert_eq!(
+                    refuse(path, &[], f),
+                    Refusal::NotAdmitted { path },
+                    "{f:02x?}"
+                );
+            }
+        }
+        // the set forms of the write set are not on the read path either
+        assert_eq!(
+            refuse(GatePath::Read, &[], b"VOL 7\r"),
+            denied("dn_unlisted_set")
+        );
+        assert_eq!(
+            refuse(GatePath::Read, &[], b"TCEND\r\n"),
+            Refusal::NotAdmitted {
+                path: GatePath::Read
+            }
+        );
+        // a block write that ends past the image
+        let past = TcHooks.write_frame(
+            &Block {
+                address: 1730,
+                length: 8,
+            },
+            &[0; 8],
+        );
+        assert_eq!(
+            refuse(GatePath::Write, &[], &past),
+            Refusal::NotAdmitted {
+                path: GatePath::Write
+            }
+        );
+    }
+
+    #[test]
+    fn a_session_bound_and_a_target_only_narrow() {
+        let f = TcHooks.write_frame(
+            &Block {
+                address: 1000,
+                length: 100,
+            },
+            &[0; 100],
+        );
+        let with = |bound: u64, target: Option<&str>| {
+            Gate::<TcGate>::new(
+                GatePath::Write,
+                &Session {
+                    opt_ins: &[],
+                    target,
+                    bounds: &[(IMAGE_LENGTH, bound)],
+                },
+            )
+            .unwrap()
+            .check(&f)
+        };
+        assert_eq!(with(1734, None).unwrap().entry(), "wr_block");
+        assert_eq!(with(1734, Some("TC1A")).unwrap().entry(), "wr_block");
+        assert_eq!(
+            with(1024, None).unwrap_err(),
+            Refusal::BoundExceeded {
+                entry: "wr_block".into(),
+                bound: IMAGE_LENGTH.into()
+            }
+        );
+        assert_eq!(
+            with(1734, Some("TC1B")).unwrap_err(),
+            Refusal::NotAdmitted {
+                path: GatePath::Write
+            }
+        );
+        let unbounded = Gate::<TcGate>::new(GatePath::Read, &Session::default()).unwrap();
+        assert_eq!(
+            unbounded.check(&TcHooks.read_request(&Block {
+                address: 0,
+                length: 16
+            })),
+            Err(Refusal::BoundExceeded {
+                entry: "rd_block".into(),
+                bound: IMAGE_LENGTH.into()
+            })
+        );
+    }
+
+    #[test]
+    fn the_diagnostic_read_needs_its_opt_in_and_never_opens_on_the_write_path() {
+        let diag = b"TCDIAG?\r\n";
+        let disabled = Refusal::OptInDisabled {
+            entry: "rd_diagnostics".into(),
+            opt_in: "tc_diagnostics".into(),
+        };
+        assert_eq!(refuse(GatePath::Read, &[], diag), disabled);
+        let g = gate(GatePath::Read, &["tc_diagnostics"], None).unwrap();
+        assert_eq!(g.check(diag).unwrap().entry(), "rd_diagnostics");
+        assert_eq!(refuse(GatePath::Write, &["tc_diagnostics"], diag), disabled);
+        assert!(matches!(
+            gate(GatePath::Read, &["tc_everything"], None),
+            Err(ProtoError::Rules { id, .. }) if id == "tc_everything"
+        ));
+    }
+
+    #[test]
+    fn the_deny_entry_refuses_its_frames_except_through_the_excepted_entries() {
+        assert_eq!(admit(GatePath::Write, b"VOL 7\r"), "wr_volume");
+        assert_eq!(admit(GatePath::Write, b"SQL 9\r"), "wr_squelch");
+        assert_eq!(
+            refuse(GatePath::Write, &[], b"VOL 40\r"),
+            denied("dn_unlisted_set")
+        );
+        assert_eq!(
+            refuse(GatePath::Write, &[], b"ZZ 1\r"),
+            denied("dn_unlisted_set")
+        );
+    }
+
+    #[test]
+    fn the_backlight_refinement_admits_exactly_the_enum_codes() {
+        for code in 0..=9u8 {
+            let f = format!("BL {code}\r");
+            let got = gate(GatePath::Write, &[], None)
+                .unwrap()
+                .check(f.as_bytes());
+            let is_code = crate::toyclone_spec()
+                .enum_name("tc.backlight", i64::from(code))
+                .is_some();
+            assert_eq!(got.is_ok(), is_code, "{f}");
+            assert_eq!(is_code, code <= 2);
+        }
+    }
+
+    #[test]
+    fn the_vendor_resolver_follows_the_backup_layout() {
+        let a = blank(b"TC1A");
+        assert_eq!(vendor_area(&a), vec![1722..1734]);
+        let mut b = a.clone();
+        b[4..8].copy_from_slice(b"TC1B");
+        assert_eq!(vendor_area(&b), vec![3322..3334]);
+        assert_eq!(vendor_area(&[0; 40]), vec![0..40]);
+    }
+
+    fn changed(backup: &[u8], at: usize) -> Result<(), ProtoError> {
+        let mut image = backup.to_vec();
+        image[at] ^= 0xff;
+        clone_write(backup, image).map(|_| ())
+    }
+
+    fn refused_at(r: Result<(), ProtoError>) -> (usize, String) {
+        match r {
+            Err(ProtoError::Policy(PolicyRefusal::Changed { offset, region })) => (offset, region),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn image_changes_outside_the_writable_ranges_are_refused_before_any_frame() {
+        let backup = blank(b"TC1A");
+        assert!(changed(&backup, 98).is_ok());
+        assert!(changed(&backup, 1700).is_ok());
+        assert_eq!(refused_at(changed(&backup, 5)), (5, "header".to_string()));
+        assert_eq!(
+            refused_at(changed(&backup, 30)),
+            (30, rigpack_proto::write_policy::OUTSIDE.to_string())
+        );
+        assert_eq!(
+            refused_at(changed(&backup, 1725)),
+            (1725, "vendor_area".to_string())
+        );
+        // a backup whose model code names layout b: its vendor bytes leave the 1734-byte image
+        let mut b = backup.clone();
+        b[4..8].copy_from_slice(b"TC1B");
+        assert!(matches!(
+            changed(&b, 200),
+            Err(ProtoError::Policy(PolicyRefusal::Resolver { part, .. })) if part == "vendor_area"
+        ));
+        assert!(matches!(
+            clone_write(&backup, vec![0; 10]),
+            Err(ProtoError::Policy(PolicyRefusal::Size {
+                backup: 1734,
+                image: 10
+            }))
+        ));
+        // the gated constructor refuses the same way: no machine, so no action and no frame
+        let mut image = backup.clone();
+        image[5] ^= 1;
+        assert!(gated_clone_write(&backup, image, &[], None).is_err());
+    }
+
+    #[test]
+    fn the_gated_machines_send_only_gated_frames() {
+        let sends = |a: Vec<GatedAction>| -> Vec<String> {
+            a.into_iter()
+                .filter_map(|x| match x {
+                    GatedAction::Send(g) => Some(g.entry().to_string()),
+                    GatedAction::Other(_) => None,
+                })
+                .collect()
+        };
+        let mut m = gated_clone_read(&[], None).unwrap();
+        assert_eq!(m.path(), GatePath::Read);
+        assert_eq!(sends(m.start(0).unwrap()), ["rd_ident"]);
+        let ans = b"TCOK TC1A\r\n";
+        assert_eq!(sends(m.feed(ans, 1).unwrap()), ["rd_block"]);
+        assert!(sends(m.tick(5000).unwrap()).is_empty());
+
+        let backup = blank(b"TC1A");
+        let mut w = gated_clone_write(&backup, backup.clone(), &[], Some("TC1A")).unwrap();
+        assert_eq!(w.path(), GatePath::Write);
+        assert_eq!(sends(w.start(0).unwrap()), ["rd_ident"]);
+
+        let mut g = gated_live_get(&["volume"], &[], None).unwrap();
+        assert_eq!(sends(g.start(0).unwrap()), ["rd_live_get"]);
+        let mut s = gated_live_set(&[("volume", json!(7))], &[], None).unwrap();
+        assert_eq!(sends(s.start(0).unwrap()), ["wr_volume"]);
+
+        // a set machine behind the read-path gate: the refusal ends the run
+        let mut wrong = Gated::new(
+            live_set(&[("volume", json!(7))]).unwrap(),
+            gate(GatePath::Read, &[], None).unwrap(),
+        );
+        assert_eq!(wrong.start(0).unwrap_err(), denied("dn_unlisted_set"));
+        assert!(wrong.tick(99_999).unwrap().is_empty());
     }
 }
