@@ -7,13 +7,20 @@
 //! The fake expects the transcript's `send` events in order and answers with its `recv` events at their `at`
 //! times. A `tick` event is a recorded timeout. A `disconnect` event ends the session: every later call fails with
 //! `Disconnected`. `control` events are settings the caller may or may not apply; the fake records what it is given.
+//!
+//! A [`FakeOpener`] hands out one stream fake per transcript, in order, to a driver that opens its line once per
+//! session: a transcript that starts with a `disconnect` event is an open attempt that fails.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use rigpack_proto::{GatePath, GatedFrame, Millis};
 
 use crate::error::{IoError, Result};
 use crate::hex;
-use crate::transcript::Event;
-use crate::transport::{Control, PacketTransport, StreamTransport};
+use crate::transcript::{Event, Transcript};
+use crate::transport::{Control, Opener, PacketTransport, StreamTransport};
 
 /// How the stream fake hands out a received event. The bytes and the time are the same in every mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -425,5 +432,77 @@ impl PacketTransport for PacketFake {
 
     fn reset(&mut self) -> Result<()> {
         self.script.apply(Control::Reset)
+    }
+}
+
+/// A stream fake shared between an opener and the driver that uses it, so the fake can be inspected after the run.
+pub struct SharedFake(Rc<RefCell<StreamFake>>);
+
+impl StreamTransport for SharedFake {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        self.0.borrow_mut().send(frame)
+    }
+
+    fn recv(&mut self, deadline: Millis) -> Result<Vec<u8>> {
+        self.0.borrow_mut().recv(deadline)
+    }
+
+    fn now(&self) -> Millis {
+        self.0.borrow().now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        self.0.borrow_mut().apply(control)
+    }
+}
+
+/// An [`Opener`] over scripted sessions: each open attempt takes the next transcript. A transcript whose first event
+/// is a `disconnect`, or no transcript left, is a failed attempt (`Disconnected`).
+pub struct FakeOpener {
+    queue: VecDeque<Transcript>,
+    delivery: Delivery,
+    attempts: usize,
+    links: Vec<Rc<RefCell<StreamFake>>>,
+}
+
+impl FakeOpener {
+    /// An opener over the transcripts, in order.
+    pub fn new(transcripts: Vec<Transcript>) -> FakeOpener {
+        FakeOpener {
+            queue: transcripts.into(),
+            delivery: Delivery::AsRecorded,
+            attempts: 0,
+            links: Vec::new(),
+        }
+    }
+
+    /// Choose how the fakes hand out received events.
+    pub fn with_delivery(mut self, delivery: Delivery) -> FakeOpener {
+        self.delivery = delivery;
+        self
+    }
+
+    /// The open attempts so far, failed ones included.
+    pub fn attempts(&self) -> usize {
+        self.attempts
+    }
+
+    /// The fakes handed out so far, in order.
+    pub fn links(&self) -> &[Rc<RefCell<StreamFake>>] {
+        &self.links
+    }
+}
+
+impl Opener for FakeOpener {
+    fn open(&mut self) -> Result<Box<dyn StreamTransport>> {
+        self.attempts += 1;
+        let t = self
+            .queue
+            .pop_front()
+            .filter(|t| t.events.first() != Some(&Event::Disconnect))
+            .ok_or(IoError::Disconnected)?;
+        let fake = Rc::new(RefCell::new(t.stream_fake().with_delivery(self.delivery)));
+        self.links.push(Rc::clone(&fake));
+        Ok(Box::new(SharedFake(fake)))
     }
 }

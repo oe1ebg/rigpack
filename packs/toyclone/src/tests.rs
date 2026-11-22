@@ -815,3 +815,293 @@ mod gate_rules {
         assert!(wrong.tick(99_999).unwrap().is_empty());
     }
 }
+
+mod driver_pack {
+    //! The pack as a driver pack (ADR 0014) and the fake radio, driven here without a transport.
+
+    use rigpack_codec::volatile_spans;
+    use rigpack_proto::{
+        Action, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Outcome, Reason,
+        Refusal,
+    };
+
+    use super::blank;
+    use crate::driver::{identity, regions_of_model, TcNarrowRead, TcTamperedBackup};
+    use crate::fake_radio::{DropAt, FakeRadio};
+    use crate::gate::TcGate;
+    use crate::proto::IMAGE_LENGTH;
+
+    /// Run `m` against `radio` directly: every frame goes to the radio, every answer back. The end action.
+    fn run(m: &mut dyn Machine, radio: &mut FakeRadio) -> (Action, Option<Vec<u8>>) {
+        let mut actions = m.start(0);
+        let mut saved = None;
+        loop {
+            let mut next = Vec::new();
+            for a in actions {
+                match a {
+                    Action::Send(f) => {
+                        next = match radio.answer(&f) {
+                            Some(answer) => m.feed(&answer, 1),
+                            None if radio.connected() => m.tick(u64::MAX),
+                            None => m.disconnected(),
+                        }
+                    }
+                    Action::SaveBackup(b) => saved = Some(b),
+                    end @ (Action::Done(_) | Action::Failed(_)) => return (end, saved),
+                    _ => {}
+                }
+            }
+            actions = next;
+        }
+    }
+
+    fn id(image: &[u8]) -> Identity {
+        TcGate::identity(image).unwrap()
+    }
+
+    fn read(radio: &mut FakeRadio) -> Vec<u8> {
+        let mut m = TcGate::read_machine(&id(radio.image())).unwrap();
+        match run(&mut *m, radio).0 {
+            Action::Done(Outcome::Image(b)) => b,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn write<P: DriverPack>(radio: &mut FakeRadio, image: Vec<u8>) -> (Action, Option<Vec<u8>>) {
+        let backup = radio.image().to_vec();
+        let approved = ImagePolicy::<P>::load()
+            .unwrap()
+            .approve(&backup, image)
+            .unwrap();
+        let mut m = P::write_machine(&id(&backup), approved).unwrap();
+        run(&mut *m, radio)
+    }
+
+    fn edited(base: &[u8]) -> Vec<u8> {
+        let mut v = base.to_vec();
+        v[200] = 0x42;
+        v
+    }
+
+    #[test]
+    fn the_identity_is_model_firmware_and_layout_size() {
+        let want = [(b"TC1A", 1734), (b"TC1B", 3334), (b"TC1C", 3334)];
+        for (model, size) in want {
+            let i = identity(&blank(model)).unwrap();
+            assert_eq!(i.model.as_bytes(), model);
+            assert_eq!(i.firmware, "1.00");
+            assert_eq!(i.size, size);
+            assert_eq!(TcGate::identity(&blank(model)), Some(i));
+        }
+        // an unknown model code, no magic, a cut header
+        assert_eq!(identity(&blank(b"TC9Z")), None);
+        let mut no_magic = blank(b"TC1A");
+        no_magic[0] = b'X';
+        assert_eq!(identity(&no_magic), None);
+        assert_eq!(identity(&blank(b"TC1A")[..12]), None);
+    }
+
+    #[test]
+    fn the_regions_of_layout_a_hold_the_volatile_range_of_the_spare_region() {
+        let a = TcGate::regions(&id(&blank(b"TC1A")));
+        assert!(a.windows(2).all(|w| w[0].offset < w[1].offset));
+        let spans = volatile_spans(a);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(
+            (spans[0].region.as_str(), spans[0].offset, spans[0].size),
+            ("tc_image.spare", 1718, 4)
+        );
+        let spare = a.iter().find(|r| r.key == "tc_image.spare").unwrap();
+        assert!(
+            spare.offset <= spans[0].offset && spans[0].offset + 4 <= spare.offset + spare.size
+        );
+        let b = TcGate::regions(&id(&blank(b"TC1B")));
+        assert!(b.iter().any(|r| r.key == "tc_image.channels_b"));
+        assert!(volatile_spans(b).is_empty());
+        assert!(regions_of_model("TC9Z").is_empty());
+    }
+
+    #[test]
+    fn the_session_targets_the_model_and_bounds_the_image() {
+        let i = id(&blank(b"TC1A"));
+        let s = TcGate::session(&i);
+        assert_eq!(s.target, Some("TC1A"));
+        assert!(s.opt_ins.is_empty());
+        assert_eq!(s.bounds, &[(IMAGE_LENGTH, 1734)]);
+        let n = TcNarrowRead::session(&i);
+        assert_eq!(n.target, Some("TC1A"));
+        assert_eq!(n.bounds, &[(IMAGE_LENGTH, 512)]);
+        // the narrowed read gate refuses the block at 512
+        let gate = Gate::<TcNarrowRead>::new(GatePath::Read, &n).unwrap();
+        let block = [0x52, 0x02, 0x00, 0x01, 0x00, 0x55];
+        assert!(matches!(
+            gate.check(&block),
+            Err(Refusal::BoundExceeded { .. })
+        ));
+        assert_eq!(TcNarrowRead::identity(&blank(b"TC1A")), Some(i.clone()));
+        assert_eq!(TcNarrowRead::regions(&i).len(), TcGate::regions(&i).len());
+        assert_eq!(TcTamperedBackup::session(&i).bounds, s.bounds);
+        assert_eq!(
+            TcTamperedBackup::regions(&i).len(),
+            TcGate::regions(&i).len()
+        );
+    }
+
+    #[test]
+    fn the_machines_of_the_pack_read_and_write_the_fake_radio() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone());
+        assert_eq!(read(&mut radio), base);
+        let i = id(&base);
+        let mut m = TcNarrowRead::read_machine(&i).unwrap();
+        assert!(matches!(run(&mut *m, &mut radio).0, Action::Done(_)));
+        let (end, saved) = write::<TcGate>(&mut radio, edited(&base));
+        assert_eq!(end, Action::Done(Outcome::Completed));
+        assert_eq!(saved.as_deref(), Some(&base[..]));
+        assert_eq!(radio.image(), edited(&base));
+        let mut radio = FakeRadio::new(base.clone());
+        assert!(matches!(
+            write::<TcNarrowRead>(&mut radio, edited(&base)).0,
+            Action::Done(_)
+        ));
+    }
+
+    #[test]
+    fn the_tampered_variant_reports_another_backup() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone());
+        let (end, saved) = write::<TcTamperedBackup>(&mut radio, edited(&base));
+        assert_eq!(end, Action::Done(Outcome::Completed));
+        let saved = saved.unwrap();
+        assert_eq!(saved[0], !base[0]);
+        assert_eq!(saved[1..], base[1..]);
+        let i = id(&base);
+        assert!(TcTamperedBackup::identity(&base).is_some());
+        let mut r = TcTamperedBackup::read_machine(&i).unwrap();
+        assert!(matches!(run(&mut *r, &mut radio).0, Action::Done(_)));
+        // a tampered machine passes ticks and disconnects through
+        let backup = radio.image().to_vec();
+        let approved = ImagePolicy::<TcTamperedBackup>::load()
+            .unwrap()
+            .approve(&backup, backup.clone())
+            .unwrap();
+        let mut w = TcTamperedBackup::write_machine(&i, approved).unwrap();
+        w.start(0);
+        assert!(matches!(&w.tick(10_000)[..], [Action::Failed(f)] if f.reason == Reason::Timeout));
+        let approved = ImagePolicy::<TcTamperedBackup>::load()
+            .unwrap()
+            .approve(&backup, backup.clone())
+            .unwrap();
+        let mut w = TcTamperedBackup::write_machine(&i, approved).unwrap();
+        w.start(0);
+        assert!(w.feed(b"x", 1).is_empty());
+        assert!(
+            matches!(&w.disconnected()[..], [Action::Failed(f)] if f.reason == Reason::Disconnected)
+        );
+    }
+
+    #[test]
+    fn model_and_firmware_injections_change_the_header() {
+        let radio = FakeRadio::new(blank(b"TC1A"))
+            .with_model("TC1B")
+            .with_firmware("2.5");
+        let i = identity(radio.image()).unwrap();
+        assert_eq!((i.model.as_str(), i.firmware.as_str()), ("TC1B", "2.5"));
+        assert_eq!(&radio.image()[8..16], b"2.5     ");
+    }
+
+    #[test]
+    fn a_byte_corrupted_after_a_write_shows_in_the_next_read() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).corrupt_after_write(300);
+        write::<TcGate>(&mut radio, edited(&base));
+        let got = read(&mut radio);
+        let want = edited(&base);
+        let diff: Vec<usize> = (0..got.len()).filter(|&i| got[i] != want[i]).collect();
+        assert_eq!(diff, [300]);
+        assert_eq!(got[300], !want[300]);
+    }
+
+    #[test]
+    fn a_volatile_byte_changes_after_a_write() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).alter_volatile_after_write();
+        let at = radio.volatile_offset().unwrap();
+        assert_eq!(at, 1718);
+        write::<TcGate>(&mut radio, edited(&base));
+        let got = read(&mut radio);
+        assert_eq!(got[at], base[at].wrapping_add(1));
+        // layout b has no volatile range: nothing changes
+        let b = blank(b"TC1B");
+        assert_eq!(FakeRadio::new(b.clone()).volatile_offset(), None);
+        let mut radio = FakeRadio::new(b.clone()).alter_volatile_after_write();
+        assert!(radio.answer(b"TCEND\r\n").is_some());
+        assert_eq!(radio.image(), b);
+    }
+
+    #[test]
+    fn a_drop_during_the_write_returns_after_the_given_reopen_attempts() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).drop_at(DropAt::WriteFrame(2), Some(2));
+        let (end, _) = write::<TcGate>(&mut radio, edited(&base));
+        assert!(
+            matches!(end, Action::Failed(f) if f.reason == Reason::Disconnected && f.address == Some(256))
+        );
+        assert!(!radio.connected());
+        // only the first block was written; nothing is answered while it is gone
+        assert_eq!(radio.image()[..256], edited(&base)[..256]);
+        assert!(radio.answer(b"TC?\r\n").is_none());
+        assert!(!radio.reopen());
+        assert_eq!(radio.attempts(), 1);
+        assert!(radio.reopen());
+        assert!(radio.connected() && radio.reopen());
+        assert_eq!(radio.attempts(), 2);
+    }
+
+    #[test]
+    fn a_drop_after_the_write_can_be_for_good() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).drop_at(DropAt::AfterWrite, None);
+        let (end, _) = write::<TcGate>(&mut radio, edited(&base));
+        assert_eq!(end, Action::Done(Outcome::Completed));
+        assert!(!radio.connected());
+        assert!((0..20).all(|_| !radio.reopen()));
+        assert_eq!(radio.attempts(), 20);
+        assert_eq!(radio.image(), edited(&base));
+    }
+
+    #[test]
+    fn a_byte_changed_between_two_reads_is_seen_by_the_write_machine() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).change_before_ident(2, 300, 0x77);
+        assert_eq!(read(&mut radio), base);
+        let backup = base.clone();
+        let approved = ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(&backup, edited(&base))
+            .unwrap();
+        let mut m = TcGate::write_machine(&id(&backup), approved).unwrap();
+        let (end, saved) = run(&mut *m, &mut radio);
+        assert!(
+            matches!(end, Action::Failed(f) if f.reason == Reason::UnexpectedAnswer && f.address == Some(256))
+        );
+        assert!(saved.is_none());
+    }
+
+    #[test]
+    fn frames_the_radio_does_not_know_are_not_answered() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"));
+        for f in [
+            &b"VOL?\r"[..],
+            &[0x52, 0x00][..],
+            &[0x52, 0x00, 0x00, 0x01, 0x00, 0x00][..],
+            &[0x52, 0x10, 0x00, 0x01, 0x00, 0x63][..],
+            &[0x57, 0x00, 0x00, 0x00, 0x02, 0x01][..],
+            &[0x57, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00][..],
+        ] {
+            assert_eq!(radio.answer(f), None, "{f:02x?}");
+        }
+        assert_eq!(radio.answer(b"TC?\r\n").unwrap(), b"TCOK TC1A\r\n");
+        assert_eq!(radio.answer(b"TCEND\r\n").unwrap(), b"TCDONE\r\n");
+    }
+}

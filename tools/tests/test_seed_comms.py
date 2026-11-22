@@ -22,6 +22,13 @@ SERIAL = [
     'crates/jayt-serial/src/capture.rs',
     'crates/jayt-serial/src/hex.rs',
 ]
+DRIVER = [
+    'crates/jayt-serial/src/driver.rs',
+    'crates/jayt-serial/src/backup.rs',
+    'crates/jayt-serial/src/identity.rs',
+    'crates/jayt-serial/src/plans.rs',
+]
+PLANNED = ['crates/jayt-serial/src/live.rs']
 
 
 def seed_text():
@@ -49,9 +56,9 @@ def test_the_comms_section_names_the_seed_commit_date_and_method():
     assert 'Not seeded' in body and 'catch-up' in body and 'freeze' in body
 
 
-def test_the_mapping_has_exactly_the_five_proto_paths_and_the_six_serial_paths():
+def test_the_mapping_has_the_proto_the_serial_and_the_driver_paths():
     jayt = [p for row in comms_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(SEEDED + SERIAL)
+    assert sorted(jayt) == sorted(SEEDED + SERIAL + DRIVER + PLANNED)
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
@@ -66,11 +73,13 @@ def test_the_codec_mapping_is_not_disturbed():
     assert codec and not set(codec) & set(SEEDED)
 
 
-def test_the_unseeded_list_defers_the_driver_files():
-    body = comms_section()
-    for name in ('driver.rs', 'backup.rs', 'live.rs', 'identity.rs', 'plans.rs'):
-        assert name in body, name
-    assert 'crates/rigpack-io/src/driver' in body
+def test_the_driver_files_map_to_the_driver_and_live_is_planned():
+    rows = {p: row[1] for row in comms_rows() for p in row[0]}
+    for p in DRIVER:
+        assert rows[p] and all(r.startswith(('crates/rigpack-io/src/driver', 'crates/rigpack-proto/src/driver_pack'))
+                               for r in rows[p]), p
+    line = next(line for line in comms_section().splitlines() if '`%s`' % PLANNED[0] in line)
+    assert '| planned |' in line and rows[PLANNED[0]] == []
 
 
 def test_the_unseeded_list_is_generic_and_defers_the_gate():
@@ -83,6 +92,6 @@ def test_switchover_lists_the_seeded_paths_and_needs_no_trailer():
     text = (DOCS / 'SWITCHOVER.md').read_text(encoding='utf-8')
     body = section(text, 'Comms layer', 2)
     assert 'seeded' in body and 'part 1' in body and 'ab883f2' in body
-    for p in SEEDED:
+    for p in SEEDED + DRIVER + PLANNED:
         assert '`%s`' % p in body
     assert 'Kit-Port:' in body and 'no' in body.lower()

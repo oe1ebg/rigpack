@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 # integration tier (SPEC R16): the conformance harness over conformance/toyclone
 integration = []
+# test variants of the driver pack (a narrowing session, a write machine with a changed backup) for rigpack-io's tests
+testkit = []
 
 [dependencies]
 rigpack-spec = { path = "../../crates/rigpack-spec" }

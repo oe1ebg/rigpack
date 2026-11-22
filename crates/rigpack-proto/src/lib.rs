@@ -26,11 +26,15 @@
 //!   bytes in [`Action::Send`]; [`Gate::gate_actions`] turns them into gated frames on the path of the run.
 //! * [`write_policy`]: the image-level write policy. [`BlockClone::write`] takes only an [`ApprovedImage`], so a change
 //!   outside the writable ranges is refused before any machine or frame exists.
+//! * [`driver_pack`]: [`DriverPack`], what a pack supplies to the driver of `rigpack-io`: the identity of an image,
+//!   the read and write machine factories (a write machine only from an [`ApprovedImage`]), the gate session and the
+//!   regions of a layout.
 //!
 //! This crate defines no transport and writes to no device.
 
 pub mod action;
 pub mod block_clone;
+pub mod driver_pack;
 pub mod error;
 pub mod framer;
 pub mod gate;
@@ -44,6 +48,7 @@ pub mod testkit;
 
 pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSettings};
 pub use block_clone::{BlockClone, BlockHooks};
+pub use driver_pack::{DriverPack, Identity};
 pub use error::{ProtoError, Result};
 pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, TerminatorFramer};
 pub use gate::{

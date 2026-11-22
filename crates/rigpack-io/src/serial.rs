@@ -11,7 +11,7 @@ use rigpack_proto::{GatedFrame, Millis, Parity, TransportSettings};
 use serialport::{DataBits, SerialPort, StopBits};
 
 use crate::error::{IoError, Result};
-use crate::transport::{Control, StreamTransport};
+use crate::transport::{Control, Opener, StreamTransport};
 
 /// The read timeout until a `Control::Timeout` sets another, in milliseconds.
 pub const DEFAULT_READ_TIMEOUT_MS: Millis = 50;
@@ -144,5 +144,29 @@ impl StreamTransport for SerialTransport {
             }
             Control::Reset => Err(IoError::Unsupported("reset on a stream transport".into())),
         }
+    }
+}
+
+/// The [`Opener`] of a serial line: it opens its port path with the line settings, the first time and again after
+/// the radio went away.
+pub struct SerialOpener {
+    path: String,
+    settings: TransportSettings,
+}
+
+impl SerialOpener {
+    /// An opener of `path` with the line settings.
+    pub fn new(path: &str, settings: TransportSettings) -> SerialOpener {
+        SerialOpener {
+            path: path.to_string(),
+            settings,
+        }
+    }
+}
+
+impl Opener for SerialOpener {
+    fn open(&mut self) -> Result<Box<dyn StreamTransport>> {
+        let t = SerialTransport::open(&self.path, &self.settings)?;
+        Ok(Box::new(t))
     }
 }

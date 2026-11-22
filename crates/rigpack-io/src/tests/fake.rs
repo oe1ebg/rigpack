@@ -328,3 +328,23 @@ fn injections_are_refused_for_a_missing_send_and_after_the_start() {
     f.send(ident()).unwrap();
     assert!(f.with_injection(inject(0, InjectionKind::Drop)).is_err());
 }
+
+#[test]
+fn the_fake_opener_hands_out_one_fake_per_transcript_and_fails_on_a_disconnect() {
+    use crate::{FakeOpener, Opener};
+    let gone = Transcript::new(Kind::Stream, vec![Event::Disconnect]);
+    let mut opener =
+        FakeOpener::new(vec![gone, script(Kind::Stream)]).with_delivery(Delivery::ByByte);
+    assert!(matches!(opener.open().err(), Some(IoError::Disconnected)));
+    let mut link = opener.open().unwrap();
+    link.apply(Control::Timeout(5)).unwrap();
+    link.send(super::ident()).unwrap();
+    assert_eq!(link.recv(100).unwrap(), vec![1]);
+    assert_eq!(link.now(), 5);
+    assert!(matches!(opener.open().err(), Some(IoError::Disconnected)));
+    assert_eq!(opener.attempts(), 3);
+    assert_eq!(opener.links().len(), 1);
+    let fake = opener.links()[0].borrow();
+    assert_eq!(fake.sent().len(), 1);
+    assert_eq!(fake.read_timeout(), Some(5));
+}

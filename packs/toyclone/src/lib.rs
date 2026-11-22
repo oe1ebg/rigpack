@@ -10,6 +10,9 @@
 //!   defined once in `spec/protocol.json`, each behind the gate of its path; a write goes through the image policy.
 //! * `gate`: the gate pack type [`gate::TcGate`]: the rules and the image policy of `spec/protocol.json`, one
 //!   refinement (backlight codes) and one resolver (the vendor bytes of the backup's layout).
+//! * `driver`: the pack as a [`rigpack_proto::DriverPack`] for the driver of `rigpack-io` (identity, machine
+//!   factories, gate session, regions).
+//! * `fake_radio`: a stateful, sans-IO fake TC-1 for the driver's tests, with error injection.
 //! * `tc_container` (`.tcx`): a header (magic `TOYC`, container version, model code, tool version), a 192-byte
 //!   blob, the embedded image and a u16 sum.
 
@@ -19,6 +22,8 @@ use rigpack_codec::format::walker::Codec;
 use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, Spec};
 
 mod digits;
+pub mod driver;
+pub mod fake_radio;
 mod formats;
 pub mod gate;
 pub mod image;
