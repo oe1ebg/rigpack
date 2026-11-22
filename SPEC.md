@@ -96,7 +96,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 ## Constraints
 
-- Rust stable `1.99.1` (`rust-toolchain.toml`), edition 2021, `clippy -D warnings`, `rustfmt`. Errors through `thiserror`, each with an offset and a region name.
+- Rust stable `1.100.0` (`rust-toolchain.toml`), edition 2021, `clippy -D warnings`, `rustfmt`. Errors through `thiserror`, each with an offset and a region name.
 - Licence MIT OR Apache-2.0.
 - TypeScript strict, ESM only. Python 3.9+ API, abi3 wheels. Python text I/O always names its encoding.
 - Python tooling through uv only. JS through pnpm.
