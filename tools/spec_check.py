@@ -305,6 +305,27 @@ def check_protocol(proto, where, problems):
                 problems.append('%s: block_plan.%s: range at %d overlaps another range' % (at, direction, s2))
     for problem in protocol_gate.problems(proto):
         problems.append('%s: %s' % (at, problem))
+    check_usb(proto.get('usb'), at, problems)
+
+
+def check_usb(usb, at, problems):
+    """The usb object of protocol.json (schema 0.3.0): the OUT endpoint has the direction bit clear, the IN endpoint
+    has it set, both have an endpoint number of 1..15, and the IN buffer holds at least one byte. The schema checks the
+    same ranges; the explicit check names usb and the member in plain words (rigpack-proto refuses the same cases)."""
+    if not isinstance(usb, dict):
+        return
+    for member, bit in (('endpoint_out', 0), ('endpoint_in', 0x80)):
+        value = usb.get(member)
+        if not isinstance(value, int) or isinstance(value, bool):
+            continue
+        if value & 0x80 != bit:
+            problems.append('%s: usb.%s 0x%02x must have the direction bit %s'
+                            % (at, member, value, 'set' if bit else 'clear'))
+        if not 1 <= value & 0x0F <= 15:
+            problems.append('%s: usb.%s 0x%02x has an endpoint number outside 1..15' % (at, member, value))
+    size = usb.get('in_buffer_size')
+    if isinstance(size, int) and size < 1:
+        problems.append('%s: usb.in_buffer_size must be at least 1' % at)
 
 
 def check_pack(pack_dir, schemas, registry, versions, problems):

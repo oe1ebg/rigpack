@@ -37,6 +37,26 @@ pub enum IoError {
         #[source]
         source: std::io::Error,
     },
+    /// No USB device matched the declared vendor and product id after the bounded searches.
+    #[error("device-not-found: no USB device {vendor_id:04x}:{product_id:04x} after {attempts} search(es)")]
+    DeviceNotFound {
+        /// The declared vendor id.
+        vendor_id: u16,
+        /// The declared product id.
+        product_id: u16,
+        /// The number of searches made.
+        attempts: u32,
+    },
+    /// More than one USB device matched; nothing was opened.
+    #[error("device-ambiguous: {count} USB devices match {vendor_id:04x}:{product_id:04x}; nothing was opened")]
+    AmbiguousDevice {
+        /// The declared vendor id.
+        vendor_id: u16,
+        /// The declared product id.
+        product_id: u16,
+        /// How many devices matched.
+        count: usize,
+    },
     /// A transcript, a capture or an injection is invalid.
     #[error("transcript event {event}: {message}")]
     Transcript {

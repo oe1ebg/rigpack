@@ -24,6 +24,9 @@ base64 = "0.23.1"
 # the serial transport of rigpack-io (same crate and version as jayt). No default features: no libudev, no system
 # library. Licence MPL-2.0: one exception in deny.toml
 serialport = { version = "=4.10.1", default-features = false }
+# the USB packet transport of rigpack-io, behind its off-by-default `usb` feature (ADR 0013): pure Rust, no
+# system library. Licence MIT OR Apache-2.0
+nusb = { version = "=0.2.9", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

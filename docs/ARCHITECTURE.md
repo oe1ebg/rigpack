@@ -47,3 +47,23 @@ a machine takes events (`start`, `feed`, `tick`, `disconnected`, with the time p
 `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, `Configure`). A `Send` carries plain frame bytes. The gate, which
 alone may turn them into transport values, is the next change.
 
+## USB packet transport
+
+`rigpack-io` has a `usb` cargo feature, off by default; without it the crate does not depend on `nusb` (`tools/ci.sh`
+fails when the default dependency tree contains it). With it, `usb/` holds:
+
+- `UsbPacketTransport` (a `PacketTransport`): a `GatedFrame` is one bulk OUT transfer, one receive is one bulk IN
+  transfer. A zero-length packet is sent only when `zero_length_packets` is set and the frame is a non-zero multiple of
+  the endpoint's max packet size; a received zero-length packet is an empty packet. A disconnect ends the transport.
+- `UsbOpener` (a `PacketOpener`, `transport.rs`): finds the device by the declared vendor and product id (P13), refuses
+  more than one match, claims the interface and, when the device went away, re-finds it by its match (not its old bus
+  address) within the declared `reenumeration` bounds, waiting on the injected `Clock` before each search. Packet
+  sessions and the connection of the opener to the driver come with toypacket (P15 stays partial).
+- `UsbAdapter`: maps the typed `Control` values to typed `UsbOperation`s (configuration, claim, reset, timeout).
+  The kit has one adapter, `PlainUsb`, which refuses `Line` and `ModemLines`. A bridge chip's adapter is compiled into
+  the product or pack that needs it; the kit holds none. No public item takes raw bytes to send or the request, value,
+  index or data of a control transfer.
+- A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
+  (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
+
+The settings come from the optional `usb` object of `protocol.json` (schema 0.3.0, `UsbSettings` in `rigpack-proto`).

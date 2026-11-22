@@ -11,6 +11,8 @@ mod fake;
 mod hex;
 mod serial;
 mod transcript;
+#[cfg(feature = "usb")]
+mod usb;
 
 /// A frame the toyclone read gate admits (the ident request).
 pub(crate) fn ident() -> GatedFrame {

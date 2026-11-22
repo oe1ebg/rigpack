@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 # integration tier (SPEC R16): the toyclone sequences over the fakes, through a test-only harness
 integration = []
+# the USB packet transport (ADR 0013). Off by default: the default build does not depend on nusb
+usb = ["dep:nusb"]
 
 [dependencies]
 rigpack-proto = { path = "../rigpack-proto" }
@@ -19,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 serialport.workspace = true
+nusb = { workspace = true, optional = true }
 
 [dev-dependencies]
 rigpack-pack-toyclone = { path = "../../packs/toyclone", features = ["testkit"] }

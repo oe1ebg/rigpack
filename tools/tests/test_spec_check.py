@@ -393,3 +393,60 @@ def test_overlapping_policy_ranges_and_ranges_beyond_the_image_are_refused(tree)
                   'the writable range overlaps the preserved range header')
     _gate_problem(tree, lambda d: d['image_policy']['writable'][1].update(length=37), 'trailer',
                   'the range 1698..1735 leaves the 1734-byte image')
+
+
+# ---------------------------------------------------------------------------------------- usb settings (0.3.0)
+
+def made_up_usb():
+    """A made-up usb object: ids and endpoints are guesses [?] and name no device."""
+    return {'match': {'vendor_id': 0x1234, 'product_id': 0x5678}, 'interface': 0, 'endpoint_out': 0x02,
+            'endpoint_in': 0x81, 'in_buffer_size': 64, 'send_timeout_ms': 500, 'recv_timeout_ms': 500,
+            'zero_length_packets': True, 'reset_on_start': False,
+            'reenumeration': {'attempts': 3, 'interval_ms': 200}, 'evidence': '?', 'source': ['capture']}
+
+
+def with_usb(tree, edit=lambda u: None):
+    usb = made_up_usb()
+    edit(usb)
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(usb=usb))
+    return problems_of(tree)
+
+
+def test_toyclone_declares_0_3_0_and_has_no_usb_object(tree):
+    doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
+    assert doc['schema_version'] == '0.3.0' and 'usb' not in doc
+
+
+def test_a_valid_usb_object_passes(tree):
+    assert with_usb(tree) == []
+
+
+@pytest.mark.parametrize('edit, member', [
+    (lambda u: u.update(endpoint_in=0x01), 'endpoint_in'),
+    (lambda u: u.update(endpoint_out=0x82), 'endpoint_out'),
+    (lambda u: u['match'].update(vendor_id=70000), 'vendor_id'),
+    (lambda u: u.update(surprise=1), 'surprise'),
+    (lambda u: u.update(in_buffer_size=0), 'in_buffer_size'),
+])
+def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
+    found = with_usb(tree, edit)
+    assert any('usb' in x and member in x for x in found), found
+
+
+def test_the_explicit_usb_check_names_each_member():
+    found = []
+    sc.check_usb({'endpoint_out': 0x82, 'endpoint_in': 0x01, 'in_buffer_size': 0}, 'p', found)
+    sc.check_usb({'endpoint_out': 0x80, 'endpoint_in': 0x80}, 'p', found)
+    sc.check_usb({'endpoint_out': True}, 'p', found)
+    sc.check_usb(None, 'p', found)
+    text = '\n'.join(found)
+    for part in ('usb.endpoint_out 0x82 must have the direction bit clear',
+                 'usb.endpoint_in 0x01 must have the direction bit set',
+                 'usb.in_buffer_size must be at least 1', 'usb.endpoint_out 0x80 has an endpoint number outside 1..15'):
+        assert part in text, part
+
+
+def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.0' in x
+               for x in problems_of(tree))

@@ -109,3 +109,10 @@ pub trait Opener {
     /// Open the line. An error is a failed attempt.
     fn open(&mut self) -> Result<Box<dyn StreamTransport>>;
 }
+
+/// Opens a packet transport: the first time, and again after the device went away. The USB opener finds the device
+/// by its declared match and re-finds it within the declared bounds (ADR 0013).
+pub trait PacketOpener {
+    /// Open the device. An error is a failed attempt.
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>>;
+}

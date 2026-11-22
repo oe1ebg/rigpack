@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::action::{Millis, TransportSettings};
 use crate::error::{ProtoError, Result};
+use crate::usb_settings::UsbSettings;
 
 /// The kit schema that `protocol.json` follows.
 pub const SCHEMA: &str = "protocol.schema.json";
@@ -222,6 +223,7 @@ pub struct Protocol {
     sequences: Vec<SequenceDef>,
     items: Vec<ItemDef>,
     plan: Option<BlockPlan>,
+    usb: Option<UsbSettings>,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -279,6 +281,7 @@ impl Protocol {
                 write: blocks("block_plan.write", &p.write, p.block_size, p.image_size)?,
             }),
         };
+        let usb = UsbSettings::from_protocol(v)?;
         Ok(Protocol {
             transport: f.transport,
             framings: f.framings,
@@ -286,7 +289,13 @@ impl Protocol {
             sequences: f.sequences,
             items: f.items,
             plan,
+            usb,
         })
+    }
+
+    /// The USB settings, when the spec has a `usb` object.
+    pub fn usb(&self) -> Option<&UsbSettings> {
+        self.usb.as_ref()
     }
 
     /// A framing by key.
