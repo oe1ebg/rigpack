@@ -64,7 +64,7 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 | Oracles | - | decided | the kit has none and references none; both products' deny lists run in its hooks | owner, round 3 |
 | Safety invariants | - | decided | the kit enforces them; packs supply the rules | owner, round 3 |
 | Visibility | - | decided | private now, public with jayt and the Hytera product | owner |
-| Python reference gate twin | - | open | | owner, before K2 |
+| Python reference gate twin | - | decided | yes: Python reference gate in tools/ plus a fixed-seed differential corpus (R9, K2) | owner, 2026-11-22 |
 | USB crate and browser USB | - | open | builder proposes in an ADR | builder, K2 |
 
 ## Rounds
@@ -86,3 +86,4 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 - ADRs 0010 and 0011 accepted by the owner (2026-11-22).
 - F23 ported (2026-11-22): region `volatile` byte ranges, fields schema 0.1.2 (additive; 0.1.0 and 0.1.1 dictionaries stay valid). `rigpack-spec` refuses empty, zero-size, out-of-region, unordered and overlapping ranges at load. `rigpack-codec` gives `volatile_spans` for the K2 read-back compare (R10), which is not built here. Decisions: range offsets are relative to the region; touching ranges are allowed; a variable-size region (size 0) cannot carry volatile ranges. toyclone has one made-up range in the spare region of layout a; fixtures are unchanged.
 - Detect and check-report schemas ported (2026-11-22): `detect.schema.json` and `check_report.schema.json` 0.1.0 describe what `rigpack-codec` returns; the check report gains `ok` (no error finding; no strict mode yet). Left out: `image_state` and `sd_kind` (radio-specific, general form is `attributes`), the CLI line shapes with `file` (R13, K3), absent-keys-as-null and strict-mode `ok` (R12, K3). Optional detect keys stay absent when they do not apply. Conformance sidecars are expected-value subsets and are not validated against the detect schema.
+- Q1 decided by the owner (2026-11-22): the kit keeps a Python reference gate twin in `tools/` with a fixed-seed differential corpus. Applied in SPEC Q1 (closed), R9 (acceptance) and the K2 plan row.
