@@ -668,11 +668,15 @@ fn volatile_ranges_are_checked_at_load() {
     // (a) empty: refused by the schema or the loader, naming the file or the region.
     let e = err(with_volatile(json!([])));
     assert!(
-        e.contains("fields.json") || e.contains("demo_image.body"),
+        e.contains("demo_image.body") && e.contains("no ranges"),
         "{e}"
     );
     // (b) size 0, schema or loader.
-    assert!(err(with_volatile(json!([range(3, 0, "z")]))).contains("fields.json"));
+    let e = err(with_volatile(json!([range(3, 0, "z")])));
+    assert!(
+        e.contains("demo_image.body") && e.contains("offset 3") && e.contains("\"z\""),
+        "{e}"
+    );
     // (c) past the end of the region (size 12).
     let e = err(with_volatile(json!([range(10, 3, "far")])));
     assert!(

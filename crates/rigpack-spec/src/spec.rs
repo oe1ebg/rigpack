@@ -390,6 +390,35 @@ pub struct Spec {
     residual: HashMap<String, Vec<u8>>,
 }
 
+/// Before the schema check: an empty `ranges` list or a size-0 range is refused here so that the error names the
+/// region and the offset, as every other `volatile` refusal does. Shapes this does not recognise go on to the schema.
+fn precheck_volatile(fields: &Value) -> Result<()> {
+    let Some(regions) = fields.get("regions").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for r in regions {
+        let (Some(key), Some(ranges)) = (
+            r.get("key").and_then(Value::as_str),
+            r.pointer("/volatile/ranges").and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        if ranges.is_empty() {
+            return Err(Error::Spec(format!("region {key}: volatile has no ranges")));
+        }
+        for g in ranges {
+            if g.get("size").and_then(Value::as_u64) == Some(0) {
+                let name = g.get("name").and_then(Value::as_str).unwrap_or("");
+                let off = g.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                return Err(Error::Spec(format!(
+                    "region {key}: volatile range {name:?} at offset {off} has size 0"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refuse `volatile` ranges that are empty, zero-sized, outside the region, unordered or overlapping (F23).
 pub(crate) fn check_volatile(r: &Region, v: &Volatile) -> Result<()> {
     let bad = |m: String| Err(Error::Spec(format!("region {}: volatile {m}", r.key)));
@@ -478,6 +507,9 @@ impl Spec {
         }
         for (file, schema_name) in schema::DICTIONARY_SCHEMAS {
             let Some(v) = raw.get(file) else { continue };
+            if *file == "fields.json" {
+                precheck_volatile(v)?;
+            }
             schema::validate(schema_name, v, file)?;
             let declared = v["schema_version"].as_str().unwrap_or_default();
             schema::check_schema_version(declared, schema_name, file)?;
