@@ -72,6 +72,7 @@ The freeze and the switchover steps per layer are in [SWITCHOVER.md](SWITCHOVER.
 - Schemas: `fields` (`empty_text`, `count_from`, region `doc_form`, `bit_order: msb0`), `version` (`models`) and
   `document` (`b64z` in an `unknown_hex` entry) moved to 0.1.1. Dictionaries that say 0.1.0 stay valid (before 1.0 the
   minor must match, the patch may differ).
+- Schema `protocol` moved to 0.1.1 for the sequence `hints` (operator hints). Dictionaries at 0.1.0 stay valid.
 - Schema `fields` moved to 0.1.2 for the region `volatile` object (F23). Dictionaries at 0.1.0 and 0.1.1 stay valid.
 
 ## Radio-flavoured behaviour that was changed
@@ -159,6 +160,7 @@ the framers and the protocol schema. The gate, the write policy and the I/O crat
 | --- | --- | --- |
 | `crates/jayt-core/src/protocol/frames.rs` | `crates/rigpack-proto/src/framer.rs`, `crates/rigpack-proto/src/plan.rs` | The per-radio frame codecs were dropped. What stays is the idea of a frame cut from a byte stream: three pluggable framers (terminator, length-prefixed, fixed-size) chosen by the spec's `framing` entry. |
 | `crates/jayt-core/src/protocol/mod.rs` | `crates/rigpack-proto/src/lib.rs` | Module list and re-exports. The `gate` module and its re-exports are left out until the gate change. |
+| (new, no jayt source) | `crates/rigpack-proto/src/error.rs` | New file. The error type `ProtoError` of the comms layer (plan loading and machine failures). |
 | `crates/jayt-core/src/protocol/session/mod.rs` | `crates/rigpack-proto/src/action.rs`, `crates/rigpack-proto/src/machine.rs` | The `Machine` trait and the actions. `Send` carries plain frame bytes (jayt's `Sent` is made by the gate); `Wait` is a deadline on the caller's clock instead of a countdown; `Configure` replaces the baud action; the backup is `SaveBackup` without a callback. Failure reasons are a closed enum with stable codes. |
 | `crates/jayt-core/src/protocol/session/io.rs` | `crates/rigpack-proto/src/machine.rs`, `crates/rigpack-proto/src/block_clone.rs`, `crates/rigpack-proto/src/live_memory.rs` | The shared core (framer, the wait in force, the way a run ends) and two generic machine kinds. The per-radio flows became pack hooks. |
 | `crates/jayt-core/src/protocol/session/params.rs` | `crates/rigpack-proto/src/plan.rs`, `spec/schema/protocol.schema.json`, `packs/toyclone/spec/protocol.json` | Timings and plans are read from `protocol.json` (kit schema 0.1.0) and validated at load. Nothing is searched by the text of a step. |

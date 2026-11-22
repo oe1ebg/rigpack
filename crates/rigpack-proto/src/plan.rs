@@ -105,6 +105,9 @@ pub struct SequenceDef {
     pub steps: Vec<String>,
     /// The answer text that means the radio refused a command (live sequences).
     pub nak: Option<String>,
+    /// Operator hints: what the person at the radio does, in order, while the sequence runs.
+    #[serde(default)]
+    pub hints: Vec<String>,
 }
 
 /// A live item.

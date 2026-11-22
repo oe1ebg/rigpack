@@ -144,26 +144,36 @@ fn check_outcome(name: &str, seq: &Value, actions: &[Action]) {
     }
 }
 
-fn sequences() -> Vec<(String, Value)> {
-    let mut v: Vec<(String, Value)> = fs::read_dir(root().join("proto"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-        .map(|p| {
-            (
-                p.file_stem().unwrap().to_string_lossy().into_owned(),
-                json_file(&p),
-            )
-        })
+/// The sequence files named by `conformance/MANIFEST.json` (the manifest is the list, not the directory).
+fn manifest_names() -> Vec<String> {
+    let m = json_file(&root().join("../MANIFEST.json"));
+    let files = m.get("files").unwrap_or(&m).as_object().unwrap();
+    let mut names: Vec<String> = files
+        .keys()
+        .filter_map(|k| k.strip_prefix("toyclone/proto/"))
+        .filter_map(|k| k.strip_suffix(".json"))
+        .map(str::to_string)
         .collect();
-    v.sort_by(|a, b| a.0.cmp(&b.0));
-    v
+    names.sort();
+    names
+}
+
+fn sequences() -> Vec<(String, Value)> {
+    manifest_names()
+        .into_iter()
+        .map(|n| {
+            let seq = json_file(&root().join(format!("proto/{n}.json")));
+            (n, seq)
+        })
+        .collect()
 }
 
 #[test]
 fn every_recorded_sequence_is_reproduced_whatever_the_chunking() {
     let all = sequences();
-    assert_eq!(all.len(), 9, "the recorded sequences");
+    assert!(!all.is_empty(), "the manifest lists no sequences");
+    let on_disk = fs::read_dir(root().join("proto")).unwrap().count();
+    assert_eq!(all.len(), on_disk, "the manifest and the directory agree");
     for (name, seq) in &all {
         let recorded_chunks = replay(name, seq, false);
         check_outcome(name, seq, &recorded_chunks);
@@ -208,4 +218,45 @@ fn the_clone_sequences_cover_the_whole_image() {
         .count();
     assert_eq!(n, 1 + 7);
     assert_eq!(file("files/image_a_basic.tcimg").len(), 1734);
+}
+
+#[test]
+fn a_changed_byte_in_an_expected_frame_fails_the_replay() {
+    let all = sequences();
+    let mut seq = all
+        .iter()
+        .find(|(n, _)| n == "clone_read")
+        .unwrap()
+        .1
+        .clone();
+    let ev = seq["events"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e.get("send").is_some())
+        .unwrap();
+    let mut hex = ev["send"].as_str().unwrap().to_string();
+    let first = if hex.starts_with('0') { "1" } else { "0" };
+    hex.replace_range(0..1, first);
+    ev["send"] = Value::String(hex);
+    let broken = std::panic::catch_unwind(|| replay("mutant", &seq, false));
+    assert!(broken.is_err(), "a changed frame must fail the comparison");
+}
+
+#[test]
+fn the_clone_sequences_carry_operator_hints() {
+    let spec = json_file(&root().join("../../packs/toyclone/spec/protocol.json"));
+    for key in ["clone_read", "clone_write"] {
+        let seq = spec["sequences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == key)
+            .unwrap();
+        let hints = seq["hints"].as_array().unwrap();
+        assert!(!hints.is_empty(), "{key}: operator hints");
+        assert!(hints
+            .iter()
+            .all(|h| h.as_str().is_some_and(|t| !t.is_empty())));
+    }
 }

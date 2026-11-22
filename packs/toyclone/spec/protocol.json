@@ -184,6 +184,11 @@
     "ident",
     "read_block"
    ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends."
+   ],
    "evidence": "?",
    "source": [
     "capture"
@@ -197,6 +202,11 @@
     "read_block",
     "write_block",
     "end"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Keep the cable in place until the end frame is acknowledged."
    ],
    "evidence": "?",
    "source": [
