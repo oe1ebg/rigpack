@@ -19,8 +19,16 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/check.schema.json"),
     ),
     (
+        "check_report.schema.json",
+        include_str!("../../../spec/schema/check_report.schema.json"),
+    ),
+    (
         "common.schema.json",
         include_str!("../../../spec/schema/common.schema.json"),
+    ),
+    (
+        "detect.schema.json",
+        include_str!("../../../spec/schema/detect.schema.json"),
     ),
     (
         "document.schema.json",

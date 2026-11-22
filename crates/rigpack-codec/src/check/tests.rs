@@ -341,3 +341,92 @@ fn helpers() {
     assert_eq!(hx("0aff"), [10, 255]);
     assert!(codes::ALL.contains(&codes::ROUND_TRIP) && codes::ALL.len() == 8);
 }
+
+fn finding(sev: Severity, offset: Option<usize>, path: Option<&str>) -> Finding {
+    let mut f = Finding::new("bad-value", sev, "rule_a", offset, "settings", "m");
+    f.path = path.map(String::from);
+    f
+}
+
+fn check_report_valid(r: &Report) -> rigpack_spec::Result<()> {
+    rigpack_spec::schema::validate(
+        "check_report.schema.json",
+        &serde_json::to_value(r).unwrap(),
+        "report",
+    )
+}
+
+/// REQ-3 (R6): `ok` is true exactly when no finding has severity error.
+#[test]
+fn ok_means_no_error_finding_and_is_serialised() {
+    let empty = Report::default();
+    assert!(empty.ok());
+    assert_eq!(serde_json::to_value(&empty).unwrap()["ok"], true);
+    let warn = finish(
+        vec![finding(Severity::Warning, Some(3), None)],
+        vec![],
+        Some("f".into()),
+    );
+    assert!(warn.ok());
+    assert_eq!(serde_json::to_value(&warn).unwrap()["ok"], true);
+    let err = finish(
+        vec![
+            finding(Severity::Warning, Some(3), None),
+            finding(Severity::Error, Some(4), None),
+        ],
+        vec![],
+        Some("f".into()),
+    );
+    assert!(!err.ok());
+    assert_eq!(err.ok(), err.errors() == 0);
+    assert_eq!(serde_json::to_value(&err).unwrap()["ok"], false);
+}
+
+/// REQ-5 (R16, R3, R6): unit tier, reports validate against the schema.
+#[test]
+fn serialised_reports_follow_the_check_report_schema() {
+    // a file report with error and warning findings and notes
+    let file = finish(
+        vec![
+            finding(Severity::Error, Some(4), None),
+            finding(Severity::Warning, Some(9), None),
+        ],
+        vec!["round-trip skipped: the file has errors".into()],
+        Some("demo_image".into()),
+    );
+    check_report_valid(&file).unwrap();
+    // a document report: no format, a finding with a path and no offset
+    let doc = finish(
+        vec![finding(Severity::Error, None, Some("$.settings.x"))],
+        vec![],
+        None,
+    );
+    check_report_valid(&doc).unwrap();
+    assert!(serde_json::to_value(&doc).unwrap()["format"].is_null());
+    check_report_valid(&Report::default()).unwrap();
+    // a real check of the demo image
+    check_report_valid(&KIT.check(&demo_image()).unwrap()).unwrap();
+}
+
+#[test]
+fn malformed_reports_fail_the_check_report_schema() {
+    let v = serde_json::to_value(finish(
+        vec![finding(Severity::Error, Some(4), None)],
+        vec![],
+        Some("f".into()),
+    ))
+    .unwrap();
+    let check = |v: &serde_json::Value| {
+        rigpack_spec::schema::validate("check_report.schema.json", v, "report")
+    };
+    check(&v).unwrap();
+    let mut no_ok = v.clone();
+    no_ok.as_object_mut().unwrap().remove("ok");
+    assert!(check(&no_ok).is_err());
+    let mut extra = v.clone();
+    extra["file"] = json!("x");
+    assert!(check(&extra).is_err());
+    let mut bad = v.clone();
+    bad["findings"][0]["severity"] = json!("fatal");
+    assert!(check(&bad).is_err());
+}

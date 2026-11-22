@@ -105,7 +105,7 @@ impl Finding {
 }
 
 /// The result of a check: the findings, ordered, and the notes (rules that were not evaluated, with the reason).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     /// The format key the input was identified as (`None` for a document).
     pub format: Option<String>,
@@ -113,7 +113,25 @@ pub struct Report {
     pub notes: Vec<String>,
 }
 
+/// The JSON form (`check_report.schema.json`): `ok` is computed from the findings, so it cannot disagree with them.
+impl Serialize for Report {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = s.serialize_struct("Report", 4)?;
+        st.serialize_field("format", &self.format)?;
+        st.serialize_field("findings", &self.findings)?;
+        st.serialize_field("notes", &self.notes)?;
+        st.serialize_field("ok", &self.ok())?;
+        st.end()
+    }
+}
+
 impl Report {
+    /// True when no finding has severity error (there is no strict mode in the kit yet).
+    pub fn ok(&self) -> bool {
+        self.errors() == 0
+    }
+
     /// Number of findings of severity error.
     pub fn errors(&self) -> usize {
         self.findings
