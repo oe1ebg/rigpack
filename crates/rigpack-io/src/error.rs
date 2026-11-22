@@ -69,3 +69,166 @@ impl IoError {
         }
     }
 }
+
+/// Why the driver refused or ended a write (SPEC R10, `docs/SAFETY.md`). Every variant has a stable code
+/// ([`DriverError::code`]); a variant with an offset, a region, a step or an address names them.
+#[derive(Debug, Error)]
+pub enum DriverError {
+    /// The pack cannot tell the model of the image.
+    #[error("image-unknown: the pack cannot tell the model of the image")]
+    ImageUnknown,
+    /// The image does not have the size of its model's read plan.
+    #[error("image-size-plan: the image has {image} bytes, the plan of model {model} has {plan}")]
+    ImageSizePlan {
+        /// The model of the image.
+        model: String,
+        /// The length of the image.
+        image: usize,
+        /// The size of the plan.
+        plan: usize,
+    },
+    /// A live write without a backup directory (none given, missing, or not a directory).
+    #[error("backup-dir-missing: a live write needs an existing backup directory (got {path:?})")]
+    BackupDirMissing {
+        /// The path given, if any.
+        path: Option<std::path::PathBuf>,
+    },
+    /// A machine ended its run with a failure.
+    #[error("machine-failed: {session} session: {failure}")]
+    MachineFailed {
+        /// The session (`backup`, `write` or `read-back`).
+        session: &'static str,
+        /// The failure: reason, step, block address or item.
+        failure: rigpack_proto::Failure,
+    },
+    /// The gate refused a frame; no frame of its batch was sent.
+    #[error("gate-refused: on the {path} path: {refusal}")]
+    GateRefused {
+        /// The path of the session.
+        path: rigpack_proto::GatePath,
+        /// The refusal.
+        refusal: rigpack_proto::Refusal,
+    },
+    /// The radio's backup is of another model.
+    #[error("model-mismatch: the radio holds model {radio}, the image is for model {image}")]
+    ModelMismatch {
+        /// The model of the backup.
+        radio: String,
+        /// The model of the image.
+        image: String,
+    },
+    /// The radio's backup has another firmware.
+    #[error("firmware-mismatch: the radio has firmware {radio}, the image firmware {image}")]
+    FirmwareMismatch {
+        /// The firmware of the backup.
+        radio: String,
+        /// The firmware of the image.
+        image: String,
+    },
+    /// The radio's backup has another size.
+    #[error("size-mismatch: the radio's image has {radio} bytes, the image {image}")]
+    SizeMismatch {
+        /// The size of the backup (its length, or the size of its identity).
+        radio: usize,
+        /// The size of the image.
+        image: usize,
+    },
+    /// The pack cannot tell the model of the radio's backup.
+    #[error("backup-unknown: the pack cannot tell the model of the radio's backup")]
+    BackupUnknown,
+    /// A file of the backup's name exists with other content; it was not overwritten.
+    #[error("backup-exists-different: {path} exists with other content")]
+    BackupExistsDifferent {
+        /// The file.
+        path: std::path::PathBuf,
+    },
+    /// The image policy refused the image (it names the offset and the region).
+    #[error("policy-refused: {0}")]
+    PolicyRefused(rigpack_proto::PolicyRefusal),
+    /// The backup a write machine holds is not the backup the driver saved.
+    #[error(
+        "backup-digest: the write session's backup has SHA-256 {got}, the saved backup {saved}"
+    )]
+    BackupDigest {
+        /// The digest of the saved backup.
+        saved: String,
+        /// The digest of the write machine's backup.
+        got: String,
+    },
+    /// The transport reported a disconnect during the write session; the driver ended it, whatever the write
+    /// machine answered. Nothing is retried or sent again.
+    #[error("write-disconnected: {failure}")]
+    WriteDisconnected {
+        /// The failure of the write machine (step and block address).
+        failure: rigpack_proto::Failure,
+    },
+    /// After a disconnect on a read path (the backup or the read-back), the machine answered with frames instead
+    /// of its failure. The driver sent none of them and ended the session.
+    #[error("send-after-disconnect: the {session} session's machine answered a disconnect with {frames} frame(s); none was sent")]
+    SendAfterDisconnect {
+        /// The session (`backup` or `read-back`).
+        session: &'static str,
+        /// The frames the machine asked to send.
+        frames: usize,
+    },
+    /// The radio did not come back for the read-back.
+    #[error("reconnect-exhausted: no connection after {attempts} attempts")]
+    ReconnectExhausted {
+        /// The attempts made.
+        attempts: u32,
+    },
+    /// The read-back differs from the approved image outside the volatile ranges.
+    #[error("readback-mismatch: byte {offset:#06x} in {region}: expected {expected:#04x}, read {read:#04x}")]
+    ReadbackMismatch {
+        /// The offset of the first differing byte.
+        offset: usize,
+        /// The region that holds it.
+        region: String,
+        /// The approved byte.
+        expected: u8,
+        /// The byte read back.
+        read: u8,
+    },
+    /// The pack could not build a machine, a gate or its image policy.
+    #[error("pack: {0}")]
+    Pack(rigpack_proto::ProtoError),
+    /// The transport failed (other than a disconnect, which ends the session with its own code).
+    #[error("io: {0}")]
+    Io(IoError),
+    /// A backup file could not be read or written.
+    #[error("backup-io: {path}: {source}")]
+    BackupIo {
+        /// The file.
+        path: std::path::PathBuf,
+        /// The cause.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl DriverError {
+    /// The stable code of the error.
+    pub fn code(&self) -> &'static str {
+        match self {
+            DriverError::ImageUnknown => "image-unknown",
+            DriverError::ImageSizePlan { .. } => "image-size-plan",
+            DriverError::BackupDirMissing { .. } => "backup-dir-missing",
+            DriverError::MachineFailed { .. } => "machine-failed",
+            DriverError::GateRefused { .. } => "gate-refused",
+            DriverError::ModelMismatch { .. } => "model-mismatch",
+            DriverError::FirmwareMismatch { .. } => "firmware-mismatch",
+            DriverError::SizeMismatch { .. } => "size-mismatch",
+            DriverError::BackupUnknown => "backup-unknown",
+            DriverError::BackupExistsDifferent { .. } => "backup-exists-different",
+            DriverError::PolicyRefused(_) => "policy-refused",
+            DriverError::BackupDigest { .. } => "backup-digest",
+            DriverError::WriteDisconnected { .. } => "write-disconnected",
+            DriverError::SendAfterDisconnect { .. } => "send-after-disconnect",
+            DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
+            DriverError::ReadbackMismatch { .. } => "readback-mismatch",
+            DriverError::Pack(_) => "pack",
+            DriverError::Io(_) => "io",
+            DriverError::BackupIo { .. } => "backup-io",
+        }
+    }
+}

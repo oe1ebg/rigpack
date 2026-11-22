@@ -1,0 +1,17 @@
+{
+ "description": "After the write the radio is gone for two reopen attempts, then read back equal. Session 4: reopen.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": "toyclone/files/image_a_edit.tcimg",
+  "path": "read",
+  "scenario": "reconnect_then_read_back",
+  "session": "reopen"
+ },
+ "events": [
+  {
+   "disconnect": true
+  }
+ ],
+ "schema_version": "0.1.0"
+}

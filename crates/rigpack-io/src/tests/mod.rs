@@ -6,6 +6,7 @@ use rigpack_proto::{GatePath, GatedFrame, Parity, TransportSettings};
 use crate::{Event, Kind, Transcript};
 
 mod capture;
+mod driver;
 mod fake;
 mod hex;
 mod serial;

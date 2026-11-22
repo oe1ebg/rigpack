@@ -1,6 +1,6 @@
 # Safety invariants
 
-rigpack enforces these invariants for every product and every pack. They are hard rules. `AGENTS.md` repeats them for agents. Gate and write behaviour are specified in `SPEC.md` (R9, R10) and ADR 0012. The gate and the image write policy are in `rigpack-proto` (K2); the driver rules (3 to 7) come with `rigpack-io`.
+rigpack enforces these invariants for every product and every pack. They are hard rules. `AGENTS.md` repeats them for agents. Gate and write behaviour are specified in `SPEC.md` (R9, R10) and ADR 0012. The gate and the image write policy are in `rigpack-proto` (K2); the driver rules (3 to 7) are in the driver of `rigpack-io` (see [The driver](#the-driver)).
 
 ## What rigpack owns and what a pack owns
 
@@ -26,6 +26,47 @@ A rule change is a change in the product's spec. It needs the owner's approval i
 8. **Nothing at run time widens a gate.** No configuration, environment variable, MCP client, binding call or UI can add a pack, a spec, an allowlist entry or a matcher. Packs are compiled in: the gate and the policy are generic over the pack type (`GatePack`), whose dictionary is a compile-time constant. No public API accepts a spec, a pack, an allowlist, a matcher or a refinement at run time. The run-time inputs (enabled opt-ins, a target identity, session bounds such as an announced length) only narrow: enabling an undeclared opt-in is an error, a target removes entries, a missing or low bound refuses. A bound never lifts a deny.
 10. **Differential reference.** The Python twin `tools/protocol_gate.py` decides from the dictionary alone. The fixed-seed corpus in `conformance/toyclone/gate/` must give the same decisions in Rust for every case without a refinement, and Rust admits must be a subset of twin admits. The gate and the write policy keep 100 % line and region coverage, the twin 100 % branch coverage (`tools/coverage_floors.json`).
 9. **No radio in CI.** CI uses the fake radios in `conformance/`. A live session against a real radio needs the owner's go in that session.
+
+## The driver
+
+`rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`, a safety path, ADR 0014) enforces invariants 3 to 7
+in this order. Every error has a stable code (`DriverError::code`).
+
+| Step | Rule | Error code |
+| --- | --- | --- |
+| 1 | The pack can tell the identity (model, firmware, size) of the image, before any frame or transport use | `image-unknown` |
+| 1 | The image has the size of its model's read plan (names both values) | `image-size-plan` |
+| 2 | Without the live flag: nothing is opened, read or sent, not even the backup read; the result is a dry-run plan (identity, image size, the backup, write and read-back sessions with their block counts, the missing live preconditions) | (none) |
+| 3 | A live write needs the live flag and an existing backup directory, before any frame | `backup-dir-missing` |
+| 4 | A full backup is read over a read-path session with the read machine of the image's identity | `machine-failed`, `gate-refused` |
+| 5 | The backup's identity matches the image's, in this order (each error names both values) | `model-mismatch`, `firmware-mismatch`, `size-mismatch`, `backup-unknown` |
+| 6 | The backup is saved as `<pack id>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256, rigpack version), both flushed to disk before any write-path frame; an equal existing file is kept, a different one is never overwritten | `backup-exists-different`, `backup-io` |
+| 7 | The pack's image policy approves the image against the backup | `policy-refused` |
+| 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); the driver raises `write-disconnected` on any transport disconnect during the write, whatever the write machine answers, with no retry, reopen or resend | `backup-digest`, `write-disconnected`, `machine-failed` |
+| 9 | A bounded reconnect through the transport's opener, the attempts spaced on the injected clock | `reconnect-exhausted` |
+| 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions (names the offset, the region, the expected and the read byte) | `readback-mismatch` |
+
+Every action batch of every session goes through `Gate::gate_actions` of the session's own path (read for the backup
+and the read-back, write for the write session), built with the pack's session. A refused batch sends nothing and ends
+the run (`gate-refused`, naming the path and the refusal). Transport failures other than a disconnect are `io`; a pack
+that cannot build a machine, a gate or its policy is `pack`.
+
+On a disconnect the driver, not the machine, ends the session, and it never hands another frame to that link, whatever
+the machine answers. It asks the machine once for its failure (`machine.disconnected()`) and gates or sends none of
+the frames in the answer. On the write path the session ends with `write-disconnected` (the machine's failure, if it
+gave one, is the detail). On a read path (the backup read and the read-back) a machine that answers with its failure
+ends the session with `machine-failed`; one that answers with frames ends it with `send-after-disconnect` (the session
+and the number of frames, none of them sent). The reconnect before the read-back is unchanged.
+
+| Error code | Meaning |
+| --- | --- |
+| `write-disconnected` | The transport reported a disconnect (on send or on receive) during the write session; the driver ended it, whatever the write machine answered |
+| `send-after-disconnect` | After a disconnect on a read path (backup or read-back), the machine answered with frames instead of its failure; the driver sent none and ended the session |
+
+The session loop applies `Configure` as a typed line
+`Control` before the first send of each session and keeps `inter_frame_ms` between two sends.
+
+Not built yet: packet-transport sessions, live sets through the driver, partial writes (P8).
 
 ## Tiers
 

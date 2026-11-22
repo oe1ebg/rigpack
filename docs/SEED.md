@@ -143,11 +143,12 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 ## Comms layer (K2)
 
 The radio-neutral protocol framework of jayt, generalised (SPEC R2, R8, ADR 0010). This is part 1 of K2: the machines,
-the framers and the protocol schema. The gate and the write policy followed in part 2, the I/O crate (`rigpack-io`) in part 3.
+the framers and the protocol schema. The gate and the write policy followed in part 2, the I/O crate (`rigpack-io`) in part 3,
+the driver in part 4.
 
 - **Source:** jayt at commit `ab883f2` (2026-11-22), read with `git show` from the sibling repository. No history was copied
   and the jayt tree was not written.
-- **Method:** only the files below were used as sources (five of `jayt-core` for the machines, six of `jayt-serial` for the transports). The ideas were kept (sans-IO machines, events in and
+- **Method:** only the files below were used as sources (five of `jayt-core` for the machines, six of `jayt-serial` for the transports, four of `jayt-serial` for the driver). The driver of part 4 was written from the rule order of SPEC R10 and ADR 0014 for the radio-neutral parts only; no radio-specific code was copied. The ideas were kept (sans-IO machines, events in and
   actions out, one wait in force, timings from the spec, a shared receive buffer) and the code was rewritten around
   a generic `Machine` trait, three framers and two machine kinds. Every command string, terminator, model code,
   baud table and frame layout of a real radio was left out or turned into data (`protocol.json`). The unit tests are new:
@@ -172,13 +173,19 @@ the framers and the protocol schema. The gate and the write policy followed in p
 | `crates/jayt-serial/src/hex.rs` | `crates/rigpack-io/src/hex.rs` | Lowercase hex with a strict decoder whose error gives the character offset. |
 | (new, no jayt source) | `crates/rigpack-io/src/lib.rs`, `crates/rigpack-io/src/tests/mod.rs`, `crates/rigpack-io/tests/integration/main.rs`, `crates/rigpack-io/tests/integration/harness.rs` | New files. Module list, unit tests (data-free, a serial test double) and the integration tier with a test-only session harness. |
 | (new, no jayt source) | `crates/rigpack-proto/src/tests/mod.rs`, `crates/rigpack-proto/src/tests/plan.rs`, `crates/rigpack-proto/src/tests/clone.rs`, `crates/rigpack-proto/src/tests/framer.rs`, `crates/rigpack-proto/src/tests/live.rs` | New files. Unit-test modules for the plan loader, the block-clone machine, the framers and the live-memory machine. They are written new and use the synthetic demo protocol only. |
+| `crates/jayt-serial/src/driver.rs` | `crates/rigpack-io/src/driver/mod.rs`, `crates/rigpack-io/src/driver/session.rs` | Part 4. The session driver: generic over the pack type (`DriverPack`), the rule order of ADR 0014, a session loop over a gated machine on a stream transport (line control, `inter_frame_ms`, deadlines on the transport's clock), no retry after a disconnect in the write, a bounded reconnect through an `Opener` on an injected `Clock`. |
+| `crates/jayt-serial/src/backup.rs` | `crates/rigpack-io/src/driver/backup.rs` | Part 4. The backup file named by pack id and SHA-256, with a JSON sidecar, flushed before the write; never overwritten with other content. |
+| `crates/jayt-serial/src/identity.rs` | `crates/rigpack-proto/src/driver_pack.rs`, `crates/rigpack-io/src/driver/mod.rs` | Part 4. The identity (model, firmware, size) comes from the pack (`DriverPack::identity`); the kit compares it in a fixed order with one error code per value. |
+| `crates/jayt-serial/src/plans.rs` | `crates/rigpack-io/src/driver/mod.rs` | Part 4. The dry-run plan: identity, image size, the three sessions with their block counts from the pack's block plan, the missing live preconditions. |
+| `crates/jayt-serial/src/live.rs` | planned | The live session through the driver (live set) is not built yet. |
+| (new, no jayt source) | `crates/rigpack-io/src/driver/readback.rs`, `packs/toyclone/src/driver.rs`, `packs/toyclone/src/fake_radio.rs`, `crates/rigpack-io/src/tests/driver.rs`, `crates/rigpack-io/tests/integration/driver.rs` | Part 4. New files. The read-back compare without the volatile spans; the toyclone driver pack and its stateful fake radio; the unit and integration tests of the driver. |
 
 ### Not seeded
 
 - The per-radio session modules (one per radio family). They are radio-specific; the generic parts are in the machine kinds above.
 - `protocol/gate.rs` and the image-level write policy: deferred to the gate change (SPEC R9). Until then no gate key is accepted in `protocol.json`.
 - The operator hints of the sequences (capability P17) and the rate search and rate change (P6): later parts of K2.
-- `driver.rs`, `backup.rs`, `live.rs`, `identity.rs` and `plans.rs` of jayt-serial (the session driver, the backup, the live session, the identity check and the plans): deferred to the driver change (`crates/rigpack-io/src/driver`, a safety path).
+- `live.rs` of jayt-serial (the live session): planned, with the live set through the driver. `driver.rs`, `backup.rs`, `identity.rs` and `plans.rs` are mapped above (part 4, `crates/rigpack-io/src/driver`, a safety path).
 - All jayt tests that use a real-radio spec or fixture.
 
 ### Catch-up and freeze

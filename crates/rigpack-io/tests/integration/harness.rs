@@ -1,5 +1,5 @@
 //! A test-only session loop: the toyclone machine, the toyclone gate of its path and a transport. Not public API.
-//! The driver of the next change owns the real one.
+//! The driver (`src/driver`) owns the real one; this loop replays the protocol sequences only.
 
 use std::fs;
 use std::path::{Path, PathBuf};

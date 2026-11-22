@@ -347,3 +347,15 @@ fn opening_a_path_that_does_not_exist_is_an_io_error() {
         Ok(_) => panic!("opened"),
     }
 }
+
+#[test]
+fn the_serial_opener_reports_a_missing_path_as_an_io_error() {
+    use crate::{Opener, SerialOpener};
+    let missing = std::env::temp_dir().join(format!("rigpack-no-port-open-{}", std::process::id()));
+    let mut opener = SerialOpener::new(&missing.to_string_lossy(), settings());
+    match opener.open() {
+        Err(IoError::Io { operation, .. }) => assert!(operation.starts_with("open ")),
+        Err(e) => panic!("{e:?}"),
+        Ok(_) => panic!("a missing path opened"),
+    }
+}
