@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "zero_region_nonzero",
+ "findings": [
+  {
+   "code": "unknown-bytes",
+   "message": "non-zero byte",
+   "offset": 25,
+   "region": "tp_image.header",
+   "rule": "zero_range_nonzero",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "a non-zero byte in the reserved zero range of the header",
+ "schema_version": "0.1.0"
+}

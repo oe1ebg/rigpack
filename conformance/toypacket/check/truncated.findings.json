@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "truncated",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "missing bytes",
+   "offset": 162,
+   "region": "tp_image",
+   "rule": "size",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the last 10 bytes are cut off",
+ "schema_version": "0.1.0"
+}

@@ -1,0 +1,98 @@
+{
+ "channels": [
+  {
+   "dwell_ms": 300,
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "Home",
+   "power": 2
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 145500,
+   "index": 1,
+   "mode": "FM",
+   "name": "Rel",
+   "power": 1
+  },
+  {
+   "dwell_ms": 5000,
+   "freq_khz": 433500,
+   "index": 2,
+   "mode": 7,
+   "name": "Tür1",
+   "power": 3
+  },
+  {
+   "dwell_ms": 120,
+   "freq_khz": 118250,
+   "index": 3,
+   "mode": "AM",
+   "name": "Air",
+   "power": 0
+  }
+ ],
+ "container": {
+  "magic": "TPKC",
+  "version": 1
+ },
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 16,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  }
+ ],
+ "header": {
+  "firmware": "1.01",
+  "magic": "TPKT",
+  "model_code": "TP1A"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Base",
+  "language": "de",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 11
+ },
+ "source": {
+  "file": {
+   "sha256": "a1ebd4059159194fd6642fc9677a0cc3988672945e4c86a496b98c14d3046188",
+   "size": 177
+  },
+  "format": "tp_container"
+ },
+ "zones": [
+  {
+   "depth": 2,
+   "first_channel": 0,
+   "index": 0,
+   "locked": false,
+   "members": 3,
+   "name": "Local"
+  },
+  {
+   "depth": 8,
+   "first_channel": 3,
+   "index": 1,
+   "locked": true,
+   "members": 1,
+   "name": "Fernzone"
+  }
+ ]
+}

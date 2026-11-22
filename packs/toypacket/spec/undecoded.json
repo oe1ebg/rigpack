@@ -1,0 +1,24 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "ranges": [
+  {
+   "key": "tp_image.reserved",
+   "format": "tp_image",
+   "layouts": [
+    "main"
+   ],
+   "kind": "zero",
+   "seen": "all zero",
+   "regions": [
+    "tp_image.header"
+   ],
+   "offset": 22,
+   "size": 10,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

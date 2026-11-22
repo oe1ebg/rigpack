@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "dir_overlap",
+ "findings": [
+  {
+   "code": "tp-directory",
+   "message": "overlaps",
+   "offset": 50,
+   "region": "tp_image.directory",
+   "rule": "tp_directory",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the settings table starts 4 bytes early, inside the zones",
+ "schema_version": "0.1.0"
+}

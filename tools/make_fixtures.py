@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate the synthetic conformance fixtures (SPEC R11): `conformance/toyclone/` and `conformance/MANIFEST.json`.
+"""Generate the synthetic conformance fixtures (SPEC R11): `conformance/toyclone/`, `conformance/toypacket/` (made by
+tools/make_fixtures_toypacket.py) and `conformance/MANIFEST.json`.
 
 Everything is invented here: the made-up radio TC-1, its callsign-free channel names, frequencies and codes. The bytes
 are built from the facts below, in Python, and the expected documents are built from the same description of the
@@ -38,6 +39,7 @@ import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import protocol_gate  # noqa: E402  (the reference twin decides the gate corpus)
+import make_fixtures_toypacket  # noqa: E402  (the second synthetic pack: conformance/toypacket/)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
@@ -921,6 +923,7 @@ def build_fixtures():
     put_json('toyclone/gate/corpus.json', gate_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
+    files.update(make_fixtures_toypacket.build_fixtures())
     return files
 
 

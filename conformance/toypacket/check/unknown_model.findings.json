@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "unknown_model",
+ "findings": [
+  {
+   "code": "unknown-model",
+   "message": "model code not listed",
+   "offset": 4,
+   "region": "tp_image",
+   "rule": "model_unknown",
+   "severity": "warning"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the model code is TP9Z",
+ "schema_version": "0.1.0"
+}

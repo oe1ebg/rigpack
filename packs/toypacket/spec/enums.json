@@ -1,0 +1,76 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "enums": [
+  {
+   "key": "tp.table",
+   "name": "Table id",
+   "values": [
+    {
+     "value": 1,
+     "name": "channels"
+    },
+    {
+     "value": 2,
+     "name": "zones"
+    },
+    {
+     "value": 3,
+     "name": "settings"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.mode",
+   "name": "Mode",
+   "values": [
+    {
+     "value": 0,
+     "name": "FM"
+    },
+    {
+     "value": 1,
+     "name": "NFM"
+    },
+    {
+     "value": 2,
+     "name": "AM"
+    }
+   ],
+   "raw_values": [
+    7
+   ],
+   "doc": "Code 7 is valid but has no name.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.language",
+   "name": "Language",
+   "values": [
+    {
+     "value": 0,
+     "name": "en"
+    },
+    {
+     "value": 1,
+     "name": "de"
+    },
+    {
+     "value": 2,
+     "name": "fr"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

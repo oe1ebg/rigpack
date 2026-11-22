@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "enum_out_of_range",
+ "findings": [
+  {
+   "code": "value",
+   "message": "mode code 5",
+   "offset": 84,
+   "region": "tp_image.channels",
+   "rule": "field_value",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the mode code of channel 1 is 5, outside the table",
+ "schema_version": "0.1.0"
+}

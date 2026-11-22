@@ -1,0 +1,18 @@
+{
+ "base": "image_c_narrow",
+ "case": "image_c_narrow",
+ "findings": [
+  {
+   "code": "unverified-model",
+   "message": "model code is not verified",
+   "offset": 4,
+   "region": "tp_image",
+   "rule": "model_status",
+   "severity": "warning"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

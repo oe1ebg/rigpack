@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "container_truncated",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "body shorter than named",
+   "offset": 174,
+   "region": "tp_container",
+   "rule": "tp_container",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_container",
+ "input": "file",
+ "mutation": "the last 3 bytes are cut off",
+ "schema_version": "0.1.0"
+}

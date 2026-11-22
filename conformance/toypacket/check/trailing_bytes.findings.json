@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "trailing_bytes",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "trailing bytes",
+   "offset": 172,
+   "region": "tp_image",
+   "rule": "size",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "five bytes appended",
+ "schema_version": "0.1.0"
+}

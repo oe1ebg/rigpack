@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "range_out_of_bounds",
+ "findings": [
+  {
+   "code": "value",
+   "message": "volume 99",
+   "offset": 162,
+   "region": "tp_image.settings",
+   "rule": "field_value",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the volume is 99, above its range",
+ "schema_version": "0.1.0"
+}

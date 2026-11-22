@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "dir_unknown_table",
+ "findings": [
+  {
+   "code": "tp-directory",
+   "message": "unknown table",
+   "offset": 32,
+   "region": "tp_image.directory",
+   "rule": "tp_directory",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the first entry names the table id 9",
+ "schema_version": "0.1.0"
+}

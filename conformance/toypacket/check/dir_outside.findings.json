@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "dir_outside",
+ "findings": [
+  {
+   "code": "tp-directory",
+   "message": "outside",
+   "offset": 50,
+   "region": "tp_image.directory",
+   "rule": "tp_directory",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the settings table starts far behind the end of the image",
+ "schema_version": "0.1.0"
+}

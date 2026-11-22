@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "bad_checksum",
+ "findings": [
+  {
+   "code": "tp-checksum",
+   "message": "sum differs",
+   "offset": 14,
+   "region": "tp_container.header",
+   "rule": "tp_checksum",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_container",
+ "input": "file",
+ "mutation": "the first byte of the checksum is flipped",
+ "schema_version": "0.1.0"
+}

@@ -1,0 +1,351 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "conventions": {
+  "offset": "first byte the finding is about, an offset in the file",
+  "region": "region key",
+  "order": "offset, none last, code",
+  "severity": "from the rule",
+  "message": "free text",
+  "fatal": "ends the check"
+ },
+ "codes": [
+  {
+   "key": "structure",
+   "severities": [
+    "error"
+   ],
+   "summary": "The file is malformed: size, tiling, copy of data stored twice.",
+   "doc": "The file is malformed: size, tiling, copy of data stored twice.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "unknown-bytes",
+   "severities": [
+    "error"
+   ],
+   "summary": "A non-zero byte in a range that is zero in every file seen.",
+   "doc": "A non-zero byte in a range that is zero in every file seen.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "known-undecoded",
+   "severities": [
+    "warning"
+   ],
+   "summary": "Unseen content in a listed undecoded range.",
+   "doc": "Unseen content in a listed undecoded range.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "value",
+   "severities": [
+    "error"
+   ],
+   "summary": "An enum code or number outside its table or range.",
+   "doc": "An enum code or number outside its table or range.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "unknown-version",
+   "severities": [
+    "error"
+   ],
+   "summary": "A version string the pack does not list.",
+   "doc": "A version string the pack does not list.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "round-trip",
+   "severities": [
+    "error"
+   ],
+   "summary": "The parsed file does not rebuild to the same bytes.",
+   "doc": "The parsed file does not rebuild to the same bytes.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "unverified-model",
+   "severities": [
+    "warning"
+   ],
+   "summary": "The model code is listed but not verified.",
+   "doc": "The model code is listed but not verified.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "unknown-model",
+   "severities": [
+    "warning"
+   ],
+   "summary": "The model code is not listed.",
+   "doc": "The model code is not listed.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp-directory",
+   "severities": [
+    "error"
+   ],
+   "summary": "A directory entry names a table that lies outside the image, overlaps another or leaves a gap.",
+   "doc": "A directory entry names a table that lies outside the image, overlaps another or leaves a gap.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp-checksum",
+   "severities": [
+    "error"
+   ],
+   "summary": "The container checksum does not match the stored body.",
+   "doc": "The container checksum does not match the stored body.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "key": "size",
+   "code": "structure",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": true,
+   "uses": [],
+   "offset": "the first missing or trailing byte",
+   "doc": "The size of the file is not the size its header names.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "zero_range_nonzero",
+   "code": "unknown-bytes",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the byte",
+   "doc": "Non-zero byte in a zero region.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "unknown_range_nonzero",
+   "code": "known-undecoded",
+   "severity": "warning",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "first non-zero byte",
+   "doc": "Unseen content in an unknown range with listed contents.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "field_value",
+   "code": "value",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the field",
+   "doc": "Enum code or range violation.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "known_version",
+   "code": "unknown-version",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the field",
+   "doc": "Version string not listed.",
+   "params": {
+    "checks": [
+     {
+      "field": "tp.header.firmware",
+      "known": [
+       "1.00",
+       "1.01",
+       "1.10"
+      ]
+     },
+     {
+      "field": "tp.container_header.version",
+      "known": [
+       1,
+       2
+      ]
+     }
+    ]
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "model_status",
+   "code": "unverified-model",
+   "severity": "warning",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the model code",
+   "doc": "Model code listed but not verified.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "model_unknown",
+   "code": "unknown-model",
+   "severity": "warning",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the model code",
+   "doc": "Model code not listed.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "round_trip",
+   "code": "round-trip",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "first differing byte",
+   "doc": "Rebuild differs.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_directory",
+   "code": "tp-directory",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the offending field of the directory entry",
+   "doc": "A table lies outside the image, overlaps another, leaves a gap or is not known.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_checksum",
+   "code": "tp-checksum",
+   "severity": "error",
+   "formats": [
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the checksum",
+   "doc": "The u16 sum of the stored body does not match.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_container",
+   "code": "structure",
+   "severity": "error",
+   "formats": [
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": true,
+   "uses": [],
+   "offset": "where the body stops making sense",
+   "doc": "The body does not decompress to an image of the length the header names.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

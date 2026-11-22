@@ -1,0 +1,25 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "date": "2026-11-22",
+ "radios": [
+  "TP-1"
+ ],
+ "models": [
+  {
+   "code": "TP1A",
+   "name": "TP-1 small",
+   "verified": true
+  },
+  {
+   "code": "TP1B",
+   "name": "TP-1 large",
+   "verified": true
+  },
+  {
+   "code": "TP1C",
+   "name": "TP-1 newer",
+   "verified": false
+  }
+ ]
+}

@@ -1,0 +1,44 @@
+{
+ "channels": [],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 16,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  }
+ ],
+ "header": {
+  "firmware": "1.00",
+  "magic": "TPKT",
+  "model_code": "TP1A"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 0
+ },
+ "source": {
+  "file": {
+   "sha256": "a5815530a9c6ab83e884924c0723982992c943edab37a6a794a990b0e702f49e",
+   "size": 68
+  },
+  "format": "tp_image"
+ },
+ "zones": []
+}
