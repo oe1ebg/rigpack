@@ -164,6 +164,8 @@ the framers and the protocol schema. The gate, the write policy and the I/O crat
 | `crates/jayt-core/src/protocol/session/mod.rs` | `crates/rigpack-proto/src/action.rs`, `crates/rigpack-proto/src/machine.rs` | The `Machine` trait and the actions. `Send` carries plain frame bytes (jayt's `Sent` is made by the gate); `Wait` is a deadline on the caller's clock instead of a countdown; `Configure` replaces the baud action; the backup is `SaveBackup` without a callback. Failure reasons are a closed enum with stable codes. |
 | `crates/jayt-core/src/protocol/session/io.rs` | `crates/rigpack-proto/src/machine.rs`, `crates/rigpack-proto/src/block_clone.rs`, `crates/rigpack-proto/src/live_memory.rs` | The shared core (framer, the wait in force, the way a run ends) and two generic machine kinds. The per-radio flows became pack hooks. |
 | `crates/jayt-core/src/protocol/session/params.rs` | `crates/rigpack-proto/src/plan.rs`, `spec/schema/protocol.schema.json`, `packs/toyclone/spec/protocol.json` | Timings and plans are read from `protocol.json` (kit schema 0.1.0) and validated at load. Nothing is searched by the text of a step. |
+| (new, no jayt source) | `crates/rigpack-proto/src/testkit.rs` | New file. The synthetic demo protocol the unit tests use (feature `testkit` or tests). |
+| (new, no jayt source) | `crates/rigpack-proto/src/tests/mod.rs`, `crates/rigpack-proto/src/tests/plan.rs`, `crates/rigpack-proto/src/tests/clone.rs`, `crates/rigpack-proto/src/tests/framer.rs`, `crates/rigpack-proto/src/tests/live.rs` | New files. Unit-test modules for the plan loader, the block-clone machine, the framers and the live-memory machine. They are written new and use the synthetic demo protocol only. |
 
 ### Not seeded
 
