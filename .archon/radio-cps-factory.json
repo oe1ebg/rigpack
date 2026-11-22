@@ -22,6 +22,10 @@
   "safety_paths": [],
   "safety_requirements": ["G3"],
   "deny_list_env": ["RIGPACK_DENY_LIST"],
+  "oracles": [
+    {"id": "a", "source_env": "RIGPACK_ORACLE_A", "fixtures": [], "checks": []},
+    {"id": "b", "source_env": "RIGPACK_ORACLE_B", "fixtures": [], "checks": []}
+  ],
   "allow_device_access": false,
   "max_rounds": 4,
   "min_free_gb": 30,
