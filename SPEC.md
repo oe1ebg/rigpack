@@ -1,7 +1,7 @@
 # rigpack
 
-**Status:** draft · **Owner:** the repository owner · **Updated:** 2026-11-10
-**Verdict:** ready for a prototype of the first slice (K0 can start now; K1 starts when jayt M6 is merged)
+**Status:** draft · **Owner:** the repository owner · **Updated:** 2026-11-22
+**Verdict:** K0 done, K1 in review (PR 1). K2 starts with the comms-layer seed (ADR 0010)
 
 ## Summary
 
@@ -45,7 +45,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 | ID | Requirement | Acceptance criterion |
 | --- | --- | --- |
 | R1 | **Repository and tooling** as in jayt: `AGENTS.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/SAFETY.md`, `docs/PACKS.md`, `docs/adr/` (MADR, index), `Justfile`, `tools/ci.sh` (unit tier, `--integration`, `--coverage`), uv for Python, pnpm for JS, local pre-commit hooks, `rust-toolchain.toml`. The hooks run every deny list named in the local brief (`.local/`, git-ignored) and block real radio files, vendor material and captures. | `tools/ci.sh` passes on a fresh clone. A staged file with a deny-list word, or a file with a radio-file extension, blocks the commit. The ADR index check passes. |
-| R2 | **Seed.** Copy the radio-neutral modules of jayt `main` at the seed commit into rigpack, without git history. The seed commit message and `docs/ARCHITECTURE.md` record the jayt SHA and the mapping of jayt paths to rigpack paths. Radio-specific code is not copied. | A test or script lists every seeded file with its jayt source path. A grep over the repository for radio model names finds only the synthetic packs. |
+| R2 | **Seed, per layer** (ADR 0010). Copy the radio-neutral modules of one layer from jayt `main` into rigpack, without git history: the codec layer in K1 (jayt `645c729`), the comms layer at the start of K2, the shell layer at the start of K3. The seed commit message and `docs/SEED.md` record each layer's jayt SHA and the mapping of jayt paths to rigpack paths. Before a layer is frozen, `docs/SEED.md` lists every change jayt made to its seeded paths since the seed: ported, planned, or not radio-neutral. Radio-specific code is not copied. | A test or script lists every seeded file with its jayt source path. A grep over the repository for radio model names finds only the synthetic packs. |
 | R3 | **Kit schemas** in `spec/schema/`: field dictionary, regions and undecoded ranges, radio document base, protocol (frames, commands, sequences, `read_allowlist`, `write_set`, `deny`, `opt_ins`), findings, binding API. They are generalised from jayt's schemas, with extension points for pack field types and pack match kinds. Every schema is versioned. | Every synthetic-pack dictionary validates. A schema change without a version bump fails `tools/spec_check.py`. |
 | R4 | **Field codec** (`rigpack-codec`): decode and encode records from a field dictionary. Types: integers of 8 to 64 bits in both byte orders, signed and unsigned; bits and flags; enums with a raw-number fallback; BCD in both orders; bitmaps; scale and offset; fixed-width text in ASCII, UTF-8, UTF-16LE and UTF-16BE, with a configured padding byte; structs; counted arrays; unions; layout variants per model. Packs register extra field types through a trait. Record sizes and regions can be fixed in the spec or supplied by the pack at run time. | Unit tests per type, both directions. Property test: encode(decode(x)) == x for every field type. A pack-registered type round-trips. A record with a run-time record size decodes only the fields that fit. |
 | R5 | **Lossless documents**: a file is a gap-free tiling of regions (`structure`, `decoded`, `unused`, `zero`, `unknown`). Undecoded bits are kept as `unknown_hex`. Documents are JSON values, with YAML conversion, diff by meaning, dump and normalisation, as in jayt. | For every synthetic fixture: `parse -> build` and `export(lossless) -> import -> build` are byte-identical. A diff of two fixtures with one known edit lists exactly that edit. |
@@ -61,7 +61,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 | R15 | **UI shell** (`packages/rigpack-ui`, Svelte): file open with findings first, channel grid, settings form generated from the dictionary, byte view coloured by region kind, diff view, export and import, read panel. The radio list and the read options come from pack descriptors, not from code. The products own their apps (web, Tauri). | Component tests. An end-to-end test with the synthetic packs opens a fixture, edits one channel and one setting, exports, and gets the expected document. |
 | R16 | **Tests and coverage**: jayt's two tiers (unit and integration) in every language. Every read, write and radio path has tests in both tiers. Floors: 90% line coverage for `rigpack-codec`, `rigpack-proto` and `rigpack-io`; 100% of the gate branches. | `tools/ci.sh --coverage` enforces the floors. `tools/ci.sh` (unit tier) finishes in under 5 minutes on a laptop. |
 | R17 | **Releases**: semver tags signed by the owner; GitHub Releases; npm packages to GitHub Packages; Cargo consumers pin a tag. Every GitHub Action is pinned to a full commit SHA. | A tag builds every artefact. A CI job fails on an action that is not pinned to a SHA. `docs/RELEASING.md` describes the flow. |
-| R18 | **Switchover support for jayt**: `docs/SWITCHOVER.md` lists jayt's frozen paths per layer and the steps to switch each layer. jayt gets the frozen-path list in its `AGENTS.md` and a `tools/ci.sh` check that fails on a commit that touches a frozen path without a `Kit-Port:` trailer. Those jayt changes are made in the jayt repository with the owner's go. | For each layer: jayt's full conformance suite and `tools/ci.sh --integration` pass with that layer from rigpack. Every fix in a frozen jayt path has a matching rigpack commit. |
+| R18 | **Switchover support for jayt**: `docs/SWITCHOVER.md` lists jayt's frozen paths per layer and the steps to switch each layer. A layer's paths are frozen once the kit has seeded and caught up that layer (ADR 0010); paths of layers not seeded yet stay free. jayt gets the frozen-path list in its `AGENTS.md` and a `tools/ci.sh` check that fails on a commit that touches a frozen path without a `Kit-Port:` trailer. Those jayt changes are made in the jayt repository with the owner's go. | For each layer: jayt's full conformance suite and `tools/ci.sh --integration` pass with that layer from rigpack. Every fix in a frozen jayt path has a matching rigpack commit. |
 | R19 | **Capability matrix** `docs/CAPABILITIES.md`: one row per mechanism that the radios of either product need, in generic words without radio names. Each row names the layer, the requirement, the milestone and a toy test. The coordinator derives the rows from both oracles and checks them at every milestone. The row-to-oracle mapping stays in `.local/`. | Every row has a requirement and a milestone. At 1.0, every row has the status **covered** and a passing toy test. The coordinator's oracle check at each milestone finds no mechanism that is missing from the matrix. |
 | R20 | **Secret fields**: a field or region marked secret in the dictionary is redacted in every export. A lossless export writes secrets to a separate secrets document. Import merges the secrets document, takes the secrets from a given original file, or refuses. Secrets never appear in logs, errors or findings. | Tests for the three import cases. A grep of every export, log and finding of the secret test fixtures finds no secret value. |
 | R21 | **Table edits**: add, delete and reorder entries of a table, with every reference to them renumbered and derived values recomputed, as described by the dictionary (reference fields, sort rules, derived-field rules). | For each edit kind, a toy fixture edited through the API equals the expected fixture byte for byte. A reference that would dangle is refused with a finding. |
@@ -101,7 +101,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 - TypeScript strict, ESM only. Python 3.9+ API, abi3 wheels. Python text I/O always names its encoding.
 - Python tooling through uv only. JS through pnpm.
 - `kaitai-struct-compiler` 0.11 for the synthetic packs' `.ksy` files.
-- Conventional Commits. Agents commit locally without a signature, and the owner re-signs before any push. Ask before a push or a PR.
+- Conventional Commits. Factory runs (radio-cps-factory, `.archon/radio-cps-factory.json`) sign with the automation identity, push without force and open a PR after the owner approved their specification (ADR 0011). Agents in an interactive session commit locally without a signature, ask before a push or a PR, and the owner re-signs before the push. The owner merges.
 - The repository is private. Nothing goes to public registries without the owner's go.
 - Data policy as in jayt: no real codeplugs, images, captures, vendor material, or anything from either product's oracle.
 - Oracle checks run only outside the repositories, from a scratch directory, and never write into an oracle tree. Results are recorded as pass/fail counts without naming the source.
@@ -116,7 +116,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | pack | a crate that adds one radio family to a product: its spec and radio-specific code |
 | shell | a radio-neutral front end in the kit: CLI, MCP server, bindings, UI |
 | test product | `products/testkit`: the kit's own product built from the synthetic packs, used only in tests |
-| seed | the copy of jayt's radio-neutral code at one jayt commit that starts the kit |
+| seed | the copy of one layer of jayt's radio-neutral code, taken at one jayt commit per layer |
 | frozen path | a jayt file whose radio-neutral code moved to the kit. It may only change for a bug fix that is also ported to the kit |
 | switchover | the change of jayt from its own copy of a layer to the kit's |
 | block-clone machine | a protocol machine that reads or writes an image in address blocks |
@@ -131,10 +131,9 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | Risk | Likelihood | Impact | Mitigation |
 | --- | --- | --- | --- |
 | The synthetic packs shape an API that does not fit the Hytera product | medium | high | The Hytera product starts on the kit after K1. Versions stay below 1.0 until the Hytera product reads a radio through the kit. Breaking changes are allowed before 1.0. |
-| jayt and the kit drift apart during the transition | high | medium | Frozen paths with the `Kit-Port:` CI check (R18). Layer-by-layer switchover. |
+| jayt and the kit drift apart during the transition | high (happened: 152 jayt commits after the codec seed, no freeze yet) | medium | Seed and freeze per layer, catch-up before each freeze (ADR 0010). Frozen paths with the `Kit-Port:` CI check (R18). Layer-by-layer switchover. |
 | A switchover changes jayt's safety behaviour | low | high | jayt's gate tests and conformance suite must pass unchanged. Each switchover needs the owner's go. |
 | The generalised gate is harder to audit than jayt's | medium | high | 100% gate branch coverage, an ADR for the matcher model, and the image-level policy as a separate, small module. |
-| The seed waits on jayt M6 | high | low | K0 (skeleton, ADRs, schemas draft) does not need the seed. |
 
 ## Assumptions
 
@@ -145,7 +144,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 - **Q1** Does the kit keep a Python reference twin of the gate with a differential corpus, as jayt has (`tools/protocol_gate.py`)? Decided by the owner before K2. Blocks the first slice: no.
 - **Q2** Which USB crate for native USB bulk, and how WebUSB fits the JS transports. The builder proposes it in an ADR in K2. Blocks the first slice: no.
-- **Q3** When does jayt M6 merge (the seed commit)? Decided by the owner. Blocks K1: yes. Blocks K0: no.
+- **Q3** ~~When does jayt M6 merge (the seed commit)?~~ Closed: M6 merged on 2026-11-10, the codec layer is seeded from jayt `645c729`. Later layers: ADR 0010.
 
 ## Plan
 
@@ -153,10 +152,11 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | --- | --- | --- |
 | K0 | Repository skeleton and tooling (R1), proposed ADRs: kit and packs, compile-time packs, seed and switchover, schema ownership, safety model, crate layout. | `tools/ci.sh` green; ADRs accepted by the owner |
 | K1 (first slice) | Seed (R2), the kit schemas (R3) and the codec layer: `rigpack-spec`, `rigpack-codec` (R4 to R7, R20) with the `toyclone` file formats and fixtures; the capability matrix (R19) | lossless round trip of every `toyclone` fixture; check fixtures pass; coverage floor met |
+| K1 catch-up | Codec-layer drift since the seed ported or planned (`docs/SEED.md`); codec-layer freeze installed in jayt (owner's go there) | jayt CI refuses a frozen-path change without `Kit-Port:` |
 | S1 | jayt switchover of the codec layer, at a time the owner picks. The Hytera product starts on the kit | jayt suite green on the kit's codec |
-| K2 | `rigpack-proto`, `rigpack-io` (R8 to R10), both synthetic packs complete (R11) | frame sequences and error injection pass; gate refusal tests pass |
+| K2 | Comms-layer seed and catch-up (R2), `rigpack-proto`, `rigpack-io` (R8 to R10), both synthetic packs complete (R11) | frame sequences and error injection pass; gate refusal tests pass |
 | S2 | jayt switchover of the comms layer | jayt suite green, gate tests unchanged |
-| K3 | Table edits (R21), bindings, CLI and MCP shells (R12 to R14), releases (R17) | test product builds wheel, npm package and CLI from the synthetic packs |
+| K3 | Shell-layer seed and catch-up (R2), table edits (R21), bindings, CLI and MCP shells (R12 to R14), releases (R17) | test product builds wheel, npm package and CLI from the synthetic packs |
 | K4 | UI shell (R15) | end-to-end UI test passes |
 | S3 | jayt switchover of the shells | jayt suite green |
 | 1.0 | The Hytera product reads a radio through the kit; schemas frozen for 1.0 | tagged `v1.0.0` |
@@ -176,8 +176,8 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
   - schema changes after 1.0;
   - any real radio fact in the kit;
   - any change in the jayt or Hytera repositories;
-  - the seed before M6 merges;
-  - every push, PR, release or registry publication;
+  - every seed SHA;
+  - every push or PR outside a factory run, every merge, release or registry publication;
   - the Q1 decision.
 
 ## Verification

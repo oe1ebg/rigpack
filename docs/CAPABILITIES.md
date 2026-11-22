@@ -33,6 +33,7 @@ hook and a pack implements the mechanism).
 | F20 | Diff by meaning, matched by name, independent of record positions | codec | R5 | K1 | toyclone diff | covered |
 | F21 | Large raw blocks carried compressed and encoded in a lossless document | codec | R5 | K1 | toyclone container | covered |
 | F22 | Model detection with a status: verified, known but unverified (with a warning), unknown | codec | R6, R7 | K1 | toyclone unverified model | covered |
+| F23 | Volatile byte ranges: bytes that change between two reads of an idle radio, left out of whole-image compares | codec, io | R5, R10 | K1 catch-up, K2 | toyclone image, fake radio read-back | planned |
 
 ## Radio protocols
 
@@ -54,3 +55,4 @@ hook and a pack implements the mechanism).
 | P14 | A second device identity for a maintenance mode, refused by the read and write paths | io, proto | R9, R10 | K2 | toypacket identity | planned |
 | P15 | Reconnect after the radio restarts or the device enumerates again | io | R10 | K2 | fake radio disconnect | planned |
 | P16 | A closing command after a write (save, restart) that the write set must name | proto | R8, R9 | K2 | toyclone write | planned |
+| P17 | Operator hints per protocol sequence: what the person at the radio does, in order, shown by every shell | proto, shells | R8, R13, R15 | K2 | toyclone clone sequence | planned |

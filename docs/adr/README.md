@@ -8,9 +8,11 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions as ADRs | accepted | 2026-11-10 |
 | [0002](0002-kit-and-packs.md) | A radio-neutral kit, with radios added as packs | accepted | 2026-11-10 |
 | [0003](0003-packs-linked-at-compile-time.md) | Packs are Rust crates linked at compile time | accepted | 2026-11-10 |
-| [0004](0004-seed-from-jayt-freeze-and-switchover.md) | Seed from jayt, freeze jayt's copies, switch over layer by layer | accepted | 2026-11-10 |
+| [0004](0004-seed-from-jayt-freeze-and-switchover.md) | Seed from jayt, freeze jayt's copies, switch over layer by layer | accepted, seed and freeze superseded by 0010 | 2026-11-10 |
 | [0005](0005-kit-owns-schemas.md) | The kit owns the schemas, products own the radio dictionaries | accepted | 2026-11-10 |
 | [0006](0006-safety-mechanism-in-kit-rules-in-packs.md) | The kit enforces the safety invariants, packs supply the rules | accepted | 2026-11-10 |
 | [0007](0007-crate-and-package-layout.md) | Crate and package layout | accepted | 2026-11-10 |
 | [0008](0008-pack-interface.md) | The pack interface: a Spec value per pack and small traits | accepted | 2026-11-10 |
 | [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted | 2026-11-10 |
+| [0010](0010-seed-and-freeze-per-layer.md) | Seed and freeze jayt per layer | accepted | 2026-11-22 |
+| [0011](0011-factory-delivery-and-automation-signing.md) | Changes delivered by the factory, signed with an automation identity | accepted | 2026-11-22 |

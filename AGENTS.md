@@ -75,7 +75,9 @@ docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 - Python text I/O always names its encoding (`encoding='utf-8'`). `tools/ci.sh` turns `EncodingWarning` into an error.
 - Tests (SPEC R16): two tiers in every language. **Unit** tests sit next to the code and are fast and data-free. **Integration** tests live in `tests/integration`, are marked, and run the shared conformance harness. **No file read or write path and no radio-handling path is merged without tests in both tiers.**
 - GitHub Actions are pinned to a full commit SHA (`uses: owner/repo@<sha> # vX.Y.Z`). A CI job rejects any other form. A PR that adds an action names the allowlist entry the owner has to add.
-- Commits: Conventional Commits, one commit per logical step. Ask before you commit, push or open a PR. Agents commit locally without a signature (`git -c commit.gpgsign=false commit`). `tools/ci.sh` must pass before each commit. The owner re-signs before any push.
+- Commits: Conventional Commits, one commit per logical step. `tools/ci.sh` must pass before each commit. The owner merges; no agent merges or enables auto-merge.
+  - Factory runs (radio-cps-factory, ADR 0011) sign with the automation identity, push without force and open a PR after the owner approved their specification. The owner does not re-sign them.
+  - In an interactive session: ask before you commit, push or open a PR. Commit locally without a signature (`git -c commit.gpgsign=false commit`). The owner re-signs before any push.
 - The repository is private. Nothing is published to crates.io, PyPI or npmjs without the owner's explicit go.
 
 ### Architecture Decision Records

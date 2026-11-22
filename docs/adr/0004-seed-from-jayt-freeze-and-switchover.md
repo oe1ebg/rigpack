@@ -1,6 +1,6 @@
 # 4. Seed from jayt, freeze jayt's copies, switch over layer by layer
 
-**Status:** accepted
+**Status:** accepted; the seed and freeze parts are superseded by [ADR 0010](0010-seed-and-freeze-per-layer.md)
 **Date:** 2026-11-10
 
 ## Context

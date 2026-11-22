@@ -1,6 +1,7 @@
 # Seed
 
-The kit's first code is a copy of the radio-neutral modules of jayt, generalised (SPEC R2, ADR 0004).
+The kit's first code is a copy of the radio-neutral modules of jayt, generalised (SPEC R2, ADR 0004, ADR 0010).
+This file covers the codec layer. The comms layer (K2) and the shell layer (K3) get their own seed SHA here.
 
 - **Source:** jayt at commit `645c729`, read with `git show` from the sibling repository. No history was copied.
 - **Method:** the seeded files were copied, then every use of the global spec, of a fixed file name, of a radio
@@ -121,3 +122,18 @@ the owner prefers the crate, the licence list needs MIT-0.
 - Table edits (R21), conversion (F18), templates (F19) and the protocol layers are K2 and K3.
 - Check findings for a counted field with `count_from` do not look inside the list (enum and range checks skip such
   fields).
+
+## Drift since the seed
+
+jayt changes to the seeded codec paths between `645c729` and jayt `main` `4b0e5c6` (2026-11-22), read with
+`git diff`. The walker, document, diff, dump, YAML, normalisation and check files did not change. The codec layer is
+frozen in jayt only after every row below is ported or planned (ADR 0010).
+
+| jayt change | Kind | Decision |
+| --- | --- | --- |
+| `spec.rs`: the dictionaries are embedded by a separate spec crate | structure | Not needed: rigpack embeds one `Spec` per pack already (`embed_spec!`). |
+| `spec.rs`: operator hints on protocol sequences (what the person at the radio does, in order) | radio-neutral | Planned: capability P17, protocol schema, K2. |
+| `lib.rs`: import returns notes next to the bytes | radio-neutral | Planned with F18 (conversion with notes), K3. |
+| field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Planned: capability F23. Schema and codec in the K1 catch-up; the read-back compare (R10) uses it in K2. |
+| `protocol.schema.json`: operator hints | radio-neutral | Planned with P17, K2. |
+| `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Planned: R12 binding API schema, K3. Detect and check-report shapes are reviewed in the K1 catch-up. |
