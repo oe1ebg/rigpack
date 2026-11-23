@@ -1,6 +1,10 @@
 # Unit tier (SPEC R16, R17). Lean by default to save CI minutes while the repository is private:
 # - every PR: the full unit tier on Ubuntu, and the same script on Windows in parallel (catches encoding and path bugs);
-# - push to main: Ubuntu only.
+# - push to main: Ubuntu only;
+# - PRs that touch a safety path (the list in .archon/radio-cps-factory.json): also the full tiers with coverage and
+#   cargo-deny (job `safety`).
+# tools/ci.sh runs the deny-list check first and fails in CI when RIGPACK_DENY_LIST is empty, so every job that runs
+# it gets the secret.
 # Every action must be SHA-pinned. tools/check_action_pins.py enforces it.
 name: ci
 on:
@@ -17,37 +21,70 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RIGPACK_DENY_LIST: ${{ secrets.RIGPACK_DENY_LIST }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           python-version: "3.12"
           enable-cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/build-deps
-          key: build-deps-${{ hashFiles('tools/build_deps.json') }}
       - run: uv sync --group dev
-      - name: deny list
-        env:
-          RIGPACK_DENY_LIST: ${{ secrets.RIGPACK_DENY_LIST }}
-        run: |
-          if [ -n "$RIGPACK_DENY_LIST" ]; then uv run tools/check_deny_list.py; else echo "RIGPACK_DENY_LIST secret not set"; fi
       - run: tools/ci.sh
   windows:
     # Runs next to `checks`, not after it.
     if: github.event_name != 'push'
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      RIGPACK_DENY_LIST: ${{ secrets.RIGPACK_DENY_LIST }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           python-version: "3.12"
           enable-cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/build-deps
-          key: build-deps-${{ hashFiles('tools/build_deps.json') }}
       - run: uv sync --group dev
       - run: bash tools/ci.sh
+  safety:
+    # Full tiers only for PRs that touch a safety path. The paths come from .archon/radio-cps-factory.json, so the
+    # list is kept in one place; the tool versions come from tools/build_deps.json.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RIGPACK_DENY_LIST: ${{ secrets.RIGPACK_DENY_LIST }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: safety paths touched?
+        id: touched
+        run: |
+          python3 - <<'EOF'
+          import fnmatch, json, os, subprocess
+          globs = json.load(open(".archon/radio-cps-factory.json", encoding="utf-8"))["safety_paths"]
+          changed = subprocess.run(["git", "diff", "--name-only", os.environ["BASE_SHA"] + "...HEAD"],
+                                   check=True, capture_output=True, text=True).stdout.split()
+          hits = sorted({p for p in changed for g in globs if fnmatch.fnmatchcase(p, g)})
+          print("safety paths touched:", ", ".join(hits) or "none")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"run={'true' if hits else 'false'}\n")
+          EOF
+      - if: steps.touched.outputs.run == 'true'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - if: steps.touched.outputs.run == 'true'
+        name: pinned cargo-deny and cargo-llvm-cov
+        run: |
+          for tool in cargo_deny cargo_llvm_cov; do
+            spec=$(python3 -c "import json,sys; d=json.load(open('tools/build_deps.json', encoding='utf-8'))[sys.argv[1]]; print(d['crate'] + '@' + d['version'])" "$tool")
+            cargo install --locked "$spec"
+          done
+      - if: steps.touched.outputs.run == 'true'
+        run: uv sync --group dev
+      - if: steps.touched.outputs.run == 'true'
+        run: tools/ci.sh --integration --coverage

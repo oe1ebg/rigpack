@@ -49,9 +49,11 @@ still checked for radio images, captures and vendor files.
 ## What runs where
 
 - GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.
-- The full tiers with coverage and cargo-deny (`tools/ci.sh --integration --coverage`) run locally (`just dev-tools`,
-  `just audit`, `just ci --integration --coverage`) and in factory runs.
-- A CI job for pull requests that touch safety paths is planned (#28).
+- A pull request that touches a safety path (the `safety_paths` of `.archon/radio-cps-factory.json`) also gets the CI
+  job `safety`: the full tiers with coverage and cargo-deny (`tools/ci.sh --integration --coverage`), with the pinned
+  cargo-deny and cargo-llvm-cov of `tools/build_deps.json`.
+- Otherwise the full tiers run locally (`just dev-tools`, `just audit`, `just ci --integration --coverage`) and in
+  factory runs.
 
 ## Extra data signatures
 
