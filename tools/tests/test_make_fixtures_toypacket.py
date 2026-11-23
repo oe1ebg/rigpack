@@ -124,6 +124,33 @@ def test_every_mutant_differs_from_its_base_and_lists_its_findings(files):
     assert {'tp-directory', 'tp-checksum', 'structure', 'value'} <= codes
 
 
+def test_the_off_grid_mutant_sets_one_odd_dwell_and_expects_one_value_finding(files):
+    base = files['toypacket/files/image_a_basic.tpimg']
+    mutant = files['toypacket/check/off_grid_dwell.tpimg']
+    spec = json.loads(files['toypacket/check/off_grid_dwell.findings.json'])
+    diff = [i for i in range(len(base)) if base[i] != mutant[i]]
+    at = tp.HEAD + 3 * tp.ENTRY + 16 + 14
+    assert len(base) == len(mutant) and diff == [at]
+    assert struct.unpack('<H', mutant[at:at + 2])[0] % 2 == 1 and struct.unpack('<H', mutant[at:at + 2])[0] * 10 <= 5000
+    assert [(f['code'], f['rule'], f['severity'], f['offset'], f['region']) for f in spec['findings']] == [
+        ('value', 'field_value', 'error', at, 'tp_image.channels')]
+    assert 'toypacket/check/off_grid_dwell.tpimg' in files
+
+
+def test_every_fixture_dwell_is_on_the_20_ms_grid(files):
+    for rel, data in files.items():
+        if not rel.startswith('toypacket/files/') or not rel.endswith('.tpimg'):
+            continue
+        for e in range(data[16]):
+            tid, size, count = data[32 + 8 * e], *struct.unpack('<HH', data[32 + 8 * e + 4:32 + 8 * e + 8])[:2]
+            off = struct.unpack('<H', data[32 + 8 * e + 2:32 + 8 * e + 4])[0]
+            if tid != 1 or size < 16:
+                continue
+            for i in range(count):
+                raw = struct.unpack('<H', data[off + i * size + 14:off + i * size + 16])[0]
+                assert raw * 10 % 20 == 0, rel
+
+
 # ---------------------------------------------------------------------------------------------- the radio side
 
 def sequences(files):

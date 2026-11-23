@@ -14,6 +14,7 @@ use std::borrow::Cow;
 
 use rigpack_spec::{Error, Region, Result, Spec};
 
+use crate::check::accounting::record_stride;
 use crate::format::walker::{self, At, Codec};
 use crate::secrets::{self, Secrets};
 
@@ -235,24 +236,31 @@ pub fn hex_dump(bytes: &[u8], offset: usize) -> String {
 /// raw are listed under `_raw`.
 fn decode_records(
     codec: &Codec,
+    region: &Region,
     record: &str,
-    count: Option<usize>,
     bytes: &[u8],
     base: usize,
-    key: &str,
 ) -> Result<Value> {
-    let size = codec
+    let (key, count) = (region.key.as_str(), region.count);
+    let spec_size = codec
         .spec
         .record(record)
         .ok_or_else(|| Error::Spec(format!("unknown record {record}")))?
         .size;
+    let size = record_stride(codec.spec, region).unwrap_or(spec_size);
     let one = |i: usize| -> Result<Value> {
         let at = At::new(base + i * size, key);
         let chunk = bytes
             .get(i * size..(i + 1) * size)
             .ok_or_else(|| Error::parse(at.offset, key, "region ends before the record"))?;
         let mut m = Map::new();
-        let raw = codec.decode_record(record, chunk, at, &mut m)?;
+        let raw = if size == spec_size {
+            codec.decode_record(record, chunk, at, &mut m)?
+        } else {
+            codec
+                .decode_record_sized(record, chunk, size, at, &mut m)?
+                .raw
+        };
         // secret fields are redacted in a dump, too (SPEC R20)
         let mut entry = Value::Object(m);
         let mut throwaway = Secrets::new();
@@ -301,11 +309,10 @@ fn decoded_resolved(codec: &Codec, vs: &[View], all: &[Resolved], r: &Resolved) 
     if let Some(rec) = &r.region.record {
         return decode_records(
             codec,
+            &r.region,
             rec,
-            r.region.count,
             &v.bytes[r.start..r.end.max(r.start)],
             v.base + r.start,
-            &r.region.key,
         );
     }
     let children: Vec<&Resolved> = all
@@ -374,21 +381,26 @@ pub fn byte_ranges(a: &[u8], b: &[u8]) -> Vec<(usize, usize)> {
 /// or the bytes do not decode.
 fn element_values(
     codec: &Codec,
+    region: &Region,
     record: &str,
-    count: Option<usize>,
     bytes: &[u8],
-    key: &str,
 ) -> Option<Vec<Option<Value>>> {
-    let size = codec.spec.record(record)?.size;
-    let n = count.unwrap_or(1);
+    let (key, n) = (region.key.as_str(), region.count.unwrap_or(1));
+    let spec_size = codec.spec.record(record)?.size;
+    let size = record_stride(codec.spec, region).unwrap_or(spec_size);
     Some(
         (0..n)
             .map(|i| {
                 let chunk = bytes.get(i * size..(i + 1) * size)?;
                 let mut m = Map::new();
-                codec
-                    .decode_record(record, chunk, At::new(i * size, key), &mut m)
-                    .ok()?;
+                let at = At::new(i * size, key);
+                if size == spec_size {
+                    codec.decode_record(record, chunk, at, &mut m).ok()?;
+                } else {
+                    codec
+                        .decode_record_sized(record, chunk, size, at, &mut m)
+                        .ok()?;
+                }
                 Some(Value::Object(m))
             })
             .collect(),
@@ -458,9 +470,9 @@ pub fn unexplained_ranges(
             continue;
         }
         let elems = o.region.record.as_deref().and_then(|rec| {
-            let size = codec.spec.record(rec)?.size;
-            let ev_o = element_values(codec, rec, o.region.count, ob, &o.region.key)?;
-            let ev_n = element_values(codec, rec, o.region.count, nb, &n.region.key)?;
+            let size = record_stride(codec.spec, &o.region)?;
+            let ev_o = element_values(codec, &o.region, rec, ob)?;
+            let ev_n = element_values(codec, &n.region, rec, nb)?;
             (size > 0).then_some((size, ev_o, ev_n))
         });
         match elems {

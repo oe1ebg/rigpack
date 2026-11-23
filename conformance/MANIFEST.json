@@ -533,6 +533,14 @@
    "sha256": "997ac9df0d113bf67486f5dc31890968dfac5643ca0ef455d91da026a03e1491",
    "size": 172
   },
+  "toypacket/check/off_grid_dwell.findings.json": {
+   "sha256": "596cdcee9645c2640e75c73aeb7b8bfb1d5613aa5522709ba649a35e21f47a73",
+   "size": 378
+  },
+  "toypacket/check/off_grid_dwell.tpimg": {
+   "sha256": "ad839a0169fda4aff6686541aa7035dd1f770271bfbc23dff90c5a9556205aa6",
+   "size": 172
+  },
   "toypacket/check/range_out_of_bounds.findings.json": {
    "sha256": "cf50d4c46862e5320e8e4fd1d6350424f06066fa65f94621e6778c584460e218",
    "size": 355

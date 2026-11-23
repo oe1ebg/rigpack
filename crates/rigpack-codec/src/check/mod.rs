@@ -19,6 +19,7 @@ use rigpack_spec::{Error, Result, Spec};
 
 use crate::detect::Detected;
 use crate::format::walker::Codec;
+use crate::format::Format;
 
 /// The generic finding codes of the kit. A pack adds its own codes in `check.json`.
 pub mod codes {
@@ -187,6 +188,8 @@ pub struct Ctx<'a> {
     pub detected: Option<&'a Detected>,
     /// The checked document (`None` for a file).
     pub document: Option<&'a Value>,
+    /// The detected format (`None` for a document and where there is none): the source of the run-time regions.
+    pub format: Option<&'a dyn Format>,
 }
 
 fn severity_of(s: &str) -> Severity {

@@ -441,7 +441,8 @@
    "scale": 10,
    "range": {
     "min": 0,
-    "max": 5000
+    "max": 5000,
+    "step": 20
    },
    "evidence": "E",
    "source": [

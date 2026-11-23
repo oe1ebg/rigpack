@@ -1,0 +1,18 @@
+{
+ "base": "image_a_basic",
+ "case": "off_grid_dwell",
+ "findings": [
+  {
+   "code": "value",
+   "message": "dwell 70 ms off grid",
+   "offset": 86,
+   "region": "tp_image.channels",
+   "rule": "field_value",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "the dwell of channel 1 is 70 ms, off the 20 ms grid",
+ "schema_version": "0.1.0"
+}

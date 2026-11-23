@@ -156,8 +156,11 @@ usually lists:
 
 - `rigpack_codec::check::accounting`, the generic byte accounting: size and tiling (`structure`), non-zero bytes in a
   `zero` region (`unknown-bytes`), unseen content in a listed unknown range (`known-undecoded`, a warning), enum and
-  range violations (`value`), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
-  `account` for the file and, in a container, for the embedded image at its offset.
+  range violations and off-grid steps (`value`), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
+  `account` for the file and, in a container, for the embedded image at its offset. The rule `ByteAccounting` takes the
+  regions of the detected format from `Format::regions` (`Ctx::format`), so a format whose record sizes are known only
+  at run time (toypacket) gets run-time strides (`record_stride`): a field that does not lie wholly inside the stride
+  is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
 - Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
 
@@ -496,8 +499,9 @@ whether it is an array or a single record, is in the `params` of the format. The
 
 * overrides `Format::regions`: it reads the directory and returns regions that tile the file without a gap or an
   overlap (the header, the directory, one region per table that has records). A directory that does not describe a
-  sound image is a parse error with an offset and a region. A region gets its `record` only when the size in the file
-  is the spec's, so that a reader which decodes regions with the spec's record size never misplaces a field;
+  sound image is a parse error with an offset and a region. A region keeps its `record` whatever the record size in
+  the file: readers walk it by the stride of the region (`record_stride`: size over count), as the generic accounting,
+  dump and diff do;
 * decodes with `Codec::decode_record_sized` and encodes with `Codec::encode_record_sized`: only the fields that lie
   completely inside the size are decoded. The bytes of the other fields that exist (a cut field's first byte, or the
   bytes behind the spec's record) are kept in `unknown_hex`, built from `Codec::residual_mask_sized` plus the cut fields.
@@ -525,10 +529,13 @@ with its run-time regions (offsets inside the image).
 
 ### Checks
 
-The generic codes apply (`structure`, `unknown-bytes`, `value`, `unknown-version`, the model codes, `round-trip`), done
-from the directory of the file because the generic accounting works from fixed layouts. The pack adds `tp-directory` (a
-table that is outside the image, overlaps another, leaves a gap, is listed twice or has an id the spec does not name)
-and `tp-checksum` (the container checksum). Findings in the image inside a container have offsets inside the image.
+The generic codes apply (`structure`, `unknown-bytes`, `value`, `unknown-version`, the model codes, `round-trip`). The
+pack lists `ByteAccounting`, which takes its regions from `Format::regions` (the run-time regions of the directory) and
+walks every record by its stride, so the enum, range and step checks also cover tables with another record size than
+the spec's. The pack adds `tp-directory` (a table that is outside the image, overlaps another, leaves a gap, is listed
+twice or has an id the spec does not name) and `tp-checksum` (the container checksum). For the image inside a
+container the pack's container rule runs the same accounting on the decompressed image, so findings there have offsets
+inside the image.
 
 ### Fixtures
 

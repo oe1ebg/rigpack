@@ -14,7 +14,7 @@ The facts (the same as packs/toypacket/spec/, written down a second time on purp
       entry:     0 table id (1 channels, 2 zones, 3 settings), 1 flags, 2 u16le offset, 4 u16le record size,
                  6 u16le record count
       channel:   spec size 16: 0 u32le freq_khz, 4 UTF-16LE name (8 bytes, zero padded), 12 mode (0 FM 1 NFM 2 AM,
-                 7 has no name), 13 power (0 to 3), 14 u16le dwell (x10 ms, at most 5000 ms)
+                 7 has no name), 13 power (0 to 3), 14 u16le dwell (x10 ms, at most 5000 ms, a multiple of 20 ms)
       zone:      spec size 20: 0 UTF-16LE name (16 bytes, space padded), 16 members, 17 first channel, 18 bit 0
                  locked, 19 depth (0 to 8)
       settings:  size 12: 0 BCD pin (secret), 2 volume (0 to 15), 3 language (0 en 1 de 2 fr), 4 UTF-16LE label
@@ -387,6 +387,9 @@ def build_fixtures():
     mutant('enum_out_of_range', '.tpimg', 'tp_image', 'image_a_basic', edit(a, ch_at + 16 + 12, bytes([5])),
            'the mode code of channel 1 is 5, outside the table',
            [finding('value', 'field_value', ch_at + 16 + 12, 'tp_image.channels', 'mode code 5')])
+    mutant('off_grid_dwell', '.tpimg', 'tp_image', 'image_a_basic', edit(a, ch_at + 16 + 14, struct.pack('<H', 7)),
+           'the dwell of channel 1 is 70 ms, off the 20 ms grid',
+           [finding('value', 'field_value', ch_at + 16 + 14, 'tp_image.channels', 'dwell 70 ms off grid')])
     mutant('range_out_of_bounds', '.tpimg', 'tp_image', 'image_a_basic', edit(a, st_at + 2, bytes([99])),
            'the volume is 99, above its range',
            [finding('value', 'field_value', st_at + 2, 'tp_image.settings', 'volume 99')])

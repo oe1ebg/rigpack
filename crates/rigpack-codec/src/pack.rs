@@ -335,6 +335,7 @@ impl Kit {
             bytes,
             detected: Some(&d),
             document: None,
+            format: Some(f),
         };
         let rules: Vec<&dyn CheckRule> = p.check_rules().to_vec();
         let rebuild = |b: &[u8]| -> Result<Vec<u8>> {
@@ -367,6 +368,7 @@ impl Kit {
             bytes: &[],
             detected: None,
             document: Some(doc),
+            format: None,
         };
         let rules: Vec<&dyn CheckRule> = p
             .check_rules()

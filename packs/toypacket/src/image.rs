@@ -214,7 +214,6 @@ pub fn sound_layout(spec: &Spec, bytes: &[u8]) -> Result<Layout> {
 }
 
 fn region(
-    spec: &Spec,
     key: String,
     offset: usize,
     size: usize,
@@ -222,14 +221,9 @@ fn region(
     count: Option<usize>,
     name: &str,
 ) -> Region {
-    // a record whose size in the file differs from the spec's is left out: a reader that decodes a region with the
-    // spec's record size would misplace its fields (the pack decodes it with the size of the directory)
-    let record = record
-        .filter(|r| {
-            let n = count.unwrap_or(1).max(1);
-            spec.record(r).is_some_and(|x| x.size * n == size)
-        })
-        .map(str::to_owned);
+    // the record is kept whatever its size in the file: the generic accounting, dump and diff walk it by the
+    // stride of the region and decode only the fields that fit
+    let record = record.map(str::to_owned);
     Region {
         key,
         format: IMAGE.into(),
@@ -264,7 +258,6 @@ pub fn regions(spec: &Spec, bytes: &[u8]) -> Result<Vec<Region>> {
     let head = record_size(spec, "tp.header")?;
     let esize = record_size(spec, "tp.dir_entry")?;
     let mut v = vec![region(
-        spec,
         HEADER.into(),
         0,
         head,
@@ -275,7 +268,6 @@ pub fn regions(spec: &Spec, bytes: &[u8]) -> Result<Vec<Region>> {
     if !l.entries.is_empty() {
         let n = l.entries.len();
         let mut r = region(
-            spec,
             DIRECTORY.into(),
             head,
             esize * n,
@@ -291,7 +283,6 @@ pub fn regions(spec: &Spec, bytes: &[u8]) -> Result<Vec<Region>> {
         let (rec, array) = table_def(spec, table)
             .ok_or_else(|| Error::Spec(format!("table {table}: no definition")))?;
         v.push(region(
-            spec,
             format!("tp_image.{table}"),
             e.offset,
             e.len(),
