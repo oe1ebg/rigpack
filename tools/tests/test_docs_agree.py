@@ -103,18 +103,18 @@ def test_agents_is_in_line_with_the_code():
         assert manifest.parent.name in layout, manifest.parent.name
 
 
-def test_adr_0015_is_proposed_and_0013_is_marked_superseded_in_part():
+def test_adr_0015_is_accepted_and_0013_is_marked_superseded_in_part():
     name15 = '0015-vendor-control-requests-and-packet-stream-adapter.md'
     adr15 = read('docs/adr/' + name15)
     assert adr15.startswith('# 0015. Gated USB vendor control requests and a packet-to-stream adapter\n\n'
-                            '**Status:** proposed\n**Date:** 2026-11-23\n')
+                            '**Status:** accepted (owner, decision on #31)\n**Date:** 2026-11-23\n')
     for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
         assert '\n%s\n' % heading in adr15, heading
     assert '[ADR 0013](0013-usb-transport.md)' in adr15
     index = read('docs/adr/README.md').splitlines()
     row15 = next(line for line in index if line.startswith('| [0015]'))
     row13 = next(line for line in index if line.startswith('| [0013]'))
-    assert row15.endswith('| proposed | 2026-11-23 |') and name15 in row15
+    assert row15.endswith('| accepted | 2026-11-23 |') and name15 in row15
     assert 'superseded in part by 0015' in row13
     adr13 = read('docs/adr/0013-usb-transport.md')
     status = next(line for line in adr13.splitlines() if line.startswith('**Status:**'))
