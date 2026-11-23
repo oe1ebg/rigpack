@@ -42,7 +42,6 @@ fn image_of(cs: usize, zs: usize) -> Vec<u8> {
 fn plain(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Plain,
-        ..ExportOptions::default()
     })
     .unwrap()
 }
@@ -50,7 +49,6 @@ fn plain(p: &Parsed) -> Value {
 fn lossless(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Lossless,
-        ..ExportOptions::default()
     })
     .unwrap()
 }
@@ -473,7 +471,9 @@ fn a_damaged_container_is_an_error_with_an_offset_and_a_region_and_never_a_panic
     assert!(KIT.parse(&good[..5]).is_err());
     // an embedded image that is not one is a parse error, too
     let junk = seal::seal(tp_spec(), 1, &compress(&[9u8; 40]), 40).unwrap();
-    assert!(TpContainer.parse(tp_spec(), &junk).is_err());
+    assert!(TpContainer
+        .parse(TpContainer.detect(&junk).unwrap(), &junk)
+        .is_err());
 }
 
 // ------------------------------------------------------------------------------------ detection
@@ -492,7 +492,10 @@ fn detection_is_by_content_and_sane() {
     assert!(TpContainer.detect(&c).is_some() && TpImage.detect(&c).is_none());
     assert!(TpContainer.detect(&c[..c.len() - 1]).is_none());
     assert!(TpContainer.identify_loose(&c[..6]));
-    assert!(TpImage.parse(tp_spec(), &c).is_err() && TpContainer.parse(tp_spec(), &bytes).is_err());
+    assert!(TpImage.parse(TpContainer.detect(&c).unwrap(), &c).is_err());
+    assert!(TpContainer
+        .parse(TpImage.detect(&bytes).unwrap(), &bytes)
+        .is_err());
     let (_, f, d) = KIT.detect(&bytes).unwrap();
     assert_eq!((f.key(), d.model.as_deref()), (IMAGE, Some("TP1A")));
     assert!(KIT.check(b"nothing like it").is_err());

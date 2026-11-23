@@ -33,7 +33,7 @@ All traits are in `rigpack_codec`.
 | Trait | What the pack implements | toyclone |
 | --- | --- | --- |
 | `Pack` | `id`, `display_name`, `spec`, `formats`; optional `field_types`, `check_rules` | `ToyClone`, the static `TOYCLONE` |
-| `Format` | `key`, `detect`, `parse`, `build`; optional `import`, `identify_loose`, `regions`, `views` | `TcImage`, `TcContainer` |
+| `Format` | `key`, `detect`, `parse(Detected, &[u8])`; optional `build`, `import`, `identify_loose`, `regions`, `views` | `TcImage`, `TcContainer` |
 | `FieldType` | `name`, `decode`, `encode` for one element of a field | `TcDigits` (`tc_digits`) |
 | `CheckRule` | `key`, `code`, `run(&Ctx)`; optional `formats`, `input` | `TcAccounting`, `TcCopy`, `TcChecksum`, `TcBitmap` |
 
@@ -127,11 +127,19 @@ which section of the document.
   does not list is placed by the file size and gets the status `unknown`.
 - `identify_loose` is a weaker test (the magic only). `Kit::check` uses it so that a truncated or padded file still gets
   its findings.
-- `parse` returns a `Parsed` with a `Decoded`: the plain document (secrets redacted), the keys that only a lossless
-  export adds (`unknown_hex`, residual bits), the `info` facts and the secret values.
-- `build` makes the bytes again from the parsed file. toyclone exports the lossless document, puts the secrets back and
-  encodes it, so `parse -> build` is byte-identical, stale slots included (F11). Data stored twice is written from the
-  original (`apply_copies`). The container checksum is recomputed.
+- `parse(detected, bytes)` receives the detection of the caller (`Kit::parse` passes the one from `Kit::detect`), so
+  the format does not detect again. It returns a `Parsed` with a `Decoded`: the plain document (secrets redacted), the
+  keys that only a lossless export adds (`unknown_hex`, residual bits), the `info` facts and the secret values. No
+  trait method takes a spec except `regions`; a format reaches its pack's static spec itself.
+  `rigpack_codec::format::decoded_parse` builds the document envelope and the result: `radio` (from the detection),
+  `pack`, `layout` and `source` {format, file {size, sha256}} come first, then the pack's sections in the order the
+  pack gives them. It sets `Detected.pack` and fills the `info` facts (format, layout, model code and status);
+  `Parsed::with_info` replaces them.
+- `build` has a default: export the lossless document, put the original secrets back and call `import` with default
+  options. So `parse -> build` is byte-identical, stale slots included (F11), as long as `import` is. toyclone and
+  toypacket do not define `build`. Data stored twice is written from the original (`apply_copies`). The container
+  checksum is recomputed. A format without `import` gets `Error::Unsupported` from the default `build`, and
+  `Kit::check` skips the round trip with a note.
 - `import` builds a file from a document. A plain document is accepted: what it lacks (residual bits, unknown ranges)
   becomes zero. A document with redacted secrets needs a secrets source (see below).
 - `views` (optional) names the byte views of a file for `dump` and `diff`. toyclone returns the container and the image
@@ -163,6 +171,10 @@ usually lists:
   is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
 - Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
+
+A check of a radio document (JSON or YAML) runs only the rules with `input() == Document`. A pack without such a rule
+gets the note `no document checks for this pack` in the report, so that an empty result does not look clean without
+saying why.
 
 The engine itself adds a warning for a model that is `unverified` (`unverified-model`) or `unknown` (`unknown-model`).
 A finding has a code, a severity, a rule key, an offset in the file and a region key. Use `Ctx::finding(rule, ..)` or

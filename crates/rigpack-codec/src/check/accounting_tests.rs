@@ -612,12 +612,8 @@ impl crate::format::Format for TestFormat {
         Some(Detected::new("acct_file", self.layout, "Acct", bytes.len()))
     }
 
-    fn parse(&self, _: &Spec, _: &[u8]) -> rigpack_spec::Result<crate::document::Parsed> {
+    fn parse(&self, _: Detected, _: &[u8]) -> rigpack_spec::Result<crate::document::Parsed> {
         Err(rigpack_spec::Error::Unsupported("parse"))
-    }
-
-    fn build(&self, _: &Spec, _: &crate::document::Parsed) -> rigpack_spec::Result<Vec<u8>> {
-        Err(rigpack_spec::Error::Unsupported("build"))
     }
 
     fn regions(&self, spec: &Spec, bytes: &[u8]) -> rigpack_spec::Result<Vec<Region>> {
@@ -635,17 +631,10 @@ impl crate::format::Format for TestFormat {
                     }
                     fn parse(
                         &self,
-                        _: &Spec,
+                        _: Detected,
                         _: &[u8],
                     ) -> rigpack_spec::Result<crate::document::Parsed> {
                         Err(rigpack_spec::Error::Unsupported("parse"))
-                    }
-                    fn build(
-                        &self,
-                        _: &Spec,
-                        _: &crate::document::Parsed,
-                    ) -> rigpack_spec::Result<Vec<u8>> {
-                        Err(rigpack_spec::Error::Unsupported("build"))
                     }
                 }
                 Plain.regions(spec, bytes)
@@ -704,11 +693,8 @@ fn byte_accounting_emits_nothing_when_the_regions_of_the_format_fail() {
         fn detect(&self, b: &[u8]) -> Option<Detected> {
             Some(Detected::new("acct_file", "l", "Acct", b.len()))
         }
-        fn parse(&self, _: &Spec, _: &[u8]) -> rigpack_spec::Result<crate::document::Parsed> {
+        fn parse(&self, _: Detected, _: &[u8]) -> rigpack_spec::Result<crate::document::Parsed> {
             Err(rigpack_spec::Error::Unsupported("parse"))
-        }
-        fn build(&self, _: &Spec, _: &crate::document::Parsed) -> rigpack_spec::Result<Vec<u8>> {
-            Err(rigpack_spec::Error::Unsupported("build"))
         }
         fn regions(&self, _: &Spec, _: &[u8]) -> rigpack_spec::Result<Vec<Region>> {
             Err(rigpack_spec::Error::parse(0, "acct_file", "broken"))

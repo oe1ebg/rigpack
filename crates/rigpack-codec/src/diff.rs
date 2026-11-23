@@ -223,7 +223,6 @@ pub fn diff(
     }
     let opts = ExportOptions {
         mode: ExportMode::Plain,
-        ..ExportOptions::default()
     };
     let (da, db) = (old.0.export(opts.clone())?, new.0.export(opts)?);
     let named = diff_documents(&da, &db, options);

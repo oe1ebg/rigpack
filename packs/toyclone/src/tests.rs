@@ -56,7 +56,6 @@ fn blank_container(model: &[u8; 4]) -> Vec<u8> {
 fn export(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Lossless,
-        ..ExportOptions::default()
     })
     .unwrap()
 }
@@ -141,8 +140,7 @@ fn detection_is_by_content_and_needs_the_right_size() {
     // the loose test is the magic alone
     assert!(TcImage.identify_loose(&a[..4]) && !TcImage.identify_loose(b"XXXX"));
     assert!(TcContainer.identify_loose(b"TOYC") && !TcContainer.identify_loose(b"TCIM"));
-    assert!(TcImage.parse(toyclone_spec(), b"nope").is_err());
-    assert!(TcContainer.parse(toyclone_spec(), b"nope").is_err());
+    assert!(TcImage.detect(b"nope").is_none() && TcContainer.detect(b"nope").is_none());
 }
 
 #[test]

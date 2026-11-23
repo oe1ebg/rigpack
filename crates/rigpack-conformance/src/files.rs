@@ -107,12 +107,7 @@ pub fn assert_same(got: &Value, want: &Value, what: &str) {
 
 /// A document of a parsed file in the given mode, with default options otherwise.
 pub fn export(parsed: &Parsed, mode: ExportMode) -> Value {
-    parsed
-        .export(ExportOptions {
-            mode,
-            ..ExportOptions::default()
-        })
-        .unwrap()
+    parsed.export(ExportOptions { mode }).unwrap()
 }
 
 /// An import of `doc` through `kit` with the secrets from `secrets` and default options otherwise.
@@ -412,6 +407,21 @@ impl Runner<'_> {
             }
             let report = self.kit.check(&fs::read(&path).unwrap()).unwrap();
             assert!(report.format.is_none(), "{}", path.display());
+            // a pack without a document rule says so, a pack with one does not
+            let id = self.pack_id();
+            let has_rules = self.kit.pack(&id).is_some_and(|p| {
+                p.check_rules()
+                    .iter()
+                    .any(|r| r.input() == rigpack_codec::CheckInput::Document)
+            });
+            let note = "no document checks for this pack";
+            assert_eq!(
+                report.notes.iter().any(|n| n == note),
+                !has_rules,
+                "{}: {:?}",
+                path.display(),
+                report.notes
+            );
             assert_report(&report, &path.display().to_string());
             docs += 1;
         }

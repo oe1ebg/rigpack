@@ -19,6 +19,9 @@ use crate::format::Format;
 use crate::secrets;
 use crate::yaml;
 
+/// The note of a document check whose pack has no document rule.
+pub const NO_DOCUMENT_CHECKS: &str = "no document checks for this pack";
+
 /// One radio family: its spec and its radio-specific code.
 pub trait Pack: Send + Sync {
     /// The id of the pack: a dotted lower-case key.
@@ -218,14 +221,14 @@ impl Kit {
 
     /// Detect and parse a file.
     pub fn parse(&self, bytes: &[u8]) -> Result<Parsed> {
-        let (p, f, _) = self.detect(bytes)?;
-        f.parse(p.spec(), bytes)
+        let (_, f, d) = self.detect(bytes)?;
+        f.parse(d, bytes)
     }
 
     /// Build the bytes of a parsed file again.
     pub fn build(&self, parsed: &Parsed) -> Result<Vec<u8>> {
-        let (p, f) = self.format_of(parsed)?;
-        f.build(p.spec(), parsed)
+        let (_, f) = self.format_of(parsed)?;
+        f.build(parsed)
     }
 
     /// Build the bytes of a file from a document. Redacted secrets are filled from `options.secrets` first (SPEC
@@ -259,7 +262,7 @@ impl Kit {
                 }
             }
         }
-        let (p, f) = match candidates.as_slice() {
+        let (_, f) = match candidates.as_slice() {
             [one] => *one,
             [] => return Err(Error::Unsupported("import to this format")),
             _ => {
@@ -270,7 +273,7 @@ impl Kit {
         };
         let mut doc = doc.clone();
         secrets::fill(&mut doc, &options.secrets)?;
-        f.import(p.spec(), &doc, options)
+        f.import(&doc, options)
     }
 
     /// The views of a parsed file for `dump` and `diff`.
@@ -339,8 +342,11 @@ impl Kit {
         };
         let rules: Vec<&dyn CheckRule> = p.check_rules().to_vec();
         let rebuild = |b: &[u8]| -> Result<Vec<u8>> {
-            let parsed = f.parse(p.spec(), b)?;
-            f.build(p.spec(), &parsed)
+            let d = f
+                .detect(b)
+                .ok_or_else(|| Error::UnknownFormat(format!("not a {} file any more", f.key())))?;
+            let parsed = f.parse(d, b)?;
+            f.build(&parsed)
         };
         Ok(check::run_file_rules(&ctx, &rules, &rebuild))
     }
@@ -376,7 +382,11 @@ impl Kit {
             .copied()
             .filter(|r| r.input() == CheckInput::Document)
             .collect();
-        Ok(check::run_document_rules(&ctx, &rules))
+        let mut report = check::run_document_rules(&ctx, &rules);
+        if rules.is_empty() {
+            report.notes.push(NO_DOCUMENT_CHECKS.into());
+        }
+        Ok(report)
     }
 }
 
