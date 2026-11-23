@@ -5,18 +5,19 @@
 //! Block frames (all numbers big endian): read request `52 addr(2) len(2) chk`; read answer `41 addr(2) len(2) data
 //! chk`; write frame `57 addr(2) len(2) data chk`; write answer `06 addr(2) 00 00 chk`. A refusal has the kind `15`
 //! instead. The checksum is the sum of all bytes before it, modulo 256. The ident request is `TC?` and the answer
-//! `TCOK <model code>`; the end frame is `TCEND`, answered with `TCDONE`.
+//! `TCOK <model code>`; the end frame is `TCEND`, answered with `TCDONE`. The rate-change request is `TCRATE <rate>`,
+//! answered with `TCRATE OK` at the old rate; the spec's `rate_change` rate (25000) is the only one its gate admits.
+//! Every text frame ends with CR LF.
 
 use std::sync::OnceLock;
 
 use serde_json::Value;
 
 use rigpack_proto::{
-    Action, AnswerError, Block, BlockClone, BlockHooks, Gate, GatePath, GatedAction, ImagePolicy,
-    ItemDef, ItemHooks, LiveMemory, Machine, Millis, ProtoError, Protocol, Refusal, Session,
+    AnswerError, ApprovedImage, Block, BlockClone, BlockHooks, ItemDef, ItemHooks, LiveMemory,
+    ProtoError, Protocol,
 };
 
-use crate::gate::TcGate;
 use crate::toyclone_spec;
 
 /// The model code that answers the ident of layout `a` (made up).
@@ -118,7 +119,22 @@ impl BlockHooks for TcHooks {
             Err(AnswerError::Unexpected)
         }
     }
+
+    fn rate_change_request(&self, rate: u32) -> Option<Vec<u8>> {
+        Some(format!("TCRATE {rate}\r\n").into_bytes())
+    }
+
+    fn check_rate_change(&self, answer: &[u8]) -> Result<(), AnswerError> {
+        if answer == RATE_ACK {
+            Ok(())
+        } else {
+            Err(AnswerError::Unexpected)
+        }
+    }
 }
+
+/// The answer to an accepted rate-change request (made up).
+pub const RATE_ACK: &[u8] = b"TCRATE OK\r\n";
 
 impl ItemHooks for TcHooks {
     fn encode(&self, item: &ItemDef, value: &Value) -> Result<String, String> {
@@ -162,12 +178,28 @@ pub fn clone_read() -> Result<BlockClone<TcHooks>, ProtoError> {
     BlockClone::read(protocol(), "clone_read", TcHooks)
 }
 
-/// A machine that writes `image` to the radio, after a full backup read. The image-level write policy of the pack
-/// checks `image` against `backup` (the image read from the radio before) first: a change outside the writable ranges
-/// is refused here, before any machine or frame exists.
-pub fn clone_write(backup: &[u8], image: Vec<u8>) -> Result<BlockClone<TcHooks>, ProtoError> {
-    let approved = ImagePolicy::<TcGate>::load()?.approve(backup, image)?;
-    BlockClone::write(protocol(), "clone_write", TcHooks, approved)
+/// The probe of the rate search: the ident of the `probe` sequence only, with no `Configure`.
+pub fn probe() -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::probe(protocol(), "probe", TcHooks)
+}
+
+/// A clone read that changes the line rate after the ident (the `clone_read_rate` sequence).
+pub fn clone_read_rate() -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::read(protocol(), "clone_read_rate", TcHooks)
+}
+
+/// A clone write that changes the line rate after the ident (the `clone_write_rate` sequence), of an approved image
+/// like [`clone_write`].
+pub fn clone_write_rate(image: ApprovedImage) -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::write(protocol(), "clone_write_rate", TcHooks, image)
+}
+
+/// A machine that writes an approved image to the radio, after a full backup read. The only way to an
+/// [`ApprovedImage`] is `ImagePolicy::<TcGate>::load()?.approve(backup, image)`: the image-level write policy of the
+/// pack checks the image against the backup (the image read from the radio before), so a change outside the writable
+/// ranges is refused before any machine or frame exists.
+pub fn clone_write(image: ApprovedImage) -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::write(protocol(), "clone_write", TcHooks, image)
 }
 
 /// A machine that reads the live items `keys`.
@@ -180,114 +212,5 @@ pub fn live_set(pairs: &[(&str, Value)]) -> Result<LiveMemory<TcHooks>, ProtoErr
     LiveMemory::set(protocol(), "live_set", TcHooks, pairs)
 }
 
-/// The session bound every toyclone gate carries: the image size of the block plan caps block addresses.
+/// The session bound every toyclone driver session carries: the image size of the block plan caps block addresses.
 pub const IMAGE_LENGTH: &str = "image_length";
-
-/// The gate of `path` for the toyclone pack type, with the enabled opt-ins, an optional target identity (a model
-/// code) and the session bound `image_length` set to the image size of the block plan.
-pub fn gate(
-    path: GatePath,
-    opt_ins: &[&str],
-    target: Option<&str>,
-) -> Result<Gate<TcGate>, ProtoError> {
-    let size = protocol().block_plan()?.image_size as u64;
-    Gate::new(
-        path,
-        &Session {
-            opt_ins,
-            target,
-            bounds: &[(IMAGE_LENGTH, size)],
-        },
-    )
-}
-
-/// A machine of the pack behind the gate of its path: every `Send` comes out as a [`rigpack_proto::GatedFrame`]. A
-/// refused frame ends the run: the machine is told the radio is gone, and the refusal is returned.
-pub struct Gated<M: Machine> {
-    machine: M,
-    gate: Gate<TcGate>,
-}
-
-impl<M: Machine> Gated<M> {
-    /// `machine` behind `gate`.
-    pub fn new(machine: M, gate: Gate<TcGate>) -> Gated<M> {
-        Gated { machine, gate }
-    }
-
-    /// The gate's path.
-    pub fn path(&self) -> GatePath {
-        self.gate.path()
-    }
-
-    fn pass(&mut self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
-        let out = self.gate.gate_actions(actions);
-        if out.is_err() {
-            self.machine.disconnected();
-        }
-        out
-    }
-
-    /// [`Machine::start`], gated.
-    pub fn start(&mut self, now: Millis) -> Result<Vec<GatedAction>, Refusal> {
-        let a = self.machine.start(now);
-        self.pass(a)
-    }
-
-    /// [`Machine::feed`], gated.
-    pub fn feed(&mut self, bytes: &[u8], now: Millis) -> Result<Vec<GatedAction>, Refusal> {
-        let a = self.machine.feed(bytes, now);
-        self.pass(a)
-    }
-
-    /// [`Machine::tick`], gated.
-    pub fn tick(&mut self, now: Millis) -> Result<Vec<GatedAction>, Refusal> {
-        let a = self.machine.tick(now);
-        self.pass(a)
-    }
-}
-
-/// [`clone_read`] behind the read-path gate.
-pub fn gated_clone_read(
-    opt_ins: &[&str],
-    target: Option<&str>,
-) -> Result<Gated<BlockClone<TcHooks>>, ProtoError> {
-    Ok(Gated::new(
-        clone_read()?,
-        gate(GatePath::Read, opt_ins, target)?,
-    ))
-}
-
-/// [`clone_write`] (through the image policy) behind the write-path gate.
-pub fn gated_clone_write(
-    backup: &[u8],
-    image: Vec<u8>,
-    opt_ins: &[&str],
-    target: Option<&str>,
-) -> Result<Gated<BlockClone<TcHooks>>, ProtoError> {
-    let machine = clone_write(backup, image)?;
-    Ok(Gated::new(machine, gate(GatePath::Write, opt_ins, target)?))
-}
-
-/// [`live_get`] behind the read-path gate.
-pub fn gated_live_get(
-    keys: &[&str],
-    opt_ins: &[&str],
-    target: Option<&str>,
-) -> Result<Gated<LiveMemory<TcHooks>>, ProtoError> {
-    Ok(Gated::new(
-        live_get(keys)?,
-        gate(GatePath::Read, opt_ins, target)?,
-    ))
-}
-
-/// [`live_set`] behind the write-path gate.
-pub fn gated_live_set(
-    pairs: &[(&str, Value)],
-    opt_ins: &[&str],
-    target: Option<&str>,
-) -> Result<Gated<LiveMemory<TcHooks>>, ProtoError> {
-    Ok(Gated::new(
-        live_set(pairs)?,
-        gate(GatePath::Write, opt_ins, target)?,
-    ))
-}

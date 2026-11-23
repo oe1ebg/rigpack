@@ -10,7 +10,7 @@
 //! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
 //! * [`volatile`]: volatile byte ranges as file spans (F23).
 //! * [`diff`], [`dump`], [`yaml`]: diff by meaning, region dumps, the YAML form of a document.
-//! * [`testkit`] (feature `testkit` or tests): a small synthetic pack for tests.
+//! * [`testkit`] (tests only): a small synthetic pack for tests.
 
 pub mod check;
 pub mod detect;
@@ -25,7 +25,7 @@ pub mod secrets;
 pub mod volatile;
 pub mod yaml;
 
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(test)]
 pub mod testkit;
 
 pub use check::{CheckInput, CheckRule, Ctx, Finding, Report, Severity};

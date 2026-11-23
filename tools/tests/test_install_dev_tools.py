@@ -66,14 +66,6 @@ def test_reinstalls_another_version_and_leaves_the_pinned_one_alone():
     assert not any(c[:2] == ['cargo', 'install'] or c[0] == 'rustup' for c in r.calls)
 
 
-def test_check_mode_installs_nothing_and_fails_on_a_difference():
-    r = Runner(None)
-    assert idt.main(['--check'], run=r) == 1
-    assert r.calls == [['cargo', 'deny', '--version'], ['cargo', 'llvm-cov', '--version'], ['pnpm', '--version'],
-                       ['wasm-pack', '--version']]
-    assert idt.main(['--check'], run=Runner(pinned())) == 0
-
-
 def test_a_missing_cargo_counts_as_not_installed():
     def no_cargo(cmd, **kw):
         raise OSError('cargo not found')
@@ -131,7 +123,7 @@ def test_npm_global_tools_install_with_npm_and_wasm_pack_adds_its_target(monkeyp
     assert ['rustup', 'target', 'add', 'wasm32-unknown-unknown'] in r.calls
 
 
-def test_a_compatible_local_version_is_accepted_unless_exact(monkeypatch):
+def test_a_compatible_local_version_is_accepted(monkeypatch):
     monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
     assert idt.compatible('12.18.0', '12.15.0') and idt.compatible('0.15.1', '0.15.0')
     assert not idt.compatible('0.16.0', '0.15.0') and not idt.compatible('13.0.0', '12.15.0')
@@ -140,9 +132,6 @@ def test_a_compatible_local_version_is_accepted_unless_exact(monkeypatch):
     r = Runner(near)
     assert idt.main([], run=r) == 0
     assert not any(c[:3] == ['cargo', 'install', '--locked'] and 'cargo-llvm-cov' in c for c in r.calls)
-    r = Runner(near)
-    assert idt.main(['--exact'], run=r) == 0
-    assert ['cargo', 'install', '--locked', 'cargo-llvm-cov', '--version', pinned] in r.calls
 
 
 def test_every_pinned_dev_tool_is_listed_in_the_development_docs():
@@ -152,39 +141,3 @@ def test_every_pinned_dev_tool_is_listed_in_the_development_docs():
         row = next((line for line in doc.splitlines() if line.startswith('| %s |' % name)), None)
         assert row is not None, name
         assert '| %s |' % t['version'] in row, (name, t['version'])
-
-
-def test_only_handles_the_named_entries(monkeypatch):
-    monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
-    r = Runner(None)
-    assert idt.main(['--only', 'wasm_pack', 'pnpm'], run=r) == 0
-    assert ['rustup', 'target', 'add', 'wasm32-unknown-unknown'] in r.calls
-    assert ['npm', 'install', '-g', 'pnpm@%s' % idt.tools()['pnpm']['version']] in r.calls
-    assert not any('cargo-llvm-cov' in c or 'cargo-deny' in c for c in r.calls)
-    assert idt.main(['--check', '--only', 'wasm_pack'], run=Runner(None)) == 1
-
-
-def test_only_refuses_an_unknown_entry():
-    import pytest
-    with pytest.raises(SystemExit):
-        idt.main(['--only', 'no_such_tool'], run=Runner(None))
-
-
-def test_exact_adds_the_rustup_target_even_when_the_binary_is_already_there(monkeypatch):
-    # CI restores ~/.cargo/bin from a cache onto a fresh runner: the binary is current, the target is not installed
-    monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
-    r = Runner(pinned())
-    assert idt.main(['--exact', '--only', 'wasm_pack'], run=r) == 0
-    assert ['rustup', 'target', 'add', 'wasm32-unknown-unknown'] in r.calls
-    assert not any(c[:2] == ['cargo', 'install'] for c in r.calls)
-
-
-def test_programs_are_resolved_through_path_so_windows_cmd_files_start(monkeypatch):
-    found = {'npm': r'C:\\Program Files\\nodejs\\npm.cmd', 'pnpm': r'C:\\Users\\x\\pnpm.cmd'}
-    monkeypatch.setattr(idt.shutil, 'which', lambda name: found.get(name))
-    assert idt.exe('npm') == found['npm']
-    assert idt.exe('wasm-pack') == 'wasm-pack'
-    r = Runner(None)
-    assert idt.main([], run=r) == 0
-    assert [found['npm'], 'install', '-g', 'pnpm@%s' % idt.tools()['pnpm']['version']] in r.calls
-    assert [found['pnpm'], '--version'] in r.calls

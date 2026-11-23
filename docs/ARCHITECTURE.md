@@ -1,7 +1,5 @@
 # Architecture
 
-**Status:** K1 is built (`rigpack-spec`, `rigpack-codec`, `toyclone`). K2 part 1 added `rigpack-proto` (machines and framers); the gate, the write policy and `rigpack-io` are still to come. The layout below comes from `SPEC.md` (Design) and is built in K1 to K4.
-
 rigpack has radio-neutral layers. A product links them with its packs. A pack supplies one radio family's spec and radio-specific code.
 
 ## Crates and packages
@@ -10,10 +8,11 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | --- | --- | --- |
 | `crates/rigpack-spec` | schema types, embedding helpers, schema versions | K1 |
 | `crates/rigpack-codec` | field codec, regions, documents, diff, YAML, dump, normalise, check framework | K1 |
-| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds (delivered, K2 part 1); gate and image-level write policy (still to come) | K2 |
+| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds, the gate, the image-level write policy and the driver pack trait | K2 |
 | `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | K2 |
-| `crates/rigpack-cli` | CLI and MCP shell (library) | K3 |
-| `crates/rigpack-py`, `crates/rigpack-wasm` | binding helpers | K3 |
+| `crates/rigpack-conformance` | dev-only (`publish = false`, only a dev-dependency): the shared conformance file runner and the gate-corpus replay that every pack's integration tier calls | K2 |
+| crate `rigpack-cli` (planned) | CLI and MCP shell (library) | K3 |
+| crates `rigpack-py`, `rigpack-wasm` (planned) | binding helpers | K3 |
 | `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | K3, K4 |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
 | `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released | K3 |
@@ -27,7 +26,7 @@ The crates that hold no I/O (`spec`, `codec`, `proto`) use no `std::net`, serial
 ```
 product binary / wheel / npm package
   shells: rigpack-cli, rigpack-py, rigpack-wasm, rigpack-js, rigpack-ui
-    rigpack-io   (transports, driver: write rules)
+    rigpack-io   (transports, run_session, driver: write and read rules)
     rigpack-proto (machines, gate)
     rigpack-codec (field codec, documents, checks)
     rigpack-spec  (schemas)
@@ -45,7 +44,7 @@ K1 copies the radio-neutral modules of jayt at one commit (`645c729`), without h
 The comms layer was seeded in K2 part 1 at jayt `ab883f2` (see [SEED.md](SEED.md#comms-layer-k2)). `rigpack-proto` is sans-IO:
 a machine takes events (`start`, `feed`, `tick`, `disconnected`, with the time passed in) and returns actions (`Send`,
 `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, `Configure`). A `Send` carries plain frame bytes. The gate, which
-alone may turn them into transport values, is the next change.
+alone may turn them into transport values, is built new in `rigpack-proto` (K2, ADR 0012).
 
 ## USB packet transport
 
@@ -58,12 +57,40 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
 - `UsbOpener` (a `PacketOpener`, `transport.rs`): finds the device by the declared vendor and product id (P13), refuses
   more than one match, claims the interface and, when the device went away, re-finds it by its match (not its old bus
   address) within the declared `reenumeration` bounds, waiting on the injected `Clock` before each search. Packet
-  sessions and the connection of the opener to the driver come with toypacket (P15 stays partial).
-- `UsbAdapter`: maps the typed `Control` values to typed `UsbOperation`s (configuration, claim, reset, timeout).
-  The kit has one adapter, `PlainUsb`, which refuses `Line` and `ModemLines`. A bridge chip's adapter is compiled into
-  the product or pack that needs it; the kit holds none. No public item takes raw bytes to send or the request, value,
-  index or data of a control transfer.
+  sessions run through `rigpack_io::run_session` over a `PacketLink` (P15 stays partial).
+- `UsbAdapter`: maps the typed `Control` values to typed `UsbOperation`s (configuration, claim, reset, timeout), or,
+  for a bridge, to inert `VendorRequest`s (`vendor_requests`, ADR 0015). The kit has one adapter, `PlainUsb`, which
+  refuses `Line` and `ModemLines` and maps nothing to vendor requests. A bridge chip's adapter is compiled into the
+  product or pack that needs it; the kit holds none. No public item takes raw bytes to send or the request, value,
+  index or data of a control transfer: `UsbOperation::Vendor` and the transports' `vendor` take only a
+  `GatedVendorRequest`, which only `Gate::check_vendor` creates from the pack's `vendor_control` table. The backend
+  issues it as a vendor-type, device-recipient control transfer; an IN transfer returns at most the gated length.
 - A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 
 The settings come from the optional `usb` object of `protocol.json` (schema 0.3.0, `UsbSettings` in `rigpack-proto`).
+
+`PacketStream` (`crates/rigpack-io/src/packet_stream.rs`, not behind the feature) is a `StreamTransport` over any
+`PacketTransport`: a stream protocol runs over a USB bridge through it. A send is the gated frame as one packet,
+unchanged; a receive strips the pack's `usb.in_header_bytes` from each IN packet (schema 0.3.3), skips empty and
+header-only packets and refuses a shorter one (`short-packet`). Controls and vendor requests pass through. The one
+session loop gates the vendor requests of every control with the session's gate before it performs any of them
+(`docs/SAFETY.md`).
+
+## Serial rate search and rate change
+
+`Driver::search_rate` (`rigpack-io`, `driver/search.rs`) finds the line rate of a radio from the pack's optional
+`rate_search` (schema 0.3.2): one line per candidate rate, a bounded number of probes from `DriverPack::probe_machine`
+on each, every probe frame on the read-path gate of the empty session. Inside a session a block-clone machine may change
+the rate after its ident (`rate_change`): the order rule of `Action` then allows one `Configure` after the first `Send`,
+directly after the accepted rate-change answer and before the next `Send`, and the session loop applies it in batch
+order when the pack declares its rate (`configure-rate` otherwise, `docs/SAFETY.md`).
+
+## The driver and the session loop
+
+`rigpack-io` has one session loop, the public `run_session::<P>` (`driver/session.rs`): one machine, one gate path,
+one `Identity`, over a `SessionLink` (`StreamLink`, `PacketLink`), with the gate of `pack_gate::<P>`
+(`Gate::<P>::new(path, &P::session(identity))`). A write-path session needs a `SavedBackup`, which only `save_backup`
+creates. The driver is built with `Driver::<P>::new(options)` and names its backup files with `GatePack::ID`. Its
+entries all run on that loop: `write` and `write_packets` (backup, write, read-back), `read` and `read_packets` (read
+and save the image of a radio of an expected identity) and `search_rate` (ADR 0014, `docs/SAFETY.md`).

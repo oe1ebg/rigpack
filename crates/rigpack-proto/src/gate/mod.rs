@@ -1,15 +1,19 @@
-//! The gate (SPEC R9, ADR 0006, ADR 0012): the one place where frame bytes become a [`GatedFrame`].
+//! The gate (SPEC R9, ADR 0006, ADR 0012, ADR 0015): the one place where frame bytes become a [`GatedFrame`] and a
+//! USB vendor control request becomes a [`GatedVendorRequest`].
 //!
 //! The rules come only from the dictionary of a compiled-in pack type ([`GatePack::PROTOCOL`], a `&'static str`
 //! that the pack embeds with `include_str!`), and refinements only from its [`GatePack::REFINEMENTS`]. The gate is
 //! generic over that type. No public function takes rules, matchers, refinements or a protocol dictionary at run
 //! time; the public items of this module are exactly:
 //!
-//! * [`GatePack`], [`Refinement`] (compiled-in pack data),
+//! * [`GatePack`] (its id, dictionary, refinements and resolvers), [`Refinement`] (compiled-in pack data),
 //! * [`Gate::new`]`(path, &Session)`, [`Gate::check`]`(frame)`, [`Gate::gate_actions`]`(actions)`,
+//!   [`Gate::check_vendor`]`(&request)`,
 //! * [`Session`] (opt-in ids, a target identity, session bounds: run-time inputs that only narrow),
 //! * [`GatedFrame`] (private constructor), [`Refusal`], [`GatedAction`], [`GatePath`], [`FrameView`],
-//!   [`FieldValue`].
+//!   [`FieldValue`],
+//! * [`VendorRequest`], [`VendorData`], [`VendorDirection`] (an inert request that bridge code builds) and
+//!   [`GatedVendorRequest`] (private constructor).
 //!
 //! # Decision
 //!
@@ -24,6 +28,19 @@
 //!   `except` list. Deny entries ignore session bounds (a bound never lifts a deny).
 //! * Otherwise the refusal names the first entry that matched but was not enabled (`OptInDisabled`) or that a session
 //!   bound refused (`BoundExceeded`), else `NotAdmitted`.
+//!
+//! # Vendor control requests (schema 0.3.3, ADR 0015)
+//!
+//! * The rules are the pack's `vendor_control` table. A [`VendorRequest`] is admitted on the gate's path only when an
+//!   enabled `requests` entry whose `paths` contain that path matches its direction, request, value, index and
+//!   length (the OUT data length or the IN length). The first such entry in dictionary order is named. A request
+//!   entry is admitted on exactly its own `paths`: the write path does not add the read path here.
+//! * An entry is enabled when it has no opt-in, or when its opt-in is enabled and the opt-in's `paths` contain the
+//!   path. Targets and session bounds do not apply to vendor entries.
+//! * Deny wins, always: a request that matches a `deny` entry is refused (`Denied`), whether or not an entry admits
+//!   it. Vendor deny entries have no `except`.
+//! * Otherwise the refusal names the first entry on the path that matched but was not enabled (`OptInDisabled`),
+//!   else `NotAdmitted`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -40,9 +57,11 @@ mod frame;
 mod layout;
 mod matcher;
 pub(crate) mod rules;
+mod vendor;
 
 pub use frame::GatedFrame;
 pub use layout::{FieldValue, FrameView};
+pub use vendor::{GatedVendorRequest, VendorData, VendorDirection, VendorRequest};
 
 use matcher::{Env, Verdict};
 use rules::{Entry, Rules};
@@ -77,6 +96,9 @@ pub struct Refinement {
 /// A compiled-in pack type: the source of the gate rules, the refinements and the image-policy resolvers. Used as a
 /// generic parameter only.
 pub trait GatePack {
+    /// The pack's id: a lower-case dotted key (`[a-z0-9]+(\.[a-z0-9]+)*`). The driver of `rigpack-io` names the
+    /// backup files and the sidecar's `pack` field with it and refuses an id of another form. It has no default.
+    const ID: &'static str;
     /// The pack's `protocol.json`, embedded at compile time (`include_str!`).
     const PROTOCOL: &'static str;
     /// The refinements the dictionary names (each one named by at least one entry).
@@ -96,7 +118,7 @@ pub struct Session<'a> {
     pub bounds: &'a [(&'a str, u64)],
 }
 
-/// Why the gate refused a frame.
+/// Why the gate refused a frame or a vendor request.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Refusal {
     /// A deny entry matched.
@@ -217,6 +239,14 @@ impl Core {
         .map(|id| GatedFrame::new(frame.to_vec(), self.path, id))
     }
 
+    fn check_vendor(
+        &self,
+        request: &VendorRequest,
+    ) -> std::result::Result<GatedVendorRequest, Refusal> {
+        decide_vendor(self.path, &self.rules, &self.open, request)
+            .map(|id| GatedVendorRequest::new(request.clone(), self.path, id))
+    }
+
     fn gate_actions(&self, actions: Vec<Action>) -> std::result::Result<Vec<GatedAction>, Refusal> {
         actions
             .into_iter()
@@ -263,6 +293,15 @@ impl<P: GatePack> Gate<P> {
     /// Decide `frame`: a [`GatedFrame`] that names the admitting entry, or the [`Refusal`].
     pub fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal> {
         self.core.check(frame)
+    }
+
+    /// Decide a vendor control `request`: a [`GatedVendorRequest`] that names the admitting entry, or the
+    /// [`Refusal`]. The rules are the pack's `vendor_control` table; a pack without one admits no request.
+    pub fn check_vendor(
+        &self,
+        request: &VendorRequest,
+    ) -> std::result::Result<GatedVendorRequest, Refusal> {
+        self.core.check_vendor(request)
     }
 
     /// Turn every `Send` of `actions` into a [`GatedFrame`]. The first refused frame ends the batch with its
@@ -337,4 +376,31 @@ fn decide(
         (None, Some(r)) => Err(r),
         (None, None) => Err(Refusal::NotAdmitted { path }),
     }
+}
+
+fn decide_vendor(
+    path: GatePath,
+    rules: &Rules,
+    open: &BTreeSet<String>,
+    request: &VendorRequest,
+) -> std::result::Result<String, Refusal> {
+    if let Some(d) = rules.vendor_deny.iter().find(|d| d.matches(request)) {
+        return Err(Refusal::Denied { deny: d.id.clone() });
+    }
+    let mut soft: Option<Refusal> = None;
+    for e in rules.vendor.iter().filter(|e| e.paths.contains(&path)) {
+        if !e.matches(request) {
+            continue;
+        }
+        match e.opt_in.as_ref().filter(|o| !open.contains(*o)) {
+            None => return Ok(e.id.clone()),
+            Some(o) => {
+                soft.get_or_insert(Refusal::OptInDisabled {
+                    entry: e.id.clone(),
+                    opt_in: o.clone(),
+                });
+            }
+        }
+    }
+    Err(soft.unwrap_or(Refusal::NotAdmitted { path }))
 }

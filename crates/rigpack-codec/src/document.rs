@@ -1,8 +1,6 @@
 //! The radio document (SPEC R5): the format-independent description of a radio's data, a JSON value in the shape of
 //! `spec/schema/document.schema.json` plus the sections of the pack. A pack's schema extends the base.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
 use rigpack_spec::{Error, Result};
@@ -21,16 +19,12 @@ pub enum ExportMode {
     Lossless,
     /// The plain document: decoded values only.
     Plain,
-    /// Plain document plus every vendor field (`all`).
-    All,
 }
 
 /// Options of `Parsed::export`.
 #[derive(Debug, Clone, Default)]
 pub struct ExportOptions {
     pub mode: ExportMode,
-    /// Options of the pack (a name and a value each), for the pack's `Format` code.
-    pub params: BTreeMap<String, Value>,
 }
 
 /// Options of `import`: which format to build and how to merge.
@@ -44,8 +38,6 @@ pub struct ImportOptions {
     pub template: Option<Vec<u8>>,
     /// Where the secret values of a redacted document come from (SPEC R20).
     pub secrets: SecretsSource,
-    /// Options of the pack (a name and a value each), for the pack's `Format` code.
-    pub params: BTreeMap<String, Value>,
 }
 
 /// What a format module decoded: the plain document (secrets already redacted), the keys only a lossless export
@@ -55,8 +47,6 @@ pub struct Decoded {
     pub plain: Document,
     pub lossless_extra: Vec<(String, Value)>,
     pub info: Value,
-    /// Data the pack's code carries from parse to export (not part of the document).
-    pub context: Value,
     /// The secret values that were taken out of `plain`.
     pub secrets: Secrets,
 }
@@ -83,6 +73,14 @@ impl Parsed {
         self
     }
 
+    /// Replace the `info` facts of the decoded document (no effect without one).
+    pub fn with_info(mut self, info: Value) -> Self {
+        if let Some(d) = self.decoded.as_mut() {
+            d.info = info;
+        }
+        self
+    }
+
     pub fn detected(&self) -> &Detected {
         &self.detected
     }
@@ -95,8 +93,8 @@ impl Parsed {
         self.decoded.as_ref()
     }
 
-    /// Export the radio document. `Lossless` and `All` add the keys only a lossless export holds; `Plain` is the
-    /// document without them. Secret values are redacted in every mode.
+    /// Export the radio document. `Lossless` adds the keys only a lossless export holds; `Plain` is the document
+    /// without them. Secret values are redacted in every mode.
     pub fn export(&self, options: ExportOptions) -> Result<Document> {
         let d = self
             .decoded()
@@ -175,7 +173,6 @@ mod tests {
         let plain = p
             .export(ExportOptions {
                 mode: ExportMode::Plain,
-                ..ExportOptions::default()
             })
             .unwrap();
         assert!(plain.get("top").is_none());

@@ -18,6 +18,8 @@ per line the driver opens, in order.
 The gate corpus (conformance/toyclone/gate/corpus.json) holds frames of five classes, made with a fixed-seed
 generator of its own (not Python's random module, so the bytes are the same on every Python), under several gate
 configurations, each with the decision of the reference twin tools/protocol_gate.py over the pack's protocol.json.
+The vendor corpus (conformance/toyclone/gate/vendor_corpus.json) does the same for USB vendor control requests against
+the pack's vendor_control table (ADR 0015).
 
 The layout of the files (the same facts as packs/toyclone/spec/, written down a second time on purpose):
 
@@ -432,9 +434,15 @@ def blob_pattern(n):
 #   block read request 52 addr(2) len(2) chk, answer 41 addr(2) len(2) data chk, refusal 15 ...
 #   block write 57 addr(2) len(2) data chk, answer 06 addr(2) 00 00 chk
 #   ident "TC?\r\n" -> "TCOK TC1A\r\n"; end "TCEND\r\n" -> "TCDONE\r\n"; live commands end with CR, refusal "ERR\r"
+#   rate change "TCRATE 25000\r\n" -> "TCRATE OK\r\n" (at the old rate; the line then moves to 25000)
+#   rate search: candidates 19200, 25000, 12500; 2 probes (the ident) per candidate, 100 ms apart
 PROTO_IMAGE_SIZE = 1734
 PROTO_BLOCK = 256
-PROTO_TIMEOUT = {'ident': 500, 'read_block': 800, 'write_block': 800, 'end': 500, 'live': 300}
+PROTO_TIMEOUT = {'ident': 500, 'rate_change': 500, 'read_block': 800, 'write_block': 800, 'end': 500, 'live': 300}
+RATE_CANDIDATES = (19200, 25000, 12500)
+RATE_ATTEMPTS = 2
+RATE_PAUSE_MS = 100
+RATE_NEW = 25000
 PROTO_CHUNK = 100   # a block answer arrives in chunks of this size
 
 
@@ -476,6 +484,7 @@ def p_nak(addr, n=0):
 
 IDENT_REQ, IDENT_ANS = b'TC?\r\n', b'TCOK TC1A\r\n'
 END_REQ, END_ANS = b'TCEND\r\n', b'TCDONE\r\n'
+RATE_REQ, RATE_ANS = b'TCRATE %d\r\n' % RATE_NEW, b'TCRATE OK\r\n'
 
 
 class Recorder:
@@ -507,10 +516,21 @@ def proto_sequence(name, description, machine, inputs, rec, outcome):
             'events': rec.events, 'outcome': outcome, 'schema_version': SCHEMA_VERSION}
 
 
-def clone_read_events(image, rec, upto=None, fault=None):
-    """ident, then the read blocks; `fault` (kind) is applied to the block at index `upto`."""
+def rate_change_events(rec, line=None):
+    """The rate change after the ident: request, acknowledgement, and (in a driver transcript) the new line."""
+    rec.send(RATE_REQ)
+    rec.recv(RATE_ANS)
+    if line is not None:
+        rec.events.append({'control': dict(line, rate=RATE_NEW)})
+
+
+def clone_read_events(image, rec, upto=None, fault=None, rate_line=False):
+    """ident (and the rate change when `rate_line` is a line or True), then the read blocks; `fault` (kind) is
+    applied to the block at index `upto`."""
     rec.send(IDENT_REQ)
     rec.recv(IDENT_ANS)
+    if rate_line:
+        rate_change_events(rec, None if rate_line is True else rate_line)
     for i, (a, n) in enumerate(p_blocks()):
         rec.send(p_read_req(a, n))
         if i == upto:
@@ -598,6 +618,25 @@ def proto_fixtures(images):
     rec.disconnect()
     out['error_disconnect'] = proto_sequence('error_disconnect', 'The radio is gone during the read at 256.',
                                              'clone_read', {}, rec, failed('disconnected', 'read_block', a1))
+
+    # the rate search's probe and the rate change inside a session (schema 0.3.2)
+    rec = Recorder()
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    out['probe'] = proto_sequence('probe', 'The probe of the rate search: the ident, answered.', 'probe', {}, rec,
+                                  {'done': {'completed': True}})
+    rec = Recorder()
+    clone_read_events(basic, rec, rate_line=True)
+    out['clone_read_rate_change'] = proto_sequence(
+        'clone_read_rate_change', 'Clone read of image_a_basic with a rate change after the ident: the machine '
+        'configures the line to %d before the first block request.' % RATE_NEW, 'clone_read_rate', {}, rec,
+        {'done': {'image': f_basic}})
+    rec = Recorder()
+    clone_read_events(basic, rec, upto=0, rate_line=True)
+    rec.tick(rec.now + PROTO_TIMEOUT['read_block'] + 1)
+    out['error_rate_change_no_answer'] = proto_sequence(
+        'error_rate_change_no_answer', 'The radio acknowledges the rate change but does not switch: no answer to the '
+        'first block read at the new rate.', 'clone_read_rate', {}, rec, failed('timeout', 'read_block', 0))
     return out
 
 
@@ -611,21 +650,36 @@ DRIVER_CORRUPT_AT = 300            # a byte of the channel records, inverted aft
 DRIVER_VOLATILE_AT = 1706 + 12     # the made-up idle counter of the spare region (layout a)
 
 
-def d_session():
+def d_session(rate=None):
     rec = Recorder()
-    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.events.append({'control': dict(DRIVER_LINE) if rate is None else dict(DRIVER_LINE, rate=rate)})
     return rec
 
 
-def d_read(radio):
+def d_read(radio, rate_change=False):
     rec = d_session()
-    clone_read_events(radio, rec)
+    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
     return rec
 
 
-def d_write(radio, new, drop_at=None):
+def d_probe(rate, answers):
+    """One line of the rate search set to `rate`: probes until one is answered (`answers`) or the attempts are used
+    up, each unanswered probe timing out at its deadline, the next one after the pause."""
+    rec = d_session(rate)
+    for attempt in range(RATE_ATTEMPTS):
+        if attempt:
+            rec.now += RATE_PAUSE_MS
+        rec.send(IDENT_REQ)
+        if answers:
+            rec.recv(IDENT_ANS)
+            return rec
+        rec.tick(rec.now + PROTO_TIMEOUT['ident'])
+    return rec
+
+
+def d_write(radio, new, drop_at=None, rate_change=False):
     rec = d_session()
-    clone_read_events(radio, rec)
+    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
     for i, (a, n) in enumerate(p_blocks()):
         rec.send(p_write_req(a, new[a:a + n]))
         if i == drop_at:
@@ -678,14 +732,30 @@ def driver_fixtures(images):
         ('volatile_difference', 'After the write the idle counter of the spare region changed: not a difference.',
          f_edit, 'ok', ok + [('read-back', 'read', d_read(volatile))]),
     ]
+    found_at = RATE_CANDIDATES[-1]
+    scenarios += [
+        ('rate_search_found', 'A rate search against a radio that listens at %d only: the first two candidates get '
+         'two unanswered probes each, the third answers.' % found_at, None, 'ok',
+         [('probe', 'read', d_probe(r, r == found_at)) for r in RATE_CANDIDATES]),
+        ('rate_search_none', 'A rate search against a radio that listens at 9600, which is no candidate: every '
+         'candidate gets two unanswered probes.', None, 'rate-not-found',
+         [('probe', 'read', d_probe(r, False)) for r in RATE_CANDIDATES]),
+        ('rate_change', 'A live write of image_a_edit with machines that change the line rate to %d after the ident, '
+         'to a radio that switches on command; read back equal.' % RATE_NEW, f_edit, 'ok',
+         [('backup', 'read', d_read(basic, rate_change=True)),
+          ('write', 'write', d_write(basic, edit, rate_change=True)),
+          ('read-back', 'read', d_read(edit, rate_change=True))]),
+    ]
     out = {}
     for name, text, image, expect, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
+            driver = {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
+                      'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None}
+            if name.startswith('rate_search'):
+                driver['rate_found'] = found_at if expect == 'ok' else None
             out['%s/%02d-%s.json' % (name, i, session)] = {
                 'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
-                'events': rec.events,
-                'driver': {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
-                           'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None},
+                'events': rec.events, 'driver': driver,
             }
     return out
 
@@ -730,7 +800,7 @@ def live(text):
 
 def admitted_seeds():
     """Frames the toyclone machines send: ident, block reads and writes of the plan, end, live get and set forms."""
-    seeds = [IDENT_REQ, END_REQ, b'TCDIAG?\r\n']
+    seeds = [IDENT_REQ, END_REQ, b'TCDIAG?\r\n', RATE_REQ]
     seeds += [p_read_req(a, n) for a, n in p_blocks()]
     seeds += [p_write_req(a, bytes((a + i) & 0xFF for i in range(n))) for a, n in p_blocks()[:2]]
     seeds += [live(k + '?') for k in LIVE_KEYS]
@@ -803,6 +873,79 @@ def gate_corpus():
         'seed': GATE_SEED,
         'classes': list(GATE_CLASSES),
         'configs': GATE_CONFIGS,
+        'cases': cases,
+    }
+
+
+# ---- the differential vendor corpus (conformance/toyclone/gate/vendor_corpus.json, ADR 0015)
+# Made-up vendor control requests against the made-up vendor_control table of packs/toyclone/spec/protocol.json, each
+# under several path and opt-in configurations, with the twin's decision. rigpack-conformance replays it in Rust.
+VENDOR_SEED = 0x7C1B
+VENDOR_CONFIGS = [
+    {'name': 'read', 'path': 'read', 'opt_ins': []},
+    {'name': 'read_bridge_opt_in', 'path': 'read', 'opt_ins': ['tc_bridge_diag']},
+    {'name': 'read_frame_opt_in', 'path': 'read', 'opt_ins': ['tc_diagnostics']},
+    {'name': 'write', 'path': 'write', 'opt_ins': []},
+    {'name': 'write_bridge_opt_in', 'path': 'write', 'opt_ins': ['tc_bridge_diag']},
+]
+VENDOR_CLASSES = ('listed', 'unlisted', 'edge_of_range', 'out_of_range', 'wrong_direction', 'length_bound', 'denied',
+                  'opt_in', 'random')
+
+
+def v_out(request, value, index, data=b''):
+    return {'direction': 'out', 'request': request, 'value': value, 'index': index, 'data': data.hex()}
+
+
+def v_in(request, value, index, length):
+    return {'direction': 'in', 'request': request, 'value': value, 'index': index, 'length': length}
+
+
+def vendor_requests():
+    """(class, request) pairs, in a fixed order."""
+    out = [('listed', r) for r in (v_out(49, 192, 0), v_out(49, 250, 0), v_out(50, 0x018, 0), v_out(51, 3, 0),
+                                   v_out(53, 0, 0, b'\x01\x02'), v_in(52, 0, 0, 2))]
+    out += [('unlisted', r) for r in (v_out(54, 0, 0), v_out(48, 192, 0), v_out(70, 1, 1, b'\x00'), v_in(200, 0, 0, 8),
+                                      v_in(0, 0, 0, 0))]
+    out += [('edge_of_range', r) for r in (v_out(49, 1000, 0), v_out(49, 1, 0), v_out(50, 1023, 0), v_out(51, 0, 0),
+                                           v_in(52, 0, 1, 1), v_out(53, 0, 0, bytes(4)), v_out(53, 0, 0, bytes(1)))]
+    out += [('out_of_range', r) for r in (v_out(49, 1001, 0), v_out(50, 1024, 0), v_out(51, 4, 0), v_out(49, 192, 1),
+                                          v_in(52, 0, 2, 1), v_in(52, 1, 0, 1), v_out(53, 1, 0, bytes(2)))]
+    out += [('wrong_direction', r) for r in (v_in(49, 192, 0, 0), v_in(51, 1, 0, 0), v_out(52, 0, 0, bytes(2)),
+                                             v_in(53, 0, 0, 2), v_in(60, 0, 0, 0))]
+    out += [('length_bound', r) for r in (v_out(49, 192, 0, b'\x00'), v_in(52, 0, 0, 0), v_in(52, 0, 0, 3),
+                                          v_out(53, 0, 0), v_out(53, 0, 0, bytes(5)), v_in(52, 0, 0, 65535))]
+    out += [('denied', r) for r in (v_out(49, 0, 0), v_out(60, 0, 0), v_out(60, 65535, 65535, bytes(3)),
+                                    v_out(60, 7, 1, bytes(1)))]
+    out += [('opt_in', r) for r in (v_in(52, 0, 0, 1), v_in(52, 0, 1, 2))]
+    rng = Lcg(VENDOR_SEED)
+    for _ in range(24):
+        request = rng.pick((49, 50, 51, 52, 53, 60, 61))
+        value = rng.pick((0, 1, 3, 192, 1000, 1001, 65535, rng.next(65536)))
+        index = rng.pick((0, 0, 1, 2, rng.next(65536)))
+        if rng.next(3) == 0:
+            out.append(('random', v_in(request, value, index, rng.pick((0, 1, 2, 3, 64)))))
+        else:
+            out.append(('random', v_out(request, value, index, bytes(rng.next(256) for _ in range(rng.pick((0, 0, 1, 4, 5)))))))
+    return out
+
+
+def vendor_corpus():
+    proto = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    gates = [(c['name'], protocol_gate.Gate(proto, c['path'], c['opt_ins'])) for c in VENDOR_CONFIGS]
+    cases = []
+    for cls, r in vendor_requests():
+        length = len(bytes.fromhex(r['data'])) if r['direction'] == 'out' else r['length']
+        for name, gate in gates:
+            twin = gate.check_vendor(r['direction'], r['request'], r['value'], r['index'], length)
+            cases.append({'class': cls, 'config': name, 'request': r, 'twin': twin})
+    return {
+        'comment': 'Differential vendor-request corpus of the made-up toyclone bridge (ADR 0015). Made by '
+                   'tools/make_fixtures.py with a fixed seed; the decisions are those of the reference twin '
+                   'tools/protocol_gate.py. The Rust gate must decide every case exactly the same.',
+        'protocol': 'packs/toyclone/spec/protocol.json',
+        'seed': VENDOR_SEED,
+        'classes': list(VENDOR_CLASSES),
+        'configs': VENDOR_CONFIGS,
         'cases': cases,
     }
 
@@ -921,6 +1064,7 @@ def build_fixtures():
     for name, seq in proto_fixtures(images).items():
         put_json('toyclone/proto/%s.json' % name, seq)
     put_json('toyclone/gate/corpus.json', gate_corpus())
+    put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
     files.update(make_fixtures_toypacket.build_fixtures())

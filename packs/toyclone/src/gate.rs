@@ -6,12 +6,13 @@ use std::ops::Range;
 
 use rigpack_proto::{FrameView, GatePack, Refinement, Resolver};
 
-use crate::{layout_of, toyclone_spec, IMAGE};
+use crate::{layout_of, toyclone_spec, IMAGE, PACK_ID};
 
 /// The pack type of the TC-1 gate and image policy.
 pub struct TcGate;
 
 impl GatePack for TcGate {
+    const ID: &'static str = PACK_ID;
     const PROTOCOL: &'static str = include_str!("../spec/protocol.json");
     const REFINEMENTS: &'static [Refinement] = &[Refinement {
         name: "tc_backlight_code",

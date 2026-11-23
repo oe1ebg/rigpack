@@ -9,21 +9,16 @@
 //!   (the image size of the block plan).
 //! * The regions are those of the identity's layout of `tc_image` (the spare region of layout `a` has a volatile
 //!   range).
-//!
-//! With the feature `testkit` (and in this crate's tests) three variants exist for the driver's tests: one whose
-//! session narrows the read path, one whose write machine reports a changed backup, and one whose machines answer
-//! a disconnect with a frame to send instead of their failure.
+//! * The probe machine of the rate search is [`crate::proto::probe`] (the ident of the `probe` sequence).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use rigpack_proto::{
-    ApprovedImage, BlockClone, DriverPack, Identity, Machine, ProtoError, Session,
-};
+use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Session};
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
-use crate::proto::{clone_read, protocol, TcHooks, IMAGE_LENGTH};
+use crate::proto::{clone_read, clone_write, probe, protocol, IMAGE_LENGTH};
 use crate::{layout_of, toyclone_spec, IMAGE};
 
 /// The text of a header field of the image, if the bytes hold it.
@@ -92,7 +87,7 @@ fn bounds() -> &'static [(&'static str, u64)] {
 
 /// The write machine of the `clone_write` sequence over an approved image.
 fn write_machine(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
-    BlockClone::write(protocol(), "clone_write", TcHooks, image).map(|m| Box::new(m) as _)
+    clone_write(image).map(|m| Box::new(m) as _)
 }
 
 impl DriverPack for TcGate {
@@ -122,206 +117,8 @@ impl DriverPack for TcGate {
     fn regions(identity: &Identity) -> &'static [Region] {
         regions_of_model(&identity.model)
     }
-}
 
-#[cfg(any(test, feature = "testkit"))]
-pub use variants::{
-    disconnected_calls, TcNarrowRead, TcSendAfterDisconnect, TcTamperedBackup, NARROW_READ_BOUND,
-};
-
-#[cfg(any(test, feature = "testkit"))]
-mod variants {
-    //! Variants of the TC-1 driver pack for the driver's tests. Same rules, same image policy.
-
-    use std::cell::Cell;
-
-    use rigpack_proto::{
-        Action, ApprovedImage, DriverPack, GatePack, Identity, Machine, Millis, ProtoError,
-        Refinement, Resolver, Session,
-    };
-    use rigpack_spec::Region;
-
-    use crate::gate::TcGate;
-    use crate::proto::IMAGE_LENGTH;
-
-    /// The `image_length` bound of [`TcNarrowRead`]: block reads that end above it are refused.
-    pub const NARROW_READ_BOUND: u64 = 512;
-
-    /// The TC-1 with a session that narrows both paths: block addresses end at [`NARROW_READ_BOUND`].
-    pub struct TcNarrowRead;
-
-    /// The TC-1 whose write machine reports a backup with its first byte inverted (a machine that does not hold
-    /// what the driver saved).
-    pub struct TcTamperedBackup;
-
-    /// The TC-1 whose read and write machines misbehave on a disconnect: they answer with the last frame they asked
-    /// to send (sent again) and never with their failure. The driver must send none of it.
-    pub struct TcSendAfterDisconnect;
-
-    thread_local! {
-        static DISCONNECTED: Cell<usize> = const { Cell::new(0) };
-    }
-
-    /// How often a machine of [`TcSendAfterDisconnect`] on this thread was told of a disconnect.
-    pub fn disconnected_calls() -> usize {
-        DISCONNECTED.with(Cell::get)
-    }
-
-    macro_rules! same_rules {
-        ($t:ty) => {
-            impl GatePack for $t {
-                const PROTOCOL: &'static str = TcGate::PROTOCOL;
-                const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
-                const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
-            }
-        };
-    }
-    same_rules!(TcNarrowRead);
-    same_rules!(TcTamperedBackup);
-    same_rules!(TcSendAfterDisconnect);
-
-    impl DriverPack for TcNarrowRead {
-        fn identity(image: &[u8]) -> Option<Identity> {
-            TcGate::identity(image)
-        }
-        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
-            TcGate::read_machine(identity)
-        }
-        fn write_machine(
-            identity: &Identity,
-            image: ApprovedImage,
-        ) -> Result<Box<dyn Machine>, ProtoError> {
-            TcGate::write_machine(identity, image)
-        }
-        fn session(identity: &Identity) -> Session<'_> {
-            Session {
-                bounds: &[(IMAGE_LENGTH, NARROW_READ_BOUND)],
-                ..TcGate::session(identity)
-            }
-        }
-        fn regions(identity: &Identity) -> &'static [Region] {
-            TcGate::regions(identity)
-        }
-    }
-
-    /// A write machine whose `SaveBackup` bytes have the first byte inverted.
-    struct Tampered(Box<dyn Machine>);
-
-    impl Tampered {
-        fn pass(actions: Vec<Action>) -> Vec<Action> {
-            actions
-                .into_iter()
-                .map(|a| match a {
-                    Action::SaveBackup(mut b) => {
-                        b[0] ^= 0xff;
-                        Action::SaveBackup(b)
-                    }
-                    other => other,
-                })
-                .collect()
-        }
-    }
-
-    impl Machine for Tampered {
-        fn start(&mut self, now: Millis) -> Vec<Action> {
-            Tampered::pass(self.0.start(now))
-        }
-        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
-            Tampered::pass(self.0.feed(bytes, now))
-        }
-        fn tick(&mut self, now: Millis) -> Vec<Action> {
-            Tampered::pass(self.0.tick(now))
-        }
-        fn disconnected(&mut self) -> Vec<Action> {
-            Tampered::pass(self.0.disconnected())
-        }
-    }
-
-    impl DriverPack for TcTamperedBackup {
-        fn identity(image: &[u8]) -> Option<Identity> {
-            TcGate::identity(image)
-        }
-        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
-            TcGate::read_machine(identity)
-        }
-        fn write_machine(
-            identity: &Identity,
-            image: ApprovedImage,
-        ) -> Result<Box<dyn Machine>, ProtoError> {
-            TcGate::write_machine(identity, image).map(|m| Box::new(Tampered(m)) as _)
-        }
-        fn session(identity: &Identity) -> Session<'_> {
-            TcGate::session(identity)
-        }
-        fn regions(identity: &Identity) -> &'static [Region] {
-            TcGate::regions(identity)
-        }
-    }
-
-    /// A machine that answers a disconnect with the last frame it asked to send, and no failure.
-    struct Resend {
-        inner: Box<dyn Machine>,
-        last: Vec<u8>,
-    }
-
-    impl Resend {
-        fn boxed(inner: Box<dyn Machine>) -> Box<dyn Machine> {
-            Box::new(Resend {
-                inner,
-                last: Vec::new(),
-            })
-        }
-
-        fn pass(&mut self, actions: Vec<Action>) -> Vec<Action> {
-            for a in &actions {
-                if let Action::Send(frame) = a {
-                    self.last.clone_from(frame);
-                }
-            }
-            actions
-        }
-    }
-
-    impl Machine for Resend {
-        fn start(&mut self, now: Millis) -> Vec<Action> {
-            let a = self.inner.start(now);
-            self.pass(a)
-        }
-        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
-            let a = self.inner.feed(bytes, now);
-            self.pass(a)
-        }
-        fn tick(&mut self, now: Millis) -> Vec<Action> {
-            let a = self.inner.tick(now);
-            self.pass(a)
-        }
-        fn disconnected(&mut self) -> Vec<Action> {
-            DISCONNECTED.with(|c| c.set(c.get() + 1));
-            vec![
-                Action::Send(self.last.clone()),
-                Action::Send(self.last.clone()),
-            ]
-        }
-    }
-
-    impl DriverPack for TcSendAfterDisconnect {
-        fn identity(image: &[u8]) -> Option<Identity> {
-            TcGate::identity(image)
-        }
-        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
-            TcGate::read_machine(identity).map(Resend::boxed)
-        }
-        fn write_machine(
-            identity: &Identity,
-            image: ApprovedImage,
-        ) -> Result<Box<dyn Machine>, ProtoError> {
-            TcGate::write_machine(identity, image).map(Resend::boxed)
-        }
-        fn session(identity: &Identity) -> Session<'_> {
-            TcGate::session(identity)
-        }
-        fn regions(identity: &Identity) -> &'static [Region] {
-            TcGate::regions(identity)
-        }
+    fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {
+        probe().map(|m| Box::new(m) as _)
     }
 }

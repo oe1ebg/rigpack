@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use rigpack_proto::{GatedFrame, Millis, UsbSettings};
+use rigpack_proto::{
+    GatedFrame, GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest,
+};
 
 use super::{UsbAdapter, UsbDevice, UsbOperation};
 use crate::error::{IoError, Result};
@@ -49,14 +51,28 @@ impl UsbPacketTransport {
         r
     }
 
-    pub(crate) fn run(&mut self, op: UsbOperation) -> Result<()> {
+    /// Carry out one operation: the IN data of a vendor IN transfer (at most its gated length), else nothing.
+    pub(crate) fn run(&mut self, op: UsbOperation) -> Result<Vec<u8>> {
         match op {
-            UsbOperation::SetConfiguration(c) => self.device.set_configuration(c),
-            UsbOperation::ClaimInterface(i) => self.device.claim(i),
-            UsbOperation::Reset => self.device.reset(),
+            UsbOperation::SetConfiguration(c) => {
+                self.device.set_configuration(c).map(|()| Vec::new())
+            }
+            UsbOperation::ClaimInterface(i) => self.device.claim(i).map(|()| Vec::new()),
+            UsbOperation::Reset => self.device.reset().map(|()| Vec::new()),
             UsbOperation::RecvTimeout(ms) => {
                 self.recv_timeout = ms;
-                Ok(())
+                Ok(Vec::new())
+            }
+            UsbOperation::Vendor(request) => {
+                let limit = match request.data() {
+                    VendorData::In(n) => usize::from(*n),
+                    VendorData::Out(_) => 0,
+                };
+                let mut data = self
+                    .device
+                    .vendor_control(request, self.settings.send_timeout_ms)?;
+                data.truncate(limit);
+                Ok(data)
             }
         }
     }
@@ -112,10 +128,18 @@ impl PacketTransport for UsbPacketTransport {
 
     fn apply(&mut self, control: Control) -> Result<()> {
         let op = self.adapter.operation(&control)?;
-        self.guarded(|t| t.run(op))
+        self.guarded(|t| t.run(op)).map(drop)
     }
 
     fn reset(&mut self) -> Result<()> {
         self.guarded(|t| t.device.reset())
+    }
+
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        self.adapter.vendor_requests(control)
+    }
+
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        self.guarded(|t| t.run(UsbOperation::Vendor(request)))
     }
 }

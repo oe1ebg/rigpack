@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.0",
+ "schema_version": "0.3.3",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -12,6 +12,30 @@
    "capture"
   ],
   "doc": "Made-up synthetic data of the toyclone pack; it describes no real radio. Serial settings of the toy clone cable."
+ },
+ "rate_search": {
+  "rates": [
+   19200,
+   25000,
+   12500
+  ],
+  "probe": "probe",
+  "attempts": 2,
+  "pause_ms": 100,
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up candidate rates of the toy clone cable, tried in this order; two probes per rate, 100 ms apart."
+ },
+ "rate_change": {
+  "step": "rate_change",
+  "rate": 25000,
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "The made-up rate the toy radio switches to on request, inside a clone session."
  },
  "framings": [
   {
@@ -131,6 +155,16 @@
    ]
   },
   {
+   "key": "rate_change",
+   "framing": "ident_line",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The made-up rate-change request TCRATE 25000, answered TCRATE OK at the old rate."
+  },
+  {
    "key": "read_block",
    "framing": "block_answer",
    "timeout_ms": 800,
@@ -212,6 +246,62 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "probe",
+   "kind": "block_clone",
+   "steps": [
+    "ident"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The probe of the rate search: the ident only."
+  },
+  {
+   "key": "clone_read_rate",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "rate_change",
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends; the radio changes its rate on the way."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A clone read that moves the line to the rate of rate_change after the ident."
+  },
+  {
+   "key": "clone_write_rate",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "rate_change",
+    "read_block",
+    "write_block",
+    "end"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Keep the cable in place until the end frame is acknowledged; the radio changes its rate on the way."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A clone write that moves the line to the rate of rate_change after the ident."
   },
   {
    "key": "live_get",
@@ -340,6 +430,18 @@
     "capture"
    ],
    "doc": "A read-only opt-in: it never opens on the write path."
+  },
+  {
+   "id": "tc_bridge_diag",
+   "description": "Allows the made-up status read of the toy USB bridge.",
+   "paths": [
+    "read"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A read-only opt-in of a vendor request: it never opens on the write path."
   }
  ],
  "read_allowlist": [
@@ -354,6 +456,18 @@
     "capture"
    ],
    "doc": "The ident request."
+  },
+  {
+   "id": "rd_rate_change",
+   "match": {
+    "kind": "literal",
+    "bytes": "5443524154452032353030300d0a"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The made-up rate-change request to 25000; no other rate is admitted."
   },
   {
    "id": "rd_block",
@@ -615,5 +729,179 @@
    "capture"
   ],
   "doc": "A write may change the channels and the trailer; the header and the vendor bytes stay as in the backup."
+ },
+ "usb": {
+  "match": {
+   "vendor_id": 61453,
+   "product_id": 4113
+  },
+  "interface": 0,
+  "endpoint_out": 2,
+  "endpoint_in": 129,
+  "in_buffer_size": 64,
+  "in_header_bytes": 2,
+  "send_timeout_ms": 500,
+  "recv_timeout_ms": 200,
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up settings of the toy USB bridge: the toy clone protocol runs over its bulk pair, and each IN packet starts with a two-byte bridge status header."
+ },
+ "vendor_control": {
+  "requests": [
+   {
+    "id": "tc_bridge_rate",
+    "direction": "out",
+    "request": 49,
+    "value": {
+     "lo": 0,
+     "hi": 1000
+    },
+    "index": 0,
+    "length": {
+     "min": 0,
+     "max": 0
+    },
+    "paths": [
+     "read",
+     "write"
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Set the line rate of the toy bridge: value is the rate in hundreds of baud."
+   },
+   {
+    "id": "tc_bridge_line",
+    "direction": "out",
+    "request": 50,
+    "value": {
+     "lo": 0,
+     "hi": 1023
+    },
+    "index": 0,
+    "length": {
+     "min": 0,
+     "max": 0
+    },
+    "paths": [
+     "read",
+     "write"
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Set the line control of the toy bridge: value is data bits, parity (bits 4-5) and stop bits (bits 8-9)."
+   },
+   {
+    "id": "tc_bridge_modem",
+    "direction": "out",
+    "request": 51,
+    "value": {
+     "lo": 0,
+     "hi": 3
+    },
+    "index": 0,
+    "length": {
+     "min": 0,
+     "max": 0
+    },
+    "paths": [
+     "read",
+     "write"
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Set the modem lines of the toy bridge: bit 0 is DTR, bit 1 is RTS."
+   },
+   {
+    "id": "tc_bridge_status",
+    "direction": "in",
+    "request": 52,
+    "value": 0,
+    "index": {
+     "lo": 0,
+     "hi": 1
+    },
+    "length": {
+     "min": 1,
+     "max": 2
+    },
+    "paths": [
+     "read"
+    ],
+    "opt_in": "tc_bridge_diag",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Read the status of the toy bridge (one or two bytes), behind its opt-in."
+   },
+   {
+    "id": "tc_bridge_latch",
+    "direction": "out",
+    "request": 53,
+    "value": 0,
+    "index": 0,
+    "length": {
+     "min": 1,
+     "max": 4
+    },
+    "paths": [
+     "write"
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Latch the toy bridge settings with up to four bytes of data; on the write path only."
+   }
+  ],
+  "deny": [
+   {
+    "id": "dn_bridge_rate_zero",
+    "direction": "out",
+    "request": 49,
+    "value": 0,
+    "index": 0,
+    "length": {
+     "min": 0,
+     "max": 0
+    },
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "A line rate of zero stops the toy bridge: always refused, although tc_bridge_rate covers it."
+   },
+   {
+    "id": "dn_bridge_erase",
+    "direction": "out",
+    "request": 60,
+    "value": {
+     "lo": 0,
+     "hi": 65535
+    },
+    "index": {
+     "lo": 0,
+     "hi": 65535
+    },
+    "length": {
+     "min": 0,
+     "max": 65535
+    },
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "The made-up erase request of the toy bridge: always refused."
+   }
+  ],
+  "doc": "Made-up vendor control requests of the toy USB bridge. They describe no real chip."
  }
 }

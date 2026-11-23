@@ -142,7 +142,7 @@ impl<H: ItemHooks> LiveMemory<H> {
         };
         let (frame, key) = (c.frame.clone(), c.item.key.clone());
         self.core
-            .send(out, now, &self.step, frame, None, (None, Some(&key)));
+            .send(out, now, &self.step, frame, (None, Some(&key)));
     }
 }
 

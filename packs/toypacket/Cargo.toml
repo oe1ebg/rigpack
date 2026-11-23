@@ -17,8 +17,8 @@ rigpack-proto = { path = "../../crates/rigpack-proto" }
 serde_json.workspace = true
 
 [dev-dependencies]
-sha2.workspace = true
-rigpack-pack-toyclone = { path = "../toyclone" }
+# the shared conformance runner and gate-corpus replay of the integration tier (dev-only, never published)
+rigpack-conformance = { path = "../../crates/rigpack-conformance" }
 # the integration tier replays the recorded sequences over the packet fake (default features: no usb)
 rigpack-io = { path = "../../crates/rigpack-io" }
 

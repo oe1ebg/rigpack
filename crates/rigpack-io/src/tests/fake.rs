@@ -348,3 +348,25 @@ fn the_fake_opener_hands_out_one_fake_per_transcript_and_fails_on_a_disconnect()
     assert_eq!(fake.sent().len(), 1);
     assert_eq!(fake.read_timeout(), Some(5));
 }
+
+#[test]
+fn the_fake_packet_opener_hands_out_one_packet_fake_per_transcript_and_fails_on_a_disconnect() {
+    use crate::{FakePacketOpener, PacketOpener};
+    let gone = Transcript::new(Kind::Packet, vec![Event::Disconnect]);
+    let mut opener = FakePacketOpener::new(vec![gone, script(Kind::Packet)]);
+    assert!(matches!(opener.open().err(), Some(IoError::Disconnected)));
+    let mut link = opener.open().unwrap();
+    link.apply(Control::Timeout(5)).unwrap();
+    link.reset().unwrap();
+    link.send(super::ident()).unwrap();
+    assert_eq!(link.recv(100, 2).unwrap(), vec![1, 2]);
+    assert_eq!(link.now(), 5);
+    assert!(matches!(opener.open().err(), Some(IoError::Disconnected)));
+    assert_eq!(opener.attempts(), 3);
+    assert_eq!(opener.links().len(), 1);
+    let fake = opener.links()[0].borrow();
+    assert_eq!(fake.sent().len(), 1);
+    assert_eq!(fake.read_timeout(), Some(5));
+    assert_eq!(fake.applied(), [Control::Timeout(5), Control::Reset]);
+    assert_eq!(fake.unconsumed_sends(), 1);
+}

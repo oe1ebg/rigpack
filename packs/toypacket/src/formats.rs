@@ -3,15 +3,12 @@
 
 use std::borrow::Cow;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use rigpack_codec::dump::View;
-use rigpack_codec::format::walker::{from_hex, sha256_hex, At};
-use rigpack_codec::format::Format;
-use rigpack_codec::secrets::{self, SecretsSource};
-use rigpack_codec::{
-    Decoded, Detected, Document, ExportMode, ExportOptions, ImportOptions, Parsed,
-};
+use rigpack_codec::format::walker::{from_hex, At};
+use rigpack_codec::format::{decoded_parse, Format};
+use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
 use rigpack_spec::{Error, Region, Result, Spec};
 
 use crate::image::{self, Part, IMAGE, LAYOUT};
@@ -47,55 +44,23 @@ fn detect_container(bytes: &[u8]) -> Option<Detected> {
         .then(|| Detected::new(CONTAINER, LAYOUT, RADIO, bytes.len()))
 }
 
-fn finish(
+fn parsed_part(
     d: Detected,
     bytes: &[u8],
     part: Part,
     container: Option<(Value, Option<String>)>,
 ) -> Parsed {
-    let mut doc = serde_json::Map::new();
-    doc.insert("radio".into(), RADIO.into());
-    doc.insert("pack".into(), PACK_ID.into());
-    doc.insert("layout".into(), d.layout.clone().into());
-    doc.insert(
-        "source".into(),
-        json!({"format": d.format, "file": {"size": bytes.len(), "sha256": sha256_hex(bytes)}}),
-    );
+    let mut sections = serde_json::Map::new();
     let mut extra = part.extra;
     if let Some((head, stream)) = container {
-        doc.insert("container".into(), head);
+        sections.insert("container".into(), head);
         if let Some(s) = stream {
             // a stream that is not the canonical encoding: the lossless document keeps it
             extra.push(("container.stream_hex".into(), s.into()));
         }
     }
-    doc.extend(part.doc);
-    let info = json!({
-        "format": d.format, "layout": d.layout,
-        "model_code": d.model, "model_status": d.model_status,
-    });
-    let mut d = d;
-    d.pack = PACK_ID.into();
-    Parsed::new(d, bytes.to_vec()).with_decoded(Decoded {
-        plain: Value::Object(doc),
-        lossless_extra: extra,
-        info,
-        context: Value::Null,
-        secrets: part.secrets,
-    })
-}
-
-/// The lossless document of a parsed file with the secrets put back, ready to encode.
-fn complete_doc(parsed: &Parsed) -> Result<Value> {
-    let d = parsed
-        .decoded()
-        .ok_or(Error::Unsupported("build without a decoded document"))?;
-    let mut doc = parsed.export(ExportOptions {
-        mode: ExportMode::Lossless,
-        ..ExportOptions::default()
-    })?;
-    secrets::fill(&mut doc, &SecretsSource::Original(d.secrets.clone()))?;
-    Ok(doc)
+    sections.extend(part.doc);
+    decoded_parse(d, bytes, PACK_ID, sections, extra, part.secrets)
 }
 
 // ---------------------------------------------------------------------------------------------- the image
@@ -116,16 +81,9 @@ impl Format for TpImage {
         bytes.starts_with(IMAGE_MAGIC)
     }
 
-    fn parse(&self, _spec: &Spec, bytes: &[u8]) -> Result<Parsed> {
-        let d = self
-            .detect(bytes)
-            .ok_or_else(|| Error::UnknownFormat("not a tp_image file".into()))?;
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
         let part = image::decode(&tp_codec(), bytes)?;
-        Ok(finish(d, bytes, part, None))
-    }
-
-    fn build(&self, _spec: &Spec, parsed: &Parsed) -> Result<Vec<u8>> {
-        image::encode(&tp_codec(), &complete_doc(parsed)?)
+        Ok(parsed_part(d, bytes, part, None))
     }
 
     /// The regions found at run time from the directory of the file.
@@ -133,7 +91,7 @@ impl Format for TpImage {
         image::regions(spec, bytes)
     }
 
-    fn import(&self, _spec: &Spec, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
         image::encode(&tp_codec(), doc)
     }
 }
@@ -156,10 +114,8 @@ impl Format for TpContainer {
         bytes.starts_with(seal::MAGIC)
     }
 
-    fn parse(&self, spec: &Spec, bytes: &[u8]) -> Result<Parsed> {
-        let d = self
-            .detect(bytes)
-            .ok_or_else(|| Error::UnknownFormat("not a tp_container file".into()))?;
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
+        let spec = tp_spec();
         let sealed = seal::unseal(spec, bytes)?;
         let codec = tp_codec();
         let part = image::decode(&codec, &sealed.image)?;
@@ -173,14 +129,16 @@ impl Format for TpContainer {
         )?;
         let stream =
             (!sealed.canonical).then(|| rigpack_codec::format::walker::hex(&sealed.stream));
-        Ok(finish(d, bytes, part, Some((Value::Object(head), stream))))
+        Ok(parsed_part(
+            d,
+            bytes,
+            part,
+            Some((Value::Object(head), stream)),
+        ))
     }
 
-    fn build(&self, spec: &Spec, parsed: &Parsed) -> Result<Vec<u8>> {
-        self.import(spec, &complete_doc(parsed)?, &ImportOptions::default())
-    }
-
-    fn import(&self, spec: &Spec, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+        let spec = tp_spec();
         let image = image::encode(&tp_codec(), doc)?;
         let version = doc
             .pointer("/container/version")

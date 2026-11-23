@@ -1,16 +1,28 @@
-//! A test-only session loop: the toyclone machine, the toyclone gate of its path and a transport. Not public API.
-//! The driver (`src/driver`) owns the real one; this loop replays the protocol sequences only.
+//! The toyclone sequences through the public session loop, [`rigpack_io::run_session`]: the toyclone machine of a
+//! recorded sequence, the gate of its path built by the kit ([`rigpack_io::pack_gate`] inside `run_session`) and a
+//! fake transport behind a [`StreamLink`] or a [`PacketLink`]. A recording link counts the frames, checks their path
+//! and notes the clock of every tick. Write-path sequences first save their recorded backup with
+//! [`rigpack_io::save_backup`] in a temporary directory.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
 use rigpack_io::{
-    Control, Delivery, Injection, IoError, PacketTransport, StreamFake, StreamTransport, Transcript,
+    run_session, save_backup, Clock, Control, Delivery, DriverError, Injection, IoError,
+    PacketLink, PacketTransport, SessionLink, SessionPath, StreamFake, StreamLink, StreamTransport,
+    Transcript,
 };
-use rigpack_pack_toyclone::proto::{clone_read, clone_write, gate, live_get, live_set};
-use rigpack_proto::{Action, Failure, GatePath, GatedAction, GatedFrame, Machine, Millis, Outcome};
+use rigpack_pack_toyclone::driver::identity;
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toyclone::proto::{
+    clone_read, clone_read_rate, clone_write, live_get, live_set, probe,
+};
+use rigpack_proto::{
+    Action, Failure, GatePath, GatedFrame, Identity, ImagePolicy, Machine, Millis, Outcome,
+};
 
 /// Which transport a run goes over.
 #[derive(Debug, Clone, Copy)]
@@ -21,9 +33,11 @@ pub enum Mode {
 
 /// What a run ended with and what the transport saw.
 pub struct Run {
+    /// `Done` or `Failed` (a disconnect is the machine's failure the driver ended the session with).
     pub end: Action,
-    pub backup: Option<Vec<u8>>,
-    /// Frames sent and frames the gate admitted (every send is gated, so these are equal by construction).
+    /// The code of the error that ended the session, when a rule ended it (`gate-refused`, `backup-digest`, ...).
+    pub error: Option<&'static str>,
+    /// Frames the session reported sent, and frames the link saw (each one checked for the session's path).
     pub frames: usize,
     pub admitted: usize,
     /// The clock when each tick was given to the machine.
@@ -40,46 +54,40 @@ impl Run {
     }
 }
 
-/// The two traits as one for the loop.
-trait Link {
-    fn send(&mut self, frame: GatedFrame) -> Result<(), IoError>;
-    fn apply(&mut self, c: Control) -> Result<(), IoError>;
-    fn wait(&mut self, deadline: Millis) -> Result<Vec<u8>, IoError>;
-    fn now(&self) -> Millis;
+/// A link that records what the session did on it: the frames (each of the session's path) and the tick times.
+struct Recording<'a> {
+    inner: &'a mut dyn SessionLink,
+    path: GatePath,
+    frames: usize,
+    ticks: Vec<Millis>,
 }
 
-struct StreamLink<'a, T: StreamTransport>(&'a mut T);
-struct PacketLink<'a, T: PacketTransport>(&'a mut T);
-
-impl<T: StreamTransport> Link for StreamLink<'_, T> {
-    fn send(&mut self, f: GatedFrame) -> Result<(), IoError> {
-        self.0.send(f)
+impl SessionLink for Recording<'_> {
+    fn send(&mut self, frame: GatedFrame) -> Result<(), IoError> {
+        assert_eq!(frame.path(), self.path, "a frame of another path");
+        self.frames += 1;
+        self.inner.send(frame)
     }
-    fn apply(&mut self, c: Control) -> Result<(), IoError> {
-        self.0.apply(c)
-    }
-    fn wait(&mut self, deadline: Millis) -> Result<Vec<u8>, IoError> {
-        self.0.recv(deadline)
+    fn recv(&mut self, deadline: Millis) -> Result<Vec<u8>, IoError> {
+        let r = self.inner.recv(deadline);
+        if matches!(r, Err(IoError::Timeout)) {
+            self.ticks.push(self.inner.now());
+        }
+        r
     }
     fn now(&self) -> Millis {
-        self.0.now()
+        self.inner.now()
+    }
+    fn apply(&mut self, control: Control) -> Result<(), IoError> {
+        self.inner.apply(control)
     }
 }
 
-impl<T: PacketTransport> Link for PacketLink<'_, T> {
-    fn send(&mut self, f: GatedFrame) -> Result<(), IoError> {
-        self.0.send(f)
-    }
-    fn apply(&mut self, c: Control) -> Result<(), IoError> {
-        self.0.apply(c)
-    }
-    fn wait(&mut self, deadline: Millis) -> Result<Vec<u8>, IoError> {
-        let timeout = deadline.saturating_sub(self.0.now());
-        self.0.recv(timeout, 65536)
-    }
-    fn now(&self) -> Millis {
-        self.0.now()
-    }
+/// The session loop waits on this clock between two frames; the fakes keep their own time.
+struct NoClock;
+
+impl Clock for NoClock {
+    fn sleep(&mut self, _ms: Millis) {}
 }
 
 fn root() -> PathBuf {
@@ -90,18 +98,31 @@ fn file(rel: &str) -> Vec<u8> {
     fs::read(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// The machine of a recorded sequence, with the path of its gate.
+/// The image every toyclone sequence runs against (layout `a`, model `TC1A`).
+const RADIO: &str = "files/image_a_basic.tcimg";
+
+/// The identity of the recorded radio.
+pub fn radio_identity() -> Identity {
+    identity(&file(RADIO)).expect("the recorded radio has an identity")
+}
+
+/// The machine of a recorded sequence.
 pub fn machine(seq: &Value) -> Box<dyn Machine> {
     let inputs = &seq["inputs"];
     match seq["machine"].as_str().unwrap() {
         "clone_read" => Box::new(clone_read().unwrap()),
-        "clone_write" => Box::new(
-            clone_write(
-                &file(inputs["radio_holds"].as_str().unwrap()),
-                file(inputs["image"].as_str().unwrap()),
-            )
-            .unwrap(),
-        ),
+        "clone_read_rate" => Box::new(clone_read_rate().unwrap()),
+        "probe" => Box::new(probe().unwrap()),
+        "clone_write" => {
+            let approved = ImagePolicy::<TcGate>::load()
+                .unwrap()
+                .approve(
+                    &file(inputs["radio_holds"].as_str().unwrap()),
+                    file(inputs["image"].as_str().unwrap()),
+                )
+                .unwrap();
+            Box::new(clone_write(approved).unwrap())
+        }
         "live_get" => {
             let keys: Vec<&str> = inputs["keys"]
                 .as_array()
@@ -131,74 +152,108 @@ fn path_of(seq: &Value) -> GatePath {
     }
 }
 
-/// The session loop: run `machine` to its end over `link`, gating every send.
-fn drive(machine: &mut dyn Machine, path: GatePath, link: &mut dyn Link) -> Run {
-    let gate = gate(path, &[], None).unwrap();
-    let mut run = Run {
-        end: Action::Progress {
-            step: String::new(),
-            done: 0,
-            total: 0,
-        },
-        backup: None,
+/// The backup a write-path sequence saves first: its recorded `radio_holds`, or the recorded radio.
+fn backup_of(seq: &Value) -> Vec<u8> {
+    file(seq["inputs"]["radio_holds"].as_str().unwrap_or(RADIO))
+}
+
+/// A fresh temporary directory.
+fn temp_dir() -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-harness-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Run `machine` to its end over `link` through `run_session` on `path`; a write path saves `backup` first.
+fn drive(
+    machine: &mut dyn Machine,
+    path: GatePath,
+    backup: Option<Vec<u8>>,
+    link: &mut dyn SessionLink,
+) -> Run {
+    let identity = radio_identity();
+    let mut rec = Recording {
+        inner: link,
+        path,
         frames: 0,
-        admitted: 0,
         ticks: Vec::new(),
-        unconsumed_sends: 0,
     };
-    let mut actions = machine.start(link.now());
-    let mut deadline: Option<Millis> = None;
-    for _ in 0..1_000_000 {
-        let gated = gate
-            .gate_actions(actions)
-            .unwrap_or_else(|r| panic!("the gate refused a frame of the machine: {r}"));
-        for a in gated {
-            match a {
-                GatedAction::Send(frame) => {
-                    assert_eq!(frame.path(), path);
-                    run.admitted += 1;
-                    link.send(frame).unwrap_or_else(|e| panic!("send: {e}"));
-                    run.frames += 1;
-                }
-                GatedAction::Other(Action::Configure(s)) => {
-                    link.apply(Control::Line(s)).unwrap();
-                }
-                GatedAction::Other(Action::Wait(d)) => deadline = Some(d),
-                GatedAction::Other(Action::SaveBackup(b)) => run.backup = Some(b),
-                GatedAction::Other(end @ (Action::Done(_) | Action::Failed(_))) => {
-                    run.end = end;
-                    return run;
-                }
-                GatedAction::Other(_) => {}
-            }
+    let dir = temp_dir();
+    let saved = match path {
+        GatePath::Write => Some(
+            save_backup::<TcGate>(&dir, &identity, &backup.expect("a write saves a backup"))
+                .unwrap(),
+        ),
+        GatePath::Read => None,
+    };
+    let session_path = saved.as_ref().map_or(SessionPath::Read, SessionPath::Write);
+    let result = run_session::<TcGate>(
+        "replay",
+        session_path,
+        &identity,
+        machine,
+        &mut rec,
+        &mut NoClock,
+    );
+    fs::remove_dir_all(&dir).unwrap();
+    let (end, error, frames) = match result {
+        Ok(end) => (
+            match end.outcome {
+                Ok(o) => Action::Done(o),
+                Err(f) => Action::Failed(f),
+            },
+            None,
+            end.frames,
+        ),
+        Err(DriverError::MachineFailed { failure, .. })
+        | Err(DriverError::WriteDisconnected { failure }) => {
+            (Action::Failed(failure), None, rec.frames)
         }
-        let d = deadline.expect("the machine waits for something");
-        actions = match link.wait(d) {
-            Ok(bytes) => machine.feed(&bytes, link.now()),
-            Err(IoError::Timeout) => {
-                run.ticks.push(link.now());
-                machine.tick(link.now())
-            }
-            Err(IoError::Disconnected) => machine.disconnected(),
-            Err(e) => panic!("receive: {e}"),
-        };
+        Err(e) => (
+            Action::Progress {
+                step: e.to_string(),
+                done: 0,
+                total: 0,
+            },
+            Some(e.code()),
+            rec.frames,
+        ),
+    };
+    Run {
+        end,
+        error,
+        frames,
+        admitted: rec.frames,
+        ticks: rec.ticks,
+        unconsumed_sends: 0,
     }
-    panic!("the run does not end");
 }
 
 /// A sequence replayed over a fake of `mode`.
 pub fn run(machine: &mut dyn Machine, seq: &Value, transcript: &Transcript, mode: Mode) -> Run {
     let path = path_of(seq);
+    let backup = (path == GatePath::Write).then(|| backup_of(seq));
     match mode {
         Mode::Stream(d) => {
             let mut fake = transcript.stream_fake().with_delivery(d);
-            let mut r = drive(machine, path, &mut StreamLink(&mut fake));
+            let mut r = drive(machine, path, backup, &mut StreamLink::new(&mut fake));
             r.unconsumed_sends = fake.unconsumed_sends();
             r
         }
         Mode::Packet => {
             let mut fake = transcript.packet_fake();
-            let mut r = drive(machine, path, &mut PacketLink(&mut fake));
+            let mut r = drive(
+                machine,
+                path,
+                backup,
+                &mut PacketLink::new(&mut fake, 65536),
+            );
             r.unconsumed_sends = fake.unconsumed_sends();
             r
         }
@@ -208,25 +263,30 @@ pub fn run(machine: &mut dyn Machine, seq: &Value, transcript: &Transcript, mode
 /// A read over the stream fake with an injected error.
 pub fn run_injected(machine: &mut dyn Machine, transcript: &Transcript, inj: Injection) -> Run {
     let mut fake: StreamFake = transcript.stream_fake().with_injection(inj).unwrap();
-    drive(machine, GatePath::Read, &mut StreamLink(&mut fake))
+    let mut link = StreamLink::new(&mut fake);
+    drive(machine, GatePath::Read, None, &mut link)
 }
 
 /// A read over any stream transport.
 pub fn run_stream(machine: &mut dyn Machine, t: &mut impl StreamTransport) -> Run {
-    drive(machine, GatePath::Read, &mut StreamLink(t))
+    drive(machine, GatePath::Read, None, &mut StreamLink::new(t))
 }
 
 /// A read over any packet transport.
 pub fn run_packet(machine: &mut dyn Machine, t: &mut impl PacketTransport) -> Run {
-    drive(machine, GatePath::Read, &mut PacketLink(t))
+    drive(
+        machine,
+        GatePath::Read,
+        None,
+        &mut PacketLink::new(t, 65536),
+    )
 }
 
-/// Does the run end as the recorded outcome says?
+/// Does the run end as the recorded outcome says? A recorded `save_backup` is the backup the write path saved
+/// first: the session's digest check passed when the run ended with no error.
 pub fn outcome_matches(out: &Value, r: &Run) -> bool {
-    if let Some(backup) = out.get("save_backup") {
-        if r.backup.as_deref() != Some(file(backup.as_str().unwrap()).as_slice()) {
-            return false;
-        }
+    if r.error.is_some() {
+        return false;
     }
     match (&r.end, out.get("done"), out.get("failed")) {
         (Action::Done(o), Some(d), None) => {

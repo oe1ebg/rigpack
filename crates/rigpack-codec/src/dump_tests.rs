@@ -359,3 +359,68 @@ fn bytes_behind_the_last_whole_record_are_compared_plainly() {
     assert_eq!(r.len(), 1);
     assert_eq!((r[0].offset, r[0].length), (34, 1));
 }
+
+/// A view of two channel records at a stride of 20 (the spec's record is 16 bytes: 4 bytes of tail each).
+fn wide_view(bytes: Vec<u8>) -> View<'static> {
+    View {
+        format: "demo_image".into(),
+        layout: "image".into(),
+        bytes: Cow::Owned(bytes),
+        base: 0,
+        replaces: None,
+        note: None,
+        derived: false,
+        regions: Some(vec![Region {
+            key: "demo_image.chan".into(),
+            format: "demo_image".into(),
+            layouts: vec!["image".into()],
+            offset: 0,
+            size: 40,
+            kind: "decoded".into(),
+            name: "Chan".into(),
+            record: Some("demo.channel".into()),
+            count: Some(2),
+            parent: None,
+            raw_in: vec![],
+            size_rule: None,
+            doc_name: None,
+            vendor_name: None,
+            copy_of: None,
+            secret: false,
+            doc_form: None,
+            volatile: None,
+        }]),
+    }
+}
+
+fn wide_bytes() -> Vec<u8> {
+    let a = demo_image();
+    let mut x = a[28..44].to_vec();
+    x.extend([0; 4]);
+    x.extend(&a[44..60]);
+    x.extend([0; 4]);
+    x
+}
+
+#[test]
+fn dump_and_diff_walk_a_region_by_its_run_time_stride() {
+    let c = demo_codec();
+    let v = [wide_view(wide_bytes())];
+    // the second record starts at 20, not at 16: its name is found there
+    let ch = decoded(&c, &v, "demo_image.chan").unwrap();
+    assert_eq!(ch.as_array().unwrap().len(), 2);
+    assert_eq!(ch[1]["name"], "CH1");
+    // diff: a changed name in record 1 (explained by the decoded value) and a changed tail byte of record 0 (no field
+    // covers it)
+    let mut x = wide_bytes();
+    x[24] = b'Z';
+    x[17] ^= 1;
+    let r = unexplained_ranges(&c, &v, &[wide_view(x)])
+        .unwrap()
+        .unwrap();
+    let at: Vec<(usize, usize, &str)> = r
+        .iter()
+        .map(|x| (x.offset, x.length, x.region.as_str()))
+        .collect();
+    assert_eq!(at, [(17, 1, "demo_image.chan")]);
+}

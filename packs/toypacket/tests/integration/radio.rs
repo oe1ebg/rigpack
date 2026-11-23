@@ -1,25 +1,31 @@
 //! The radio side of toypacket in the integration tier (SPEC R16): the recorded sequences of
 //! `conformance/toypacket/proto/` (made by `tools/make_fixtures.py` from its own facts) are replayed through the
-//! machines. Every machine is behind the gate of its path, and every frame goes to rigpack-io's `PacketFake` as a
-//! `GatedFrame`; the fake checks the frames against the recording. The gate corpus of
-//! `conformance/toypacket/gate/` is replayed against the Rust gate.
+//! machines through the kit's one session loop, `rigpack_io::run_session`, over a `PacketLink` to rigpack-io's
+//! `PacketFake` (and a chunking link that hands the answers on in pieces): every frame passes the kit's gate of its
+//! path and reaches the fake as a `GatedFrame`; the fake checks the frames against the recording. The gate corpus of
+//! `conformance/toypacket/gate/` is replayed against the Rust gate through the shared replay of `rigpack-conformance`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{json, Value};
 
-use rigpack_io::{Event, IoError, Kind, PacketFake, PacketTransport, Transcript};
-use rigpack_pack_toypacket::driver::{approve, gate as session_gate, worst_case_stream};
+use rigpack_io::{
+    run_session, save_backup, Clock, Control, DriverError, Event, Kind, PacketFake, PacketLink,
+    PacketTransport, SessionLink, SessionPath, Transcript,
+};
+use rigpack_pack_toypacket::driver::worst_case_stream;
 use rigpack_pack_toypacket::proto::{
-    announce_message, cmd, message, mode, read_entries, read_image, write_image, PASSWORD,
+    announce_message, cmd, message, mode, protocol, read_entries, read_image, write_image,
+    IMAGE_LENGTH, PASSWORD, TRANSFER_LENGTH,
 };
 use rigpack_pack_toypacket::seal::compress;
 use rigpack_pack_toypacket::TpGate;
 use rigpack_proto::{
-    Action, Gate, GatePath, GatedAction, Machine, Outcome, PolicyRefusal, ProtoError, Refusal,
-    Session,
+    Action, ApprovedImage, Gate, GatePath, GatedFrame, ImagePolicy, Machine, Millis, Outcome,
+    PolicyRefusal, ProtoError, Refusal, Session,
 };
 
 fn proto_dir() -> PathBuf {
@@ -85,11 +91,51 @@ fn transcript(seq: &Value) -> Transcript {
     Transcript::new(Kind::Packet, events)
 }
 
-/// The machine and its gate path of a recorded sequence.
-fn build(seq: &Value) -> (Box<dyn Machine>, GatePath, Option<u64>) {
+/// The gate of `path` for a session other than the driver's: target TP1A, `image_length` the plan's image size and,
+/// when given, `transfer_length`. Built with the gate's own constructor.
+fn session_gate(
+    path: GatePath,
+    opt_ins: &[&str],
+    target: Option<&str>,
+    transfer_length: Option<u64>,
+) -> Result<Gate<TpGate>, ProtoError> {
+    let size = protocol().block_plan()?.image_size as u64;
+    let mut bounds = vec![(IMAGE_LENGTH, size)];
+    bounds.extend(transfer_length.map(|t| (TRANSFER_LENGTH, t)));
+    Gate::<TpGate>::new(
+        path,
+        &Session {
+            opt_ins,
+            target,
+            bounds: &bounds,
+        },
+    )
+}
+
+/// The image policy of the pack, applied: the only way to an approved image.
+fn approve(backup: &[u8], image: Vec<u8>) -> Result<ApprovedImage, ProtoError> {
+    Ok(ImagePolicy::<TpGate>::load()?.approve(backup, image)?)
+}
+
+/// A recorded sequence's machine: its gate path, the transfer length it announces (writes) and the backup the
+/// write path saves first (the recorded backup, else the image the radio holds).
+struct Built {
+    machine: Box<dyn Machine>,
+    path: GatePath,
+    announced: Option<u64>,
+    backup: Option<Vec<u8>>,
+}
+
+fn build(seq: &Value) -> Built {
     let inputs = &seq["inputs"];
+    let read = |machine: Box<dyn Machine>| Built {
+        machine,
+        path: GatePath::Read,
+        announced: None,
+        backup: None,
+    };
     match seq["machine"].as_str().unwrap() {
-        "read_image" => (Box::new(read_image().unwrap()), GatePath::Read, None),
+        "read_image" => read(Box::new(read_image().unwrap())),
         "read_entries" => {
             let list: Vec<(u8, u16)> = inputs["entries"]
                 .as_array()
@@ -97,18 +143,22 @@ fn build(seq: &Value) -> (Box<dyn Machine>, GatePath, Option<u64>) {
                 .iter()
                 .map(|p| (p[0].as_u64().unwrap() as u8, p[1].as_u64().unwrap() as u16))
                 .collect();
-            (Box::new(read_entries(&list).unwrap()), GatePath::Read, None)
+            read(Box::new(read_entries(&list).unwrap()))
         }
         "write_image" => {
             let image = image_at(inputs["image"].as_str().unwrap());
-            let backup = image_at(inputs["radio_holds"].as_str().unwrap());
-            let approved = approve(&backup, image.clone()).unwrap();
-            let announced = compress(&image).len() as u64;
-            (
-                Box::new(write_image(approved).unwrap()),
-                GatePath::Write,
-                Some(announced),
-            )
+            let holds = image_at(inputs["radio_holds"].as_str().unwrap());
+            let approved = approve(&holds, image.clone()).unwrap();
+            let recorded = seq["outcome"]
+                .get("save_backup")
+                .and_then(Value::as_str)
+                .map(image_at);
+            Built {
+                machine: Box::new(write_image(approved).unwrap()),
+                path: GatePath::Write,
+                announced: Some(compress(&image).len() as u64),
+                backup: Some(recorded.unwrap_or(holds)),
+            }
         }
         other => panic!("unknown machine {other}"),
     }
@@ -120,59 +170,151 @@ struct Replayed {
     sent: usize,
 }
 
-/// Drive `m` behind `gate` against the packet fake of `seq`; answers are fed in chunks of `chunk` bytes (0: as
-/// recorded, one packet at a time).
-fn replay(seq: &Value, chunk: usize) -> Replayed {
-    let (mut m, path, announced) = build(seq);
-    let gate = session_gate(path, &[], Some("TP1A"), announced).unwrap();
-    let mut fake: PacketFake = transcript(seq).packet_fake();
-    let (mut backup, mut sent) = (None, 0);
-    let mut deadline = 0;
-    let mut actions = m.start(0);
-    for _ in 0..500 {
-        let mut end = None;
-        for g in gate
-            .gate_actions(actions)
-            .unwrap_or_else(|r| panic!("refused: {r}"))
-        {
-            match g {
-                GatedAction::Send(frame) => {
-                    fake.send(frame).unwrap();
-                    sent += 1;
-                }
-                GatedAction::Other(Action::Wait(d)) => deadline = d,
-                GatedAction::Other(Action::SaveBackup(b)) => backup = Some(b),
-                GatedAction::Other(a @ (Action::Done(_) | Action::Failed(_))) => end = Some(a),
-                GatedAction::Other(_) => {}
+/// A machine whose `SaveBackup` is kept for the test (the session checks it against the saved backup).
+struct Keep<'a> {
+    inner: &'a mut dyn Machine,
+    backup: Option<Vec<u8>>,
+}
+
+impl Keep<'_> {
+    fn pass(&mut self, actions: Vec<Action>) -> Vec<Action> {
+        for a in &actions {
+            if let Action::SaveBackup(b) = a {
+                self.backup = Some(b.clone());
             }
         }
-        if let Some(outcome) = end {
-            assert_eq!(fake.unconsumed_sends(), 0, "every recorded frame was sent");
-            return Replayed {
-                outcome,
-                backup,
-                sent,
-            };
-        }
-        let wait = deadline.saturating_sub(fake.now());
-        actions = match fake.recv(wait, 4096) {
-            Ok(bytes) => {
-                let size = if chunk == 0 {
-                    bytes.len().max(1)
-                } else {
-                    chunk
-                };
-                bytes
-                    .chunks(size)
-                    .flat_map(|c| m.feed(c, fake.now()))
-                    .collect()
-            }
-            Err(IoError::Timeout) => m.tick(deadline),
-            Err(IoError::Disconnected) => m.disconnected(),
-            Err(e) => panic!("{e}"),
-        };
+        actions
     }
-    panic!("the run does not end");
+}
+
+impl Machine for Keep<'_> {
+    fn start(&mut self, now: Millis) -> Vec<Action> {
+        let a = self.inner.start(now);
+        self.pass(a)
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+        let a = self.inner.feed(bytes, now);
+        self.pass(a)
+    }
+    fn tick(&mut self, now: Millis) -> Vec<Action> {
+        let a = self.inner.tick(now);
+        self.pass(a)
+    }
+    fn disconnected(&mut self) -> Vec<Action> {
+        self.inner.disconnected()
+    }
+}
+
+/// A session link that hands the answers of `inner` on in chunks of `chunk` bytes (0: whole), one per receive.
+struct Chunked<L: SessionLink> {
+    inner: L,
+    chunk: usize,
+    rest: VecDeque<Vec<u8>>,
+}
+
+impl<L: SessionLink> SessionLink for Chunked<L> {
+    fn send(&mut self, frame: GatedFrame) -> rigpack_io::Result<()> {
+        self.inner.send(frame)
+    }
+    fn recv(&mut self, deadline: Millis) -> rigpack_io::Result<Vec<u8>> {
+        if let Some(c) = self.rest.pop_front() {
+            return Ok(c);
+        }
+        let bytes = self.inner.recv(deadline)?;
+        if self.chunk == 0 || bytes.len() <= self.chunk {
+            return Ok(bytes);
+        }
+        self.rest
+            .extend(bytes.chunks(self.chunk).map(<[u8]>::to_vec));
+        Ok(self.rest.pop_front().unwrap_or_default())
+    }
+    fn now(&self) -> Millis {
+        self.inner.now()
+    }
+    fn apply(&mut self, control: Control) -> rigpack_io::Result<()> {
+        self.inner.apply(control)
+    }
+}
+
+/// A clock nothing waits on (the fake's clock moves on its own).
+struct NoWait;
+
+impl Clock for NoWait {
+    fn sleep(&mut self, _ms: Millis) {}
+}
+
+/// A fresh, empty backup directory.
+fn backup_dir() -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let d = std::env::temp_dir().join(format!(
+        "rigpack-toypacket-replay-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Run the machine of `seq` through `run_session::<TpGate>` on its path for a TP1A run, over the packet fake of
+/// `seq`; answers are handed on in chunks of `chunk` bytes (0: as recorded, one packet at a time). A write-path
+/// replay first saves its recorded backup with the kit's backup save.
+fn replay(seq: &Value, chunk: usize) -> Replayed {
+    let Built {
+        mut machine,
+        path,
+        backup,
+        ..
+    } = build(seq);
+    let identity = rigpack_pack_toypacket::driver::identity(&image_at("proto/radio_normal.tpimg"))
+        .expect("the TP1A identity");
+    let dir = backup_dir();
+    let saved = backup
+        .map(|b| save_backup::<TpGate>(&dir, &identity, &b).unwrap())
+        .filter(|_| path == GatePath::Write);
+    let on = match &saved {
+        Some(s) => SessionPath::Write(s),
+        None => SessionPath::Read,
+    };
+    let mut fake: PacketFake = transcript(seq).packet_fake();
+    let mut keep = Keep {
+        inner: &mut *machine,
+        backup: None,
+    };
+    let result = {
+        let mut link = Chunked {
+            inner: PacketLink::new(&mut fake, 4096),
+            chunk,
+            rest: VecDeque::new(),
+        };
+        run_session::<TpGate>("replay", on, &identity, &mut keep, &mut link, &mut NoWait)
+    };
+    fs::remove_dir_all(&dir).unwrap();
+    let (outcome, sent) = match result {
+        Ok(end) => {
+            let outcome = match end.outcome {
+                Ok(o) => Action::Done(o),
+                Err(f) => Action::Failed(f),
+            };
+            (outcome, end.frames)
+        }
+        Err(DriverError::MachineFailed { failure, .. })
+        | Err(DriverError::WriteDisconnected { failure }) => {
+            (Action::Failed(failure), fake.sent().len())
+        }
+        Err(e) => panic!("the session ended with {}: {e}", e.code()),
+    };
+    assert_eq!(
+        fake.sent().len(),
+        sent,
+        "every frame the session counts reached the fake"
+    );
+    assert_eq!(fake.unconsumed_sends(), 0, "every recorded frame was sent");
+    Replayed {
+        outcome,
+        backup: keep.backup,
+        sent,
+    }
 }
 
 fn expected(seq: &Value) -> Action {
@@ -250,7 +392,9 @@ fn every_recorded_sequence_replays_as_recorded_and_one_byte_at_a_time() {
 fn every_recorded_frame_is_admitted_on_its_path_by_the_entry_of_its_kind() {
     let mut n = 0;
     for (name, seq) in sequences() {
-        let (_, path, announced) = build(&seq);
+        let Built {
+            path, announced, ..
+        } = build(&seq);
         let g = session_gate(path, &[], Some("TP1A"), announced).unwrap();
         for e in seq["events"].as_array().unwrap() {
             let Some(h) = e.get("send").and_then(Value::as_str) else {
@@ -451,135 +595,16 @@ fn an_image_change_outside_the_writable_ranges_is_refused_before_any_machine_or_
 
 // ---------------------------------------------------------------------------------------------- the gate corpus
 
-fn corpus() -> Value {
-    json_file(&conformance().join("toypacket/gate/corpus.json"))
-}
-
-fn strings(v: &Value) -> Vec<&str> {
-    v.as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x.as_str().unwrap())
-        .collect()
-}
-
-fn corpus_gate(config: &Value) -> Gate<TpGate> {
-    let path = match config["path"].as_str().unwrap() {
-        "read" => GatePath::Read,
-        _ => GatePath::Write,
-    };
-    let opt_ins = strings(&config["opt_ins"]);
-    let bounds: Vec<(&str, u64)> = config["bounds"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_u64().unwrap()))
-        .collect();
-    Gate::new(
-        path,
-        &Session {
-            opt_ins: &opt_ins,
-            target: config["target"].as_str(),
-            bounds: &bounds,
-        },
-    )
-    .unwrap()
-}
-
-fn decision(r: Result<rigpack_proto::GatedFrame, Refusal>) -> Value {
-    match r {
-        Ok(g) => json!({"decision": "admit", "entry": g.entry(), "path": g.path().to_string()}),
-        Err(Refusal::Denied { deny }) => {
-            json!({"decision": "refuse", "refusal": "denied", "deny": deny})
-        }
-        Err(Refusal::NotAdmitted { path }) => {
-            json!({"decision": "refuse", "refusal": "not_admitted", "path": path.to_string()})
-        }
-        Err(Refusal::OptInDisabled { entry, opt_in }) => {
-            json!({"decision": "refuse", "refusal": "opt_in_disabled", "entry": entry, "opt_in": opt_in})
-        }
-        Err(Refusal::BoundExceeded { entry, bound }) => {
-            json!({"decision": "refuse", "refusal": "bound_exceeded", "entry": entry, "bound": bound})
-        }
-    }
-}
-
+/// The gate corpus `conformance/toypacket/gate/corpus.json` against the toypacket gate through the shared replay. No
+/// refinement is registered, so no twin admit rests on one and every case is exact; the entries whose match is a
+/// nested payload predicate each admit at least one case.
 #[test]
-fn the_rust_gate_decides_the_corpus_exactly_as_the_twin() {
-    let c = corpus();
-    let configs: Vec<(&str, Gate<TpGate>)> = c["configs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|cfg| (cfg["name"].as_str().unwrap(), corpus_gate(cfg)))
-        .collect();
-    let cases = c["cases"].as_array().unwrap();
-    assert!(cases.len() > 1000, "the corpus has {} cases", cases.len());
-    for case in cases {
-        let g = &configs
-            .iter()
-            .find(|(n, _)| *n == case["config"].as_str().unwrap())
-            .unwrap()
-            .1;
-        let frame = unhex(case["frame"].as_str().unwrap());
-        let twin = &case["twin"];
-        let got = decision(g.check(&frame));
-        let what = format!("{} {} {}", case["class"], case["config"], case["frame"]);
-        // no refinement is registered: the decision is the twin's, entry and all
-        if twin["decision"] == "admit" {
-            assert_eq!(twin["refinement"], false, "{what}");
-        }
-        let mut want = twin.clone();
-        want.as_object_mut().unwrap().remove("refinement");
-        assert_eq!(got, want, "{what}");
-        if got["decision"] == "admit" {
-            assert_eq!(got["entry"], twin["entry"], "{what}: the admitting entry");
-        }
-    }
-}
-
-#[test]
-fn the_corpus_covers_every_class_configuration_and_refusal_kind() {
-    let c = corpus();
-    let cases = c["cases"].as_array().unwrap();
-    let classes: BTreeSet<&str> = cases.iter().map(|x| x["class"].as_str().unwrap()).collect();
-    assert_eq!(
-        classes,
-        [
-            "boundary",
-            "broken_framing",
-            "mutated",
-            "random",
-            "wrong_mode"
-        ]
-        .into_iter()
-        .collect()
-    );
-    let configs: BTreeSet<&str> = cases
-        .iter()
-        .map(|x| x["config"].as_str().unwrap())
-        .collect();
-    assert_eq!(configs.len(), c["configs"].as_array().unwrap().len());
-    let kinds: BTreeSet<&str> = cases
-        .iter()
-        .filter_map(|x| x["twin"]["refusal"].as_str())
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            "bound_exceeded",
-            "denied",
-            "not_admitted",
-            "opt_in_disabled"
-        ]
-        .into_iter()
-        .collect()
-    );
-    // admits by entries whose match is a nested payload predicate
-    let entries: BTreeSet<&str> = cases
-        .iter()
-        .filter_map(|x| x["twin"]["entry"].as_str())
-        .collect();
+fn the_gate_corpus_replays_against_the_toypacket_gate() {
+    let n =
+        rigpack_conformance::replay::<TpGate>(&conformance().join("toypacket/gate/corpus.json"));
+    assert!(n.cases > 1000, "the corpus has {} cases", n.cases);
+    assert_eq!(n.refined_admits, 0, "{n:?}");
+    assert_eq!(n.exact, n.cases, "{n:?}");
     for e in [
         "rd_enter",
         "rd_ident",
@@ -591,11 +616,8 @@ fn the_corpus_covers_every_class_configuration_and_refusal_kind() {
         "wr_clock",
     ] {
         assert!(
-            cases
-                .iter()
-                .any(|x| x["twin"]["decision"] == "admit" && x["twin"]["entry"] == e),
+            n.admitting_entries.contains(e),
             "{e} admits at least one case"
         );
-        assert!(entries.contains(e));
     }
 }

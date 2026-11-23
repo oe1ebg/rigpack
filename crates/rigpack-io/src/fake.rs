@@ -9,7 +9,8 @@
 //! `Disconnected`. `control` events are settings the caller may or may not apply; the fake records what it is given.
 //!
 //! A [`FakeOpener`] hands out one stream fake per transcript, in order, to a driver that opens its line once per
-//! session: a transcript that starts with a `disconnect` event is an open attempt that fails.
+//! session: a transcript that starts with a `disconnect` event is an open attempt that fails. A [`FakePacketOpener`]
+//! does the same with packet fakes.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -20,7 +21,7 @@ use rigpack_proto::{GatePath, GatedFrame, Millis};
 use crate::error::{IoError, Result};
 use crate::hex;
 use crate::transcript::{Event, Transcript};
-use crate::transport::{Control, Opener, PacketTransport, StreamTransport};
+use crate::transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 
 /// How the stream fake hands out a received event. The bytes and the time are the same in every mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -504,5 +505,74 @@ impl Opener for FakeOpener {
         let fake = Rc::new(RefCell::new(t.stream_fake().with_delivery(self.delivery)));
         self.links.push(Rc::clone(&fake));
         Ok(Box::new(SharedFake(fake)))
+    }
+}
+
+/// A packet fake shared between an opener and the driver that uses it, so the fake can be inspected after the run.
+pub struct SharedPacketFake(Rc<RefCell<PacketFake>>);
+
+impl PacketTransport for SharedPacketFake {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        self.0.borrow_mut().send(frame)
+    }
+
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+        self.0.borrow_mut().recv(timeout, max_len)
+    }
+
+    fn now(&self) -> Millis {
+        self.0.borrow().now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        self.0.borrow_mut().apply(control)
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.0.borrow_mut().reset()
+    }
+}
+
+/// A [`PacketOpener`] over scripted sessions, the packet counterpart of [`FakeOpener`]: each open attempt takes the
+/// next transcript. A transcript whose first event is a `disconnect`, or no transcript left, is a failed attempt
+/// (`Disconnected`).
+pub struct FakePacketOpener {
+    queue: VecDeque<Transcript>,
+    attempts: usize,
+    links: Vec<Rc<RefCell<PacketFake>>>,
+}
+
+impl FakePacketOpener {
+    /// An opener over the transcripts, in order.
+    pub fn new(transcripts: Vec<Transcript>) -> FakePacketOpener {
+        FakePacketOpener {
+            queue: transcripts.into(),
+            attempts: 0,
+            links: Vec::new(),
+        }
+    }
+
+    /// The open attempts so far, failed ones included.
+    pub fn attempts(&self) -> usize {
+        self.attempts
+    }
+
+    /// The fakes handed out so far, in order.
+    pub fn links(&self) -> &[Rc<RefCell<PacketFake>>] {
+        &self.links
+    }
+}
+
+impl PacketOpener for FakePacketOpener {
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>> {
+        self.attempts += 1;
+        let t = self
+            .queue
+            .pop_front()
+            .filter(|t| t.events.first() != Some(&Event::Disconnect))
+            .ok_or(IoError::Disconnected)?;
+        let fake = Rc::new(RefCell::new(t.packet_fake()));
+        self.links.push(Rc::clone(&fake));
+        Ok(Box::new(SharedPacketFake(fake)))
     }
 }

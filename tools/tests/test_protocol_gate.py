@@ -518,3 +518,143 @@ def test_the_script_runs_as_a_program(tmp_path, monkeypatch, capsys):
         runpy.run_path(str(ROOT / 'tools' / 'protocol_gate.py'), run_name='__main__')
     assert done.value.code == 0
     assert json.loads(capsys.readouterr().out)['entry'] == 'r_ident'
+
+
+# ---------------------------------------------------------------------------------------------- vendor requests
+
+def vendor_demo():
+    """The demo dictionary with a made-up vendor table (the same as the Rust unit tier's)."""
+    p = demo()
+    p['vendor_control'] = {
+        'requests': [
+            w({'id': 'v_rate', 'direction': 'out', 'request': 1, 'value': {'lo': 0, 'hi': 100}, 'index': 0,
+               'length': {'min': 0, 'max': 0}, 'paths': ['read', 'write']}),
+            w({'id': 'v_rate_wide', 'direction': 'out', 'request': 1, 'value': {'lo': 0, 'hi': 200}, 'index': 0,
+               'length': {'min': 0, 'max': 0}, 'paths': ['write']}),
+            w({'id': 'v_status', 'direction': 'in', 'request': 2, 'value': 0, 'index': {'lo': 1, 'hi': 3},
+               'length': {'min': 1, 'max': 4}, 'paths': ['read'], 'opt_in': 'diag'}),
+            w({'id': 'v_expert', 'direction': 'out', 'request': 3, 'value': 7, 'index': 0,
+               'length': {'min': 2, 'max': 2}, 'paths': ['read', 'write'], 'opt_in': 'expert'}),
+            w({'id': 'v_expert_plain', 'direction': 'out', 'request': 3, 'value': 7, 'index': 0,
+               'length': {'min': 2, 'max': 2}, 'paths': ['write']}),
+        ],
+        'deny': [
+            w({'id': 'v_no_zero', 'direction': 'out', 'request': 1, 'value': 0, 'index': 0,
+               'length': {'min': 0, 'max': 0}}),
+            w({'id': 'v_no_erase', 'direction': 'out', 'request': 9, 'value': {'lo': 0, 'hi': 65535},
+               'index': {'lo': 0, 'hi': 65535}, 'length': {'min': 0, 'max': 65535}}),
+        ],
+    }
+    return p
+
+
+def vendor_entry(p, id_):
+    return next(e for k in ('requests', 'deny') for e in p['vendor_control'][k] if e['id'] == id_)
+
+
+def vendor_problems(edit):
+    p = vendor_demo()
+    edit(p)
+    return pg.problems(p)
+
+
+def test_the_vendor_table_loads():
+    assert pg.problems(vendor_demo()) == []
+
+
+@pytest.mark.parametrize('target,new_id', [('v_rate', 'r_ident'), ('v_no_zero', 'd_set'), ('v_status', 'diag'),
+                                           ('v_no_erase', 'v_rate'), ('v_expert', 'v_rate')])
+def test_a_vendor_id_is_unique_across_every_list(target, new_id):
+    found = vendor_problems(lambda p: vendor_entry(p, target).update(id=new_id))
+    assert found == ['%s: the id is used twice (ids are unique across the gate lists)' % new_id]
+
+
+def test_the_vendor_entry_refusals_name_the_entry():
+    assert vendor_problems(lambda p: vendor_entry(p, 'v_status').update(opt_in='nope')) == [
+        'v_status: names the undeclared opt-in nope']
+    assert vendor_problems(lambda p: vendor_entry(p, 'v_rate').update(value={'lo': 9, 'hi': 8})) == [
+        'v_rate: the value range has lo 9 above hi 8']
+    assert vendor_problems(lambda p: vendor_entry(p, 'v_no_erase').update(index={'lo': 2, 'hi': 1})) == [
+        'v_no_erase: the index range has lo 2 above hi 1']
+    assert vendor_problems(lambda p: vendor_entry(p, 'v_status').update(length={'min': 5, 'max': 4})) == [
+        'v_status: the length bounds have min 5 above max 4']
+    assert vendor_problems(lambda p: vendor_entry(p, 'v_rate').update(paths=[])) == [
+        'v_rate: paths must name at least one path']
+    assert vendor_problems(lambda p: vendor_entry(p, 'v_rate').update(paths=['read', 'write', 'read'])) == [
+        'v_rate: paths names read twice']
+
+
+def test_an_in_header_that_fills_the_in_buffer_is_refused():
+    def usb(header):
+        return lambda p: p.update(usb=w({'match': {'vendor_id': 1, 'product_id': 2}, 'interface': 0, 'endpoint_out': 1,
+                                         'endpoint_in': 129, 'in_buffer_size': 8, 'in_header_bytes': header,
+                                         'send_timeout_ms': 1, 'recv_timeout_ms': 1}))
+    assert vendor_problems(usb(7)) == []
+    assert vendor_problems(usb(8)) == ['usb: in_header_bytes 8 must be below in_buffer_size 8']
+    no_header = vendor_demo()
+    usb(0)(no_header)
+    del no_header['usb']['in_header_bytes']
+    assert pg.problems(no_header) == []
+
+
+def vg(path, opt_ins=()):
+    return pg.Gate(vendor_demo(), path, opt_ins)
+
+
+def admit(entry, path):
+    return {'decision': 'admit', 'entry': entry, 'path': path}
+
+
+def refuse(**kw):
+    return dict(decision='refuse', **kw)
+
+
+def test_a_vendor_request_is_admitted_on_exactly_the_paths_of_its_entry():
+    assert vg('read').check_vendor('out', 1, 100, 0, 0) == admit('v_rate', 'read')
+    assert vg('read').check_vendor('out', 1, 150, 0, 0) == refuse(refusal='not_admitted', path='read')
+    assert vg('write').check_vendor('out', 1, 150, 0, 0) == admit('v_rate_wide', 'write')
+    assert vg('write').check_vendor('out', 1, 50, 0, 0) == admit('v_rate', 'write')
+    assert vg('write', ['diag']).check_vendor('in', 2, 0, 1, 1) == refuse(refusal='not_admitted', path='write')
+    assert pg.Gate(demo(), 'read').check_vendor('out', 1, 5, 0, 0) == refuse(refusal='not_admitted', path='read')
+
+
+def test_every_vendor_field_must_be_inside_the_entry():
+    g = vg('read', ['diag'])
+    no = refuse(refusal='not_admitted', path='read')
+    assert g.check_vendor('in', 2, 0, 1, 1) == admit('v_status', 'read')
+    for args in (('out', 1, 101, 0, 0), ('out', 1, 50, 1, 0), ('in', 2, 0, 0, 1), ('in', 2, 0, 4, 1),
+                 ('in', 2, 1, 1, 1), ('out', 4, 50, 0, 0), ('in', 1, 50, 0, 0), ('out', 1, 50, 0, 1),
+                 ('in', 2, 0, 1, 0), ('in', 2, 0, 1, 5)):
+        assert g.check_vendor(*args) == no, args
+
+
+def test_a_vendor_opt_in_must_be_open_on_the_path_and_deny_always_wins():
+    status = ('in', 2, 0, 2, 2)
+    off = refuse(refusal='opt_in_disabled', entry='v_status', opt_in='diag')
+    assert vg('read').check_vendor(*status) == off
+    assert vg('read', ['expert']).check_vendor(*status) == off
+    assert vg('read', ['diag']).check_vendor(*status) == admit('v_status', 'read')
+    expert = ('out', 3, 7, 0, 2)
+    assert vg('read').check_vendor(*expert) == refuse(refusal='opt_in_disabled', entry='v_expert', opt_in='expert')
+    assert vg('write').check_vendor(*expert) == admit('v_expert_plain', 'write')
+    assert vg('write', ['expert']).check_vendor(*expert) == admit('v_expert', 'write')
+    for path in ('read', 'write'):
+        assert vg(path).check_vendor('out', 1, 0, 0, 0) == refuse(refusal='denied', deny='v_no_zero')
+        assert vg(path).check_vendor('out', 9, 65535, 65535, 3) == refuse(refusal='denied', deny='v_no_erase')
+        assert vg(path).check_vendor('in', 9, 0, 0, 0) == refuse(refusal='not_admitted', path=path)
+
+
+@pytest.mark.integration
+def test_the_twin_reproduces_the_recorded_vendor_corpus():
+    corpus = json.loads((ROOT / 'conformance' / 'toyclone' / 'gate' / 'vendor_corpus.json').read_text(encoding='utf-8'))
+    proto = json.loads((ROOT / corpus['protocol']).read_text(encoding='utf-8'))
+    gates = {c['name']: pg.Gate(proto, c['path'], c['opt_ins']) for c in corpus['configs']}
+    assert len(corpus['cases']) > 300
+    kinds = set()
+    for case in corpus['cases']:
+        r = case['request']
+        length = len(bytes.fromhex(r['data'])) if r['direction'] == 'out' else r['length']
+        got = gates[case['config']].check_vendor(r['direction'], r['request'], r['value'], r['index'], length)
+        assert got == case['twin'], case
+        kinds.add(got.get('refusal'))
+    assert kinds == {None, 'denied', 'not_admitted', 'opt_in_disabled'}

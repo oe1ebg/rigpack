@@ -1,6 +1,7 @@
-//! The rules loader: the gate sections and the image policy of `protocol.json` (schema 0.2.0), checked and compiled.
-//! It refuses an invalid rule set with an error that names the entry id; `tools/spec_check.py` (through
-//! `tools/protocol_gate.py`) refuses the same rule sets.
+//! The rules loader: the gate sections, the image policy (schema 0.2.0) and the vendor control table with the USB IN
+//! header (schema 0.3.3, ADR 0015) of `protocol.json`, checked and compiled.
+//! It is the check of gate rules: it refuses an invalid rule set with an error that names the entry id. The reference
+//! twin's loader in `tools/protocol_gate.py` refuses the same rule sets; `tools/spec_check.py` does not check gate rules.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +10,7 @@ use serde_json::Value;
 
 use super::layout::Layout;
 use super::matcher::{portable_regex, Matcher, Pred, Scalar};
+use super::vendor::{VendorDirection, VendorEntry};
 use super::GatePath;
 use crate::error::{ProtoError, Result};
 use crate::plan::SCHEMA;
@@ -47,6 +49,10 @@ pub(crate) struct Rules {
     pub deny: Vec<Entry>,
     pub opt_ins: BTreeMap<String, Vec<GatePath>>,
     pub policy: Option<PolicyDef>,
+    /// The `vendor_control.requests` entries, in dictionary order.
+    pub vendor: Vec<VendorEntry>,
+    /// The `vendor_control.deny` entries.
+    pub vendor_deny: Vec<VendorEntry>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +93,53 @@ struct RawPlan {
     image_size: usize,
 }
 
+/// A `u16` matcher of a vendor entry: an exact number or an inclusive range.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawU16 {
+    Exact(u16),
+    Range { lo: u16, hi: u16 },
+}
+
+#[derive(Deserialize)]
+struct RawLength {
+    min: usize,
+    max: usize,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum RawDirection {
+    In,
+    Out,
+}
+
+#[derive(Deserialize)]
+struct RawVendor {
+    id: String,
+    direction: RawDirection,
+    request: u8,
+    value: RawU16,
+    index: RawU16,
+    length: RawLength,
+    paths: Option<Vec<GatePath>>,
+    opt_in: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawVendorTable {
+    requests: Vec<RawVendor>,
+    #[serde(default)]
+    deny: Vec<RawVendor>,
+}
+
+#[derive(Deserialize)]
+struct RawUsb {
+    in_buffer_size: usize,
+    #[serde(default)]
+    in_header_bytes: usize,
+}
+
 #[derive(Deserialize)]
 struct Raw {
     #[serde(default)]
@@ -101,6 +154,8 @@ struct Raw {
     opt_ins: Vec<RawOptIn>,
     image_policy: Option<RawPolicy>,
     block_plan: Option<RawPlan>,
+    vendor_control: Option<RawVendorTable>,
+    usb: Option<RawUsb>,
 }
 
 fn kind_keys(kind: &str) -> Option<&'static [&'static str]> {
@@ -419,6 +474,69 @@ impl Loader {
         })
     }
 
+    /// A `vendor_control` entry, checked: its ranges, its length bounds, its paths and its opt-in.
+    fn vendor(&mut self, e: &RawVendor, opt_ins: &BTreeMap<String, Vec<GatePath>>) -> VendorEntry {
+        let who = e.id.as_str();
+        let mut range = |name: &str, m: &RawU16| match *m {
+            RawU16::Exact(v) => (v, v),
+            RawU16::Range { lo, hi } => {
+                if lo > hi {
+                    self.bad(who, format!("the {name} range has lo {lo} above hi {hi}"));
+                }
+                (lo, hi)
+            }
+        };
+        let value = range("value", &e.value);
+        let index = range("index", &e.index);
+        if e.length.min > e.length.max {
+            self.bad(
+                who,
+                format!(
+                    "the length bounds have min {} above max {}",
+                    e.length.min, e.length.max
+                ),
+            );
+        }
+        let paths = e.paths.clone().unwrap_or_default();
+        if e.paths.as_ref().is_some_and(Vec::is_empty) {
+            self.bad(who, "paths must name at least one path".into());
+        }
+        for (i, p) in paths.iter().enumerate() {
+            if paths[..i].contains(p) {
+                self.bad(who, format!("paths names {p} twice"));
+            }
+        }
+        if let Some(o) = e.opt_in.as_ref().filter(|o| !opt_ins.contains_key(*o)) {
+            self.bad(who, format!("names the undeclared opt-in {o}"));
+        }
+        VendorEntry {
+            id: e.id.clone(),
+            direction: match e.direction {
+                RawDirection::In => VendorDirection::In,
+                RawDirection::Out => VendorDirection::Out,
+            },
+            request: e.request,
+            value,
+            index,
+            length: (e.length.min, e.length.max),
+            paths,
+            opt_in: e.opt_in.clone(),
+        }
+    }
+
+    /// The per-packet IN header of the `usb` settings must leave room for payload in the IN buffer.
+    fn usb(&mut self, usb: Option<&RawUsb>) {
+        if let Some(u) = usb.filter(|u| u.in_header_bytes >= u.in_buffer_size) {
+            self.bad(
+                "usb",
+                format!(
+                    "in_header_bytes {} must be below in_buffer_size {}",
+                    u.in_header_bytes, u.in_buffer_size
+                ),
+            );
+        }
+    }
+
     fn policy(&mut self, policy: Option<RawPolicy>, plan: Option<RawPlan>) -> Option<PolicyDef> {
         let policy = policy?;
         let Some(plan) = plan else {
@@ -498,10 +616,21 @@ impl Rules {
             raw.opt_ins.into_iter().map(|o| (o.id, o.paths)).collect();
         let mut seen = BTreeSet::new();
         let lists = [&raw.read_allowlist, &raw.write_set, &raw.deny];
+        let (no_requests, no_deny) = (Vec::new(), Vec::new());
+        let (vendor_requests, vendor_deny) = raw
+            .vendor_control
+            .as_ref()
+            .map_or((&no_requests, &no_deny), |t| (&t.requests, &t.deny));
         let ids = lists
             .iter()
             .flat_map(|l| l.iter().map(|e| e.id.clone()))
-            .chain(opt_in_ids);
+            .chain(opt_in_ids)
+            .chain(
+                vendor_requests
+                    .iter()
+                    .chain(vendor_deny)
+                    .map(|e| e.id.clone()),
+            );
         for id in ids {
             if !seen.insert(id.clone()) {
                 l.bad(
@@ -554,6 +683,13 @@ impl Rules {
                 }
             }
         }
+        let vendor: Vec<VendorEntry> = vendor_requests
+            .iter()
+            .map(|e| l.vendor(e, &opt_ins))
+            .collect();
+        let vendor_deny: Vec<VendorEntry> =
+            vendor_deny.iter().map(|e| l.vendor(e, &opt_ins)).collect();
+        l.usb(raw.usb.as_ref());
         let policy = l.policy(raw.image_policy, raw.block_plan);
         if let Some((id, message)) = l.problems.into_iter().next() {
             return Err(ProtoError::Rules { id, message });
@@ -566,6 +702,8 @@ impl Rules {
             deny,
             opt_ins,
             policy,
+            vendor,
+            vendor_deny,
         })
     }
 

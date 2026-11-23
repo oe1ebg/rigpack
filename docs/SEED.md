@@ -27,7 +27,7 @@ The freeze and the switchover steps per layer are in [SWITCHOVER.md](SWITCHOVER.
 | `crates/jayt-core/src/check/mod.rs` | `crates/rigpack-codec/src/check/mod.rs` | Framework only: `Finding`, `Report`, `Ctx`, `CheckRule` trait, engine, generic codes, round-trip rule, `finish`. |
 | `crates/jayt-core/src/check/view.rs` | `crates/rigpack-codec/src/check/view.rs` | Unchanged apart from comments and test numbers. |
 | `crates/jayt-core/src/check/testkit.rs` | `crates/rigpack-codec/src/testkit.rs` | Rewritten: a synthetic pack "demo" (feature `testkit` or tests). |
-| `crates/jayt-core/src/check/mount.rs` | `crates/rigpack-codec/src/check/accounting.rs` | Only the radio-neutral logic: zero and unknown ranges (placed by region and offset, or by field), enum and range values (sub-records included), size and tiling, version strings from `check.json`. The bitmap rules, the slot-usage logic and the FTX/FT-specific tables were left out. Generic rules take code and severity from the pack's `check.json` when it has an entry, else from defaults. |
+| `crates/jayt-core/src/check/mount.rs` | `crates/rigpack-codec/src/check/accounting.rs` | Only the radio-neutral logic: zero and unknown ranges (placed by region and offset, or by field), enum and range values (sub-records included), size and tiling, version strings from `check.json`. The bitmap rules, the slot-usage logic and the radio-specific tables were left out. Generic rules take code and severity from the pack's `check.json` when it has an entry, else from defaults. |
 | `crates/jayt-core/src/detect.rs` | `crates/rigpack-codec/src/detect.rs` | Only the `Detected` type and the exactly-one-hit rule. `radio`, image state and SD kind became `radio` plus `attributes`. |
 | `crates/jayt-core/src/lib.rs` | `crates/rigpack-codec/src/pack.rs`, `lib.rs` | The `Pack` and `Kit` of ADR 0008 replace the `match` on format keys in `parse`, `build`, `import` and `check`. |
 | `Cargo.toml` | `Cargo.toml` | Workspace with two crates and the dependencies that these crates need. |
@@ -120,7 +120,6 @@ the owner prefers the crate, the licence list needs MIT-0.
 
 ## Not done yet
 
-- The pack's `.ksy` files are not written (toyclone has none, so `--kaitai` skips with a note).
 - Table edits (R21), conversion (F18), templates (F19) and the protocol layers are K2 and K3.
 - Check findings for a counted field with `count_from` do not look inside the list (enum and range checks skip such
   fields).
@@ -134,10 +133,10 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 | jayt change | Kind | Decision |
 | --- | --- | --- |
 | `spec.rs`: the dictionaries are embedded by a separate spec crate | structure | Not needed: rigpack embeds one `Spec` per pack already (`embed_spec!`). |
-| `spec.rs`: operator hints on protocol sequences (what the person at the radio does, in order) | radio-neutral | Planned: capability P17, protocol schema, K2. |
+| `spec.rs`: operator hints on protocol sequences (what the person at the radio does, in order) | radio-neutral | Ported: capability P17 (the `hints` of a sequence, protocol schema 0.3.0 and later), covered by `the_clone_sequences_carry_operator_hints`. |
 | `lib.rs`: import returns notes next to the bytes | radio-neutral | Planned with F18 (conversion with notes), K3. |
 | field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Ported: capability F23, fields schema 0.1.2; the read-back compare (R10) uses it in K2. |
-| `protocol.schema.json`: operator hints | radio-neutral | Planned with P17, K2. |
+| `protocol.schema.json`: operator hints | radio-neutral | Ported: P17, the optional `hints` of a sequence, covered by `the_clone_sequences_carry_operator_hints`. |
 | `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Ported: the detect and check-report shapes as kit schemas `detect.schema.json` and `check_report.schema.json` 0.1.0, with `ok` (no error finding) added to the check report. Left out: `image_state` and `sd_kind` (radio-specific; the general form is the `attributes` map), the CLI line shapes with `file` (R13, K3), the absent-key-as-null convention and the strict-mode meaning of `ok` (binding API, R12, K3). Planned: `binding_api`, diff, dump, info, convert, build result, machine results and MCP results (R12, K3). |
 
 ## Comms layer (K2)
@@ -159,7 +158,7 @@ the driver in part 4.
 | jayt path | rigpack path | What changed |
 | --- | --- | --- |
 | `crates/jayt-core/src/protocol/frames.rs` | `crates/rigpack-proto/src/framer.rs`, `crates/rigpack-proto/src/plan.rs` | The per-radio frame codecs were dropped. What stays is the idea of a frame cut from a byte stream: three pluggable framers (terminator, length-prefixed, fixed-size) chosen by the spec's `framing` entry. |
-| `crates/jayt-core/src/protocol/mod.rs` | `crates/rigpack-proto/src/lib.rs` | Module list and re-exports. The `gate` module and its re-exports are left out until the gate change. |
+| `crates/jayt-core/src/protocol/mod.rs` | `crates/rigpack-proto/src/lib.rs` | Module list and re-exports. The `gate` module is not seeded: the gate was built new in K2 (see Not seeded). |
 | (new, no jayt source) | `crates/rigpack-proto/src/error.rs` | New file. The error type `ProtoError` of the comms layer (plan loading and machine failures). |
 | `crates/jayt-core/src/protocol/session/mod.rs` | `crates/rigpack-proto/src/action.rs`, `crates/rigpack-proto/src/machine.rs` | The `Machine` trait and the actions. `Send` carries plain frame bytes (jayt's `Sent` is made by the gate); `Wait` is a deadline on the caller's clock instead of a countdown; `Configure` replaces the baud action; the backup is `SaveBackup` without a callback. Failure reasons are a closed enum with stable codes. |
 | `crates/jayt-core/src/protocol/session/io.rs` | `crates/rigpack-proto/src/machine.rs`, `crates/rigpack-proto/src/block_clone.rs`, `crates/rigpack-proto/src/live_memory.rs` | The shared core (framer, the wait in force, the way a run ends) and two generic machine kinds. The per-radio flows became pack hooks. |
@@ -183,13 +182,13 @@ the driver in part 4.
 ### Not seeded
 
 - The per-radio session modules (one per radio family). They are radio-specific; the generic parts are in the machine kinds above.
-- `protocol/gate.rs` and the image-level write policy: deferred to the gate change (SPEC R9). Until then no gate key is accepted in `protocol.json`.
-- The operator hints of the sequences (capability P17) and the rate search and rate change (P6): later parts of K2.
+- `protocol/gate.rs` and the image-level write policy: not seeded. The gate and the write policy were built new in K2 (SPEC R9, ADR 0012), with no jayt source.
+- The operator hints of the sequences (capability P17) are ported (the `hints` of a sequence); the rate search and the rate change in a session (P6) were built in K2 part 7, with no jayt source (schema 0.3.2, `Driver::search_rate`).
 - `live.rs` of jayt-serial (the live session): planned, with the live set through the driver. `driver.rs`, `backup.rs`, `identity.rs` and `plans.rs` are mapped above (part 4, `crates/rigpack-io/src/driver`, a safety path).
 - All jayt tests that use a real-radio spec or fixture.
 
 ### Catch-up and freeze
 
-The comms layer is not frozen in jayt yet. The catch-up with jayt's changes since `ab883f2` and the freeze (ADR 0010) happen
-after the gate is seeded, because the layer is only complete with it.
+The comms layer is not frozen in jayt yet. The catch-up with jayt's changes since `ab883f2` and the freeze (ADR 0010)
+are still open.
 

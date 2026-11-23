@@ -24,7 +24,9 @@ serialport.workspace = true
 nusb = { workspace = true, optional = true }
 
 [dev-dependencies]
-rigpack-pack-toyclone = { path = "../../packs/toyclone", features = ["testkit"] }
+rigpack-pack-toyclone = { path = "../../packs/toyclone" }
+# the packet sessions of the driver run the synthetic toypacket pack and its sans-IO fake radio
+rigpack-pack-toypacket = { path = "../../packs/toypacket" }
 # an independent SHA-256 in the driver tests
 sha2.workspace = true
 

@@ -1,0 +1,129 @@
+"""The status documents agree with each other and with the code (issue 27)."""
+import pathlib
+import re
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding='utf-8')
+
+
+def norm(text):
+    return re.sub(r'\s+', ' ', text)
+
+
+def r9_row():
+    return next(line for line in read('SPEC.md').splitlines() if line.startswith('| R9 |'))
+
+
+def test_write_path_rule_is_the_same_everywhere():
+    for text in (r9_row(), read('AGENTS.md'), read('docs/SAFETY.md'),
+                 read('docs/adr/0012-gate-matcher-model-and-image-write-policy.md')):
+        assert 'plus the read path' in norm(text)
+    for text in (read('SPEC.md'), read('AGENTS.md')):
+        flat = norm(text)
+        assert 'write path only its `write_set`' not in flat
+        assert 'write path admits only its `write_set`' not in flat
+
+
+def test_r9_acceptance_names_subset_and_equality():
+    row = r9_row()
+    assert 'subset' in row and 'exactly equal' in row
+
+
+def test_adr_0014_is_accepted_and_0008_is_marked_superseded():
+    assert read('docs/adr/0014-driver-pack-trait-and-rule-order.md').startswith(
+        '# 0014. Driver pack trait and rule order of the driver\n\n**Status:** accepted')
+    index = read('docs/adr/README.md').splitlines()
+    row14 = next(line for line in index if line.startswith('| [0014]'))
+    row8 = next(line for line in index if line.startswith('| [0008]'))
+    assert '| accepted |' in row14
+    assert 'superseded by 0014' in row8
+    adr8 = read('docs/adr/0008-pack-interface.md')
+    status = next(line for line in adr8.splitlines() if line.startswith('**Status:**'))
+    assert 'superseded by' in status and '0014-driver-pack-trait-and-rule-order.md' in status
+    for original in ('K2 adds `machines()`, `matchers()` and `write_policy()` with defaults, so K1 packs keep compiling.',
+                     'K2 extends `Pack` with defaulted methods.'):
+        after = adr8[adr8.index(original) + len(original):]
+        assert 'superseded by' in after[:300] and '0014-driver-pack-trait-and-rule-order.md' in after[:300]
+
+
+def test_status_lives_in_the_spec_verdict_only():
+    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    assert 'K1 done' in verdict and 'K2 code delivered on the open PR stack' in verdict
+    assert '**Status:**' not in read('AGENTS.md')
+    assert '**Status:**' not in read('docs/ARCHITECTURE.md')
+
+
+STALE = ['still to come', 'is the next change', 'follows with the gate change', 'Later (K2)', 'until the gate change',
+         'deferred to the gate change', 'after the gate is seeded', 'come with toypacket',
+         "the driver's packet session follows"]
+
+
+def test_no_stale_still_to_come_sentences():
+    for rel in ('AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/SEED.md', 'docs/PACKS.md'):
+        flat = norm(read(rel))
+        for phrase in STALE:
+            assert phrase not in flat, (rel, phrase)
+
+
+def test_no_retired_requirement_citation_or_dead_link():
+    needle = 'R' + '22'
+    out = subprocess.run(['git', 'grep', '-n', needle], cwd=ROOT, capture_output=True, text=True,
+                         encoding='utf-8')
+    assert out.stdout == ''
+    for doc in (ROOT / 'docs').rglob('*.md'):
+        assert 'spec/README' + '.md' not in doc.read_text(encoding='utf-8'), doc
+
+
+def test_packs_doc_names_the_trait_homes():
+    text = read('docs/PACKS.md')
+    assert 'All traits are in `rigpack_codec`' not in text
+    assert re.search(r'`GatePack`.*`DriverPack`\)? are in `rigpack_proto`', norm(text))
+
+
+def test_backticked_repository_paths_exist():
+    for rel in ('docs/PACKS.md', 'docs/ARCHITECTURE.md', 'docs/CAPABILITIES.md'):
+        for path in re.findall(r'`((?:crates|packs|tools|conformance|spec)/[^`\s]*)`', read(rel)):
+            if '<' in path or '*' in path:
+                continue
+            assert (ROOT / path.rstrip('/')).exists(), (rel, path)
+
+
+def test_agents_is_in_line_with_the_code():
+    text = read('AGENTS.md')
+    for word in ('run_session', 'GatePack::ID', 'rigpack-conformance', 'decoded_parse'):
+        assert word in text
+    assert 'Rust (from K1)' not in text
+    layout = text[text.index('## Repository layout'):text.index('## Commands')]
+    assert 'planned, see' not in layout
+    for manifest in sorted(list((ROOT / 'crates').glob('*/Cargo.toml')) + list((ROOT / 'packs').glob('*/Cargo.toml'))):
+        assert manifest.parent.name in layout, manifest.parent.name
+
+
+def test_adr_0015_is_proposed_and_0013_is_marked_superseded_in_part():
+    name15 = '0015-vendor-control-requests-and-packet-stream-adapter.md'
+    adr15 = read('docs/adr/' + name15)
+    assert adr15.startswith('# 0015. Gated USB vendor control requests and a packet-to-stream adapter\n\n'
+                            '**Status:** proposed\n**Date:** 2026-11-23\n')
+    for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
+        assert '\n%s\n' % heading in adr15, heading
+    assert '[ADR 0013](0013-usb-transport.md)' in adr15
+    index = read('docs/adr/README.md').splitlines()
+    row15 = next(line for line in index if line.startswith('| [0015]'))
+    row13 = next(line for line in index if line.startswith('| [0013]'))
+    assert row15.endswith('| proposed | 2026-11-23 |') and name15 in row15
+    assert 'superseded in part by 0015' in row13
+    adr13 = read('docs/adr/0013-usb-transport.md')
+    status = next(line for line in adr13.splitlines() if line.startswith('**Status:**'))
+    assert status.startswith('**Status:** accepted') and 'superseded in part by' in status and name15 in status
+    original = 'The other choice, a pack allowlist for control transfers behind the gate, would need a schema addition (R3)\nand is not taken.'
+    after = adr13[adr13.index(original) + len(original):]
+    assert 'superseded in part by' in after[:300] and name15 in after[:300]
+    # the decision text of 0013 is unchanged: only the two notes were added
+    out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/0013-usb-transport.md'], cwd=ROOT,
+                         capture_output=True, text=True, encoding='utf-8')
+    removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
+    assert all(line.startswith('-**Status:** accepted') for line in removed), removed

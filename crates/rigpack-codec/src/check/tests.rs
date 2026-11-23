@@ -193,6 +193,7 @@ fn the_context_builds_findings_from_the_rule_table() {
         bytes: &[],
         detected: Some(&d),
         document: None,
+        format: None,
     };
     let f = ctx.finding("demo_mode_value", Some(3), "r", "m").unwrap();
     assert_eq!(
@@ -247,6 +248,7 @@ fn the_engine_filters_by_input_and_format_and_stops_after_a_fatal_finding() {
         bytes: &bytes,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     let same = |b: &[u8]| -> Result<Vec<u8>> { Ok(b.to_vec()) };
     let doc_rule = Fixed(
@@ -289,6 +291,7 @@ fn the_engine_filters_by_input_and_format_and_stops_after_a_fatal_finding() {
         bytes: &[],
         detected: None,
         document: Some(&json!({})),
+        format: None,
     };
     let r = run_document_rules(&dctx, &[&doc_rule, &mine]);
     assert_eq!(r.findings.len(), 1);
@@ -305,6 +308,7 @@ fn the_round_trip_rule_names_the_first_differing_offset_and_skips_with_a_note() 
         bytes: &bytes,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     let none: Vec<&dyn CheckRule> = vec![];
     let r = run_file_rules(&ctx, &none, &|b: &[u8]| {

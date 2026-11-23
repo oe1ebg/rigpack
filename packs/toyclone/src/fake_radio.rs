@@ -5,16 +5,22 @@
 //! Requests are recognised by building them again with the pack's hooks ([`TcHooks`]), so the fake accepts exactly
 //! the frames the machines send. The answers follow the frame description of [`crate::proto`]: a block read is
 //! answered `41 addr(2) len(2) data chk`, a block write `06 addr(2) 00 00 chk`, the ident `TCOK <model code>` and
-//! the end frame `TCDONE`. Anything else is not answered.
+//! the end frame `TCDONE`, the declared rate-change request `TCRATE OK`. Anything else is not answered.
+//!
+//! Line rate (opt-in, [`FakeRadio::with_line_rate`]): the radio answers only while the rate its bench reports
+//! ([`FakeRadio::set_line_rate`], on each line setting) equals its own. On the declared rate-change request it
+//! acknowledges at the old rate and then switches to the declared rate; a reopened line puts it back to its base rate.
+//! Without the opt-in it ignores line rates.
 //!
 //! Injections: a different model code or firmware in the header, a byte changed before a given ident, a byte
-//! corrupted after a write, a volatile byte altered after a write, and a drop (at a block write, or after the end
-//! frame) that ends after a given number of reopen attempts, or never.
+//! corrupted after a write, a volatile byte altered after a write, a drop (at a block write, after the end frame or
+//! after a rate-change acknowledgement) that ends after a given number of reopen attempts, or never, and a rate
+//! change that is acknowledged without a switch.
 
 use rigpack_proto::{Block, BlockHooks};
 
 use crate::driver::regions_of_model;
-use crate::proto::{checksum, TcHooks, IDENT_MODEL};
+use crate::proto::{checksum, protocol, TcHooks, IDENT_MODEL, RATE_ACK};
 use crate::toyclone_spec;
 
 /// When the radio goes away.
@@ -24,6 +30,15 @@ pub enum DropAt {
     WriteFrame(usize),
     /// Right after it answered the end frame of a write.
     AfterWrite,
+    /// Right after it acknowledged the n-th rate-change request (1 for the first).
+    RateChange(usize),
+}
+
+/// The line rates of a radio with the opt-in: its base rate and its rate now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Line {
+    base: u32,
+    current: u32,
 }
 
 /// The fake radio.
@@ -38,6 +53,10 @@ pub struct FakeRadio {
     change: Option<(usize, usize, u8)>,
     corrupt: Option<usize>,
     volatile: bool,
+    line: Option<Line>,
+    heard: Option<u32>,
+    rate_changes: usize,
+    no_switch: bool,
 }
 
 const ANSWER: u8 = 0x41;
@@ -74,7 +93,36 @@ impl FakeRadio {
             change: None,
             corrupt: None,
             volatile: false,
+            line: None,
+            heard: None,
+            rate_changes: 0,
+            no_switch: false,
         }
+    }
+
+    /// The radio listens at the line rate `rate` only (and at the declared rate after a rate change).
+    pub fn with_line_rate(mut self, rate: u32) -> FakeRadio {
+        self.line = Some(Line {
+            base: rate,
+            current: rate,
+        });
+        self
+    }
+
+    /// The radio acknowledges a rate-change request but keeps its rate.
+    pub fn ack_without_switch(mut self) -> FakeRadio {
+        self.no_switch = true;
+        self
+    }
+
+    /// The bench set its line to `rate`.
+    pub fn set_line_rate(&mut self, rate: u32) {
+        self.heard = Some(rate);
+    }
+
+    /// The rate the radio listens at now (`None` without the opt-in).
+    pub fn line_rate(&self) -> Option<u32> {
+        self.line.map(|l| l.current)
     }
 
     /// The image the radio holds now.
@@ -143,6 +191,10 @@ impl FakeRadio {
 
     /// An attempt to open the line to the radio: true when the radio is there (again).
     pub fn reopen(&mut self) -> bool {
+        self.heard = None;
+        if let Some(l) = &mut self.line {
+            l.current = l.base;
+        }
         if !self.connected {
             self.attempts += 1;
             let back = self.drop.and_then(|(_, n)| n);
@@ -161,10 +213,19 @@ impl FakeRadio {
     /// The answer to one complete request frame, or `None` (no answer: a frame the radio does not know, or the
     /// radio is gone).
     pub fn answer(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
-        if !self.connected {
+        if !self.connected || self.line.is_some_and(|l| self.heard != Some(l.current)) {
             return None;
         }
         let hooks = TcHooks;
+        let declared = protocol().rate_change.as_ref().map_or(0, |c| c.rate);
+        if Some(frame.to_vec()) == hooks.rate_change_request(declared) {
+            self.rate_changes += 1;
+            if let Some(l) = self.line.as_mut().filter(|_| !self.no_switch) {
+                l.current = declared;
+            }
+            self.go_away(DropAt::RateChange(self.rate_changes));
+            return Some(RATE_ACK.to_vec());
+        }
         if frame == hooks.ident_request() {
             self.idents += 1;
             if let Some((_, at, value)) = self.change.filter(|c| c.0 == self.idents) {

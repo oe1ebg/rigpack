@@ -14,7 +14,7 @@ The facts (the same as packs/toypacket/spec/, written down a second time on purp
       entry:     0 table id (1 channels, 2 zones, 3 settings), 1 flags, 2 u16le offset, 4 u16le record size,
                  6 u16le record count
       channel:   spec size 16: 0 u32le freq_khz, 4 UTF-16LE name (8 bytes, zero padded), 12 mode (0 FM 1 NFM 2 AM,
-                 7 has no name), 13 power (0 to 3), 14 u16le dwell (x10 ms, at most 5000 ms)
+                 7 has no name), 13 power (0 to 3), 14 u16le dwell (x10 ms, at most 5000 ms, a multiple of 20 ms)
       zone:      spec size 20: 0 UTF-16LE name (16 bytes, space padded), 16 members, 17 first channel, 18 bit 0
                  locked, 19 depth (0 to 8)
       settings:  size 12: 0 BCD pin (secret), 2 volume (0 to 15), 3 language (0 en 1 de 2 fr), 4 UTF-16LE label
@@ -387,6 +387,9 @@ def build_fixtures():
     mutant('enum_out_of_range', '.tpimg', 'tp_image', 'image_a_basic', edit(a, ch_at + 16 + 12, bytes([5])),
            'the mode code of channel 1 is 5, outside the table',
            [finding('value', 'field_value', ch_at + 16 + 12, 'tp_image.channels', 'mode code 5')])
+    mutant('off_grid_dwell', '.tpimg', 'tp_image', 'image_a_basic', edit(a, ch_at + 16 + 14, struct.pack('<H', 7)),
+           'the dwell of channel 1 is 70 ms, off the 20 ms grid',
+           [finding('value', 'field_value', ch_at + 16 + 14, 'tp_image.channels', 'dwell 70 ms off grid')])
     mutant('range_out_of_bounds', '.tpimg', 'tp_image', 'image_a_basic', edit(a, st_at + 2, bytes([99])),
            'the volume is 99, above its range',
            [finding('value', 'field_value', st_at + 2, 'tp_image.settings', 'volume 99')])
@@ -417,6 +420,7 @@ def build_fixtures():
            'a non-zero byte in the reserved range of the embedded image (offset inside the image)',
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])
     files.update(radio_files())
+    files.update(driver_files())
     return files
 
 
@@ -769,3 +773,89 @@ def radio_files():
         files['toypacket/proto/%s.json' % name] = (json.dumps(doc, indent=1, sort_keys=True) + '\n').encode('utf-8')
     files['toypacket/gate/corpus.json'] = (json.dumps(gate_corpus(), indent=1, sort_keys=True) + '\n').encode('utf-8')
     return files
+
+
+# ---- driver transcripts (conformance/toypacket/driver/<scenario>/NN-<session>.json, SPEC R10)
+# One directory per scenario, one transcript per link the driver opens, numbered in the order of the opens: the backup
+# read (read path), the write session (write path: enter, ident, its own backup read, announce, the stream blocks,
+# leave), failed reopen attempts (a transcript that is only a disconnect), the read-back (read path). Each transcript
+# also names the image the driver writes and the result the scenario ends with ("ok" or an error code). A packet
+# transport has no line settings, so there is no `control` event.
+DRIVER_CORRUPT_AT = HEAD + 3 * ENTRY + 16 + 1   # a byte of the freq of channel 1; the pack has no volatile range
+DRIVER_FIRMWARE = '1.00'                        # not the firmware of radio_normal ('1.01')
+
+
+def d_read(image, maintenance=False):
+    """The backup or read-back session: enter, ident, the read blocks, leave (or only enter and ident)."""
+    rec = Recorder()
+    if maintenance:
+        head_events(rec, image, maintenance=True)
+        return rec
+    read_events(rec, image)
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def d_write(radio, new, drop_at=None):
+    rec = Recorder()
+    read_events(rec, radio)
+    stream = compress(new)
+    rec.send(announce_request(len(stream), len(new)))
+    rec.recv(answer(ANNOUNCE))
+    for i, (a, chunk) in enumerate(stream_blocks(stream)):
+        rec.send(message(WRITE, NORMAL, a, len(chunk), chunk))
+        if i == drop_at:
+            rec.disconnect()
+            return rec
+        rec.recv(answer(WRITE, struct.pack('>HH', a, len(chunk))))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def d_gone():
+    rec = Recorder()
+    rec.disconnect()
+    return rec
+
+
+def driver_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the driver scenarios."""
+    normal, edited, maint, _ = radio_images()
+    f_edit = 'toypacket/proto/radio_edit.tpimg'
+    corrupt = edit(edited, DRIVER_CORRUPT_AT, bytes([edited[DRIVER_CORRUPT_AT] ^ 0xFF]))
+    old_fw = edit(normal, 8, DRIVER_FIRMWARE.encode('ascii').ljust(8, b' '))
+    blocks = len(stream_blocks(compress(edited)))
+    ok = [('backup', 'read', d_read(normal)), ('write', 'write', d_write(normal, edited))]
+    scenarios = [
+        ('success', 'A live write of radio_edit to a radio that holds radio_normal, read back equal.', 'ok',
+         ok + [('read-back', 'read', d_read(edited))]),
+        ('maintenance_identity', 'The radio answers the ident with the maintenance class: the backup read stops '
+         'after the ident, nothing else is sent.', 'machine-failed', [('backup', 'read', d_read(maint, True))]),
+        ('firmware_mismatch', 'The radio holds radio_normal with the firmware %s: refused after the backup read.'
+         % DRIVER_FIRMWARE, 'firmware-mismatch', [('backup', 'read', d_read(old_fw))]),
+        ('disconnect_during_write', 'The radio is gone after a stream block of the write: the write ends, nothing '
+         'is retried.', 'write-disconnected',
+         [ok[0], ('write', 'write', d_write(normal, edited, drop_at=min(1, blocks - 1)))]),
+        ('reconnect_then_read_back', 'After the write the radio is gone for two reopen attempts, then read back '
+         'equal.', 'ok', ok + [('reopen', 'read', d_gone()), ('reopen', 'read', d_gone()),
+                              ('read-back', 'read', d_read(edited))]),
+        ('read_back_mismatch', 'After the write the radio holds byte %d inverted: the read-back names it.'
+         % DRIVER_CORRUPT_AT, 'readback-mismatch', ok + [('read-back', 'read', d_read(corrupt))]),
+    ]
+    out = {}
+    for name, text, expect, sessions in scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': rec.events,
+                'driver': {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,
+                           'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None},
+            }
+    return out
+
+
+def driver_files():
+    return {'toypacket/driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in driver_fixtures().items()}

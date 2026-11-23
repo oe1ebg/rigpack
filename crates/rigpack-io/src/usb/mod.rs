@@ -7,8 +7,13 @@
 //!   product id, refuses an ambiguous match, and finds a re-enumerated device again within the declared bounds,
 //!   waiting on the injected [`Clock`](crate::Clock).
 //! * [`UsbAdapter`] maps the typed [`Control`](crate::Control) values to the typed [`UsbOperation`]s a device
-//!   understands. The kit holds one adapter ([`PlainUsb`]); a bridge chip's adapter is compiled into the product or
-//!   the pack that needs it. The kit has no bridge-chip adapter.
+//!   understands, or (a bridge) to inert [`VendorRequest`](rigpack_proto::VendorRequest)s
+//!   ([`UsbAdapter::vendor_requests`]). The kit holds one adapter ([`PlainUsb`]); a bridge chip's adapter is compiled
+//!   into the product or the pack that needs it. The kit has no bridge-chip adapter.
+//! * A vendor control transfer ([`UsbOperation::Vendor`]) carries only a
+//!   [`GatedVendorRequest`]: the one session loop gates the adapter's requests with the session's gate (ADR 0015).
+//!   The backend issues it as a vendor-type, device-recipient control transfer; an IN transfer returns at most the
+//!   gated length.
 //!
 //! Every device call goes through a small internal backend trait. Only `nusb_backend.rs` forwards to the `nusb`
 //! crate; the tests use the fake backend of `fake.rs`. No public item sends raw bytes or takes the request, value,
@@ -30,7 +35,7 @@
 //! }
 //! ```
 //!
-//! There is no control-transfer method:
+//! There is no control-transfer method that takes raw fields:
 //!
 //! ```compile_fail
 //! use rigpack_io::usb::UsbPacketTransport;
@@ -38,10 +43,35 @@
 //!     let _ = t.control_transfer(0x40, 1, 0, 0, &[]);
 //! }
 //! ```
+//!
+//! ```compile_fail,E0061
+//! use rigpack_io::usb::UsbPacketTransport;
+//! use rigpack_io::PacketTransport;
+//! fn raw(t: &mut UsbPacketTransport) {
+//!     let _ = t.vendor(0x40, 1, 0, 0, &[]);
+//! }
+//! ```
+//!
+//! The vendor operation takes only a gated request, never an inert one:
+//!
+//! ```compile_fail,E0308
+//! use rigpack_io::usb::UsbOperation;
+//! use rigpack_proto::VendorRequest;
+//! let _ = UsbOperation::Vendor(VendorRequest::out(1, 0, 0, vec![]));
+//! ```
+//!
+//! ```compile_fail,E0308
+//! use rigpack_io::usb::UsbPacketTransport;
+//! use rigpack_io::PacketTransport;
+//! use rigpack_proto::VendorRequest;
+//! fn raw(t: &mut UsbPacketTransport) {
+//!     let _ = t.vendor(VendorRequest::read(2, 0, 0, 4));
+//! }
+//! ```
 
 use crate::error::{IoError, Result};
 use crate::transport::Control;
-use rigpack_proto::{Millis, UsbSettings};
+use rigpack_proto::{GatedVendorRequest, Millis, UsbSettings, VendorRequest};
 
 mod opener;
 mod transport;
@@ -54,8 +84,9 @@ mod nusb_backend;
 pub use opener::UsbOpener;
 pub use transport::UsbPacketTransport;
 
-/// A typed operation on a USB device. Nothing here carries raw bytes or the fields of a control transfer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A typed operation on a USB device. Nothing here carries raw bytes or the raw fields of a control transfer: a vendor
+/// control transfer carries a [`GatedVendorRequest`], which only the gate creates.
+#[derive(Debug, PartialEq, Eq)]
 pub enum UsbOperation {
     /// Select a configuration of the device.
     SetConfiguration(u8),
@@ -65,6 +96,8 @@ pub enum UsbOperation {
     Reset,
     /// The default receive timeout in milliseconds.
     RecvTimeout(Millis),
+    /// A vendor-type, device-recipient control transfer that the gate admitted.
+    Vendor(GatedVendorRequest),
 }
 
 /// Maps typed controls and the open sequence to typed device operations. Products and packs supply their own
@@ -74,6 +107,12 @@ pub trait UsbAdapter {
     fn setup(&self, settings: &UsbSettings) -> Vec<UsbOperation>;
     /// The operation of a control, or why the adapter refuses it.
     fn operation(&self, control: &Control) -> Result<UsbOperation>;
+    /// The inert vendor requests that carry out `control` on a bridge, in order; empty (the default) when
+    /// [`UsbAdapter::operation`] handles it. The session loop gates them; the transport performs only gated ones.
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        let _ = control;
+        Ok(Vec::new())
+    }
 }
 
 /// The kit's adapter: it claims the declared interface and handles `Timeout` and `Reset`. It refuses `Line` and
@@ -116,6 +155,8 @@ pub(crate) trait UsbDevice {
     fn bulk_out(&mut self, endpoint: u8, data: &[u8], timeout: Millis) -> Result<()>;
     /// One IN transfer into a buffer of `buffer_size`: the packet, possibly empty. `Timeout` when none arrives.
     fn bulk_in(&mut self, endpoint: u8, buffer_size: usize, timeout: Millis) -> Result<Vec<u8>>;
+    /// A vendor-type, device-recipient control transfer with the gated fields: the IN data, empty for OUT.
+    fn vendor_control(&mut self, request: GatedVendorRequest, timeout: Millis) -> Result<Vec<u8>>;
     fn now(&self) -> Millis;
 }
 

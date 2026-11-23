@@ -3,15 +3,12 @@
 
 use std::borrow::Cow;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use rigpack_codec::dump::View;
-use rigpack_codec::format::walker::{sha256_hex, Codec};
-use rigpack_codec::format::{apply_copies, Format};
-use rigpack_codec::secrets::{self, SecretsSource};
-use rigpack_codec::{
-    Decoded, Detected, Document, ExportMode, ExportOptions, ImportOptions, Parsed,
-};
+use rigpack_codec::format::walker::Codec;
+use rigpack_codec::format::{apply_copies, decoded_parse, Format};
+use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
 use rigpack_spec::{Error, Layout, Result, Spec};
 
 use crate::image::{decode_part, encode_part, encode_unknown, Part};
@@ -86,48 +83,13 @@ fn detect_in(format: &str, magic: &[u8], at: usize, bytes: &[u8]) -> Option<Dete
     Some(Detected::new(format, &layout.name, RADIO, bytes.len()).with_model(spec, model, at))
 }
 
-fn source(format: &str, bytes: &[u8]) -> Value {
-    json!({"format": format, "file": {"size": bytes.len(), "sha256": sha256_hex(bytes)}})
-}
-
-fn finish(d: Detected, bytes: &[u8], part: Part, header: Vec<(&str, Value)>) -> Parsed {
-    let mut doc = serde_json::Map::new();
-    doc.insert("radio".into(), RADIO.into());
-    doc.insert("pack".into(), PACK_ID.into());
-    doc.insert("layout".into(), d.layout.clone().into());
-    doc.insert("source".into(), source(&d.format, bytes));
-    doc.extend(part.doc);
+/// The parse result of a part: the envelope and the sections of the part.
+fn parsed_part(d: Detected, bytes: &[u8], part: Part) -> Parsed {
     let mut extra = part.extra;
     if !part.unknown.is_empty() {
         extra.push(("unknown_hex".into(), Value::Array(part.unknown)));
     }
-    let info = json!({
-        "format": d.format, "layout": d.layout,
-        "model_code": d.model, "model_status": d.model_status,
-    });
-    let mut d = d;
-    d.pack = PACK_ID.into();
-    let _ = header;
-    Parsed::new(d, bytes.to_vec()).with_decoded(Decoded {
-        plain: Value::Object(doc),
-        lossless_extra: extra,
-        info,
-        context: Value::Null,
-        secrets: part.secrets,
-    })
-}
-
-/// The lossless document of a parsed file with the secrets put back, ready to encode.
-fn complete_doc(parsed: &Parsed) -> Result<Value> {
-    let d = parsed
-        .decoded()
-        .ok_or(Error::Unsupported("build without a decoded document"))?;
-    let mut doc = parsed.export(ExportOptions {
-        mode: ExportMode::Lossless,
-        ..ExportOptions::default()
-    })?;
-    secrets::fill(&mut doc, &SecretsSource::Original(d.secrets.clone()))?;
-    Ok(doc)
+    decoded_parse(d, bytes, PACK_ID, part.doc, extra, part.secrets)
 }
 
 fn layout_name(doc: &Value) -> Result<&str> {
@@ -173,21 +135,14 @@ impl Format for TcImage {
         bytes.starts_with(IMAGE_MAGIC)
     }
 
-    fn parse(&self, _spec: &Spec, bytes: &[u8]) -> Result<Parsed> {
-        let d = self
-            .detect(bytes)
-            .ok_or_else(|| Error::UnknownFormat("not a tc_image file".into()))?;
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
         let codec = toyclone_codec();
         let mut part = Part::default();
         decode_part(&codec, IMAGE, &d.layout, bytes, 0, &mut part)?;
-        Ok(finish(d, bytes, part, Vec::new()))
+        Ok(parsed_part(d, bytes, part))
     }
 
-    fn build(&self, _spec: &Spec, parsed: &Parsed) -> Result<Vec<u8>> {
-        Self::encode(&complete_doc(parsed)?)
-    }
-
-    fn import(&self, _spec: &Spec, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
         Self::encode(doc)
     }
 }
@@ -243,10 +198,7 @@ impl Format for TcContainer {
         bytes.starts_with(CONTAINER_MAGIC)
     }
 
-    fn parse(&self, _spec: &Spec, bytes: &[u8]) -> Result<Parsed> {
-        let d = self
-            .detect(bytes)
-            .ok_or_else(|| Error::UnknownFormat("not a tc_container file".into()))?;
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
         let codec = toyclone_codec();
         let mut part = Part::default();
         decode_part(&codec, CONTAINER, &d.layout, bytes, 0, &mut part)?;
@@ -259,14 +211,10 @@ impl Format for TcContainer {
             &mut part,
         )?;
         part.unknown.sort_by_key(|e| e["offset"].as_u64());
-        Ok(finish(d, bytes, part, Vec::new()))
+        Ok(parsed_part(d, bytes, part))
     }
 
-    fn build(&self, _spec: &Spec, parsed: &Parsed) -> Result<Vec<u8>> {
-        Self::encode(&complete_doc(parsed)?)
-    }
-
-    fn import(&self, _spec: &Spec, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
         Self::encode(doc)
     }
 

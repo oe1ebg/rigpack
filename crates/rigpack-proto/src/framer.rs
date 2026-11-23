@@ -56,8 +56,6 @@ pub trait Framer {
     fn next_frame(&mut self) -> Result<Option<Vec<u8>>>;
     /// The buffered rest of an incomplete frame.
     fn pending(&self) -> &[u8];
-    /// Change the frame size of a fixed-size framer (a machine step may override it); other kinds ignore it.
-    fn set_size(&mut self, _size: usize) {}
 
     /// Push received bytes; return every frame they complete, in order.
     fn push(&mut self, bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
@@ -219,10 +217,6 @@ impl Framer for FixedFramer {
 
     fn pending(&self) -> &[u8] {
         &self.s.buf
-    }
-
-    fn set_size(&mut self, size: usize) {
-        self.size = size;
     }
 }
 

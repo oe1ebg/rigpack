@@ -343,3 +343,184 @@ fn a_backup_that_differs_from_the_approved_one_ends_the_run_before_any_write() {
         .any(|x| matches!(x, Action::Send(f) if f[0] == 0x57)));
     assert!(!a.iter().any(|x| matches!(x, Action::SaveBackup(_))));
 }
+
+// ------------------------------------------------------------------ rate change and probe (schema 0.3.2)
+
+mod rate {
+    use super::{approved, failed, sends, DemoHooks, DemoRadio, Fault, IMG, NEW};
+    use crate::tests::plan::with_rates;
+    use crate::{Action, AnswerError, Block, BlockClone, BlockHooks, Machine, Outcome, Reason};
+
+    /// The demo hooks with a made-up rate-change request `R <rate>` and its acknowledgement `ROK`.
+    struct RateHooks;
+
+    impl BlockHooks for RateHooks {
+        fn ident_request(&self) -> Vec<u8> {
+            DemoHooks.ident_request()
+        }
+        fn check_ident(&self, answer: &[u8]) -> Result<(), AnswerError> {
+            DemoHooks.check_ident(answer)
+        }
+        fn read_request(&self, block: &Block) -> Vec<u8> {
+            DemoHooks.read_request(block)
+        }
+        fn read_answer(&self, block: &Block, answer: &[u8]) -> Result<Vec<u8>, AnswerError> {
+            DemoHooks.read_answer(block, answer)
+        }
+        fn write_frame(&self, block: &Block, data: &[u8]) -> Vec<u8> {
+            DemoHooks.write_frame(block, data)
+        }
+        fn check_write_ack(&self, block: &Block, answer: &[u8]) -> Result<(), AnswerError> {
+            DemoHooks.check_write_ack(block, answer)
+        }
+        fn end_frame(&self) -> Option<Vec<u8>> {
+            DemoHooks.end_frame()
+        }
+        fn check_end(&self, answer: &[u8]) -> Result<(), AnswerError> {
+            DemoHooks.check_end(answer)
+        }
+        fn rate_change_request(&self, rate: u32) -> Option<Vec<u8>> {
+            Some(format!("R {rate}\n").into_bytes())
+        }
+        fn check_rate_change(&self, answer: &[u8]) -> Result<(), AnswerError> {
+            if answer == b"ROK\n" {
+                Ok(())
+            } else {
+                Err(AnswerError::Unexpected)
+            }
+        }
+    }
+
+    fn rates(actions: &[Action]) -> Vec<u32> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Configure(t) => Some(t.rate),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Feed the demo radio's answer to the last `Send` until the run ends.
+    fn finish(m: &mut dyn Machine, mut batch: Vec<Action>, radio: &mut DemoRadio) -> Vec<Action> {
+        let mut all = batch.clone();
+        let mut now = 100;
+        while !matches!(all.last(), Some(Action::Done(_) | Action::Failed(_))) {
+            let frame = batch
+                .iter()
+                .rev()
+                .find_map(|a| match a {
+                    Action::Send(f) => Some(f.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            now += 1;
+            batch = m.feed(&radio.reply(&frame), now);
+            all.extend(batch.clone());
+        }
+        all
+    }
+
+    fn read_rate() -> BlockClone<RateHooks> {
+        BlockClone::read(&with_rates(|_| {}).unwrap(), "demo_read_rate", RateHooks).unwrap()
+    }
+
+    #[test]
+    fn after_an_accepted_rate_change_the_next_batch_configures_the_new_rate_before_its_send() {
+        let mut m = read_rate();
+        let start = m.start(0);
+        assert_eq!(rates(&start), [9600]);
+        assert_eq!(start[1], Action::Send(b"ID\n".to_vec()));
+        let change = m.feed(b"DEMO1\n", 1);
+        assert_eq!(change[0], Action::Send(b"R 4800\n".to_vec()));
+        assert!(matches!(change[1], Action::Wait(101)), "the step's timeout");
+        let next = m.feed(b"ROK\n", 2);
+        match &next[0] {
+            Action::Configure(t) => {
+                assert_eq!((t.rate, t.data_bits, t.inter_frame_ms), (4800, 8, 5))
+            }
+            other => panic!("not a Configure first: {other:?}"),
+        }
+        assert_eq!(
+            next[1],
+            Action::Send(DemoHooks.read_request(&Block {
+                address: 0,
+                length: 4
+            }))
+        );
+        let all = finish(&mut m, next, &mut DemoRadio::new(IMG.to_vec(), Fault::None));
+        assert_eq!(
+            all.last(),
+            Some(&Action::Done(Outcome::Image(IMG.to_vec())))
+        );
+        assert_eq!(rates(&all), [4800], "exactly one Configure after the start");
+    }
+
+    #[test]
+    fn a_refused_or_missing_rate_change_answer_ends_the_run_in_the_step() {
+        let mut m = read_rate();
+        m.start(0);
+        m.feed(b"DEMO1\n", 1);
+        let a = m.feed(b"NO\n", 2);
+        let f = failed(&a);
+        assert_eq!(
+            (f.reason, f.step.as_str()),
+            (Reason::UnexpectedAnswer, "rate_change")
+        );
+        assert_eq!(rates(&a), Vec::<u32>::new());
+        let mut m = read_rate();
+        m.start(0);
+        m.feed(b"DEMO1\n", 1);
+        let a = m.tick(101);
+        let f = failed(&a);
+        assert_eq!(
+            (f.reason, f.step.as_str()),
+            (Reason::Timeout, "rate_change")
+        );
+    }
+
+    #[test]
+    fn a_write_changes_the_rate_before_its_backup_read_and_writes_as_before() {
+        let p = with_rates(|_| {}).unwrap();
+        let mut m =
+            BlockClone::write(&p, "demo_write_rate", RateHooks, approved(&IMG, &NEW)).unwrap();
+        let mut radio = DemoRadio::new(IMG.to_vec(), Fault::None);
+        let mut all = m.start(0);
+        all.extend(m.feed(b"DEMO1\n", 1));
+        let next = m.feed(b"ROK\n", 2);
+        all.extend(finish(&mut m, next, &mut radio));
+        assert_eq!(all.last(), Some(&Action::Done(Outcome::Completed)));
+        assert_eq!(rates(&all), [9600, 4800]);
+        let configure = all.iter().rposition(|a| matches!(a, Action::Configure(_)));
+        let backup = all.iter().position(|a| matches!(a, Action::SaveBackup(_)));
+        assert!(configure < backup);
+        assert_eq!(radio.image, NEW.to_vec());
+        assert_eq!(sends(&all), 2 + 3 + 3 + 1);
+    }
+
+    #[test]
+    fn a_probe_ends_with_done_on_an_accepted_ident_and_fails_otherwise() {
+        let p = with_rates(|_| {}).unwrap();
+        let mut m = BlockClone::probe(&p, "demo_probe", RateHooks).unwrap();
+        assert_eq!(rates(&m.start(0)), Vec::<u32>::new());
+        assert_eq!(m.feed(b"DEMO1\n", 1), [Action::Done(Outcome::Completed)]);
+        let mut m = BlockClone::probe(&p, "demo_probe", RateHooks).unwrap();
+        m.start(0);
+        let f = failed(&m.feed(b"DEMO9\n", 1)).clone();
+        assert_eq!(
+            (f.reason, f.step.as_str()),
+            (Reason::UnexpectedAnswer, "ident")
+        );
+        let mut m = BlockClone::probe(&p, "demo_probe", RateHooks).unwrap();
+        m.start(0);
+        assert_eq!(failed(&m.tick(100)).reason, Reason::Timeout);
+        // a probe ignores the block plan: the sequence needs only the ident
+        let no_plan = with_rates(|v| {
+            v.as_object_mut().unwrap().remove("block_plan");
+            v.as_object_mut().unwrap().remove("image_policy");
+        });
+        if let Ok(p) = no_plan {
+            assert!(BlockClone::probe(&p, "demo_probe", RateHooks).is_ok());
+        }
+    }
+}

@@ -9,8 +9,6 @@ publish.workspace = true
 [features]
 # integration tier (SPEC R16): the conformance harness over conformance/toyclone
 integration = []
-# test variants of the driver pack (a narrowing session, a write machine with a changed backup) for rigpack-io's tests
-testkit = []
 
 [dependencies]
 rigpack-spec = { path = "../../crates/rigpack-spec" }
@@ -19,7 +17,10 @@ rigpack-proto = { path = "../../crates/rigpack-proto" }
 serde_json.workspace = true
 
 [dev-dependencies]
-sha2.workspace = true
+# the shared conformance runner and gate-corpus replay of the integration tier (dev-only, never published)
+rigpack-conformance = { path = "../../crates/rigpack-conformance" }
+# the gated machines run through the kit's one session loop (rigpack_io::run_session) and its gate (pack_gate)
+rigpack-io = { path = "../../crates/rigpack-io" }
 
 [lints]
 workspace = true

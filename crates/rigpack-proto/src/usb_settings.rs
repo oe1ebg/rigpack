@@ -39,6 +39,10 @@ pub struct UsbSettings {
     pub endpoint_in: u8,
     /// The size of the IN buffer in bytes (at least 1).
     pub in_buffer_size: usize,
+    /// The per-packet bridge header at the front of each IN packet, in bytes (schema 0.3.3, default 0): a
+    /// packet-to-stream adapter strips it. The gate's loader refuses a value that is not below `in_buffer_size`.
+    #[serde(default)]
+    pub in_header_bytes: usize,
     /// The timeout of a send, in milliseconds.
     pub send_timeout_ms: Millis,
     /// The timeout of a receive, in milliseconds.
@@ -62,8 +66,8 @@ fn refuse(message: String) -> ProtoError {
 }
 
 impl UsbSettings {
-    /// The settings of the optional `usb` key of a (schema-valid) `protocol.json` value. The same refusals as
-    /// `tools/spec_check.py`.
+    /// The settings of the optional `usb` key of a (schema-valid) `protocol.json` value: the direction bits and
+    /// endpoint numbers of the two endpoints and the size of the IN buffer.
     pub(crate) fn from_protocol(v: &Value) -> Result<Option<UsbSettings>> {
         let Some(u) = v.get("usb") else {
             return Ok(None);
@@ -112,7 +116,7 @@ mod tests {
     /// A made-up usb object [?].
     fn usb() -> Value {
         json!({"match": {"vendor_id": 4660, "product_id": 22136}, "interface": 1, "endpoint_out": 2,
-               "endpoint_in": 129, "in_buffer_size": 64, "send_timeout_ms": 500, "recv_timeout_ms": 300,
+               "endpoint_in": 129, "in_buffer_size": 64, "in_header_bytes": 2, "send_timeout_ms": 500, "recv_timeout_ms": 300,
                "zero_length_packets": true, "reset_on_start": true,
                "reenumeration": {"attempts": 3, "interval_ms": 200}, "evidence": "?", "source": ["capture"]})
     }
@@ -144,7 +148,7 @@ mod tests {
         assert_eq!(s.device.vendor_id, 4660);
         assert_eq!(s.device.product_id, 22136);
         assert_eq!((s.interface, s.endpoint_out, s.endpoint_in), (1, 2, 129));
-        assert_eq!(s.in_buffer_size, 64);
+        assert_eq!((s.in_buffer_size, s.in_header_bytes), (64, 2));
         assert_eq!((s.send_timeout_ms, s.recv_timeout_ms), (500, 300));
         assert!(s.zero_length_packets && s.reset_on_start);
         assert_eq!(
@@ -159,12 +163,18 @@ mod tests {
     #[test]
     fn the_optional_members_default() {
         let mut u = usb();
-        for k in ["zero_length_packets", "reset_on_start", "reenumeration"] {
+        for k in [
+            "zero_length_packets",
+            "reset_on_start",
+            "reenumeration",
+            "in_header_bytes",
+        ] {
             u.as_object_mut().unwrap().remove(k);
         }
         let p = crate::Protocol::from_value(&protocol(Some(u))).unwrap();
         let s = p.usb().unwrap();
         assert!(!s.zero_length_packets && !s.reset_on_start);
+        assert_eq!(s.in_header_bytes, 0);
         assert_eq!(s.reenumeration, None);
     }
 

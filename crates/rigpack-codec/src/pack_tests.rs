@@ -93,11 +93,8 @@ impl Format for UnknownKey {
     fn detect(&self, _: &[u8]) -> Option<Detected> {
         None
     }
-    fn parse(&self, _: &Spec, _: &[u8]) -> Result<Parsed> {
+    fn parse(&self, _: Detected, _: &[u8]) -> Result<Parsed> {
         Err(Error::Unsupported("parse"))
-    }
-    fn build(&self, _: &Spec, _: &Parsed) -> Result<Vec<u8>> {
-        Err(Error::Unsupported("build"))
     }
 }
 static UNKNOWN: UnknownKey = UnknownKey;
@@ -157,6 +154,65 @@ impl Pack for BadRules {
     fn check_rules(&self) -> &'static [&'static dyn CheckRule] {
         &CODE_RULES
     }
+}
+
+/// The demo spec with the code of every rule of check.json replaced (the file defines one other code only).
+struct GhostCodes(&'static Spec);
+impl Pack for GhostCodes {
+    fn id(&self) -> &'static str {
+        "ghost"
+    }
+    fn display_name(&self) -> &'static str {
+        "Ghost codes"
+    }
+    fn spec(&self) -> &'static Spec {
+        self.0
+    }
+    fn formats(&self) -> &'static [&'static dyn Format] {
+        DEMO.formats()
+    }
+    fn field_types(&self) -> &'static [&'static dyn FieldType] {
+        DEMO.field_types()
+    }
+}
+
+fn demo_spec_with_code(code: &str) -> &'static Spec {
+    let mut check: Value =
+        serde_json::from_str(include_str!("../testdata/demo/check.json")).unwrap();
+    check["codes"] = json!([{"key": "other", "severities": ["error"], "summary": "s", "doc": "d", "evidence": "E", "source": ["capture"]}]);
+    check["rules"][0]["code"] = json!(code);
+    let text: &'static str = Box::leak(check.to_string().into_boxed_str());
+    let file = |n: &'static str, t: &'static str| (n, t);
+    let files: &'static [(&'static str, &'static str)] = Box::leak(Box::new([
+        file("fields.json", include_str!("../testdata/demo/fields.json")),
+        file("enums.json", include_str!("../testdata/demo/enums.json")),
+        file(
+            "undecoded.json",
+            include_str!("../testdata/demo/undecoded.json"),
+        ),
+        file("check.json", text),
+        file(
+            "normalisation.json",
+            include_str!("../testdata/demo/normalisation.json"),
+        ),
+        file(
+            "version.json",
+            include_str!("../testdata/demo/version.json"),
+        ),
+    ]));
+    Box::leak(Box::new(Spec::new(files).unwrap()))
+}
+
+#[test]
+fn a_check_json_rule_needs_a_generic_or_a_defined_code() {
+    let bad: &'static GhostCodes =
+        Box::leak(Box::new(GhostCodes(demo_spec_with_code("ghost-code"))));
+    let kit: &'static [&'static dyn Pack] = Box::leak(Box::new([bad as &dyn Pack]));
+    let m = invalid(Kit::new(kit));
+    assert!(m.contains("check.json") && m.contains("ghost-code"), "{m}");
+    let ok: &'static GhostCodes = Box::leak(Box::new(GhostCodes(demo_spec_with_code("structure"))));
+    let kit: &'static [&'static dyn Pack] = Box::leak(Box::new([ok as &dyn Pack]));
+    Kit::new(kit).validate().expect("a generic code is fine");
 }
 
 fn invalid(kit: Kit) -> String {
@@ -245,13 +301,8 @@ fn an_edit_in_the_document_changes_exactly_that_in_the_file() {
 fn secrets_are_redacted_in_every_export_and_a_lossless_export_has_a_secrets_document() {
     let img = demo_image();
     let p = KIT.parse(&img).unwrap();
-    for mode in [ExportMode::Lossless, ExportMode::Plain, ExportMode::All] {
-        let doc = p
-            .export(ExportOptions {
-                mode,
-                ..ExportOptions::default()
-            })
-            .unwrap();
+    for mode in [ExportMode::Lossless, ExportMode::Plain] {
+        let doc = p.export(ExportOptions { mode }).unwrap();
         assert_eq!(
             doc["settings"]["pin"],
             json!({"redacted": true}),
@@ -485,7 +536,7 @@ fn the_default_regions_are_the_spec_regions_of_the_detected_layout() {
     assert!(f.regions(DEMO.spec(), b"x").is_err());
     // import and views have defaults too
     assert!(matches!(
-        UnknownKey.import(DEMO.spec(), &json!({}), &ImportOptions::default()),
+        UnknownKey.import(&json!({}), &ImportOptions::default()),
         Err(Error::Unsupported(_))
     ));
     assert!(!UnknownKey.identify_loose(b"DEMO"));
@@ -567,4 +618,109 @@ fn descriptor_of_a_pack_without_extras_has_empty_lists() {
     assert_eq!(d["check_rules"], json!([]));
     let d = DemoPack.descriptor();
     rigpack_spec::schema::validate("pack.schema.json", &d, "demo").unwrap();
+}
+
+// ---------------------------------------------------------------------------- detection once, default build
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static DETECTS: AtomicUsize = AtomicUsize::new(0);
+
+/// The demo format with a count of its detections and without an `import`.
+struct Counting;
+impl Format for Counting {
+    fn key(&self) -> &'static str {
+        crate::testkit::DemoFormat.key()
+    }
+    fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+        DETECTS.fetch_add(1, Ordering::SeqCst);
+        crate::testkit::DemoFormat.detect(bytes)
+    }
+    fn parse(&self, detected: Detected, bytes: &[u8]) -> Result<Parsed> {
+        crate::testkit::DemoFormat.parse(detected, bytes)
+    }
+}
+static COUNTING: Counting = Counting;
+static COUNTING_FORMATS: [&dyn Format; 1] = [&COUNTING];
+
+struct CountingPack;
+impl Pack for CountingPack {
+    fn id(&self) -> &'static str {
+        "demo"
+    }
+    fn display_name(&self) -> &'static str {
+        "Counting"
+    }
+    fn spec(&self) -> &'static Spec {
+        DEMO.spec()
+    }
+    fn formats(&self) -> &'static [&'static dyn Format] {
+        &COUNTING_FORMATS
+    }
+    fn field_types(&self) -> &'static [&'static dyn FieldType] {
+        DEMO.field_types()
+    }
+}
+
+#[test]
+fn parse_does_not_detect_again_and_a_format_without_import_cannot_build() {
+    static CP: CountingPack = CountingPack;
+    static K: Kit = Kit::new(&[&CP]);
+    let img = demo_image();
+    let p = K.parse(&img).unwrap();
+    assert_eq!(DETECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(p.detected().pack, "demo");
+    assert!(matches!(K.build(&p), Err(Error::Unsupported(_))));
+    // the check skips the round trip with a note
+    let before = DETECTS.load(Ordering::SeqCst);
+    let report = K.check(&img).unwrap();
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("round-trip skipped")),
+        "{:?}",
+        report.notes
+    );
+    assert!(DETECTS.load(Ordering::SeqCst) > before);
+}
+
+// ---------------------------------------------------------------------------- documents without document rules
+
+struct NoDocRules;
+impl Pack for NoDocRules {
+    fn id(&self) -> &'static str {
+        "demo"
+    }
+    fn display_name(&self) -> &'static str {
+        "No document rules"
+    }
+    fn spec(&self) -> &'static Spec {
+        DEMO.spec()
+    }
+    fn formats(&self) -> &'static [&'static dyn Format] {
+        DEMO.formats()
+    }
+    fn field_types(&self) -> &'static [&'static dyn FieldType] {
+        DEMO.field_types()
+    }
+}
+
+#[test]
+fn a_document_check_without_document_rules_says_so() {
+    static P: NoDocRules = NoDocRules;
+    static K: Kit = Kit::new(&[&P]);
+    let (_, doc) = export(&demo_image());
+    let text = serde_json::to_vec(&doc).unwrap();
+    let report = K.check(&text).unwrap();
+    assert_eq!(report.notes, [crate::pack::NO_DOCUMENT_CHECKS]);
+    assert_eq!(
+        crate::pack::NO_DOCUMENT_CHECKS,
+        "no document checks for this pack"
+    );
+    assert!(report.findings.is_empty());
+    assert!(report.format.is_none());
+    // the demo pack has a document rule: no such note
+    let report = KIT.check(&text).unwrap();
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
 }

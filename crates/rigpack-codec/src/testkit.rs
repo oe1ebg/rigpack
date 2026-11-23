@@ -21,15 +21,14 @@ use rigpack_spec::{embed_spec, Error, Field, Region, Result, Spec};
 
 use crate::check::{codes, CheckInput, CheckRule, Ctx, Finding, Severity};
 use crate::detect::Detected;
-use crate::document::{Decoded, Document, ImportOptions, Parsed};
+use crate::document::{Document, ImportOptions, Parsed};
 use crate::field_type::{FieldType, FieldTypes};
 use crate::format::walker::{
-    apply_unknown_hex, doc_name, from_hex, segment, sha256_hex, unknown_entry, At, Codec,
-    EncodeOptions,
+    apply_unknown_hex, doc_name, from_hex, segment, unknown_entry, At, Codec, EncodeOptions,
 };
-use crate::format::{apply_copies, copy_mismatches, Format};
+use crate::format::{apply_copies, copy_mismatches, decoded_parse, Format};
 use crate::pack::Pack;
-use crate::secrets::{self, Secrets, SecretsSource};
+use crate::secrets::{self, Secrets};
 
 /// The spec of the demo pack.
 pub fn demo_spec() -> &'static Spec {
@@ -109,17 +108,10 @@ impl DemoFormat {
     }
 
     /// Decode a file of either layout into a redacted document and its secrets.
-    fn decode(bytes: &[u8], layout: &str) -> Result<(Document, Secrets)> {
+    fn decode(bytes: &[u8], layout: &str) -> Result<(Map<String, Value>, Secrets)> {
         let c = Self::codec();
         let spec = c.spec;
         let mut doc = Map::new();
-        doc.insert("radio".into(), "Demo".into());
-        doc.insert("pack".into(), "demo".into());
-        doc.insert("layout".into(), layout.into());
-        doc.insert(
-            "source".into(),
-            json!({"format": FORMAT, "file": {"size": bytes.len(), "sha256": sha256_hex(bytes)}}),
-        );
         let mut secrets = Secrets::new();
         let mut unknown = Vec::new();
         let regions = Self::regions_of(layout);
@@ -191,6 +183,9 @@ impl DemoFormat {
         }
         let refs: Vec<&Region> = regions.iter().collect();
         secrets::redact_unknown_hex(layout, &refs, &mut doc, &mut secrets);
+        let Value::Object(doc) = doc else {
+            unreachable!("a document is an object")
+        };
         Ok((doc, secrets))
     }
 
@@ -266,32 +261,16 @@ impl Format for DemoFormat {
         bytes.starts_with(b"DEMO")
     }
 
-    fn parse(&self, _spec: &Spec, bytes: &[u8]) -> Result<Parsed> {
-        let mut d = self
-            .detect(bytes)
-            .ok_or_else(|| Error::UnknownFormat("not a demo image".into()))?;
-        d.pack = "demo".into();
-        let (plain, secrets) = Self::decode(bytes, &d.layout)?;
-        let version = plain["version"].clone();
-        Ok(Parsed::new(d, bytes.to_vec()).with_decoded(Decoded {
-            plain,
-            lossless_extra: Vec::new(),
-            info: json!({"version": version}),
-            context: Value::Null,
-            secrets,
-        }))
+    fn parse(&self, detected: Detected, bytes: &[u8]) -> Result<Parsed> {
+        let (sections, secrets) = Self::decode(bytes, &detected.layout)?;
+        let version = sections["version"].clone();
+        Ok(
+            decoded_parse(detected, bytes, "demo", sections, Vec::new(), secrets)
+                .with_info(json!({"version": version})),
+        )
     }
 
-    fn build(&self, _spec: &Spec, parsed: &Parsed) -> Result<Vec<u8>> {
-        let d = parsed
-            .decoded()
-            .ok_or(Error::Unsupported("build without a decoded document"))?;
-        let mut doc = d.plain.clone();
-        secrets::fill(&mut doc, &SecretsSource::Original(d.secrets.clone()))?;
-        Self::encode(&doc)
-    }
-
-    fn import(&self, _spec: &Spec, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
         Self::encode(doc)
     }
 }

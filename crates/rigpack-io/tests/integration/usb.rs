@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use rigpack_io::usb::fake::{FakeUsb, InStep};
 use rigpack_io::{Clock, IoError, PacketOpener};
-use rigpack_pack_toyclone::proto::gate;
-use rigpack_proto::{GatePath, GatedFrame, Millis, Protocol, UsbSettings};
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_proto::{Gate, GatePath, GatedFrame, Millis, Protocol, Session, UsbSettings};
 use serde_json::{json, Value};
 
 #[derive(Clone, Default)]
@@ -38,7 +38,8 @@ fn settings(zlp: bool) -> UsbSettings {
 }
 
 fn frame(bytes: &[u8]) -> GatedFrame {
-    gate(GatePath::Read, &[], None)
+    // the toyclone read gate of a session with no target and no bound
+    Gate::<TcGate>::new(GatePath::Read, &Session::default())
         .unwrap()
         .check(bytes)
         .unwrap()
@@ -95,4 +96,98 @@ fn find_disconnect_refind_under_a_new_address_and_exhaustion() {
     let e = opener.open().err().unwrap();
     assert!(matches!(e, IoError::DeviceNotFound { attempts: 3, .. }));
     assert_eq!(*sleeps.borrow(), vec![100, 100, 100]);
+}
+
+/// The packet driver over a UsbOpener of the fake backend, with the toypacket fake radio answering every OUT
+/// transfer: the device re-enumerates under a new address after the write session and is found again by its
+/// declared match before the read-back.
+mod through_the_driver {
+    use std::cell::{Cell, RefCell};
+    use std::fs;
+    use std::rc::Rc;
+
+    use rigpack_io::usb::fake::{FakeUsb, InStep};
+    use rigpack_io::{Clock, Driver, DriverOptions, Report};
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Reply, Who};
+    use rigpack_pack_toypacket::TpGate;
+    use rigpack_proto::{GatePack, Millis, Protocol, Reenumeration, UsbSettings};
+
+    use super::VirtualClock;
+    use crate::root;
+
+    const DELAY: Millis = 333;
+
+    fn settings() -> UsbSettings {
+        let v: serde_json::Value = serde_json::from_str(TpGate::PROTOCOL).unwrap();
+        let mut s = Protocol::from_value(&v).unwrap().usb().unwrap().clone();
+        s.reenumeration = Some(Reenumeration {
+            attempts: 3,
+            interval_ms: 10,
+        });
+        s
+    }
+
+    struct Replug {
+        fake: FakeUsb,
+        now: Rc<Cell<Millis>>,
+    }
+
+    impl Clock for Replug {
+        fn sleep(&mut self, ms: Millis) {
+            self.now.set(self.now.get() + ms);
+            if ms == DELAY {
+                let m = settings().device;
+                self.fake.unplug_all();
+                self.fake
+                    .plug_at_search(self.fake.searches() + 2, m.vendor_id, m.product_id, 64);
+            }
+        }
+    }
+
+    #[test]
+    fn a_device_re_enumerated_after_the_write_is_found_by_its_match_before_the_read_back() {
+        let held = fs::read(root().join("toypacket/proto/radio_normal.tpimg")).unwrap();
+        let edited = fs::read(root().join("toypacket/proto/radio_edit.tpimg")).unwrap();
+        let fake = FakeUsb::new();
+        let m = settings().device;
+        let first = fake.plug(m.vendor_id, m.product_id, 64);
+        let radio = Rc::new(RefCell::new(FakeRadio::new(held, Who::Normal)));
+        let r = Rc::clone(&radio);
+        fake.respond_with(move |out: &[u8]| match r.borrow_mut().handle(out) {
+            Reply::Packet(p) => Some(InStep::Packet(p)),
+            Reply::Silence => None,
+            Reply::Gone => Some(InStep::Disconnect),
+        });
+        let sleeps = VirtualClock::default();
+        let mut opener = fake.opener(settings(), Box::new(sleeps.clone()));
+        let dir =
+            std::env::temp_dir().join(format!("rigpack-usb-driver-it-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            reconnect_attempts: 2,
+            reconnect_delay_ms: DELAY,
+        };
+        let mut clock = Replug {
+            fake: fake.clone(),
+            now: Rc::default(),
+        };
+        let report =
+            Driver::<TpGate>::new(options).write_packets(edited.clone(), &mut opener, &mut clock);
+        fs::remove_dir_all(&dir).unwrap();
+        let Ok(Report::Written(w)) = report else {
+            panic!("{report:?}")
+        };
+        assert_eq!(w.reconnect_attempts, 1);
+        let opened = fake.opened();
+        assert_eq!(opened.len(), 3);
+        assert_eq!(opened[..2], [first, first]);
+        assert_ne!(opened[2], first, "the read-back runs on the new address");
+        // every reopen searches after the interval: the write session finds the device at once, the read-back after
+        // it went away on the second search
+        assert_eq!(*sleeps.0.borrow(), [10, 10, 10]);
+        assert_eq!(radio.borrow().image(), edited.as_slice());
+    }
 }

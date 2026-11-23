@@ -1,5 +1,6 @@
 """Unit tier for the Rust half of tools/check_coverage.py: lcov parsing and floor logic on a synthetic lcov."""
 import json
+import math
 import pathlib
 import sys
 
@@ -169,3 +170,48 @@ def test_the_gate_and_the_write_policy_have_line_and_region_floors_of_100():
         assert by[name]["min"] == 100 and by[name]["regions"] is True
     assert by["rigpack-proto"]["min"] == 90
     assert {"pattern": "tools/protocol_gate.py", "kind": "branch", "min": 100} in floors["floors"]
+
+
+def _real_floors():
+    path = pathlib.Path(__file__).resolve().parents[1] / "coverage_floors.json"
+    return {g["name"]: g for g in json.loads(path.read_text(encoding="utf-8"))["rust"]["floors"]}
+
+
+def test_the_fake_transports_do_not_count_as_rigpack_io_product_code():
+    by = _real_floors()
+    assert {"crates/rigpack-io/src/fake.rs", "crates/rigpack-io/src/usb/fake.rs"} <= set(by["rigpack-io"]["exclude"])
+    assert "crates/rigpack-io/src/usb/fake.rs" in by["usb"]["exclude"]
+    assert by["rigpack-io"]["min"] == 90 and by["usb"]["min"] == 90 and by["driver"]["min"] == 100
+
+
+def _io_lcov(serial_covered):
+    """A synthetic lcov over the real rigpack-io sources: every file fully covered, serial.rs as given (a fraction)."""
+    repo = pathlib.Path(__file__).resolve().parents[2]
+    src = repo / "crates" / "rigpack-io" / "src"
+    files = {}
+    for path in sorted(src.rglob("*.rs")):
+        n = len(path.read_text(encoding="utf-8").splitlines())
+        covered = math.ceil(n * serial_covered) if path.name == "serial.rs" and path.parent == src else n
+        files[path.as_posix()] = (covered, n)
+    return repo, files
+
+
+def test_the_serial_group_is_a_separate_floor_of_90_on_serial_rs():
+    group = _real_floors()["serial"]
+    assert group["include"] == ["crates/rigpack-io/src/serial.rs"] and group["min"] == 90
+
+
+def test_an_untested_serial_transport_fails_its_own_floor():
+    repo, files = _io_lcov(0)
+    by = _real_floors()
+    rows, failures = C.evaluate_rust(files, [by["rigpack-io"], by["serial"]], root=repo)
+    assert any(f.startswith("serial:") and "< floor 90" in f for f in failures)
+    # the large group alone would not notice: that is why the separate floor exists
+    assert not any(f.startswith("rigpack-io:") for f in failures)
+    assert {r[0]: r[4] for r in rows}["rigpack-io"] >= 90
+
+
+def test_a_covered_serial_transport_passes_its_floor():
+    repo, files = _io_lcov(0.9)
+    _, failures = C.evaluate_rust(files, [_real_floors()["serial"]], root=repo)
+    assert failures == []

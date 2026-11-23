@@ -2,7 +2,7 @@
 
 Everything a developer machine needs to build, test and check this repository. There are two kinds of dependency:
 **system tools** that you install once with your package manager, and **pinned dev tools** whose exact versions live in
-`tools/build_deps.json` and that `just dev-tools` installs. CI installs the exact pins with `--exact`. Locally, a version with
+`tools/build_deps.json` and that `just dev-tools` installs. A version already installed with
 the same major version (the same minor version for 0.x) is accepted.
 
 ## System tools
@@ -12,7 +12,6 @@ the same major version (the same minor version for 0.x) is accepted.
 | rustup | the Rust toolchain pinned in `rust-toolchain.toml` | `brew install rustup` | the rustup installer or `apt install rustup` |
 | uv | every Python tool in `tools/` (never `pip install` into the system Python) | `brew install uv` | the uv installer |
 | just | the runbook (`just` lists the recipes) | `brew install just` | `apt install just` |
-| Java runtime and kaitai-struct-compiler 0.11 | compiling `.ksy` files (from K1) | `brew install kaitai-struct-compiler` | the `.deb` of the kaitai release (CI: `tools/build_deps.json`) |
 | Node.js | the JavaScript workspace (from K3) | `brew install node` | `apt install nodejs` |
 | git, pre-commit | commits and the local hooks | `brew install git`. pre-commit runs through `uvx` (`just hooks`) | `apt install git` |
 
@@ -24,9 +23,6 @@ the same major version (the same minor version for 0.x) is accepted.
 | cargo-deny | 0.20.2 | dependency policy: licences, advisories, bans, sources (`just audit`, `deny.toml`) | `cargo install --locked` |
 | wasm-pack | 0.15.0 | builds `crates/rigpack-wasm` for `packages/rigpack-js` | `cargo install --locked`, plus the rustup target `wasm32-unknown-unknown` |
 | pnpm | 12.15.0 | the JavaScript workspace | `npm install -g` |
-
-Download-only build dependencies (Mermaid for the docs, the kaitai `.deb` in CI) are pinned by version and sha256 in the same
-file. `just deps` fetches them into the git-ignored `.cache/`.
 
 Adding a tool to either list is a dependency decision for the owner. A new pinned tool goes into `tools/build_deps.json` and
 into the table above. A test checks that every pinned tool is listed here.
@@ -44,17 +40,43 @@ export RIGPACK_DENY_LIST="$(cat .local/deny-list.txt)"
 The `deny-list` pre-commit hook and `just deny` fail while the variable is unset or empty. CI reads it from the
 `RIGPACK_DENY_LIST` secret.
 
+`tools/ci.sh` runs the deny list as its first step. With the variable set and non-empty it runs `tools/check_deny_list.py`.
+With the variable unset or empty it fails in GitHub CI (recognised by `GITHUB_ACTIONS=true`; a missing secret is an empty
+string) and skips with a note on a developer machine. A factory run always exports the variable, so it always runs the
+check. The next step, `tools/check_no_radio_data.py --tracked`, is never skipped: a clone without the pre-commit hooks is
+still checked for radio images, captures and vendor files.
+
+## What runs where
+
+- GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.
+- A pull request that touches a safety path (the `safety_paths` of `.archon/radio-cps-factory.json`) also gets the CI
+  job `safety`: the full tiers with coverage and cargo-deny (`tools/ci.sh --integration --coverage`), with the pinned
+  cargo-deny and cargo-llvm-cov of `tools/build_deps.json`.
+- Otherwise the full tiers run locally (`just dev-tools`, `just audit`, `just ci --integration --coverage`) and in
+  factory runs.
+
 ## Extra data signatures
 
 `tools/check_no_radio_data.py` blocks radio images, captures and vendor files by extension, directory and content. It ships no
 signature of a real radio. To add some, put a JSON file at `.local/signatures.json` (or name another file in
 `RIGPACK_EXTRA_SIGNATURES`). The format is in the docstring of the tool.
 
+## Schema versions
+
+`tools/spec_check.py` is the one check of schema versions (`spec/schema/versions.json`). Before 1.0 a schema edit bumps:
+
+- the patch (0.x.y to 0.x.y+1) for a change that keeps every existing dictionary valid: an added optional property, a
+  loosened constraint, a doc or unused-property change;
+- the minor (0.x to 0.x+1, patch reset) when some dictionary must change to stay valid.
+
+Every schema edit updates `x-schema-version` in the schema and the version and sha256 row in `versions.json`, and nothing
+else. The checks enforce the rule: the compatibility rule fails every dictionary that still declares the old minor, so a
+minor bump forces the dictionary edits, and JSON Schema validation fails a patch bump that breaks a dictionary.
+
 ## First time
 
 ```sh
 just dev-tools        # pinned dev tools
-just deps             # pinned downloads
 just hooks            # pre-commit hooks
 just ci               # the unit tier. Also: just ci --integration, just ci --coverage
 ```

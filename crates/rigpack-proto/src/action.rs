@@ -127,12 +127,14 @@ pub enum Outcome {
 
 /// One thing the caller has to do. A call into a machine returns these in order.
 ///
-/// Order rules: a run starts with at most one `Configure`, before the first `Send`; every `Send` is followed in the
-/// same list by a `Wait`; `Progress` comes before the `Send` of the next step; a run ends with exactly one `Done` or
-/// `Failed`, and the machine returns nothing after it.
+/// Order rules: a run starts with at most one `Configure`, before the first `Send`; after the first `Send` a
+/// `Configure` comes only directly after an accepted rate-change answer, first in that batch and before the next
+/// `Send` (schema 0.3.2); every `Send` is followed in the same list by a `Wait`; `Progress` comes before the `Send` of
+/// the next step; a run ends with exactly one `Done` or `Failed`, and the machine returns nothing after it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Apply these serial settings before anything is sent.
+    /// Apply these serial settings before anything more is sent: at the start, or right after an accepted
+    /// rate-change answer.
     Configure(TransportSettings),
     /// Frame bytes the machine wants sent.
     ///

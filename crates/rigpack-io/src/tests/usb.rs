@@ -24,6 +24,7 @@ fn settings() -> UsbSettings {
         endpoint_out: 0x02,
         endpoint_in: 0x81,
         in_buffer_size: 8,
+        in_header_bytes: 0,
         send_timeout_ms: 500,
         recv_timeout_ms: 300,
         zero_length_packets: false,
@@ -33,7 +34,7 @@ fn settings() -> UsbSettings {
 }
 
 #[derive(Clone, Default)]
-struct VirtualClock(Rc<RefCell<Vec<Millis>>>);
+pub(super) struct VirtualClock(Rc<RefCell<Vec<Millis>>>);
 
 impl Clock for VirtualClock {
     fn sleep(&mut self, ms: Millis) {
@@ -334,4 +335,353 @@ fn without_a_reenumeration_object_every_open_is_one_search() {
     assert!(o.open().is_err());
     assert_eq!(fake.searches() - before, 1);
     assert!(sleeps.borrow().is_empty() && slept.borrow().is_empty());
+}
+
+#[test]
+fn a_responder_answers_each_out_transfer_after_the_queued_steps() {
+    let fake = bus(64);
+    fake.push_in(InStep::Packet(vec![9]));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&seen);
+    fake.respond_with(move |out: &[u8]| {
+        log.borrow_mut().push(out.to_vec());
+        match out.len() {
+            5 => Some(InStep::Packet(vec![0xAA; 12])),
+            _ => None,
+        }
+    });
+    let mut t = open(&fake, settings());
+    t.send(ident()).unwrap();
+    t.send(block0()).unwrap();
+    // the queued step first, then the answer of the first OUT (cut to the buffer); the second OUT has none
+    assert_eq!(t.recv(100, 64).unwrap(), vec![9]);
+    assert_eq!(t.recv(100, 64).unwrap(), vec![0xAA; 8]);
+    assert!(matches!(t.recv(100, 64), Err(IoError::Timeout)));
+    assert_eq!(seen.borrow().len(), 2);
+    // a responder can unplug the device: the IN transfer after that OUT reports the disconnect
+    fake.respond_with(|_: &[u8]| Some(InStep::Disconnect));
+    t.send(ident()).unwrap();
+    assert!(matches!(t.recv(100, 64), Err(IoError::Disconnected)));
+}
+
+/// The driver over a UsbOpener of the fake backend, with the toypacket fake radio answering every OUT transfer.
+mod through_the_driver {
+    use std::cell::{Cell, RefCell};
+    use std::fs;
+    use std::rc::Rc;
+
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Reply, Who};
+    use rigpack_pack_toypacket::{image, tp_codec, TpGate};
+    use rigpack_proto::{DriverPack, GatePack, Millis, Protocol, Reenumeration, UsbSettings};
+    use serde_json::json;
+
+    use super::VirtualClock;
+    use crate::usb::fake::{FakeUsb, InStep};
+    use crate::{Clock, Driver, DriverOptions, Report};
+
+    const DELAY: Millis = 333;
+
+    fn build(channel: &str) -> Vec<u8> {
+        let doc = json!({
+            "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+            "directory": [
+                {"table": "channels", "flags": 0, "record_size": 16},
+                {"table": "zones", "flags": 0, "record_size": 20},
+                {"table": "settings", "flags": 0, "record_size": 12}],
+            "channels": [{"freq_khz": 446006, "name": channel, "mode": "NFM", "power": 2, "dwell_ms": 300}],
+            "zones": [{"name": "Local", "members": 1, "first_channel": 0, "locked": false, "depth": 2}],
+            "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+        });
+        let mut b = image::encode(&tp_codec(), &doc).unwrap();
+        b.resize(172, 0);
+        b
+    }
+
+    /// The pack's usb settings, with a re-enumeration of three searches.
+    fn settings() -> UsbSettings {
+        let v: serde_json::Value = serde_json::from_str(TpGate::PROTOCOL).unwrap();
+        let mut s = Protocol::from_value(&v).unwrap().usb().unwrap().clone();
+        s.reenumeration = Some(Reenumeration {
+            attempts: 3,
+            interval_ms: 10,
+        });
+        s
+    }
+
+    /// The driver's clock: the reconnect pause is when the device re-enumerates under a new address.
+    struct Replug {
+        fake: FakeUsb,
+        settings: UsbSettings,
+        now: Rc<Cell<Millis>>,
+    }
+
+    impl Clock for Replug {
+        fn sleep(&mut self, ms: Millis) {
+            self.now.set(self.now.get() + ms);
+            if ms == DELAY {
+                let m = self.settings.device;
+                self.fake.unplug_all();
+                self.fake
+                    .plug_at_search(self.fake.searches() + 2, m.vendor_id, m.product_id, 64);
+            }
+        }
+    }
+
+    #[test]
+    fn a_device_that_re_enumerates_after_the_write_is_found_again_for_the_read_back() {
+        let (held, edited) = (build("Dor1"), build("Dor2"));
+        assert!(TpGate::identity(&held).is_some(), "a valid image");
+        let fake = FakeUsb::new();
+        let m = settings().device;
+        let first = fake.plug(m.vendor_id, m.product_id, 64);
+        let radio = Rc::new(RefCell::new(FakeRadio::new(held, Who::Normal)));
+        let r = Rc::clone(&radio);
+        fake.respond_with(move |out: &[u8]| match r.borrow_mut().handle(out) {
+            Reply::Packet(p) => Some(InStep::Packet(p)),
+            Reply::Silence => None,
+            Reply::Gone => Some(InStep::Disconnect),
+        });
+        let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+        let dir = std::env::temp_dir().join(format!("rigpack-usb-driver-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            reconnect_attempts: 2,
+            reconnect_delay_ms: DELAY,
+        };
+        let mut clock = Replug {
+            fake: fake.clone(),
+            settings: settings(),
+            now: Rc::default(),
+        };
+        let report =
+            Driver::<TpGate>::new(options).write_packets(edited.clone(), &mut opener, &mut clock);
+        fs::remove_dir_all(&dir).unwrap();
+        let Ok(Report::Written(w)) = report else {
+            panic!("{report:?}")
+        };
+        assert_eq!(w.reconnect_attempts, 1);
+        let opened = fake.opened();
+        assert_eq!(opened.len(), 3);
+        assert_eq!(opened[..2], [first, first]);
+        assert_ne!(opened[2], first, "the read-back runs on the new address");
+        assert_eq!(radio.borrow().image(), edited.as_slice());
+        assert_eq!(radio.borrow().packets(), fake.outs().len());
+    }
+}
+
+/// Vendor control transfers (ADR 0015): only gated requests reach the device, with exactly the gated fields; an IN
+/// transfer returns at most the gated length; the toy bridge carries toyclone's stream protocol through the one
+/// session loop, and a request the table does not list never reaches the device.
+mod vendor {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use rigpack_pack_toyclone::fake_radio::FakeRadio;
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::{
+        DriverPack, Gate, GatePack, GatePath, GatedVendorRequest, Millis, Outcome, Protocol,
+        Refusal, Session, UsbSettings, VendorRequest,
+    };
+
+    use super::{bus, open, settings, VirtualClock, PID, VID};
+    use crate::tests::bench::held;
+    use crate::tests::doubles::{
+        tc_bridge_line, tc_bridge_modem, TC_BRIDGE_HEADER, TC_BRIDGE_UNLISTED,
+    };
+    use crate::usb::fake::{FakeUsb, InStep};
+    use crate::usb::{PlainUsb, UsbAdapter, UsbOperation};
+    use crate::{
+        run_session, Clock, Control, DriverError, IoError, PacketOpener, PacketStream, SessionPath,
+        StreamLink,
+    };
+
+    fn gated(r: &VendorRequest, path: GatePath, opt_ins: &[&str]) -> GatedVendorRequest {
+        let session = Session {
+            opt_ins,
+            ..Session::default()
+        };
+        Gate::<TcGate>::new(path, &session)
+            .unwrap()
+            .check_vendor(r)
+            .unwrap()
+    }
+
+    #[test]
+    fn an_admitted_request_reaches_the_device_with_exactly_the_gated_fields() {
+        let fake = bus(64);
+        let mut t = open(&fake, settings());
+        let modem = tc_bridge_modem(true, true);
+        assert!(t
+            .vendor(gated(&modem, GatePath::Read, &[]))
+            .unwrap()
+            .is_empty());
+        // an IN request returns at most its gated length, whatever the device answers
+        fake.push_control_answer(vec![7, 8, 9]);
+        let status = VendorRequest::read(52, 0, 1, 2);
+        let answer = t
+            .vendor(gated(&status, GatePath::Read, &["tc_bridge_diag"]))
+            .unwrap();
+        assert_eq!(answer, [7, 8]);
+        // an IN request the device does not answer returns nothing
+        assert!(t
+            .vendor(gated(&status, GatePath::Read, &["tc_bridge_diag"]))
+            .unwrap()
+            .is_empty());
+        assert_eq!(fake.controls(), [modem, status.clone(), status]);
+        assert_eq!(
+            fake.control_entries(),
+            ["tc_bridge_modem", "tc_bridge_status", "tc_bridge_status"]
+        );
+        assert!(fake.outs().is_empty(), "no bulk transfer");
+    }
+
+    #[test]
+    fn a_vendor_operation_carries_a_gated_request() {
+        let r = tc_bridge_modem(false, true);
+        let op = UsbOperation::Vendor(gated(&r, GatePath::Write, &[]));
+        assert!(matches!(&op, UsbOperation::Vendor(g) if g.entry() == "tc_bridge_modem"));
+        assert_ne!(op, UsbOperation::Reset);
+    }
+
+    #[test]
+    fn the_kit_adapter_maps_no_control_to_vendor_requests() {
+        let modem = Control::ModemLines {
+            dtr: true,
+            rts: false,
+        };
+        assert!(PlainUsb.vendor_requests(&modem).unwrap().is_empty());
+        let t = open(&bus(64), settings());
+        assert!(t.vendor_requests(&modem).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_vendor_request_on_a_gone_device_is_a_disconnect_and_the_transport_stays_dead() {
+        let fake = bus(64);
+        let mut t = open(&fake, settings());
+        fake.unplug_all();
+        let r = tc_bridge_modem(true, false);
+        assert!(matches!(
+            t.vendor(gated(&r, GatePath::Read, &[])),
+            Err(IoError::Disconnected)
+        ));
+        assert!(matches!(
+            t.vendor(gated(&r, GatePath::Read, &[])),
+            Err(IoError::Disconnected)
+        ));
+        assert!(fake.controls().is_empty());
+    }
+
+    /// The toy bridge (test-only bridge code): line settings and modem lines become toyclone's made-up vendor
+    /// requests; `unlisted` adds a request the table does not list after the line requests.
+    struct ToyBridge {
+        unlisted: bool,
+    }
+
+    impl UsbAdapter for ToyBridge {
+        fn setup(&self, settings: &UsbSettings) -> Vec<UsbOperation> {
+            vec![UsbOperation::ClaimInterface(settings.interface)]
+        }
+        fn operation(&self, control: &Control) -> crate::Result<UsbOperation> {
+            PlainUsb.operation(control)
+        }
+        fn vendor_requests(&self, control: &Control) -> crate::Result<Vec<VendorRequest>> {
+            let mut out = match control {
+                Control::Line(line) => tc_bridge_line(line),
+                Control::ModemLines { dtr, rts } => vec![tc_bridge_modem(*dtr, *rts)],
+                _ => Vec::new(),
+            };
+            if self.unlisted {
+                out.push(VendorRequest::out(TC_BRIDGE_UNLISTED, 1, 0, Vec::new()));
+            }
+            Ok(out)
+        }
+    }
+
+    /// toyclone's own usb settings (made up).
+    fn toyclone_usb() -> UsbSettings {
+        let v: serde_json::Value = serde_json::from_str(TcGate::PROTOCOL).unwrap();
+        Protocol::from_value(&v).unwrap().usb().unwrap().clone()
+    }
+
+    /// A fake bus with the toy bridge in front of toyclone's fake radio: each answer comes back in packets of at
+    /// most the IN buffer, each with the bridge header.
+    fn bridged_radio() -> (FakeUsb, Rc<RefCell<FakeRadio>>) {
+        let s = toyclone_usb();
+        let fake = FakeUsb::new();
+        fake.plug(s.device.vendor_id, s.device.product_id, 64);
+        let radio = Rc::new(RefCell::new(FakeRadio::new(held())));
+        let r = Rc::clone(&radio);
+        let room = s.in_buffer_size - s.in_header_bytes;
+        fake.respond_with_steps(move |out| {
+            let answer = r.borrow_mut().answer(out).unwrap_or_default();
+            answer
+                .chunks(room)
+                .map(|c| InStep::Packet([&TC_BRIDGE_HEADER[..], c].concat()))
+                .collect()
+        });
+        (fake, radio)
+    }
+
+    struct NoSleep;
+
+    impl Clock for NoSleep {
+        fn sleep(&mut self, _ms: Millis) {}
+    }
+
+    fn read_over_bridge(fake: &FakeUsb, unlisted: bool) -> Result<crate::SessionEnd, DriverError> {
+        let s = toyclone_usb();
+        let mut t = fake
+            .opener(s.clone(), Box::new(VirtualClock::default()))
+            .with_adapter(ToyBridge { unlisted })
+            .open()
+            .unwrap();
+        let mut stream = PacketStream::new(&mut *t, &s);
+        let id = TcGate::identity(&held()).unwrap();
+        let mut m = TcGate::read_machine(&id).unwrap();
+        let mut link = StreamLink::new(&mut stream);
+        run_session::<TcGate>(
+            "read",
+            SessionPath::Read,
+            &id,
+            &mut *m,
+            &mut link,
+            &mut NoSleep,
+        )
+    }
+
+    #[test]
+    fn toyclone_reads_over_the_bridge_with_gated_line_settings() {
+        let (fake, _radio) = bridged_radio();
+        let end = read_over_bridge(&fake, false).unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(held())));
+        let line = rigpack_pack_toyclone::proto::protocol()
+            .transport
+            .clone()
+            .unwrap();
+        assert_eq!(fake.controls(), tc_bridge_line(&line));
+        assert_eq!(fake.control_entries(), ["tc_bridge_rate", "tc_bridge_line"]);
+        assert_eq!(fake.outs().len(), end.frames);
+    }
+
+    #[test]
+    fn an_unlisted_bridge_request_is_refused_before_it_reaches_the_device() {
+        let (fake, _radio) = bridged_radio();
+        let e = read_over_bridge(&fake, true).unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: Refusal::NotAdmitted { .. }
+                }
+            ),
+            "{e}"
+        );
+        assert!(fake.controls().is_empty(), "nothing of the control");
+        assert!(fake.outs().is_empty(), "no frame of the session");
+        let _ = (VID, PID);
+    }
 }

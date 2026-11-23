@@ -526,6 +526,16 @@ impl Spec {
                 info.spec_version, f.spec_version
             )));
         }
+        for (name, v) in &raw {
+            if let Some(sv) = v.get("spec_version").and_then(Value::as_str) {
+                if *name != "version.json" && sv != f.spec_version {
+                    return Err(Error::Spec(format!(
+                        "{name}: spec_version {sv} differs from fields.json ({})",
+                        f.spec_version
+                    )));
+                }
+            }
+        }
         let e: EnumsFile = match raw.get("enums.json") {
             Some(v) => parse_file("enums.json", v)?,
             None => EnumsFile { enums: Vec::new() },
@@ -593,6 +603,7 @@ impl Spec {
         };
         index(&spec.undecoded, |x| &x.key, "undecoded range")?;
         index(&spec.check_codes, |x| &x.key, "check code")?;
+        index(&spec.info.models, |x| &x.code, "version.json: model")?;
         spec.check_references()?;
         spec.build_plans()?;
         spec.check_tiling()?;
@@ -650,6 +661,53 @@ impl Spec {
             if let Some(e) = &f.embeds {
                 if self.format(e).is_none() {
                     return bad(format!("format {}: unknown embedded format {e}", f.key));
+                }
+            }
+            if !self.info.models.is_empty() {
+                for m in f
+                    .layouts
+                    .iter()
+                    .flat_map(|l| l.models.iter().map(move |m| (l, m)))
+                {
+                    if !self.info.models.iter().any(|i| &i.code == m.1) {
+                        return bad(format!(
+                            "fields.json: layout {} of {} names model {}, which version.json does not list",
+                            m.0.name, f.key, m.1
+                        ));
+                    }
+                }
+            }
+        }
+        for u in &self.undecoded {
+            let at = format!("undecoded.json: range {}", u.key);
+            let Some(fmt) = self.format(&u.format) else {
+                return bad(format!("{at}: unknown format {}", u.format));
+            };
+            for l in &u.layouts {
+                if fmt.layout(l).is_none() {
+                    return bad(format!("{at}: format {} has no layout {l}", u.format));
+                }
+            }
+            for k in &u.regions {
+                if self.region(k).is_none() {
+                    return bad(format!("{at}: unknown region {k}"));
+                }
+            }
+            if let Some(k) = &u.field {
+                if self.field(k).is_none() {
+                    return bad(format!("{at}: unknown field {k}"));
+                }
+            }
+            if let Some(n) = u.size {
+                if u.values_seen.iter().any(|v| v.len() != 2 * n) {
+                    return bad(format!("{at}: a value of values_seen is not {n} bytes"));
+                }
+            }
+        }
+        for r in &self.check_rules {
+            for k in &r.formats {
+                if self.format(k).is_none() {
+                    return bad(format!("check.json: rule {}: unknown format {k}", r.key));
                 }
             }
         }

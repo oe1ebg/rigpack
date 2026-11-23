@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.2",
+  "x-schema-version": "0.1.3",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -115,9 +115,6 @@
         "radio": {
           "$ref": "common.schema.json#/$defs/radio"
         },
-        "ksy": {
-          "$ref": "common.schema.json#/$defs/ksy_ref"
-        },
         "embeds": {
           "$ref": "common.schema.json#/$defs/key",
           "description": "Key of a format embedded verbatim (e.g. the radio image)."
@@ -224,9 +221,6 @@
           "$ref": "common.schema.json#/$defs/key",
           "description": "Enclosing region (sub-regions such as slot categories)."
         },
-        "ksy": {
-          "$ref": "common.schema.json#/$defs/ksy_ref"
-        },
         "evidence": true,
         "source": true,
         "doc": true,
@@ -330,15 +324,12 @@
             "mixed"
           ]
         },
-        "ksy": {
-          "$ref": "common.schema.json#/$defs/ksy_ref"
-        },
         "evidence": true,
         "source": true,
         "doc": true,
         "variable": {
           "type": "boolean",
-          "description": "Content-dependent layout (length-prefixed strings, switch bodies): offsets are those of the canonical stream and fields may be alternatives; exempt from the tiling check. The .ksy is the layout authority."
+          "description": "Content-dependent layout (length-prefixed strings, switch bodies): offsets are those of the canonical stream and fields may be alternatives; exempt from the tiling check."
         }
       }
     },
@@ -395,7 +386,7 @@
         },
         "derived": {
           "type": "boolean",
-          "description": "A computed view of bytes another field already covers (a Kaitai value instance); exempt from tiling."
+          "description": "A computed view of bytes another field already covers (a value instance); exempt from tiling."
         },
         "count": {
           "type": "integer",
@@ -460,9 +451,6 @@
             "type": "string"
           },
           "description": "Name of the field in each program (a pack's own names)."
-        },
-        "ksy": {
-          "$ref": "common.schema.json#/$defs/ksy_ref"
         },
         "evidence": true,
         "source": true,

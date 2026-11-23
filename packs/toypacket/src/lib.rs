@@ -21,6 +21,7 @@
 
 use std::sync::OnceLock;
 
+use rigpack_codec::check::accounting::ByteAccounting;
 use rigpack_codec::format::walker::Codec;
 use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, Spec};
 
@@ -65,7 +66,7 @@ pub fn tp_spec() -> &'static Spec {
 
 static TYPES: [&dyn FieldType; 0] = [];
 static FORMATS: [&dyn Format; 2] = [&TpImage, &TpContainer];
-static RULES: [&dyn CheckRule; 2] = [&TpImageRule, &TpChecksum];
+static RULES: [&dyn CheckRule; 3] = [&TpImageRule, &ByteAccounting, &TpChecksum];
 
 /// The codec of the pack: its spec (no pack field types).
 pub fn tp_codec() -> Codec<'static> {

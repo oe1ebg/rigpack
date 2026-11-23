@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Install the pinned developer tools of tools/build_deps.json (entries of kind `cargo-install`), locally and in CI.
+"""Install the pinned developer tools of tools/build_deps.json (entries of kind `cargo-install` or `npm-global`).
 
     uv run tools/install_dev_tools.py           install what is missing or at another version
-    uv run tools/install_dev_tools.py --check   exit 1 if a tool is missing or incompatible, install nothing
-    uv run tools/install_dev_tools.py --exact   install the exact pins even over a compatible local version (CI)
-    uv run tools/install_dev_tools.py --only wasm_pack pnpm   handle just these entries of build_deps.json (CI jobs that need a few)
     uv run tools/install_dev_tools.py --llvm-env print `export LLVM_COV=... LLVM_PROFDATA=...` when needed (see below)
 
 For each tool: `rustup component add` of its components, then `cargo install --locked <crate> --version <pin>` unless
@@ -102,7 +99,7 @@ def llvm_env(run=subprocess.run, candidates=None):
 
 def compatible(have, pinned):
     """A local version another way installed (e.g. Homebrew) is accepted when its major version equals the pin's (its
-    minor too for 0.x); CI installs the exact pin."""
+    minor too for 0.x)."""
     h, p = have.split('.'), pinned.split('.')
     return h[0] == p[0] and (p[0] != '0' or h[1] == p[1])
 
@@ -120,37 +117,21 @@ def add_rustup(t, run):
 
 def main(argv=None, run=subprocess.run):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--check', action='store_true', help='report only; exit 1 if anything is missing or differs')
-    ap.add_argument('--exact', action='store_true', help='install the exact pins even when a compatible version is present (CI)')
-    ap.add_argument('--only', nargs='+', metavar='TOOL', help='keys of tools/build_deps.json to handle (default: all)')
     ap.add_argument('--llvm-env', action='store_true', help='print the LLVM_COV/LLVM_PROFDATA exports a Rust without llvm-tools needs')
     a = ap.parse_args(argv)
     if a.llvm_env:
         for k, v in llvm_env(run).items():
             print('export %s=%s' % (k, v))
         return 0
-    wanted = tools()
-    if a.only:
-        unknown = [n for n in a.only if n not in wanted]
-        if unknown:
-            ap.error('unknown tool %s (known: %s)' % (', '.join(unknown), ', '.join(wanted)))
-        wanted = {n: wanted[n] for n in a.only}
-    bad = 0
-    for name, t in wanted.items():
+    for t in tools().values():
         npm = t['kind'] == 'npm-global'
         label = t['package'] if npm else t['crate']
         have = npm_version(t['package'], run) if npm else installed_version(t['crate'], run)
         if have == t['version']:
-            if a.exact and not npm:
-                add_rustup(t, run)  # CI restores cargo-installed binaries from a cache, not the toolchain's components
             print('%s %s: installed' % (label, have))
             continue
-        if have and compatible(have, t['version']) and not a.exact:
-            print('%s %s: installed, differs from the pin %s (accepted locally; CI uses the pin)' % (label, have, t['version']))
-            continue
-        if a.check:
-            print('%s: have %s, pinned %s' % (label, have or 'nothing', t['version']))
-            bad += 1
+        if have and compatible(have, t['version']):
+            print('%s %s: installed, differs from the pin %s (accepted)' % (label, have, t['version']))
             continue
         if npm:
             run([exe('npm'), 'install', '-g', '%s@%s' % (t['package'], t['version'])], check=True, cwd=ROOT)
@@ -159,7 +140,7 @@ def main(argv=None, run=subprocess.run):
         add_rustup(t, run)
         run(['cargo', 'install', '--locked', t['crate'], '--version', t['version']], check=True, cwd=ROOT)
         print('%s %s: installed now' % (label, t['version']))
-    return 1 if bad else 0
+    return 0
 
 
 if __name__ == '__main__':

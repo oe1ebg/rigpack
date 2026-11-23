@@ -20,7 +20,7 @@ fn doc_with(cs: usize, zs: usize, channels: usize) -> Value {
     let chans: Vec<Value> = (0..channels)
         .map(|i| {
             json!({"freq_khz": 446006 + i, "name": names[i % 4], "mode": modes[i % 4].clone(),
-                   "power": i % 4, "dwell_ms": 30 * i})
+                   "power": i % 4, "dwell_ms": 40 * i})
         })
         .collect();
     json!({
@@ -42,7 +42,6 @@ fn image_of(cs: usize, zs: usize) -> Vec<u8> {
 fn plain(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Plain,
-        ..ExportOptions::default()
     })
     .unwrap()
 }
@@ -50,7 +49,6 @@ fn plain(p: &Parsed) -> Value {
 fn lossless(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Lossless,
-        ..ExportOptions::default()
     })
     .unwrap()
 }
@@ -81,7 +79,7 @@ fn the_pack_is_valid_and_describes_itself() {
     assert!(TOYPACKET.display_name().contains("synthetic"));
     assert_eq!(TOYPACKET.formats().len(), 2);
     assert!(TOYPACKET.field_types().is_empty());
-    assert_eq!(TOYPACKET.check_rules().len(), 2);
+    assert_eq!(TOYPACKET.check_rules().len(), 3);
     assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));
 }
 
@@ -149,9 +147,10 @@ fn the_regions_tile_the_file_and_the_generic_check_finds_no_structure_error() {
         assert!(regions.iter().any(|r| r.key == "tp_image.header"));
         let ch = regions.iter().find(|r| r.key == "tp_image.channels");
         assert_eq!(ch.is_some(), n > 0);
-        // a record of another size than the spec's is not named, so no reader misplaces its fields
+        // the record is kept for every size: readers walk it by the stride of the region
         if let Some(r) = ch {
-            assert_eq!(r.record.is_some(), cs == 16);
+            assert_eq!(r.record.as_deref(), Some("tp.channel"));
+            assert_eq!(r.kind, "decoded");
         }
         assert!(KIT
             .check(&bytes)
@@ -166,6 +165,28 @@ fn the_regions_tile_the_file_and_the_generic_check_finds_no_structure_error() {
 }
 
 #[test]
+fn an_enum_violation_in_a_wide_record_image_is_found_by_the_generic_accounting_at_the_run_time_offset(
+) {
+    // channel 1 of a 20-byte-record image: the mode code (byte 12 of the record) is 5, which the enum does not list
+    let bytes = image_of(20, 24);
+    assert!(findings(&bytes).is_empty());
+    let at = 32 + 3 * 8 + 20 + 12;
+    let bad = edit(&bytes, at, &[5]);
+    let report = KIT.check(&bad).unwrap();
+    let hit: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.code == "value")
+        .collect();
+    assert_eq!(hit.len(), 1);
+    assert_eq!(
+        (hit[0].rule.as_str(), hit[0].offset, hit[0].region.as_str()),
+        ("field_value", Some(at), "tp_image.channels")
+    );
+    assert!(hit[0].message.contains("is not in enum tp.mode"));
+}
+
+#[test]
 fn names_enums_and_ranges_round_trip_in_both_directions() {
     let bytes = image_of(16, 20);
     let parsed = KIT.parse(&bytes).unwrap();
@@ -174,7 +195,7 @@ fn names_enums_and_ranges_round_trip_in_both_directions() {
     assert_eq!(d["channels"][3]["name"], "");
     assert_eq!(d["channels"][3]["mode"], 7); // a raw code without a name
     assert_eq!(d["channels"][1]["mode"], "NFM");
-    assert_eq!(d["channels"][2]["dwell_ms"], 60);
+    assert_eq!(d["channels"][2]["dwell_ms"], 80);
     assert_eq!(d["zones"][0]["name"], "Local");
     assert_eq!(d["settings"]["language"], "de");
     // UTF-16LE on the wire, zero padded; zone names space padded
@@ -450,7 +471,9 @@ fn a_damaged_container_is_an_error_with_an_offset_and_a_region_and_never_a_panic
     assert!(KIT.parse(&good[..5]).is_err());
     // an embedded image that is not one is a parse error, too
     let junk = seal::seal(tp_spec(), 1, &compress(&[9u8; 40]), 40).unwrap();
-    assert!(TpContainer.parse(tp_spec(), &junk).is_err());
+    assert!(TpContainer
+        .parse(TpContainer.detect(&junk).unwrap(), &junk)
+        .is_err());
 }
 
 // ------------------------------------------------------------------------------------ detection
@@ -469,7 +492,10 @@ fn detection_is_by_content_and_sane() {
     assert!(TpContainer.detect(&c).is_some() && TpImage.detect(&c).is_none());
     assert!(TpContainer.detect(&c[..c.len() - 1]).is_none());
     assert!(TpContainer.identify_loose(&c[..6]));
-    assert!(TpImage.parse(tp_spec(), &c).is_err() && TpContainer.parse(tp_spec(), &bytes).is_err());
+    assert!(TpImage.parse(TpContainer.detect(&c).unwrap(), &c).is_err());
+    assert!(TpContainer
+        .parse(TpImage.detect(&bytes).unwrap(), &bytes)
+        .is_err());
     let (_, f, d) = KIT.detect(&bytes).unwrap();
     assert_eq!((f.key(), d.model.as_deref()), (IMAGE, Some("TP1A")));
     assert!(KIT.check(b"nothing like it").is_err());

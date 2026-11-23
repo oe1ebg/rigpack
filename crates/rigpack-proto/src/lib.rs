@@ -7,14 +7,18 @@
 //! * [`plan`]: `protocol.json` parsed once ([`Protocol`]): transport settings, framings, steps with their timeouts,
 //!   sequences, the block plan and the live items.
 //! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0; since 0.3.1 a pack may have it
-//!   without a serial `transport`).
-//! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code).
+//!   without a serial `transport`; since 0.3.3 it may declare a per-packet IN header).
+//! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code), with an optional rate change
+//!   after `ident` and a probe run that sends only the ident (schema 0.3.2).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
 //!
 //! * [`Action::Configure`]: the serial settings of the spec; emitted once at the start, before the first `Send`, and
-//!   only when the spec declares a serial transport (a pack with only a `usb` object has none, schema 0.3.1).
+//!   only when the spec declares a serial transport (a pack with only a `usb` object has none, schema 0.3.1). A
+//!   probe run ([`BlockClone::probe`]) emits none. After the first `Send` a `Configure` comes only directly after an
+//!   accepted rate-change answer (schema 0.3.2): the spec's settings with the new rate, first in its batch, before the
+//!   next `Send`.
 //! * [`Action::Send`]: frame bytes. Every `Send` is followed in the same list by a [`Action::Wait`] whose deadline
 //!   is `now` plus the step's timeout from the spec.
 //! * [`Action::Progress`]: step, done, total; before the `Send` of the next step.
@@ -23,7 +27,8 @@
 //!
 //! # The gate and the write policy
 //!
-//! * [`gate`]: the only way from frame bytes to a [`GatedFrame`] (SPEC R9, ADR 0012).
+//! * [`gate`]: the only way from frame bytes to a [`GatedFrame`] (SPEC R9, ADR 0012), and from an inert
+//!   [`VendorRequest`] to a [`GatedVendorRequest`] (schema 0.3.3, ADR 0015).
 //!   Only the gate may turn frame bytes into transport values. Rules come only from a
 //!   compiled-in pack type ([`GatePack`]); run-time inputs ([`Session`]) only narrow. The machines keep emitting plain
 //!   bytes in [`Action::Send`]; [`Gate::gate_actions`] turns them into gated frames on the path of the run.
@@ -47,7 +52,7 @@ pub mod plan;
 pub mod usb_settings;
 pub mod write_policy;
 
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(test)]
 pub mod testkit;
 
 pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSettings};
@@ -56,12 +61,15 @@ pub use driver_pack::{DriverPack, Identity};
 pub use error::{ProtoError, Result};
 pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, TerminatorFramer};
 pub use gate::{
-    FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame, Refinement, Refusal,
-    Session,
+    FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame, GatedVendorRequest,
+    Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
 };
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
-pub use plan::{Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol};
+pub use plan::{
+    Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol, RateChange, RateSearch,
+    RATE_CHANGE_STEP,
+};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 

@@ -11,29 +11,30 @@ layout, value and name in it is invented, and it describes no real radio. This p
 
 - An id and a display name.
 - Its spec, embedded with `embed_spec!`: field dictionary, regions, enums, undecoded ranges, check rules, normalisation
-  rules, model list, and protocol data (`protocol.json`: transport, framing, block plan, item commands, steps and sequences). The gate (`read_allowlist`, `write_set`, `deny`, opt-ins) follows with the gate change.
+  rules, model list, and protocol data (`protocol.json`: transport, framing, block plan, item commands, steps and sequences). The gate (`read_allowlist`, `write_set`, `deny`, opt-ins) is part of the same file (section 9).
 - One `Format` per file format: content detection, parse, build and import.
 - Extra field types, when a value needs code (`FieldType`).
 - Check rules with their own finding codes (`CheckRule`).
-- Hooks for the protocol machines (`BlockHooks`, `ItemHooks`) and public constructors of its machines (section 8). Later (K2): gate matchers, writable image ranges.
+- Hooks for the protocol machines (`BlockHooks`, `ItemHooks`) and public constructors of its machines (section 8). The gate matchers and the writable image ranges come with `GatePack` and `DriverPack` (sections 8 and 9).
 
 ## Rules for packs
 
 - A pack never loads a spec at run time.
-- Every spec statement has an evidence mark and a generic source (`spec/README.md`).
-- A pack passes the unit tier and the integration tier (SPEC R22). The integration tier replays the shared fixtures in
+- Every spec statement has an evidence mark and a generic source (the evidence marks rule in `AGENTS.md`).
+- A pack passes the unit tier and the integration tier (SPEC R16). The integration tier replays the shared fixtures in
   `conformance/<pack>/`.
 - Real-radio facts live in the product's repository, not in rigpack.
 - The pack crate and the codec do no I/O and use no `unsafe`.
 
 ## The traits (ADR 0008)
 
-All traits are in `rigpack_codec`.
+The file traits (`Pack`, `Format`, `FieldType`, `CheckRule`) are in `rigpack_codec`. The protocol and driver traits
+(`BlockHooks`, `ItemHooks`, `GatePack`, `DriverPack`) are in `rigpack_proto`.
 
 | Trait | What the pack implements | toyclone |
 | --- | --- | --- |
 | `Pack` | `id`, `display_name`, `spec`, `formats`; optional `field_types`, `check_rules` | `ToyClone`, the static `TOYCLONE` |
-| `Format` | `key`, `detect`, `parse`, `build`; optional `import`, `identify_loose`, `regions`, `views` | `TcImage`, `TcContainer` |
+| `Format` | `key`, `detect`, `parse(Detected, &[u8])`; optional `build`, `import`, `identify_loose`, `regions`, `views` | `TcImage`, `TcContainer` |
 | `FieldType` | `name`, `decode`, `encode` for one element of a field | `TcDigits` (`tc_digits`) |
 | `CheckRule` | `key`, `code`, `run(&Ctx)`; optional `formats`, `input` | `TcAccounting`, `TcCopy`, `TcChecksum`, `TcBitmap` |
 
@@ -114,7 +115,9 @@ synthetic packs are placeholders.
 
 Keep the dictionaries valid with `uv run --group dev tools/spec_check.py` (`just spec`). It validates every
 `packs/*/spec/` file against `spec/schema/`, checks `schema_version` against `spec/schema/versions.json`, fails when a
-schema changed without a version bump, and checks keys, references, tiling and field types.
+schema changed without a version bump. It checks nothing else: keys, references, tiling, field types, check rules and
+protocol and gate rules are checked once, by the Rust loaders (`Spec::new`, `Kit::validate`, `Protocol::from_value`)
+when a pack's tests build its spec (`cargo test`).
 
 ## 3. A format
 
@@ -127,11 +130,19 @@ which section of the document.
   does not list is placed by the file size and gets the status `unknown`.
 - `identify_loose` is a weaker test (the magic only). `Kit::check` uses it so that a truncated or padded file still gets
   its findings.
-- `parse` returns a `Parsed` with a `Decoded`: the plain document (secrets redacted), the keys that only a lossless
-  export adds (`unknown_hex`, residual bits), the `info` facts and the secret values.
-- `build` makes the bytes again from the parsed file. toyclone exports the lossless document, puts the secrets back and
-  encodes it, so `parse -> build` is byte-identical, stale slots included (F11). Data stored twice is written from the
-  original (`apply_copies`). The container checksum is recomputed.
+- `parse(detected, bytes)` receives the detection of the caller (`Kit::parse` passes the one from `Kit::detect`), so
+  the format does not detect again. It returns a `Parsed` with a `Decoded`: the plain document (secrets redacted), the
+  keys that only a lossless export adds (`unknown_hex`, residual bits), the `info` facts and the secret values. No
+  trait method takes a spec except `regions`; a format reaches its pack's static spec itself.
+  `rigpack_codec::format::decoded_parse` builds the document envelope and the result: `radio` (from the detection),
+  `pack`, `layout` and `source` {format, file {size, sha256}} come first, then the pack's sections in the order the
+  pack gives them. It sets `Detected.pack` and fills the `info` facts (format, layout, model code and status);
+  `Parsed::with_info` replaces them.
+- `build` has a default: export the lossless document, put the original secrets back and call `import` with default
+  options. So `parse -> build` is byte-identical, stale slots included (F11), as long as `import` is. toyclone and
+  toypacket do not define `build`. Data stored twice is written from the original (`apply_copies`). The container
+  checksum is recomputed. A format without `import` gets `Error::Unsupported` from the default `build`, and
+  `Kit::check` skips the round trip with a note.
 - `import` builds a file from a document. A plain document is accepted: what it lacks (residual bits, unknown ranges)
   becomes zero. A document with redacted secrets needs a secrets source (see below).
 - `views` (optional) names the byte views of a file for `dump` and `diff`. toyclone returns the container and the image
@@ -146,8 +157,7 @@ the reverse with `Codec::encode_record` and `apply_residual`. A container reuses
 A value that data cannot describe gets a `FieldType`. `tc_digits` is a packed digit string: 4 bits per digit, `*` is
 0xA, `#` is 0xB, and the nibble 0xF ends the string (F9). The codec gives `decode` and `encode` the bytes of one
 element. A problem is reported with `Error::field_type(..)`; the codec adds the offset and the region. Register the
-type in `Pack::field_types()`. `Kit::validate` fails on a type that nobody registers, and so does `tools/spec_check.py`
-(it finds `fn name(&self) -> &'static str { "..." }` in the pack's sources).
+type in `Pack::field_types()`. `Kit::validate` fails on a type that nobody registers.
 
 ## 5. Check rules
 
@@ -156,10 +166,17 @@ usually lists:
 
 - `rigpack_codec::check::accounting`, the generic byte accounting: size and tiling (`structure`), non-zero bytes in a
   `zero` region (`unknown-bytes`), unseen content in a listed unknown range (`known-undecoded`, a warning), enum and
-  range violations (`value`), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
-  `account` for the file and, in a container, for the embedded image at its offset.
+  range violations and off-grid steps (`value`), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
+  `account` for the file and, in a container, for the embedded image at its offset. The rule `ByteAccounting` takes the
+  regions of the detected format from `Format::regions` (`Ctx::format`), so a format whose record sizes are known only
+  at run time (toypacket) gets run-time strides (`record_stride`): a field that does not lie wholly inside the stride
+  is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
 - Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
+
+A check of a radio document (JSON or YAML) runs only the rules with `input() == Document`. A pack without such a rule
+gets the note `no document checks for this pack` in the report, so that an empty result does not look clean without
+saying why.
 
 The engine itself adds a warning for a model that is `unverified` (`unverified-model`) or `unknown` (`unknown-model`).
 A finding has a code, a severity, a rule key, an offset in the file and a region key. Use `Ctx::finding(rule, ..)` or
@@ -184,12 +201,56 @@ refuses (`SecretsSource::Refuse`). toyclone marks the lock code in the settings 
   `detect.json` and `findings.json`. `check/` holds mutants with the expected findings (code, offset, region).
   `normalisation/` holds normalisation cases.
 - Unit tests sit next to the code (`src/tests.rs`) and use no fixture files. The integration tier is
-  `tests/integration/main.rs`, behind the feature `integration`: for every fixture it detects, parses, compares the
-  documents, rebuilds the bytes, round-trips the lossless export, tests the three secrets cases, checks the mutants,
-  diffs two files that differ in one edit and applies the normalisation cases. Run it with
+  `tests/integration/main.rs`, behind the feature `integration`. The generic checks come from the shared runner (see
+  below); the pack's file keeps only its own cases (diffs with a known edit, layouts, containers, secret scans,
+  volatile spans, recorded frames, the fake radio). Run it with
   `cargo test -p rigpack-pack-toyclone --features integration`.
+- A pack's tests read only that pack's fixtures. The one test that reads both synthetic packs (detection with both in
+  one kit) lives in the integration tier of `rigpack-conformance`.
+
+### The shared runner and the gate-corpus replay
+
+`crates/rigpack-conformance` is a dev-only crate (`publish = false`, only ever a `[dev-dependencies]` entry). A pack
+adds it as a dev-dependency and calls it from its integration tier:
+
+```rust
+static KIT: Kit = Kit::new(&[&TOYCLONE]);
+
+#[test]
+fn the_shared_runner_passes_over_every_toyclone_fixture() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone");
+    let s = rigpack_conformance::files::run(&KIT, &root, &["tcimg", "tcx"]);
+    assert!(s.normalisation >= 4);
+}
+
+#[test]
+fn the_gate_corpus_replays_against_the_toyclone_gate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone");
+    let n = rigpack_conformance::replay::<TcGate>(&root.join("gate/corpus.json"));
+    assert!(n.exact > 0 && n.refined > 0 && n.narrowed > 0);
+}
+```
+
+`files::run` takes the kit, the pack's fixture directory `conformance/<pack>/` (its name is the pack id) and the
+extensions of the pack's byte files (the `Format` API has no extension list). For every fixture of `files/` and `check/`
+it checks detection by content against `detect.json`; the plain and lossless documents against their sidecars, after
+b64z normalisation (every `b64z` entry compared by its decoded bytes); parse -> build and the secrets document; the
+lossless import with secrets from the secrets document, from the original, through JSON text and through YAML; the
+refusal of an import without secrets (an error naming `redacted`); the plain import; the findings of every fixture and
+mutant, with a clean base for each mutant that differs from it; the result schemas (`ok` is "no error finding"), also
+for the `*.plain.json` documents; no round-trip finding and no notes on a clean fixture; every case of
+`normalisation/` when the directory exists; and every manifest entry under `<pack>/` against its sha256 and size, with
+the recursive file count of `conformance/<pack>/` equal to the number of entries. It returns counts (fixtures, mutants,
+documents, normalisation cases, manifest entries, findings by code) for the pack to assert on, and panics at the first
+failure with the fixture's name and, for a document, the path of the first difference.
+
+`replay::<G>` builds `Gate::<G>` for every configuration of a corpus, maps each Rust decision to the corpus form and
+returns the counts of exact, refined and narrowed cases, the refined twin admits and the admitting entries (rules
+below, in section 9). The helpers a pack's own tests need (`fixtures`, `sidecar`, `json_file`, `export`,
+`import_with`, `rows`, `assert_same`) are public, so no pack carries a copy of them.
 - `conformance/toyclone/proto/` holds the recorded frame sequences of the protocol (section 8). The integration tier
-  replays each one (`tests/integration/proto.rs`).
+  replays each one, in the integration tiers of `rigpack-proto` and `rigpack-io` and in
+  `every_recorded_frame_is_admitted_on_the_path_of_its_machine` in `packs/toyclone/tests/integration/main.rs`.
 - Coverage floors are in `tools/coverage_floors.json`. The pack and `rigpack-proto` have 90 percent each.
 
 ## 8. The protocol and its machines
@@ -197,19 +258,22 @@ refuses (`SecretsSource::Refuse`). toyclone marks the lock code in the settings 
 `rigpack-proto` (sans-IO) runs a protocol as a machine: events in (`start(now)`, `feed(bytes, now)`, `tick(now)`,
 `disconnected()`; the caller passes the time), actions out. A pack gives it data and hooks:
 
-- **Data**, `spec/protocol.json` (kit schema `protocol.schema.json`, the single definition): the serial settings
+- **Data**, `protocol.json` in the pack's `spec/` (kit schema `protocol.schema.json`, the single definition): the serial settings
   (`transport`), the `framings` (terminator, length-prefixed, fixed-size), the `block_plan` (image size, block size,
   ordered read and write ranges; ranges that overlap or leave the image are refused when the spec is loaded), the live
   `items` (get and set command texts, answer prefix, form of a set answer), the `steps` (the framing and the timeout of
   one answer) and the `sequences` (ordered step lists, `block_clone` or `live_memory`). From schema 0.2.0 the same file
   holds the gate rules and the image write policy (section 9).
 - **Hooks**, in code: for a block clone, `BlockHooks` (ident request and check, block read request and answer with its
-  checksum, block write frame and ack, optional end frame); for live memory, `ItemHooks` (value encode and decode).
+  checksum, block write frame and ack, optional end frame, and from schema 0.3.2 the optional rate change:
+  `rate_change_request(rate) -> Option<Vec<u8>>` and `check_rate_change(answer)`, by default none and accepting); for
+  live memory, `ItemHooks` (value encode and decode).
   The pack exposes public constructors for its machines (`proto::clone_read`, `clone_write`, `live_get`, `live_set` in
   toyclone). The `Pack` trait does not change in this change: `Pack::machines()` (ADR 0008) would make `rigpack-codec`
   depend on `rigpack-proto`, so it comes with the gate.
 
-The actions, in order: `Configure` (the serial settings, once, before the first `Send`), `Send` (frame bytes, always
+The actions, in order: `Configure` (the serial settings, once, before the first `Send`; after that only directly after
+an accepted rate-change answer, first in its batch and before the next `Send`), `Send` (frame bytes, always
 followed by a `Wait` with the deadline `now` plus the step's timeout), `Progress` (step, done, total), `SaveBackup` (the
 write run's full backup image, before the first block write), and exactly one `Done` or `Failed` at the end. After that
 the machine returns nothing.
@@ -272,6 +336,68 @@ JSON); `in_buffer_size` is at least 1. `zero_length_packets` and `reset_on_start
 `reenumeration` the opener makes one search. If the radio's USB bridge needs more than configuration, claim and reset,
 the product or pack supplies a `UsbAdapter` at compile time; the kit has no bridge-chip adapter.
 
+### Vendor control table (schema 0.3.3)
+
+`protocol.schema.json` 0.3.3 is an additive step of 0.3.2 (ADR 0015): every 0.3.x dictionary stays valid. A pack whose
+device takes USB vendor control requests (the line settings of a USB-to-serial bridge, say) lists them in the optional
+`vendor_control` table; a request reaches the device only as a `GatedVendorRequest` that the gate created from it.
+
+- `requests` (at least one): each entry has a stable `id` (unique across the gate lists, the opt-ins and the vendor
+  table), `direction` (`in` or `out`), `request` (`bRequest`, exact), `value` and `index` (each an exact number or an
+  inclusive `{"lo", "hi"}` range), `length` (`{"min", "max"}`: the OUT data length or the IN `wLength`), `paths` (the
+  gate paths that admit it, exactly these: the write path does not add the read path here), an optional `opt_in`, and
+  `evidence`, `source` and an optional `doc`.
+- `deny` (optional): entries with the same matcher fields and no `paths` or `opt_in`. A request that matches one is
+  refused, always; there is no `except`.
+- `usb.in_header_bytes` (optional, default 0): the per-packet header a bridge puts in front of each IN packet. The
+  packet-to-stream adapter `rigpack_io::PacketStream` strips it. There is no OUT header.
+
+The loaders (the gate's rules loader in `rigpack-proto` and the twin `tools/protocol_gate.py`) refuse, naming the entry
+id: a duplicate id, an undeclared opt-in, a range with `lo` above `hi`, length bounds with `min` above `max`, an empty or
+duplicated `paths` list, and (id `usb`) an `in_header_bytes` that is not below `in_buffer_size`. Bridge code compiled
+into the pack or the product maps a typed `Control` to inert `VendorRequest` values (`UsbAdapter::vendor_requests`);
+the session loop gates them. A made-up example (toyclone has the full table):
+
+```json
+"vendor_control": {
+  "requests": [
+    {"id": "tc_bridge_rate", "direction": "out", "request": 49, "value": {"lo": 0, "hi": 1000}, "index": 0,
+     "length": {"min": 0, "max": 0}, "paths": ["read", "write"], "evidence": "?", "source": ["capture"]}
+  ],
+  "deny": [
+    {"id": "dn_bridge_rate_zero", "direction": "out", "request": 49, "value": 0, "index": 0,
+     "length": {"min": 0, "max": 0}, "evidence": "?", "source": ["capture"]}
+  ]
+}
+```
+
+The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` (made by `tools/make_fixtures.py`) holds made-up
+requests under several path and opt-in configurations with the twin's decision; `rigpack_conformance::replay_vendor`
+checks that the Rust gate decides every case exactly the same.
+
+### Rate search and rate change (schema 0.3.2)
+
+`protocol.schema.json` 0.3.2 is an additive step of 0.3.1: 0.3.0 and 0.3.1 dictionaries stay valid. It adds two
+optional objects, each with `evidence`, `source` and an optional `doc`:
+
+- `rate_search`: `rates` (1 to 16 unique rates, tried in order), `probe` (the key of a block-clone sequence whose first
+  step is `ident`), `attempts` (1 to 10 probes per candidate) and `pause_ms` (the wait before each repeated probe). The
+  driver's `Driver::search_rate` runs it (`docs/SAFETY.md`). It needs a serial `transport`.
+- `rate_change`: `step` (the key of the rate-change step) and `rate` (the new rate). A read or write sequence may have
+  that step after `ident`: the machine sends the hooks' `rate_change_request(rate)`, checks the answer with
+  `check_rate_change`, and after an accepted answer emits `Configure` with the spec's settings and the new rate before
+  the next `Send`. The machine refuses to build such a sequence without a serial transport or without a request from the
+  hooks.
+
+The loader (`rigpack-proto`) refuses, naming the key or id: a `probe` that names no sequence; a
+probe sequence whose first step is not `ident`; `rate_search` in a file without a serial `transport`; more than 16
+rates; a sequence that uses the step `rate_change` when the file has no `rate_change` object; a `rate_change.step` that
+names no step.
+
+The probe machine reaches the driver through `DriverPack::probe_machine()` (section 10); the kit's
+`BlockClone::probe(protocol, sequence, hooks)` runs only the `ident` of a sequence, emits no `Configure` and ends with
+`Done(Completed)` on an accepted answer.
+
 ### The made-up protocol of toyclone
 
 `packs/toyclone/spec/protocol.json` defines it; this is a description, not a second definition. The serial line is
@@ -283,12 +409,18 @@ a refusal with another kind byte. An optional end frame closes the clone. The li
 `volume`, `squelch` and `backlight` have a get and a set form, a refusal is `ERR`. Every byte value, text, rate and
 timeout is invented.
 
+Schema 0.3.2 adds a made-up rate search and rate change: the candidates 19200, 25000 and 12500, two probes per
+candidate 100 ms apart, with the `probe` sequence (the ident only); the step `rate_change` on the ident framing, whose
+request `TCRATE 25000` (CR LF) is answered `TCRATE OK` at the old rate, after which the line runs at 25000; and the
+sequences `clone_read_rate` and `clone_write_rate`, which have that step after the ident. One `read_allowlist` literal,
+`rd_rate_change`, admits that one request; no deny entry matches it, and a request for any other rate is refused.
+
 ### Recorded sequences
 
 `conformance/toyclone/proto/<name>.json`, made by `tools/make_fixtures.py` from its own facts. Layout of a file:
 
 - `name`, `description`, `schema_version`;
-- `machine`: `clone_read`, `clone_write`, `live_get` or `live_set`;
+- `machine`: `clone_read`, `clone_write`, `live_get`, `live_set`, `probe` or `clone_read_rate`;
 - `inputs`: `image` and `radio_holds` (clone write, paths relative to `conformance/toyclone/`), `keys` (live get) or
   `pairs` (live set);
 - `events`, in order: `{"send": hex}` (a frame the machine must send), `{"recv": hex, "at": ms}` (bytes that arrive, one
@@ -298,13 +430,13 @@ timeout is invented.
 
 A replay must send exactly the recorded frames, each only after the recorded input before it, and reach the outcome,
 whether the chunks are replayed as recorded or one byte at a time. The sequences are `clone_read`, `clone_write`,
-`live_get`, `live_set` and the error cases `error_timeout`, `error_nak`, `error_short_answer`, `error_checksum` and
-`error_disconnect`.
+`live_get`, `live_set`, `probe`, `clone_read_rate_change` and the error cases `error_timeout`, `error_nak`,
+`error_short_answer`, `error_checksum`, `error_disconnect` and `error_rate_change_no_answer`.
 
 ## 9. The gate and the image write policy
 
 The gate (ADR 0012, `rigpack_proto::gate`) and the image-level write policy (`rigpack_proto::write_policy`) are the
-kit's mechanism; the rules are the pack's, in `spec/protocol.json` (schema 0.2.0), and every entry keeps its evidence
+kit's mechanism; the rules are the pack's, in the pack's `protocol.json` (schema 0.2.0), and every entry keeps its evidence
 mark. `docs/SAFETY.md` has the invariants.
 
 - **`frame_layouts`**: named layouts for structured matchers. `binary`: fields (`name`, `offset`, `width` 1, 2 or 4,
@@ -326,7 +458,7 @@ mark. `docs/SAFETY.md` has the invariants.
   ranges lie inside the image of the block plan and a writable range overlaps no other writable range and no static
   preserved part.
 
-`tools/spec_check.py` and the Rust loader refuse an invalid rule set and name the entry id. In code a pack supplies one
+The Rust loader refuses an invalid rule set and name the entry id. In code a pack supplies one
 type that implements `GatePack`: `PROTOCOL` (the same `protocol.json`, `include_str!`), `REFINEMENTS` (named predicates
 over the frame's layout fields; they can only narrow an entry, never admit by themselves) and `RESOLVERS` (functions
 that find preserved ranges in the backup image). Every name the dictionary uses must be provided, and every provided
@@ -336,7 +468,7 @@ name must be used. The gate and the policy are generic over that type; no functi
                                                               bounds: &[("image_length", 1734)] })?;
     let frame = gate.check(&bytes)?;                         // GatedFrame or Refusal
     let image = ImagePolicy::<TcGate>::load()?.approve(&backup, new_image)?;   // ApprovedImage or PolicyRefusal
-    let machine = BlockClone::write(&protocol, "clone_write", hooks, image)?;
+    let machine = clone_write(image)?;                       // a write factory takes only an ApprovedImage
 
 A refusal is `Denied {deny}`, `NotAdmitted {path}`, `OptInDisabled {entry, opt_in}` or `BoundExceeded {entry, bound}`.
 A policy refusal names the offset and the region (the preserved part id, or `outside writable ranges`) of the first
@@ -349,38 +481,75 @@ All made up: `rd_ident`, `rd_block` (structured, the end capped by the session b
 targets `TC1A`), `wr_volume`, `wr_squelch`, `wr_backlight` (text layout; the refinement `tc_backlight_code` narrows it to
 the codes of `tc.backlight`) and `wr_end` in the write set; the deny entry `dn_unlisted_set` refuses every live set form
 except through the three set entries. The image policy lets the channels and the trailer change and keeps the header
-(static) and the vendor bytes of the backup's layout (resolver `tc_vendor_area`). `proto::gated_clone_read`,
-`gated_clone_write`, `gated_live_get` and `gated_live_set` put each machine behind the gate of its path.
+(static) and the vendor bytes of the backup's layout (resolver `tc_vendor_area`). The pack has no gate builder: the kit
+builds its gate from `DriverPack::session` (section 10), and a test with another session calls `Gate::<TcGate>::new`.
 
 ### The differential corpus
 
 `conformance/toyclone/gate/corpus.json`, made by `tools/make_fixtures.py` with a fixed seed: frames of the classes
 `random`, `mutated`, `boundary`, `wrong_mode` and `broken_framing` under several configurations (read and write, with and
 without the opt-in, with a target identity, with a session bound, without the bound), each with the decision of the
-reference twin `tools/protocol_gate.py`. The twin reads only the dictionary and implements no refinement. The Rust
-integration tier replays the corpus: without a refinement both decide the same (decision, refusal kind and the named
+reference twin `tools/protocol_gate.py`. The twin reads only the dictionary and implements no refinement. The pack's
+integration tier replays the corpus through `rigpack_conformance::replay::<TcGate>` (section 7): without a refinement both decide the same (decision, refusal kind and the named
 entry, deny id, opt-in or bound); with one, every Rust admit is a twin admit with the same entry.
 
 ## 10. The driver pack
 
-The driver of `rigpack-io` (`rigpack_io::Driver<P>`, ADR 0014, `docs/SAFETY.md`) writes an image to a radio of a
-compiled-in pack type. The pack type implements `rigpack_proto::DriverPack`, an extension of its `GatePack`, with
-associated functions only (no run-time value):
+The driver of `rigpack-io` (`rigpack_io::Driver<P>`, ADR 0014, `docs/SAFETY.md`) reads and writes the image of a
+radio of a compiled-in pack type. This is the whole pattern a pack follows; there is one way to build a pack's gate
+and one way to approve an image, and the pack itself has no gate builder.
 
-- `identity(image) -> Option<Identity>`: the model, the firmware and the size of the pack's read plan for the model, as
-  the image holds them; `None` when the pack cannot tell the model.
-- `read_machine(&Identity)`: a machine that reads the whole image (the backup and the read-back).
-- `write_machine(&Identity, ApprovedImage)`: the write machine. Its only image input is an `ApprovedImage` of the
-  pack's image policy; nothing takes raw bytes for writing.
-- `session(&Identity) -> Session`: the gate session of a run (opt-ins, target, bounds). It only narrows.
-- `regions(&Identity) -> &'static [Region]`: the regions of the identity's layout; their volatile ranges are left out of
-  the read-back compare.
+1. **`GatePack`, with `ID`** (section 9). The pack type declares `ID` (its id as a lower-case dotted key,
+   `[a-z0-9]+(\.[a-z0-9]+)*`; it has no default, and the driver refuses another form with `pack` before anything is
+   opened), `PROTOCOL`, `REFINEMENTS` and `RESOLVERS`. The backup files and the sidecar's `pack` field are named
+   with `P::ID`; a caller never passes a pack id.
+2. **`DriverPack`**, an extension of `GatePack` with associated functions only (no run-time value):
+   - `identity(image) -> Option<Identity>`: the model, the firmware and the size of the pack's read plan for the
+     model, as the image holds them; `None` when the pack cannot tell the model.
+   - `read_machine(&Identity)`: a machine that reads the whole image (the backup, the read-back, the read entry).
+   - `write_machine(&Identity, ApprovedImage)`: the write machine. Its only image input is an `ApprovedImage`;
+     nothing takes raw bytes for writing.
+   - `session(&Identity) -> Session`: the gate session of a run (opt-ins, target, bounds). It only narrows, and it is
+     the only source of the gate session.
+   - `regions(&Identity) -> &'static [Region]`: the regions of the identity's layout; their volatile ranges are left
+     out of the read-back compare.
+   - `announced(frame) -> Option<(bound, value)>` (optional, the default announces nothing): the session bound a gated
+     write-path frame announces, and its value (a transfer length, say). The driver calls it only on the write path,
+     for the bytes of each frame its gate admitted, in batch order, and from that frame on gates the write session
+     with the bound set to the smaller of the bound in force and the announced value. A larger value, or a bound the
+     pack's `session` lacks, ends the write session before the announcing frame is sent (`announced-bound`). Read the
+     value from the frame's own bytes; return `None` for every other frame.
+   - `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
+     0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted
+     answer. `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.
+3. **The gate: `rigpack_io::pack_gate::<P>(path, &identity)`**, which is `Gate::<P>::new(path, &P::session(identity))`.
+   The driver's write session narrows the bounds of that same session; it never raises a bound or adds one. A test
+   that needs another session (an opt-in, no target) calls `Gate::<P>::new(path, &Session { .. })` itself.
+4. **The approval: `ImagePolicy::<P>::load()?.approve(&backup, image)?`** gives an `ApprovedImage` (or a
+   `PolicyRefusal` naming the offset and the region). Every write-machine factory of the pack takes that
+   `ApprovedImage` (toyclone: `proto::clone_write(approved)`, `proto::clone_write_rate(approved)`); none approves on
+   its own.
+5. **The session: `rigpack_io::run_session::<P>(name, path, &identity, &mut machine, &mut link, &mut clock)`** runs one
+   machine on one gate path over a `SessionLink` (`StreamLink::new(transport)`, `PacketLink::new(transport, max_len)`)
+   and returns its outcome and the frames sent. Every batch is gated as a whole with `pack_gate`, a `Configure` must
+   set a declared rate (`configure-rate`), and the disconnect rules of `docs/SAFETY.md` hold. A write-path session
+   (`SessionPath::Write(&saved)`) needs a `SavedBackup`, which only `rigpack_io::save_backup::<P>(dir, &identity,
+   &backup)` creates; its `SaveBackup` must have that digest.
+6. **The driver: `Driver::<P>::new(options)`**. `write` and `write_packets` run the backup, write and read-back
+   sessions on `run_session` with the rule order of `docs/SAFETY.md`; `read` and `read_packets` read and save the
+   image of a radio of an expected identity; `search_rate` finds the serial rate. The packet entries need the pack's
+   `usb` settings (a receive takes at most their `in_buffer_size`).
 
-The driver gates every frame on the path of its session (backup and read-back: read; write: write), so the
-pack's rules decide what reaches the radio.
-
-    let driver = Driver::<TcGate>::new("toyclone", DriverOptions { live: true, backup_dir: Some(dir), ..Default::default() });
+    let identity = TcGate::identity(&image).unwrap();
+    let gate = pack_gate::<TcGate>(GatePath::Read, &identity)?;              // the kit's gate of the pack
+    let approved = ImagePolicy::<TcGate>::load()?.approve(&backup, image)?;  // the only way to an ApprovedImage
+    let mut machine = clone_write(approved)?;                                // a write factory takes only that
+    let saved = save_backup::<TcGate>(&dir, &identity, &backup)?;            // the only way to a SavedBackup
+    let end = run_session::<TcGate>("write", SessionPath::Write(&saved), &identity, &mut machine,
+                                    &mut StreamLink::new(&mut transport), &mut SystemClock)?;
+    let driver = Driver::<TcGate>::new(DriverOptions { live: true, backup_dir: Some(dir), ..Default::default() });
     let report = driver.write(image, &mut SerialOpener::new(port, settings), &mut SystemClock)?;
+    let read = driver.read(&identity, &mut SerialOpener::new(port, settings), &mut SystemClock)?;
 
 ### The driver pack of toyclone
 
@@ -389,21 +558,29 @@ and the size of the model's layout (1734 for layout `a`, 3334 for layout `b`); t
 write machine the `clone_write` sequence; the session targets the model and sets the bound `image_length` to the image
 size of the block plan; the regions are those of the layout of `tc_image` (the spare region of layout `a` has the
 volatile range `idle_counter`). The protocol has one block plan (layout `a`), so a radio of layout `b` is read with it
-and the driver's size check refuses the write. With the feature `testkit` two variants serve the driver's tests:
-`TcNarrowRead` (a session whose bound refuses block reads above 512) and `TcTamperedBackup` (a write machine that
-reports a changed backup).
+and the driver's size check refuses the write. The probe machine is `proto::probe`. The pack carries no
+test doubles: the driver's tests define their variants in `crates/rigpack-io/src/tests/doubles.rs` (the unit tier
+includes it as a module, the integration tier through `#[path]`): `TcNarrowRead` (a session whose bound refuses block reads above 512),
+`TcTamperedBackup` (a write machine that reports a changed backup), `TcSendAfterDisconnect`, `TcRateChange` (read and
+write machines of `clone_read_rate` and `clone_write_rate`), `TcOddRate` (machines that ask for a rate no gate entry
+admits), `TcUndeclaredRate` (machines that, after the admitted rate-change request, emit a `Configure` with a rate the
+protocol does not declare), `TcProbeWrite` (a probe that sends the end frame of a write) and `TcProbeConfigure` (a probe that emits
+`Configure`).
 
 `packs/toyclone/src/fake_radio.rs` is a stateful, sans-IO fake TC-1: it holds an image, answers the block clone and
 applies writes, and can change its model or firmware, change a byte between two reads, corrupt a byte or alter a
-volatile byte after a write, and drop (at a block write or after the write) and come back after a number of reopen
-attempts, or never. The recorded driver scenarios are in `conformance/toyclone/driver/` (one directory per scenario,
+volatile byte after a write, and drop (at a block write, after the write or after the n-th rate-change acknowledgement)
+and come back after a number of reopen attempts, or never. With `with_line_rate(rate)` it answers only while the rate
+its bench reports (`set_line_rate`, on each `Control::Line`) equals its own; it acknowledges the declared rate-change
+request at the old rate and then switches, a reopen puts it back to its base rate, and `ack_without_switch()` keeps the
+old rate. Without the opt-in it ignores line rates. The recorded driver scenarios are in `conformance/toyclone/driver/` (one directory per scenario,
 one transcript per line the driver opens).
 
 ## 11. The toypacket pack: run-time tables and a sealed container
 
 `packs/toypacket` (crate `rigpack-pack-toypacket`, made-up radio TP-1) is the second reference pack. This part has the
-file side and a packet protocol over USB (the radio side, the last subsection of this part; the driver's packet
-session follows). Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
+file side and a packet protocol over USB (the radio side, the last subsection of this part, with the driver's packet
+session). Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
 `check.json`, `version.json`, `protocol.json`), every statement with an evidence mark.
 
 ### The image and its directory
@@ -420,8 +597,9 @@ whether it is an array or a single record, is in the `params` of the format. The
 
 * overrides `Format::regions`: it reads the directory and returns regions that tile the file without a gap or an
   overlap (the header, the directory, one region per table that has records). A directory that does not describe a
-  sound image is a parse error with an offset and a region. A region gets its `record` only when the size in the file
-  is the spec's, so that a reader which decodes regions with the spec's record size never misplaces a field;
+  sound image is a parse error with an offset and a region. A region keeps its `record` whatever the record size in
+  the file: readers walk it by the stride of the region (`record_stride`: size over count), as the generic accounting,
+  dump and diff do;
 * decodes with `Codec::decode_record_sized` and encodes with `Codec::encode_record_sized`: only the fields that lie
   completely inside the size are decoded. The bytes of the other fields that exist (a cut field's first byte, or the
   bytes behind the spec's record) are kept in `unknown_hex`, built from `Codec::residual_mask_sized` plus the cut fields.
@@ -449,10 +627,13 @@ with its run-time regions (offsets inside the image).
 
 ### Checks
 
-The generic codes apply (`structure`, `unknown-bytes`, `value`, `unknown-version`, the model codes, `round-trip`), done
-from the directory of the file because the generic accounting works from fixed layouts. The pack adds `tp-directory` (a
-table that is outside the image, overlaps another, leaves a gap, is listed twice or has an id the spec does not name)
-and `tp-checksum` (the container checksum). Findings in the image inside a container have offsets inside the image.
+The generic codes apply (`structure`, `unknown-bytes`, `value`, `unknown-version`, the model codes, `round-trip`). The
+pack lists `ByteAccounting`, which takes its regions from `Format::regions` (the run-time regions of the directory) and
+walks every record by its stride, so the enum, range and step checks also cover tables with another record size than
+the spec's. The pack adds `tp-directory` (a table that is outside the image, overlaps another, leaves a gap, is listed
+twice or has an id the spec does not name) and `tp-checksum` (the container checksum). For the image inside a
+container the pack's container rule runs the same accounting on the decompressed image, so findings there have offsets
+inside the image.
 
 ### Fixtures
 
@@ -497,9 +678,11 @@ error that names it; the machines of a `packet` sequence are the pack's.
   policy lets the table area change and preserves the header, the directory and, through the pack resolver
   `tp_locked_zones`, the zone records the backup marks as locked. `DriverPack` gives the identity from the image
   header (none for the maintenance identity and for unknown models), the machines, a session with the static bounds
-  (`image_length` and the worst-case compressed size as `transfer_length`) and the regions. Narrowing
-  `transfer_length` to the announced length per write is done by `driver::gate` in the tests; the driver's packet
-  session follows.
+  (`image_length` and the worst-case compressed size as `transfer_length`) and the regions. `driver::announced`
+  reads the announced transfer length from an announce frame, so the driver narrows `transfer_length` to the length
+  of the compressed stream for the rest of each write session; a data block beyond it is refused before it is sent.
+  The packet sessions of the driver run against the fake radio (`radio_tests::through_the_driver`) and the recorded
+  driver scenarios of `conformance/toypacket/driver/` (replayed by the integration tier of `rigpack-io`).
 - **Fake radio** (`fake_radio.rs`): a stateful, sans-IO responder: wrong password refused, commands outside the
   programming mode refused, ident (normal or maintenance class), read by address and by entry, announce, stream blocks
   into a buffer of the announced length, and a leave that installs the image only when exactly the announced length

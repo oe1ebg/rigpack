@@ -7,8 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# a small synthetic demo protocol (made-up facts) for the tests of this crate
-testkit = []
 # integration tier (SPEC R16): replays the recorded toyclone sequences of conformance/toyclone/proto
 integration = []
 

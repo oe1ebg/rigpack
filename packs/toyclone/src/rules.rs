@@ -79,6 +79,7 @@ impl CheckRule for TcAccounting {
                 bytes: &ctx.bytes[..(base + size).min(ctx.bytes.len())],
                 detected: ctx.detected,
                 document: None,
+                format: None,
             };
             let im = Mount {
                 format: IMAGE,

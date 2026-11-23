@@ -1,17 +1,28 @@
-//! Unit tests of the toypacket radio side: the machines against the fake radio (every `Send` passes
-//! `Gate::gate_actions` on the path of the run before the radio sees it), the fake radio, the gate rules, the image
+//! Unit tests of the toypacket radio side: the machines against the fake radio through the kit's one session loop
+//! (`rigpack_io::run_session` over a session link to the sans-IO fake radio: every `Send` passes the kit's gate of
+//! the run's path before the radio sees it), the fake radio, the gate rules, the image
 //! policy, the resolver and the driver pack. Data-free: the images are built here from documents.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, VecDeque};
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{json, Value};
 
+use rigpack_io::{
+    pack_gate, run_session, save_backup, Clock, Control, DriverError, IoError, SessionLink,
+    SessionPath,
+};
 use rigpack_proto::{
-    Action, ApprovedImage, DriverPack, Failure, Gate, GatePath, GatedAction, Machine, Outcome,
-    PolicyRefusal, ProtoError, Protocol, Reason, Refusal, Session,
+    Action, ApprovedImage, DriverPack, Failure, Gate, GatePack, GatePath, GatedFrame, Identity,
+    ImagePolicy, Machine, Millis, Outcome, PolicyRefusal, ProtoError, Protocol, Reason, Refinement,
+    Refusal, Resolver, Session,
 };
 
-use crate::driver::{self, approve, identity, worst_case_stream};
+use crate::driver::{self, identity, worst_case_stream};
 use crate::fake_radio::{FakeRadio, Fault, Reply, Who};
 use crate::gate::{locked_zones, TpGate};
 use crate::image;
@@ -75,9 +86,18 @@ enum Ev {
     Act(Action),
 }
 
+type Log = Rc<RefCell<Vec<Ev>>>;
+
+/// A run of a machine through `rigpack_io::run_session`: what reached the radio and what the machine emitted, in
+/// order, and how the session ended.
 struct Run {
     log: Vec<Ev>,
+    /// The machine's `Done` or `Failed`; a disconnect's failure for a session the driver ended on a disconnect.
+    end: Option<Action>,
+    /// The gate's refusal, when the session ended with `gate-refused`.
     refusal: Option<Refusal>,
+    /// The code of the error that ended the session, if any.
+    code: Option<&'static str>,
 }
 
 impl Run {
@@ -92,10 +112,9 @@ impl Run {
     }
 
     fn end(&self) -> &Action {
-        match self.log.last() {
-            Some(Ev::Act(a)) => a,
-            other => panic!("the run did not end with an action: {other:?}"),
-        }
+        self.end
+            .as_ref()
+            .unwrap_or_else(|| panic!("the run did not end with an action: {:?}", self.code))
     }
 
     fn failure(&self) -> &Failure {
@@ -116,69 +135,213 @@ impl Run {
     }
 }
 
-fn gate(path: GatePath) -> Gate<TpGate> {
-    driver::gate(path, &[], Some("TP1A"), Some(worst_case_stream(172) as u64)).unwrap()
+/// The identity of the fake radio's image (TP1A).
+fn tp1a() -> Identity {
+    identity(&base()).unwrap()
 }
 
-/// Drive `m` against `radio` through `gate`: the machine's actions pass the gate, the gated frames go to the fake,
-/// the answers come back in chunks of `chunk` bytes (0: whole).
-fn run_with(m: &mut dyn Machine, radio: &mut FakeRadio, gate: &Gate<TpGate>, chunk: usize) -> Run {
-    let mut run = Run {
-        log: Vec::new(),
-        refusal: None,
-    };
-    let (mut now, mut rounds) = (0, 0);
-    let mut actions = m.start(now);
-    loop {
-        let gated = match gate.gate_actions(actions) {
-            Ok(g) => g,
-            Err(r) => {
-                run.refusal = Some(r);
-                m.disconnected();
-                return run;
-            }
-        };
-        let (mut send, mut over) = (None, false);
-        for g in gated {
-            match g {
-                GatedAction::Send(f) => {
-                    run.log.push(Ev::Send(f.bytes().to_vec()));
-                    send = Some(f.into_send());
-                }
-                GatedAction::Other(a) => {
-                    over |= matches!(a, Action::Done(_) | Action::Failed(_));
-                    run.log.push(Ev::Act(a));
-                }
+/// The kit's gate of `path` for a TP1A run: target TP1A, `image_length` 172, `transfer_length` the worst case.
+fn gate(path: GatePath) -> Gate<TpGate> {
+    pack_gate::<TpGate>(path, &tp1a()).unwrap()
+}
+
+/// The image policy of the pack, applied: the only way to an approved image.
+fn approve(backup: &[u8], image: Vec<u8>) -> Result<ApprovedImage, ProtoError> {
+    Ok(ImagePolicy::<TpGate>::load()?.approve(backup, image)?)
+}
+
+/// A machine whose emitted actions other than `Send` are logged (a `Send` is logged when it reaches the radio).
+struct Logged<'a> {
+    inner: &'a mut dyn Machine,
+    log: Log,
+}
+
+impl Logged<'_> {
+    fn pass(&self, actions: Vec<Action>) -> Vec<Action> {
+        let mut log = self.log.borrow_mut();
+        for a in &actions {
+            if !matches!(a, Action::Send(_)) {
+                log.push(Ev::Act(a.clone()));
             }
         }
-        rounds += 1;
-        assert!(rounds < 200, "the run does not end");
-        if over {
-            return run;
-        }
-        let Some(frame) = send else {
-            // nothing to send and no end: the machine waits (a short answer); time passes
-            now += 10_000;
-            actions = m.tick(now);
-            continue;
-        };
-        now += 5;
-        actions = match radio.handle(&frame) {
-            Reply::Packet(p) => {
-                let size = if chunk == 0 { p.len().max(1) } else { chunk };
-                p.chunks(size).flat_map(|c| m.feed(c, now)).collect()
-            }
-            Reply::Silence => {
-                now += 10_000;
-                m.tick(now)
-            }
-            Reply::Gone => m.disconnected(),
-        };
+        actions
     }
 }
 
-fn run(m: &mut dyn Machine, radio: &mut FakeRadio, path: GatePath) -> Run {
-    run_with(m, radio, &gate(path), 0)
+impl Machine for Logged<'_> {
+    fn start(&mut self, now: Millis) -> Vec<Action> {
+        let a = self.inner.start(now);
+        self.pass(a)
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+        let a = self.inner.feed(bytes, now);
+        self.pass(a)
+    }
+    fn tick(&mut self, now: Millis) -> Vec<Action> {
+        let a = self.inner.tick(now);
+        self.pass(a)
+    }
+    fn disconnected(&mut self) -> Vec<Action> {
+        self.inner.disconnected()
+    }
+}
+
+/// The sans-IO fake radio as a session link, on a virtual clock: a sent frame reaches the radio 5 ms later, its
+/// answer comes back in chunks of `chunk` bytes (0: whole), one chunk per receive; silence lets the clock run to the
+/// deadline (a timeout); a radio that went away reports a disconnect.
+struct RadioLink<'a> {
+    radio: &'a mut FakeRadio,
+    chunk: usize,
+    now: Millis,
+    queue: VecDeque<Vec<u8>>,
+    gone: bool,
+    receives: usize,
+    log: Log,
+}
+
+impl SessionLink for RadioLink<'_> {
+    fn send(&mut self, frame: GatedFrame) -> rigpack_io::Result<()> {
+        let bytes = frame.into_send();
+        self.log.borrow_mut().push(Ev::Send(bytes.clone()));
+        self.now += 5;
+        match self.radio.handle(&bytes) {
+            Reply::Packet(p) => {
+                let size = if self.chunk == 0 {
+                    p.len().max(1)
+                } else {
+                    self.chunk
+                };
+                self.queue.extend(p.chunks(size).map(<[u8]>::to_vec));
+            }
+            Reply::Silence => {}
+            Reply::Gone => self.gone = true,
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self, deadline: Millis) -> rigpack_io::Result<Vec<u8>> {
+        self.receives += 1;
+        assert!(self.receives < 2000, "the run does not end");
+        match self.queue.pop_front() {
+            Some(bytes) => Ok(bytes),
+            None if self.gone => Err(IoError::Disconnected),
+            None => {
+                self.now = self.now.max(deadline);
+                Err(IoError::Timeout)
+            }
+        }
+    }
+
+    fn now(&self) -> Millis {
+        self.now
+    }
+
+    fn apply(&mut self, _control: Control) -> rigpack_io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A clock nothing waits on (the link's clock moves on its own).
+struct NoWait;
+
+impl Clock for NoWait {
+    fn sleep(&mut self, _ms: Millis) {}
+}
+
+/// A fresh, empty backup directory.
+fn backup_dir() -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let d = std::env::temp_dir().join(format!(
+        "rigpack-toypacket-radio-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Run `m` against `radio` through `run_session::<P>` on `path` for a TP1A run, the answers in chunks of `chunk`
+/// bytes. A write-path run first saves `backup` with the kit's backup save.
+fn run_as<P: DriverPack + 'static>(
+    m: &mut dyn Machine,
+    radio: &mut FakeRadio,
+    path: GatePath,
+    backup: &[u8],
+    chunk: usize,
+) -> Run {
+    let log: Log = Rc::default();
+    let id = tp1a();
+    let dir = backup_dir();
+    let saved = save_backup::<P>(&dir, &id, backup).unwrap();
+    let on = match path {
+        GatePath::Read => SessionPath::Read,
+        GatePath::Write => SessionPath::Write(&saved),
+    };
+    let mut link = RadioLink {
+        radio,
+        chunk,
+        now: 0,
+        queue: VecDeque::new(),
+        gone: false,
+        receives: 0,
+        log: Rc::clone(&log),
+    };
+    let mut machine = Logged {
+        inner: m,
+        log: Rc::clone(&log),
+    };
+    let result = run_session::<P>("run", on, &id, &mut machine, &mut link, &mut NoWait);
+    drop(link);
+    drop(machine);
+    fs::remove_dir_all(&dir).unwrap();
+    let log = Rc::try_unwrap(log).unwrap().into_inner();
+    let frames = log.iter().filter(|e| matches!(e, Ev::Send(_))).count();
+    let (end, refusal, code) = match result {
+        Ok(e) => {
+            assert_eq!(
+                e.frames, frames,
+                "every frame the session counts reached the radio"
+            );
+            let end = match e.outcome {
+                Ok(o) => Action::Done(o),
+                Err(f) => Action::Failed(f),
+            };
+            (Some(end), None, None)
+        }
+        Err(e) => {
+            let code = e.code();
+            match e {
+                DriverError::MachineFailed { failure, .. }
+                | DriverError::WriteDisconnected { failure } => {
+                    (Some(Action::Failed(failure)), None, Some(code))
+                }
+                DriverError::GateRefused { refusal, .. } => (None, Some(refusal), Some(code)),
+                _ => (None, None, Some(code)),
+            }
+        }
+    };
+    Run {
+        log,
+        end,
+        refusal,
+        code,
+    }
+}
+
+/// A read-path run with the kit's gate, the answers in chunks of `chunk` bytes.
+fn run_with(m: &mut dyn Machine, radio: &mut FakeRadio, chunk: usize) -> Run {
+    run_as::<TpGate>(m, radio, GatePath::Read, &base(), chunk)
+}
+
+/// A read-path run with the kit's gate.
+fn run(m: &mut dyn Machine, radio: &mut FakeRadio) -> Run {
+    run_with(m, radio, 0)
+}
+
+/// A write-path run with the kit's gate, after the backup `backup` was saved.
+fn run_write(m: &mut dyn Machine, radio: &mut FakeRadio, backup: &[u8]) -> Run {
+    run_as::<TpGate>(m, radio, GatePath::Write, backup, 0)
 }
 
 fn radio(image: Vec<u8>) -> FakeRadio {
@@ -193,9 +356,8 @@ fn write_run(
 ) -> (Run, FakeRadio) {
     let mut m = write_image(approve(&backup, new).unwrap()).unwrap();
     let mut r = radio(radio_image);
-    let stream = driver::worst_case_stream(172) as u64;
-    let g = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(stream)).unwrap();
-    (run_with(&mut m, &mut r, &g, chunk), r)
+    let out = run_as::<TpGate>(&mut m, &mut r, GatePath::Write, &backup, chunk);
+    (out, r)
 }
 
 fn failed(reason: Reason, step: &str, address: Option<u32>) -> Action {
@@ -232,7 +394,7 @@ fn a_read_returns_the_image_and_emits_no_configure() {
         let image = base();
         let mut m = read_image().unwrap();
         let mut r = radio(image.clone());
-        let out = run_with(&mut m, &mut r, &gate(GatePath::Read), chunk);
+        let out = run_with(&mut m, &mut r, chunk);
         assert_eq!(out.end(), &Action::Done(Outcome::Image(image.clone())));
         assert!(out
             .acts()
@@ -275,7 +437,7 @@ fn the_machines_have_no_serial_transport_but_the_protocol_has_usb_settings() {
 fn entries_are_read_by_table_and_entry_id() {
     let image = base();
     let mut m = read_entries(&[(1, 0), (2, 1), (3, 0)]).unwrap();
-    let out = run(&mut m, &mut radio(image.clone()), GatePath::Read);
+    let out = run(&mut m, &mut radio(image.clone()));
     let want = |at: usize, n: usize| Value::from(proto::hex(&image[at..at + n]));
     let Action::Done(Outcome::Values(v)) = out.end() else {
         panic!("{:?}", out.end())
@@ -290,7 +452,7 @@ fn entries_are_read_by_table_and_entry_id() {
     );
     // an entry the radio does not hold is refused
     let mut m = read_entries(&[(1, 9)]).unwrap();
-    let out = run(&mut m, &mut radio(image.clone()), GatePath::Read);
+    let out = run(&mut m, &mut radio(image.clone()));
     let f = out.failure();
     assert_eq!(
         (f.reason, f.step.as_str(), f.key.as_deref()),
@@ -298,7 +460,7 @@ fn entries_are_read_by_table_and_entry_id() {
     );
     // a table id outside the range of the rule is refused by the gate; the entry frame never reaches the radio
     let mut m = read_entries(&[(9, 0)]).unwrap();
-    let out = run(&mut m, &mut radio(image), GatePath::Read);
+    let out = run(&mut m, &mut radio(image));
     assert_eq!(
         out.refusal,
         Some(Refusal::NotAdmitted {
@@ -307,7 +469,7 @@ fn entries_are_read_by_table_and_entry_id() {
     );
     assert_eq!(out.sent().len(), 2);
     let mut m = read_entries(&[]).unwrap();
-    let out = run(&mut m, &mut radio(base()), GatePath::Read);
+    let out = run(&mut m, &mut radio(base()));
     assert_eq!(out.end(), &Action::Done(Outcome::Values(vec![])));
 }
 
@@ -399,7 +561,7 @@ fn an_image_of_another_size_ends_the_write_before_anything_is_sent() {
     .unwrap();
     assert_ne!(small.len(), 172);
     let mut m = write_image(approve(&small, small.clone()).unwrap()).unwrap();
-    let out = run(&mut m, &mut radio(base()), GatePath::Write);
+    let out = run_write(&mut m, &mut radio(base()), &small);
     assert!(out.sent().is_empty());
     assert_eq!(out.failure().reason, Reason::ImageSize);
     assert_eq!(out.failure().step, "image_size");
@@ -431,7 +593,7 @@ fn a_maintenance_identity_ends_every_machine_at_the_ident_step() {
     ];
     for (mut m, path) in machines {
         let mut r = FakeRadio::new(maintenance.clone(), Who::Maintenance);
-        let out = run(&mut *m, &mut r, path);
+        let out = run_as::<TpGate>(&mut *m, &mut r, path, &maintenance, 0);
         assert_eq!(out.end(), &failed(Reason::UnexpectedAnswer, "ident", None));
         assert_eq!(out.sent(), vec![enter.clone(), ident.clone()]);
     }
@@ -441,7 +603,7 @@ fn a_maintenance_identity_ends_every_machine_at_the_ident_step() {
 fn a_wrong_password_ends_in_a_refusal_at_the_enter_step() {
     let mut m = read_image().unwrap();
     let mut r = FakeRadio::with_password(base(), Who::Normal, b"other");
-    let out = run(&mut m, &mut r, GatePath::Read);
+    let out = run(&mut m, &mut r);
     assert_eq!(out.end(), &failed(Reason::Nak, "enter", None));
     assert_eq!(out.sent().len(), 1);
 }
@@ -460,7 +622,7 @@ fn every_injected_error_ends_in_its_reason_and_step_and_nothing_is_sent_after_it
         for chunk in [0, 1] {
             let mut m = read_image().unwrap();
             let mut r = radio(base()).with_fault(fault);
-            let out = run_with(&mut m, &mut r, &gate(GatePath::Read), chunk);
+            let out = run_with(&mut m, &mut r, chunk);
             assert_eq!(
                 out.end(),
                 &failed(reason, "read_block", Some(64)),
@@ -471,11 +633,7 @@ fn every_injected_error_ends_in_its_reason_and_step_and_nothing_is_sent_after_it
     }
     // an error at the ident step names that step
     let mut m = read_image().unwrap();
-    let out = run(
-        &mut m,
-        &mut radio(base()).with_fault(Fault::Nak(1)),
-        GatePath::Read,
-    );
+    let out = run(&mut m, &mut radio(base()).with_fault(Fault::Nak(1)));
     assert_eq!(out.end(), &failed(Reason::Nak, "ident", None));
     // a complete answer of the wrong form
     let mut m = read_image().unwrap();
@@ -851,11 +1009,7 @@ fn the_rules_load_on_both_paths_and_admit_every_frame_of_the_machines_by_the_exp
     }
     rigpack_proto::ImagePolicy::<TpGate>::load().unwrap();
     // reads
-    let out = run(
-        &mut read_image().unwrap(),
-        &mut radio(base()),
-        GatePath::Read,
-    );
+    let out = run(&mut read_image().unwrap(), &mut radio(base()));
     let entries: Vec<String> = out
         .sent()
         .iter()
@@ -865,11 +1019,7 @@ fn the_rules_load_on_both_paths_and_admit_every_frame_of_the_machines_by_the_exp
         entries,
         ["rd_enter", "rd_ident", "rd_block", "rd_block", "rd_block", "rd_leave"]
     );
-    let out = run(
-        &mut read_entries(&[(1, 0)]).unwrap(),
-        &mut radio(base()),
-        GatePath::Read,
-    );
+    let out = run(&mut read_entries(&[(1, 0)]).unwrap(), &mut radio(base()));
     let entries: Vec<String> = out
         .sent()
         .iter()
@@ -983,15 +1133,75 @@ fn every_command_the_protocol_does_not_list_is_refused_on_the_read_path() {
     }
 }
 
+/// The gate of `path` for a session other than the driver's: the opt-ins, the target, `image_length` 172 and, when
+/// given, `transfer_length`. Built with the gate's own constructor.
+fn session_gate(
+    path: GatePath,
+    opt_ins: &[&str],
+    target: Option<&str>,
+    transfer_length: Option<u64>,
+) -> Result<Gate<TpGate>, ProtoError> {
+    let mut bounds = vec![(crate::proto::IMAGE_LENGTH, 172u64)];
+    bounds.extend(transfer_length.map(|t| (crate::proto::TRANSFER_LENGTH, t)));
+    Gate::<TpGate>::new(
+        path,
+        &Session {
+            opt_ins,
+            target,
+            bounds: &bounds,
+        },
+    )
+}
+
+/// toypacket whose driver session allows a transfer of 10 bytes only.
+struct Narrow10;
+
+impl GatePack for Narrow10 {
+    const ID: &'static str = TpGate::ID;
+    const PROTOCOL: &'static str = TpGate::PROTOCOL;
+    const REFINEMENTS: &'static [Refinement] = TpGate::REFINEMENTS;
+    const RESOLVERS: &'static [Resolver] = TpGate::RESOLVERS;
+}
+
+impl DriverPack for Narrow10 {
+    fn identity(image: &[u8]) -> Option<Identity> {
+        TpGate::identity(image)
+    }
+    fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        TpGate::read_machine(identity)
+    }
+    fn write_machine(
+        identity: &Identity,
+        image: ApprovedImage,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        TpGate::write_machine(identity, image)
+    }
+    fn session(identity: &Identity) -> Session<'_> {
+        Session {
+            bounds: &[
+                (crate::proto::IMAGE_LENGTH, 172),
+                (crate::proto::TRANSFER_LENGTH, 10),
+            ],
+            ..TpGate::session(identity)
+        }
+    }
+    fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+        TpGate::regions(identity)
+    }
+    fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
+        TpGate::announced(frame)
+    }
+}
+
 fn write_gate_admits(f: &[u8]) -> bool {
-    let g = driver::gate(GatePath::Write, &["tp_clock"], Some("TP1A"), Some(100)).unwrap();
+    let g = session_gate(GatePath::Write, &["tp_clock"], Some("TP1A"), Some(100)).unwrap();
     g.check(f).is_ok()
 }
 
 #[test]
 fn an_address_outside_the_announced_length_or_the_image_is_refused_with_the_bound() {
     // the announced length is the bound of the write session
-    let g = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(100)).unwrap();
+    let g = session_gate(GatePath::Write, &[], Some("TP1A"), Some(100)).unwrap();
     let fits = message(cmd::WRITE, mode::NORMAL, 36, 64, &[0; 64]);
     assert_eq!(g.check(&fits).unwrap().entry(), "wr_block");
     let beyond = message(cmd::WRITE, mode::NORMAL, 37, 64, &[0; 64]);
@@ -1003,7 +1213,7 @@ fn an_address_outside_the_announced_length_or_the_image_is_refused_with_the_boun
         })
     );
     // without the bound the write path refuses a stream block
-    let g = driver::gate(GatePath::Write, &[], Some("TP1A"), None).unwrap();
+    let g = session_gate(GatePath::Write, &[], Some("TP1A"), None).unwrap();
     assert!(matches!(g.check(&fits), Err(Refusal::BoundExceeded { .. })));
     // a read beyond the session's image_length
     let g = Gate::<TpGate>::new(
@@ -1041,20 +1251,19 @@ fn an_address_outside_the_announced_length_or_the_image_is_refused_with_the_boun
     ));
     // a write run whose announced length is exceeded by its machine ends with the refusal and sends nothing more
     let mut m = write_image(approve(&base(), edited()).unwrap()).unwrap();
-    let narrow = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(10)).unwrap();
-    let out = run_with(&mut m, &mut radio(base()), &narrow, 0);
-    assert!(matches!(
-        out.refusal,
-        Some(Refusal::BoundExceeded { .. } | Refusal::NotAdmitted { .. })
-    ));
+    let out = run_as::<Narrow10>(&mut m, &mut radio(base()), GatePath::Write, &base(), 0);
+    assert_eq!(out.code, Some("announced-bound"), "{:?}", out.refusal);
     assert!(out.sent().len() <= 6);
-    let _: Option<&ProtoError> = None;
+    assert!(out
+        .sent()
+        .iter()
+        .all(|f| payload(f)[..2] != cmd::WRITE.to_be_bytes()));
 }
 
 #[test]
 fn the_opt_in_is_write_only_and_must_be_declared() {
     let clock = message(cmd::CLOCK, mode::NORMAL, 600, 0, &[]);
-    let closed = driver::gate(GatePath::Write, &[], Some("TP1A"), Some(100)).unwrap();
+    let closed = session_gate(GatePath::Write, &[], Some("TP1A"), Some(100)).unwrap();
     assert_eq!(
         closed.check(&clock).err(),
         Some(Refusal::OptInDisabled {
@@ -1062,11 +1271,11 @@ fn the_opt_in_is_write_only_and_must_be_declared() {
             opt_in: "tp_clock".into()
         })
     );
-    let open = driver::gate(GatePath::Write, &["tp_clock"], Some("TP1A"), Some(100)).unwrap();
+    let open = session_gate(GatePath::Write, &["tp_clock"], Some("TP1A"), Some(100)).unwrap();
     assert_eq!(open.check(&clock).unwrap().entry(), "wr_clock");
-    let read = driver::gate(GatePath::Read, &["tp_clock"], Some("TP1A"), None).unwrap();
+    let read = session_gate(GatePath::Read, &["tp_clock"], Some("TP1A"), None).unwrap();
     assert!(read.check(&clock).is_err());
-    assert!(driver::gate(GatePath::Write, &["nope"], None, None).is_err());
+    assert!(session_gate(GatePath::Write, &["nope"], None, None).is_err());
     // the fake radio sets the clock when the gate lets the frame through
     let mut r = entered();
     let g = open.check(&clock).unwrap();
@@ -1186,11 +1395,11 @@ fn the_identity_of_an_image_and_the_refusal_of_the_maintenance_identity() {
 fn the_driver_pack_builds_the_machines() {
     let id = identity(&base()).unwrap();
     let mut read = <TpGate as DriverPack>::read_machine(&id).unwrap();
-    let out = run(&mut *read, &mut radio(base()), GatePath::Read);
+    let out = run(&mut *read, &mut radio(base()));
     assert_eq!(out.end(), &Action::Done(Outcome::Image(base())));
     let approved = approve(&base(), edited()).unwrap();
     let mut write = <TpGate as DriverPack>::write_machine(&id, approved).unwrap();
-    let out = run(&mut *write, &mut radio(base()), GatePath::Write);
+    let out = run_write(&mut *write, &mut radio(base()), &base());
     assert_eq!(out.end(), &Action::Done(Outcome::Completed));
 }
 
@@ -1209,5 +1418,370 @@ fn the_worst_case_stream_bounds_every_compressed_image_of_its_size() {
         alternating,
     ] {
         assert!(compress(&data).len() <= worst_case_stream(data.len()));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the driver
+
+#[test]
+fn the_announce_frame_announces_the_transfer_length_and_no_other_frame_does() {
+    for n in [1u32, 40, 174, 0x0102_0304] {
+        assert_eq!(
+            driver::announced(&announce_message(n, 172)),
+            Some(("transfer_length", u64::from(n)))
+        );
+        assert_eq!(
+            <TpGate as DriverPack>::announced(&announce_message(n, 172)),
+            Some(("transfer_length", u64::from(n)))
+        );
+    }
+    let others = [
+        message(cmd::ENTER, mode::PROGRAMMING, 0, 6, PASSWORD),
+        message(cmd::IDENT, mode::NORMAL, 0, 0, &[]),
+        message(cmd::READ, mode::NORMAL, 0, 64, &[]),
+        message(cmd::WRITE, mode::NORMAL, 0, 4, &[1, 2, 3, 4]),
+        message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]),
+        entry_message(1, 0),
+    ];
+    for f in &others {
+        assert_eq!(driver::announced(f), None, "{f:02x?}");
+    }
+    // a frame of another form: too short, another sync byte, another selector, another length
+    let a = announce_message(40, 172);
+    let mut sync = a.clone();
+    sync[0] ^= 0xFF;
+    let mut selector = a.clone();
+    selector[5] ^= 0xFF;
+    let mut longer = payload(&a).to_vec();
+    longer.push(0);
+    for f in [
+        vec![],
+        vec![0xA5],
+        a[..4].to_vec(),
+        sync,
+        selector,
+        packet(&longer),
+    ] {
+        assert_eq!(driver::announced(&f), None, "{f:02x?}");
+    }
+}
+
+/// The driver of rigpack-io over a packet link to the fake radio: one radio, three lines.
+mod through_the_driver {
+    use std::cell::{Cell, RefCell};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use rigpack_io::{
+        Clock, Control, Driver, DriverError, DriverOptions, IoError, PacketOpener, PacketTransport,
+        Report,
+    };
+    use rigpack_proto::{
+        Action, ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine,
+        Millis, ProtoError, Refinement, Refusal, Resolver, Session,
+    };
+
+    use super::{base, edited, with_model};
+    use crate::driver::worst_case_stream;
+    use crate::fake_radio::{FakeRadio, Reply, Who};
+    use crate::gate::TpGate;
+    use crate::proto::{cmd, message, mode};
+    use crate::seal::compress;
+
+    #[derive(Clone)]
+    struct Line {
+        radio: Rc<RefCell<FakeRadio>>,
+        now: Rc<Cell<Millis>>,
+        opens: Rc<Cell<usize>>,
+        /// Frames that reached the radio: path and admitting entry.
+        sent: Rc<RefCell<Vec<(GatePath, String)>>>,
+        pending: Option<Vec<u8>>,
+    }
+
+    impl Line {
+        fn new(radio: FakeRadio) -> Line {
+            Line {
+                radio: Rc::new(RefCell::new(radio)),
+                now: Rc::default(),
+                opens: Rc::default(),
+                sent: Rc::default(),
+                pending: None,
+            }
+        }
+
+        fn entries(&self, entry: &str) -> usize {
+            self.sent
+                .borrow()
+                .iter()
+                .filter(|(_, e)| e == entry)
+                .count()
+        }
+    }
+
+    impl PacketOpener for Line {
+        fn open(&mut self) -> rigpack_io::Result<Box<dyn PacketTransport>> {
+            self.opens.set(self.opens.get() + 1);
+            Ok(Box::new(Line {
+                pending: None,
+                ..self.clone()
+            }))
+        }
+    }
+
+    impl PacketTransport for Line {
+        fn send(&mut self, frame: GatedFrame) -> rigpack_io::Result<()> {
+            self.sent
+                .borrow_mut()
+                .push((frame.path(), frame.entry().to_string()));
+            self.pending = match self.radio.borrow_mut().handle(&frame.into_send()) {
+                Reply::Packet(p) => Some(p),
+                Reply::Silence => None,
+                Reply::Gone => return Err(IoError::Disconnected),
+            };
+            Ok(())
+        }
+
+        fn recv(&mut self, timeout: Millis, max_len: usize) -> rigpack_io::Result<Vec<u8>> {
+            self.now.set(self.now.get() + 1);
+            match self.pending.take() {
+                Some(mut p) => {
+                    p.truncate(max_len);
+                    Ok(p)
+                }
+                None => {
+                    self.now.set(self.now.get() + timeout);
+                    Err(IoError::Timeout)
+                }
+            }
+        }
+
+        fn now(&self) -> Millis {
+            self.now.get()
+        }
+
+        fn apply(&mut self, _control: Control) -> rigpack_io::Result<()> {
+            Ok(())
+        }
+
+        fn reset(&mut self) -> rigpack_io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Counted(Rc<Cell<Millis>>);
+
+    impl Clock for Counted {
+        fn sleep(&mut self, ms: Millis) {
+            self.0.set(self.0.get() + ms);
+        }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "rigpack-toypacket-driver-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write<P: DriverPack + 'static>(
+        line: &Line,
+        name: &str,
+        image: Vec<u8>,
+        live: bool,
+    ) -> Result<Report, DriverError> {
+        let d = dir(name);
+        let options = DriverOptions {
+            live,
+            backup_dir: Some(d.clone()),
+            reconnect_attempts: 2,
+            reconnect_delay_ms: 50,
+        };
+        let r = Driver::<P>::new(options).write_packets(
+            image,
+            &mut line.clone(),
+            &mut Counted(Rc::clone(&line.now)),
+        );
+        fs::remove_dir_all(&d).unwrap();
+        r
+    }
+
+    #[test]
+    fn a_live_write_through_the_driver_installs_the_approved_image() {
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let w = match write::<TpGate>(&line, "live", edited(), true) {
+            Ok(Report::Written(w)) => w,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(line.radio.borrow().image(), edited().as_slice());
+        assert_eq!(line.opens.get(), 3);
+        assert_eq!(w.reconnect_attempts, 1);
+        let name = w.backup.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            name.starts_with("toypacket-") && name.contains(&w.sha256),
+            "{name}"
+        );
+        // the backup and its sidecar existed until the directory was removed: the digest names the radio's image
+        assert_eq!(w.sha256, rigpack_codec::format::walker::sha256_hex(&base()));
+        let blocks = compress(&edited()).len().div_ceil(64);
+        assert_eq!(line.entries("wr_announce"), 1);
+        assert_eq!(line.entries("wr_block"), blocks);
+    }
+
+    #[test]
+    fn the_backup_and_its_sidecar_are_on_disk_after_the_write() {
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let d = dir("files");
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(d.clone()),
+            reconnect_attempts: 1,
+            reconnect_delay_ms: 0,
+        };
+        let r = Driver::<TpGate>::new(options).write_packets(
+            edited(),
+            &mut line.clone(),
+            &mut Counted(Rc::clone(&line.now)),
+        );
+        let Ok(Report::Written(w)) = r else {
+            panic!("{r:?}")
+        };
+        assert_eq!(fs::read(&w.backup).unwrap(), base());
+        let side: serde_json::Value =
+            serde_json::from_slice(&fs::read(&w.sidecar).unwrap()).unwrap();
+        assert_eq!(side["sha256"], w.sha256.as_str());
+        assert_eq!(side["model"], "TP1A");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// toypacket whose write machine appends a data block at the announced length to the batch of the announce.
+    struct Overrun;
+
+    impl GatePack for Overrun {
+        const ID: &'static str = <TpGate as GatePack>::ID;
+        const PROTOCOL: &'static str = <TpGate as GatePack>::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = <TpGate as GatePack>::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = <TpGate as GatePack>::RESOLVERS;
+    }
+
+    struct Appending(Box<dyn Machine>);
+
+    impl Appending {
+        fn edit(mut out: Vec<Action>) -> Vec<Action> {
+            let announced = out.iter().find_map(|a| match a {
+                Action::Send(f) => crate::driver::announced(f),
+                _ => None,
+            });
+            if let Some((_, at)) = announced {
+                let at = at as u16;
+                out.push(Action::Send(message(cmd::WRITE, mode::NORMAL, at, 1, &[0])));
+            }
+            out
+        }
+    }
+
+    impl Machine for Appending {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            Self::edit(self.0.start(now))
+        }
+
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            Self::edit(self.0.feed(bytes, now))
+        }
+
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            Self::edit(self.0.tick(now))
+        }
+
+        fn disconnected(&mut self) -> Vec<Action> {
+            self.0.disconnected()
+        }
+    }
+
+    impl DriverPack for Overrun {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TpGate::identity(image)
+        }
+
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::read_machine(identity)
+        }
+
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::write_machine(identity, image).map(|m| Box::new(Appending(m)) as _)
+        }
+
+        fn session(identity: &Identity) -> Session<'_> {
+            TpGate::session(identity)
+        }
+
+        fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+            TpGate::regions(identity)
+        }
+
+        fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
+            TpGate::announced(frame)
+        }
+    }
+
+    #[test]
+    fn a_data_block_at_the_announced_length_is_refused_before_it_is_sent() {
+        let stream = compress(&edited()).len();
+        assert!(
+            stream < worst_case_stream(172),
+            "the static bound admits it"
+        );
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let e = write::<Overrun>(&line, "overrun", edited(), true).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::GateRefused { path: GatePath::Write, refusal: Refusal::BoundExceeded { bound, .. } } if bound == "transfer_length"),
+            "{e:?}"
+        );
+        // backup: enter, ident, three reads, leave; write: enter, ident, three reads. Neither the announce nor the
+        // appended block reached the radio.
+        assert_eq!(line.radio.borrow().packets(), 6 + 5);
+        assert_eq!(line.entries("wr_announce") + line.entries("wr_block"), 0);
+        assert_eq!(line.radio.borrow().image(), base().as_slice());
+    }
+
+    #[test]
+    fn a_radio_with_the_maintenance_identity_is_refused_in_the_backup_session() {
+        let line = Line::new(FakeRadio::new(base(), Who::Maintenance));
+        let e = write::<TpGate>(&line, "maint", edited(), true).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "backup", failure } if failure.step == "ident" && failure.reason.code() == "unexpected-answer"),
+            "{e:?}"
+        );
+        assert_eq!(line.radio.borrow().packets(), 2);
+        assert_eq!(line.opens.get(), 1);
+        // an image with the maintenance identity is refused before anything is opened
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let e = write::<TpGate>(&line, "maint-image", with_model(&edited(), b"TPMT"), true)
+            .unwrap_err();
+        assert_eq!(e.code(), "image-unknown");
+        assert_eq!(line.opens.get(), 0);
+    }
+
+    #[test]
+    fn a_dry_run_of_a_toypacket_image_opens_nothing() {
+        let line = Line::new(FakeRadio::new(base(), Who::Normal));
+        let Ok(Report::DryRun(p)) = write::<TpGate>(&line, "dry", edited(), false) else {
+            panic!("not a dry run")
+        };
+        let s: Vec<(&str, usize, usize)> = p
+            .sessions
+            .iter()
+            .map(|s| (s.name, s.read_blocks, s.write_blocks))
+            .collect();
+        assert_eq!(s, [("backup", 3, 0), ("write", 3, 3), ("read-back", 3, 0)]);
+        assert_eq!(p.missing, ["live flag"]);
+        assert_eq!(line.opens.get(), 0);
+        assert_eq!(line.radio.borrow().packets(), 0);
     }
 }

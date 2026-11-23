@@ -56,7 +56,6 @@ fn blank_container(model: &[u8; 4]) -> Vec<u8> {
 fn export(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Lossless,
-        ..ExportOptions::default()
     })
     .unwrap()
 }
@@ -141,8 +140,7 @@ fn detection_is_by_content_and_needs_the_right_size() {
     // the loose test is the magic alone
     assert!(TcImage.identify_loose(&a[..4]) && !TcImage.identify_loose(b"XXXX"));
     assert!(TcContainer.identify_loose(b"TOYC") && !TcContainer.identify_loose(b"TCIM"));
-    assert!(TcImage.parse(toyclone_spec(), b"nope").is_err());
-    assert!(TcContainer.parse(toyclone_spec(), b"nope").is_err());
+    assert!(TcImage.detect(b"nope").is_none() && TcContainer.detect(b"nope").is_none());
 }
 
 #[test]
@@ -289,14 +287,23 @@ fn the_codec_and_the_spec_are_shared() {
 
 mod protocol {
     use rigpack_proto::{
-        Action, AnswerError, Block, BlockHooks, FramingKind, ItemHooks, Machine, Outcome,
-        ProtoError,
+        Action, AnswerError, ApprovedImage, Block, BlockHooks, FramingKind, ImagePolicy, ItemHooks,
+        Machine, Outcome, ProtoError,
     };
 
     use super::*;
+    use crate::gate::TcGate;
     use crate::proto::{
         checksum, clone_read, clone_write, live_get, live_set, protocol, TcHooks, IDENT_MODEL,
     };
+
+    /// `image` approved against `backup` by the pack's image policy: the only way to a write machine.
+    fn approved(backup: &[u8], image: Vec<u8>) -> ApprovedImage {
+        ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(backup, image)
+            .unwrap()
+    }
 
     fn block(address: u32, length: usize) -> Block {
         Block { address, length }
@@ -447,7 +454,7 @@ mod protocol {
     #[test]
     fn the_constructors_refuse_a_wrong_request() {
         assert!(clone_read().is_ok());
-        assert!(clone_write(&[0; 1734], vec![0; 1734]).is_ok());
+        assert!(clone_write(approved(&[0; 1734], vec![0; 1734])).is_ok());
         assert!(matches!(
             live_get(&["volume", "nope"]),
             Err(ProtoError::UnknownItem { key, .. }) if key == "nope"
@@ -459,7 +466,7 @@ mod protocol {
     #[test]
     fn a_write_of_the_wrong_size_fails_before_any_send() {
         // the policy approves an unchanged image of any size; the machine refuses the size before any send
-        let mut m = clone_write(&[0; 10], vec![0; 10]).unwrap();
+        let mut m = clone_write(approved(&[0; 10], vec![0; 10])).unwrap();
         let a = m.start(0);
         assert_eq!(a.len(), 1);
         assert!(matches!(&a[0], Action::Failed(f) if f.reason.code() == "image-size"));
@@ -489,20 +496,37 @@ mod protocol {
 
 mod gate_rules {
     use rigpack_proto::{
-        Action, Block, BlockHooks, Gate, GatePath, GatedAction, Machine, PolicyRefusal, ProtoError,
-        Refusal, Session,
+        Action, Block, BlockClone, BlockHooks, Gate, GatePack, GatePath, ImagePolicy, Machine,
+        PolicyRefusal, ProtoError, Refusal, Session,
     };
     use serde_json::json;
 
     use super::blank;
     use crate::gate::{vendor_area, TcGate};
-    use crate::proto::{
-        clone_write, gate, gated_clone_read, gated_clone_write, gated_live_get, gated_live_set,
-        live_get, live_set, protocol, Gated, TcHooks, IMAGE_LENGTH,
-    };
+    use crate::proto::{clone_write, live_get, live_set, protocol, TcHooks, IMAGE_LENGTH};
+
+    /// The gate of `path` with the enabled opt-ins, no target and the `image_length` bound of the block plan: the
+    /// gate's own constructor with a session the test chooses.
+    fn tc_gate(path: GatePath, opt_ins: &[&str]) -> Result<Gate<TcGate>, ProtoError> {
+        let size = protocol().block_plan()?.image_size as u64;
+        Gate::<TcGate>::new(
+            path,
+            &Session {
+                opt_ins,
+                target: None,
+                bounds: &[(IMAGE_LENGTH, size)],
+            },
+        )
+    }
+
+    #[test]
+    fn the_pack_id_is_the_codec_pack_id() {
+        assert_eq!(<TcGate as GatePack>::ID, crate::PACK_ID);
+        assert_eq!(<TcGate as GatePack>::ID, "toyclone");
+    }
 
     fn admit(path: GatePath, frame: &[u8]) -> String {
-        match gate(path, &[], None).unwrap().check(frame) {
+        match tc_gate(path, &[]).unwrap().check(frame) {
             Ok(g) => {
                 assert_eq!(g.path(), path);
                 g.entry().to_string()
@@ -512,7 +536,7 @@ mod gate_rules {
     }
 
     fn refuse(path: GatePath, opt_ins: &[&str], frame: &[u8]) -> Refusal {
-        gate(path, opt_ins, None)
+        tc_gate(path, opt_ins)
             .unwrap()
             .check(frame)
             .expect_err("refused")
@@ -571,6 +595,36 @@ mod gate_rules {
             let f = first_send(&live_set(&[(key, value)]).unwrap().start(0));
             assert_eq!(admit(GatePath::Write, &f), entry, "{f:02x?}");
         }
+    }
+
+    #[test]
+    fn the_rate_change_request_is_admitted_on_the_read_path_and_no_deny_entry_refuses_it() {
+        let request = TcHooks.rate_change_request(25000).unwrap();
+        assert_eq!(request, b"TCRATE 25000\r\n");
+        for path in [GatePath::Read, GatePath::Write] {
+            assert_eq!(admit(path, &request), "rd_rate_change");
+        }
+        let rules: serde_json::Value =
+            serde_json::from_str(<TcGate as rigpack_proto::GatePack>::PROTOCOL).unwrap();
+        let entry = rules["read_allowlist"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "rd_rate_change")
+            .unwrap();
+        assert_eq!(entry["match"]["kind"], "literal");
+        // another rate is not admitted on either path
+        for path in [GatePath::Read, GatePath::Write] {
+            let other = TcHooks.rate_change_request(12500).unwrap();
+            assert_eq!(refuse(path, &[], &other), Refusal::NotAdmitted { path });
+        }
+        // the machines with the rate-change step send exactly the admitted request after the ident
+        let mut m = crate::proto::clone_read_rate().unwrap();
+        m.start(0);
+        let after_ident = m.feed(b"TCOK TC1A\r\n", 1);
+        assert_eq!(first_send(&after_ident), request);
+        let next = m.feed(crate::proto::RATE_ACK, 2);
+        assert!(matches!(&next[0], Action::Configure(t) if t.rate == 25000));
     }
 
     #[test]
@@ -684,11 +738,11 @@ mod gate_rules {
             opt_in: "tc_diagnostics".into(),
         };
         assert_eq!(refuse(GatePath::Read, &[], diag), disabled);
-        let g = gate(GatePath::Read, &["tc_diagnostics"], None).unwrap();
+        let g = tc_gate(GatePath::Read, &["tc_diagnostics"]).unwrap();
         assert_eq!(g.check(diag).unwrap().entry(), "rd_diagnostics");
         assert_eq!(refuse(GatePath::Write, &["tc_diagnostics"], diag), disabled);
         assert!(matches!(
-            gate(GatePath::Read, &["tc_everything"], None),
+            tc_gate(GatePath::Read, &["tc_everything"]),
             Err(ProtoError::Rules { id, .. }) if id == "tc_everything"
         ));
     }
@@ -711,9 +765,7 @@ mod gate_rules {
     fn the_backlight_refinement_admits_exactly_the_enum_codes() {
         for code in 0..=9u8 {
             let f = format!("BL {code}\r");
-            let got = gate(GatePath::Write, &[], None)
-                .unwrap()
-                .check(f.as_bytes());
+            let got = tc_gate(GatePath::Write, &[]).unwrap().check(f.as_bytes());
             let is_code = crate::toyclone_spec()
                 .enum_name("tc.backlight", i64::from(code))
                 .is_some();
@@ -732,10 +784,16 @@ mod gate_rules {
         assert_eq!(vendor_area(&[0; 40]), vec![0..40]);
     }
 
+    /// The write machine of `image`: approved by the pack's image policy first, so a refused image has no machine.
+    fn write_of(backup: &[u8], image: Vec<u8>) -> Result<BlockClone<TcHooks>, ProtoError> {
+        let approved = ImagePolicy::<TcGate>::load()?.approve(backup, image)?;
+        clone_write(approved)
+    }
+
     fn changed(backup: &[u8], at: usize) -> Result<(), ProtoError> {
         let mut image = backup.to_vec();
         image[at] ^= 0xff;
-        clone_write(backup, image).map(|_| ())
+        write_of(backup, image).map(|_| ())
     }
 
     fn refused_at(r: Result<(), ProtoError>) -> (usize, String) {
@@ -767,52 +825,161 @@ mod gate_rules {
             Err(ProtoError::Policy(PolicyRefusal::Resolver { part, .. })) if part == "vendor_area"
         ));
         assert!(matches!(
-            clone_write(&backup, vec![0; 10]),
+            write_of(&backup, vec![0; 10]),
             Err(ProtoError::Policy(PolicyRefusal::Size {
                 backup: 1734,
                 image: 10
             }))
         ));
-        // the gated constructor refuses the same way: no machine, so no action and no frame
+        // the rate-change write takes the same approved image: a refused image has no machine of either sequence
         let mut image = backup.clone();
         image[5] ^= 1;
-        assert!(gated_clone_write(&backup, image, &[], None).is_err());
+        assert!(ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(&backup, image)
+            .is_err());
+        let unchanged = ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(&backup, backup.clone())
+            .unwrap();
+        assert!(crate::proto::clone_write_rate(unchanged).is_ok());
     }
 
+    /// A link to the sans-IO fake radio: what the session sends is answered at once, nothing else arrives. It keeps
+    /// the path and the entry of every frame it was handed.
+    struct RadioLink<'a> {
+        radio: &'a mut crate::fake_radio::FakeRadio,
+        now: rigpack_proto::Millis,
+        pending: Option<Vec<u8>>,
+        seen: Vec<(GatePath, String)>,
+    }
+
+    impl rigpack_io::SessionLink for RadioLink<'_> {
+        fn send(&mut self, frame: rigpack_proto::GatedFrame) -> Result<(), rigpack_io::IoError> {
+            self.seen.push((frame.path(), frame.entry().to_string()));
+            self.pending = self.radio.answer(frame.bytes());
+            Ok(())
+        }
+        fn recv(
+            &mut self,
+            deadline: rigpack_proto::Millis,
+        ) -> Result<Vec<u8>, rigpack_io::IoError> {
+            match self.pending.take() {
+                Some(answer) => {
+                    self.now += 1;
+                    Ok(answer)
+                }
+                None if self.radio.connected() => {
+                    self.now = self.now.max(deadline);
+                    Err(rigpack_io::IoError::Timeout)
+                }
+                None => Err(rigpack_io::IoError::Disconnected),
+            }
+        }
+        fn now(&self) -> rigpack_proto::Millis {
+            self.now
+        }
+        fn apply(&mut self, _control: rigpack_io::Control) -> Result<(), rigpack_io::IoError> {
+            Ok(())
+        }
+    }
+
+    fn link(radio: &mut crate::fake_radio::FakeRadio) -> RadioLink<'_> {
+        RadioLink {
+            radio,
+            now: 0,
+            pending: None,
+            seen: Vec::new(),
+        }
+    }
+
+    struct NoWait;
+
+    impl rigpack_io::Clock for NoWait {
+        fn sleep(&mut self, _ms: rigpack_proto::Millis) {}
+    }
+
+    /// The machines of the pack run through the kit's one session loop: every frame the link sees is a gated frame of
+    /// the session's path, and a frame the path does not admit ends the session with nothing of its batch sent.
     #[test]
-    fn the_gated_machines_send_only_gated_frames() {
-        let sends = |a: Vec<GatedAction>| -> Vec<String> {
-            a.into_iter()
-                .filter_map(|x| match x {
-                    GatedAction::Send(g) => Some(g.entry().to_string()),
-                    GatedAction::Other(_) => None,
-                })
-                .collect()
-        };
-        let mut m = gated_clone_read(&[], None).unwrap();
-        assert_eq!(m.path(), GatePath::Read);
-        assert_eq!(sends(m.start(0).unwrap()), ["rd_ident"]);
-        let ans = b"TCOK TC1A\r\n";
-        assert_eq!(sends(m.feed(ans, 1).unwrap()), ["rd_block"]);
-        assert!(sends(m.tick(5000).unwrap()).is_empty());
+    fn the_machines_send_only_admitted_frames_through_the_session_loop() {
+        use rigpack_io::{run_session, save_backup, SessionPath};
+        use rigpack_proto::{DriverPack, Outcome};
 
         let backup = blank(b"TC1A");
-        let mut w = gated_clone_write(&backup, backup.clone(), &[], Some("TC1A")).unwrap();
-        assert_eq!(w.path(), GatePath::Write);
-        assert_eq!(sends(w.start(0).unwrap()), ["rd_ident"]);
+        let identity = TcGate::identity(&backup).unwrap();
+        let mut radio = crate::fake_radio::FakeRadio::new(backup.clone());
 
-        let mut g = gated_live_get(&["volume"], &[], None).unwrap();
-        assert_eq!(sends(g.start(0).unwrap()), ["rd_live_get"]);
-        let mut s = gated_live_set(&[("volume", json!(7))], &[], None).unwrap();
-        assert_eq!(sends(s.start(0).unwrap()), ["wr_volume"]);
+        // a read on the read path
+        let mut l = link(&mut radio);
+        let mut m = TcGate::read_machine(&identity).unwrap();
+        let end = run_session::<TcGate>(
+            "read",
+            SessionPath::Read,
+            &identity,
+            &mut *m,
+            &mut l,
+            &mut NoWait,
+        )
+        .unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(backup.clone())));
+        assert_eq!(end.frames, l.seen.len());
+        assert!(l.seen.iter().all(|(p, _)| *p == GatePath::Read));
+        assert_eq!(l.seen[0].1, "rd_ident");
+        assert!(l.seen[1..].iter().all(|(_, e)| e == "rd_block"));
 
-        // a set machine behind the read-path gate: the refusal ends the run
-        let mut wrong = Gated::new(
-            live_set(&[("volume", json!(7))]).unwrap(),
-            gate(GatePath::Read, &[], None).unwrap(),
-        );
-        assert_eq!(wrong.start(0).unwrap_err(), denied("dn_unlisted_set"));
-        assert!(wrong.tick(99_999).unwrap().is_empty());
+        // a write on the write path, after the kit saved the backup
+        let dir = std::env::temp_dir().join(format!(
+            "rigpack-toyclone-session-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let saved = save_backup::<TcGate>(&dir, &identity, &backup).unwrap();
+        let mut image = backup.clone();
+        image[200] = 0x42;
+        let approved = ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(&backup, image.clone())
+            .unwrap();
+        let mut l = link(&mut radio);
+        let mut w = TcGate::write_machine(&identity, approved).unwrap();
+        let end = run_session::<TcGate>(
+            "write",
+            SessionPath::Write(&saved),
+            &identity,
+            &mut *w,
+            &mut l,
+            &mut NoWait,
+        )
+        .unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Completed));
+        assert_eq!(end.frames, l.seen.len());
+        assert!(l.seen.iter().all(|(p, _)| *p == GatePath::Write));
+        assert!(l.seen.iter().any(|(_, e)| e == "wr_block"));
+        assert_eq!(l.seen.last().unwrap().1, "wr_end");
+        assert_eq!(radio.image(), image.as_slice());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // a set machine on the read path: the refusal ends the session, and the link saw nothing
+        let mut l = link(&mut radio);
+        let mut s = live_set(&[("volume", json!(7))]).unwrap();
+        let e = run_session::<TcGate>(
+            "set",
+            SessionPath::Read,
+            &identity,
+            &mut s,
+            &mut l,
+            &mut NoWait,
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "gate-refused");
+        assert!(matches!(
+            e,
+            rigpack_io::DriverError::GateRefused { refusal, .. } if refusal == denied("dn_unlisted_set")
+        ));
+        assert!(l.seen.is_empty());
     }
 }
 
@@ -822,11 +989,11 @@ mod driver_pack {
     use rigpack_codec::volatile_spans;
     use rigpack_proto::{
         Action, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Outcome, Reason,
-        Refusal,
+        Refusal, Session,
     };
 
     use super::blank;
-    use crate::driver::{identity, regions_of_model, TcNarrowRead, TcTamperedBackup};
+    use crate::driver::{identity, regions_of_model};
     use crate::fake_radio::{DropAt, FakeRadio};
     use crate::gate::TcGate;
     use crate::proto::IMAGE_LENGTH;
@@ -928,23 +1095,20 @@ mod driver_pack {
         assert_eq!(s.target, Some("TC1A"));
         assert!(s.opt_ins.is_empty());
         assert_eq!(s.bounds, &[(IMAGE_LENGTH, 1734)]);
-        let n = TcNarrowRead::session(&i);
-        assert_eq!(n.target, Some("TC1A"));
-        assert_eq!(n.bounds, &[(IMAGE_LENGTH, 512)]);
-        // the narrowed read gate refuses the block at 512
-        let gate = Gate::<TcNarrowRead>::new(GatePath::Read, &n).unwrap();
+        // the session's gate admits the block at 512; a session with a lower bound refuses it
         let block = [0x52, 0x02, 0x00, 0x01, 0x00, 0x55];
+        let gate = Gate::<TcGate>::new(GatePath::Read, &s).unwrap();
+        assert_eq!(gate.check(&block).unwrap().entry(), "rd_block");
+        let bounds = [(IMAGE_LENGTH, 512)];
+        let narrow = Session {
+            bounds: &bounds,
+            ..TcGate::session(&i)
+        };
+        let gate = Gate::<TcGate>::new(GatePath::Read, &narrow).unwrap();
         assert!(matches!(
             gate.check(&block),
             Err(Refusal::BoundExceeded { .. })
         ));
-        assert_eq!(TcNarrowRead::identity(&blank(b"TC1A")), Some(i.clone()));
-        assert_eq!(TcNarrowRead::regions(&i).len(), TcGate::regions(&i).len());
-        assert_eq!(TcTamperedBackup::session(&i).bounds, s.bounds);
-        assert_eq!(
-            TcTamperedBackup::regions(&i).len(),
-            TcGate::regions(&i).len()
-        );
     }
 
     #[test]
@@ -952,47 +1116,26 @@ mod driver_pack {
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone());
         assert_eq!(read(&mut radio), base);
-        let i = id(&base);
-        let mut m = TcNarrowRead::read_machine(&i).unwrap();
-        assert!(matches!(run(&mut *m, &mut radio).0, Action::Done(_)));
         let (end, saved) = write::<TcGate>(&mut radio, edited(&base));
         assert_eq!(end, Action::Done(Outcome::Completed));
         assert_eq!(saved.as_deref(), Some(&base[..]));
         assert_eq!(radio.image(), edited(&base));
-        let mut radio = FakeRadio::new(base.clone());
-        assert!(matches!(
-            write::<TcNarrowRead>(&mut radio, edited(&base)).0,
-            Action::Done(_)
-        ));
     }
 
     #[test]
-    fn the_tampered_variant_reports_another_backup() {
+    fn the_write_machine_of_the_pack_times_out_and_fails_on_a_disconnect() {
         let base = blank(b"TC1A");
-        let mut radio = FakeRadio::new(base.clone());
-        let (end, saved) = write::<TcTamperedBackup>(&mut radio, edited(&base));
-        assert_eq!(end, Action::Done(Outcome::Completed));
-        let saved = saved.unwrap();
-        assert_eq!(saved[0], !base[0]);
-        assert_eq!(saved[1..], base[1..]);
         let i = id(&base);
-        assert!(TcTamperedBackup::identity(&base).is_some());
-        let mut r = TcTamperedBackup::read_machine(&i).unwrap();
-        assert!(matches!(run(&mut *r, &mut radio).0, Action::Done(_)));
-        // a tampered machine passes ticks and disconnects through
-        let backup = radio.image().to_vec();
-        let approved = ImagePolicy::<TcTamperedBackup>::load()
-            .unwrap()
-            .approve(&backup, backup.clone())
-            .unwrap();
-        let mut w = TcTamperedBackup::write_machine(&i, approved).unwrap();
+        let approve = || {
+            ImagePolicy::<TcGate>::load()
+                .unwrap()
+                .approve(&base, base.clone())
+                .unwrap()
+        };
+        let mut w = TcGate::write_machine(&i, approve()).unwrap();
         w.start(0);
         assert!(matches!(&w.tick(10_000)[..], [Action::Failed(f)] if f.reason == Reason::Timeout));
-        let approved = ImagePolicy::<TcTamperedBackup>::load()
-            .unwrap()
-            .approve(&backup, backup.clone())
-            .unwrap();
-        let mut w = TcTamperedBackup::write_machine(&i, approved).unwrap();
+        let mut w = TcGate::write_machine(&i, approve()).unwrap();
         w.start(0);
         assert!(w.feed(b"x", 1).is_empty());
         assert!(
@@ -1103,5 +1246,84 @@ mod driver_pack {
         }
         assert_eq!(radio.answer(b"TC?\r\n").unwrap(), b"TCOK TC1A\r\n");
         assert_eq!(radio.answer(b"TCEND\r\n").unwrap(), b"TCDONE\r\n");
+        // an undeclared rate is not answered; without the line-rate opt-in the declared one is acknowledged
+        assert_eq!(radio.answer(b"TCRATE 50000\r\n"), None);
+        assert_eq!(radio.answer(b"TCRATE 25000\r\n").unwrap(), b"TCRATE OK\r\n");
+        assert_eq!(radio.line_rate(), None);
+    }
+
+    // ---------------------------------------------------------------- line rate (schema 0.3.2)
+
+    #[test]
+    fn a_radio_with_a_line_rate_is_silent_at_any_other_rate() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).with_line_rate(19200);
+        assert_eq!(radio.line_rate(), Some(19200));
+        assert_eq!(radio.answer(b"TC?\r\n"), None, "no line set yet");
+        radio.set_line_rate(25000);
+        assert_eq!(radio.answer(b"TC?\r\n"), None);
+        radio.set_line_rate(19200);
+        assert_eq!(radio.answer(b"TC?\r\n").unwrap(), b"TCOK TC1A\r\n");
+    }
+
+    #[test]
+    fn the_radio_switches_on_the_declared_request_and_a_reopen_puts_it_back() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).with_line_rate(19200);
+        assert!(radio.reopen());
+        radio.set_line_rate(19200);
+        // acknowledged at the old rate, then the radio listens at the declared rate only
+        assert_eq!(radio.answer(b"TCRATE 25000\r\n").unwrap(), b"TCRATE OK\r\n");
+        assert_eq!(radio.line_rate(), Some(25000));
+        assert_eq!(radio.answer(b"TC?\r\n"), None);
+        radio.set_line_rate(25000);
+        assert!(radio.answer(b"TC?\r\n").is_some());
+        assert!(radio.reopen());
+        assert_eq!(radio.line_rate(), Some(19200));
+        radio.set_line_rate(25000);
+        assert_eq!(radio.answer(b"TC?\r\n"), None);
+    }
+
+    #[test]
+    fn the_rate_change_injections_keep_the_rate_or_drop_the_radio() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"))
+            .with_line_rate(19200)
+            .ack_without_switch();
+        radio.set_line_rate(19200);
+        assert!(radio.answer(b"TCRATE 25000\r\n").is_some());
+        assert_eq!(radio.line_rate(), Some(19200));
+        let mut radio = FakeRadio::new(blank(b"TC1A"))
+            .with_line_rate(19200)
+            .drop_at(DropAt::RateChange(2), None);
+        radio.set_line_rate(19200);
+        assert!(radio.answer(b"TCRATE 25000\r\n").is_some());
+        assert!(
+            radio.connected(),
+            "only the second rate change drops the radio"
+        );
+        assert!(radio.reopen());
+        radio.set_line_rate(19200);
+        assert_eq!(radio.answer(b"TCRATE 25000\r\n").unwrap(), b"TCRATE OK\r\n");
+        assert!(!radio.connected());
+        assert!(!radio.reopen());
+    }
+
+    #[test]
+    fn a_rate_change_read_needs_the_new_line_and_the_probe_answers() {
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).with_line_rate(19200);
+        radio.set_line_rate(19200);
+        let mut m = crate::proto::clone_read_rate().unwrap();
+        // the run loop of this module applies no line setting: the radio is silent after it switched
+        let (end, _) = run(&mut m, &mut radio);
+        assert!(
+            matches!(&end, Action::Failed(f) if f.reason == Reason::Timeout && f.step == "read_block"),
+            "{end:?}"
+        );
+        assert_eq!(radio.line_rate(), Some(25000));
+        let mut probe = TcGate::probe_machine().unwrap();
+        let mut radio = FakeRadio::new(base);
+        assert_eq!(
+            run(&mut *probe, &mut radio).0,
+            Action::Done(Outcome::Completed)
+        );
     }
 }

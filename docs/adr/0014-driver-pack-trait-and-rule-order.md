@@ -1,6 +1,6 @@
 # 0014. Driver pack trait and rule order of the driver
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-23)
 **Date:** 2026-11-22
 
 ## Context
@@ -35,10 +35,14 @@ disconnect during the write must never be retried.
 
 Option 1. `rigpack_proto::DriverPack` (`crates/rigpack-proto/src/driver_pack.rs`) has exactly these items:
 `identity(image) -> Option<Identity { model, firmware, size }>` (the size of the pack's read plan for the model),
-`read_machine(&Identity)`, `write_machine(&Identity, ApprovedImage)`, `session(&Identity) -> Session` and
-`regions(&Identity) -> &'static [Region]`. The driver `rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`,
+`read_machine(&Identity)`, `write_machine(&Identity, ApprovedImage)`, `session(&Identity) -> Session`,
+`regions(&Identity) -> &'static [Region]` and `announced(frame) -> Option<(bound, value)>` (default: nothing). Its
+supertrait `GatePack` has the required constant `ID` (the pack's id, a lower-case dotted key, no default). The
+driver is built with `Driver::new(options)` only. The driver `rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`,
 a safety path) runs a write in this order:
 
+0. The pack id `P::ID` is a lower-case dotted key (`[a-z0-9]+(\.[a-z0-9]+)*`), before anything is opened (`pack`),
+   so it cannot name a path outside the backup directory.
 1. Image-only checks before any frame or transport use: identity detectable (`image-unknown`), image length equals
    the identity size (`image-size-plan`, both values).
 2. Dry run by default: without the live flag nothing is opened or sent; the result is a `DryRunPlan` (identity, image
@@ -48,7 +52,7 @@ a safety path) runs a write in this order:
 5. The backup's identity against the image's, in this order: `model-mismatch`, `firmware-mismatch`, `size-mismatch`
    (each names both values; the size compares the backup's length and its identity's size); `backup-unknown` when
    the pack cannot tell it.
-6. The backup is saved as `<pack id>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256,
+6. The backup is saved as `<P::ID>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256,
    rigpack version), both written and flushed before any write-path frame. An existing file of that name is kept when
    equal and never overwritten (`backup-exists-different`).
 7. `ImagePolicy::<P>::load()?.approve(backup, image)` gives the `ApprovedImage` (`policy-refused`).
@@ -56,17 +60,64 @@ a safety path) runs a write in this order:
    only with the saved digest (`backup-digest`, both digests). A disconnect ends the write (`write-disconnected`);
    the driver never retries, reopens or resends a write frame. On any disconnect the driver itself ends the session
    and hands no further frame to that link, whatever the machine answers (`write-disconnected` on the write path,
-   `send-after-disconnect` on a read path when the machine answers with frames).
+   `send-after-disconnect` on a read path when the machine answers with frames). A gated write-path frame that
+   announces a session bound (`announced`) narrows that bound for the rest of the write session: see below.
 9. A bounded reconnect through the transport's opener, the attempts spaced on the injected clock
    (`reconnect-exhausted`, with the attempt count).
 10. The read-back runs over a fresh read-path session (new gate, new read machine) and is compared with
     `ApprovedImage::image()` without the volatile spans of the layout's regions (`readback-mismatch`: offset, region,
     expected and read byte).
 
-Every action batch goes through `Gate::gate_actions` of the session's own path, built with the pack's session; a
-refused batch sends nothing (`gate-refused`). A failed machine run is `machine-failed` with the reason. The driver
+**One public session loop.** Every session runs on `rigpack_io::run_session::<P>(name, path, &identity, machine,
+link, clock)`: the backup, write and read-back sessions of `write` and `write_packets`, the read entry and every probe
+of the rate search; there is no second loop, and the test tiers replay their sequences through it too. It runs one
+machine on one gate path over a public `SessionLink` (adapters `StreamLink` and `PacketLink`) and returns the
+machine's outcome or failure and the frames sent. Every action batch is gated as a whole, before anything in it is
+performed, by `rigpack_io::pack_gate::<P>(path, &identity)`, which is `Gate::<P>::new(path, &P::session(identity))`;
+a refused batch sends nothing (`gate-refused`). A `Configure` whose rate is not one the pack declares (`transport`
+rate, `rate_search` candidates, `rate_change` rate) ends the session while the batch is gated (`configure-rate`). A
+write-path session (`SessionPath::Write`) needs a `SavedBackup`, whose constructor is private: only the kit's backup
+save of step 6 (public as `save_backup::<P>`) creates one, so the backup-before-write rule and the digest check of
+`SaveBackup` hold for any caller of the public loop; on the read path any `SaveBackup` is `backup-digest`. A failed
+machine run is `machine-failed` with the reason.
+
+**One gate, one approval.** The gate session comes only from `DriverPack::session`; no pack has a gate builder of its
+own, and a test that needs another session calls `Gate::<P>::new`. An image is approved only by
+`ImagePolicy::<P>::load()?.approve`, and every write factory takes the `ApprovedImage`.
+
+**Read entry.** `Driver::read(identity, opener, clock)` and `Driver::read_packets` read the whole image of a radio of
+an expected identity over one read-path `run_session`, with no live flag, no write-path gate, no write factory and no
+image policy. They need an existing backup directory (`backup-dir-missing`, before anything is opened); the identity
+read must be known (`backup-unknown`) and have the expected model and size (`model-mismatch`, `size-mismatch`); its
+firmware is reported, not compared. The image is saved under the rules of step 6. Nothing is reconnected, retried or
+reopened. The driver
 opens one line per session through an `Opener` (the serial opener reopens its port path; the fake opener hands out
 scripted fakes).
+
+**Packet sessions.** `Driver::write_packets` takes a `PacketOpener` and keeps this rule order unchanged; both entry
+points share one rule-order function and `run_session` over a `SessionLink`. A packet receive asks for one
+packet, waits at most the time left to the machine's deadline, and takes at most the `in_buffer_size` of the pack's
+declared USB settings; when the deadline has passed, the machine is ticked without a receive. A pack without USB
+settings cannot run a packet session (`pack`, before anything is opened). The disconnect rules of step 8 hold
+unchanged, and the only reopen is the bounded reconnect of step 9 through the `PacketOpener`, which finds a
+re-enumerated device by its declared match.
+
+**Run-time narrowing (ADR 0012).** On the write path only, the driver shows each gated `Send` frame, in batch order,
+to the pack's `announced` hook. When a frame announces `(bound, value)`, the driver rebuilds the write gate from the
+pack's static session with that bound set to `min(bound in force, value)`; the new gate gates every later frame of the
+session, the rest of the same batch included. The whole batch is gated before anything in it is sent. An announced
+value above the bound in force, or a bound the static session lacks, ends the write session before the announcing
+frame is sent (`announced-bound`, naming the bound, the value and the limit); the value is never clamped and sent
+anyway. The narrowing lasts for that write session; the backup and the read-back use the static session. The gate
+itself is unchanged.
+
+**Rate search and mid-session rate change (schema 0.3.2).** `Driver::search_rate` is a separate entry point, outside
+this rule order: one line per candidate of the pack's `rate_search`, each set to the candidate, a bounded number of
+probes from `DriverPack::probe_machine` on each, every probe frame on the read-path gate of the empty session; it ends
+with the rate found, `rate-not-found` or `probe-configure`. Inside a session the order rule for `Configure` widens by
+one case: after the first `Send`, a `Configure` comes only directly after an accepted rate-change answer, before the
+next `Send`; the session loop applies it in batch order, only when its rate is declared (`configure-rate` otherwise),
+and retries nothing.
 
 ## Consequences
 
@@ -75,8 +126,16 @@ scripted fakes).
   transcripts.
 - Good: the logic is non-generic code over a table of the pack's functions, so the coverage of the driver is measured
   once (llvm-cov counts a generic function by its best instantiation).
-- Bad: the backup file name holds the pack id that the caller passes; the trait has no id of its own.
+- Good (resolves the former "Bad: the caller passes the pack id"): the backup files and the sidecar are named with
+  `GatePack::ID`, a compile-time constant of the pack type that the driver checks before anything is opened; no
+  caller passes a pack id.
+- Good: the read entry, the driver and the test tiers share one public session loop, so a rule changed there holds
+  everywhere; a write-path session cannot run without a backup the kit saved.
+- Bad: every `GatePack` implementation, test packs included, must declare an `ID`.
 - Bad: the block-clone machine already stops at a backup block that differs from the approved backup, so the digest
   check of `SaveBackup` is a second line that only a misbehaving write machine reaches.
-- Follow-ups: packet-transport sessions, live sets through the driver and partial writes (P8) come later; the reconnect
-  after a USB re-enumeration comes with the USB transport and toypacket.
+- Good: the narrowed bound comes from the bytes the radio actually receives, so it cannot disagree with them, and
+  the `Action` enum and every existing machine stay unchanged.
+- Bad: a narrowed gate is rebuilt from the pack's dictionary once per announcing frame.
+- Follow-ups: live sets through the driver and partial writes (P8) come later. Packet-transport sessions, the
+  reconnect after a USB re-enumeration and the narrowing of an announced bound are built (K2 part 6b2).

@@ -4,11 +4,12 @@
 It holds no command string and no byte pattern of its own: every rule comes from the dictionary. It implements the kit
 match kinds (literal, the portable regex subset, structured with frame layouts, framing and checksum checks and the
 predicates), deny with except, opt-ins with their paths, and the run-time narrowing inputs (target identity, session
-bounds). It does not implement pack refinements: an entry that names one is decided by its kit matcher alone, so the
+bounds). It also decides USB vendor control requests against the `vendor_control` table (schema 0.3.3, ADR 0015):
+`Gate.check_vendor`. It does not implement pack refinements: an entry that names one is decided by its kit matcher alone, so the
 twin admits at least what the Rust gate admits.
 
-The loader part (`problems`, `load`) is also the gate-rule check of tools/spec_check.py. The Rust loader in
-crates/rigpack-proto/src/gate/ refuses the same rule sets with the same messages.
+The check of gate rules is the Rust loader in crates/rigpack-proto/src/gate/. The loader part here (`problems`, `load`)
+is its reference twin and refuses the same rule sets with the same messages. tools/spec_check.py does not call it.
 
 Usage: protocol_gate.py PROTOCOL_JSON --path read|write [--opt-in ID]... [--target T] [--bound NAME=N]... HEX...
 prints one decision per frame as JSON.
@@ -265,14 +266,17 @@ class _Loader:
         p = self.proto
         self.check_layouts(p.get('frame_layouts', []))
         opt_ins = {o['id']: o for o in p.get('opt_ins', [])}
+        vendor = p.get('vendor_control', {})
         seen = set()
         allow = set()
-        for name in ALLOW_LISTS + ('deny', 'opt_ins'):
-            for e in p.get(name, []):
+        lists = [p.get(name, []) for name in ALLOW_LISTS + ('deny', 'opt_ins')]
+        lists += [vendor.get('requests', []), vendor.get('deny', [])]
+        for n, entries in enumerate(lists):
+            for e in entries:
                 if e['id'] in seen:
                     self.bad(e['id'], 'the id is used twice (ids are unique across the gate lists)')
                 seen.add(e['id'])
-                if name in ALLOW_LISTS:
+                if n < len(ALLOW_LISTS):
                     allow.add(e['id'])
         for name in ALLOW_LISTS:
             for e in p.get(name, []):
@@ -289,8 +293,31 @@ class _Loader:
                 if x not in allow:
                     self.bad(e['id'], 'except names %s, which is not an allow entry' % x)
             self.check_match(e['id'], e['match'])
+        for e in vendor.get('requests', []) + vendor.get('deny', []):
+            self.check_vendor_entry(e, opt_ins)
+        usb = p.get('usb')
+        if usb is not None and usb.get('in_header_bytes', 0) >= usb['in_buffer_size']:
+            self.bad('usb', 'in_header_bytes %d must be below in_buffer_size %d'
+                     % (usb['in_header_bytes'], usb['in_buffer_size']))
         self.check_policy(p.get('image_policy'), p.get('block_plan'))
         return self.out
+
+    def check_vendor_entry(self, e, opt_ins):
+        who = e['id']
+        for name in ('value', 'index'):
+            m = e[name]
+            if isinstance(m, dict) and m['lo'] > m['hi']:
+                self.bad(who, 'the %s range has lo %d above hi %d' % (name, m['lo'], m['hi']))
+        if e['length']['min'] > e['length']['max']:
+            self.bad(who, 'the length bounds have min %d above max %d' % (e['length']['min'], e['length']['max']))
+        paths = e.get('paths')
+        if paths == []:
+            self.bad(who, 'paths must name at least one path')
+        for i, path in enumerate(paths or []):
+            if path in paths[:i]:
+                self.bad(who, 'paths names %s twice' % path)
+        if 'opt_in' in e and e['opt_in'] not in opt_ins:
+            self.bad(who, 'names the undeclared opt-in %s' % e['opt_in'])
 
     def check_layouts(self, layouts):
         for lay in layouts:
@@ -435,6 +462,14 @@ def load(proto):
 
 # ---------------------------------------------------------------------------------------------- the gate
 
+def vendor_matches(e, direction, request, value, index, length):
+    """Every field of the request is inside the vendor entry `e`."""
+    def within(m, v):
+        return m['lo'] <= v <= m['hi'] if isinstance(m, dict) else m == v
+    return (e['direction'] == direction and e['request'] == request and within(e['value'], value)
+            and within(e['index'], index) and e['length']['min'] <= length <= e['length']['max'])
+
+
 class Gate:
     """The gate of one path. `opt_ins`, `target` and `bounds` only narrow it."""
 
@@ -454,6 +489,9 @@ class Gate:
         lists = ('write_set', 'read_allowlist') if path == 'write' else ('read_allowlist',)
         self.entries = [e for name in lists for e in proto.get(name, [])]
         self.deny = proto.get('deny', [])
+        vendor = proto.get('vendor_control', {})
+        self.vendor = [e for e in vendor.get('requests', []) if path in e['paths']]
+        self.vendor_deny = vendor.get('deny', [])
 
     def verdict(self, m, frame):
         """False (no match), True (match) or the name of the session bound that fails."""
@@ -526,6 +564,22 @@ class Gate:
                 return dict(decision='refuse', refusal='denied', deny=d['id'])
         if admitters:
             return dict(decision='admit', entry=ids[0], path=self.path, refinement='refinement' in admitters[0])
+        return dict(decision='refuse', **(soft or {'refusal': 'not_admitted', 'path': self.path}))
+
+    def check_vendor(self, direction, request, value, index, length):
+        """The decision for a vendor control request (`length`: the OUT data length or the IN wLength), in the form of
+        `check` without the refinement flag. Deny wins always; a request entry admits on exactly its own paths."""
+        args = (direction, request, value, index, length)
+        for d in self.vendor_deny:
+            if vendor_matches(d, *args):
+                return dict(decision='refuse', refusal='denied', deny=d['id'])
+        soft = None
+        for e in self.vendor:
+            if not vendor_matches(e, *args):
+                continue
+            if 'opt_in' not in e or e['opt_in'] in self.open:
+                return dict(decision='admit', entry=e['id'], path=self.path)
+            soft = soft or {'refusal': 'opt_in_disabled', 'entry': e['id'], 'opt_in': e['opt_in']}
         return dict(decision='refuse', **(soft or {'refusal': 'not_admitted', 'path': self.path}))
 
 

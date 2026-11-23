@@ -57,6 +57,14 @@ pub enum IoError {
         /// How many devices matched.
         count: usize,
     },
+    /// A packet is shorter than the per-packet bridge header the pack declares (`usb.in_header_bytes`), but not empty.
+    #[error("short-packet: a packet of {length} byte(s) is shorter than the {header}-byte bridge header")]
+    ShortPacket {
+        /// The length of the packet.
+        length: usize,
+        /// The declared header size.
+        header: usize,
+    },
     /// A transcript, a capture or an injection is invalid.
     #[error("transcript event {event}: {message}")]
     Transcript {
@@ -90,7 +98,7 @@ impl IoError {
     }
 }
 
-/// Why the driver refused or ended a write (SPEC R10, `docs/SAFETY.md`). Every variant has a stable code
+/// Why the driver refused or ended a write, a read or a session (SPEC R10, `docs/SAFETY.md`). Every variant has a stable code
 /// ([`DriverError::code`]); a variant with an offset, a region, a step or an address names them.
 #[derive(Debug, Error)]
 pub enum DriverError {
@@ -191,6 +199,20 @@ pub enum DriverError {
         /// The frames the machine asked to send.
         frames: usize,
     },
+    /// A frame of the write session announced a session bound above the bound in force, or a bound the pack's static
+    /// session lacks. A bound only narrows: the driver ended the write session before that frame was sent.
+    #[error(
+        "announced-bound: a write frame announces {bound} = {announced}, above the bound in force ({})",
+        .limit.map_or_else(|| "none: the session has no such bound".to_string(), |l| l.to_string())
+    )]
+    AnnouncedBound {
+        /// The bound.
+        bound: String,
+        /// The value the frame announces.
+        announced: u64,
+        /// The bound in force (`None` when the static session lacks it).
+        limit: Option<u64>,
+    },
     /// The radio did not come back for the read-back.
     #[error("reconnect-exhausted: no connection after {attempts} attempts")]
     ReconnectExhausted {
@@ -209,7 +231,32 @@ pub enum DriverError {
         /// The byte read back.
         read: u8,
     },
-    /// The pack could not build a machine, a gate or its image policy.
+    /// No candidate rate of the pack's rate search answered the probe: every candidate was tried, in order, with
+    /// the declared attempts.
+    #[error(
+        "rate-not-found: no answer at the candidate rates {rates:?}, {attempts} probe(s) each"
+    )]
+    RateNotFound {
+        /// The candidate rates, in the order they were tried.
+        rates: Vec<u32>,
+        /// The probes per candidate.
+        attempts: u32,
+    },
+    /// The probe machine of a rate search emitted a `Configure`; the search ended before anything of that batch was
+    /// performed (the search alone sets the line to each candidate).
+    #[error("probe-configure: the probe machine emitted a Configure; nothing of its batch was performed")]
+    ProbeConfigure,
+    /// A machine emitted a `Configure` with a rate the pack does not declare (its `transport` rate, its `rate_search`
+    /// candidates and its `rate_change` rate). The session ended while the batch was gated: nothing of that batch
+    /// was sent or applied.
+    #[error("configure-rate: a Configure sets the rate {rate}, the pack declares {declared:?}")]
+    UndeclaredRate {
+        /// The rate of the `Configure`.
+        rate: u32,
+        /// The declared rates, sorted (empty when the pack declares none).
+        declared: Vec<u32>,
+    },
+    /// The pack could not build a machine, a gate or its image policy, or its id is not a lower-case dotted key.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
     /// The transport failed (other than a disconnect, which ends the session with its own code).
@@ -244,8 +291,12 @@ impl DriverError {
             DriverError::BackupDigest { .. } => "backup-digest",
             DriverError::WriteDisconnected { .. } => "write-disconnected",
             DriverError::SendAfterDisconnect { .. } => "send-after-disconnect",
+            DriverError::AnnouncedBound { .. } => "announced-bound",
             DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
+            DriverError::RateNotFound { .. } => "rate-not-found",
+            DriverError::ProbeConfigure => "probe-configure",
+            DriverError::UndeclaredRate { .. } => "configure-rate",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",

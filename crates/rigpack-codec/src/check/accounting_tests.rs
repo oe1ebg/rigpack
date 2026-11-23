@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::accounting::*;
 use super::*;
 use crate::field_type::FieldTypes;
-use rigpack_spec::Spec;
+use rigpack_spec::{Region, Spec};
 
 fn marks(mut v: Value) -> Value {
     v["evidence"] = json!("E");
@@ -38,6 +38,8 @@ fn spec(rules: bool) -> &'static Spec {
             marks(json!({"key": "acct.head.version", "record": "acct.head", "offset": 0, "size": 1,
                 "type": "u8", "kind": "decoded", "doc_key": "version"})),
             marks(json!({"key": "acct.head.sub", "record": "acct.head", "offset": 4, "size": 1,
+                "type": "record", "element": "acct.sub", "kind": "decoded"})),
+            marks(json!({"key": "acct.head.subs", "record": "acct.head", "offset": 6, "size": 2, "count": 2,
                 "type": "record", "element": "acct.sub", "kind": "decoded"})),
             marks(json!({"key": "acct.sub.mode", "record": "acct.sub", "offset": 0, "size": 1,
                 "type": "u8", "kind": "decoded", "doc_key": "mode", "enum": "acct.mode"})),
@@ -113,6 +115,7 @@ fn run(
         bytes,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     ByteAccounting
         .run(&ctx)
@@ -236,6 +239,7 @@ fn enum_and_range_values_are_checked() {
         bytes: &b,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     let f = ByteAccounting.run(&ctx);
     assert_eq!(f.len(), 1);
@@ -305,6 +309,7 @@ fn regions_that_do_not_tile_are_a_structure_finding() {
         bytes: &b,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     regions[2].offset = 13; // a gap before the unknown region
     let f = account(&ctx, &m, &regions);
@@ -345,6 +350,7 @@ fn a_mount_with_a_base_reports_file_offsets() {
         bytes: &file,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     let f = account(&ctx, &m, &spec_regions(s, &m));
     assert_eq!(f.len(), 1);
@@ -381,6 +387,7 @@ fn the_model_status_gives_a_warning_with_its_own_code() {
             bytes: &b,
             detected: Some(&d),
             document: None,
+            format: None,
         };
         model_findings(&ctx)
     };
@@ -405,6 +412,7 @@ fn the_model_status_gives_a_warning_with_its_own_code() {
         bytes: &b,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     let report = run_file_rules(&ctx, &[], &|x| Ok(x.to_vec()));
     assert_eq!(report.findings.len(), 1);
@@ -423,6 +431,7 @@ fn a_detection_without_a_layout_has_no_accounting() {
         bytes: &b,
         detected: Some(&d),
         document: None,
+        format: None,
     };
     assert!(ByteAccounting.run(&ctx).is_empty());
     let ctx = Ctx {
@@ -431,8 +440,295 @@ fn a_detection_without_a_layout_has_no_accounting() {
         bytes: &b,
         detected: None,
         document: None,
+        format: None,
     };
     assert!(ByteAccounting.run(&ctx).is_empty());
     assert_eq!(ByteAccounting.code(), "structure");
     assert_eq!(ByteAccounting.key(), "size");
+}
+
+// ---------------------------------------------------------------------------------- run-time regions and strides
+
+fn region(key: &str, offset: usize, size: usize, count: Option<usize>) -> Region {
+    let mut r = spec(false).region(key).unwrap().clone();
+    r.offset = offset;
+    r.size = size;
+    r.count = count;
+    r
+}
+
+/// The regions of layout `var` (head, zero, unknown: 16 bytes) followed by `tail`.
+fn var_regions(tail: Vec<Region>) -> Vec<Region> {
+    let s = spec(false);
+    let m = Mount {
+        format: "acct_file",
+        layout: "var",
+        base: 0,
+    };
+    let mut v = spec_regions(s, &m);
+    v.extend(tail);
+    v
+}
+
+fn account_with(bytes: &[u8], regions: &[Region]) -> Vec<(String, Option<usize>, String)> {
+    let s = spec(false);
+    let d = Detected::new("acct_file", "var", "Acct", bytes.len());
+    let ctx = Ctx {
+        spec: s,
+        codec: Codec::new(s, FieldTypes::NONE),
+        bytes,
+        detected: Some(&d),
+        document: None,
+        format: None,
+    };
+    let m = Mount {
+        format: "acct_file",
+        layout: "var",
+        base: 0,
+    };
+    account(&ctx, &m, regions)
+        .into_iter()
+        .map(|f| (f.rule, f.offset, f.region))
+        .collect()
+}
+
+fn value(at: usize, region: &str) -> (String, Option<usize>, String) {
+    ("field_value".into(), Some(at), region.into())
+}
+
+#[test]
+fn the_stride_is_the_spec_size_for_a_spec_region_and_size_over_count_for_another() {
+    let s = spec(false);
+    let items = s.region("acct_file.items").unwrap().clone();
+    assert_eq!(record_stride(s, &items), Some(4));
+    assert_eq!(
+        record_stride(s, &region("acct_file.items", 16, 16, Some(2))),
+        Some(8)
+    );
+    assert_eq!(
+        record_stride(s, &region("acct_file.items", 16, 6, Some(2))),
+        Some(3)
+    );
+    // no count is one record; a size that does not divide by the count keeps the spec size
+    assert_eq!(
+        record_stride(s, &region("acct_file.items", 16, 9, None)),
+        Some(9)
+    );
+    assert_eq!(
+        record_stride(s, &region("acct_file.items", 16, 9, Some(2))),
+        Some(4)
+    );
+    // no record, no stride
+    assert_eq!(record_stride(s, s.region("acct_file.zero").unwrap()), None);
+}
+
+#[test]
+fn records_with_a_larger_run_time_stride_are_checked_at_their_run_time_offsets() {
+    // two items of 8 bytes (spec size 4 + 4): enum, range and off-grid findings at base + i * 8 + field offset
+    let mut b = vec![0u8; 32];
+    b[0] = 1;
+    b[16..20].copy_from_slice(&[1, 5, 0, 0]);
+    b[24..28].copy_from_slice(&[5, 4, 0, 0]);
+    b[28..32].copy_from_slice(&[9, 9, 9, 9]); // inside the stride, behind the spec's record: not decoded
+    let regions = var_regions(vec![region("acct_file.items", 16, 16, Some(2))]);
+    let found = account_with(&b, &regions);
+    assert_eq!(
+        found,
+        [
+            value(24, "acct_file.items"), // mode 5
+            value(25, "acct_file.items"), // level 4: off the grid of 2 from 1
+        ],
+        "{found:?}"
+    );
+    b[17] = 12; // above its max
+    assert!(account_with(&b, &regions).contains(&value(17, "acct_file.items")));
+}
+
+#[test]
+fn a_field_outside_a_smaller_run_time_stride_is_not_checked() {
+    // items of 2 bytes: mode and level lie inside, spare and the secret `rest` (200 > max 3 would be a finding) do not
+    let mut b = vec![0u8; 20];
+    b[0] = 1;
+    b[16..20].copy_from_slice(&[1, 5, 200, 200]);
+    let regions = var_regions(vec![region("acct_file.items", 16, 4, Some(2))]);
+    // item 0 is [1, 5], item 1 is [200, 200]: mode 200 is not in the enum, level 200 is above its max
+    assert_eq!(
+        account_with(&b, &regions),
+        [value(18, "acct_file.items"), value(19, "acct_file.items")]
+    );
+}
+
+#[test]
+fn sub_records_and_counted_arrays_in_a_run_time_record_follow_the_spec_sizes() {
+    // two head records of 12 bytes; the sub record is at 4, the array of two at 6 and 7 (spec offsets)
+    let mut b = vec![0u8; 32];
+    b[0] = 1;
+    b[4] = 5; // head 0, sub.mode
+    b[7] = 5; // head 0, subs[1].mode
+    b[12 + 4] = 5; // head 1, at the record start + 4
+    let zero = region("acct_file.zero", 24, 4, None);
+    let unk = region("acct_file.unk", 28, 4, None);
+    let regions = vec![region("acct_file.head", 0, 24, Some(2)), zero, unk];
+    assert_eq!(
+        account_with(&b, &regions),
+        [
+            value(4, "acct_file.head"),
+            value(7, "acct_file.head"),
+            value(16, "acct_file.head")
+        ]
+    );
+}
+
+#[test]
+fn run_time_regions_tiling_a_larger_variable_file_have_no_tiling_finding() {
+    let b = vec![0u8; 32];
+    let tiles = var_regions(vec![region("acct_file.items", 16, 16, Some(2))]);
+    assert!(
+        account_with(&b, &tiles).iter().all(|f| f.0 != RULE_TILING),
+        "tiles"
+    );
+    // regions that run past the end of the file still do
+    let past = var_regions(vec![region("acct_file.items", 16, 20, Some(2))]);
+    assert!(account_with(&b, &past).iter().any(|f| f.0 == RULE_TILING));
+    // a fixed layout is unchanged: 24 bytes, one region more
+    assert!(!run(spec(false), &good(), "l")
+        .iter()
+        .any(|f| f.0 == "structure"));
+}
+
+// ------------------------------------------------------------------------------- the format's regions
+
+struct TestFormat {
+    regions: Option<Vec<Region>>,
+    layout: &'static str,
+}
+
+impl crate::format::Format for TestFormat {
+    fn key(&self) -> &'static str {
+        "acct_file"
+    }
+
+    fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+        Some(Detected::new("acct_file", self.layout, "Acct", bytes.len()))
+    }
+
+    fn parse(&self, _: Detected, _: &[u8]) -> rigpack_spec::Result<crate::document::Parsed> {
+        Err(rigpack_spec::Error::Unsupported("parse"))
+    }
+
+    fn regions(&self, spec: &Spec, bytes: &[u8]) -> rigpack_spec::Result<Vec<Region>> {
+        match &self.regions {
+            Some(r) => Ok(r.clone()),
+            None => {
+                // the default of the trait
+                struct Plain;
+                impl crate::format::Format for Plain {
+                    fn key(&self) -> &'static str {
+                        "acct_file"
+                    }
+                    fn detect(&self, b: &[u8]) -> Option<Detected> {
+                        Some(Detected::new("acct_file", "l", "Acct", b.len()))
+                    }
+                    fn parse(
+                        &self,
+                        _: Detected,
+                        _: &[u8],
+                    ) -> rigpack_spec::Result<crate::document::Parsed> {
+                        Err(rigpack_spec::Error::Unsupported("parse"))
+                    }
+                }
+                Plain.regions(spec, bytes)
+            }
+        }
+    }
+}
+
+fn run_format(bytes: &[u8], f: &TestFormat) -> Vec<(String, Option<usize>, String)> {
+    let s = spec(false);
+    let d = f.detect(bytes).unwrap();
+    let ctx = Ctx {
+        spec: s,
+        codec: Codec::new(s, FieldTypes::NONE),
+        bytes,
+        detected: Some(&d),
+        document: None,
+        format: Some(f),
+    };
+    ByteAccounting
+        .run(&ctx)
+        .into_iter()
+        .map(|f| (f.code, f.offset, f.region))
+        .collect()
+}
+
+#[test]
+fn byte_accounting_uses_the_regions_of_the_format() {
+    let mut b = vec![0u8; 32];
+    b[0] = 1;
+    b[17] = 1; // level of item 0 (a value on the grid)
+    b[25] = 1;
+    b[24] = 5; // the mode of item 1 at the run-time stride of 8
+    let f = TestFormat {
+        regions: Some(var_regions(vec![region(
+            "acct_file.items",
+            16,
+            16,
+            Some(2),
+        )])),
+        layout: "var",
+    };
+    assert_eq!(
+        run_format(&b, &f),
+        [("value".to_owned(), Some(24), "acct_file.items".to_owned())]
+    );
+}
+
+#[test]
+fn byte_accounting_emits_nothing_when_the_regions_of_the_format_fail() {
+    struct Broken;
+    impl crate::format::Format for Broken {
+        fn key(&self) -> &'static str {
+            "acct_file"
+        }
+        fn detect(&self, b: &[u8]) -> Option<Detected> {
+            Some(Detected::new("acct_file", "l", "Acct", b.len()))
+        }
+        fn parse(&self, _: Detected, _: &[u8]) -> rigpack_spec::Result<crate::document::Parsed> {
+            Err(rigpack_spec::Error::Unsupported("parse"))
+        }
+        fn regions(&self, _: &Spec, _: &[u8]) -> rigpack_spec::Result<Vec<Region>> {
+            Err(rigpack_spec::Error::parse(0, "acct_file", "broken"))
+        }
+    }
+    let s = spec(false);
+    let mut b = good();
+    b[8] = 1; // would be a finding with the spec's regions
+    let d = Broken.detect(&b).unwrap();
+    let ctx = Ctx {
+        spec: s,
+        codec: Codec::new(s, FieldTypes::NONE),
+        bytes: &b,
+        detected: Some(&d),
+        document: None,
+        format: Some(&Broken),
+    };
+    assert!(ByteAccounting.run(&ctx).is_empty());
+    assert!(!run(s, &b, "l").is_empty());
+}
+
+#[test]
+fn the_default_regions_and_no_format_give_the_same_findings() {
+    let mut b = good();
+    b[8] = 1; // zero region
+    b[20] = 5; // enum
+    b[21] = 6; // off grid
+    let plain = run(spec(false), &b, "l");
+    assert!(plain.len() >= 3, "{plain:?}");
+    let f = TestFormat {
+        regions: None,
+        layout: "l",
+    };
+    let with_format: Vec<_> = run_format(&b, &f);
+    let expect: Vec<_> = plain.into_iter().map(|(c, o, r, _)| (c, o, r)).collect();
+    assert_eq!(with_format, expect);
 }

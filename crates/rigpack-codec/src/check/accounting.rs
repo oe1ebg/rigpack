@@ -17,6 +17,12 @@
 //!
 //! A rule that has an entry in the pack's `check.json` takes code and severity from it; one without an entry uses
 //! the defaults of this module. Offsets are file offsets. Values of secret fields never appear in a message.
+//!
+//! The regions are the run-time regions of the format (`Format::regions`) when the rule runs from a detected file,
+//! else those of the spec. A record is walked by its stride ([`record_stride`]): the record size of the spec for a
+//! region that equals its spec region, else the size of the region divided by its count. A field of a record that
+//! does not lie wholly inside the stride is not checked (the rule of `Codec::decode_record_sized`); sub-records
+//! and counted arrays inside a record keep the sizes of the spec.
 
 use serde_json::Value;
 
@@ -54,6 +60,22 @@ pub fn spec_regions(spec: &Spec, m: &Mount) -> Vec<Region> {
     v
 }
 
+/// The stride of the records of `region` (a region that has a record): the record size of the spec when the region
+/// equals the spec's region of the same key or does not divide into its count, else the size divided by the count
+/// (no count is one). `None` when the region has no record or the spec does not know it.
+pub fn record_stride(spec: &Spec, region: &Region) -> Option<usize> {
+    let rec = spec.record(region.record.as_deref()?)?;
+    if spec.region(&region.key) == Some(region) {
+        return Some(rec.size);
+    }
+    let n = region.count.unwrap_or(1).max(1);
+    if region.size.is_multiple_of(n) && region.size / n > 0 {
+        Some(region.size / n)
+    } else {
+        Some(rec.size)
+    }
+}
+
 /// The generic rule: byte accounting and version strings of the detected format, at offset 0.
 pub struct ByteAccounting;
 
@@ -75,7 +97,14 @@ impl CheckRule for ByteAccounting {
             layout: &d.layout,
             base: 0,
         };
-        let regions = spec_regions(ctx.spec, &m);
+        let regions = match ctx.format {
+            Some(f) => match f.regions(ctx.spec, ctx.bytes) {
+                Ok(r) => r,
+                // the structure is broken: the format's own rule reports it
+                Err(_) => return Vec::new(),
+            },
+            None => spec_regions(ctx.spec, &m),
+        };
         let mut out = account(ctx, &m, &regions);
         out.extend(known_versions(ctx, &m, &regions));
         out
@@ -112,7 +141,14 @@ pub fn account(ctx: &Ctx, m: &Mount, regions: &[Region]) -> Vec<Finding> {
         ));
         return out;
     }
-    tiling(ctx, m, layout.size, layout.variable, regions, &mut out);
+    tiling(
+        ctx,
+        m,
+        (layout.size, avail),
+        layout.variable,
+        regions,
+        &mut out,
+    );
     for r in regions {
         let Some(bytes) = ctx.bytes.get(m.base + r.offset..m.base + r.offset + r.size) else {
             continue;
@@ -137,7 +173,7 @@ pub fn account(ctx: &Ctx, m: &Mount, regions: &[Region]) -> Vec<Finding> {
 fn tiling(
     ctx: &Ctx,
     m: &Mount,
-    size: usize,
+    (size, avail): (usize, usize),
     variable: bool,
     regions: &[Region],
     out: &mut Vec<Finding>,
@@ -157,13 +193,14 @@ fn tiling(
         }
         at = r.offset + r.size;
     }
-    if at != size && !(variable && at < size) {
+    let end = if variable { size.max(avail) } else { size };
+    if at != end && !(variable && at < end) {
         out.push(ctx.emit(
             RULE_TILING,
             (codes::STRUCTURE, Severity::Error),
-            Some(m.base + at.min(size)),
+            Some(m.base + at.min(end)),
             m.format,
-            format!("the regions end at {at}, the layout has {size} bytes"),
+            format!("the regions end at {at}, the layout has {end} bytes"),
         ));
     }
 }
@@ -235,7 +272,10 @@ fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
                 .iter()
                 .filter(|r| r.record.as_deref() == Some(&f.record))
             {
-                let rsize = spec.record(&f.record).map_or(0, |x| x.size);
+                let rsize = record_stride(spec, r).unwrap_or(0);
+                if f.offset + f.size > rsize {
+                    continue;
+                }
                 for i in 0..r.count.unwrap_or(1) {
                     let at = m.base + r.offset + i * rsize + f.offset;
                     let Some(mut bytes) = ctx.bytes.get(at..at + f.size).map(<[u8]>::to_vec) else {
@@ -254,9 +294,10 @@ fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
 }
 
 fn values(ctx: &Ctx, m: &Mount, r: &Region, record: &str, out: &mut Vec<Finding>) {
-    let rsize = ctx.spec.record(record).map_or(0, |x| x.size);
+    let rsize = record_stride(ctx.spec, r).unwrap_or(0);
     for i in 0..r.count.unwrap_or(1) {
-        values_in(ctx, record, m.base + r.offset + i * rsize, &r.key, 0, out);
+        let rec = m.base + r.offset + i * rsize;
+        values_in(ctx, record, rec, rsize, &r.key, 0, out);
     }
 }
 
@@ -265,19 +306,31 @@ fn values_in(
     ctx: &Ctx,
     record: &str,
     rec: usize,
+    limit: usize,
     region: &str,
     depth: usize,
     out: &mut Vec<Finding>,
 ) {
     let spec = ctx.spec;
     for f in spec.record_fields(record) {
+        if f.offset + f.size > limit {
+            continue;
+        }
         if f.ty == "record" && depth < 4 {
             let Some(el) = f.element.as_deref() else {
                 continue;
             };
             let size = spec.record(el).map_or(0, |x| x.size);
             for i in 0..f.count.unwrap_or(1) {
-                values_in(ctx, el, rec + f.offset + i * size, region, depth + 1, out);
+                values_in(
+                    ctx,
+                    el,
+                    rec + f.offset + i * size,
+                    usize::MAX,
+                    region,
+                    depth + 1,
+                    out,
+                );
             }
             continue;
         }
