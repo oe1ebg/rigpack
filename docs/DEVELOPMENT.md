@@ -40,6 +40,19 @@ export RIGPACK_DENY_LIST="$(cat .local/deny-list.txt)"
 The `deny-list` pre-commit hook and `just deny` fail while the variable is unset or empty. CI reads it from the
 `RIGPACK_DENY_LIST` secret.
 
+`tools/ci.sh` runs the deny list as its first step. With the variable set and non-empty it runs `tools/check_deny_list.py`.
+With the variable unset or empty it fails in GitHub CI (recognised by `GITHUB_ACTIONS=true`; a missing secret is an empty
+string) and skips with a note on a developer machine. A factory run always exports the variable, so it always runs the
+check. The next step, `tools/check_no_radio_data.py --tracked`, is never skipped: a clone without the pre-commit hooks is
+still checked for radio images, captures and vendor files.
+
+## What runs where
+
+- GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.
+- The full tiers with coverage and cargo-deny (`tools/ci.sh --integration --coverage`) run locally (`just dev-tools`,
+  `just audit`, `just ci --integration --coverage`) and in factory runs.
+- A CI job for pull requests that touch safety paths is planned (#28).
+
 ## Extra data signatures
 
 `tools/check_no_radio_data.py` blocks radio images, captures and vendor files by extension, directory and content. It ships no

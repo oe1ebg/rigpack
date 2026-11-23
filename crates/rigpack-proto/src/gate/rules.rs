@@ -1,6 +1,6 @@
 //! The rules loader: the gate sections and the image policy of `protocol.json` (schema 0.2.0), checked and compiled.
-//! It refuses an invalid rule set with an error that names the entry id; `tools/spec_check.py` (through
-//! `tools/protocol_gate.py`) refuses the same rule sets.
+//! It is the check of gate rules: it refuses an invalid rule set with an error that names the entry id. The reference
+//! twin's loader in `tools/protocol_gate.py` refuses the same rule sets; `tools/spec_check.py` does not check gate rules.
 
 use std::collections::{BTreeMap, BTreeSet};
 

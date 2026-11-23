@@ -1,4 +1,4 @@
-# cargo-deny policy for the Rust workspace (`just audit`, CI). Version of cargo-deny: tools/build_deps.json.
+# cargo-deny policy for the Rust workspace (`just audit`, and the full local and factory runs of tools/ci.sh). Version of cargo-deny: tools/build_deps.json.
 # Widening a list here is a dependency decision for the owner, like adding a crate.
 
 [graph]

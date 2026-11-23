@@ -169,3 +169,36 @@ def test_the_gate_and_the_write_policy_have_line_and_region_floors_of_100():
         assert by[name]["min"] == 100 and by[name]["regions"] is True
     assert by["rigpack-proto"]["min"] == 90
     assert {"pattern": "tools/protocol_gate.py", "kind": "branch", "min": 100} in floors["floors"]
+
+
+def _real_floors():
+    path = pathlib.Path(__file__).resolve().parents[1] / "coverage_floors.json"
+    return {g["name"]: g for g in json.loads(path.read_text(encoding="utf-8"))["rust"]["floors"]}
+
+
+def test_the_fake_transports_do_not_count_as_rigpack_io_product_code():
+    by = _real_floors()
+    assert {"crates/rigpack-io/src/fake.rs", "crates/rigpack-io/src/usb/fake.rs"} <= set(by["rigpack-io"]["exclude"])
+    assert "crates/rigpack-io/src/usb/fake.rs" in by["usb"]["exclude"]
+    assert by["rigpack-io"]["min"] == 90 and by["usb"]["min"] == 90 and by["driver"]["min"] == 100
+
+
+def test_an_untested_serial_transport_is_not_hidden_behind_the_fakes():
+    # a synthetic lcov over the real rigpack-io sources: one line per source line, every file fully covered except
+    # serial.rs, which is entirely uncovered
+    repo = pathlib.Path(__file__).resolve().parents[2]
+    src = repo / "crates" / "rigpack-io" / "src"
+    files = {}
+    for path in sorted(src.rglob("*.rs")):
+        n = len(path.read_text(encoding="utf-8").splitlines())
+        files[path.as_posix()] = (0 if path.name == "serial.rs" and path.parent == src else n, n)
+    group = _real_floors()["rigpack-io"]
+    rows, _ = C.evaluate_rust(files, [group], root=repo)
+    with_fakes = dict(group, exclude=[p for p in group["exclude"] if not p.endswith("fake.rs")])
+    rows_with_fakes, _ = C.evaluate_rust(files, [with_fakes], root=repo)
+    serial = files[(src / "serial.rs").as_posix()][1]
+    measured = rows[0][3]
+    # the fakes are not in the group, serial.rs is, and its missed lines weigh more than they would with the fakes
+    assert rows[0][1] == rows_with_fakes[0][1] - 2
+    assert rows[0][2] == measured - serial
+    assert rows[0][4] < rows_with_fakes[0][4]

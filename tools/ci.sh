@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs what CI runs. Unit tier by default. --integration adds the integration tier. --coverage adds coverage.
+# The test runbook. Unit tier by default (what GitHub CI runs). --integration adds the integration tier, --coverage
+# adds coverage; the full tiers run locally and in factory runs (docs/DEVELOPMENT.md).
 # Every step is skipped with a note while the component it tests does not exist yet (bootstrap phase).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,6 +19,19 @@ export PYTHONWARNDEFAULTENCODING=1 PYTHONWARNINGS=error::EncodingWarning
 
 step() { printf '\n== %s\n' "$*"; }
 skip() { printf '   (skipped: %s)\n' "$*"; }
+
+# first, so that a missing deny list fails within seconds. GitHub CI (GITHUB_ACTIONS=true) must have it; a factory run
+# always exports it; on a developer machine without the .local brief the step is skipped with a note.
+step "deny list"
+if [ -n "${RIGPACK_DENY_LIST:-}" ]; then uv run tools/check_deny_list.py
+elif [ "${GITHUB_ACTIONS:-}" = true ]; then
+  echo "error: RIGPACK_DENY_LIST is not set or empty; GitHub CI must run the deny-list check (repository secret)" >&2
+  exit 1
+else skip "RIGPACK_DENY_LIST not set (CI secret, or the .local brief)"; fi
+
+# never skipped: a clone without the pre-commit hooks is still checked for radio images, captures and vendor files
+step "no radio data"
+uv run tools/check_no_radio_data.py --tracked
 
 step "action pins"
 uv run tools/check_action_pins.py
@@ -97,7 +111,7 @@ if [ "$COVERAGE" = 1 ] && [ -d tools/tests ]; then uv run --group dev tools/chec
 step "javascript"
 if [ ! -f pnpm-workspace.yaml ]; then skip "no pnpm workspace yet"
 elif ! command -v pnpm >/dev/null || ! command -v wasm-pack >/dev/null; then
-  # the build of packages/rigpack-js runs wasm-pack on crates/rigpack-wasm. CI installs both (docs/DEVELOPMENT.md)
+  # the build of packages/rigpack-js runs wasm-pack on crates/rigpack-wasm. `just dev-tools` installs both (docs/DEVELOPMENT.md)
   skip "pnpm or wasm-pack not installed (just dev-tools)"
 else
   pnpm install --frozen-lockfile
@@ -107,8 +121,5 @@ else
   pnpm -r test
   if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration; fi
 fi
-
-step "deny list"
-if [ -n "${RIGPACK_DENY_LIST:-}" ]; then uv run tools/check_deny_list.py; else skip "RIGPACK_DENY_LIST not set (CI secret, or the .local brief)"; fi
 
 printf '\nall steps done\n'

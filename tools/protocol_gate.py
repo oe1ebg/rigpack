@@ -7,8 +7,8 @@ predicates), deny with except, opt-ins with their paths, and the run-time narrow
 bounds). It does not implement pack refinements: an entry that names one is decided by its kit matcher alone, so the
 twin admits at least what the Rust gate admits.
 
-The loader part (`problems`, `load`) is also the gate-rule check of tools/spec_check.py. The Rust loader in
-crates/rigpack-proto/src/gate/ refuses the same rule sets with the same messages.
+The check of gate rules is the Rust loader in crates/rigpack-proto/src/gate/. The loader part here (`problems`, `load`)
+is its reference twin and refuses the same rule sets with the same messages. tools/spec_check.py does not call it.
 
 Usage: protocol_gate.py PROTOCOL_JSON --path read|write [--opt-in ID]... [--target T] [--bound NAME=N]... HEX...
 prints one decision per frame as JSON.

@@ -7,13 +7,13 @@
     "rustup_components": [
       "llvm-tools-preview"
     ],
-    "doc": "Rust coverage (tools/ci.sh --coverage, SPEC R16). Installed by tools/install_dev_tools.py (`just dev-tools`) locally and in CI: rustup component plus `cargo install --locked` at this version."
+    "doc": "Rust coverage (tools/ci.sh --coverage, SPEC R16). Installed by tools/install_dev_tools.py (`just dev-tools`) for the local and factory runs: rustup component plus `cargo install --locked` at this version."
   },
   "cargo_deny": {
     "kind": "cargo-install",
     "crate": "cargo-deny",
     "version": "0.20.2",
-    "doc": "Dependency policy for the Rust workspace (deny.toml: licences, RustSec advisories, bans, sources). Installed by tools/install_dev_tools.py (`just dev-tools`). Run by `just audit` and in CI."
+    "doc": "Dependency policy for the Rust workspace (deny.toml: licences, RustSec advisories, bans, sources). Installed by tools/install_dev_tools.py (`just dev-tools`). Run by `just audit` and by tools/ci.sh in the local and factory runs."
   },
   "wasm_pack": {
     "kind": "cargo-install",
