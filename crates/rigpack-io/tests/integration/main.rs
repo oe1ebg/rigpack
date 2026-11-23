@@ -6,7 +6,8 @@
 //! errors end in their documented failure reasons, and a capture of a run parses back into a transcript. The driver
 //! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`), the packet driver replays every
 //! scenario of `conformance/toypacket/driver/` (`packet_driver.rs`), and a disconnect ends a driver session
-//! whatever the machine answers (`disconnect.rs`). With the `usb` feature, the USB packet transport and its opener run over
+//! whatever the machine answers (`disconnect.rs`). The rate search and the rate change inside a session replay the
+//! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). With the `usb` feature, the USB packet transport and its opener run over
 //! a fake backend (`usb.rs`).
 
 #![cfg(feature = "integration")]
@@ -15,6 +16,7 @@ mod disconnect;
 mod driver;
 mod harness;
 mod packet_driver;
+mod rate;
 #[cfg(feature = "usb")]
 mod usb;
 
@@ -64,7 +66,7 @@ const MODES: [Mode; 4] = [
 #[test]
 fn every_toyclone_sequence_validates_as_a_transcript() {
     let all = sequences();
-    assert_eq!(all.len(), 9);
+    assert_eq!(all.len(), 12);
     for (name, text) in &all {
         Transcript::from_json_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
     }

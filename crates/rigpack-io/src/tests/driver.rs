@@ -231,6 +231,9 @@ impl StreamTransport for Link {
         if b.knobs.borrow().fail_apply {
             return Err(IoError::Unsupported("line".into()));
         }
+        if let Control::Line(s) = &control {
+            b.radio.borrow_mut().set_line_rate(s.rate);
+        }
         b.events
             .borrow_mut()
             .push(Ev::Control(b.now.get(), control));
@@ -870,6 +873,14 @@ fn every_error_has_a_stable_code() {
             "pack",
         ),
         (DriverError::Io(IoError::Timeout), "io"),
+        (
+            DriverError::RateNotFound {
+                rates: vec![1, 2],
+                attempts: 3,
+            },
+            "rate-not-found",
+        ),
+        (DriverError::ProbeConfigure, "probe-configure"),
         (
             DriverError::BackupDigest {
                 saved: "a".into(),
@@ -1817,5 +1828,233 @@ mod packets {
         });
         written(write(&b, "edited-plain"));
         assert_eq!(b.radio.borrow().image(), edited().as_slice());
+    }
+}
+
+/// The serial rate search and the rate change inside a session (G3, R10; schema 0.3.2) against the toyclone fake
+/// radio with a line rate: it answers only at the rate the bench's line is set to.
+mod rate {
+    use super::*;
+    use rigpack_pack_toyclone::driver::{TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange};
+    use rigpack_pack_toypacket::gate::TpGate;
+
+    use crate::RateFound;
+
+    fn search<P: DriverPack + 'static>(b: &Bench) -> Result<RateFound, DriverError> {
+        let mut opener = b.clone();
+        Driver::<P>::new("toyclone", DriverOptions::default())
+            .search_rate(&mut opener, &mut b.clock())
+    }
+
+    /// The line rates applied, in order.
+    fn lines(b: &Bench) -> Vec<u32> {
+        b.events
+            .borrow()
+            .iter()
+            .filter_map(|e| match e {
+                Ev::Control(_, Control::Line(s)) => Some(s.rate),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The send times of each opened line.
+    fn send_times(b: &Bench) -> Vec<Vec<Millis>> {
+        sessions(b)
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .filter_map(|e| match e {
+                        Ev::Send(t, _) => Some(*t),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn read_frames_only(b: &Bench) {
+        let sent = b.sent();
+        assert!(!sent.is_empty());
+        for f in sent {
+            assert_eq!((f.path, f.entry.as_str()), (GatePath::Read, "rd_ident"));
+        }
+        assert_eq!(b.write_frames(), 0);
+    }
+
+    #[test]
+    fn the_search_finds_the_rate_the_radio_listens_at() {
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(12500));
+        let found = search::<TcGate>(&b).unwrap();
+        assert_eq!(
+            found,
+            RateFound {
+                rate: 12500,
+                candidate: 3,
+                attempt: 1
+            }
+        );
+        assert_eq!(b.opens().len(), 3);
+        assert_eq!(lines(&b), [19200, 25000, 12500]);
+        // two probes on each silent candidate, the second one the ident's timeout plus the pause later
+        let times = send_times(&b);
+        assert_eq!(times.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+        for t in &times[..2] {
+            assert_eq!(t[1] - t[0], 500 + 100);
+        }
+        read_frames_only(&b);
+    }
+
+    #[test]
+    fn a_radio_at_no_candidate_rate_ends_the_search_with_rate_not_found() {
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(9600));
+        let e = search::<TcGate>(&b).unwrap_err();
+        assert_eq!(e.code(), "rate-not-found");
+        assert!(
+            matches!(&e, DriverError::RateNotFound { rates, attempts: 2 } if rates == &[19200, 25000, 12500]),
+            "{e}"
+        );
+        assert_eq!(b.opens().len(), 3);
+        assert_eq!(b.sent().len(), 6);
+        read_frames_only(&b);
+    }
+
+    #[test]
+    fn a_probe_frame_outside_the_read_allowlist_ends_the_search_unsent() {
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(12500));
+        let e = search::<TcProbeWrite>(&b).unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert_eq!(b.opens().len(), 1, "no further line is opened");
+        assert!(b.sent().is_empty());
+    }
+
+    #[test]
+    fn a_probe_configure_ends_the_search_before_its_batch() {
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(19200));
+        let e = search::<TcProbeConfigure>(&b).unwrap_err();
+        assert_eq!(e.code(), "probe-configure");
+        assert!(b.sent().is_empty());
+        assert_eq!(lines(&b), [19200], "only the search's own line setting");
+    }
+
+    #[test]
+    fn a_disconnect_during_a_probe_ends_the_search_without_another_candidate() {
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![0]);
+        let e = search::<TcGate>(&b).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "probe", failure } if failure.reason == Reason::Disconnected),
+            "{e}"
+        );
+        assert_eq!(b.opens().len(), 1);
+    }
+
+    #[test]
+    fn a_pack_without_a_rate_search_never_calls_the_opener() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = search::<TpGate>(&b).unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert!(e.to_string().contains("rate_search"), "{e}");
+        untouched(&b);
+    }
+
+    #[test]
+    fn transport_faults_and_a_pack_without_a_probe_end_the_search() {
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.fail_opens = vec![1]);
+        assert_eq!(search::<TcGate>(&b).unwrap_err().code(), "io");
+        assert!(b.sent().is_empty());
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.fail_apply = true);
+        assert_eq!(search::<TcGate>(&b).unwrap_err().code(), "io");
+        assert!(b.sent().is_empty());
+        // the narrowing variant has the rate search of the pack's protocol, but no probe machine
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = search::<TcNarrowRead>(&b).unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert!(e.to_string().contains("probe"), "{e}");
+        assert!(b.sent().is_empty());
+    }
+
+    #[test]
+    fn a_rate_change_is_applied_before_the_next_frame_in_every_session() {
+        let dir = backup_dir("rate-change");
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(19200));
+        let w = written(write_with::<TcRateChange>(&b, live(&dir), edited()));
+        assert_eq!(w.reconnect_attempts, 1);
+        let all = sessions(&b);
+        assert_eq!(all.len(), 3);
+        for s in &all {
+            let at = |want: &dyn Fn(&Ev) -> bool| s.iter().position(want).unwrap();
+            let change = at(&|e| matches!(e, Ev::Send(_, f) if f.entry == "rd_rate_change"));
+            let line = at(&|e| matches!(e, Ev::Control(_, Control::Line(l)) if l.rate == 25000));
+            let block = at(&|e| matches!(e, Ev::Send(_, f) if f.entry == "rd_block"));
+            assert!(change < line && line < block, "{s:?}");
+        }
+        assert_eq!(lines(&b), [19200, 25000, 19200, 25000, 19200, 25000]);
+        assert_eq!(b.radio.borrow().image(), &edited()[..]);
+    }
+
+    #[test]
+    fn a_request_for_an_undeclared_rate_is_refused_with_nothing_of_its_batch_sent() {
+        let dir = backup_dir("rate-odd");
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(19200));
+        let e = err(write_with::<TcOddRate>(&b, live(&dir), edited()));
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert_eq!(b.sent().len(), 1, "only the ident");
+        assert_eq!(lines(&b), [19200], "no line setting after the opening one");
+        assert_eq!(b.opens().len(), 1);
+    }
+
+    #[test]
+    fn a_radio_that_does_not_switch_ends_the_session_with_a_timeout_and_no_reopen() {
+        let dir = backup_dir("rate-no-switch");
+        let b = Bench::new(
+            FakeRadio::new(held())
+                .with_line_rate(19200)
+                .ack_without_switch(),
+        );
+        let e = err(write_with::<TcRateChange>(&b, live(&dir), edited()));
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "backup", failure } if failure.reason == Reason::Timeout && failure.step == "read_block"),
+            "{e}"
+        );
+        assert_eq!(b.opens().len(), 1);
+    }
+
+    #[test]
+    fn a_disconnect_after_the_rate_change_of_the_write_session_ends_it() {
+        let dir = backup_dir("rate-drop");
+        let b = Bench::new(
+            FakeRadio::new(held())
+                .with_line_rate(19200)
+                .drop_at(DropAt::RateChange(2), Some(1)),
+        );
+        let e = err(write_with::<TcRateChange>(&b, live(&dir), edited()));
+        assert_eq!(e.code(), "write-disconnected");
+        assert_eq!(b.opens().len(), 2, "no reopen before the error");
+        let last = sessions(&b).pop().unwrap();
+        let sent_after = last
+            .iter()
+            .skip_while(|e| !matches!(e, Ev::Send(_, f) if f.entry == "rd_rate_change"))
+            .filter(|e| matches!(e, Ev::Send(..)))
+            .count();
+        assert_eq!(sent_after, 1, "nothing is sent after the disconnect");
+        assert_eq!(b.block_writes(), 0);
     }
 }

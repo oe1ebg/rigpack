@@ -574,6 +574,36 @@ mod gate_rules {
     }
 
     #[test]
+    fn the_rate_change_request_is_admitted_on_the_read_path_and_no_deny_entry_refuses_it() {
+        let request = TcHooks.rate_change_request(25000).unwrap();
+        assert_eq!(request, b"TCRATE 25000\r\n");
+        for path in [GatePath::Read, GatePath::Write] {
+            assert_eq!(admit(path, &request), "rd_rate_change");
+        }
+        let rules: serde_json::Value =
+            serde_json::from_str(<TcGate as rigpack_proto::GatePack>::PROTOCOL).unwrap();
+        let entry = rules["read_allowlist"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "rd_rate_change")
+            .unwrap();
+        assert_eq!(entry["match"]["kind"], "literal");
+        // another rate is not admitted on either path
+        for path in [GatePath::Read, GatePath::Write] {
+            let other = TcHooks.rate_change_request(12500).unwrap();
+            assert_eq!(refuse(path, &[], &other), Refusal::NotAdmitted { path });
+        }
+        // the machines with the rate-change step send exactly the admitted request after the ident
+        let mut m = crate::proto::clone_read_rate().unwrap();
+        m.start(0);
+        let after_ident = m.feed(b"TCOK TC1A\r\n", 1);
+        assert_eq!(first_send(&after_ident), request);
+        let next = m.feed(crate::proto::RATE_ACK, 2);
+        assert!(matches!(&next[0], Action::Configure(t) if t.rate == 25000));
+    }
+
+    #[test]
     fn set_forms_outside_the_write_set_and_other_frames_are_refused() {
         for path in [GatePath::Read, GatePath::Write] {
             // an unknown key, a backlight code outside the enum (the refinement), a value out of range
@@ -1103,5 +1133,85 @@ mod driver_pack {
         }
         assert_eq!(radio.answer(b"TC?\r\n").unwrap(), b"TCOK TC1A\r\n");
         assert_eq!(radio.answer(b"TCEND\r\n").unwrap(), b"TCDONE\r\n");
+        // an undeclared rate is not answered; without the line-rate opt-in the declared one is acknowledged
+        assert_eq!(radio.answer(b"TCRATE 50000\r\n"), None);
+        assert_eq!(radio.answer(b"TCRATE 25000\r\n").unwrap(), b"TCRATE OK\r\n");
+        assert_eq!(radio.line_rate(), None);
+    }
+
+    // ---------------------------------------------------------------- line rate (schema 0.3.2)
+
+    #[test]
+    fn a_radio_with_a_line_rate_is_silent_at_any_other_rate() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).with_line_rate(19200);
+        assert_eq!(radio.line_rate(), Some(19200));
+        assert_eq!(radio.answer(b"TC?\r\n"), None, "no line set yet");
+        radio.set_line_rate(25000);
+        assert_eq!(radio.answer(b"TC?\r\n"), None);
+        radio.set_line_rate(19200);
+        assert_eq!(radio.answer(b"TC?\r\n").unwrap(), b"TCOK TC1A\r\n");
+    }
+
+    #[test]
+    fn the_radio_switches_on_the_declared_request_and_a_reopen_puts_it_back() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).with_line_rate(19200);
+        assert!(radio.reopen());
+        radio.set_line_rate(19200);
+        // acknowledged at the old rate, then the radio listens at the declared rate only
+        assert_eq!(radio.answer(b"TCRATE 25000\r\n").unwrap(), b"TCRATE OK\r\n");
+        assert_eq!(radio.line_rate(), Some(25000));
+        assert_eq!(radio.answer(b"TC?\r\n"), None);
+        radio.set_line_rate(25000);
+        assert!(radio.answer(b"TC?\r\n").is_some());
+        assert!(radio.reopen());
+        assert_eq!(radio.line_rate(), Some(19200));
+        radio.set_line_rate(25000);
+        assert_eq!(radio.answer(b"TC?\r\n"), None);
+    }
+
+    #[test]
+    fn the_rate_change_injections_keep_the_rate_or_drop_the_radio() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"))
+            .with_line_rate(19200)
+            .ack_without_switch();
+        radio.set_line_rate(19200);
+        assert!(radio.answer(b"TCRATE 25000\r\n").is_some());
+        assert_eq!(radio.line_rate(), Some(19200));
+        let mut radio = FakeRadio::new(blank(b"TC1A"))
+            .with_line_rate(19200)
+            .drop_at(DropAt::RateChange(2), None);
+        radio.set_line_rate(19200);
+        assert!(radio.answer(b"TCRATE 25000\r\n").is_some());
+        assert!(
+            radio.connected(),
+            "only the second rate change drops the radio"
+        );
+        assert!(radio.reopen());
+        radio.set_line_rate(19200);
+        assert_eq!(radio.answer(b"TCRATE 25000\r\n").unwrap(), b"TCRATE OK\r\n");
+        assert!(!radio.connected());
+        assert!(!radio.reopen());
+    }
+
+    #[test]
+    fn a_rate_change_read_needs_the_new_line_and_the_probe_answers() {
+        use crate::driver::TcRateChange;
+        let base = blank(b"TC1A");
+        let mut radio = FakeRadio::new(base.clone()).with_line_rate(19200);
+        radio.set_line_rate(19200);
+        let mut m = TcRateChange::read_machine(&id(&base)).unwrap();
+        // the run loop of this module applies no line setting: the radio is silent after it switched
+        let (end, _) = run(&mut *m, &mut radio);
+        assert!(
+            matches!(&end, Action::Failed(f) if f.reason == Reason::Timeout && f.step == "read_block"),
+            "{end:?}"
+        );
+        assert_eq!(radio.line_rate(), Some(25000));
+        let mut probe = TcGate::probe_machine().unwrap();
+        let mut radio = FakeRadio::new(base);
+        assert_eq!(
+            run(&mut *probe, &mut radio).0,
+            Action::Done(Outcome::Completed)
+        );
     }
 }

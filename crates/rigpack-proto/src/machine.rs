@@ -1,6 +1,6 @@
 //! The [`Machine`] trait and what the two machine kinds share ([`Core`]).
 
-use crate::action::{Action, Failure, Millis, Outcome, Reason};
+use crate::action::{Action, Failure, Millis, Outcome, Reason, TransportSettings};
 use crate::error::Result;
 use crate::framer::{framer_for, Framer};
 use crate::plan::{FramingDef, Protocol};
@@ -12,7 +12,8 @@ use crate::plan::{FramingDef, Protocol};
 /// `Failed`; every call after that returns no action.
 pub trait Machine {
     /// Begin the run. Emits `Configure` (the spec's serial settings, when it declares a serial transport) before the
-    /// first `Send`.
+    /// first `Send`. Later, a `Configure` comes only directly after an accepted rate-change answer, before the next
+    /// `Send` (the order rule of [`Action`]).
     fn start(&mut self, now: Millis) -> Vec<Action>;
     /// Bytes arrived. Chunking does not matter: the machine buffers an incomplete frame.
     fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action>;
@@ -117,6 +118,14 @@ impl Core {
     pub fn configure(&self, out: &mut Vec<Action>) {
         if let Some(t) = &self.protocol.transport {
             out.push(Action::Configure(t.clone()));
+        }
+    }
+
+    /// Emit `Configure` with the protocol's serial settings and `rate` (after an accepted rate change). A protocol
+    /// without a serial transport emits nothing; the block-clone machine refuses a rate change without one.
+    pub fn configure_rate(&self, out: &mut Vec<Action>, rate: u32) {
+        if let Some(t) = &self.protocol.transport {
+            out.push(Action::Configure(TransportSettings { rate, ..t.clone() }));
         }
     }
 

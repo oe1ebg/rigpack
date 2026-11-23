@@ -1,6 +1,8 @@
 //! The driver against every recorded driver scenario of `conformance/toyclone/driver/` (SPEC R10, R16): each
 //! scenario's transcripts, in order, are the lines a fake opener hands out; the driver writes the scenario's image
-//! with the toyclone driver pack and ends with the scenario's expected result, in every delivery mode.
+//! with the toyclone driver pack and ends with the scenario's expected result, in every delivery mode. The scenarios
+//! of the rate search and the rate change (`rate_*`) need their own entry point or pack variant: `rate.rs` replays
+//! them.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,7 +16,7 @@ use rigpack_proto::{GatePath, Millis};
 use super::root;
 
 /// A virtual clock: it only counts.
-struct Counted(Millis);
+pub(crate) struct Counted(pub(crate) Millis);
 
 impl Clock for Counted {
     fn sleep(&mut self, ms: Millis) {
@@ -22,8 +24,16 @@ impl Clock for Counted {
     }
 }
 
-/// The scenarios named by the manifest: scenario -> its transcripts in file order (name, document).
+/// The scenarios named by the manifest: scenario -> its transcripts in file order (name, document). Without the
+/// scenarios of the rate search and the rate change, which [`all_scenarios`] includes.
 fn scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
+    let mut all = all_scenarios();
+    all.retain(|name, _| !name.starts_with("rate_"));
+    all
+}
+
+/// Every scenario named by the manifest.
+pub(crate) fn all_scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
     let mut out: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
@@ -43,7 +53,7 @@ fn scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
     out
 }
 
-fn path_of(doc: &Value) -> GatePath {
+pub(crate) fn path_of(doc: &Value) -> GatePath {
     match doc["driver"]["path"].as_str() {
         Some("write") => GatePath::Write,
         _ => GatePath::Read,

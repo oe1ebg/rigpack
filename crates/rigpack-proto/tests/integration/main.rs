@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use rigpack_pack_toyclone::proto::{clone_read, clone_write, live_get, live_set};
+use rigpack_pack_toyclone::proto::{
+    clone_read, clone_read_rate, clone_write, live_get, live_set, probe,
+};
 use rigpack_proto::{Action, Machine, Outcome};
 
 fn root() -> PathBuf {
@@ -42,6 +44,8 @@ fn machine(seq: &Value) -> Box<dyn Machine> {
     let inputs = &seq["inputs"];
     match seq["machine"].as_str().unwrap() {
         "clone_read" => Box::new(clone_read().unwrap()),
+        "clone_read_rate" => Box::new(clone_read_rate().unwrap()),
+        "probe" => Box::new(probe().unwrap()),
         "clone_write" => Box::new(
             clone_write(
                 &file(inputs["radio_holds"].as_str().unwrap()),
@@ -222,7 +226,14 @@ fn the_error_sequences_end_in_their_recorded_failure() {
     codes.sort();
     assert_eq!(
         codes,
-        ["checksum", "disconnected", "nak", "short-answer", "timeout"]
+        [
+            "checksum",
+            "disconnected",
+            "nak",
+            "short-answer",
+            "timeout",
+            "timeout"
+        ]
     );
 }
 
@@ -267,7 +278,13 @@ fn a_changed_byte_in_an_expected_frame_fails_the_replay() {
 #[test]
 fn the_clone_sequences_carry_operator_hints() {
     let spec = json_file(&root().join("../../packs/toyclone/spec/protocol.json"));
-    for key in ["clone_read", "clone_write"] {
+    for key in [
+        "clone_read",
+        "clone_write",
+        "probe",
+        "clone_read_rate",
+        "clone_write_rate",
+    ] {
         let seq = spec["sequences"]
             .as_array()
             .unwrap()

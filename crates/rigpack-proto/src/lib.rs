@@ -8,13 +8,17 @@
 //!   sequences, the block plan and the live items.
 //! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0; since 0.3.1 a pack may have it
 //!   without a serial `transport`).
-//! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code).
+//! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code), with an optional rate change
+//!   after `ident` and a probe run that sends only the ident (schema 0.3.2).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
 //!
 //! * [`Action::Configure`]: the serial settings of the spec; emitted once at the start, before the first `Send`, and
-//!   only when the spec declares a serial transport (a pack with only a `usb` object has none, schema 0.3.1).
+//!   only when the spec declares a serial transport (a pack with only a `usb` object has none, schema 0.3.1). A
+//!   probe run ([`BlockClone::probe`]) emits none. After the first `Send` a `Configure` comes only directly after an
+//!   accepted rate-change answer (schema 0.3.2): the spec's settings with the new rate, first in its batch, before the
+//!   next `Send`.
 //! * [`Action::Send`]: frame bytes. Every `Send` is followed in the same list by a [`Action::Wait`] whose deadline
 //!   is `now` plus the step's timeout from the spec.
 //! * [`Action::Progress`]: step, done, total; before the `Send` of the next step.
@@ -61,7 +65,10 @@ pub use gate::{
 };
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
-pub use plan::{Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol};
+pub use plan::{
+    Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol, RateChange, RateSearch,
+    RATE_CHANGE_STEP,
+};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 

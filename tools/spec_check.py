@@ -306,6 +306,40 @@ def check_protocol(proto, where, problems):
     for problem in protocol_gate.problems(proto):
         problems.append('%s: %s' % (at, problem))
     check_usb(proto.get('usb'), at, problems)
+    check_rates(proto, at, problems)
+
+
+RATE_CHANGE_STEP = 'rate_change'
+MAX_RATES = 16
+
+
+def check_rates(proto, at, problems):
+    """rate_search and rate_change of protocol.json (schema 0.3.2), the refusals of rigpack-proto: the probe names a
+    sequence whose first step is ident, a rate search needs a serial transport, the rate-change step exists, and a
+    sequence uses the step rate_change only when the file has a rate_change object."""
+    sequences = {q['key']: q for q in proto.get('sequences', []) if isinstance(q, dict) and 'key' in q}
+    search = proto.get('rate_search')
+    if isinstance(search, dict):
+        if len(search.get('rates', [])) > MAX_RATES:
+            problems.append('%s: rate_search: rates has %d candidates, at most %d are allowed'
+                            % (at, len(search['rates']), MAX_RATES))
+        probe = sequences.get(search.get('probe'))
+        if probe is None:
+            problems.append('%s: rate_search: probe %s names no sequence' % (at, search.get('probe')))
+        elif probe.get('steps', [None])[:1] != ['ident']:
+            problems.append('%s: rate_search: the probe sequence %s does not start with the step ident'
+                            % (at, search.get('probe')))
+        if 'transport' not in proto:
+            problems.append('%s: rate_search: a rate search needs a serial transport' % at)
+    change = proto.get('rate_change')
+    if isinstance(change, dict):
+        if change.get('step') not in {s.get('key') for s in proto.get('steps', [])}:
+            problems.append('%s: rate_change: step %s names no step' % (at, change.get('step')))
+    else:
+        for key, q in sequences.items():
+            if RATE_CHANGE_STEP in q.get('steps', []):
+                problems.append('%s: sequence %s uses the step %s, but the file has no rate_change object'
+                                % (at, key, RATE_CHANGE_STEP))
 
 
 def check_usb(usb, at, problems):

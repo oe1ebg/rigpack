@@ -204,12 +204,15 @@ refuses (`SecretsSource::Refuse`). toyclone marks the lock code in the settings 
   one answer) and the `sequences` (ordered step lists, `block_clone` or `live_memory`). From schema 0.2.0 the same file
   holds the gate rules and the image write policy (section 9).
 - **Hooks**, in code: for a block clone, `BlockHooks` (ident request and check, block read request and answer with its
-  checksum, block write frame and ack, optional end frame); for live memory, `ItemHooks` (value encode and decode).
+  checksum, block write frame and ack, optional end frame, and from schema 0.3.2 the optional rate change:
+  `rate_change_request(rate) -> Option<Vec<u8>>` and `check_rate_change(answer)`, by default none and accepting); for
+  live memory, `ItemHooks` (value encode and decode).
   The pack exposes public constructors for its machines (`proto::clone_read`, `clone_write`, `live_get`, `live_set` in
   toyclone). The `Pack` trait does not change in this change: `Pack::machines()` (ADR 0008) would make `rigpack-codec`
   depend on `rigpack-proto`, so it comes with the gate.
 
-The actions, in order: `Configure` (the serial settings, once, before the first `Send`), `Send` (frame bytes, always
+The actions, in order: `Configure` (the serial settings, once, before the first `Send`; after that only directly after
+an accepted rate-change answer, first in its batch and before the next `Send`), `Send` (frame bytes, always
 followed by a `Wait` with the deadline `now` plus the step's timeout), `Progress` (step, done, total), `SaveBackup` (the
 write run's full backup image, before the first block write), and exactly one `Done` or `Failed` at the end. After that
 the machine returns nothing.
@@ -272,6 +275,29 @@ JSON); `in_buffer_size` is at least 1. `zero_length_packets` and `reset_on_start
 `reenumeration` the opener makes one search. If the radio's USB bridge needs more than configuration, claim and reset,
 the product or pack supplies a `UsbAdapter` at compile time; the kit has no bridge-chip adapter.
 
+### Rate search and rate change (schema 0.3.2)
+
+`protocol.schema.json` 0.3.2 is an additive step of 0.3.1: 0.3.0 and 0.3.1 dictionaries stay valid. It adds two
+optional objects, each with `evidence`, `source` and an optional `doc`:
+
+- `rate_search`: `rates` (1 to 16 unique rates, tried in order), `probe` (the key of a block-clone sequence whose first
+  step is `ident`), `attempts` (1 to 10 probes per candidate) and `pause_ms` (the wait before each repeated probe). The
+  driver's `Driver::search_rate` runs it (`docs/SAFETY.md`). It needs a serial `transport`.
+- `rate_change`: `step` (the key of the rate-change step) and `rate` (the new rate). A read or write sequence may have
+  that step after `ident`: the machine sends the hooks' `rate_change_request(rate)`, checks the answer with
+  `check_rate_change`, and after an accepted answer emits `Configure` with the spec's settings and the new rate before
+  the next `Send`. The machine refuses to build such a sequence without a serial transport or without a request from the
+  hooks.
+
+The loaders (`rigpack-proto`, `tools/spec_check.py`) refuse, naming the key or id: a `probe` that names no sequence; a
+probe sequence whose first step is not `ident`; `rate_search` in a file without a serial `transport`; more than 16
+rates; a sequence that uses the step `rate_change` when the file has no `rate_change` object; a `rate_change.step` that
+names no step.
+
+The probe machine reaches the driver through `DriverPack::probe_machine()` (section 10); the kit's
+`BlockClone::probe(protocol, sequence, hooks)` runs only the `ident` of a sequence, emits no `Configure` and ends with
+`Done(Completed)` on an accepted answer.
+
 ### The made-up protocol of toyclone
 
 `packs/toyclone/spec/protocol.json` defines it; this is a description, not a second definition. The serial line is
@@ -283,12 +309,18 @@ a refusal with another kind byte. An optional end frame closes the clone. The li
 `volume`, `squelch` and `backlight` have a get and a set form, a refusal is `ERR`. Every byte value, text, rate and
 timeout is invented.
 
+Schema 0.3.2 adds a made-up rate search and rate change: the candidates 19200, 25000 and 12500, two probes per
+candidate 100 ms apart, with the `probe` sequence (the ident only); the step `rate_change` on the ident framing, whose
+request `TCRATE 25000` (CR LF) is answered `TCRATE OK` at the old rate, after which the line runs at 25000; and the
+sequences `clone_read_rate` and `clone_write_rate`, which have that step after the ident. One `read_allowlist` literal,
+`rd_rate_change`, admits that one request; no deny entry matches it, and a request for any other rate is refused.
+
 ### Recorded sequences
 
 `conformance/toyclone/proto/<name>.json`, made by `tools/make_fixtures.py` from its own facts. Layout of a file:
 
 - `name`, `description`, `schema_version`;
-- `machine`: `clone_read`, `clone_write`, `live_get` or `live_set`;
+- `machine`: `clone_read`, `clone_write`, `live_get`, `live_set`, `probe` or `clone_read_rate`;
 - `inputs`: `image` and `radio_holds` (clone write, paths relative to `conformance/toyclone/`), `keys` (live get) or
   `pairs` (live set);
 - `events`, in order: `{"send": hex}` (a frame the machine must send), `{"recv": hex, "at": ms}` (bytes that arrive, one
@@ -298,8 +330,8 @@ timeout is invented.
 
 A replay must send exactly the recorded frames, each only after the recorded input before it, and reach the outcome,
 whether the chunks are replayed as recorded or one byte at a time. The sequences are `clone_read`, `clone_write`,
-`live_get`, `live_set` and the error cases `error_timeout`, `error_nak`, `error_short_answer`, `error_checksum` and
-`error_disconnect`.
+`live_get`, `live_set`, `probe`, `clone_read_rate_change` and the error cases `error_timeout`, `error_nak`,
+`error_short_answer`, `error_checksum`, `error_disconnect` and `error_rate_change_no_answer`.
 
 ## 9. The gate and the image write policy
 
@@ -382,6 +414,9 @@ associated functions only (no run-time value):
   announced value. A bound only narrows: a larger value, or a bound the pack's `session` lacks, ends the write session
   before the announcing frame is sent (`announced-bound`). Read the value from the frame's own bytes, so the narrowed
   bound and what the radio receives cannot disagree; return `None` for every other frame.
+- `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
+  0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted answer.
+  `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.
 
 The driver gates every frame on the path of its session (backup and read-back: read; write: write), so the
 pack's rules decide what reaches the radio. `Driver::write` runs the sessions over a stream transport and an
@@ -398,14 +433,20 @@ and the size of the model's layout (1734 for layout `a`, 3334 for layout `b`); t
 write machine the `clone_write` sequence; the session targets the model and sets the bound `image_length` to the image
 size of the block plan; the regions are those of the layout of `tc_image` (the spare region of layout `a` has the
 volatile range `idle_counter`). The protocol has one block plan (layout `a`), so a radio of layout `b` is read with it
-and the driver's size check refuses the write. With the feature `testkit` two variants serve the driver's tests:
-`TcNarrowRead` (a session whose bound refuses block reads above 512) and `TcTamperedBackup` (a write machine that
-reports a changed backup).
+and the driver's size check refuses the write. The probe machine is `proto::probe`. With the feature `testkit`
+variants serve the driver's tests: `TcNarrowRead` (a session whose bound refuses block reads above 512),
+`TcTamperedBackup` (a write machine that reports a changed backup), `TcSendAfterDisconnect`, `TcRateChange` (read and
+write machines of `clone_read_rate` and `clone_write_rate`), `TcOddRate` (machines that ask for a rate no gate entry
+admits), `TcProbeWrite` (a probe that sends the end frame of a write) and `TcProbeConfigure` (a probe that emits
+`Configure`).
 
 `packs/toyclone/src/fake_radio.rs` is a stateful, sans-IO fake TC-1: it holds an image, answers the block clone and
 applies writes, and can change its model or firmware, change a byte between two reads, corrupt a byte or alter a
-volatile byte after a write, and drop (at a block write or after the write) and come back after a number of reopen
-attempts, or never. The recorded driver scenarios are in `conformance/toyclone/driver/` (one directory per scenario,
+volatile byte after a write, and drop (at a block write, after the write or after the n-th rate-change acknowledgement)
+and come back after a number of reopen attempts, or never. With `with_line_rate(rate)` it answers only while the rate
+its bench reports (`set_line_rate`, on each `Control::Line`) equals its own; it acknowledges the declared rate-change
+request at the old rate and then switches, a reopen puts it back to its base rate, and `ack_without_switch()` keeps the
+old rate. Without the opt-in it ignores line rates. The recorded driver scenarios are in `conformance/toyclone/driver/` (one directory per scenario,
 one transcript per line the driver opens).
 
 ## 11. The toypacket pack: run-time tables and a sealed container

@@ -134,10 +134,10 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 | jayt change | Kind | Decision |
 | --- | --- | --- |
 | `spec.rs`: the dictionaries are embedded by a separate spec crate | structure | Not needed: rigpack embeds one `Spec` per pack already (`embed_spec!`). |
-| `spec.rs`: operator hints on protocol sequences (what the person at the radio does, in order) | radio-neutral | Planned: capability P17, protocol schema, K2. |
+| `spec.rs`: operator hints on protocol sequences (what the person at the radio does, in order) | radio-neutral | Ported: capability P17 (the `hints` of a sequence, protocol schema 0.3.0 and later), covered by `the_clone_sequences_carry_operator_hints`. |
 | `lib.rs`: import returns notes next to the bytes | radio-neutral | Planned with F18 (conversion with notes), K3. |
 | field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Ported: capability F23, fields schema 0.1.2; the read-back compare (R10) uses it in K2. |
-| `protocol.schema.json`: operator hints | radio-neutral | Planned with P17, K2. |
+| `protocol.schema.json`: operator hints | radio-neutral | Ported: P17, the optional `hints` of a sequence, covered by `the_clone_sequences_carry_operator_hints`. |
 | `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Ported: the detect and check-report shapes as kit schemas `detect.schema.json` and `check_report.schema.json` 0.1.0, with `ok` (no error finding) added to the check report. Left out: `image_state` and `sd_kind` (radio-specific; the general form is the `attributes` map), the CLI line shapes with `file` (R13, K3), the absent-key-as-null convention and the strict-mode meaning of `ok` (binding API, R12, K3). Planned: `binding_api`, diff, dump, info, convert, build result, machine results and MCP results (R12, K3). |
 
 ## Comms layer (K2)
@@ -184,7 +184,7 @@ the driver in part 4.
 
 - The per-radio session modules (one per radio family). They are radio-specific; the generic parts are in the machine kinds above.
 - `protocol/gate.rs` and the image-level write policy: deferred to the gate change (SPEC R9). Until then no gate key is accepted in `protocol.json`.
-- The operator hints of the sequences (capability P17) and the rate search and rate change (P6): later parts of K2.
+- The operator hints of the sequences (capability P17) are ported (the `hints` of a sequence); the rate search and the rate change in a session (P6) were built in K2 part 7, with no jayt source (schema 0.3.2, `Driver::search_rate`).
 - `live.rs` of jayt-serial (the live session): planned, with the live set through the driver. `driver.rs`, `backup.rs`, `identity.rs` and `plans.rs` are mapped above (part 4, `crates/rigpack-io/src/driver`, a safety path).
 - All jayt tests that use a real-radio spec or fixture.
 

@@ -67,3 +67,12 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 
 The settings come from the optional `usb` object of `protocol.json` (schema 0.3.0, `UsbSettings` in `rigpack-proto`).
+
+## Serial rate search and rate change
+
+`Driver::search_rate` (`rigpack-io`, `driver/search.rs`) finds the line rate of a radio from the pack's optional
+`rate_search` (schema 0.3.2): one line per candidate rate, a bounded number of probes from `DriverPack::probe_machine`
+on each, every probe frame on the read-path gate of the empty session. Inside a session a block-clone machine may change
+the rate after its ident (`rate_change`): the order rule of `Action` then allows one `Configure` after the first `Send`,
+directly after the accepted rate-change answer and before the next `Send`, and the session loop applies it in batch
+order (`docs/SAFETY.md`).

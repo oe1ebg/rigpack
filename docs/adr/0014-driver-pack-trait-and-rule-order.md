@@ -86,6 +86,13 @@ frame is sent (`announced-bound`, naming the bound, the value and the limit); th
 anyway. The narrowing lasts for that write session; the backup and the read-back use the static session. The gate
 itself is unchanged.
 
+**Rate search and mid-session rate change (schema 0.3.2).** `Driver::search_rate` is a separate entry point, outside
+this rule order: one line per candidate of the pack's `rate_search`, each set to the candidate, a bounded number of
+probes from `DriverPack::probe_machine` on each, every probe frame on the read-path gate of the empty session; it ends
+with the rate found, `rate-not-found` or `probe-configure`. Inside a session the order rule for `Configure` widens by
+one case: after the first `Send`, a `Configure` comes only directly after an accepted rate-change answer, before the
+next `Send`; the session loop applies it in batch order and retries nothing.
+
 ## Consequences
 
 - Good: a pack adds its radio to the driver with five associated functions and no run-time input; the rule order and

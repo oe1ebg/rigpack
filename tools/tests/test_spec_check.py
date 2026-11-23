@@ -428,9 +428,9 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_0_and_has_no_usb_object(tree):
+def test_toyclone_declares_0_3_2_and_has_no_usb_object(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.0' and 'usb' not in doc
+    assert doc['schema_version'] == '0.3.2' and 'usb' not in doc
 
 
 def test_a_valid_usb_object_passes(tree):
@@ -464,7 +464,7 @@ def test_the_explicit_usb_check_names_each_member():
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.1' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.2' in x
                for x in problems_of(tree))
 
 
@@ -472,10 +472,10 @@ def test_a_protocol_needs_a_serial_transport_or_usb_settings(tree):
     """Schema 0.3.1: `transport` is optional when `usb` is present; with neither the schema refuses the file."""
     toyclone = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
     assert 'transport' in toyclone and 'usb' not in toyclone
-    edit_dictionary(tree, 'protocol.json', lambda d: d.pop('transport'))
+    edit_dictionary(tree, 'protocol.json', lambda d: (d.pop('transport'), d.pop('rate_search')))
     found = problems_of(tree)
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in found), found
-    # usb alone is enough
+    # usb alone is enough (without a rate search, which needs a serial transport)
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(usb=load(ROOT / 'packs' / 'toypacket' / 'spec'
                                                                        / 'protocol.json')['usb']))
     assert problems_of(tree) == []
@@ -486,3 +486,74 @@ def test_a_packet_sequence_is_a_valid_kind_and_an_unknown_kind_is_not(tree):
     assert problems_of(tree) == []
     edit_dictionary(tree, 'protocol.json', lambda d: d['sequences'][0].update(kind='stream'))
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
+
+
+# ------------------------------------------------------------------------ rate search and rate change (0.3.2)
+
+def test_the_0_3_0_and_0_3_1_dictionaries_still_pass(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.3.0'))
+    assert problems_of(tree) == []
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.3.1'))
+    assert problems_of(tree) == []
+
+
+def rate_problems(tree, fn):
+    edit_dictionary(tree, 'protocol.json', fn)
+    return [x for x in problems_of(tree) if 'protocol.json' in x]
+
+
+def test_a_probe_that_names_no_sequence_is_refused(tree):
+    found = rate_problems(tree, lambda d: d['rate_search'].update(probe='nope'))
+    assert found == ['toyclone/protocol.json: rate_search: probe nope names no sequence'], found
+
+
+def test_a_probe_sequence_must_start_with_the_ident(tree):
+    found = rate_problems(tree, lambda d: d['rate_search'].update(probe='live_get'))
+    assert found == ['toyclone/protocol.json: rate_search: the probe sequence live_get does not start with the step '
+                     'ident'], found
+
+
+def test_a_rate_search_needs_a_serial_transport(tree):
+    usb = load(ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json')['usb']
+    found = rate_problems(tree, lambda d: (d.pop('transport'), d.update(usb=usb)))
+    assert found == ['toyclone/protocol.json: rate_search: a rate search needs a serial transport'], found
+
+
+def test_a_rate_search_has_at_most_sixteen_candidates(tree):
+    found = rate_problems(tree, lambda d: d['rate_search'].update(rates=[1200 * n for n in range(1, 18)]))
+    assert found == ['toyclone/protocol.json: rate_search: rates has 17 candidates, at most 16 are allowed'], found
+    assert rate_problems(tree, lambda d: d['rate_search'].update(rates=[1200 * n for n in range(1, 17)])) == []
+
+
+def test_a_sequence_with_the_rate_change_step_needs_the_rate_change_object(tree):
+    found = rate_problems(tree, lambda d: d.pop('rate_change'))
+    assert found == ['toyclone/protocol.json: sequence clone_read_rate uses the step rate_change, but the file has '
+                     'no rate_change object',
+                     'toyclone/protocol.json: sequence clone_write_rate uses the step rate_change, but the file has '
+                     'no rate_change object'], found
+
+
+def test_a_rate_change_that_names_no_step_is_refused(tree):
+    found = rate_problems(tree, lambda d: d['rate_change'].update(step='nope'))
+    assert found == ['toyclone/protocol.json: rate_change: step nope names no step'], found
+
+
+@pytest.mark.parametrize('edit', [
+    lambda d: d['rate_search'].update(rates=[]),
+    lambda d: d['rate_search'].update(rates=[19200, 19200]),
+    lambda d: d['rate_search'].update(attempts=11),
+    lambda d: d['rate_search'].update(attempts=0),
+    lambda d: d['rate_search'].update(pause_ms=-1),
+    lambda d: d['rate_change'].update(rate=0),
+    lambda d: d['rate_change'].update(surprise=1),
+])
+def test_the_schema_bounds_of_the_rate_objects(tree, edit):
+    found = rate_problems(tree, edit)
+    assert any('does not follow protocol.schema.json' in x for x in found), found
+
+
+def test_the_explicit_rate_check_skips_what_the_schema_refuses():
+    found = []
+    sc.check_rates({'rate_search': 'x', 'rate_change': 'y', 'sequences': [{'key': 'a', 'steps': ['ident']}]}, 'p',
+                   found)
+    assert found == []

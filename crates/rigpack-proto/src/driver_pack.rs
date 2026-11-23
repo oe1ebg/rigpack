@@ -9,10 +9,14 @@
 //! A pack whose write session announces a length (a transfer length, say) can tell the driver through
 //! [`DriverPack::announced`]. The driver then narrows that session bound for the rest of the write session (ADR 0012,
 //! ADR 0014): a bound only narrows, never widens, and a bound the static session lacks is never added.
+//!
+//! A pack whose protocol declares a serial rate search (schema 0.3.2) supplies the probe machine of its search through
+//! [`DriverPack::probe_machine`]. The driver runs it on a line it has set to each candidate rate, behind the read-path
+//! gate built with the empty session: the identity of the radio is not known before the probe answers.
 
 use rigpack_spec::Region;
 
-use crate::error::Result;
+use crate::error::{ProtoError, Result};
 use crate::gate::{GatePack, Session};
 use crate::machine::Machine;
 use crate::write_policy::ApprovedImage;
@@ -51,5 +55,15 @@ pub trait DriverPack: GatePack {
     /// the bytes of each frame the gate admitted, in order. The default announces nothing.
     fn announced(_frame: &[u8]) -> Option<(&'static str, u64)> {
         None
+    }
+
+    /// The probe machine of the pack's serial rate search: it sends the ident of the probe sequence and ends with
+    /// `Done` on an accepted answer. It emits no `Configure` (the driver sets the line to each candidate). The default
+    /// is a pack error: the pack has no probe.
+    fn probe_machine() -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "rate_search".to_string(),
+            message: "the pack has no probe machine".to_string(),
+        })
     }
 }

@@ -1,0 +1,37 @@
+{
+ "description": "The radio acknowledges the rate change but does not switch: no answer to the first block read at the new rate.",
+ "events": [
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "at": 5,
+   "recv": "54434f4b20544331410d0a"
+  },
+  {
+   "send": "5443524154452032353030300d0a"
+  },
+  {
+   "at": 10,
+   "recv": "544352415445204f4b0d0a"
+  },
+  {
+   "send": "520000010053"
+  },
+  {
+   "tick": 811
+  }
+ ],
+ "inputs": {},
+ "machine": "clone_read_rate",
+ "name": "error_rate_change_no_answer",
+ "outcome": {
+  "failed": {
+   "address": 0,
+   "key": null,
+   "reason": "timeout",
+   "step": "read_block"
+  }
+ },
+ "schema_version": "0.1.0"
+}

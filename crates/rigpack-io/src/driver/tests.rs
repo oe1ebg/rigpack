@@ -322,3 +322,32 @@ fn without_a_disconnect_the_read_back_follows_the_reconnect_as_before() {
     assert_eq!(lines.last(), Some(&3));
     assert_eq!(b.radio.borrow().image(), edited().as_slice());
 }
+
+#[test]
+fn a_disconnect_during_a_probe_of_the_rate_search_ends_the_search_on_the_read_path() {
+    // the radio ignores line rates here: the first probe would be answered, but the line goes away on its receive
+    let bench = Bench::new(Some(Cut::Recv { open: 1, send: 1 }));
+    let mut opener = bench.clone();
+    let e = Driver::<TcGate>::new("toyclone", DriverOptions::default())
+        .search_rate(&mut opener, &mut Clocked(Rc::clone(&bench.now)))
+        .unwrap_err();
+    assert!(
+        matches!(&e, DriverError::MachineFailed { session: "probe", failure } if failure.reason == Reason::Disconnected),
+        "{e}"
+    );
+    assert_eq!(bench.opens.get(), 1, "no other candidate is opened");
+    assert_eq!(bench.write_frames(), 0);
+    bench.nothing_after_cut();
+}
+
+#[test]
+fn a_probe_that_answers_on_the_first_line_ends_the_search_there() {
+    let bench = Bench::new(None);
+    let mut opener = bench.clone();
+    let found = Driver::<TcGate>::new("toyclone", DriverOptions::default())
+        .search_rate(&mut opener, &mut Clocked(Rc::clone(&bench.now)))
+        .unwrap();
+    assert_eq!((found.rate, found.candidate, found.attempt), (19200, 1, 1));
+    assert_eq!(bench.opens.get(), 1);
+    assert_eq!(bench.received.borrow().as_slice(), [(1, GatePath::Read)]);
+}

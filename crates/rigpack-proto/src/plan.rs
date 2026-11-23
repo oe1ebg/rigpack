@@ -164,10 +164,43 @@ struct PlanDef {
     write: Vec<RangeDef>,
 }
 
+/// A serial rate search (schema 0.3.2): the candidate rates, tried in order, the probe sequence, the probes per
+/// candidate and the pause before each repeated probe.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RateSearch {
+    /// The candidate rates, in order.
+    pub rates: Vec<u32>,
+    /// The key of the probe sequence (its first step is `ident`).
+    pub probe: String,
+    /// Probes per candidate.
+    pub attempts: u32,
+    /// The pause before each repeated probe, in milliseconds on the caller's clock.
+    pub pause_ms: Millis,
+}
+
+/// A rate change inside a session (schema 0.3.2): the step whose frame asks for the new rate, and that rate.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RateChange {
+    /// The key of the rate-change step.
+    pub step: String,
+    /// The new rate.
+    pub rate: u32,
+}
+
+/// The most candidate rates a rate search may have.
+pub const MAX_RATES: usize = 16;
+
+/// The step key the kit's block-clone machine knows as the rate change.
+pub const RATE_CHANGE_STEP: &str = "rate_change";
+
 #[derive(Deserialize)]
 struct File {
     #[serde(default)]
     transport: Option<TransportSettings>,
+    #[serde(default)]
+    rate_search: Option<RateSearch>,
+    #[serde(default)]
+    rate_change: Option<RateChange>,
     framings: Vec<FramingDef>,
     #[serde(default)]
     block_plan: Option<PlanDef>,
@@ -216,6 +249,71 @@ fn blocks(step: &str, ranges: &[RangeDef], block_size: usize, image: usize) -> R
     Ok(out)
 }
 
+/// The references of `rate_search` and `rate_change` (schema 0.3.2): the probe names a sequence whose first step is
+/// `ident`, a rate search needs a serial transport, the rate-change step exists, and a sequence uses the step
+/// `rate_change` only when the file has a `rate_change` object.
+fn check_rates(f: &File) -> Result<()> {
+    if let Some(r) = &f.rate_search {
+        if r.rates.len() > MAX_RATES {
+            return Err(spec_err(
+                "rate_search",
+                format!(
+                    "rates has {} candidates, at most {MAX_RATES} are allowed",
+                    r.rates.len()
+                ),
+            ));
+        }
+        let probe = f
+            .sequences
+            .iter()
+            .find(|q| q.key == r.probe)
+            .ok_or_else(|| {
+                spec_err(
+                    "rate_search",
+                    format!("probe {:?} names no sequence", r.probe),
+                )
+            })?;
+        if probe.steps.first().map(String::as_str) != Some("ident") {
+            return Err(spec_err(
+                "rate_search",
+                format!(
+                    "the probe sequence {:?} does not start with the step \"ident\"",
+                    r.probe
+                ),
+            ));
+        }
+        if f.transport.is_none() {
+            return Err(spec_err(
+                "rate_search",
+                "a rate search needs a serial transport".to_string(),
+            ));
+        }
+    }
+    match &f.rate_change {
+        None => {
+            if let Some(q) = f
+                .sequences
+                .iter()
+                .find(|q| q.steps.iter().any(|s| s == RATE_CHANGE_STEP))
+            {
+                return Err(spec_err(
+                    &q.key,
+                    format!("the sequence uses the step {RATE_CHANGE_STEP:?}, but the file has no rate_change object"),
+                ));
+            }
+        }
+        Some(c) => {
+            if !f.steps.iter().any(|s| s.key == c.step) {
+                return Err(spec_err(
+                    "rate_change",
+                    format!("step {:?} names no step", c.step),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `protocol.json`, parsed and checked.
 #[derive(Debug, Clone)]
 pub struct Protocol {
@@ -227,6 +325,10 @@ pub struct Protocol {
     items: Vec<ItemDef>,
     plan: Option<BlockPlan>,
     usb: Option<UsbSettings>,
+    /// The serial rate search, when the spec has one (schema 0.3.2).
+    pub rate_search: Option<RateSearch>,
+    /// The rate change inside a session, when the spec has one (schema 0.3.2).
+    pub rate_change: Option<RateChange>,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -276,6 +378,7 @@ impl Protocol {
                 return Err(spec_err(&q.key, format!("no step {s:?}")));
             }
         }
+        check_rates(&f)?;
         let plan = match &f.block_plan {
             None => None,
             Some(p) => Some(BlockPlan {
@@ -293,6 +396,8 @@ impl Protocol {
             items: f.items,
             plan,
             usb,
+            rate_search: f.rate_search,
+            rate_change: f.rate_change,
         })
     }
 

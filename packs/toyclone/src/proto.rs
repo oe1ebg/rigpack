@@ -5,7 +5,9 @@
 //! Block frames (all numbers big endian): read request `52 addr(2) len(2) chk`; read answer `41 addr(2) len(2) data
 //! chk`; write frame `57 addr(2) len(2) data chk`; write answer `06 addr(2) 00 00 chk`. A refusal has the kind `15`
 //! instead. The checksum is the sum of all bytes before it, modulo 256. The ident request is `TC?` and the answer
-//! `TCOK <model code>`; the end frame is `TCEND`, answered with `TCDONE`.
+//! `TCOK <model code>`; the end frame is `TCEND`, answered with `TCDONE`. The rate-change request is `TCRATE <rate>`,
+//! answered with `TCRATE OK` at the old rate; the spec's `rate_change` rate (25000) is the only one its gate admits.
+//! Every text frame ends with CR LF.
 
 use std::sync::OnceLock;
 
@@ -118,7 +120,22 @@ impl BlockHooks for TcHooks {
             Err(AnswerError::Unexpected)
         }
     }
+
+    fn rate_change_request(&self, rate: u32) -> Option<Vec<u8>> {
+        Some(format!("TCRATE {rate}\r\n").into_bytes())
+    }
+
+    fn check_rate_change(&self, answer: &[u8]) -> Result<(), AnswerError> {
+        if answer == RATE_ACK {
+            Ok(())
+        } else {
+            Err(AnswerError::Unexpected)
+        }
+    }
 }
+
+/// The answer to an accepted rate-change request (made up).
+pub const RATE_ACK: &[u8] = b"TCRATE OK\r\n";
 
 impl ItemHooks for TcHooks {
     fn encode(&self, item: &ItemDef, value: &Value) -> Result<String, String> {
@@ -160,6 +177,23 @@ pub fn protocol() -> &'static Protocol {
 /// A machine that reads the whole image from the radio.
 pub fn clone_read() -> Result<BlockClone<TcHooks>, ProtoError> {
     BlockClone::read(protocol(), "clone_read", TcHooks)
+}
+
+/// The probe of the rate search: the ident of the `probe` sequence only, with no `Configure`.
+pub fn probe() -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::probe(protocol(), "probe", TcHooks)
+}
+
+/// A clone read that changes the line rate after the ident (the `clone_read_rate` sequence).
+pub fn clone_read_rate() -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::read(protocol(), "clone_read_rate", TcHooks)
+}
+
+/// A clone write that changes the line rate after the ident (the `clone_write_rate` sequence), through the image
+/// policy like [`clone_write`].
+pub fn clone_write_rate(backup: &[u8], image: Vec<u8>) -> Result<BlockClone<TcHooks>, ProtoError> {
+    let approved = ImagePolicy::<TcGate>::load()?.approve(backup, image)?;
+    BlockClone::write(protocol(), "clone_write_rate", TcHooks, approved)
 }
 
 /// A machine that writes `image` to the radio, after a full backup read. The image-level write policy of the pack

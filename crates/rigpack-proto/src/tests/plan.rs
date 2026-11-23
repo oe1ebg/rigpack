@@ -152,3 +152,167 @@ fn a_packet_sequence_is_refused_by_the_kit_machines_and_names_the_sequence() {
         .sequence("demo_read", crate::plan::SequenceKind::Packet)
         .is_ok());
 }
+
+// ------------------------------------------------------------------ rate search and rate change (schema 0.3.2)
+
+/// The demo protocol with a probe sequence, a rate search, a rate-change step and object, and a read sequence that
+/// uses the step (made-up values).
+pub(super) fn with_rates(
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Result<Protocol, ProtoError> {
+    with(|v| {
+        v["rate_search"] = json!({"rates": [9600, 4800], "probe": "demo_probe", "attempts": 2,
+                                  "pause_ms": 10, "evidence": "?", "source": ["capture"]});
+        v["rate_change"] =
+            json!({"step": "rate_change", "rate": 4800, "evidence": "?", "source": ["capture"]});
+        v["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"key": "rate_change", "framing": "line",
+            "timeout_ms": 100, "evidence": "?", "source": ["capture"]}));
+        let seqs = v["sequences"].as_array_mut().unwrap();
+        seqs.push(
+            json!({"key": "demo_probe", "kind": "block_clone", "steps": ["ident"],
+                         "evidence": "?", "source": ["capture"]}),
+        );
+        seqs.push(json!({"key": "demo_read_rate", "kind": "block_clone",
+                         "steps": ["ident", "rate_change", "read_block"], "evidence": "?",
+                         "source": ["capture"]}));
+        seqs.push(json!({"key": "demo_write_rate", "kind": "block_clone",
+                         "steps": ["ident", "rate_change", "read_block", "write_block", "end"],
+                         "evidence": "?", "source": ["capture"]}));
+        edit(v);
+    })
+}
+
+fn spec_refusal(r: Result<Protocol, ProtoError>) -> (String, String) {
+    match r {
+        Err(ProtoError::Spec { step, message }) => (step, message),
+        other => panic!("not a spec refusal: {other:?}"),
+    }
+}
+
+#[test]
+fn a_rate_search_and_a_rate_change_are_parsed_as_options() {
+    let p = with_rates(|_| {}).unwrap();
+    let s = p.rate_search.as_ref().unwrap();
+    assert_eq!(
+        (s.rates.as_slice(), s.probe.as_str(), s.attempts, s.pause_ms),
+        (&[9600, 4800][..], "demo_probe", 2, 10)
+    );
+    let c = p.rate_change.as_ref().unwrap();
+    assert_eq!((c.step.as_str(), c.rate), ("rate_change", 4800));
+    let plain = demo_protocol();
+    assert!(plain.rate_search.is_none() && plain.rate_change.is_none());
+}
+
+#[test]
+fn the_toyclone_protocol_declares_its_made_up_rates() {
+    let v: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../packs/toyclone/spec/protocol.json"
+    ))
+    .unwrap();
+    let p = Protocol::from_value(&v).unwrap();
+    let s = p.rate_search.unwrap();
+    assert_eq!(
+        (s.rates, s.attempts, s.pause_ms, s.probe.as_str()),
+        (vec![19200, 25000, 12500], 2, 100, "probe")
+    );
+    assert_eq!(p.rate_change.unwrap().rate, 25000);
+    assert_eq!(p.transport.unwrap().rate, 19200);
+}
+
+#[test]
+fn a_probe_that_names_no_sequence_is_refused() {
+    let (step, message) = spec_refusal(with_rates(|v| v["rate_search"]["probe"] = json!("nope")));
+    assert_eq!(step, "rate_search");
+    assert!(
+        message.contains("\"nope\"") && message.contains("no sequence"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_probe_sequence_must_start_with_the_ident() {
+    let (step, message) = spec_refusal(with_rates(|v| {
+        v["rate_search"]["probe"] = json!("demo_get")
+    }));
+    assert_eq!(step, "rate_search");
+    assert!(
+        message.contains("\"demo_get\"") && message.contains("ident"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_rate_search_needs_a_serial_transport() {
+    let (step, message) = spec_refusal(with_rates(|v| {
+        v.as_object_mut().unwrap().remove("transport");
+        v["usb"] = usb();
+    }));
+    assert_eq!(step, "rate_search");
+    assert!(message.contains("serial transport"), "{message}");
+}
+
+#[test]
+fn a_rate_search_has_at_most_sixteen_candidates() {
+    let rates: Vec<u32> = (1..=17).map(|n| n * 1200).collect();
+    let (step, message) = spec_refusal(with_rates(|v| v["rate_search"]["rates"] = json!(rates)));
+    assert_eq!(step, "rate_search");
+    assert!(message.contains("17 candidates"), "{message}");
+    let sixteen: Vec<u32> = (1..=16).map(|n| n * 1200).collect();
+    assert!(with_rates(|v| v["rate_search"]["rates"] = json!(sixteen)).is_ok());
+}
+
+#[test]
+fn a_sequence_with_the_rate_change_step_needs_the_rate_change_object() {
+    let (step, message) = spec_refusal(with_rates(|v| {
+        v.as_object_mut().unwrap().remove("rate_change");
+    }));
+    assert_eq!(step, "demo_read_rate");
+    assert!(message.contains("rate_change"), "{message}");
+}
+
+#[test]
+fn a_rate_change_that_names_no_step_is_refused() {
+    let (step, message) = spec_refusal(with_rates(|v| v["rate_change"]["step"] = json!("nope")));
+    assert_eq!(step, "rate_change");
+    assert!(
+        message.contains("\"nope\"") && message.contains("no step"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_rate_change_step_needs_a_request_from_the_hooks_and_a_serial_transport() {
+    let p = with_rates(|_| {}).unwrap();
+    // the demo hooks have no rate-change request
+    let e = BlockClone::read(&p, "demo_read_rate", DemoHooks)
+        .err()
+        .unwrap();
+    assert!(
+        matches!(&e, ProtoError::Spec { step, message } if step == "demo_read_rate" && message.contains("hooks")),
+        "{e}"
+    );
+    // a sequence without the step is built as before
+    assert!(BlockClone::read(&p, "demo_read", DemoHooks).is_ok());
+    let only_usb = with_rates(|v| {
+        v.as_object_mut().unwrap().remove("transport");
+        v["usb"] = usb();
+        v.as_object_mut().unwrap().remove("rate_search");
+    })
+    .unwrap();
+    let e = BlockClone::read(&only_usb, "demo_read_rate", DemoHooks)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("serial transport"), "{e}");
+}
+
+#[test]
+fn a_probe_runs_the_ident_only_and_emits_no_configure() {
+    let p = with_rates(|_| {}).unwrap();
+    let mut m = BlockClone::probe(&p, "demo_probe", DemoHooks).unwrap();
+    let first = m.start(0);
+    assert!(matches!(first.first(), Some(Action::Send(_))), "{first:?}");
+    assert!(!first.iter().any(|a| matches!(a, Action::Configure(_))));
+}

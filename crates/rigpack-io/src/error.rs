@@ -223,6 +223,21 @@ pub enum DriverError {
         /// The byte read back.
         read: u8,
     },
+    /// No candidate rate of the pack's rate search answered the probe: every candidate was tried, in order, with
+    /// the declared attempts.
+    #[error(
+        "rate-not-found: no answer at the candidate rates {rates:?}, {attempts} probe(s) each"
+    )]
+    RateNotFound {
+        /// The candidate rates, in the order they were tried.
+        rates: Vec<u32>,
+        /// The probes per candidate.
+        attempts: u32,
+    },
+    /// The probe machine of a rate search emitted a `Configure`; the search ended before anything of that batch was
+    /// performed (the search alone sets the line to each candidate).
+    #[error("probe-configure: the probe machine emitted a Configure; nothing of its batch was performed")]
+    ProbeConfigure,
     /// The pack could not build a machine, a gate or its image policy.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
@@ -261,6 +276,8 @@ impl DriverError {
             DriverError::AnnouncedBound { .. } => "announced-bound",
             DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
+            DriverError::RateNotFound { .. } => "rate-not-found",
+            DriverError::ProbeConfigure => "probe-configure",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",

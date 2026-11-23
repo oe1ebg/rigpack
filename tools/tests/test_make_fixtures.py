@@ -211,16 +211,18 @@ def proto_docs(files):
 
 def test_the_recorded_protocol_sequences_are_all_there(files):
     docs = proto_docs(files)
-    assert sorted(docs) == ['clone_read', 'clone_write', 'error_checksum', 'error_disconnect', 'error_nak',
-                            'error_short_answer', 'error_timeout', 'live_get', 'live_set']
+    assert sorted(docs) == ['clone_read', 'clone_read_rate_change', 'clone_write', 'error_checksum',
+                            'error_disconnect', 'error_nak', 'error_rate_change_no_answer', 'error_short_answer',
+                            'error_timeout', 'live_get', 'live_set', 'probe']
     for name, d in docs.items():
-        assert d['name'] == name and d['machine'] in ('clone_read', 'clone_write', 'live_get', 'live_set')
+        assert d['name'] == name and d['machine'] in ('clone_read', 'clone_read_rate', 'clone_write', 'live_get',
+                                                      'live_set', 'probe')
         assert d['events'] and ('done' in d['outcome']) != ('failed' in d['outcome'])
 
 
 def test_every_error_sequence_names_a_documented_failed_reason(files):
     errors = {n: d for n, d in proto_docs(files).items() if n.startswith('error_')}
-    assert len(errors) == 5
+    assert len(errors) == 6
     reasons = set()
     for d in errors.values():
         f = d['outcome']['failed']
@@ -264,7 +266,7 @@ def test_the_live_sequences_use_the_cr_terminated_commands(files):
 def test_the_manifest_lists_every_protocol_file(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(PROTO)}
-    assert listed == {p for p in files if p.startswith(PROTO)} and len(listed) == 9
+    assert listed == {p for p in files if p.startswith(PROTO)} and len(listed) == 12
 
 
 GATE = 'toyclone/gate/corpus.json'
@@ -320,6 +322,9 @@ DRIVER_EXPECT = {
     'reconnect_then_read_back': ('ok', ['backup', 'write', 'reopen', 'reopen', 'read-back']),
     'read_back_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'volatile_difference': ('ok', ['backup', 'write', 'read-back']),
+    'rate_search_found': ('ok', ['probe', 'probe', 'probe']),
+    'rate_search_none': ('rate-not-found', ['probe', 'probe', 'probe']),
+    'rate_change': ('ok', ['backup', 'write', 'read-back']),
 }
 
 
@@ -337,6 +342,8 @@ def blocks_of(events):
     """The data of the block-read answers of a session, put together."""
     got = b''.join(bytes.fromhex(e['recv']) for e in events if 'recv' in e)
     got = got[len(mf.IDENT_ANS):]
+    if got.startswith(mf.RATE_ANS):
+        got = got[len(mf.RATE_ANS):]
     data, pos = b'', 0
     while pos < len(got) and got[pos] == 0x41:
         n = int.from_bytes(got[pos + 3:pos + 5], 'big')
@@ -355,6 +362,12 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
             assert d['schema_version'] == mf.SCHEMA_VERSION and d['description']
             assert d['driver']['scenario'] == scenario and d['driver']['expect'] == expect
             assert d['driver']['path'] == ('write' if d['driver']['session'] == 'write' else 'read')
+            if d['driver']['session'] == 'probe':
+                # a rate search writes no image; each line is set to its candidate first
+                assert d['driver']['image'] is None
+                assert d['events'][0]['control']['rate'] in mf.RATE_CANDIDATES
+                assert d['events'][1] == {'send': mf.IDENT_REQ.hex()}
+                continue
             assert d['driver']['image'] in files
             if d['driver']['session'] == 'reopen':
                 assert d['events'] == [{'disconnect': True}]
@@ -405,4 +418,70 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 19
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 28
+
+
+# ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
+
+def test_the_rate_facts_match_the_pack_protocol():
+    proto = json.loads((ROOT / 'packs/toyclone/spec/protocol.json').read_text(encoding='utf-8'))
+    search, change = proto['rate_search'], proto['rate_change']
+    assert tuple(search['rates']) == mf.RATE_CANDIDATES and search['attempts'] == mf.RATE_ATTEMPTS
+    assert search['pause_ms'] == mf.RATE_PAUSE_MS and change['rate'] == mf.RATE_NEW
+    literal = [e for e in proto['read_allowlist'] if e['id'] == 'rd_rate_change'][0]['match']
+    assert literal == {'kind': 'literal', 'bytes': mf.RATE_REQ.hex()} and mf.RATE_REQ.endswith(b'\r\n')
+    assert proto['transport']['rate'] == 19200
+
+
+def test_the_rate_sequences_change_the_rate_after_the_ident(files):
+    docs = proto_docs(files)
+    probe = docs['probe']
+    assert [e for e in probe['events'] if 'send' in e] == [{'send': mf.IDENT_REQ.hex()}]
+    assert probe['outcome'] == {'done': {'completed': True}}
+    rate = docs['clone_read_rate_change']
+    sends = [bytes.fromhex(e['send']) for e in rate['events'] if 'send' in e]
+    assert sends[:3] == [mf.IDENT_REQ, mf.RATE_REQ, mf.p_read_req(0, 256)] and len(sends) == 2 + 7
+    assert blocks_of(rate['events']) == files['toyclone/files/image_a_basic.tcimg']
+    lost = docs['error_rate_change_no_answer']
+    sends = [bytes.fromhex(e['send']) for e in lost['events'] if 'send' in e]
+    assert sends == [mf.IDENT_REQ, mf.RATE_REQ, mf.p_read_req(0, 256)]
+    assert lost['outcome']['failed'] == {'reason': 'timeout', 'step': 'read_block', 'address': 0, 'key': None}
+    assert lost['events'][-1] == {'tick': lost['events'][-3]['at'] + mf.PROTO_TIMEOUT['read_block'] + 1}
+
+
+def test_the_rate_search_scenarios_probe_each_candidate_in_order(files):
+    docs = driver_docs(files)
+    for scenario, found in (('rate_search_found', 12500), ('rate_search_none', None)):
+        sessions = [d for _, d in docs[scenario]]
+        assert [d['events'][0]['control']['rate'] for d in sessions] == list(mf.RATE_CANDIDATES)
+        assert all(d['driver']['rate_found'] == found for d in sessions)
+        probes = [sum(1 for e in d['events'] if 'send' in e) for d in sessions]
+        answered = [any('recv' in e for e in d['events']) for d in sessions]
+        if found:
+            assert probes == [2, 2, 1] and answered == [False, False, True]
+        else:
+            assert probes == [2, 2, 2] and not any(answered)
+        for d in sessions:
+            assert all(e.get('send') in (None, mf.IDENT_REQ.hex()) for e in d['events'])
+
+
+def test_the_rate_change_scenario_moves_the_line_before_the_first_block(files):
+    docs = dict(driver_docs(files)['rate_change'])
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    edit = files['toyclone/files/image_a_edit.tcimg']
+    for name, image in (('01-backup.json', basic), ('02-write.json', basic), ('03-read-back.json', edit)):
+        events = docs[name]['events']
+        keys = [next(iter(e)) for e in events]
+        change = events.index({'send': mf.RATE_REQ.hex()})
+        line = events.index({'control': dict(mf.DRIVER_LINE, rate=mf.RATE_NEW)})
+        first_block = keys.index('send', change + 1)
+        assert change < line < first_block
+        assert blocks_of(events) == image
+
+
+def test_the_gate_corpus_has_the_rate_change_request_as_an_admitted_seed(files):
+    assert mf.RATE_REQ in mf.admitted_seeds()
+    corpus = json.loads(files['toyclone/gate/corpus.json'])
+    seen = {(c['config'], c['twin'].get('entry'))
+            for c in corpus['cases'] if c['frame'] == mf.RATE_REQ.hex()}
+    assert ('read', 'rd_rate_change') in seen and ('write', 'rd_rate_change') in seen

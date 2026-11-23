@@ -9,10 +9,13 @@
 //!   (the image size of the block plan).
 //! * The regions are those of the identity's layout of `tc_image` (the spare region of layout `a` has a volatile
 //!   range).
+//! * The probe machine of the rate search is [`crate::proto::probe`] (the ident of the `probe` sequence).
 //!
-//! With the feature `testkit` (and in this crate's tests) three variants exist for the driver's tests: one whose
-//! session narrows the read path, one whose write machine reports a changed backup, and one whose machines answer
-//! a disconnect with a frame to send instead of their failure.
+//! With the feature `testkit` (and in this crate's tests) variants exist for the driver's tests: one whose session
+//! narrows the read path, one whose write machine reports a changed backup, one whose machines answer a disconnect
+//! with a frame to send instead of their failure, one whose machines change the line rate inside each session
+//! ([`TcRateChange`]), one whose machines ask for a rate no gate entry admits ([`TcOddRate`]), and two whose probe
+//! misbehaves: it sends a write-set frame ([`TcProbeWrite`]) or emits a `Configure` ([`TcProbeConfigure`]).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -23,7 +26,7 @@ use rigpack_proto::{
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
-use crate::proto::{clone_read, protocol, TcHooks, IMAGE_LENGTH};
+use crate::proto::{clone_read, probe, protocol, TcHooks, IMAGE_LENGTH};
 use crate::{layout_of, toyclone_spec, IMAGE};
 
 /// The text of a header field of the image, if the bytes hold it.
@@ -122,11 +125,16 @@ impl DriverPack for TcGate {
     fn regions(identity: &Identity) -> &'static [Region] {
         regions_of_model(&identity.model)
     }
+
+    fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {
+        probe().map(|m| Box::new(m) as _)
+    }
 }
 
 #[cfg(any(test, feature = "testkit"))]
 pub use variants::{
-    disconnected_calls, TcNarrowRead, TcSendAfterDisconnect, TcTamperedBackup, NARROW_READ_BOUND,
+    disconnected_calls, TcNarrowRead, TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange,
+    TcSendAfterDisconnect, TcTamperedBackup, NARROW_READ_BOUND, ODD_RATE,
 };
 
 #[cfg(any(test, feature = "testkit"))]
@@ -136,13 +144,13 @@ mod variants {
     use std::cell::Cell;
 
     use rigpack_proto::{
-        Action, ApprovedImage, DriverPack, GatePack, Identity, Machine, Millis, ProtoError,
-        Refinement, Resolver, Session,
+        Action, ApprovedImage, BlockClone, BlockHooks, DriverPack, GatePack, Identity, Machine,
+        Millis, ProtoError, Refinement, Resolver, Session,
     };
     use rigpack_spec::Region;
 
     use crate::gate::TcGate;
-    use crate::proto::IMAGE_LENGTH;
+    use crate::proto::{clone_read_rate, protocol, TcHooks, IMAGE_LENGTH};
 
     /// The `image_length` bound of [`TcNarrowRead`]: block reads that end above it are refused.
     pub const NARROW_READ_BOUND: u64 = 512;
@@ -324,4 +332,148 @@ mod variants {
             TcGate::regions(identity)
         }
     }
+
+    /// The rate [`TcOddRate`] asks for: declared nowhere, so no gate entry admits its request.
+    pub const ODD_RATE: u32 = 50000;
+
+    /// The TC-1 whose read and write machines change the line rate after the ident (`clone_read_rate`,
+    /// `clone_write_rate`).
+    pub struct TcRateChange;
+
+    /// The TC-1 whose read and write machines ask for the rate [`ODD_RATE`] instead of the declared one.
+    pub struct TcOddRate;
+
+    /// The TC-1 whose probe sends the end frame of a write (a `write_set` frame) instead of the ident.
+    pub struct TcProbeWrite;
+
+    /// The TC-1 whose probe emits a `Configure` before its ident.
+    pub struct TcProbeConfigure;
+
+    /// A machine whose every batch goes through `twist`.
+    struct Twisted {
+        inner: Box<dyn Machine>,
+        twist: fn(Vec<Action>) -> Vec<Action>,
+    }
+
+    impl Twisted {
+        fn boxed(
+            twist: fn(Vec<Action>) -> Vec<Action>,
+        ) -> impl FnOnce(Box<dyn Machine>) -> Box<dyn Machine> {
+            move |inner| Box::new(Twisted { inner, twist })
+        }
+    }
+
+    impl Machine for Twisted {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            (self.twist)(self.inner.start(now))
+        }
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            (self.twist)(self.inner.feed(bytes, now))
+        }
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            (self.twist)(self.inner.tick(now))
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            (self.twist)(self.inner.disconnected())
+        }
+    }
+
+    /// Every `Send` of `from` becomes a `Send` of `to`.
+    fn replace(actions: Vec<Action>, from: &[u8], to: Vec<u8>) -> Vec<Action> {
+        actions
+            .into_iter()
+            .map(|a| match a {
+                Action::Send(f) if f == from => Action::Send(to.clone()),
+                other => other,
+            })
+            .collect()
+    }
+
+    /// The declared rate-change request becomes the request for [`ODD_RATE`].
+    fn odd_rate(actions: Vec<Action>) -> Vec<Action> {
+        let declared = protocol().rate_change.as_ref().map_or(0, |c| c.rate);
+        let from = TcHooks.rate_change_request(declared).unwrap_or_default();
+        let to = TcHooks.rate_change_request(ODD_RATE).unwrap_or_default();
+        replace(actions, &from, to)
+    }
+
+    /// The ident becomes the end frame of a write.
+    fn ident_to_end(actions: Vec<Action>) -> Vec<Action> {
+        let end = TcHooks.end_frame().unwrap_or_default();
+        replace(actions, &TcHooks.ident_request(), end)
+    }
+
+    /// A batch that sends the ident starts with a `Configure` of the spec's serial settings.
+    fn configure_first(actions: Vec<Action>) -> Vec<Action> {
+        let ident = Action::Send(TcHooks.ident_request());
+        match (actions.contains(&ident), &protocol().transport) {
+            (true, Some(t)) => std::iter::once(Action::Configure(t.clone()))
+                .chain(actions)
+                .collect(),
+            _ => actions,
+        }
+    }
+
+    fn read_rate() -> Result<Box<dyn Machine>, ProtoError> {
+        clone_read_rate().map(|m| Box::new(m) as _)
+    }
+
+    fn write_rate(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+        BlockClone::write(protocol(), "clone_write_rate", TcHooks, image).map(|m| Box::new(m) as _)
+    }
+
+    /// The identity, the session and the regions of the TC-1; the machines of `$read`, `$write` and `$probe`.
+    macro_rules! pack {
+        ($t:ty, $read:expr, $write:expr, $probe:expr) => {
+            same_rules!($t);
+            impl DriverPack for $t {
+                fn identity(image: &[u8]) -> Option<Identity> {
+                    TcGate::identity(image)
+                }
+                fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+                    $read(identity)
+                }
+                fn write_machine(
+                    identity: &Identity,
+                    image: ApprovedImage,
+                ) -> Result<Box<dyn Machine>, ProtoError> {
+                    $write(identity, image)
+                }
+                fn session(identity: &Identity) -> Session<'_> {
+                    TcGate::session(identity)
+                }
+                fn regions(identity: &Identity) -> &'static [Region] {
+                    TcGate::regions(identity)
+                }
+                fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {
+                    $probe()
+                }
+            }
+        };
+    }
+
+    pack!(
+        TcRateChange,
+        |_: &Identity| read_rate(),
+        |_: &Identity, image| write_rate(image),
+        TcGate::probe_machine
+    );
+    pack!(
+        TcOddRate,
+        |_: &Identity| read_rate().map(Twisted::boxed(odd_rate)),
+        |_: &Identity, image| write_rate(image).map(Twisted::boxed(odd_rate)),
+        TcGate::probe_machine
+    );
+    pack!(
+        TcProbeWrite,
+        TcGate::read_machine,
+        TcGate::write_machine,
+        || TcGate::probe_machine().map(Twisted::boxed(ident_to_end))
+    );
+    pack!(
+        TcProbeConfigure,
+        TcGate::read_machine,
+        TcGate::write_machine,
+        || TcGate::probe_machine().map(Twisted::boxed(configure_first))
+    );
 }

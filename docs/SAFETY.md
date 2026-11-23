@@ -67,6 +67,45 @@ and the number of frames, none of them sent). The reconnect before the read-back
 The session loop applies `Configure` as a typed line
 `Control` before the first send of each session and keeps `inter_frame_ms` between two sends.
 
+### Serial rate search
+
+`Driver::search_rate` (`crates/rigpack-io/src/driver/search.rs`, schema 0.3.2) finds the line rate a radio answers at,
+from the pack's `rate_search` (candidate rates in order, the probe sequence, probes per candidate, the pause between
+them). It is a separate entry point: it is not part of `write` or `write_packets`, which behave as before.
+
+- It needs no live flag and no backup directory. A pack without `rate_search` or without a serial `transport` gets
+  `pack` before anything is opened.
+- Every probe frame goes through the read-path gate only, built with the empty session (no opt-in, no target, no
+  bounds): the identity of the radio is not known before the probe answers. The search never builds a write-path gate
+  and never calls the write factory. A refused probe batch sends nothing and ends the whole search (`gate-refused`,
+  path read); no further line is opened.
+- It is bounded: one line per candidate, in order, with `Control::Line` set to the candidate rate, and at most
+  `attempts` probes on it, each repeated probe after `pause_ms` on the injected clock. At most `rates.len()` lines are
+  opened and at most `rates.len() * attempts` probe frames are sent.
+- A probe that ends with `Done` returns the rate (`RateFound`: rate, candidate, attempt). A probe that fails (timeout,
+  unexpected or short answer) counts as no answer. A disconnect ends the whole search under the read-path disconnect
+  rules above (session `probe`); it is not counted as no answer. A probe machine that emits `Configure` ends the search
+  before anything of its batch is performed (`probe-configure`): only the search sets the line.
+- When every candidate is used up, the search ends with `rate-not-found`, naming the candidates in order and the
+  attempts per candidate.
+
+### Rate change inside a session
+
+A block-clone sequence may change the line rate after its `ident` (the step of the spec's `rate_change` object). The
+rate-change request is a frame like every other: it is gated on the session's own path, and a request the gate does
+not admit ends the session before anything of its batch is sent (`gate-refused`, no line setting after the opening
+one). After an accepted answer the machine emits `Configure` with the spec's settings and the new rate, first in its
+batch; the session loop applies it as `Control::Line`, in batch order, before the next frame is sent, and changes
+nothing else. The kit does not check the new rate against a list: the frame that asks for it is what the gate checks.
+After the change, a missing answer ends the session with `machine-failed` (timeout) and a disconnect ends it under the
+rules above (`write-disconnected` on the write path). Nothing is retried, reopened, re-searched or sent again inside
+that session.
+
+| Error code | Meaning |
+| --- | --- |
+| `rate-not-found` | No candidate rate of the pack's rate search answered the probe; names the candidates and the attempts per candidate |
+| `probe-configure` | The probe machine of a rate search emitted a `Configure`; the search ended before anything of that batch was performed |
+
 ### Packet sessions
 
 `Driver::write_packets` runs the same rule order over packet transports, through the same session loop as

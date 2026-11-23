@@ -1,0 +1,21 @@
+{
+ "description": "The probe of the rate search: the ident, answered.",
+ "events": [
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "at": 5,
+   "recv": "54434f4b20544331410d0a"
+  }
+ ],
+ "inputs": {},
+ "machine": "probe",
+ "name": "probe",
+ "outcome": {
+  "done": {
+   "completed": true
+  }
+ },
+ "schema_version": "0.1.0"
+}

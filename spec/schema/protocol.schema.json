@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.1",
-  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
+  "x-schema-version": "0.3.2",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -109,6 +109,12 @@
     },
     "usb": {
       "$ref": "#/$defs/usb"
+    },
+    "rate_search": {
+      "$ref": "#/$defs/rate_search"
+    },
+    "rate_change": {
+      "$ref": "#/$defs/rate_change"
     }
   },
   "$defs": {
@@ -1074,6 +1080,90 @@
               }
             ]
           }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "rate_search": {
+      "description": "A serial rate search (0.3.2): the candidate rates (unique, at most 16: the loaders check the count), tried in order; the key of the probe sequence (its first step is ident); the probes per candidate; the pause on the caller's clock before each repeated probe. The loaders refuse it in a file without a serial transport.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rates",
+        "probe",
+        "attempts",
+        "pause_ms",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "rates": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "probe": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "pause_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "rate_change": {
+      "description": "A rate change inside a session (0.3.2): the key of the step whose frame asks the radio for the new rate, and that rate. After an accepted answer the machine configures the line with it before its next frame. A sequence may use the step only when this object exists.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "rate",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "step": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "rate": {
+          "type": "integer",
+          "minimum": 1
         },
         "evidence": {
           "$ref": "common.schema.json#/$defs/evidence"

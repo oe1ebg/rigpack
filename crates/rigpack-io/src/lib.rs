@@ -12,7 +12,8 @@
 //!
 //! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
 //!   policy, the gated write with run-time narrowing of an announced bound, a bounded reconnect and the read-back
-//!   compare, over stream or packet transports (SPEC R10, ADR 0014; a safety path).
+//!   compare, over stream or packet transports (SPEC R10, ADR 0014; a safety path), and the serial rate search
+//!   ([`Driver::search_rate`], [`RateFound`]) on the read-path gate of the empty session.
 //!
 //! The transports do not apply `inter_frame_ms`; the session loop of the driver does.
 
@@ -29,7 +30,8 @@ pub mod usb;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
-    Clock, Driver, DriverOptions, DryRunPlan, PlannedSession, Report, SystemClock, Written,
+    Clock, Driver, DriverOptions, DryRunPlan, PlannedSession, RateFound, Report, SystemClock,
+    Written,
 };
 pub use error::{DriverError, IoError, Result};
 pub use fake::{

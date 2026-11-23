@@ -28,6 +28,12 @@
 //! Every action batch of a machine goes through the gate of the session's own path, built with the pack's
 //! session; a refused batch sends nothing (`gate-refused`). A failed run is `machine-failed` with the reason.
 //!
+//! [`Driver::search_rate`] searches the serial rate of the radio before any session (schema 0.3.2, [`search`]): one
+//! line per candidate rate of the pack's `rate_search`, a bounded number of probes on each, every probe frame on the
+//! read-path gate of the empty session. It needs no live flag and no backup directory, builds no write-path gate and
+//! never calls the write factory. A machine that changes the rate inside a session (an accepted rate-change answer
+//! followed by `Configure`) has the new line settings applied before its next frame; nothing is retried.
+//!
 //! [`Driver::write`] runs the sessions over stream transports, [`Driver::write_packets`] over packet transports. Both
 //! share one rule order and one session loop over an internal link ([`link`]); a packet receive takes at most the
 //! `in_buffer_size` of the pack's declared USB settings, and a pack without them cannot run a packet session
@@ -38,6 +44,7 @@
 mod backup;
 pub(crate) mod link;
 mod readback;
+mod search;
 pub(crate) mod session;
 #[cfg(test)]
 mod tests;
@@ -55,6 +62,7 @@ use rigpack_spec::Region;
 use crate::error::DriverError;
 use crate::transport::{Opener, PacketOpener};
 use link::{LinkOpener, Packets, Streams};
+pub use search::RateFound;
 
 pub(crate) use session::GateFn;
 
@@ -182,6 +190,16 @@ pub(crate) struct PackFns {
     pub(crate) announced: fn(&[u8]) -> Option<(&'static str, u64)>,
     pub(crate) approve: fn(&[u8], Vec<u8>) -> Result<ApprovedImage, DriverError>,
     pub(crate) protocol: &'static str,
+    /// The probe machine of the rate search.
+    pub(crate) probe: fn() -> MachineResult,
+    /// The read-path gate of the empty session (no opt-in, no target, no bounds): the gate of every probe.
+    pub(crate) probe_gate: fn() -> Result<GateFn, ProtoError>,
+}
+
+/// The read-path gate of the pack type with the empty session.
+fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
+    Gate::<P>::new(GatePath::Read, &Session::default())
+        .map(|g| Box::new(move |actions| g.gate_actions(actions)) as GateFn)
 }
 
 /// The static bounds of `session`, each replaced by its narrowed value when `narrowed` names it. A name the static
@@ -269,7 +287,22 @@ impl<P: DriverPack + 'static> Driver<P> {
             announced: P::announced,
             approve: approve_of::<P>,
             protocol: P::PROTOCOL,
+            probe: P::probe_machine,
+            probe_gate: probe_gate_of::<P>,
         }
+    }
+
+    /// Search the serial rate of the radio over stream transports: one line per candidate rate of the pack's
+    /// `rate_search`, in order, each set to the candidate; on each at most `attempts` probes, `pause_ms` apart on
+    /// `clock`. Returns the first rate whose probe answered, or `rate-not-found`. A refused probe frame, a disconnect
+    /// or a probe `Configure` ends the search. A pack without `rate_search` or a serial transport gets a `pack` error
+    /// before anything is opened.
+    pub fn search_rate(
+        &self,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<RateFound, DriverError> {
+        search::search(&Self::fns(), &mut Streams(opener), clock)
     }
 
     /// Write `image` (or plan it, without the live flag) over stream transports. `opener` opens the line for each
@@ -370,7 +403,7 @@ pub(crate) fn run(
 }
 
 /// The pack's `protocol.json`, parsed.
-fn protocol_of(text: &str) -> Result<Protocol, ProtoError> {
+pub(crate) fn protocol_of(text: &str) -> Result<Protocol, ProtoError> {
     serde_json::from_str(text)
         .map_err(|e| ProtoError::Spec {
             step: "protocol.json".to_string(),

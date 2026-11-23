@@ -7,7 +7,15 @@
 //!   image is an [`ApprovedImage`] of the write policy; a backup block that differs from the backup the image was
 //!   approved against ends the run with `unexpected-answer` at that block, before any write frame.
 //!
-//! The step names are `ident`, `read_block`, `write_block` and `end`; their framings and timeouts are the spec's.
+//! * Rate change (schema 0.3.2): a read or write sequence may have the step of the spec's `rate_change` object after
+//!   `ident`. The machine then sends the hooks' request for the new rate and waits with that step's timeout; after an
+//!   accepted answer its next batch starts with `Configure` (the spec's serial settings with the new rate), before the
+//!   `Send` of the first block. A refused or missing answer ends the run with the usual reasons.
+//! * Probe ([`BlockClone::probe`]): only the `ident` of a sequence, no `Configure`; an accepted ident ends the run
+//!   with `Done(Completed)`. A rate search runs it once per attempt on a line it has configured itself.
+//!
+//! The step names are `ident`, `read_block`, `write_block` and `end` (and the spec's rate-change step); their framings
+//! and timeouts are the spec's.
 
 use crate::action::{Action, Millis, Outcome, Reason};
 use crate::error::{ProtoError, Result};
@@ -50,11 +58,21 @@ pub trait BlockHooks {
     fn check_end(&self, _answer: &[u8]) -> std::result::Result<(), AnswerError> {
         Ok(())
     }
+    /// The request that asks the radio for the line rate `rate` (schema 0.3.2). `None`: the pack has none, and a
+    /// sequence with the rate-change step cannot be built.
+    fn rate_change_request(&self, _rate: u32) -> Option<Vec<u8>> {
+        None
+    }
+    /// Check the answer to the rate-change request.
+    fn check_rate_change(&self, _answer: &[u8]) -> std::result::Result<(), AnswerError> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Ident,
+    RateChange,
     Read(usize),
     Backup(usize),
     Write(usize),
@@ -70,15 +88,32 @@ pub struct BlockClone<H: BlockHooks> {
     image: Vec<u8>,
     phase: Phase,
     ident: Resolved,
+    /// The read step (a probe never reads: its ident step stands in).
     read: Resolved,
     write: Option<Resolved>,
     end: Option<Resolved>,
+    /// The rate-change step, its request and the new rate.
+    rate: Option<(Resolved, Vec<u8>, u32)>,
+    probe: bool,
+}
+
+/// What a run does.
+enum Mode {
+    Read,
+    Write(ApprovedImage),
+    Probe,
 }
 
 impl<H: BlockHooks> BlockClone<H> {
     /// A read run of the sequence `sequence` (a `block_clone` sequence with the steps `ident` and `read_block`).
     pub fn read(protocol: &Protocol, sequence: &str, hooks: H) -> Result<BlockClone<H>> {
-        BlockClone::build(protocol, sequence, hooks, None)
+        BlockClone::build(protocol, sequence, hooks, Mode::Read)
+    }
+
+    /// A probe run of the sequence `sequence`: only its `ident` step, no `Configure` (the caller has set the line).
+    /// An accepted ident answer ends the run with `Done(Completed)`.
+    pub fn probe(protocol: &Protocol, sequence: &str, hooks: H) -> Result<BlockClone<H>> {
+        BlockClone::build(protocol, sequence, hooks, Mode::Probe)
     }
 
     /// A write run of an image the write policy approved ([`crate::ImagePolicy::approve`]); there is no write of
@@ -90,15 +125,10 @@ impl<H: BlockHooks> BlockClone<H> {
         hooks: H,
         image: ApprovedImage,
     ) -> Result<BlockClone<H>> {
-        BlockClone::build(protocol, sequence, hooks, Some(image))
+        BlockClone::build(protocol, sequence, hooks, Mode::Write(image))
     }
 
-    fn build(
-        protocol: &Protocol,
-        sequence: &str,
-        hooks: H,
-        write_image: Option<ApprovedImage>,
-    ) -> Result<BlockClone<H>> {
+    fn build(protocol: &Protocol, sequence: &str, hooks: H, mode: Mode) -> Result<BlockClone<H>> {
         let seq = protocol.sequence(sequence, SequenceKind::BlockClone)?;
         let has = |s: &str| seq.steps.iter().any(|x| x == s);
         let need = |s: &str| -> Result<Resolved> {
@@ -111,28 +141,85 @@ impl<H: BlockHooks> BlockClone<H> {
                 })
             }
         };
-        let writing = write_image.is_some();
+        let ident = need("ident")?;
+        let (probe, write_image) = match mode {
+            Mode::Probe => {
+                return Ok(BlockClone {
+                    core: Core::new(protocol.clone()),
+                    hooks,
+                    plan: BlockPlan {
+                        image_size: 0,
+                        read: Vec::new(),
+                        write: Vec::new(),
+                    },
+                    write_image: None,
+                    image: Vec::new(),
+                    phase: Phase::Ident,
+                    read: ident.clone(),
+                    ident,
+                    write: None,
+                    end: None,
+                    rate: None,
+                    probe: true,
+                })
+            }
+            Mode::Read => (false, None),
+            Mode::Write(image) => (false, Some(image)),
+        };
         let plan = protocol.block_plan()?.clone();
+        let rate = match &protocol.rate_change {
+            Some(c) if has(&c.step) => Some(Self::rate_step(protocol, sequence, &hooks, c)?),
+            _ => None,
+        };
+        let write = match write_image {
+            Some(_) => Some(need("write_block")?),
+            None => None,
+        };
         Ok(BlockClone {
             core: Core::new(protocol.clone()),
-            hooks,
             image: vec![0; plan.image_size],
             plan,
             write_image,
             phase: Phase::Ident,
-            ident: need("ident")?,
+            ident,
             read: need("read_block")?,
-            write: if writing {
-                Some(need("write_block")?)
-            } else {
-                None
-            },
+            write,
             end: if has("end") {
                 Some(protocol.resolve("end")?)
             } else {
                 None
             },
+            rate,
+            hooks,
+            probe,
         })
+    }
+
+    /// The rate-change step of a sequence: its resolved step, the hooks' request for the new rate, and the rate. It
+    /// needs a serial transport and a request from the hooks.
+    fn rate_step(
+        protocol: &Protocol,
+        sequence: &str,
+        hooks: &H,
+        change: &crate::plan::RateChange,
+    ) -> Result<(Resolved, Vec<u8>, u32)> {
+        let refuse = |message: String| ProtoError::Spec {
+            step: sequence.to_string(),
+            message,
+        };
+        if protocol.transport.is_none() {
+            return Err(refuse(format!(
+                "the step {:?} needs a serial transport",
+                change.step
+            )));
+        }
+        let request = hooks.rate_change_request(change.rate).ok_or_else(|| {
+            refuse(format!(
+                "the hooks have no request for the step {:?}",
+                change.step
+            ))
+        })?;
+        Ok((protocol.resolve(&change.step)?, request, change.rate))
     }
 
     fn progress(out: &mut Vec<Action>, step: &str, done: usize, total: usize) {
@@ -149,6 +236,12 @@ impl<H: BlockHooks> BlockClone<H> {
             Phase::Ident => {
                 let f = self.hooks.ident_request();
                 self.core.send(out, now, &self.ident, f, None, (None, None));
+            }
+            Phase::RateChange => {
+                if let Some((step, request, _)) = &self.rate {
+                    self.core
+                        .send(out, now, step, request.clone(), None, (None, None));
+                }
             }
             Phase::Read(i) | Phase::Backup(i) => {
                 let Some(b) = self.plan.read.get(i).copied() else {
@@ -194,6 +287,7 @@ impl<H: BlockHooks> BlockClone<H> {
         let phase = self.phase;
         let verdict = match phase {
             Phase::Ident => self.hooks.check_ident(frame),
+            Phase::RateChange => self.hooks.check_rate_change(frame),
             Phase::Read(i) | Phase::Backup(i) => {
                 let b = self.plan.read[i];
                 let a = b.address as usize;
@@ -238,7 +332,9 @@ impl<H: BlockHooks> Flow for BlockClone<H> {
                 return;
             }
         }
-        self.core.configure(out);
+        if !self.probe {
+            self.core.configure(out);
+        }
         self.enter(Phase::Ident, now, out);
     }
 
@@ -246,9 +342,24 @@ impl<H: BlockHooks> Flow for BlockClone<H> {
         let Some(phase) = self.judge(&frame, out) else {
             return;
         };
+        let first = if self.write_image.is_some() {
+            Phase::Backup(0)
+        } else {
+            Phase::Read(0)
+        };
         let next = match phase {
-            Phase::Ident if self.write_image.is_some() => Phase::Backup(0),
-            Phase::Ident => Phase::Read(0),
+            Phase::Ident if self.probe => {
+                self.core.finish(out, Outcome::Completed);
+                return;
+            }
+            Phase::Ident if self.rate.is_some() => Phase::RateChange,
+            Phase::Ident => first,
+            Phase::RateChange => {
+                if let Some((_, _, rate)) = &self.rate {
+                    self.core.configure_rate(out, *rate);
+                }
+                first
+            }
             Phase::Read(i) => {
                 Self::progress(out, &self.read.key, i + 1, self.plan.read.len());
                 Phase::Read(i + 1)

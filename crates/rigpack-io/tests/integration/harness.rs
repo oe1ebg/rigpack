@@ -9,7 +9,9 @@ use serde_json::Value;
 use rigpack_io::{
     Control, Delivery, Injection, IoError, PacketTransport, StreamFake, StreamTransport, Transcript,
 };
-use rigpack_pack_toyclone::proto::{clone_read, clone_write, gate, live_get, live_set};
+use rigpack_pack_toyclone::proto::{
+    clone_read, clone_read_rate, clone_write, gate, live_get, live_set, probe,
+};
 use rigpack_proto::{Action, Failure, GatePath, GatedAction, GatedFrame, Machine, Millis, Outcome};
 
 /// Which transport a run goes over.
@@ -95,6 +97,8 @@ pub fn machine(seq: &Value) -> Box<dyn Machine> {
     let inputs = &seq["inputs"];
     match seq["machine"].as_str().unwrap() {
         "clone_read" => Box::new(clone_read().unwrap()),
+        "clone_read_rate" => Box::new(clone_read_rate().unwrap()),
+        "probe" => Box::new(probe().unwrap()),
         "clone_write" => Box::new(
             clone_write(
                 &file(inputs["radio_holds"].as_str().unwrap()),

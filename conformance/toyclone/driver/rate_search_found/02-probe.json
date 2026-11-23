@@ -1,0 +1,36 @@
+{
+ "description": "A rate search against a radio that listens at 12500 only: the first two candidates get two unanswered probes each, the third answers. Session 2: probe.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": null,
+  "path": "read",
+  "rate_found": 12500,
+  "scenario": "rate_search_found",
+  "session": "probe"
+ },
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 25000,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "tick": 500
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "tick": 1100
+  }
+ ],
+ "schema_version": "0.1.0"
+}

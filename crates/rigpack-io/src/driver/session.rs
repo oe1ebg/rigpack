@@ -16,6 +16,12 @@
 //! failure, and no further frame reaches that link. On the write path the session ends with `write-disconnected`;
 //! on a read path a machine that answers with frames ends it with `send-after-disconnect`, one that answers with its
 //! failure with `machine-failed`.
+//!
+//! A `Configure` is applied wherever the machine emits it, in batch order: at the start, and after an accepted
+//! rate-change answer (schema 0.3.2), so the new line settings are in force before the next frame is sent. Nothing
+//! else changes, and nothing is retried or reopened. A probe session of the rate search ([`probe`]) runs on a line
+//! the search has set; a probe batch with a `Configure` ends the search before anything of it is performed
+//! (`probe-configure`).
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
@@ -34,6 +40,9 @@ pub(crate) type GateFn = Box<dyn Fn(Vec<Action>) -> Result<Vec<GatedAction>, Ref
 /// The session bounds a write session narrowed: name and value in force.
 pub(crate) type Narrowed = Vec<(&'static str, u64)>;
 
+/// How a run of a machine ended: its image (empty unless a read), or its failure.
+pub(crate) type Ended = Result<Vec<u8>, Failure>;
+
 /// How a batch ended.
 enum Step {
     Wait,
@@ -42,7 +51,7 @@ enum Step {
 }
 
 struct Session<'a> {
-    link: Box<dyn Link>,
+    link: &'a mut dyn Link,
     clock: &'a mut dyn Clock,
     pack: &'a PackFns,
     identity: &'a Identity,
@@ -53,13 +62,24 @@ struct Session<'a> {
     deadline: Millis,
     next_send: Millis,
     spacing: Millis,
+    probe: bool,
+}
+
+/// A machine failure of a session `name` as a driver error.
+fn failed(name: &'static str) -> impl Fn(Ended) -> Result<Vec<u8>, DriverError> {
+    move |ended| {
+        ended.map_err(|failure| DriverError::MachineFailed {
+            session: name,
+            failure,
+        })
+    }
 }
 
 /// A read session: the image the read machine of `identity` reads over the read path.
 pub(crate) fn read(
     pack: &PackFns,
     identity: &Identity,
-    link: Box<dyn Link>,
+    mut link: Box<dyn Link>,
     clock: &mut dyn Clock,
     name: &'static str,
 ) -> Result<Vec<u8>, DriverError> {
@@ -67,8 +87,39 @@ pub(crate) fn read(
         .and_then(|m| (pack.gate)(GatePath::Read, identity, &[]).map(|g| (m, g)))
         .map_err(DriverError::Pack)
         .and_then(|(mut m, gate)| {
-            Session::new(link, clock, (pack, identity), gate, GatePath::Read, "")
-                .drive(&mut *m, name)
+            Session::new(
+                &mut *link,
+                clock,
+                (pack, identity),
+                gate,
+                GatePath::Read,
+                "",
+            )
+            .drive(&mut *m, name)
+        })
+        .and_then(failed(name))
+}
+
+/// One probe of the rate search on `link`, which the search has set to the candidate rate: the pack's probe machine
+/// behind the read-path gate of the empty session. `Ok(Ok(_))`: the radio answered; `Ok(Err(_))`: the probe failed
+/// (no answer); an error ends the search (a refused frame, a disconnect, a `Configure`, a transport fault).
+pub(crate) fn probe(
+    pack: &PackFns,
+    link: &mut dyn Link,
+    clock: &mut dyn Clock,
+) -> Result<Ended, DriverError> {
+    let identity = Identity {
+        model: String::new(),
+        firmware: String::new(),
+        size: 0,
+    };
+    (pack.probe)()
+        .and_then(|m| (pack.probe_gate)().map(|g| (m, g)))
+        .map_err(DriverError::Pack)
+        .and_then(|(mut m, gate)| {
+            let mut s = Session::new(link, clock, (pack, &identity), gate, GatePath::Read, "");
+            s.probe = true;
+            s.drive(&mut *m, "probe")
         })
 }
 
@@ -78,7 +129,7 @@ pub(crate) fn write(
     pack: &PackFns,
     identity: &Identity,
     image: ApprovedImage,
-    link: Box<dyn Link>,
+    mut link: Box<dyn Link>,
     clock: &mut dyn Clock,
     saved: &str,
 ) -> Result<(), DriverError> {
@@ -86,9 +137,17 @@ pub(crate) fn write(
         .and_then(|m| (pack.gate)(GatePath::Write, identity, &[]).map(|g| (m, g)))
         .map_err(DriverError::Pack)
         .and_then(|(mut m, gate)| {
-            Session::new(link, clock, (pack, identity), gate, GatePath::Write, saved)
-                .drive(&mut *m, "write")
+            Session::new(
+                &mut *link,
+                clock,
+                (pack, identity),
+                gate,
+                GatePath::Write,
+                saved,
+            )
+            .drive(&mut *m, "write")
         })
+        .and_then(failed("write"))
         .map(drop)
 }
 
@@ -124,7 +183,7 @@ fn check_digest(saved: &str, backup: &[u8]) -> Result<(), DriverError> {
 
 impl<'a> Session<'a> {
     fn new(
-        link: Box<dyn Link>,
+        link: &'a mut dyn Link,
         clock: &'a mut dyn Clock,
         (pack, identity): (&'a PackFns, &'a Identity),
         gate: GateFn,
@@ -143,27 +202,27 @@ impl<'a> Session<'a> {
             deadline: 0,
             next_send: 0,
             spacing: 0,
+            probe: false,
         }
     }
 
-    /// Run `machine` to its end: the image of a read (empty for a write), or the error.
+    /// Run `machine` to its end: the image of a read (empty for a write) or the machine's failure, or the error that
+    /// ended the session.
     fn drive(
         mut self,
         machine: &mut dyn Machine,
         name: &'static str,
-    ) -> Result<Vec<u8>, DriverError> {
+    ) -> Result<Ended, DriverError> {
         let mut actions = machine.start(self.link.now());
         loop {
+            if self.probe && actions.iter().any(|a| matches!(a, Action::Configure(_))) {
+                return Err(DriverError::ProbeConfigure);
+            }
             let gated = self.gate_batch(actions)?;
             let next = match self.perform(gated) {
                 Ok(Step::Wait) => self.receive(machine),
-                Ok(Step::Done(image)) => return Ok(image),
-                Ok(Step::Failed(failure)) => {
-                    return Err(DriverError::MachineFailed {
-                        session: name,
-                        failure,
-                    })
-                }
+                Ok(Step::Done(image)) => return Ok(Ok(image)),
+                Ok(Step::Failed(failure)) => return Ok(Err(failure)),
                 Err(e) => Err(e),
             };
             actions = match next {

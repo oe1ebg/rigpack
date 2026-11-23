@@ -587,7 +587,7 @@ fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
         let p = entry.unwrap().path();
         let seq = json_file(&p);
         let path = match seq["machine"].as_str().unwrap() {
-            "clone_read" | "live_get" => GatePath::Read,
+            "clone_read" | "clone_read_rate" | "probe" | "live_get" => GatePath::Read,
             _ => GatePath::Write,
         };
         let g = gate(path, &[], Some("TC1A")).unwrap();
@@ -601,6 +601,7 @@ fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
                 .collect();
             let want = match frame.as_slice() {
                 b"TC?\r\n" => "rd_ident",
+                b"TCRATE 25000\r\n" => "rd_rate_change",
                 b"TCEND\r\n" => "wr_end",
                 [0x52, ..] => "rd_block",
                 [0x57, ..] => "wr_block",
@@ -658,6 +659,9 @@ mod fake_radio {
             "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
             "read_back_mismatch" => basic.corrupt_after_write(300),
             "volatile_difference" => basic.alter_volatile_after_write(),
+            "rate_search_found" => basic.with_line_rate(12500),
+            "rate_search_none" => basic.with_line_rate(9600),
+            "rate_change" => basic.with_line_rate(19200),
             _ => basic,
         }
     }
@@ -683,6 +687,79 @@ mod fake_radio {
         assert_eq!(identity(&unknown), None);
     }
 
+    /// The recorded backup session of the rate change: (control rate or send hex, in order).
+    fn rate_change_backup() -> Vec<(Option<u32>, Option<Vec<u8>>)> {
+        let doc = json_file(&root().join("driver/rate_change/01-backup.json"));
+        doc["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["control"]["rate"].as_u64().map(|r| r as u32),
+                    e["send"].as_str().map(unhex),
+                )
+            })
+            .filter(|(c, s)| c.is_some() || s.is_some())
+            .collect()
+    }
+
+    #[test]
+    fn the_rate_change_injections_against_the_recorded_backup_session() {
+        let base = file("image_a_basic.tcimg");
+        for (radio, after_change) in [
+            // acknowledged without a switch: the radio no longer hears the line at the new rate
+            (
+                FakeRadio::new(base.clone())
+                    .with_line_rate(19200)
+                    .ack_without_switch(),
+                "silent",
+            ),
+            // gone right after the acknowledgement
+            (
+                FakeRadio::new(base.clone())
+                    .with_line_rate(19200)
+                    .drop_at(DropAt::RateChange(1), None),
+                "gone",
+            ),
+            // the radio as recorded
+            (
+                FakeRadio::new(base.clone()).with_line_rate(19200),
+                "answers",
+            ),
+        ] {
+            let mut radio = radio;
+            assert!(radio.reopen());
+            let mut changed = false;
+            for (control, send) in rate_change_backup() {
+                if let Some(rate) = control {
+                    radio.set_line_rate(rate);
+                    continue;
+                }
+                let frame = send.unwrap();
+                let got = radio.answer(&frame);
+                if !changed {
+                    assert!(got.is_some(), "{after_change}: before the change");
+                    changed = frame.starts_with(b"TCRATE");
+                    continue;
+                }
+                match after_change {
+                    "answers" => assert!(got.is_some()),
+                    "silent" => assert!(got.is_none() && radio.connected()),
+                    _ => assert!(got.is_none() && !radio.connected()),
+                }
+            }
+            assert!(changed);
+        }
+        // a reopen puts the switched radio back to its base rate
+        let mut radio = FakeRadio::new(base).with_line_rate(19200);
+        radio.set_line_rate(19200);
+        assert!(radio.answer(b"TCRATE 25000\r\n").is_some());
+        assert_eq!(radio.line_rate(), Some(25000));
+        assert!(radio.reopen());
+        assert_eq!(radio.line_rate(), Some(19200));
+    }
+
     #[test]
     fn the_fake_radio_answers_every_recorded_driver_session() {
         let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -693,7 +770,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 11);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);
@@ -707,12 +784,20 @@ mod fake_radio {
                 if gone {
                     continue;
                 }
+                // the line settings of the transcript reach the radio in order, as a bench reports them
+                let line = |radio: &mut FakeRadio, e: &serde_json::Value| {
+                    if let Some(rate) = e["control"]["rate"].as_u64() {
+                        radio.set_line_rate(rate as u32);
+                    }
+                };
                 let mut i = 0;
                 while i < events.len() {
                     let Some(send) = events[i]["send"].as_str() else {
+                        line(&mut radio, &events[i]);
                         i += 1;
                         continue;
                     };
+                    let got = radio.answer(&unhex(send));
                     let mut want = Vec::new();
                     let mut dropped = false;
                     i += 1;
@@ -721,13 +806,18 @@ mod fake_radio {
                             want.extend(unhex(r));
                         }
                         dropped |= events[i].get("disconnect").is_some();
+                        line(&mut radio, &events[i]);
                         i += 1;
                     }
-                    let got = radio.answer(&unhex(send));
                     let what = format!("{scenario}/{f}: send {send}");
                     if dropped {
                         assert_eq!(got, None, "{what}");
                         assert!(!radio.connected(), "{what}");
+                    } else if want.is_empty() {
+                        assert_eq!(
+                            got, None,
+                            "{what}: a probe at a rate the radio does not hear"
+                        );
                     } else {
                         assert_eq!(got, Some(want), "{what}");
                     }
