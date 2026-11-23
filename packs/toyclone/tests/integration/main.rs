@@ -1,6 +1,9 @@
 //! Integration tier of the toyclone pack (SPEC R16, R22): the shared conformance fixtures in `conformance/toyclone/`
-//! (made by `tools/make_fixtures.py`, from its own facts and not through this code) are replayed through the pack:
-//! detection, documents, rebuild, the lossless round trip, secrets, check mutants, diff and normalisation.
+//! (made by `tools/make_fixtures.py`, from its own facts and not through this code) are replayed through the pack by
+//! the shared runner of `rigpack-conformance` (detection, documents, rebuild, the lossless round trip through JSON
+//! and YAML, secrets, check mutants, result schemas, normalisation, the manifest) and its gate-corpus replay. This
+//! file keeps what only toyclone has: diffs with a known edit, layouts, the container, the secret scan, volatile
+//! bytes, the recorded frames and the fake radio.
 //!
 //! Run with `cargo test -p rigpack-pack-toyclone --features integration`.
 #![cfg(feature = "integration")]
@@ -9,15 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use rigpack_codec::diff::DiffOptions;
-use rigpack_codec::format::walker::{b64z_decode, b64z_encode, hex};
-use rigpack_codec::normalise;
+use rigpack_codec::format::walker::{b64z_decode, b64z_encode};
 use rigpack_codec::secrets::SecretsSource;
-use rigpack_codec::{
-    volatile_spans, ExportMode, ExportOptions, Format, ImportOptions, Kit, VolatileSpan,
-};
+use rigpack_codec::{volatile_spans, ExportMode, Format, Kit, VolatileSpan};
+use rigpack_conformance::{export, fixtures, import_with, json_file, rows, sidecar};
+use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toyclone::{toyclone_spec, TcImage, TOYCLONE};
 
 static KIT: Kit = Kit::new(&[&TOYCLONE]);
@@ -26,235 +27,50 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone")
 }
 
-fn json_file(p: &Path) -> Value {
-    serde_json::from_slice(&fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
-}
+/// The extensions of toyclone's byte files.
+const EXTS: &[&str] = &["tcimg", "tcx"];
 
-/// (name, bytes file) of every fixture of a directory, by extension `tcimg` or `tcx`.
-fn fixtures(dir: &str) -> Vec<(String, PathBuf)> {
-    let mut v: Vec<(String, PathBuf)> = fs::read_dir(root().join(dir))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| {
-            matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("tcimg" | "tcx")
-            )
-        })
-        .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), p))
-        .collect();
-    v.sort();
-    assert!(!v.is_empty(), "no fixtures in {dir}");
-    v
-}
-
-fn sidecar(bytes_path: &Path, ext: &str) -> Value {
-    json_file(&bytes_path.with_extension(ext))
-}
-
-/// A document with every `b64z` entry replaced by its decoded bytes: the zlib stream is not compared as text.
-fn norm(v: &Value) -> Value {
-    match v {
-        Value::Object(m) => {
-            let mut out = serde_json::Map::new();
-            for (k, x) in m {
-                if k == "b64z" {
-                    out.insert(
-                        "decoded_hex".into(),
-                        hex(&b64z_decode(x.as_str().unwrap()).unwrap()).into(),
-                    );
-                } else {
-                    out.insert(k.clone(), norm(x));
-                }
-            }
-            Value::Object(out)
-        }
-        Value::Array(a) => Value::Array(a.iter().map(norm).collect()),
-        other => other.clone(),
-    }
-}
-
-/// The first path where two documents differ, for a readable failure.
-fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
-    match (a, b) {
-        (Value::Object(x), Value::Object(y)) => {
-            for k in x.keys().chain(y.keys()) {
-                let p = format!("{path}.{k}");
-                match (x.get(k), y.get(k)) {
-                    (Some(l), Some(r)) => {
-                        if let Some(d) = first_diff(l, r, &p) {
-                            return Some(d);
-                        }
-                    }
-                    (l, r) => return Some(format!("{p}: {l:?} against {r:?}")),
-                }
-            }
-            None
-        }
-        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
-            .iter()
-            .zip(y)
-            .enumerate()
-            .find_map(|(i, (l, r))| first_diff(l, r, &format!("{path}[{i}]"))),
-        _ if a == b => None,
-        _ => Some(format!("{path}: {a} against {b}")),
-    }
-}
-
-fn assert_same(got: &Value, want: &Value, what: &str) {
-    if let Some(d) = first_diff(got, want, "") {
-        panic!("{what}: {d}");
-    }
-}
-
-fn export(p: &rigpack_codec::Parsed, mode: ExportMode) -> Value {
-    p.export(ExportOptions {
-        mode,
-        ..ExportOptions::default()
-    })
-    .unwrap()
-}
-
-fn rows(r: &rigpack_codec::Report) -> Vec<(String, String, String, Option<usize>, String)> {
-    r.findings
-        .iter()
-        .map(|f| {
-            (
-                f.code.clone(),
-                format!("{:?}", f.severity).to_lowercase(),
-                f.rule.clone(),
-                f.offset,
-                f.region.clone(),
-            )
-        })
-        .collect()
-}
-
-fn expected_rows(v: &Value) -> Vec<(String, String, String, Option<usize>, String)> {
-    v["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| {
-            (
-                f["code"].as_str().unwrap().to_owned(),
-                f["severity"].as_str().unwrap().to_owned(),
-                f["rule"].as_str().unwrap().to_owned(),
-                f["offset"].as_u64().map(|n| n as usize),
-                f["region"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
-fn import_with(doc: &Value, secrets: SecretsSource) -> rigpack_codec::Result<Vec<u8>> {
-    KIT.import(
-        doc,
-        &ImportOptions {
-            secrets,
-            ..ImportOptions::default()
-        },
-    )
-}
-
+/// Every generic conformance check over `conformance/toyclone/`, through the shared runner.
 #[test]
-fn the_kit_accepts_the_pack() {
-    KIT.validate().unwrap();
+fn the_shared_runner_passes_over_every_toyclone_fixture() {
+    let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.files >= 5 && s.mutants > 0 && s.documents > 0, "{s:?}");
+    assert!(
+        s.normalisation >= 4,
+        "{} normalisation cases",
+        s.normalisation
+    );
+    assert!(s.manifest > 100, "{} manifest entries", s.manifest);
 }
 
+/// The gate corpus `conformance/toyclone/gate/corpus.json` against the toyclone gate: exact cases, refined cases and
+/// refinements that narrow a twin admit (SPEC R9, ADR 0012).
 #[test]
-fn every_fixture_is_detected_by_content() {
-    for (name, path) in fixtures("files") {
-        let bytes = fs::read(&path).unwrap();
-        let want = sidecar(&path, "detect.json");
-        let (pack, format, d) = KIT.detect(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(pack.id(), want["pack"], "{name}");
-        assert_eq!(format.key(), want["format"], "{name}");
-        assert_eq!(d.layout, want["layout"], "{name}");
-        assert_eq!(d.radio, want["radio"], "{name}");
-        assert_eq!(d.size, want["size"].as_u64().unwrap() as usize, "{name}");
-        assert_eq!(d.model.as_deref(), want["model"].as_str(), "{name}");
-        assert_eq!(
-            serde_json::to_value(d.model_status).unwrap(),
-            want["model_status"],
-            "{name}"
-        );
-        // by content, never by file name: the bytes under another name are the same file
-        assert_eq!(
-            KIT.parse(&bytes).unwrap().detected().format,
-            want["format"],
-            "{name}"
-        );
-    }
+fn the_gate_corpus_replays_against_the_toyclone_gate() {
+    let n = rigpack_conformance::replay::<TcGate>(&root().join("gate/corpus.json"));
+    assert!(n.cases > 500, "the corpus has {} cases", n.cases);
+    assert!(
+        n.exact > 0 && n.refined > 0,
+        "both properties are exercised: {n:?}"
+    );
+    assert!(
+        n.narrowed > 0,
+        "the refinement narrows some twin admits: {n:?}"
+    );
 }
 
+/// No output but the secrets document holds a secret value: not the plain document, an error, a finding or the debug
+/// text of the secrets (the serial field is a number that can hold the same digits).
 #[test]
-fn documents_match_and_the_rebuild_is_byte_identical() {
-    for (name, path) in fixtures("files") {
-        let bytes = fs::read(&path).unwrap();
-        let parsed = KIT.parse(&bytes).unwrap();
-        assert_same(
-            &norm(&export(&parsed, ExportMode::Plain)),
-            &norm(&sidecar(&path, "plain.json")),
-            &format!("{name}: plain document"),
-        );
-        assert_same(
-            &norm(&export(&parsed, ExportMode::Lossless)),
-            &norm(&sidecar(&path, "lossless.json")),
-            &format!("{name}: lossless document"),
-        );
-        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{name}: parse -> build");
-        assert_eq!(
-            parsed.secrets_document().unwrap(),
-            sidecar(&path, "secrets.json"),
-            "{name}: secrets document"
-        );
-    }
-}
-
-#[test]
-fn the_lossless_export_imports_back_to_the_same_bytes() {
-    for (name, path) in fixtures("files") {
+fn no_output_holds_the_lock_code() {
+    for (name, path) in fixtures(&root().join("files"), EXTS) {
         let bytes = fs::read(&path).unwrap();
         let parsed = KIT.parse(&bytes).unwrap();
         let doc = export(&parsed, ExportMode::Lossless);
-        let secrets = sidecar(&path, "secrets.json");
-        // case 1: the secrets document of the lossless export
-        assert_eq!(
-            import_with(&doc, SecretsSource::Document(secrets)).unwrap(),
-            bytes,
-            "{name}"
-        );
-        // case 2: the secrets of an original file
-        assert_eq!(
-            import_with(&doc, SecretsSource::Original(parsed.secrets())).unwrap(),
-            bytes,
-            "{name}"
-        );
-        // the same through the JSON text (what a file on disk would hold)
-        let text = serde_json::to_string(&doc).unwrap();
-        let back: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            import_with(&back, SecretsSource::Original(parsed.secrets())).unwrap(),
-            bytes,
-            "{name}: through text"
-        );
-    }
-}
-
-#[test]
-fn an_import_without_secrets_is_refused_and_names_no_value() {
-    for (name, path) in fixtures("files") {
-        let bytes = fs::read(&path).unwrap();
-        let parsed = KIT.parse(&bytes).unwrap();
-        let doc = export(&parsed, ExportMode::Lossless);
-        // case 3: nowhere to take the secrets from
-        let e = import_with(&doc, SecretsSource::Refuse)
+        let e = import_with(&KIT, &doc, SecretsSource::Refuse)
             .unwrap_err()
             .to_string();
-        assert!(e.contains("redacted"), "{name}: {e}");
-        let secrets = sidecar(&path, "secrets.json");
-        let value = secrets["secrets"]["settings.lock_code"].to_string();
+        let value = sidecar(&path, "secrets.json")["secrets"]["settings.lock_code"].to_string();
         let doc_text = serde_json::to_string(&doc).unwrap();
         assert!(doc_text.contains("\"redacted\":true"), "{name}");
         assert!(
@@ -262,132 +78,22 @@ fn an_import_without_secrets_is_refused_and_names_no_value() {
                 || doc_text.contains("lock_code\":{\"redacted\":true}"),
             "{name}"
         );
-        if value.len() >= 4 {
-            // a four-digit secret: not in the plain document, an error, a finding or the debug text of the secrets
-            let plain = serde_json::to_string(&export(&parsed, ExportMode::Plain)).unwrap();
-            let lock_free = plain.replace(&format!("\"serial\":{value}"), "");
-            assert!(
-                !lock_free.contains(&value),
-                "{name}: the secret is in the plain document"
-            );
-            assert!(!e.contains(&value), "{name}");
-            assert!(
-                !format!("{:?}", parsed.secrets()).contains(&value),
-                "{name}"
-            );
-            let report = KIT.check(&bytes).unwrap();
-            assert!(!format!("{:?}", report.findings).contains(&value), "{name}");
+        if value.len() < 4 {
+            continue; // too short to look for
         }
-        // a secrets document of another file does not fill the markers of this one
-        let wrong = json!({"radio": "TC-1", "secrets": {"settings.other": 1}});
+        let plain = serde_json::to_string(&export(&parsed, ExportMode::Plain)).unwrap();
+        let lock_free = plain.replace(&format!("\"serial\":{value}"), "");
         assert!(
-            import_with(&doc, SecretsSource::Document(wrong)).is_err(),
+            !lock_free.contains(&value),
+            "{name}: the secret is in the plain document"
+        );
+        assert!(!e.contains(&value), "{name}");
+        assert!(
+            !format!("{:?}", parsed.secrets()).contains(&value),
             "{name}"
         );
-    }
-}
-
-#[test]
-fn a_plain_document_imports_to_a_file_with_the_same_content() {
-    for (name, path) in fixtures("files") {
-        let bytes = fs::read(&path).unwrap();
-        let parsed = KIT.parse(&bytes).unwrap();
-        let plain = export(&parsed, ExportMode::Plain);
-        let rebuilt = import_with(&plain, SecretsSource::Original(parsed.secrets())).unwrap();
-        let again = KIT
-            .parse(&rebuilt)
-            .unwrap_or_else(|e| panic!("{name}: {e}: {:02x?}", &rebuilt[..24]));
-        let (mut a, mut b) = (plain, export(&again, ExportMode::Plain));
-        for d in [&mut a, &mut b] {
-            d.as_object_mut().unwrap().remove("source");
-        }
-        assert_same(&a, &b, name.as_str());
-    }
-}
-
-#[test]
-fn check_reports_exactly_the_expected_findings_on_every_fixture_and_mutant() {
-    for dir in ["files", "check"] {
-        for (name, path) in fixtures(dir) {
-            let bytes = fs::read(&path).unwrap();
-            let want = sidecar(&path, "findings.json");
-            let report = KIT
-                .check(&bytes)
-                .unwrap_or_else(|e| panic!("{dir}/{name}: {e}"));
-            assert_eq!(rows(&report), expected_rows(&want), "{dir}/{name}");
-            assert_eq!(want["case"], name.as_str());
-            if dir == "check" {
-                // the mutant is made from a fixture, and that fixture is clean
-                let base = want["base"].as_str().unwrap();
-                let clean = sidecar(
-                    &root().join("files").join(format!("{base}.x")),
-                    "findings.json",
-                );
-                let clean_rows = expected_rows(&clean);
-                assert!(
-                    clean_rows.iter().all(|r| r.1 == "warning"),
-                    "{name}: base {base}"
-                );
-            }
-        }
-    }
-}
-
-fn assert_schema(schema: &str, v: &Value, what: &str) {
-    rigpack_spec::schema::validate(schema, v, what).unwrap_or_else(|e| panic!("{e}"));
-}
-
-fn assert_report(report: &rigpack_codec::Report, what: &str) {
-    let v = serde_json::to_value(report).unwrap();
-    assert_schema("check_report.schema.json", &v, what);
-    let no_error = report
-        .findings
-        .iter()
-        .all(|f| f.severity != rigpack_codec::Severity::Error);
-    assert_eq!(v["ok"], no_error, "{what}");
-    assert_eq!(report.ok(), report.errors() == 0, "{what}");
-}
-
-/// REQ-6 (R16, R2, R6): integration tier over every fixture and mutant; `ok` equals "no error finding".
-#[test]
-fn detect_results_and_check_reports_follow_the_kit_result_schemas() {
-    let mut count = 0;
-    for dir in ["files", "check"] {
-        for (name, path) in fixtures(dir) {
-            let bytes = fs::read(&path).unwrap();
-            if dir == "files" {
-                let (_, _, d) = KIT.detect(&bytes).unwrap();
-                let v = serde_json::to_value(&d).unwrap();
-                assert_schema("detect.schema.json", &v, &format!("{name}: detect"));
-            }
-            assert_report(&KIT.check(&bytes).unwrap(), &format!("{dir}/{name}"));
-            count += 1;
-        }
-    }
-    assert!(count > 0);
-    let mut docs = 0;
-    for entry in fs::read_dir(root().join("files")).unwrap() {
-        let path = entry.unwrap().path();
-        if !path.to_string_lossy().ends_with(".plain.json") {
-            continue;
-        }
-        let report = KIT.check(&fs::read(&path).unwrap()).unwrap();
-        assert!(report.format.is_none(), "{}", path.display());
-        assert_report(&report, &path.display().to_string());
-        docs += 1;
-    }
-    assert!(docs > 0);
-}
-
-#[test]
-fn a_check_of_a_clean_fixture_has_no_round_trip_finding_and_no_notes() {
-    for (name, path) in fixtures("files") {
-        let report = KIT.check(&fs::read(&path).unwrap()).unwrap();
-        assert!(report.notes.is_empty(), "{name}: {:?}", report.notes);
-        assert!(
-            report.findings.iter().all(|f| f.code != "round-trip"),
-            "{name}"
-        );
+        let report = KIT.check(&bytes).unwrap();
+        assert!(!format!("{:?}", report.findings).contains(&value), "{name}");
     }
 }
 
@@ -428,29 +134,6 @@ fn a_diff_works_through_a_container_and_its_embedded_image() {
         .unwrap();
     assert_eq!(KIT.views(&c).unwrap().len(), 2);
     assert!(!KIT.diff(&c, &c, &DiffOptions::default()).unwrap().differs());
-}
-
-#[test]
-fn normalisation_cases_give_the_expected_values_and_notes() {
-    let dir = root().join("normalisation");
-    let mut n = 0;
-    for e in fs::read_dir(dir).unwrap() {
-        let case = json_file(&e.unwrap().path());
-        let mut doc = case["document"].clone();
-        let notes =
-            normalise::apply_rule(toyclone_spec(), case["rule"].as_str().unwrap(), &mut doc)
-                .unwrap();
-        assert_eq!(doc, case["expected"], "{}", case["description"]);
-        let want: Vec<String> = case["notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(notes, want, "{}", case["description"]);
-        n += 1;
-    }
-    assert!(n >= 4);
 }
 
 #[test]
@@ -505,7 +188,7 @@ fn the_blob_of_the_container_is_b64z_and_any_valid_stream_imports() {
     // the encoder of the kit makes a different stream than the fixture's stored blocks; the bytes are the same
     entry["b64z"] = b64z_encode(&raw).into();
     let secrets = SecretsSource::Original(parsed.secrets());
-    assert_eq!(import_with(&doc, secrets).unwrap(), bytes);
+    assert_eq!(import_with(&KIT, &doc, secrets).unwrap(), bytes);
 }
 
 #[test]
@@ -515,35 +198,6 @@ fn a_container_checksum_is_recomputed_on_build() {
     let rebuilt = KIT.build(&parsed).unwrap();
     let good = fs::read(root().join("files/container_a.tcx")).unwrap();
     assert_eq!(rebuilt, good);
-}
-
-#[test]
-fn the_manifest_lists_every_file_with_its_hash() {
-    let manifest = json_file(&root().join("../MANIFEST.json"));
-    let files = manifest["files"].as_object().unwrap();
-    let mut seen = 0;
-    for (rel, row) in files.iter().filter(|(k, _)| k.starts_with("toyclone/")) {
-        let data = fs::read(root().join("..").join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-        let sha: String = Sha256::digest(&data)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(row["sha256"], sha.as_str(), "{rel}");
-        assert_eq!(row["size"], data.len(), "{rel}");
-        seen += 1;
-    }
-    let mut on_disk = 0;
-    for dir in ["files", "check", "normalisation", "proto", "gate"] {
-        on_disk += fs::read_dir(root().join(dir)).unwrap().count();
-    }
-    // the driver transcripts: one directory per scenario
-    for scenario in fs::read_dir(root().join("driver")).unwrap() {
-        on_disk += fs::read_dir(scenario.unwrap().path()).unwrap().count();
-    }
-    assert_eq!(
-        seen, on_disk,
-        "every file under conformance/toyclone is in the manifest"
-    );
 }
 
 #[test]
@@ -581,7 +235,6 @@ fn volatile_bytes_are_listed_and_never_touch_parse_build_or_check() {
 #[test]
 fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
     use rigpack_io::pack_gate;
-    use rigpack_pack_toyclone::gate::TcGate;
     use rigpack_proto::{GatePath, Identity};
 
     // the kit's gate of a TC-1 run: the pack's session (target TC1A, the `image_length` bound of the block plan)

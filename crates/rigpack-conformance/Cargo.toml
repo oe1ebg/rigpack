@@ -1,0 +1,31 @@
+[package]
+name = "rigpack-conformance"
+description = "Dev-only conformance harness of rigpack (SPEC R16): the file runner over conformance/<pack>/ and the gate-corpus replay that every pack's integration tier calls. Never a normal dependency, never published"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# integration tier (SPEC R16): the detection with both synthetic packs in one kit
+integration = []
+
+[dependencies]
+rigpack-spec = { path = "../rigpack-spec" }
+rigpack-codec = { path = "../rigpack-codec" }
+rigpack-proto = { path = "../rigpack-proto" }
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+# the integration tier runs both synthetic packs in one kit
+rigpack-pack-toyclone = { path = "../../packs/toyclone" }
+rigpack-pack-toypacket = { path = "../../packs/toypacket" }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+required-features = ["integration"]
+
+[lints]
+workspace = true

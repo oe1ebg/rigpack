@@ -3,7 +3,7 @@
 //! machines through the kit's one session loop, `rigpack_io::run_session`, over a `PacketLink` to rigpack-io's
 //! `PacketFake` (and a chunking link that hands the answers on in pieces): every frame passes the kit's gate of its
 //! path and reaches the fake as a `GatedFrame`; the fake checks the frames against the recording. The gate corpus of
-//! `conformance/toypacket/gate/` is replayed against the Rust gate.
+//! `conformance/toypacket/gate/` is replayed against the Rust gate through the shared replay of `rigpack-conformance`.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -595,135 +595,16 @@ fn an_image_change_outside_the_writable_ranges_is_refused_before_any_machine_or_
 
 // ---------------------------------------------------------------------------------------------- the gate corpus
 
-fn corpus() -> Value {
-    json_file(&conformance().join("toypacket/gate/corpus.json"))
-}
-
-fn strings(v: &Value) -> Vec<&str> {
-    v.as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x.as_str().unwrap())
-        .collect()
-}
-
-fn corpus_gate(config: &Value) -> Gate<TpGate> {
-    let path = match config["path"].as_str().unwrap() {
-        "read" => GatePath::Read,
-        _ => GatePath::Write,
-    };
-    let opt_ins = strings(&config["opt_ins"]);
-    let bounds: Vec<(&str, u64)> = config["bounds"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_u64().unwrap()))
-        .collect();
-    Gate::new(
-        path,
-        &Session {
-            opt_ins: &opt_ins,
-            target: config["target"].as_str(),
-            bounds: &bounds,
-        },
-    )
-    .unwrap()
-}
-
-fn decision(r: Result<rigpack_proto::GatedFrame, Refusal>) -> Value {
-    match r {
-        Ok(g) => json!({"decision": "admit", "entry": g.entry(), "path": g.path().to_string()}),
-        Err(Refusal::Denied { deny }) => {
-            json!({"decision": "refuse", "refusal": "denied", "deny": deny})
-        }
-        Err(Refusal::NotAdmitted { path }) => {
-            json!({"decision": "refuse", "refusal": "not_admitted", "path": path.to_string()})
-        }
-        Err(Refusal::OptInDisabled { entry, opt_in }) => {
-            json!({"decision": "refuse", "refusal": "opt_in_disabled", "entry": entry, "opt_in": opt_in})
-        }
-        Err(Refusal::BoundExceeded { entry, bound }) => {
-            json!({"decision": "refuse", "refusal": "bound_exceeded", "entry": entry, "bound": bound})
-        }
-    }
-}
-
+/// The gate corpus `conformance/toypacket/gate/corpus.json` against the toypacket gate through the shared replay. No
+/// refinement is registered, so no twin admit rests on one and every case is exact; the entries whose match is a
+/// nested payload predicate each admit at least one case.
 #[test]
-fn the_rust_gate_decides_the_corpus_exactly_as_the_twin() {
-    let c = corpus();
-    let configs: Vec<(&str, Gate<TpGate>)> = c["configs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|cfg| (cfg["name"].as_str().unwrap(), corpus_gate(cfg)))
-        .collect();
-    let cases = c["cases"].as_array().unwrap();
-    assert!(cases.len() > 1000, "the corpus has {} cases", cases.len());
-    for case in cases {
-        let g = &configs
-            .iter()
-            .find(|(n, _)| *n == case["config"].as_str().unwrap())
-            .unwrap()
-            .1;
-        let frame = unhex(case["frame"].as_str().unwrap());
-        let twin = &case["twin"];
-        let got = decision(g.check(&frame));
-        let what = format!("{} {} {}", case["class"], case["config"], case["frame"]);
-        // no refinement is registered: the decision is the twin's, entry and all
-        if twin["decision"] == "admit" {
-            assert_eq!(twin["refinement"], false, "{what}");
-        }
-        let mut want = twin.clone();
-        want.as_object_mut().unwrap().remove("refinement");
-        assert_eq!(got, want, "{what}");
-        if got["decision"] == "admit" {
-            assert_eq!(got["entry"], twin["entry"], "{what}: the admitting entry");
-        }
-    }
-}
-
-#[test]
-fn the_corpus_covers_every_class_configuration_and_refusal_kind() {
-    let c = corpus();
-    let cases = c["cases"].as_array().unwrap();
-    let classes: BTreeSet<&str> = cases.iter().map(|x| x["class"].as_str().unwrap()).collect();
-    assert_eq!(
-        classes,
-        [
-            "boundary",
-            "broken_framing",
-            "mutated",
-            "random",
-            "wrong_mode"
-        ]
-        .into_iter()
-        .collect()
-    );
-    let configs: BTreeSet<&str> = cases
-        .iter()
-        .map(|x| x["config"].as_str().unwrap())
-        .collect();
-    assert_eq!(configs.len(), c["configs"].as_array().unwrap().len());
-    let kinds: BTreeSet<&str> = cases
-        .iter()
-        .filter_map(|x| x["twin"]["refusal"].as_str())
-        .collect();
-    assert_eq!(
-        kinds,
-        [
-            "bound_exceeded",
-            "denied",
-            "not_admitted",
-            "opt_in_disabled"
-        ]
-        .into_iter()
-        .collect()
-    );
-    // admits by entries whose match is a nested payload predicate
-    let entries: BTreeSet<&str> = cases
-        .iter()
-        .filter_map(|x| x["twin"]["entry"].as_str())
-        .collect();
+fn the_gate_corpus_replays_against_the_toypacket_gate() {
+    let n =
+        rigpack_conformance::replay::<TpGate>(&conformance().join("toypacket/gate/corpus.json"));
+    assert!(n.cases > 1000, "the corpus has {} cases", n.cases);
+    assert_eq!(n.refined_admits, 0, "{n:?}");
+    assert_eq!(n.exact, n.cases, "{n:?}");
     for e in [
         "rd_enter",
         "rd_ident",
@@ -735,11 +616,8 @@ fn the_corpus_covers_every_class_configuration_and_refusal_kind() {
         "wr_clock",
     ] {
         assert!(
-            cases
-                .iter()
-                .any(|x| x["twin"]["decision"] == "admit" && x["twin"]["entry"] == e),
+            n.admitting_entries.contains(e),
             "{e} admits at least one case"
         );
-        assert!(entries.contains(e));
     }
 }

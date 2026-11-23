@@ -1,0 +1,24 @@
+//! The shared conformance harness of rigpack (SPEC R16, R11, R9): a dev-only crate (never a normal dependency, never
+//! published) that every pack's integration tier calls.
+//!
+//! * [`files::run`] replays the fixtures of `conformance/<pack>/` (made by `tools/make_fixtures.py`, from its own
+//!   facts and not through the code under test) through a [`rigpack_codec::Kit`]: detection, documents, rebuild, the
+//!   lossless round trip through JSON and YAML, secrets, check findings and mutants, the result schemas,
+//!   normalisation cases and the manifest.
+//! * [`gate::replay`] replays a gate corpus (`conformance/<pack>/gate/corpus.json`, with the decisions of the
+//!   reference twin) against the Rust gate of any [`rigpack_proto::GatePack`].
+//!
+//! The helpers a pack's own tests need (the fixture list, sidecars, document comparison with the path of the first
+//! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
+
+pub mod files;
+pub mod gate;
+
+pub use files::{
+    assert_same, b64z_normalised, count_files, expected_rows, export, first_diff, fixtures,
+    import_with, json_file, rows, same, sidecar, FilesSummary, Row,
+};
+pub use gate::{decision, replay, ReplayCounts};
+
+#[cfg(test)]
+mod tests;

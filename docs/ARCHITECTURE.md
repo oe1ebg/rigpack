@@ -12,6 +12,7 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | `crates/rigpack-codec` | field codec, regions, documents, diff, YAML, dump, normalise, check framework | K1 |
 | `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds (delivered, K2 part 1); gate and image-level write policy (still to come) | K2 |
 | `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | K2 |
+| `crates/rigpack-conformance` | dev-only (`publish = false`, only a dev-dependency): the shared conformance file runner and the gate-corpus replay that every pack's integration tier calls | K2 |
 | `crates/rigpack-cli` | CLI and MCP shell (library) | K3 |
 | `crates/rigpack-py`, `crates/rigpack-wasm` | binding helpers | K3 |
 | `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | K3, K4 |

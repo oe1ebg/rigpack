@@ -6,7 +6,9 @@ use rigpack_proto::{Gate, GatePath, GatedFrame, Parity, Session, TransportSettin
 
 use crate::{Event, Kind, Transcript};
 
+pub(crate) mod bench;
 mod capture;
+pub(crate) mod doubles;
 mod driver;
 mod fake;
 mod hex;

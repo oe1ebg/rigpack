@@ -371,6 +371,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rigpack-conformance"
+version = "0.1.0"
+dependencies = [
+ "rigpack-codec",
+ "rigpack-pack-toyclone",
+ "rigpack-pack-toypacket",
+ "rigpack-proto",
+ "rigpack-spec",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "rigpack-io"
 version = "0.1.0"
 dependencies = [
@@ -392,11 +405,11 @@ name = "rigpack-pack-toyclone"
 version = "0.1.0"
 dependencies = [
  "rigpack-codec",
+ "rigpack-conformance",
  "rigpack-io",
  "rigpack-proto",
  "rigpack-spec",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -404,12 +417,11 @@ name = "rigpack-pack-toypacket"
 version = "0.1.0"
 dependencies = [
  "rigpack-codec",
+ "rigpack-conformance",
  "rigpack-io",
- "rigpack-pack-toyclone",
  "rigpack-proto",
  "rigpack-spec",
  "serde_json",
- "sha2",
 ]
 
 [[package]]

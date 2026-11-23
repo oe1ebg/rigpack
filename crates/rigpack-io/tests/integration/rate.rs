@@ -1,7 +1,7 @@
 //! The serial rate search and the rate change inside a session (SPEC G3, R10; schema 0.3.2) against the recorded
 //! driver scenarios of `conformance/toyclone/driver/`: `rate_search_found` and `rate_search_none` (one transcript per
 //! line the search opens) and `rate_change` (backup, write and read-back, each changing the line rate after the
-//! ident). The misbehaving variants of toyclone's testkit end the search or the session before their frame is sent,
+//! ident). The misbehaving pack doubles (`src/tests/doubles.rs`) end the search or the session before their frame is sent,
 //! and a `Configure` with a rate the pack does not declare ends the session before anything of its batch is sent or
 //! applied (`configure-rate`).
 
@@ -13,13 +13,13 @@ use rigpack_io::{
     Control, Delivery, Driver, DriverError, DriverOptions, FakeOpener, RateFound, Report,
     Transcript,
 };
-use rigpack_pack_toyclone::driver::{
-    TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange, TcUndeclaredRate, ODD_RATE,
-};
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::gate::TpGate;
 use rigpack_proto::{DriverPack, GatePath, Reason};
 
+use super::doubles::{
+    TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange, TcUndeclaredRate, ODD_RATE,
+};
 use super::driver::{all_scenarios, path_of, Counted};
 use super::root;
 

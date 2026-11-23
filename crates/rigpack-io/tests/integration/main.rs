@@ -6,15 +6,18 @@
 //! the machine's path; write-path sequences first save their recorded backup with `save_backup`. Injected
 //! errors end in their documented failure reasons, and a capture of a run parses back into a transcript. The driver
 //! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`), the packet driver replays every
-//! scenario of `conformance/toypacket/driver/` (`packet_driver.rs`), and a disconnect ends a driver session
-//! whatever the machine answers (`disconnect.rs`). The rate search and the rate change inside a session replay the
+//! scenario of `conformance/toypacket/driver/` (`packet_driver.rs`); a disconnect during a write or before the
+//! read-back is covered by those recorded scenarios, and whatever a machine answers to it by the driver's unit tests.
+//! The rate search and the rate change inside a session replay the
 //! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). The read entry reads every backup
-//! transcript of both driver directories (`read.rs`). With the `usb` feature, the USB packet transport and its
+//! transcript of both driver directories (`read.rs`). The pack doubles of `rate.rs` and `read.rs` are the
+//! unit tier's (`src/tests/doubles.rs`, included through `#[path]`). With the `usb` feature, the USB packet transport and its
 //! opener run over a fake backend (`usb.rs`).
 
 #![cfg(feature = "integration")]
 
-mod disconnect;
+#[path = "../../src/tests/doubles.rs"]
+mod doubles;
 mod driver;
 mod harness;
 mod packet_driver;

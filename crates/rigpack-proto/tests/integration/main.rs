@@ -4,11 +4,10 @@
 //! `conformance/toyclone/proto/` (made by `tools/make_fixtures.py`, from its own facts) is replayed against the
 //! pack's machines. A machine must send the recorded frames exactly (no extra, none missing, each only after the
 //! recorded input before it) and reach the recorded outcome, whatever the chunking of the received bytes. The gate
-//! corpus `conformance/toyclone/gate/corpus.json` is replayed against the toyclone gate (`gate.rs`).
+//! corpus `conformance/toyclone/gate/corpus.json` is replayed against the toyclone gate by the pack's integration tier
+//! (through the shared replay of `rigpack-conformance`).
 
 #![cfg(feature = "integration")]
-
-mod gate;
 
 use std::fs;
 

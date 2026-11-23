@@ -187,10 +187,53 @@ refuses (`SecretsSource::Refuse`). toyclone marks the lock code in the settings 
   `detect.json` and `findings.json`. `check/` holds mutants with the expected findings (code, offset, region).
   `normalisation/` holds normalisation cases.
 - Unit tests sit next to the code (`src/tests.rs`) and use no fixture files. The integration tier is
-  `tests/integration/main.rs`, behind the feature `integration`: for every fixture it detects, parses, compares the
-  documents, rebuilds the bytes, round-trips the lossless export, tests the three secrets cases, checks the mutants,
-  diffs two files that differ in one edit and applies the normalisation cases. Run it with
+  `tests/integration/main.rs`, behind the feature `integration`. The generic checks come from the shared runner (see
+  below); the pack's file keeps only its own cases (diffs with a known edit, layouts, containers, secret scans,
+  volatile spans, recorded frames, the fake radio). Run it with
   `cargo test -p rigpack-pack-toyclone --features integration`.
+- A pack's tests read only that pack's fixtures. The one test that reads both synthetic packs (detection with both in
+  one kit) lives in the integration tier of `rigpack-conformance`.
+
+### The shared runner and the gate-corpus replay
+
+`crates/rigpack-conformance` is a dev-only crate (`publish = false`, only ever a `[dev-dependencies]` entry). A pack
+adds it as a dev-dependency and calls it from its integration tier:
+
+```rust
+static KIT: Kit = Kit::new(&[&TOYCLONE]);
+
+#[test]
+fn the_shared_runner_passes_over_every_toyclone_fixture() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone");
+    let s = rigpack_conformance::files::run(&KIT, &root, &["tcimg", "tcx"]);
+    assert!(s.normalisation >= 4);
+}
+
+#[test]
+fn the_gate_corpus_replays_against_the_toyclone_gate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone");
+    let n = rigpack_conformance::replay::<TcGate>(&root.join("gate/corpus.json"));
+    assert!(n.exact > 0 && n.refined > 0 && n.narrowed > 0);
+}
+```
+
+`files::run` takes the kit, the pack's fixture directory `conformance/<pack>/` (its name is the pack id) and the
+extensions of the pack's byte files (the `Format` API has no extension list). For every fixture of `files/` and `check/`
+it checks detection by content against `detect.json`; the plain and lossless documents against their sidecars, after
+b64z normalisation (every `b64z` entry compared by its decoded bytes); parse -> build and the secrets document; the
+lossless import with secrets from the secrets document, from the original, through JSON text and through YAML; the
+refusal of an import without secrets (an error naming `redacted`); the plain import; the findings of every fixture and
+mutant, with a clean base for each mutant that differs from it; the result schemas (`ok` is "no error finding"), also
+for the `*.plain.json` documents; no round-trip finding and no notes on a clean fixture; every case of
+`normalisation/` when the directory exists; and every manifest entry under `<pack>/` against its sha256 and size, with
+the recursive file count of `conformance/<pack>/` equal to the number of entries. It returns counts (fixtures, mutants,
+documents, normalisation cases, manifest entries, findings by code) for the pack to assert on, and panics at the first
+failure with the fixture's name and, for a document, the path of the first difference.
+
+`replay::<G>` builds `Gate::<G>` for every configuration of a corpus, maps each Rust decision to the corpus form and
+returns the counts of exact, refined and narrowed cases, the refined twin admits and the admitting entries (rules
+below, in section 9). The helpers a pack's own tests need (`fixtures`, `sidecar`, `json_file`, `export`,
+`import_with`, `rows`, `assert_same`) are public, so no pack carries a copy of them.
 - `conformance/toyclone/proto/` holds the recorded frame sequences of the protocol (section 8). The integration tier
   replays each one (`tests/integration/proto.rs`).
 - Coverage floors are in `tools/coverage_floors.json`. The pack and `rigpack-proto` have 90 percent each.
@@ -392,8 +435,8 @@ builds its gate from `DriverPack::session` (section 10), and a test with another
 `conformance/toyclone/gate/corpus.json`, made by `tools/make_fixtures.py` with a fixed seed: frames of the classes
 `random`, `mutated`, `boundary`, `wrong_mode` and `broken_framing` under several configurations (read and write, with and
 without the opt-in, with a target identity, with a session bound, without the bound), each with the decision of the
-reference twin `tools/protocol_gate.py`. The twin reads only the dictionary and implements no refinement. The Rust
-integration tier replays the corpus: without a refinement both decide the same (decision, refusal kind and the named
+reference twin `tools/protocol_gate.py`. The twin reads only the dictionary and implements no refinement. The pack's
+integration tier replays the corpus through `rigpack_conformance::replay::<TcGate>` (section 7): without a refinement both decide the same (decision, refusal kind and the named
 entry, deny id, opt-in or bound); with one, every Rust admit is a twin admit with the same entry.
 
 ## 10. The driver pack
@@ -461,8 +504,9 @@ and the size of the model's layout (1734 for layout `a`, 3334 for layout `b`); t
 write machine the `clone_write` sequence; the session targets the model and sets the bound `image_length` to the image
 size of the block plan; the regions are those of the layout of `tc_image` (the spare region of layout `a` has the
 volatile range `idle_counter`). The protocol has one block plan (layout `a`), so a radio of layout `b` is read with it
-and the driver's size check refuses the write. The probe machine is `proto::probe`. With the feature `testkit`
-variants serve the driver's tests: `TcNarrowRead` (a session whose bound refuses block reads above 512),
+and the driver's size check refuses the write. The probe machine is `proto::probe`. The pack carries no
+test doubles: the driver's tests define their variants in `crates/rigpack-io/src/tests/doubles.rs` (the unit tier
+includes it as a module, the integration tier through `#[path]`): `TcNarrowRead` (a session whose bound refuses block reads above 512),
 `TcTamperedBackup` (a write machine that reports a changed backup), `TcSendAfterDisconnect`, `TcRateChange` (read and
 write machines of `clone_read_rate` and `clone_write_rate`), `TcOddRate` (machines that ask for a rate no gate entry
 admits), `TcUndeclaredRate` (machines that, after the admitted rate-change request, emit a `Configure` with a rate the

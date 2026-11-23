@@ -1,244 +1,30 @@
 //! The driver (G3, R10) against the toyclone fake radio, wrapped in a test-only stream transport with a virtual
 //! clock. Data-free: the images are built here (header and zeros).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rigpack_pack_toyclone::driver::{TcNarrowRead, TcTamperedBackup};
 use rigpack_pack_toyclone::fake_radio::{DropAt, FakeRadio};
 use rigpack_pack_toyclone::gate::TcGate;
-use rigpack_proto::{
-    DriverPack, GatePath, GatedFrame, Identity, Millis, PolicyRefusal, Reason, Refusal,
-};
+use rigpack_proto::{DriverPack, GatePath, Identity, Millis, PolicyRefusal, Reason, Refusal};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::bench::{edited, held, image, Bench, Ev, Knob, TestClock, SIZE_A, SIZE_B};
+use super::doubles::{TcNarrowRead, TcTamperedBackup};
 use crate::driver::{check_identity, plan, session};
 use crate::{
     Clock, Control, Driver, DriverError, DriverOptions, DryRunPlan, IoError, Opener, Report,
-    SentFrame, SerialOpener, StreamTransport, SystemClock, Written,
+    SentFrame, SerialOpener, SystemClock, Written,
 };
-
-const SIZE_A: usize = 1734;
-const SIZE_B: usize = 3334;
-/// The answer latency of the test link.
-const LATENCY: Millis = 3;
-
-/// An image of the made-up TC-1: magic, model code, firmware, zeros.
-fn image(model: &str, firmware: &str, size: usize) -> Vec<u8> {
-    let mut v = vec![0u8; size];
-    v[..4].copy_from_slice(b"TCIM");
-    v[4..8].copy_from_slice(model.as_bytes());
-    let mut fw = firmware.as_bytes().to_vec();
-    fw.resize(8, b' ');
-    v[8..16].copy_from_slice(&fw);
-    v
-}
-
-/// What the radio holds before the write.
-fn held() -> Vec<u8> {
-    image("TC1A", "1.01", SIZE_A)
-}
-
-/// The image to write: one channel byte changed.
-fn edited() -> Vec<u8> {
-    let mut v = held();
-    v[200] = 0x5a;
-    v
-}
 
 fn sha(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
         .map(|x| format!("{x:02x}"))
         .collect()
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Ev {
-    Open(Millis),
-    Control(Millis, Control),
-    Send(Millis, SentFrame),
-}
-
-#[derive(Default)]
-struct Knobs {
-    /// Open attempts (1 for the first) that fail with an io error.
-    fail_opens: Vec<usize>,
-    /// Open attempts whose link never answers.
-    silent_opens: Vec<usize>,
-    /// Sends (0 for the first) that fail with `Disconnected`.
-    disconnect_sends: Vec<usize>,
-    fail_apply: bool,
-    recv_error: bool,
-}
-
-type Hook = Box<dyn FnMut(&SentFrame)>;
-type Knob = Box<dyn Fn(&mut Knobs)>;
-
-/// The fake radio, a virtual clock and what the links saw, shared by the opener, its links and the clock.
-#[derive(Clone)]
-struct Bench {
-    radio: Rc<RefCell<FakeRadio>>,
-    now: Rc<Cell<Millis>>,
-    events: Rc<RefCell<Vec<Ev>>>,
-    recvs: Rc<Cell<usize>>,
-    knobs: Rc<RefCell<Knobs>>,
-    hook: Rc<RefCell<Option<Hook>>>,
-}
-
-impl Bench {
-    fn new(radio: FakeRadio) -> Bench {
-        Bench {
-            radio: Rc::new(RefCell::new(radio)),
-            now: Rc::new(Cell::new(0)),
-            events: Rc::default(),
-            recvs: Rc::default(),
-            knobs: Rc::default(),
-            hook: Rc::default(),
-        }
-    }
-
-    fn knobs(self, f: impl FnOnce(&mut Knobs)) -> Bench {
-        f(&mut self.knobs.borrow_mut());
-        self
-    }
-
-    fn clock(&self) -> TestClock {
-        TestClock(Rc::clone(&self.now))
-    }
-
-    fn sent(&self) -> Vec<SentFrame> {
-        self.events
-            .borrow()
-            .iter()
-            .filter_map(|e| match e {
-                Ev::Send(_, f) => Some(f.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn opens(&self) -> Vec<Millis> {
-        self.events
-            .borrow()
-            .iter()
-            .filter_map(|e| match e {
-                Ev::Open(t) => Some(*t),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn write_frames(&self) -> usize {
-        self.sent()
-            .iter()
-            .filter(|f| f.path == GatePath::Write)
-            .count()
-    }
-
-    fn block_writes(&self) -> usize {
-        self.sent().iter().filter(|f| f.entry == "wr_block").count()
-    }
-}
-
-struct TestClock(Rc<Cell<Millis>>);
-
-impl Clock for TestClock {
-    fn sleep(&mut self, ms: Millis) {
-        self.0.set(self.0.get() + ms);
-    }
-}
-
-struct Link {
-    bench: Bench,
-    silent: bool,
-    pending: Option<(Millis, Vec<u8>)>,
-}
-
-impl Opener for Bench {
-    fn open(&mut self) -> crate::Result<Box<dyn StreamTransport>> {
-        self.events.borrow_mut().push(Ev::Open(self.now.get()));
-        let n = self.opens().len();
-        let knobs = self.knobs.borrow();
-        if knobs.fail_opens.contains(&n) {
-            return Err(IoError::Io {
-                operation: "open test".into(),
-                source: std::io::Error::other("refused"),
-            });
-        }
-        if !self.radio.borrow_mut().reopen() {
-            return Err(IoError::Disconnected);
-        }
-        Ok(Box::new(Link {
-            bench: self.clone(),
-            silent: knobs.silent_opens.contains(&n),
-            pending: None,
-        }))
-    }
-}
-
-impl StreamTransport for Link {
-    fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
-        let b = &self.bench;
-        let index = b.sent().len();
-        if b.knobs.borrow().disconnect_sends.contains(&index) || !b.radio.borrow().connected() {
-            return Err(IoError::Disconnected);
-        }
-        let f = SentFrame {
-            path: frame.path(),
-            entry: frame.entry().to_string(),
-            bytes: frame.into_send(),
-        };
-        if let Some(h) = b.hook.borrow_mut().as_mut() {
-            h(&f);
-        }
-        let answer = b.radio.borrow_mut().answer(&f.bytes);
-        let now = b.now.get();
-        b.events.borrow_mut().push(Ev::Send(now, f));
-        self.pending = answer.filter(|_| !self.silent).map(|a| (now + LATENCY, a));
-        Ok(())
-    }
-
-    fn recv(&mut self, deadline: Millis) -> crate::Result<Vec<u8>> {
-        let b = &self.bench;
-        b.recvs.set(b.recvs.get() + 1);
-        if b.knobs.borrow().recv_error {
-            return Err(IoError::Io {
-                operation: "read".into(),
-                source: std::io::Error::other("test"),
-            });
-        }
-        if let Some((at, bytes)) = self.pending.take().filter(|(at, _)| *at <= deadline) {
-            b.now.set(b.now.get().max(at));
-            return Ok(bytes);
-        }
-        if !b.radio.borrow().connected() {
-            return Err(IoError::Disconnected);
-        }
-        b.now.set(b.now.get().max(deadline));
-        Err(IoError::Timeout)
-    }
-
-    fn now(&self) -> Millis {
-        self.bench.now.get()
-    }
-
-    fn apply(&mut self, control: Control) -> crate::Result<()> {
-        let b = &self.bench;
-        if b.knobs.borrow().fail_apply {
-            return Err(IoError::Unsupported("line".into()));
-        }
-        if let Control::Line(s) = &control {
-            b.radio.borrow_mut().set_line_rate(s.rate);
-        }
-        b.events
-            .borrow_mut()
-            .push(Ev::Control(b.now.get(), control));
-        Ok(())
-    }
 }
 
 /// A fresh, empty backup directory.
@@ -908,30 +694,25 @@ mod packets {
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
     use std::fs;
-    use std::rc::Rc;
 
     use rigpack_pack_toyclone::gate::TcGate;
     use rigpack_pack_toypacket::driver::worst_case_stream;
-    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Fault, Reply, Who};
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Fault, Who};
     use rigpack_pack_toypacket::proto::{announce_message, cmd, message, mode};
     use rigpack_pack_toypacket::seal::compress;
     use rigpack_pack_toypacket::{image as tp_image, tp_codec, TpGate};
     use rigpack_proto::{
-        Action, ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine,
-        Millis, Outcome, ProtoError, Reason, Refinement, Refusal, Resolver, Session,
+        Action, ApprovedImage, DriverPack, GatePack, GatePath, Identity, Machine, Millis, Outcome,
+        ProtoError, Reason, Refinement, Refusal, Resolver, Session,
     };
     use serde_json::{json, Value};
 
     use super::{backup_dir, dry, err, sha, written};
     use crate::driver::link::Packets;
     use crate::driver::{packet_size, plan, run, GateFn};
-    use crate::{
-        Control, Driver, DriverError, DriverOptions, IoError, PacketOpener, PacketTransport,
-        Report, SentFrame,
-    };
+    use crate::tests::bench::{Cut, PacketBench as Bench};
+    use crate::{Driver, DriverError, DriverOptions, PacketOpener, Report};
 
-    /// The answer latency of the test link.
-    const LATENCY: Millis = 3;
     /// The reconnect pause of these tests (no other sleep of a run has this length).
     const DELAY: Millis = 777;
     /// The in_buffer_size of the toypacket USB settings.
@@ -973,180 +754,6 @@ mod packets {
     /// The length of the compressed stream of the edited image (what the write session announces).
     fn stream_len() -> u64 {
         compress(&edited()).len() as u64
-    }
-
-    #[derive(Clone, Copy)]
-    enum Cut {
-        Send { open: usize, send: usize },
-        Recv { open: usize, send: usize },
-    }
-
-    /// The radio, the virtual clock and what the links saw, shared by the opener, its links and the clock.
-    #[derive(Clone)]
-    struct Bench {
-        radio: Rc<RefCell<FakeRadio>>,
-        now: Rc<Cell<Millis>>,
-        opens: Rc<Cell<usize>>,
-        /// Open attempts (1 for the first) that fail.
-        fail_opens: Rc<RefCell<Vec<usize>>>,
-        cut: Option<Cut>,
-        /// Frames that reached the radio: the line they came on and the frame.
-        sent: Rc<RefCell<Vec<(usize, SentFrame)>>>,
-        /// Receives: timeout and max_len.
-        recvs: Rc<RefCell<Vec<(Millis, usize)>>>,
-        sleeps: Rc<RefCell<Vec<Millis>>>,
-        applied: Rc<RefCell<Vec<Control>>>,
-        after_cut: Rc<Cell<usize>>,
-    }
-
-    impl Bench {
-        fn new(radio: FakeRadio) -> Bench {
-            Bench {
-                radio: Rc::new(RefCell::new(radio)),
-                now: Rc::default(),
-                opens: Rc::default(),
-                fail_opens: Rc::default(),
-                cut: None,
-                sent: Rc::default(),
-                recvs: Rc::default(),
-                sleeps: Rc::default(),
-                applied: Rc::default(),
-                after_cut: Rc::default(),
-            }
-        }
-
-        fn holding(image: Vec<u8>) -> Bench {
-            Bench::new(FakeRadio::new(image, Who::Normal))
-        }
-
-        fn cut(mut self, cut: Cut) -> Bench {
-            self.cut = Some(cut);
-            self
-        }
-
-        fn failing(self, opens: impl IntoIterator<Item = usize>) -> Bench {
-            self.fail_opens.borrow_mut().extend(opens);
-            self
-        }
-
-        fn frames(&self) -> Vec<SentFrame> {
-            self.sent.borrow().iter().map(|(_, f)| f.clone()).collect()
-        }
-
-        fn write_frames(&self) -> usize {
-            self.frames()
-                .iter()
-                .filter(|f| f.path == GatePath::Write)
-                .count()
-        }
-
-        fn entries(&self) -> Vec<String> {
-            self.frames().into_iter().map(|f| f.entry).collect()
-        }
-
-        fn reconnect_sleeps(&self) -> usize {
-            self.sleeps.borrow().iter().filter(|&&s| s == DELAY).count()
-        }
-    }
-
-    struct Clocked(Bench);
-
-    impl crate::Clock for Clocked {
-        fn sleep(&mut self, ms: Millis) {
-            self.0.sleeps.borrow_mut().push(ms);
-            self.0.now.set(self.0.now.get() + ms);
-        }
-    }
-
-    struct Link {
-        bench: Bench,
-        open: usize,
-        sends: usize,
-        dead: bool,
-        pending: Option<(Millis, Vec<u8>)>,
-    }
-
-    impl PacketOpener for Bench {
-        fn open(&mut self) -> crate::Result<Box<dyn PacketTransport>> {
-            self.opens.set(self.opens.get() + 1);
-            if self.fail_opens.borrow().contains(&self.opens.get()) {
-                return Err(IoError::Disconnected);
-            }
-            Ok(Box::new(Link {
-                bench: self.clone(),
-                open: self.opens.get(),
-                sends: 0,
-                dead: false,
-                pending: None,
-            }))
-        }
-    }
-
-    impl PacketTransport for Link {
-        fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
-            let b = self.bench.clone();
-            if self.dead {
-                b.after_cut.set(b.after_cut.get() + 1);
-                return Err(IoError::Disconnected);
-            }
-            self.sends += 1;
-            if matches!(b.cut, Some(Cut::Send { open, send }) if (open, send) == (self.open, self.sends))
-            {
-                self.dead = true;
-                return Err(IoError::Disconnected);
-            }
-            let f = SentFrame {
-                path: frame.path(),
-                entry: frame.entry().to_string(),
-                bytes: frame.into_send(),
-            };
-            let reply = b.radio.borrow_mut().handle(&f.bytes);
-            b.sent.borrow_mut().push((self.open, f));
-            self.pending = match reply {
-                Reply::Packet(p) => Some((b.now.get() + LATENCY, p)),
-                Reply::Silence => None,
-                Reply::Gone => {
-                    self.dead = true;
-                    None
-                }
-            };
-            Ok(())
-        }
-
-        fn recv(&mut self, timeout: Millis, max_len: usize) -> crate::Result<Vec<u8>> {
-            let b = self.bench.clone();
-            b.recvs.borrow_mut().push((timeout, max_len));
-            let cut = matches!(b.cut, Some(Cut::Recv { open, send }) if (open, send) == (self.open, self.sends));
-            if self.dead || cut {
-                self.dead = true;
-                return Err(IoError::Disconnected);
-            }
-            let deadline = b.now.get() + timeout;
-            match self.pending.take().filter(|(at, _)| *at <= deadline) {
-                Some((at, mut bytes)) => {
-                    b.now.set(b.now.get().max(at));
-                    bytes.truncate(max_len);
-                    Ok(bytes)
-                }
-                None => {
-                    b.now.set(deadline);
-                    Err(IoError::Timeout)
-                }
-            }
-        }
-
-        fn now(&self) -> Millis {
-            self.bench.now.get()
-        }
-
-        fn apply(&mut self, control: Control) -> crate::Result<()> {
-            self.bench.applied.borrow_mut().push(control);
-            Ok(())
-        }
-
-        fn reset(&mut self) -> crate::Result<()> {
-            Ok(())
-        }
     }
 
     // ------------------------------------------------------------------ a pack with synthetic machines
@@ -1338,7 +945,7 @@ mod packets {
         let r = Driver::<P>::new(options(Some(&dir), true)).write_packets(
             image,
             &mut bench.clone(),
-            &mut Clocked(bench.clone()),
+            &mut bench.clock(),
         );
         fs::remove_dir_all(&dir).unwrap();
         r
@@ -1367,7 +974,7 @@ mod packets {
             let p = dry(Driver::<TpGate>::new(opts.clone()).write_packets(
                 edited(),
                 &mut b.clone(),
-                &mut Clocked(b.clone()),
+                &mut b.clock(),
             ));
             let id = TpGate::identity(&edited()).unwrap();
             let expected = plan(TpGate::PROTOCOL, id.clone(), 172, p.missing.clone()).unwrap();
@@ -1399,7 +1006,7 @@ mod packets {
         let e = err(Driver::<TpGate>::new(options(None, true)).write_packets(
             edited(),
             &mut b.clone(),
-            &mut Clocked(b.clone()),
+            &mut b.clock(),
         ));
         assert_eq!(e.code(), "backup-dir-missing");
         // toyclone declares no usb settings: no packet session, before anything is opened (even a dry run)
@@ -1407,7 +1014,7 @@ mod packets {
             let e = err(Driver::<TcGate>::new(options(None, live)).write_packets(
                 super::edited(),
                 &mut b.clone(),
-                &mut Clocked(b.clone()),
+                &mut b.clock(),
             ));
             assert_eq!(e.code(), "pack", "{e}");
             assert!(e.to_string().contains("usb"), "{e}");
@@ -1429,7 +1036,7 @@ mod packets {
             Driver::<TpGate>::new(options(Some(&dir), true)).write_packets(
                 edited(),
                 &mut b.clone(),
-                &mut Clocked(b.clone()),
+                &mut b.clock(),
             ),
         );
         assert_eq!(b.radio.borrow().image(), edited().as_slice());
@@ -1468,7 +1075,7 @@ mod packets {
             recvs[0].0, 500,
             "the enter step's timeout, sent at the link's now"
         );
-        assert_eq!(b.reconnect_sleeps(), 1);
+        assert_eq!(b.sleeps_of(DELAY), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1605,7 +1212,7 @@ mod packets {
             );
             assert_eq!(b.opens.get(), 2);
             assert_eq!(b.after_cut.get(), 0);
-            assert_eq!(b.reconnect_sleeps(), 0);
+            assert_eq!(b.sleeps_of(DELAY), 0);
             assert!(b.sent.borrow().iter().all(|(l, _)| *l <= 2));
         }
         // a radio that is gone after an answer of the write session ends it the same way
@@ -1647,7 +1254,7 @@ mod packets {
         let b = Bench::holding(held()).failing([3, 4]);
         let w = written(write(&b, "reconnect"));
         assert_eq!(w.reconnect_attempts, 3);
-        assert_eq!(b.reconnect_sleeps(), 3);
+        assert_eq!(b.sleeps_of(DELAY), 3);
         assert_eq!(b.opens.get(), 5);
         assert_eq!(b.radio.borrow().image(), edited().as_slice());
 
@@ -1657,7 +1264,7 @@ mod packets {
             matches!(e, DriverError::ReconnectExhausted { attempts: 4 }),
             "{e:?}"
         );
-        assert_eq!(b.reconnect_sleeps(), 4);
+        assert_eq!(b.sleeps_of(DELAY), 4);
         assert_eq!(b.opens.get(), 6);
     }
 
@@ -1797,7 +1404,7 @@ mod packets {
                 opener: &mut opener,
                 max_len: IN_BUFFER,
             },
-            &mut Clocked(b.clone()),
+            &mut b.clock(),
         );
         fs::remove_dir_all(&dir).unwrap();
         r
@@ -1875,7 +1482,7 @@ mod packets {
             &tp_id(),
             &mut *m,
             &mut crate::PacketLink::new(&mut *t, IN_BUFFER),
-            &mut Clocked(b.clone()),
+            &mut b.clock(),
         )
         .unwrap();
         assert_eq!(end.outcome, Ok(Outcome::Image(held())));
@@ -1899,7 +1506,7 @@ mod packets {
             &tp_id(),
             &mut *m,
             &mut crate::PacketLink::new(&mut *t, IN_BUFFER),
-            &mut Clocked(b.clone()),
+            &mut b.clock(),
         )
         .unwrap_err();
         assert_eq!(e.code(), "gate-refused", "{e}");
@@ -1911,7 +1518,7 @@ mod packets {
         let dir = backup_dir("packet-read");
         let b = Bench::holding(held());
         let r = Driver::<TpGate>::new(options(Some(&dir), false))
-            .read_packets(&tp_id(), &mut b.clone(), &mut Clocked(b.clone()))
+            .read_packets(&tp_id(), &mut b.clone(), &mut b.clock())
             .unwrap();
         assert_eq!(r.image, held());
         assert_eq!(r.identity, tp_id());
@@ -1935,7 +1542,7 @@ mod packets {
             Driver::<TpGate>::new(options(Some(&dir), true)).write_packets(
                 edited(),
                 &mut b.clone(),
-                &mut Clocked(b.clone()),
+                &mut b.clock(),
             ),
         );
         let stem = format!("toypacket-{}", sha(&held()));
@@ -1980,10 +1587,10 @@ mod packets {
         let dir = backup_dir("packet-id-bad");
         let b = Bench::holding(held());
         let driver = Driver::<TpEscape>::new(options(Some(&dir), true));
-        let e = err(driver.write_packets(edited(), &mut b.clone(), &mut Clocked(b.clone())));
+        let e = err(driver.write_packets(edited(), &mut b.clone(), &mut b.clock()));
         assert_eq!(e.code(), "pack", "{e}");
         let e = driver
-            .read_packets(&tp_id(), &mut b.clone(), &mut Clocked(b.clone()))
+            .read_packets(&tp_id(), &mut b.clone(), &mut b.clock())
             .unwrap_err();
         assert_eq!(e.code(), "pack", "{e}");
         assert_eq!(b.opens.get(), 0);
@@ -2017,7 +1624,7 @@ mod packets {
 /// radio with a line rate: it answers only at the rate the bench's line is set to.
 mod rate {
     use super::*;
-    use rigpack_pack_toyclone::driver::{TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange};
+    use crate::tests::doubles::{TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange};
     use rigpack_pack_toypacket::gate::TpGate;
 
     use crate::RateFound;
@@ -2244,7 +1851,7 @@ mod rate {
 /// `Configure`, [`crate::pack_gate`] and the pack id, over the toyclone fake radio.
 mod session_api {
     use super::*;
-    use rigpack_pack_toyclone::driver::{
+    use crate::tests::doubles::{
         disconnected_calls, TcSendAfterDisconnect, TcUndeclaredRate, ODD_RATE,
     };
     use rigpack_pack_toyclone::proto::IMAGE_LENGTH;

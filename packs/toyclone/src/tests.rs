@@ -991,11 +991,11 @@ mod driver_pack {
     use rigpack_codec::volatile_spans;
     use rigpack_proto::{
         Action, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Outcome, Reason,
-        Refusal,
+        Refusal, Session,
     };
 
     use super::blank;
-    use crate::driver::{identity, regions_of_model, TcNarrowRead, TcTamperedBackup};
+    use crate::driver::{identity, regions_of_model};
     use crate::fake_radio::{DropAt, FakeRadio};
     use crate::gate::TcGate;
     use crate::proto::IMAGE_LENGTH;
@@ -1097,23 +1097,20 @@ mod driver_pack {
         assert_eq!(s.target, Some("TC1A"));
         assert!(s.opt_ins.is_empty());
         assert_eq!(s.bounds, &[(IMAGE_LENGTH, 1734)]);
-        let n = TcNarrowRead::session(&i);
-        assert_eq!(n.target, Some("TC1A"));
-        assert_eq!(n.bounds, &[(IMAGE_LENGTH, 512)]);
-        // the narrowed read gate refuses the block at 512
-        let gate = Gate::<TcNarrowRead>::new(GatePath::Read, &n).unwrap();
+        // the session's gate admits the block at 512; a session with a lower bound refuses it
         let block = [0x52, 0x02, 0x00, 0x01, 0x00, 0x55];
+        let gate = Gate::<TcGate>::new(GatePath::Read, &s).unwrap();
+        assert_eq!(gate.check(&block).unwrap().entry(), "rd_block");
+        let bounds = [(IMAGE_LENGTH, 512)];
+        let narrow = Session {
+            bounds: &bounds,
+            ..TcGate::session(&i)
+        };
+        let gate = Gate::<TcGate>::new(GatePath::Read, &narrow).unwrap();
         assert!(matches!(
             gate.check(&block),
             Err(Refusal::BoundExceeded { .. })
         ));
-        assert_eq!(TcNarrowRead::identity(&blank(b"TC1A")), Some(i.clone()));
-        assert_eq!(TcNarrowRead::regions(&i).len(), TcGate::regions(&i).len());
-        assert_eq!(TcTamperedBackup::session(&i).bounds, s.bounds);
-        assert_eq!(
-            TcTamperedBackup::regions(&i).len(),
-            TcGate::regions(&i).len()
-        );
     }
 
     #[test]
@@ -1121,47 +1118,26 @@ mod driver_pack {
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone());
         assert_eq!(read(&mut radio), base);
-        let i = id(&base);
-        let mut m = TcNarrowRead::read_machine(&i).unwrap();
-        assert!(matches!(run(&mut *m, &mut radio).0, Action::Done(_)));
         let (end, saved) = write::<TcGate>(&mut radio, edited(&base));
         assert_eq!(end, Action::Done(Outcome::Completed));
         assert_eq!(saved.as_deref(), Some(&base[..]));
         assert_eq!(radio.image(), edited(&base));
-        let mut radio = FakeRadio::new(base.clone());
-        assert!(matches!(
-            write::<TcNarrowRead>(&mut radio, edited(&base)).0,
-            Action::Done(_)
-        ));
     }
 
     #[test]
-    fn the_tampered_variant_reports_another_backup() {
+    fn the_write_machine_of_the_pack_times_out_and_fails_on_a_disconnect() {
         let base = blank(b"TC1A");
-        let mut radio = FakeRadio::new(base.clone());
-        let (end, saved) = write::<TcTamperedBackup>(&mut radio, edited(&base));
-        assert_eq!(end, Action::Done(Outcome::Completed));
-        let saved = saved.unwrap();
-        assert_eq!(saved[0], !base[0]);
-        assert_eq!(saved[1..], base[1..]);
         let i = id(&base);
-        assert!(TcTamperedBackup::identity(&base).is_some());
-        let mut r = TcTamperedBackup::read_machine(&i).unwrap();
-        assert!(matches!(run(&mut *r, &mut radio).0, Action::Done(_)));
-        // a tampered machine passes ticks and disconnects through
-        let backup = radio.image().to_vec();
-        let approved = ImagePolicy::<TcTamperedBackup>::load()
-            .unwrap()
-            .approve(&backup, backup.clone())
-            .unwrap();
-        let mut w = TcTamperedBackup::write_machine(&i, approved).unwrap();
+        let approve = || {
+            ImagePolicy::<TcGate>::load()
+                .unwrap()
+                .approve(&base, base.clone())
+                .unwrap()
+        };
+        let mut w = TcGate::write_machine(&i, approve()).unwrap();
         w.start(0);
         assert!(matches!(&w.tick(10_000)[..], [Action::Failed(f)] if f.reason == Reason::Timeout));
-        let approved = ImagePolicy::<TcTamperedBackup>::load()
-            .unwrap()
-            .approve(&backup, backup.clone())
-            .unwrap();
-        let mut w = TcTamperedBackup::write_machine(&i, approved).unwrap();
+        let mut w = TcGate::write_machine(&i, approve()).unwrap();
         w.start(0);
         assert!(w.feed(b"x", 1).is_empty());
         assert!(
@@ -1334,13 +1310,12 @@ mod driver_pack {
 
     #[test]
     fn a_rate_change_read_needs_the_new_line_and_the_probe_answers() {
-        use crate::driver::TcRateChange;
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone()).with_line_rate(19200);
         radio.set_line_rate(19200);
-        let mut m = TcRateChange::read_machine(&id(&base)).unwrap();
+        let mut m = crate::proto::clone_read_rate().unwrap();
         // the run loop of this module applies no line setting: the radio is silent after it switched
-        let (end, _) = run(&mut *m, &mut radio);
+        let (end, _) = run(&mut m, &mut radio);
         assert!(
             matches!(&end, Action::Failed(f) if f.reason == Reason::Timeout && f.step == "read_block"),
             "{end:?}"

@@ -17,12 +17,12 @@ use rigpack_io::{
     Delivery, Driver, DriverError, DriverOptions, FakeOpener, FakePacketOpener, ReadImage,
     Transcript,
 };
-use rigpack_pack_toyclone::driver::TcRateChange;
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::TpGate;
 use rigpack_proto::{DriverPack, GatePath, Identity};
 use sha2::{Digest, Sha256};
 
+use super::doubles::TcRateChange;
 use super::driver::Counted;
 use super::root;
 
