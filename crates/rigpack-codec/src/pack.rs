@@ -155,6 +155,18 @@ impl Kit {
                     )));
                 }
             }
+            for r in &spec.check_rules {
+                if !check::codes::ALL.contains(&r.code.as_str())
+                    && !spec.check_codes.iter().any(|c| c.key == r.code)
+                {
+                    return Err(Error::Spec(format!(
+                        "pack {}: check.json: rule {} uses the code {}, which is neither a generic code nor defined in check.json",
+                        p.id(),
+                        r.key,
+                        r.code
+                    )));
+                }
+            }
             for r in p.check_rules() {
                 if !check::codes::ALL.contains(&r.code())
                     && !spec.check_codes.iter().any(|c| c.key == r.code())

@@ -51,6 +51,8 @@ fn overlapping_and_oversized_ranges_are_refused_with_step_and_address() {
 fn broken_references_and_schema_violations_are_refused() {
     assert!(with(|v| v["steps"][0]["framing"] = json!("nope")).is_err());
     assert!(with(|v| v["sequences"][0]["steps"] = json!(["nope"])).is_err());
+    let e = with(|v| v["sequences"][0]["steps"] = json!(["nope"])).unwrap_err();
+    assert!(e.to_string().contains("no step \"nope\""), "{e}");
     assert!(with(|v| v["framings"][1]["key"] = json!("line")).is_err());
     assert!(with(|v| v["steps"][1]["key"] = json!("ident")).is_err());
     assert!(with(|v| v["read_allowlist"] = json!([])).is_err());

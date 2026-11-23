@@ -42,6 +42,7 @@ docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ### Spec first, code second
 
 - Every schema, byte layout, enum, unit and protocol command is defined **once**. Code loads or embeds it. It never carries a second copy of a table.
+- Semantic checks of a pack's dictionaries (keys, references, tiling, field types, check rules, protocol and gate rules) live once, in the Rust loaders. `tools/spec_check.py` checks schema validity, `schema_version` compatibility and the schema versions.
 - Evidence marks on every pack spec statement: **[C]** confirmed, **[E]** empirical, **[?]** guess. Promote only with evidence.
 - Lossless: `parse -> build` and `export(lossless) -> import -> build` are byte-identical for every fixture.
 

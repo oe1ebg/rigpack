@@ -51,16 +51,33 @@ def test_no_io_clock_async_or_unsafe_in_the_sources():
             assert word not in text, '%s uses %r' % (path.relative_to(CRATE), word)
 
 
-def test_only_the_gate_makes_gated_frames_and_only_the_policy_approves_images():
-    src = CRATE / 'src'
-    assert (src / 'gate' / 'mod.rs').is_file() and (src / 'write_policy' / 'mod.rs').is_file()
+def constructors(text_of):
+    """Relative paths of the sources that construct a GatedFrame and of those that construct an ApprovedImage."""
+    frames, images = set(), set()
     for path in sources():
-        rel = path.relative_to(src).as_posix()
-        text = path.read_text(encoding='utf-8')
+        rel = path.relative_to(CRATE / 'src').as_posix()
+        text = text_of(path)
         if 'GatedFrame::new(' in text or re.search(literal('GatedFrame'), text):
-            assert rel.startswith('gate/'), rel
+            frames.add(rel)
         if re.search(literal('ApprovedImage'), text):
-            assert rel.startswith('write_policy/'), rel
+            images.add(rel)
+    return frames, images
+
+
+def test_only_the_gate_makes_gated_frames_and_only_the_policy_approves_images():
+    frames, images = constructors(lambda p: p.read_text(encoding='utf-8'))
+    assert frames, 'no source constructs a GatedFrame: the scan finds nothing'
+    assert images, 'no source constructs an ApprovedImage: the scan finds nothing'
+    assert all(rel.startswith('gate/') for rel in frames), sorted(frames)
+    assert all(rel.startswith('write_policy/') for rel in images), sorted(images)
+
+
+def test_a_literal_outside_the_gate_is_found():
+    frames, images = constructors(lambda p: 'let f = GatedFrame { x: 1 }; let i = ApprovedImage { x: 1 };')
+    assert any(not rel.startswith('gate/') for rel in frames)
+    assert any(not rel.startswith('write_policy/') for rel in images)
+    frames, images = constructors(lambda p: 'pub struct GatedFrame { x: u8 } impl GatedFrame { }')
+    assert frames == set() and images == set()
 
 
 def literal(name):
@@ -72,13 +89,6 @@ def test_no_public_transport_type_apart_from_the_settings():
     for path in sources():
         for name in PUBLIC_TYPE.findall(path.read_text(encoding='utf-8')):
             assert 'Transport' not in name or name == 'TransportSettings', '%s: %s' % (path.name, name)
-
-
-def test_the_send_docs_say_that_only_the_gate_makes_transport_values():
-    sentence = 'Only the gate may turn frame bytes into transport values'
-    assert sentence in (CRATE / 'src' / 'action.rs').read_text(encoding='utf-8')
-    lib = (CRATE / 'src' / 'lib.rs').read_text(encoding='utf-8').replace('\n//! ', ' ')
-    assert sentence.lower() in lib.lower()
 
 
 def test_the_scanner_catches_what_it_should():

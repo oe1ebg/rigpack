@@ -490,38 +490,6 @@ fn undecoded_ranges_must_have_unique_keys() {
     assert!(err(build(mk(2))).contains("undecoded range"));
 }
 
-/// The kit's own schema versions are recorded with a hash of their text: a change of a schema shows in this table,
-/// and the review sees whether the version moved with it (the spec check of the kit, SPEC R3).
-#[test]
-fn schema_versions_and_hashes_are_recorded() {
-    use sha2::{Digest, Sha256};
-    let table: Value =
-        serde_json::from_str(include_str!("../../../spec/schema/versions.json")).unwrap();
-    let rows = table["schemas"].as_object().unwrap();
-    assert_eq!(
-        rows.len(),
-        crate::schema::SCHEMAS.len(),
-        "versions.json lists every schema"
-    );
-    for (name, text) in crate::schema::SCHEMAS {
-        let row = &rows[*name];
-        let sha: String = Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(
-            row["version"].as_str().unwrap(),
-            crate::schema::schema_version(name).unwrap(),
-            "{name}: version"
-        );
-        assert_eq!(
-            row["sha256"].as_str().unwrap(),
-            sha,
-            "{name}: the schema changed; bump x-schema-version and update versions.json"
-        );
-    }
-}
-
 #[test]
 fn models_have_a_status() {
     let files = with(demo(), "version.json", |v| {
@@ -816,4 +784,100 @@ fn a_protocol_dictionary_follows_its_schema_and_version() {
         v.as_object_mut().unwrap().remove("schema_version");
     })));
     assert!(e.contains("protocol.json"), "{e}");
+}
+
+// ---------------------------------------------------------------------------- checks ported from the Python tool
+
+fn undecoded_with(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    let mut range = marks(
+        json!({"key": "demo_image.tail", "format": "demo_image", "layouts": ["image"],
+        "kind": "unknown", "seen": "zero", "field": "demo.head.rest", "regions": ["demo_image.head"], "offset": 0, "size": 2}),
+    );
+    edit(&mut range);
+    let mut files = demo();
+    files.push((
+        "undecoded.json",
+        json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "ranges": [range]}),
+    ));
+    files
+}
+
+#[test]
+fn undecoded_ranges_must_resolve() {
+    build(undecoded_with(|_| {})).expect("the base range loads");
+    for (edit, needle) in [
+        (
+            (|r: &mut Value| r["format"] = json!("nope")) as fn(&mut Value),
+            "range demo_image.tail: unknown format nope",
+        ),
+        (|r| r["layouts"] = json!(["huge"]), "has no layout huge"),
+        (|r| r["regions"] = json!(["ghost"]), "unknown region ghost"),
+        (|r| r["field"] = json!("ghost.f"), "unknown field ghost.f"),
+        (|r| r["values_seen"] = json!(["00"]), "is not 2 bytes"),
+    ] {
+        let e = err(build(undecoded_with(edit)));
+        assert!(e.contains("undecoded.json") && e.contains(needle), "{e}");
+    }
+}
+
+#[test]
+fn check_rules_must_name_known_formats() {
+    let mk = |format: &str| {
+        let mut files = demo();
+        files.push((
+            "check.json",
+            json!({"schema_version": "0.1.0", "spec_version": "1.0.0",
+                "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
+                "codes": [marks(json!({"key": "structure", "severities": ["error"], "summary": "s", "doc": "d"}))],
+                "rules": [marks(json!({"key": "r1", "code": "structure", "severity": "error",
+                    "formats": [format], "input": "file", "fatal": false, "uses": [], "offset": "x", "doc": "d"}))]}),
+        ));
+        files
+    };
+    build(mk("demo_image")).expect("a known format loads");
+    let e = err(build(mk("nope")));
+    assert!(
+        e.contains("check.json: rule r1: unknown format nope"),
+        "{e}"
+    );
+}
+
+#[test]
+fn every_dictionary_agrees_with_fields_on_spec_version() {
+    let e = err(build(with(demo(), "enums.json", |v| {
+        v["spec_version"] = json!("2.0.0")
+    })));
+    assert!(
+        e.contains("enums.json: spec_version 2.0.0 differs from fields.json (1.0.0)"),
+        "{e}"
+    );
+}
+
+#[test]
+fn model_codes_are_unique() {
+    let e = err(build(with(demo(), "version.json", |v| {
+        v["models"] = json!([
+            {"code": "D1", "verified": true},
+            {"code": "D1", "verified": false}
+        ]);
+    })));
+    assert!(e.contains("version.json: model") && e.contains("D1"), "{e}");
+}
+
+#[test]
+fn layout_models_must_be_listed_when_the_pack_lists_models() {
+    let listing = |codes: &[&str]| {
+        with(demo(), "version.json", |v| {
+            v["models"] = json!(codes
+                .iter()
+                .map(|c| json!({"code": c, "verified": true}))
+                .collect::<Vec<_>>());
+        })
+    };
+    assert!(build(listing(&["D1", "D2"])).is_ok());
+    let e = err(build(listing(&["D1"])));
+    assert!(
+        e.contains("layout big of demo_image names model D2, which version.json does not list"),
+        "{e}"
+    );
 }

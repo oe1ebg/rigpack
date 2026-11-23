@@ -95,9 +95,10 @@ def test_real_files_do_not_drift():
     assert drift(read('SEED.md'), read('SWITCHOVER.md')) == []
 
 
-def test_real_files_have_25_frozen_paths_and_cargo_toml_exception():
+def test_real_files_freeze_the_mapping_paths_but_the_cargo_toml_exception():
     frozen, exceptions = switchover_sets(read('SWITCHOVER.md'))
-    assert len(frozen) == 25
+    assert frozen and len(frozen) == len(set(frozen))
+    assert set(frozen) == set(mapping_paths(read('SEED.md'))) - set(exceptions)
     assert exceptions == ['Cargo.toml']
 
 

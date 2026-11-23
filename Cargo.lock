@@ -380,7 +380,6 @@ dependencies = [
  "rigpack-proto",
  "rigpack-spec",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -443,7 +442,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
 ]
 

@@ -15,7 +15,6 @@ rigpack-spec = { path = "../rigpack-spec" }
 rigpack-codec = { path = "../rigpack-codec" }
 rigpack-proto = { path = "../rigpack-proto" }
 serde_json.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 # the integration tier runs both synthetic packs in one kit

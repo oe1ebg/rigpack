@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use rigpack_codec::format::walker::{b64z_decode, hex};
 use rigpack_codec::normalise;
@@ -461,26 +460,24 @@ impl Runner<'_> {
         n
     }
 
-    /// Every manifest entry of the pack matches its hash and size, and lists every file under the pack's directory.
+    /// The manifest as a file list: every listed file of the pack exists, and every file under the pack's directory is
+    /// listed. `tools/make_fixtures.py --check` owns the hashes and sizes.
     fn manifest(&self) -> usize {
         let id = self.pack_id();
         let conformance = self.root.join("..");
         let manifest = json_file(&conformance.join("MANIFEST.json"));
         let prefix = format!("{id}/");
         let mut seen = 0;
-        for (rel, row) in manifest["files"]
+        for (rel, _) in manifest["files"]
             .as_object()
             .unwrap()
             .iter()
             .filter(|(k, _)| k.starts_with(&prefix))
         {
-            let data = fs::read(conformance.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-            let sha: String = Sha256::digest(&data)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            assert_eq!(row["sha256"], sha.as_str(), "{rel}");
-            assert_eq!(row["size"], data.len(), "{rel}");
+            assert!(
+                conformance.join(rel).is_file(),
+                "{rel} is listed but missing"
+            );
             seen += 1;
         }
         assert_eq!(

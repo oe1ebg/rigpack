@@ -46,6 +46,18 @@ The `deny-list` pre-commit hook and `just deny` fail while the variable is unset
 signature of a real radio. To add some, put a JSON file at `.local/signatures.json` (or name another file in
 `RIGPACK_EXTRA_SIGNATURES`). The format is in the docstring of the tool.
 
+## Schema versions
+
+`tools/spec_check.py` is the one check of schema versions (`spec/schema/versions.json`). Before 1.0 a schema edit bumps:
+
+- the patch (0.x.y to 0.x.y+1) for a change that keeps every existing dictionary valid: an added optional property, a
+  loosened constraint, a doc or unused-property change;
+- the minor (0.x to 0.x+1, patch reset) when some dictionary must change to stay valid.
+
+Every schema edit updates `x-schema-version` in the schema and the version and sha256 row in `versions.json`, and nothing
+else. The checks enforce the rule: the compatibility rule fails every dictionary that still declares the old minor, so a
+minor bump forces the dictionary edits, and JSON Schema validation fails a patch bump that breaks a dictionary.
+
 ## First time
 
 ```sh

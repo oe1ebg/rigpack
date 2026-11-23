@@ -156,6 +156,65 @@ impl Pack for BadRules {
     }
 }
 
+/// The demo spec with the code of every rule of check.json replaced (the file defines one other code only).
+struct GhostCodes(&'static Spec);
+impl Pack for GhostCodes {
+    fn id(&self) -> &'static str {
+        "ghost"
+    }
+    fn display_name(&self) -> &'static str {
+        "Ghost codes"
+    }
+    fn spec(&self) -> &'static Spec {
+        self.0
+    }
+    fn formats(&self) -> &'static [&'static dyn Format] {
+        DEMO.formats()
+    }
+    fn field_types(&self) -> &'static [&'static dyn FieldType] {
+        DEMO.field_types()
+    }
+}
+
+fn demo_spec_with_code(code: &str) -> &'static Spec {
+    let mut check: Value =
+        serde_json::from_str(include_str!("../testdata/demo/check.json")).unwrap();
+    check["codes"] = json!([{"key": "other", "severities": ["error"], "summary": "s", "doc": "d", "evidence": "E", "source": ["capture"]}]);
+    check["rules"][0]["code"] = json!(code);
+    let text: &'static str = Box::leak(check.to_string().into_boxed_str());
+    let file = |n: &'static str, t: &'static str| (n, t);
+    let files: &'static [(&'static str, &'static str)] = Box::leak(Box::new([
+        file("fields.json", include_str!("../testdata/demo/fields.json")),
+        file("enums.json", include_str!("../testdata/demo/enums.json")),
+        file(
+            "undecoded.json",
+            include_str!("../testdata/demo/undecoded.json"),
+        ),
+        file("check.json", text),
+        file(
+            "normalisation.json",
+            include_str!("../testdata/demo/normalisation.json"),
+        ),
+        file(
+            "version.json",
+            include_str!("../testdata/demo/version.json"),
+        ),
+    ]));
+    Box::leak(Box::new(Spec::new(files).unwrap()))
+}
+
+#[test]
+fn a_check_json_rule_needs_a_generic_or_a_defined_code() {
+    let bad: &'static GhostCodes =
+        Box::leak(Box::new(GhostCodes(demo_spec_with_code("ghost-code"))));
+    let kit: &'static [&'static dyn Pack] = Box::leak(Box::new([bad as &dyn Pack]));
+    let m = invalid(Kit::new(kit));
+    assert!(m.contains("check.json") && m.contains("ghost-code"), "{m}");
+    let ok: &'static GhostCodes = Box::leak(Box::new(GhostCodes(demo_spec_with_code("structure"))));
+    let kit: &'static [&'static dyn Pack] = Box::leak(Box::new([ok as &dyn Pack]));
+    Kit::new(kit).validate().expect("a generic code is fine");
+}
+
 fn invalid(kit: Kit) -> String {
     match kit.validate() {
         Err(Error::Spec(m)) => m,

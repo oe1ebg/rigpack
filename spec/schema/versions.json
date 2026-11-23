@@ -1,5 +1,5 @@
 {
-  "comment": "Version and sha256 of every kit schema. A unit test of rigpack-spec compares them with the files: a schema change needs a version bump here and in the schema (SPEC R3).",
+  "comment": "Version and sha256 of every kit schema. tools/spec_check.py compares them with the files: a schema change needs a version bump here and in the schema (SPEC R3).",
   "schemas": {
     "check.schema.json": {
       "version": "0.1.0",

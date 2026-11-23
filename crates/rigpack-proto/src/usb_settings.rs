@@ -62,8 +62,8 @@ fn refuse(message: String) -> ProtoError {
 }
 
 impl UsbSettings {
-    /// The settings of the optional `usb` key of a (schema-valid) `protocol.json` value. The same refusals as
-    /// `tools/spec_check.py`.
+    /// The settings of the optional `usb` key of a (schema-valid) `protocol.json` value: the direction bits and
+    /// endpoint numbers of the two endpoints and the size of the IN buffer.
     pub(crate) fn from_protocol(v: &Value) -> Result<Option<UsbSettings>> {
         let Some(u) = v.get("usb") else {
             return Ok(None);

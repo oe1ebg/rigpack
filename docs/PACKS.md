@@ -115,7 +115,9 @@ synthetic packs are placeholders.
 
 Keep the dictionaries valid with `uv run --group dev tools/spec_check.py` (`just spec`). It validates every
 `packs/*/spec/` file against `spec/schema/`, checks `schema_version` against `spec/schema/versions.json`, fails when a
-schema changed without a version bump, and checks keys, references, tiling and field types.
+schema changed without a version bump. It checks nothing else: keys, references, tiling, field types, check rules and
+protocol and gate rules are checked once, by the Rust loaders (`Spec::new`, `Kit::validate`, `Protocol::from_value`)
+when a pack's tests build its spec (`cargo test`).
 
 ## 3. A format
 
@@ -155,8 +157,7 @@ the reverse with `Codec::encode_record` and `apply_residual`. A container reuses
 A value that data cannot describe gets a `FieldType`. `tc_digits` is a packed digit string: 4 bits per digit, `*` is
 0xA, `#` is 0xB, and the nibble 0xF ends the string (F9). The codec gives `decode` and `encode` the bytes of one
 element. A problem is reported with `Error::field_type(..)`; the codec adds the offset and the region. Register the
-type in `Pack::field_types()`. `Kit::validate` fails on a type that nobody registers, and so does `tools/spec_check.py`
-(it finds `fn name(&self) -> &'static str { "..." }` in the pack's sources).
+type in `Pack::field_types()`. `Kit::validate` fails on a type that nobody registers.
 
 ## 5. Check rules
 
@@ -349,7 +350,7 @@ optional objects, each with `evidence`, `source` and an optional `doc`:
   the next `Send`. The machine refuses to build such a sequence without a serial transport or without a request from the
   hooks.
 
-The loaders (`rigpack-proto`, `tools/spec_check.py`) refuse, naming the key or id: a `probe` that names no sequence; a
+The loader (`rigpack-proto`) refuses, naming the key or id: a `probe` that names no sequence; a
 probe sequence whose first step is not `ident`; `rate_search` in a file without a serial `transport`; more than 16
 rates; a sequence that uses the step `rate_change` when the file has no `rate_change` object; a `rate_change.step` that
 names no step.
@@ -418,7 +419,7 @@ mark. `docs/SAFETY.md` has the invariants.
   ranges lie inside the image of the block plan and a writable range overlaps no other writable range and no static
   preserved part.
 
-`tools/spec_check.py` and the Rust loader refuse an invalid rule set and name the entry id. In code a pack supplies one
+The Rust loader refuses an invalid rule set and name the entry id. In code a pack supplies one
 type that implements `GatePack`: `PROTOCOL` (the same `protocol.json`, `include_str!`), `REFINEMENTS` (named predicates
 over the frame's layout fields; they can only narrow an entry, never admit by themselves) and `RESOLVERS` (functions
 that find preserved ranges in the backup image). Every name the dictionary uses must be provided, and every provided
