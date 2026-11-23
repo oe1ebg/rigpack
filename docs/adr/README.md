@@ -19,4 +19,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0012](0012-gate-matcher-model-and-image-write-policy.md) | Gate matcher model and image-level write policy | accepted | 2026-11-22 |
 | [0013](0013-usb-transport.md) | USB transport | accepted, the part on control transfers superseded in part by 0015 | 2026-11-22 |
 | [0014](0014-driver-pack-trait-and-rule-order.md) | Driver pack trait and rule order of the driver | accepted | 2026-11-22 |
-| [0015](0015-vendor-control-requests-and-packet-stream-adapter.md) | Gated USB vendor control requests and a packet-to-stream adapter | proposed | 2026-11-23 |
+| [0015](0015-vendor-control-requests-and-packet-stream-adapter.md) | Gated USB vendor control requests and a packet-to-stream adapter | accepted | 2026-11-23 |

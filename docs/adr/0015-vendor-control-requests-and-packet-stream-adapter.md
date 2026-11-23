@@ -1,6 +1,6 @@
 # 0015. Gated USB vendor control requests and a packet-to-stream adapter
 
-**Status:** proposed
+**Status:** accepted (owner, decision on #31)
 **Date:** 2026-11-23
 
 Supersedes in part: [ADR 0013](0013-usb-transport.md) (the paragraph "Control transfers are never raw bytes from a
