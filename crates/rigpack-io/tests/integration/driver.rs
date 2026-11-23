@@ -104,15 +104,12 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 .map(|(_, d)| Transcript::from_json(d).unwrap())
                 .collect();
             let mut opener = FakeOpener::new(transcripts).with_delivery(delivery);
-            let driver = Driver::<TcGate>::new(
-                "toyclone",
-                DriverOptions {
-                    live: true,
-                    backup_dir: Some(dir.clone()),
-                    reconnect_attempts: 3,
-                    reconnect_delay_ms: 100,
-                },
-            );
+            let driver = Driver::<TcGate>::new(DriverOptions {
+                live: true,
+                backup_dir: Some(dir.clone()),
+                reconnect_attempts: 3,
+                reconnect_delay_ms: 100,
+            });
             let mut clock = Counted(0);
             let result = driver.write(image.clone(), &mut opener, &mut clock);
             let got = match &result {

@@ -13,9 +13,14 @@
 //! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
 //!   policy, the gated write with run-time narrowing of an announced bound, a bounded reconnect and the read-back
 //!   compare, over stream or packet transports (SPEC R10, ADR 0014; a safety path), and the serial rate search
-//!   ([`Driver::search_rate`], [`RateFound`]) on the read-path gate of the empty session.
+//!   ([`Driver::search_rate`], [`RateFound`]) on the read-path gate of the empty session, and the read entry
+//!   ([`Driver::read`], [`Driver::read_packets`], [`ReadImage`]).
+//! * The one session loop, public: [`run_session`] runs one machine on one gate path for one identity over a
+//!   [`SessionLink`] ([`StreamLink`] over a stream transport, [`PacketLink`] over a packet transport), with the gate
+//!   of [`pack_gate`]. A write-path session ([`SessionPath::Write`]) needs a [`SavedBackup`], which only
+//!   [`save_backup`] (the driver's backup save) creates. It returns a [`SessionEnd`].
 //!
-//! The transports do not apply `inter_frame_ms`; the session loop of the driver does.
+//! The transports do not apply `inter_frame_ms`; the session loop does.
 
 pub mod capture;
 pub mod driver;
@@ -30,8 +35,9 @@ pub mod usb;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
-    Clock, Driver, DriverOptions, DryRunPlan, PlannedSession, RateFound, Report, SystemClock,
-    Written,
+    pack_gate, run_session, save_backup, Clock, Driver, DriverOptions, DryRunPlan, PacketLink,
+    PlannedSession, RateFound, ReadImage, Report, SavedBackup, SessionEnd, SessionLink,
+    SessionPath, StreamLink, SystemClock, Written,
 };
 pub use error::{DriverError, IoError, Result};
 pub use fake::{

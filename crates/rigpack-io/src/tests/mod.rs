@@ -1,7 +1,8 @@
 //! Unit tests of rigpack-io. Data-free: transcripts are written inline, the serial port is a test double.
 
-use rigpack_pack_toyclone::proto::gate;
-use rigpack_proto::{GatePath, GatedFrame, Parity, TransportSettings};
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toyclone::proto::{protocol, IMAGE_LENGTH};
+use rigpack_proto::{Gate, GatePath, GatedFrame, Parity, Session, TransportSettings};
 
 use crate::{Event, Kind, Transcript};
 
@@ -25,10 +26,18 @@ pub(crate) fn block0() -> GatedFrame {
 }
 
 pub(crate) fn frame(bytes: &[u8]) -> GatedFrame {
-    gate(GatePath::Read, &[], None)
-        .unwrap()
-        .check(bytes)
-        .unwrap()
+    let size = protocol().block_plan().unwrap().image_size as u64;
+    let bounds = [(IMAGE_LENGTH, size)];
+    Gate::<TcGate>::new(
+        GatePath::Read,
+        &Session {
+            bounds: &bounds,
+            ..Session::default()
+        },
+    )
+    .unwrap()
+    .check(bytes)
+    .unwrap()
 }
 
 pub(crate) fn settings() -> TransportSettings {

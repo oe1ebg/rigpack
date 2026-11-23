@@ -5,7 +5,7 @@
 //! generic over that type. No public function takes rules, matchers, refinements or a protocol dictionary at run
 //! time; the public items of this module are exactly:
 //!
-//! * [`GatePack`], [`Refinement`] (compiled-in pack data),
+//! * [`GatePack`] (its id, dictionary, refinements and resolvers), [`Refinement`] (compiled-in pack data),
 //! * [`Gate::new`]`(path, &Session)`, [`Gate::check`]`(frame)`, [`Gate::gate_actions`]`(actions)`,
 //! * [`Session`] (opt-in ids, a target identity, session bounds: run-time inputs that only narrow),
 //! * [`GatedFrame`] (private constructor), [`Refusal`], [`GatedAction`], [`GatePath`], [`FrameView`],
@@ -77,6 +77,9 @@ pub struct Refinement {
 /// A compiled-in pack type: the source of the gate rules, the refinements and the image-policy resolvers. Used as a
 /// generic parameter only.
 pub trait GatePack {
+    /// The pack's id: a lower-case dotted key (`[a-z0-9]+(\.[a-z0-9]+)*`). The driver of `rigpack-io` names the
+    /// backup files and the sidecar's `pack` field with it and refuses an id of another form. It has no default.
+    const ID: &'static str;
     /// The pack's `protocol.json`, embedded at compile time (`include_str!`).
     const PROTOCOL: &'static str;
     /// The refinements the dictionary names (each one named by at least one entry).

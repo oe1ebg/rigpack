@@ -374,6 +374,7 @@ fn demo_marked(backup: &[u8]) -> Vec<Range<usize>> {
 pub struct DemoPack;
 
 impl GatePack for DemoPack {
+    const ID: &'static str = "demo";
     const PROTOCOL: &'static str = DEMO_PROTOCOL;
     const REFINEMENTS: &'static [Refinement] = &[Refinement {
         name: "demo_even",

@@ -7,12 +7,13 @@ use std::ops::Range;
 use rigpack_proto::{GatePack, Refinement, Resolver};
 
 use crate::image::read_layout;
-use crate::tp_spec;
+use crate::{tp_spec, PACK_ID};
 
 /// The pack type of the TP-1 gate and image policy.
 pub struct TpGate;
 
 impl GatePack for TpGate {
+    const ID: &'static str = PACK_ID;
     const PROTOCOL: &'static str = include_str!("../spec/protocol.json");
     const REFINEMENTS: &'static [Refinement] = &[];
     const RESOLVERS: &'static [Resolver] = &[Resolver {

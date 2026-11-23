@@ -193,11 +193,8 @@ fn run<P: DriverPack + 'static>(bench: &Bench, name: &str) -> Result<Report, Dri
         reconnect_delay_ms: 100,
     };
     let mut opener = bench.clone();
-    let r = Driver::<P>::new("toyclone", options).write(
-        edited(),
-        &mut opener,
-        &mut Clocked(Rc::clone(&bench.now)),
-    );
+    let r =
+        Driver::<P>::new(options).write(edited(), &mut opener, &mut Clocked(Rc::clone(&bench.now)));
     fs::remove_dir_all(&dir).unwrap();
     r
 }
@@ -328,7 +325,7 @@ fn a_disconnect_during_a_probe_of_the_rate_search_ends_the_search_on_the_read_pa
     // the radio ignores line rates here: the first probe would be answered, but the line goes away on its receive
     let bench = Bench::new(Some(Cut::Recv { open: 1, send: 1 }));
     let mut opener = bench.clone();
-    let e = Driver::<TcGate>::new("toyclone", DriverOptions::default())
+    let e = Driver::<TcGate>::new(DriverOptions::default())
         .search_rate(&mut opener, &mut Clocked(Rc::clone(&bench.now)))
         .unwrap_err();
     assert!(
@@ -344,7 +341,7 @@ fn a_disconnect_during_a_probe_of_the_rate_search_ends_the_search_on_the_read_pa
 fn a_probe_that_answers_on_the_first_line_ends_the_search_there() {
     let bench = Bench::new(None);
     let mut opener = bench.clone();
-    let found = Driver::<TcGate>::new("toyclone", DriverOptions::default())
+    let found = Driver::<TcGate>::new(DriverOptions::default())
         .search_rate(&mut opener, &mut Clocked(Rc::clone(&bench.now)))
         .unwrap();
     assert_eq!((found.rate, found.candidate, found.attempt), (19200, 1, 1));

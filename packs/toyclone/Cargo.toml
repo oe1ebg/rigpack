@@ -20,6 +20,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
+# the gated machines run through the kit's one session loop (rigpack_io::run_session) and its gate (pack_gate)
+rigpack-io = { path = "../../crates/rigpack-io" }
 
 [lints]
 workspace = true

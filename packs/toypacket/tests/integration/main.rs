@@ -4,7 +4,8 @@
 //! Detection is also run with both synthetic packs in one kit: every fixture is one format of one pack.
 //!
 //! The radio side (module `radio`) replays the recorded packet sequences of `conformance/toypacket/proto/` through the
-//! machines behind the gate over rigpack-io's packet fake, and the gate corpus of `conformance/toypacket/gate/`.
+//! kit's one session loop (`rigpack_io::run_session`) over rigpack-io's packet fake, and the gate corpus of
+//! `conformance/toypacket/gate/`.
 //!
 //! Run with `cargo test -p rigpack-pack-toypacket --features integration`.
 #![cfg(feature = "integration")]

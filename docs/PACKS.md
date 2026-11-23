@@ -368,7 +368,7 @@ name must be used. The gate and the policy are generic over that type; no functi
                                                               bounds: &[("image_length", 1734)] })?;
     let frame = gate.check(&bytes)?;                         // GatedFrame or Refusal
     let image = ImagePolicy::<TcGate>::load()?.approve(&backup, new_image)?;   // ApprovedImage or PolicyRefusal
-    let machine = BlockClone::write(&protocol, "clone_write", hooks, image)?;
+    let machine = clone_write(image)?;                       // a write factory takes only an ApprovedImage
 
 A refusal is `Denied {deny}`, `NotAdmitted {path}`, `OptInDisabled {entry, opt_in}` or `BoundExceeded {entry, bound}`.
 A policy refusal names the offset and the region (the preserved part id, or `outside writable ranges`) of the first
@@ -381,8 +381,8 @@ All made up: `rd_ident`, `rd_block` (structured, the end capped by the session b
 targets `TC1A`), `wr_volume`, `wr_squelch`, `wr_backlight` (text layout; the refinement `tc_backlight_code` narrows it to
 the codes of `tc.backlight`) and `wr_end` in the write set; the deny entry `dn_unlisted_set` refuses every live set form
 except through the three set entries. The image policy lets the channels and the trailer change and keeps the header
-(static) and the vendor bytes of the backup's layout (resolver `tc_vendor_area`). `proto::gated_clone_read`,
-`gated_clone_write`, `gated_live_get` and `gated_live_set` put each machine behind the gate of its path.
+(static) and the vendor bytes of the backup's layout (resolver `tc_vendor_area`). The pack has no gate builder: the kit
+builds its gate from `DriverPack::session` (section 10), and a test with another session calls `Gate::<TcGate>::new`.
 
 ### The differential corpus
 
@@ -395,36 +395,61 @@ entry, deny id, opt-in or bound); with one, every Rust admit is a twin admit wit
 
 ## 10. The driver pack
 
-The driver of `rigpack-io` (`rigpack_io::Driver<P>`, ADR 0014, `docs/SAFETY.md`) writes an image to a radio of a
-compiled-in pack type. The pack type implements `rigpack_proto::DriverPack`, an extension of its `GatePack`, with
-associated functions only (no run-time value):
+The driver of `rigpack-io` (`rigpack_io::Driver<P>`, ADR 0014, `docs/SAFETY.md`) reads and writes the image of a
+radio of a compiled-in pack type. This is the whole pattern a pack follows; there is one way to build a pack's gate
+and one way to approve an image, and the pack itself has no gate builder.
 
-- `identity(image) -> Option<Identity>`: the model, the firmware and the size of the pack's read plan for the model, as
-  the image holds them; `None` when the pack cannot tell the model.
-- `read_machine(&Identity)`: a machine that reads the whole image (the backup and the read-back).
-- `write_machine(&Identity, ApprovedImage)`: the write machine. Its only image input is an `ApprovedImage` of the
-  pack's image policy; nothing takes raw bytes for writing.
-- `session(&Identity) -> Session`: the gate session of a run (opt-ins, target, bounds). It only narrows.
-- `regions(&Identity) -> &'static [Region]`: the regions of the identity's layout; their volatile ranges are left out of
-  the read-back compare.
-- `announced(frame) -> Option<(bound, value)>` (optional, the default announces nothing): the session bound a gated
-  write-path frame announces, and its value, for a protocol whose write session first announces a length (a transfer
-  length, say). The driver calls it only on the write path, for the bytes of each frame its gate admitted, in batch
-  order. From that frame on it gates the write session with the bound set to the smaller of the bound in force and the
-  announced value. A bound only narrows: a larger value, or a bound the pack's `session` lacks, ends the write session
-  before the announcing frame is sent (`announced-bound`). Read the value from the frame's own bytes, so the narrowed
-  bound and what the radio receives cannot disagree; return `None` for every other frame.
-- `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
-  0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted answer.
-  `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.
+1. **`GatePack`, with `ID`** (section 9). The pack type declares `ID` (its id as a lower-case dotted key,
+   `[a-z0-9]+(\.[a-z0-9]+)*`; it has no default, and the driver refuses another form with `pack` before anything is
+   opened), `PROTOCOL`, `REFINEMENTS` and `RESOLVERS`. The backup files and the sidecar's `pack` field are named
+   with `P::ID`; a caller never passes a pack id.
+2. **`DriverPack`**, an extension of `GatePack` with associated functions only (no run-time value):
+   - `identity(image) -> Option<Identity>`: the model, the firmware and the size of the pack's read plan for the
+     model, as the image holds them; `None` when the pack cannot tell the model.
+   - `read_machine(&Identity)`: a machine that reads the whole image (the backup, the read-back, the read entry).
+   - `write_machine(&Identity, ApprovedImage)`: the write machine. Its only image input is an `ApprovedImage`;
+     nothing takes raw bytes for writing.
+   - `session(&Identity) -> Session`: the gate session of a run (opt-ins, target, bounds). It only narrows, and it is
+     the only source of the gate session.
+   - `regions(&Identity) -> &'static [Region]`: the regions of the identity's layout; their volatile ranges are left
+     out of the read-back compare.
+   - `announced(frame) -> Option<(bound, value)>` (optional, the default announces nothing): the session bound a gated
+     write-path frame announces, and its value (a transfer length, say). The driver calls it only on the write path,
+     for the bytes of each frame its gate admitted, in batch order, and from that frame on gates the write session
+     with the bound set to the smaller of the bound in force and the announced value. A larger value, or a bound the
+     pack's `session` lacks, ends the write session before the announcing frame is sent (`announced-bound`). Read the
+     value from the frame's own bytes; return `None` for every other frame.
+   - `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
+     0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted
+     answer. `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.
+3. **The gate: `rigpack_io::pack_gate::<P>(path, &identity)`**, which is `Gate::<P>::new(path, &P::session(identity))`.
+   The driver's write session narrows the bounds of that same session; it never raises a bound or adds one. A test
+   that needs another session (an opt-in, no target) calls `Gate::<P>::new(path, &Session { .. })` itself.
+4. **The approval: `ImagePolicy::<P>::load()?.approve(&backup, image)?`** gives an `ApprovedImage` (or a
+   `PolicyRefusal` naming the offset and the region). Every write-machine factory of the pack takes that
+   `ApprovedImage` (toyclone: `proto::clone_write(approved)`, `proto::clone_write_rate(approved)`); none approves on
+   its own.
+5. **The session: `rigpack_io::run_session::<P>(name, path, &identity, &mut machine, &mut link, &mut clock)`** runs one
+   machine on one gate path over a `SessionLink` (`StreamLink::new(transport)`, `PacketLink::new(transport, max_len)`)
+   and returns its outcome and the frames sent. Every batch is gated as a whole with `pack_gate`, a `Configure` must
+   set a declared rate (`configure-rate`), and the disconnect rules of `docs/SAFETY.md` hold. A write-path session
+   (`SessionPath::Write(&saved)`) needs a `SavedBackup`, which only `rigpack_io::save_backup::<P>(dir, &identity,
+   &backup)` creates; its `SaveBackup` must have that digest.
+6. **The driver: `Driver::<P>::new(options)`**. `write` and `write_packets` run the backup, write and read-back
+   sessions on `run_session` with the rule order of `docs/SAFETY.md`; `read` and `read_packets` read and save the
+   image of a radio of an expected identity; `search_rate` finds the serial rate. The packet entries need the pack's
+   `usb` settings (a receive takes at most their `in_buffer_size`).
 
-The driver gates every frame on the path of its session (backup and read-back: read; write: write), so the
-pack's rules decide what reaches the radio. `Driver::write` runs the sessions over a stream transport and an
-`Opener`; `Driver::write_packets` runs the same rules over a packet transport and a `PacketOpener`, and needs the
-pack's `usb` settings (a receive takes at most their `in_buffer_size`).
-
-    let driver = Driver::<TcGate>::new("toyclone", DriverOptions { live: true, backup_dir: Some(dir), ..Default::default() });
+    let identity = TcGate::identity(&image).unwrap();
+    let gate = pack_gate::<TcGate>(GatePath::Read, &identity)?;              // the kit's gate of the pack
+    let approved = ImagePolicy::<TcGate>::load()?.approve(&backup, image)?;  // the only way to an ApprovedImage
+    let mut machine = clone_write(approved)?;                                // a write factory takes only that
+    let saved = save_backup::<TcGate>(&dir, &identity, &backup)?;            // the only way to a SavedBackup
+    let end = run_session::<TcGate>("write", SessionPath::Write(&saved), &identity, &mut machine,
+                                    &mut StreamLink::new(&mut transport), &mut SystemClock)?;
+    let driver = Driver::<TcGate>::new(DriverOptions { live: true, backup_dir: Some(dir), ..Default::default() });
     let report = driver.write(image, &mut SerialOpener::new(port, settings), &mut SystemClock)?;
+    let read = driver.read(&identity, &mut SerialOpener::new(port, settings), &mut SystemClock)?;
 
 ### The driver pack of toyclone
 
@@ -437,7 +462,8 @@ and the driver's size check refuses the write. The probe machine is `proto::prob
 variants serve the driver's tests: `TcNarrowRead` (a session whose bound refuses block reads above 512),
 `TcTamperedBackup` (a write machine that reports a changed backup), `TcSendAfterDisconnect`, `TcRateChange` (read and
 write machines of `clone_read_rate` and `clone_write_rate`), `TcOddRate` (machines that ask for a rate no gate entry
-admits), `TcProbeWrite` (a probe that sends the end frame of a write) and `TcProbeConfigure` (a probe that emits
+admits), `TcUndeclaredRate` (machines that, after the admitted rate-change request, emit a `Configure` with a rate the
+protocol does not declare), `TcProbeWrite` (a probe that sends the end frame of a write) and `TcProbeConfigure` (a probe that emits
 `Configure`).
 
 `packs/toyclone/src/fake_radio.rs` is a stateful, sans-IO fake TC-1: it holds an image, answers the block clone and

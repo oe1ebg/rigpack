@@ -27,7 +27,7 @@ The crates that hold no I/O (`spec`, `codec`, `proto`) use no `std::net`, serial
 ```
 product binary / wheel / npm package
   shells: rigpack-cli, rigpack-py, rigpack-wasm, rigpack-js, rigpack-ui
-    rigpack-io   (transports, driver: write rules)
+    rigpack-io   (transports, run_session, driver: write and read rules)
     rigpack-proto (machines, gate)
     rigpack-codec (field codec, documents, checks)
     rigpack-spec  (schemas)
@@ -75,4 +75,13 @@ The settings come from the optional `usb` object of `protocol.json` (schema 0.3.
 on each, every probe frame on the read-path gate of the empty session. Inside a session a block-clone machine may change
 the rate after its ident (`rate_change`): the order rule of `Action` then allows one `Configure` after the first `Send`,
 directly after the accepted rate-change answer and before the next `Send`, and the session loop applies it in batch
-order (`docs/SAFETY.md`).
+order when the pack declares its rate (`configure-rate` otherwise, `docs/SAFETY.md`).
+
+## The driver and the session loop
+
+`rigpack-io` has one session loop, the public `run_session::<P>` (`driver/session.rs`): one machine, one gate path,
+one `Identity`, over a `SessionLink` (`StreamLink`, `PacketLink`), with the gate of `pack_gate::<P>`
+(`Gate::<P>::new(path, &P::session(identity))`). A write-path session needs a `SavedBackup`, which only `save_backup`
+creates. The driver is built with `Driver::<P>::new(options)` and names its backup files with `GatePack::ID`. Its
+entries all run on that loop: `write` and `write_packets` (backup, write, read-back), `read` and `read_packets` (read
+and save the image of a radio of an expected identity) and `search_rate` (ADR 0014, `docs/SAFETY.md`).

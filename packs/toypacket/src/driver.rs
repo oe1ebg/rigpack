@@ -4,19 +4,21 @@
 //!   An image without the magic, of another size than the plan, or with a model code the spec does not list (the
 //!   maintenance identity is one) has none.
 //! * The read machine is [`crate::proto::read_image`]; the write machine is [`crate::proto::write_image`], which takes
-//!   only an [`ApprovedImage`] ([`approve`] is the way to one).
+//!   only an [`ApprovedImage`]. The only way to one is `ImagePolicy::<TpGate>::load()?.approve(backup, image)`: a
+//!   change outside the writable ranges, in a preserved part or in a record the backup marks as radio-owned is
+//!   refused there, before any machine or frame exists.
 //! * The gate session targets the identity's model and carries two static session bounds: `image_length`, the size of
 //!   the image, and `transfer_length`, the worst-case size of its compressed stream. A write run narrows
 //!   `transfer_length` to the announced length: [`announced`] reads it from the announce frame, and the driver
-//!   rebuilds its write gate with the smaller bound (see also [`gate`]); a bound only narrows.
+//!   rebuilds its write gate with the smaller bound; a bound only narrows. The pack has no gate builder of its own:
+//!   the kit builds the gate from [`DriverPack::session`] (`rigpack_io::pack_gate`), and a test that needs another
+//!   session (an opt-in, no target) calls `Gate::<TpGate>::new(path, &Session { .. })`.
 //! * The regions are those the spec lists for `tp_image` (the regions of an image that has run-time tables are
 //!   found from its directory, see `TpImage`).
 
 use std::sync::OnceLock;
 
-use rigpack_proto::{
-    ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, ProtoError, Session,
-};
+use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Session};
 use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
@@ -95,35 +97,6 @@ fn regions() -> &'static [Region] {
         v.sort_by_key(|r| r.offset);
         v
     })
-}
-
-/// Approve `image` against `backup` with the image policy of the pack: the only way to an [`ApprovedImage`], and so
-/// to [`write_image`]. A change outside the writable ranges, in a preserved part or in a record the backup marks as
-/// radio-owned is refused here, before any machine or frame exists.
-pub fn approve(backup: &[u8], image: Vec<u8>) -> Result<ApprovedImage, ProtoError> {
-    Ok(ImagePolicy::<TpGate>::load()?.approve(backup, image)?)
-}
-
-/// The gate of `path` for the toypacket pack type, with the enabled opt-ins, an optional target identity (a model
-/// code), the session bound `image_length` set to the size of the plan's image and, when given, the session bound
-/// `transfer_length` (a write run passes the announced length; without it the gate has no such bound and refuses a
-/// stream block).
-pub fn gate(
-    path: GatePath,
-    opt_ins: &[&str],
-    target: Option<&str>,
-    transfer_length: Option<u64>,
-) -> Result<Gate<TpGate>, ProtoError> {
-    let mut bounds = vec![(IMAGE_LENGTH, image_size() as u64)];
-    bounds.extend(transfer_length.map(|t| (TRANSFER_LENGTH, t)));
-    Gate::new(
-        path,
-        &Session {
-            opt_ins,
-            target,
-            bounds: &bounds,
-        },
-    )
 }
 
 impl DriverPack for TpGate {

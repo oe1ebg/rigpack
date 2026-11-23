@@ -597,6 +597,7 @@ fn refinements_and_resolvers_must_fit_the_pack_type() {
 struct Broken;
 
 impl GatePack for Broken {
+    const ID: &'static str = "broken";
     const PROTOCOL: &'static str = "{ not json";
     const REFINEMENTS: &'static [Refinement] = &[];
     const RESOLVERS: &'static [Resolver] = &[];
@@ -605,6 +606,7 @@ impl GatePack for Broken {
 struct Empty;
 
 impl GatePack for Empty {
+    const ID: &'static str = "empty";
     const PROTOCOL: &'static str = "{}";
     const REFINEMENTS: &'static [Refinement] = &[];
     const RESOLVERS: &'static [Resolver] = &[];
@@ -613,6 +615,7 @@ impl GatePack for Empty {
 struct Unbound;
 
 impl GatePack for Unbound {
+    const ID: &'static str = "unbound";
     const PROTOCOL: &'static str = DEMO_PROTOCOL;
     const REFINEMENTS: &'static [Refinement] = &[];
     const RESOLVERS: &'static [Resolver] = &[];
@@ -1202,6 +1205,27 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
             );
         }
     }
+    // the items of the compiled-in pack type: its id, its dictionary, its refinements and its resolvers
+    let trait_body = sources[0]
+        .split("pub trait GatePack {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .unwrap();
+    let items: Vec<&str> = trait_body
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("const "))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "const ID: &'static str;",
+            "const PROTOCOL: &'static str;",
+            "const REFINEMENTS: &'static [Refinement];",
+            "const RESOLVERS: &'static [Resolver];",
+        ]
+    );
+    assert_eq!(<DemoPack as GatePack>::ID, "demo");
     // the GatedFrame constructor is private to the gate module
     assert!(
         sources[1].contains("    pub(super) fn new(bytes: Vec<u8>, path: GatePath, entry: String)")

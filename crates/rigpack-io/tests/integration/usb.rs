@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use rigpack_io::usb::fake::{FakeUsb, InStep};
 use rigpack_io::{Clock, IoError, PacketOpener};
-use rigpack_pack_toyclone::proto::gate;
-use rigpack_proto::{GatePath, GatedFrame, Millis, Protocol, UsbSettings};
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_proto::{Gate, GatePath, GatedFrame, Millis, Protocol, Session, UsbSettings};
 use serde_json::{json, Value};
 
 #[derive(Clone, Default)]
@@ -38,7 +38,8 @@ fn settings(zlp: bool) -> UsbSettings {
 }
 
 fn frame(bytes: &[u8]) -> GatedFrame {
-    gate(GatePath::Read, &[], None)
+    // the toyclone read gate of a session with no target and no bound
+    Gate::<TcGate>::new(GatePath::Read, &Session::default())
         .unwrap()
         .check(bytes)
         .unwrap()
@@ -173,11 +174,8 @@ mod through_the_driver {
             fake: fake.clone(),
             now: Rc::default(),
         };
-        let report = Driver::<TpGate>::new("toypacket", options).write_packets(
-            edited.clone(),
-            &mut opener,
-            &mut clock,
-        );
+        let report =
+            Driver::<TpGate>::new(options).write_packets(edited.clone(), &mut opener, &mut clock);
         fs::remove_dir_all(&dir).unwrap();
         let Ok(Report::Written(w)) = report else {
             panic!("{report:?}")

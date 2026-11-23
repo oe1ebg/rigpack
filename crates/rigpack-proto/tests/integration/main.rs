@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toyclone::proto::{
     clone_read, clone_read_rate, clone_write, live_get, live_set, probe,
 };
-use rigpack_proto::{Action, Machine, Outcome};
+use rigpack_proto::{Action, ImagePolicy, Machine, Outcome};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toyclone")
@@ -46,13 +47,17 @@ fn machine(seq: &Value) -> Box<dyn Machine> {
         "clone_read" => Box::new(clone_read().unwrap()),
         "clone_read_rate" => Box::new(clone_read_rate().unwrap()),
         "probe" => Box::new(probe().unwrap()),
-        "clone_write" => Box::new(
-            clone_write(
-                &file(inputs["radio_holds"].as_str().unwrap()),
-                file(inputs["image"].as_str().unwrap()),
-            )
-            .unwrap(),
-        ),
+        "clone_write" => {
+            // the only way to a write machine: the pack's image policy approves the image against the backup
+            let approved = ImagePolicy::<TcGate>::load()
+                .unwrap()
+                .approve(
+                    &file(inputs["radio_holds"].as_str().unwrap()),
+                    file(inputs["image"].as_str().unwrap()),
+                )
+                .unwrap();
+            Box::new(clone_write(approved).unwrap())
+        }
         "live_get" => {
             let keys: Vec<&str> = inputs["keys"]
                 .as_array()

@@ -194,11 +194,8 @@ fn run<P: DriverPack + 'static>(bench: &Bench, name: &str) -> Result<Report, Dri
         reconnect_delay_ms: 100,
     };
     let mut opener = bench.clone();
-    let r = Driver::<P>::new("toyclone", options).write(
-        edited(),
-        &mut opener,
-        &mut Clocked(Rc::clone(&bench.now)),
-    );
+    let r =
+        Driver::<P>::new(options).write(edited(), &mut opener, &mut Clocked(Rc::clone(&bench.now)));
     fs::remove_dir_all(&dir).unwrap();
     r
 }

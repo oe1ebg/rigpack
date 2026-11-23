@@ -29,10 +29,10 @@
 //!
 //! ```
 //! use rigpack_io::{StreamTransport, Transcript};
-//! use rigpack_pack_toyclone::proto::gate;
-//! use rigpack_proto::GatePath;
+//! use rigpack_pack_toyclone::gate::TcGate;
+//! use rigpack_proto::{Gate, GatePath, Session};
 //!
-//! let gate = gate(GatePath::Read, &[], None).unwrap();
+//! let gate = Gate::<TcGate>::new(GatePath::Read, &Session::default()).unwrap();
 //! let frame = gate.check(b"TC?\r\n").unwrap();
 //! let script = r#"{"schema_version": "0.1.0", "events": [{"send": "54433f0d0a"}]}"#;
 //! let mut fake = Transcript::from_json_str(script).unwrap().stream_fake();
@@ -101,6 +101,41 @@ pub trait PacketTransport {
     fn apply(&mut self, control: Control) -> Result<()>;
     /// Reset the device.
     fn reset(&mut self) -> Result<()>;
+}
+
+/// A borrowed stream transport is one: a caller keeps its transport and lends it to a session link.
+impl<T: StreamTransport + ?Sized> StreamTransport for &mut T {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        (**self).send(frame)
+    }
+    fn recv(&mut self, deadline: Millis) -> Result<Vec<u8>> {
+        (**self).recv(deadline)
+    }
+    fn now(&self) -> Millis {
+        (**self).now()
+    }
+    fn apply(&mut self, control: Control) -> Result<()> {
+        (**self).apply(control)
+    }
+}
+
+/// A borrowed packet transport is one.
+impl<T: PacketTransport + ?Sized> PacketTransport for &mut T {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        (**self).send(frame)
+    }
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+        (**self).recv(timeout, max_len)
+    }
+    fn now(&self) -> Millis {
+        (**self).now()
+    }
+    fn apply(&mut self, control: Control) -> Result<()> {
+        (**self).apply(control)
+    }
+    fn reset(&mut self) -> Result<()> {
+        (**self).reset()
+    }
 }
 
 /// Opens a stream transport: the first time, and again after the radio went away (a reconnect). The serial

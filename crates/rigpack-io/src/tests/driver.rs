@@ -263,7 +263,7 @@ fn write_with<P: DriverPack + 'static>(
     options: DriverOptions,
     image: Vec<u8>,
 ) -> Result<Report, DriverError> {
-    let driver = Driver::<P>::new("toyclone", options);
+    let driver = Driver::<P>::new(options);
     let mut opener = bench.clone();
     driver.write(image, &mut opener, &mut bench.clock())
 }
@@ -882,6 +882,13 @@ fn every_error_has_a_stable_code() {
         ),
         (DriverError::ProbeConfigure, "probe-configure"),
         (
+            DriverError::UndeclaredRate {
+                rate: 1,
+                declared: vec![2],
+            },
+            "configure-rate",
+        ),
+        (
             DriverError::BackupDigest {
                 saved: "a".into(),
                 got: "b".into(),
@@ -1174,6 +1181,7 @@ mod packets {
     struct TpTest;
 
     impl GatePack for TpTest {
+        const ID: &'static str = <TpGate as GatePack>::ID;
         const PROTOCOL: &'static str = <TpGate as GatePack>::PROTOCOL;
         const REFINEMENTS: &'static [Refinement] = <TpGate as GatePack>::REFINEMENTS;
         const RESOLVERS: &'static [Resolver] = <TpGate as GatePack>::RESOLVERS;
@@ -1327,7 +1335,7 @@ mod packets {
         image: Vec<u8>,
     ) -> Result<Report, DriverError> {
         let dir = backup_dir(&format!("packet-{name}"));
-        let r = Driver::<P>::new("toypacket", options(Some(&dir), true)).write_packets(
+        let r = Driver::<P>::new(options(Some(&dir), true)).write_packets(
             image,
             &mut bench.clone(),
             &mut Clocked(bench.clone()),
@@ -1356,13 +1364,11 @@ mod packets {
             options(Some(&dir), false),
             options(None, false),
         ] {
-            let p = dry(
-                Driver::<TpGate>::new("toypacket", opts.clone()).write_packets(
-                    edited(),
-                    &mut b.clone(),
-                    &mut Clocked(b.clone()),
-                ),
-            );
+            let p = dry(Driver::<TpGate>::new(opts.clone()).write_packets(
+                edited(),
+                &mut b.clone(),
+                &mut Clocked(b.clone()),
+            ));
             let id = TpGate::identity(&edited()).unwrap();
             let expected = plan(TpGate::PROTOCOL, id.clone(), 172, p.missing.clone()).unwrap();
             assert_eq!(p, expected);
@@ -1390,23 +1396,19 @@ mod packets {
     #[test]
     fn a_live_packet_write_needs_a_backup_directory_and_a_pack_with_usb_settings() {
         let b = Bench::holding(held());
-        let e = err(
-            Driver::<TpGate>::new("toypacket", options(None, true)).write_packets(
-                edited(),
-                &mut b.clone(),
-                &mut Clocked(b.clone()),
-            ),
-        );
+        let e = err(Driver::<TpGate>::new(options(None, true)).write_packets(
+            edited(),
+            &mut b.clone(),
+            &mut Clocked(b.clone()),
+        ));
         assert_eq!(e.code(), "backup-dir-missing");
         // toyclone declares no usb settings: no packet session, before anything is opened (even a dry run)
         for live in [false, true] {
-            let e = err(
-                Driver::<TcGate>::new("toyclone", options(None, live)).write_packets(
-                    super::edited(),
-                    &mut b.clone(),
-                    &mut Clocked(b.clone()),
-                ),
-            );
+            let e = err(Driver::<TcGate>::new(options(None, live)).write_packets(
+                super::edited(),
+                &mut b.clone(),
+                &mut Clocked(b.clone()),
+            ));
             assert_eq!(e.code(), "pack", "{e}");
             assert!(e.to_string().contains("usb"), "{e}");
         }
@@ -1424,7 +1426,7 @@ mod packets {
         let b = Bench::holding(held());
         let dir = backup_dir("packet-live");
         let w = written(
-            Driver::<TpGate>::new("toypacket", options(Some(&dir), true)).write_packets(
+            Driver::<TpGate>::new(options(Some(&dir), true)).write_packets(
                 edited(),
                 &mut b.clone(),
                 &mut Clocked(b.clone()),
@@ -1528,17 +1530,13 @@ mod packets {
     }
 
     #[test]
-    fn a_passed_deadline_ticks_the_machine_without_a_receive_and_configure_reaches_the_link() {
+    fn a_passed_deadline_ticks_the_machine_without_a_receive() {
         let b = Bench::holding(held());
         CALLS.with(|c| c.borrow_mut().clear());
-        let line = super::super::settings();
         on_read(move |_| {
             Scripted::boxed(
                 vec![
-                    vec![
-                        Action::Configure(line),
-                        send(message(cmd::IDENT, mode::NORMAL, 0, 0, &[])),
-                    ],
+                    vec![send(message(cmd::IDENT, mode::NORMAL, 0, 0, &[]))],
                     vec![Action::Failed(rigpack_proto::Failure {
                         reason: Reason::Timeout,
                         step: "ident".into(),
@@ -1553,8 +1551,39 @@ mod packets {
         assert_eq!(e.code(), "machine-failed");
         assert_eq!(calls(), ["start", "tick"]);
         assert!(b.recvs.borrow().is_empty(), "no receive after the deadline");
-        assert_eq!(b.applied.borrow().len(), 1);
+        assert!(b.applied.borrow().is_empty());
         assert_eq!(b.frames().len(), 1);
+    }
+
+    /// toypacket declares no serial rate: a `Configure` on its packet session ends it with `configure-rate`, and
+    /// nothing of its batch reaches the link.
+    #[test]
+    fn a_configure_on_a_packet_session_of_a_pack_without_rates_is_refused() {
+        let b = Bench::holding(held());
+        CALLS.with(|c| c.borrow_mut().clear());
+        let line = super::super::settings();
+        on_read(move |_| {
+            Scripted::boxed(
+                vec![vec![
+                    send(message(cmd::IDENT, mode::NORMAL, 0, 0, &[])),
+                    Action::Configure(line),
+                ]],
+                vec![],
+            )
+        });
+        let e = err(write(&b, "configure"));
+        assert_eq!(e.code(), "configure-rate");
+        match &e {
+            DriverError::UndeclaredRate { rate, declared } => {
+                assert_eq!(*rate, 9600);
+                assert!(declared.is_empty());
+            }
+            other => panic!("{other}"),
+        }
+        assert!(e.to_string().contains("9600"), "{e}");
+        assert_eq!(calls(), ["start"]);
+        assert!(b.applied.borrow().is_empty(), "nothing applied");
+        assert!(b.frames().is_empty(), "nothing of the batch sent");
     }
 
     // ------------------------------------------------------------------ REQ-2: disconnects and the reconnect
@@ -1762,7 +1791,6 @@ mod packets {
         let mut opener = b.clone();
         let r = run(
             pack,
-            "toypacket",
             &options(Some(&dir), true),
             edited(),
             &mut Packets {
@@ -1829,6 +1857,160 @@ mod packets {
         written(write(&b, "edited-plain"));
         assert_eq!(b.radio.borrow().image(), edited().as_slice());
     }
+
+    // ------------------------------------------------------------------ the public loop and the read entry
+
+    fn tp_id() -> Identity {
+        TpGate::identity(&held()).unwrap()
+    }
+
+    #[test]
+    fn a_packet_read_through_the_public_loop_ends_with_the_image() {
+        let b = Bench::holding(held());
+        let mut m = TpGate::read_machine(&tp_id()).unwrap();
+        let mut t = b.clone().open().unwrap();
+        let end = crate::run_session::<TpGate>(
+            "read",
+            crate::SessionPath::Read,
+            &tp_id(),
+            &mut *m,
+            &mut crate::PacketLink::new(&mut *t, IN_BUFFER),
+            &mut Clocked(b.clone()),
+        )
+        .unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(held())));
+        assert_eq!(end.frames, b.frames().len());
+        assert!(b.frames().iter().all(|f| f.path == GatePath::Read));
+        assert!(b.recvs.borrow().iter().all(|&(_, max)| max == IN_BUFFER));
+        // a refused frame in a batch: nothing of it reaches the packet link
+        let b = Bench::holding(held());
+        let mut m = Scripted::boxed(
+            vec![vec![
+                send(message(cmd::IDENT, mode::NORMAL, 0, 0, &[])),
+                send(announce(1)),
+                wait(),
+            ]],
+            vec![],
+        );
+        let mut t = b.clone().open().unwrap();
+        let e = crate::run_session::<TpGate>(
+            "read",
+            crate::SessionPath::Read,
+            &tp_id(),
+            &mut *m,
+            &mut crate::PacketLink::new(&mut *t, IN_BUFFER),
+            &mut Clocked(b.clone()),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "gate-refused", "{e}");
+        assert!(b.frames().is_empty());
+    }
+
+    #[test]
+    fn the_packet_read_entry_reads_and_saves_the_image() {
+        let dir = backup_dir("packet-read");
+        let b = Bench::holding(held());
+        let r = Driver::<TpGate>::new(options(Some(&dir), false))
+            .read_packets(&tp_id(), &mut b.clone(), &mut Clocked(b.clone()))
+            .unwrap();
+        assert_eq!(r.image, held());
+        assert_eq!(r.identity, tp_id());
+        let stem = format!("toypacket-{}", sha(&held()));
+        assert_eq!(r.backup, dir.join(format!("{stem}.img")));
+        assert_eq!(r.sidecar, dir.join(format!("{stem}.json")));
+        let side: Value = serde_json::from_slice(&fs::read(&r.sidecar).unwrap()).unwrap();
+        assert_eq!(side["pack"], "toypacket");
+        assert_eq!(side["sha256"], sha(&held()));
+        assert_eq!(b.opens.get(), 1);
+        assert_eq!(b.write_frames(), 0);
+        assert!(b.recvs.borrow().iter().all(|&(_, max)| max == IN_BUFFER));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_packet_write_saves_its_backup_under_the_pack_id() {
+        let dir = backup_dir("packet-id");
+        let b = Bench::holding(held());
+        let w = written(
+            Driver::<TpGate>::new(options(Some(&dir), true)).write_packets(
+                edited(),
+                &mut b.clone(),
+                &mut Clocked(b.clone()),
+            ),
+        );
+        let stem = format!("toypacket-{}", sha(&held()));
+        assert_eq!(w.backup, dir.join(format!("{stem}.img")));
+        assert_eq!(w.sidecar, dir.join(format!("{stem}.json")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// toypacket with an id that names a path outside the backup directory.
+    struct TpEscape;
+
+    impl GatePack for TpEscape {
+        const ID: &'static str = "../x";
+        const PROTOCOL: &'static str = <TpGate as GatePack>::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = <TpGate as GatePack>::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = <TpGate as GatePack>::RESOLVERS;
+    }
+
+    impl DriverPack for TpEscape {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TpGate::identity(image)
+        }
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::read_machine(identity)
+        }
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::write_machine(identity, image)
+        }
+        fn session(identity: &Identity) -> Session<'_> {
+            TpGate::session(identity)
+        }
+        fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+            TpGate::regions(identity)
+        }
+    }
+
+    #[test]
+    fn an_invalid_pack_id_opens_no_packet_device() {
+        let dir = backup_dir("packet-id-bad");
+        let b = Bench::holding(held());
+        let driver = Driver::<TpEscape>::new(options(Some(&dir), true));
+        let e = err(driver.write_packets(edited(), &mut b.clone(), &mut Clocked(b.clone())));
+        assert_eq!(e.code(), "pack", "{e}");
+        let e = driver
+            .read_packets(&tp_id(), &mut b.clone(), &mut Clocked(b.clone()))
+            .unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert_eq!(b.opens.get(), 0);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pack_gate_of_toypacket_is_the_gate_of_its_session() {
+        let frames = [
+            message(cmd::IDENT, mode::NORMAL, 0, 0, &[]),
+            announce(1),
+            announce(u32::MAX),
+            data(0, 16),
+            vec![0xff; 8],
+        ];
+        for path in [GatePath::Read, GatePath::Write] {
+            let kit = crate::pack_gate::<TpGate>(path, &tp_id()).unwrap();
+            let own = rigpack_proto::Gate::<TpGate>::new(path, &TpGate::session(&tp_id())).unwrap();
+            for f in &frames {
+                assert_eq!(
+                    kit.check(f).map(|g| g.entry().to_string()),
+                    own.check(f).map(|g| g.entry().to_string())
+                );
+            }
+        }
+    }
 }
 
 /// The serial rate search and the rate change inside a session (G3, R10; schema 0.3.2) against the toyclone fake
@@ -1842,8 +2024,7 @@ mod rate {
 
     fn search<P: DriverPack + 'static>(b: &Bench) -> Result<RateFound, DriverError> {
         let mut opener = b.clone();
-        Driver::<P>::new("toyclone", DriverOptions::default())
-            .search_rate(&mut opener, &mut b.clock())
+        Driver::<P>::new(DriverOptions::default()).search_rate(&mut opener, &mut b.clock())
     }
 
     /// The line rates applied, in order.
@@ -2056,5 +2237,649 @@ mod rate {
             .count();
         assert_eq!(sent_after, 1, "nothing is sent after the disconnect");
         assert_eq!(b.block_writes(), 0);
+    }
+}
+
+/// The public session loop ([`crate::run_session`]), the read entry ([`Driver::read`]), the declared rates of a
+/// `Configure`, [`crate::pack_gate`] and the pack id, over the toyclone fake radio.
+mod session_api {
+    use super::*;
+    use rigpack_pack_toyclone::driver::{
+        disconnected_calls, TcSendAfterDisconnect, TcUndeclaredRate, ODD_RATE,
+    };
+    use rigpack_pack_toyclone::proto::IMAGE_LENGTH;
+    use rigpack_pack_toyclone::PACK_ID;
+    use rigpack_proto::{
+        Action, ApprovedImage, Failure, Gate, GatePack, ImagePolicy, Machine, Outcome, ProtoError,
+        Refinement, Resolver, Session,
+    };
+
+    use crate::driver::session::image_of;
+    use crate::{
+        pack_gate, run_session, save_backup, ReadImage, SessionEnd, SessionPath, StreamLink,
+    };
+
+    fn id() -> Identity {
+        TcGate::identity(&held()).unwrap()
+    }
+
+    /// A machine that answers each call with the next batch, and a disconnect with `on_disconnect`.
+    struct Batches {
+        batches: std::collections::VecDeque<Vec<Action>>,
+        on_disconnect: Vec<Action>,
+    }
+
+    impl Batches {
+        fn new(batches: Vec<Vec<Action>>, on_disconnect: Vec<Action>) -> Batches {
+            Batches {
+                batches: batches.into(),
+                on_disconnect,
+            }
+        }
+        fn next(&mut self) -> Vec<Action> {
+            self.batches.pop_front().unwrap_or_default()
+        }
+    }
+
+    impl Machine for Batches {
+        fn start(&mut self, _now: Millis) -> Vec<Action> {
+            self.next()
+        }
+        fn feed(&mut self, _bytes: &[u8], _now: Millis) -> Vec<Action> {
+            self.next()
+        }
+        fn tick(&mut self, _now: Millis) -> Vec<Action> {
+            self.next()
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            std::mem::take(&mut self.on_disconnect)
+        }
+    }
+
+    const IDENT: &[u8] = b"TC?\r\n";
+    const END: &[u8] = b"TCEND\r\n";
+
+    fn failure(reason: Reason) -> Failure {
+        Failure {
+            reason,
+            step: "ident".into(),
+            address: None,
+            key: None,
+        }
+    }
+
+    /// Run `machine` through the public loop on a fresh line of `b`.
+    fn session(
+        b: &Bench,
+        path: SessionPath<'_>,
+        machine: &mut dyn Machine,
+    ) -> Result<SessionEnd, DriverError> {
+        let mut opener = b.clone();
+        let mut t = opener.open().unwrap();
+        let mut link = StreamLink::new(&mut *t);
+        run_session::<TcGate>("test", path, &id(), machine, &mut link, &mut b.clock())
+    }
+
+    fn saved(name: &str) -> (PathBuf, crate::SavedBackup) {
+        let dir = backup_dir(name);
+        let s = save_backup::<TcGate>(&dir, &id(), &held()).unwrap();
+        (dir, s)
+    }
+
+    fn approved() -> ApprovedImage {
+        ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(&held(), edited())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_read_through_the_public_loop_ends_with_the_image_and_sends_only_read_frames() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut m = TcGate::read_machine(&id()).unwrap();
+        let end = session(&b, SessionPath::Read, &mut *m).unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(held())));
+        assert_eq!(end.frames, b.sent().len());
+        assert!(end.frames > 2);
+        assert!(b.sent().iter().all(|f| f.path == GatePath::Read));
+    }
+
+    #[test]
+    fn a_write_through_the_public_loop_needs_the_saved_backup() {
+        let (dir, saved) = saved("session-write");
+        assert_eq!(saved.sha256(), sha(&held()));
+        assert!(saved
+            .image()
+            .ends_with(format!("toyclone-{}.img", sha(&held()))));
+        assert!(saved
+            .sidecar()
+            .ends_with(format!("toyclone-{}.json", sha(&held()))));
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut m = TcGate::write_machine(&id(), approved()).unwrap();
+        let end = session(&b, SessionPath::Write(&saved), &mut *m).unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Completed));
+        assert_eq!(b.radio.borrow().image(), &edited()[..]);
+        assert!(b.write_frames() > 0);
+        // a write machine that holds another backup ends before any block is written
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut m = TcTamperedBackup::write_machine(&id(), approved()).unwrap();
+        let e = run_session::<TcTamperedBackup>(
+            "write",
+            SessionPath::Write(&saved),
+            &id(),
+            &mut *m,
+            &mut StreamLink::new(&mut *b.clone().open().unwrap()),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "backup-digest", "{e}");
+        assert_eq!(b.block_writes(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_backup_on_the_read_path_ends_with_backup_digest() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut m = Batches::new(vec![vec![Action::SaveBackup(held())]], vec![]);
+        let e = session(&b, SessionPath::Read, &mut m).unwrap_err();
+        assert_eq!(e.code(), "backup-digest");
+        assert!(b.sent().is_empty());
+    }
+
+    #[test]
+    fn a_batch_with_one_refused_frame_sends_nothing_of_it() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut m = Batches::new(
+            vec![vec![
+                Action::Send(IDENT.to_vec()),
+                Action::Wait(10),
+                Action::Send(END.to_vec()),
+            ]],
+            vec![],
+        );
+        let e = session(&b, SessionPath::Read, &mut m).unwrap_err();
+        assert_eq!(e.code(), "gate-refused");
+        assert!(b.sent().is_empty());
+    }
+
+    #[test]
+    fn a_failed_machine_and_a_non_image_outcome_end_the_session_with_the_machine() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut m = Batches::new(vec![vec![Action::Failed(failure(Reason::Timeout))]], vec![]);
+        let end = session(&b, SessionPath::Read, &mut m).unwrap();
+        assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+        assert_eq!(end.frames, 0);
+        assert_eq!(image_of(Outcome::Completed), Vec::<u8>::new());
+        assert_eq!(image_of(Outcome::Image(vec![1])), vec![1]);
+    }
+
+    #[test]
+    fn the_disconnect_rules_hold_through_the_public_loop() {
+        // the write path ends with write-disconnected, whatever the machine answers
+        let (dir, saved) = saved("session-disconnect");
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![3]);
+        let mut m = Batches::new(
+            vec![vec![Action::Send(IDENT.to_vec()), Action::Wait(100)]; 10],
+            vec![Action::Send(IDENT.to_vec())],
+        );
+        let e = session(&b, SessionPath::Write(&saved), &mut m).unwrap_err();
+        assert_eq!(e.code(), "write-disconnected", "{e}");
+        assert_eq!(b.sent().len(), 3);
+        // a read path whose machine answers with frames: none of them reaches the link
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![2]);
+        let before = disconnected_calls();
+        let mut m = TcSendAfterDisconnect::read_machine(&id()).unwrap();
+        let e = run_session::<TcSendAfterDisconnect>(
+            "read",
+            SessionPath::Read,
+            &id(),
+            &mut *m,
+            &mut StreamLink::new(&mut *b.clone().open().unwrap()),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "send-after-disconnect", "{e}");
+        assert_eq!(disconnected_calls(), before + 1);
+        assert_eq!(b.sent().len(), 2);
+        // a read path whose machine answers with its failure
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![2]);
+        let mut m = TcGate::read_machine(&id()).unwrap();
+        let e = session(&b, SessionPath::Read, &mut *m).unwrap_err();
+        assert_eq!(e.code(), "machine-failed", "{e}");
+        assert_eq!(b.sent().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The line rates applied, in order.
+    fn lines(b: &Bench) -> Vec<u32> {
+        b.events
+            .borrow()
+            .iter()
+            .filter_map(|e| match e {
+                Ev::Control(_, Control::Line(s)) => Some(s.rate),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_configure_with_an_undeclared_rate_is_refused_before_the_transport() {
+        let dir = backup_dir("rate-undeclared");
+        let b = Bench::new(FakeRadio::new(held()).with_line_rate(19200));
+        let e = err(write_with::<TcUndeclaredRate>(&b, live(&dir), edited()));
+        assert_eq!(e.code(), "configure-rate", "{e}");
+        match &e {
+            DriverError::UndeclaredRate { rate, declared } => {
+                assert_eq!(*rate, ODD_RATE);
+                assert_eq!(declared, &[12500, 19200, 25000]);
+            }
+            other => panic!("{other}"),
+        }
+        let entries: Vec<String> = b.sent().into_iter().map(|f| f.entry).collect();
+        assert_eq!(
+            entries,
+            ["rd_ident", "rd_rate_change"],
+            "nothing of the batch"
+        );
+        assert_eq!(lines(&b), [19200], "the line rate is unchanged");
+        assert_eq!(b.opens().len(), 1);
+        // the same at the start of a session
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut odd = crate::tests::settings();
+        odd.rate = ODD_RATE;
+        let mut m = Batches::new(
+            vec![vec![Action::Configure(odd), Action::Send(IDENT.to_vec())]],
+            vec![],
+        );
+        let e = session(&b, SessionPath::Read, &mut m).unwrap_err();
+        assert_eq!(e.code(), "configure-rate");
+        assert!(lines(&b).is_empty() && b.sent().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Frames of both paths, some admitted and some refused by the toyclone gates.
+    fn corpus() -> Vec<Vec<u8>> {
+        let read = |addr: u16| {
+            let mut f = vec![0x52, (addr >> 8) as u8, addr as u8, 0x01, 0x00];
+            f.push(rigpack_pack_toyclone::proto::checksum(&f));
+            f
+        };
+        vec![
+            IDENT.to_vec(),
+            END.to_vec(),
+            read(0),
+            read(0x0500),
+            read(0x0700),
+            read(0x2000),
+            b"TCRATE 25000\r\n".to_vec(),
+            b"TCRATE 50000\r\n".to_vec(),
+            b"nonsense".to_vec(),
+        ]
+    }
+
+    fn verdicts<P: GatePack>(g: &Gate<P>) -> Vec<Result<String, Refusal>> {
+        corpus()
+            .iter()
+            .map(|f| g.check(f).map(|x| x.entry().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn pack_gate_is_the_gate_of_the_pack_session() {
+        for path in [GatePath::Read, GatePath::Write] {
+            let kit = pack_gate::<TcGate>(path, &id()).unwrap();
+            let own = Gate::<TcGate>::new(path, &TcGate::session(&id())).unwrap();
+            assert_eq!(verdicts(&kit), verdicts(&own));
+            assert_eq!(kit.path(), path);
+        }
+        assert!(
+            verdicts(&pack_gate::<TcGate>(GatePath::Read, &id()).unwrap())
+                .iter()
+                .any(Result::is_err)
+        );
+    }
+
+    #[test]
+    fn the_narrowed_driver_gate_never_raises_or_adds_a_bound() {
+        let gate = Driver::<TcGate>::fns().gate;
+        let decide = |narrowed: &[(&'static str, u64)]| {
+            let g = gate(GatePath::Write, &id(), narrowed).unwrap();
+            corpus()
+                .into_iter()
+                .map(|f| match g(vec![Action::Send(f)]) {
+                    Ok(_) => "ok".to_string(),
+                    Err(r) => r.to_string(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let own = Gate::<TcGate>::new(GatePath::Write, &TcGate::session(&id())).unwrap();
+        let statics: Vec<String> = verdicts(&own)
+            .into_iter()
+            .map(|v| v.map_or_else(|r| r.to_string(), |_| "ok".to_string()))
+            .collect();
+        assert_eq!(decide(&[]), statics);
+        assert_eq!(decide(&[(IMAGE_LENGTH, u64::MAX)]), statics, "never raised");
+        assert_eq!(decide(&[("other_bound", 1)]), statics, "never added");
+        let lowered = decide(&[(IMAGE_LENGTH, 0x100)]);
+        assert_ne!(lowered, statics);
+        for (l, s) in lowered.iter().zip(&statics) {
+            if s != "ok" {
+                assert_ne!(
+                    l, "ok",
+                    "a lowered bound admits nothing the static one refuses"
+                );
+            }
+        }
+    }
+
+    // ---- the pack id ----
+
+    macro_rules! tc_with_id {
+        ($t:ident, $id:expr) => {
+            struct $t;
+            impl GatePack for $t {
+                const ID: &'static str = $id;
+                const PROTOCOL: &'static str = TcGate::PROTOCOL;
+                const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+                const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
+            }
+            impl DriverPack for $t {
+                fn identity(image: &[u8]) -> Option<Identity> {
+                    TcGate::identity(image)
+                }
+                fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+                    TcGate::read_machine(identity)
+                }
+                fn write_machine(
+                    identity: &Identity,
+                    image: ApprovedImage,
+                ) -> Result<Box<dyn Machine>, ProtoError> {
+                    TcGate::write_machine(identity, image)
+                }
+                fn session(identity: &Identity) -> Session<'_> {
+                    TcGate::session(identity)
+                }
+                fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+                    TcGate::regions(identity)
+                }
+            }
+        };
+    }
+    tc_with_id!(TcOther, "toyclone.other2");
+    tc_with_id!(TcEscape, "../x");
+    tc_with_id!(TcEmpty, "");
+    tc_with_id!(TcUpper, "Toyclone");
+    tc_with_id!(TcTrailing, "toyclone.");
+
+    #[test]
+    fn the_pack_ids_are_the_codec_ids() {
+        assert_eq!(<TcGate as GatePack>::ID, PACK_ID);
+        assert_eq!(
+            <rigpack_pack_toypacket::TpGate as GatePack>::ID,
+            rigpack_pack_toypacket::PACK_ID
+        );
+    }
+
+    #[test]
+    fn the_backup_files_are_named_with_the_pack_id() {
+        let dir = backup_dir("id-other");
+        let b = Bench::new(FakeRadio::new(held()));
+        let w = written(write_with::<TcOther>(&b, live(&dir), edited()));
+        let stem = format!("toyclone.other2-{}", sha(&held()));
+        assert!(w.backup.ends_with(format!("{stem}.img")));
+        assert!(w.sidecar.ends_with(format!("{stem}.json")));
+        let side: Value = serde_json::from_slice(&fs::read(&w.sidecar).unwrap()).unwrap();
+        assert_eq!(side["pack"], "toyclone.other2");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn bad_id(e: DriverError) {
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(e.to_string().contains("dotted key"), "{e}");
+    }
+
+    #[test]
+    fn an_invalid_pack_id_is_refused_before_anything_is_opened() {
+        let dir = backup_dir("id-bad");
+        for (write, read, save) in [
+            (
+                write_with::<TcEscape> as fn(&Bench, DriverOptions, Vec<u8>) -> _,
+                read_with::<TcEscape> as fn(&Bench, DriverOptions) -> _,
+                save_backup::<TcEscape> as fn(&Path, &Identity, &[u8]) -> _,
+            ),
+            (
+                write_with::<TcEmpty>,
+                read_with::<TcEmpty>,
+                save_backup::<TcEmpty>,
+            ),
+            (
+                write_with::<TcUpper>,
+                read_with::<TcUpper>,
+                save_backup::<TcUpper>,
+            ),
+            (
+                write_with::<TcTrailing>,
+                read_with::<TcTrailing>,
+                save_backup::<TcTrailing>,
+            ),
+        ] {
+            let b = Bench::new(FakeRadio::new(held()));
+            bad_id(err(write(&b, live(&dir), edited())));
+            bad_id(err(write(&b, DriverOptions::default(), edited())));
+            bad_id(read(&b, live(&dir)).unwrap_err());
+            bad_id(save(&dir, &id(), &held()).unwrap_err());
+            untouched(&b);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // ---- the read entry ----
+
+    fn read_with<P: DriverPack + 'static>(
+        b: &Bench,
+        options: DriverOptions,
+    ) -> Result<ReadImage, DriverError> {
+        let mut opener = b.clone();
+        Driver::<P>::new(options).read(&id(), &mut opener, &mut b.clock())
+    }
+
+    fn read_options(dir: &Path) -> DriverOptions {
+        DriverOptions {
+            backup_dir: Some(dir.to_path_buf()),
+            ..DriverOptions::default()
+        }
+    }
+
+    #[test]
+    fn the_read_entry_reads_and_saves_the_image() {
+        let dir = backup_dir("read");
+        let b = Bench::new(FakeRadio::new(held()));
+        let r = read_with::<TcGate>(&b, read_options(&dir)).unwrap();
+        assert_eq!(r.image, held());
+        assert_eq!(r.identity, id());
+        assert_eq!(r.sha256, sha(&held()));
+        let stem = format!("toyclone-{}", sha(&held()));
+        assert_eq!(r.backup, dir.join(format!("{stem}.img")));
+        assert_eq!(r.sidecar, dir.join(format!("{stem}.json")));
+        assert_eq!(fs::read(&r.backup).unwrap(), held());
+        let side: Value = serde_json::from_slice(&fs::read(&r.sidecar).unwrap()).unwrap();
+        assert_eq!(side["pack"], "toyclone");
+        assert_eq!(side["model"], "TC1A");
+        assert_eq!(side["firmware"], "1.01");
+        assert_eq!(side["size"], SIZE_A);
+        assert_eq!(side["sha256"], sha(&held()));
+        assert_eq!(side["rigpack_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(b.opens().len(), 1);
+        assert_eq!(b.write_frames(), 0);
+        // the same read again keeps the equal files
+        let b = Bench::new(FakeRadio::new(held()));
+        assert_eq!(read_with::<TcGate>(&b, read_options(&dir)).unwrap(), r);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_read_entry_reports_the_firmware_and_refuses_another_model_or_size() {
+        let dir = backup_dir("read-identity");
+        let b = Bench::new(FakeRadio::new(held()).with_firmware("1.00"));
+        assert_eq!(
+            read_with::<TcGate>(&b, read_options(&dir))
+                .unwrap()
+                .identity
+                .firmware,
+            "1.00"
+        );
+        let b = Bench::new(FakeRadio::new(held()).with_model("TC1B"));
+        let e = read_with::<TcGate>(&b, read_options(&dir)).unwrap_err();
+        assert_eq!(e.code(), "model-mismatch");
+        assert!(e.to_string().contains("TC1B") && e.to_string().contains("TC1A"));
+        let b = Bench::new(FakeRadio::new(image("TC1B", "1.10", SIZE_B)));
+        let mut opener = b.clone();
+        let want = TcGate::identity(&image("TC1B", "1.10", SIZE_B)).unwrap();
+        let e = Driver::<TcGate>::new(read_options(&dir))
+            .read(&want, &mut opener, &mut b.clock())
+            .unwrap_err();
+        assert_eq!(e.code(), "size-mismatch");
+        assert!(e.to_string().contains("1734") && e.to_string().contains("3334"));
+        let b = Bench::new(FakeRadio::new(held()).with_model("TC9Z"));
+        let e = read_with::<TcGate>(&b, read_options(&dir)).unwrap_err();
+        assert_eq!(e.code(), "backup-unknown");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            2,
+            "only the first read"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_read_entry_needs_a_backup_directory_and_never_overwrites() {
+        let b = Bench::new(FakeRadio::new(held()));
+        for options in [
+            DriverOptions::default(),
+            read_options(Path::new("/nonexistent/rigpack-read")),
+        ] {
+            let e = read_with::<TcGate>(&b, options).unwrap_err();
+            assert_eq!(e.code(), "backup-dir-missing");
+        }
+        untouched(&b);
+        let dir = backup_dir("read-exists");
+        let file = dir.join(format!("toyclone-{}.img", sha(&held())));
+        fs::write(&file, b"other").unwrap();
+        let e = read_with::<TcGate>(&b, read_options(&dir)).unwrap_err();
+        assert_eq!(e.code(), "backup-exists-different");
+        assert_eq!(fs::read(&file).unwrap(), b"other");
+        // an opener that fails ends the read with its error; a pack without USB settings reads no packets
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.fail_opens = vec![1]);
+        let e = read_with::<TcGate>(&b, read_options(&dir)).unwrap_err();
+        assert_eq!(e.code(), "io");
+        assert_eq!(b.opens().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_disconnect_during_the_read_ends_it_without_a_reopen() {
+        let dir = backup_dir("read-disconnect");
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![3]);
+        let e = read_with::<TcGate>(&b, read_options(&dir)).unwrap_err();
+        assert_eq!(e.code(), "machine-failed", "{e}");
+        assert_eq!(b.opens().len(), 1);
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![3]);
+        let e = read_with::<TcSendAfterDisconnect>(&b, read_options(&dir)).unwrap_err();
+        assert_eq!(e.code(), "send-after-disconnect", "{e}");
+        assert_eq!(b.opens().len(), 1);
+        assert_eq!(b.sent().len(), 3);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    thread_local! {
+        static WRITE_CALLS: Cell<usize> = const { Cell::new(0) };
+        static POLICY_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn vendor_counted(backup: &[u8]) -> Vec<std::ops::Range<usize>> {
+        POLICY_CALLS.with(|c| c.set(c.get() + 1));
+        (TcGate::RESOLVERS[0].resolve)(backup)
+    }
+
+    /// The TC-1 whose read machine sends a write-set frame; its write factory and its image policy count calls.
+    struct TcReadsWrite;
+
+    impl GatePack for TcReadsWrite {
+        const ID: &'static str = "toyclone";
+        const PROTOCOL: &'static str = TcGate::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = &[Resolver {
+            name: "tc_vendor_area",
+            resolve: vendor_counted,
+        }];
+    }
+
+    impl DriverPack for TcReadsWrite {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            Ok(Box::new(Batches::new(
+                vec![vec![
+                    Action::Send(IDENT.to_vec()),
+                    Action::Send(END.to_vec()),
+                    Action::Wait(100),
+                ]],
+                vec![],
+            )))
+        }
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            WRITE_CALLS.with(|c| c.set(c.get() + 1));
+            TcGate::write_machine(identity, image)
+        }
+        fn session(identity: &Identity) -> Session<'_> {
+            TcGate::session(identity)
+        }
+        fn regions(identity: &Identity) -> &'static [rigpack_spec::Region] {
+            TcGate::regions(identity)
+        }
+    }
+
+    #[test]
+    fn a_read_whose_machine_sends_a_write_frame_is_refused_without_the_write_side() {
+        let dir = backup_dir("read-write-frame");
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = read_with::<TcReadsWrite>(&b, read_options(&dir)).unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert!(b.sent().is_empty(), "nothing of the batch");
+        assert_eq!(WRITE_CALLS.with(Cell::get), 0);
+        assert_eq!(POLICY_CALLS.with(Cell::get), 0);
+        // the counters count: a policy approval calls the resolver
+        ImagePolicy::<TcReadsWrite>::load()
+            .unwrap()
+            .approve(&held(), edited())
+            .unwrap();
+        assert_eq!(POLICY_CALLS.with(Cell::get), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pack_without_usb_settings_reads_no_packets() {
+        let dir = backup_dir("read-packets-no-usb");
+        let mut opener = crate::FakePacketOpener::new(vec![]);
+        let e = Driver::<TcGate>::new(read_options(&dir))
+            .read_packets(&id(), &mut opener, &mut SystemClock)
+            .unwrap_err();
+        assert_eq!(e.code(), "pack");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

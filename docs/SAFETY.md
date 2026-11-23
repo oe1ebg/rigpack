@@ -30,26 +30,46 @@ A rule change is a change in the product's spec. It needs the owner's approval i
 ## The driver
 
 `rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`, a safety path, ADR 0014) enforces invariants 3 to 7
-in this order. Every error has a stable code (`DriverError::code`).
+in this order. Every error has a stable code (`DriverError::code`). A driver is built with `Driver::new(options)`
+only; the pack id comes from the pack type (`GatePack::ID`), never from the caller.
 
 | Step | Rule | Error code |
 | --- | --- | --- |
+| 0 | The pack's `GatePack::ID` is a lower-case dotted key (`[a-z0-9]+(\.[a-z0-9]+)*`), before anything is opened (also for `read`, `read_packets` and `save_backup`), so an id cannot name a path outside the backup directory | `pack` |
 | 1 | The pack can tell the identity (model, firmware, size) of the image, before any frame or transport use | `image-unknown` |
 | 1 | The image has the size of its model's read plan (names both values) | `image-size-plan` |
 | 2 | Without the live flag: nothing is opened, read or sent, not even the backup read; the result is a dry-run plan (identity, image size, the backup, write and read-back sessions with their block counts, the missing live preconditions) | (none) |
 | 3 | A live write needs the live flag and an existing backup directory, before any frame | `backup-dir-missing` |
 | 4 | A full backup is read over a read-path session with the read machine of the image's identity | `machine-failed`, `gate-refused` |
 | 5 | The backup's identity matches the image's, in this order (each error names both values) | `model-mismatch`, `firmware-mismatch`, `size-mismatch`, `backup-unknown` |
-| 6 | The backup is saved as `<pack id>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256, rigpack version), both flushed to disk before any write-path frame; an equal existing file is kept, a different one is never overwritten | `backup-exists-different`, `backup-io` |
+| 6 | The backup is saved as `<P::ID>-<sha256>.img` with a JSON sidecar (pack id, model, firmware, size, sha256, rigpack version), both flushed to disk before any write-path frame; an equal existing file is kept, a different one is never overwritten | `backup-exists-different`, `backup-io` |
 | 7 | The pack's image policy approves the image against the backup | `policy-refused` |
 | 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); a frame that announces a session bound narrows it for the rest of the write session, and a larger or unknown announced bound ends the session before that frame is sent; the driver raises `write-disconnected` on any transport disconnect during the write, whatever the write machine answers, with no retry, reopen or resend | `backup-digest`, `announced-bound`, `gate-refused`, `write-disconnected`, `machine-failed` |
 | 9 | A bounded reconnect through the transport's opener (`Opener` or `PacketOpener`), the attempts spaced on the injected clock; the only reopen of a run | `reconnect-exhausted` |
 | 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions (names the offset, the region, the expected and the read byte) | `readback-mismatch` |
 
-Every action batch of every session goes through `Gate::gate_actions` of the session's own path (read for the backup
-and the read-back, write for the write session), built with the pack's session. A refused batch sends nothing and ends
-the run (`gate-refused`, naming the path and the refusal). Transport failures other than a disconnect are `io`; a pack
-that cannot build a machine, a gate or its policy is `pack`.
+Every session runs on one loop, the public `rigpack_io::run_session::<P>` (`crates/rigpack-io/src/driver/session.rs`):
+the backup, write and read-back sessions of `write` and `write_packets`, the read entry and every probe of the rate
+search. There is no second loop. It runs one machine on one gate path for one `Identity` over a `SessionLink` (the
+adapters `StreamLink` over a `StreamTransport` and `PacketLink` over a `PacketTransport` with a receive size), and
+returns the machine's outcome (`Done` outcome or `Failed` failure) and the number of frames sent. Its rule order is the
+one of this section:
+
+- Every action batch is gated as a whole, on the session's own path (read for the backup, the read-back and the read
+  entry, write for the write session), before anything in it is performed. The gate is `rigpack_io::pack_gate::<P>`,
+  that is `Gate::<P>::new(path, &P::session(identity))`; on the write path its bounds are narrowed by announced bounds
+  (below). A refused batch sends nothing and ends the session (`gate-refused`, naming the path and the refusal).
+- A `Configure` whose rate the pack does not declare ends the session while the batch is gated (`configure-rate`):
+  nothing of that batch is sent or applied. The declared rates are the `transport` rate, the `rate_search` candidates
+  and the `rate_change` rate of the pack's `protocol.json`; a pack that declares none (a USB-only pack) refuses every
+  `Configure`. This holds at the start of a session and mid-session, on stream and packet links.
+- A write-path session (`SessionPath::Write`) needs a `SavedBackup`. Its constructor is private: only the kit's backup
+  save (step 6, public as `rigpack_io::save_backup::<P>`) creates one. A `SaveBackup` action is accepted only when its
+  SHA-256 equals that backup's digest; on the read path (no saved backup) any `SaveBackup` ends the session. Both end
+  with `backup-digest` before any later frame is sent.
+
+Transport failures other than a disconnect are `io`; a pack that cannot build a machine, a gate or its policy, or whose
+id is invalid, is `pack`.
 
 On a disconnect the driver, not the machine, ends the session, and it never hands another frame to that link, whatever
 the machine answers. It asks the machine once for its failure (`machine.disconnected()`) and gates or sends none of
@@ -63,9 +83,28 @@ and the number of frames, none of them sent). The reconnect before the read-back
 | `write-disconnected` | The transport reported a disconnect (on send or on receive) during the write session; the driver ended it, whatever the write machine answered |
 | `send-after-disconnect` | After a disconnect on a read path (backup or read-back), the machine answered with frames instead of its failure; the driver sent none and ended the session |
 | `announced-bound` | A write frame announced a session bound above the bound in force, or a bound the pack's static session lacks; the driver ended the write session before that frame was sent |
+| `configure-rate` | A machine emitted a `Configure` with a rate the pack does not declare (`transport` rate, `rate_search` candidates, `rate_change` rate); the session ended while the batch was gated, nothing of it was sent or applied; names the rate and the declared rates |
 
-The session loop applies `Configure` as a typed line
-`Control` before the first send of each session and keeps `inter_frame_ms` between two sends.
+The session loop applies a declared `Configure` as a typed line `Control` before the first send of each session and
+keeps `inter_frame_ms` between two sends.
+
+### Read entry
+
+`Driver::read(identity, opener, clock)` over stream transports and `Driver::read_packets(identity, opener, clock)` over
+packet transports read the whole image of a radio the caller expects to be of `identity`. They need no live flag,
+build no write-path gate, and never call the write factory or the image policy.
+
+| Rule | Error code |
+| --- | --- |
+| The pack id is a lower-case dotted key; `read_packets` needs the pack's USB settings (receive size `in_buffer_size`); both before anything is opened | `pack` |
+| An existing backup directory, before anything is opened | `backup-dir-missing` |
+| The image is read with the read machine of `identity` over one read-path `run_session`; a disconnect ends it under the read-path rules above | `gate-refused`, `configure-rate`, `machine-failed`, `send-after-disconnect` |
+| The pack can tell the identity of what it read | `backup-unknown` |
+| Its model and its size (the length read and the identity's size) equal the expected identity's, each error naming both values; the firmware is reported, not compared | `model-mismatch`, `size-mismatch` |
+| The image is saved under the backup rules of step 6 (`<P::ID>-<sha256>.img` and its sidecar, both flushed; an equal file is kept, a different one is never overwritten) | `backup-exists-different`, `backup-io` |
+
+It returns the identity read, the image, the two file paths and the digest. It opens the link once: it does not
+reconnect, retry or reopen.
 
 ### Serial rate search
 
@@ -73,6 +112,8 @@ The session loop applies `Configure` as a typed line
 from the pack's `rate_search` (candidate rates in order, the probe sequence, probes per candidate, the pause between
 them). It is a separate entry point: it is not part of `write` or `write_packets`, which behave as before.
 
+- Every probe runs on the session loop of `run_session` (with the probe gate below), and keeps its own rule for a
+  `Configure` (`probe-configure`).
 - It needs no live flag and no backup directory. A pack without `rate_search` or without a serial `transport` gets
   `pack` before anything is opened.
 - Every probe frame goes through the read-path gate only, built with the empty session (no opt-in, no target, no
@@ -96,7 +137,8 @@ rate-change request is a frame like every other: it is gated on the session's ow
 not admit ends the session before anything of its batch is sent (`gate-refused`, no line setting after the opening
 one). After an accepted answer the machine emits `Configure` with the spec's settings and the new rate, first in its
 batch; the session loop applies it as `Control::Line`, in batch order, before the next frame is sent, and changes
-nothing else. The kit does not check the new rate against a list: the frame that asks for it is what the gate checks.
+nothing else. The new rate must be one the pack declares (`configure-rate` otherwise, before anything of the batch is
+sent or applied), and the frame that asks for it is what the gate checks.
 After the change, a missing answer ends the session with `machine-failed` (timeout) and a disconnect ends it under the
 rules above (`write-disconnected` on the write path). Nothing is retried, reopened, re-searched or sent again inside
 that session.
@@ -109,7 +151,7 @@ that session.
 ### Packet sessions
 
 `Driver::write_packets` runs the same rule order over packet transports, through the same session loop as
-`Driver::write` (one implementation over an internal link). The same gate applies: every batch is gated on the
+`Driver::write` (`run_session` over a `PacketLink`). The same gate applies: every batch is gated on the
 session's path before anything in it is performed, only `GatedFrame`s reach the packet link, and a refused batch
 sends nothing. The disconnect rules above hold unchanged. A receive asks for one packet, waits at most the time left
 to the machine's deadline, and takes at most the `in_buffer_size` of the pack's declared USB settings; a pack without

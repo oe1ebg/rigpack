@@ -90,7 +90,7 @@ impl IoError {
     }
 }
 
-/// Why the driver refused or ended a write (SPEC R10, `docs/SAFETY.md`). Every variant has a stable code
+/// Why the driver refused or ended a write, a read or a session (SPEC R10, `docs/SAFETY.md`). Every variant has a stable code
 /// ([`DriverError::code`]); a variant with an offset, a region, a step or an address names them.
 #[derive(Debug, Error)]
 pub enum DriverError {
@@ -238,7 +238,17 @@ pub enum DriverError {
     /// performed (the search alone sets the line to each candidate).
     #[error("probe-configure: the probe machine emitted a Configure; nothing of its batch was performed")]
     ProbeConfigure,
-    /// The pack could not build a machine, a gate or its image policy.
+    /// A machine emitted a `Configure` with a rate the pack does not declare (its `transport` rate, its `rate_search`
+    /// candidates and its `rate_change` rate). The session ended while the batch was gated: nothing of that batch
+    /// was sent or applied.
+    #[error("configure-rate: a Configure sets the rate {rate}, the pack declares {declared:?}")]
+    UndeclaredRate {
+        /// The rate of the `Configure`.
+        rate: u32,
+        /// The declared rates, sorted (empty when the pack declares none).
+        declared: Vec<u32>,
+    },
+    /// The pack could not build a machine, a gate or its image policy, or its id is not a lower-case dotted key.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
     /// The transport failed (other than a disconnect, which ends the session with its own code).
@@ -278,6 +288,7 @@ impl DriverError {
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
             DriverError::RateNotFound { .. } => "rate-not-found",
             DriverError::ProbeConfigure => "probe-configure",
+            DriverError::UndeclaredRate { .. } => "configure-rate",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",

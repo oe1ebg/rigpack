@@ -392,6 +392,7 @@ name = "rigpack-pack-toyclone"
 version = "0.1.0"
 dependencies = [
  "rigpack-codec",
+ "rigpack-io",
  "rigpack-proto",
  "rigpack-spec",
  "serde_json",

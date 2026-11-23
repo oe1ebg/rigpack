@@ -455,11 +455,8 @@ mod through_the_driver {
             settings: settings(),
             now: Rc::default(),
         };
-        let report = Driver::<TpGate>::new("toypacket", options).write_packets(
-            edited.clone(),
-            &mut opener,
-            &mut clock,
-        );
+        let report =
+            Driver::<TpGate>::new(options).write_packets(edited.clone(), &mut opener, &mut clock);
         fs::remove_dir_all(&dir).unwrap();
         let Ok(Report::Written(w)) = report else {
             panic!("{report:?}")

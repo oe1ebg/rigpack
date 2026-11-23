@@ -1,5 +1,5 @@
-//! The links of a driver session: a stream transport or a packet transport, as the one session loop uses them, and
-//! the openers that hand them out.
+//! The links of a session: [`SessionLink`], what the one session loop ([`super::run_session`]) uses, its two public
+//! adapters [`StreamLink`] and [`PacketLink`], and the openers that hand them out to the driver.
 //!
 //! * A stream receive waits until the machine's deadline on the transport's clock and returns whatever bytes arrived.
 //! * A packet receive asks for one packet, waiting at most the time left to the machine's deadline, into a buffer of
@@ -13,8 +13,9 @@ use rigpack_proto::{GatedFrame, Millis};
 use crate::error::{IoError, Result};
 use crate::transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 
-/// A link of a session, whatever its kind.
-pub(crate) trait Link {
+/// A link of a session, whatever its kind: what [`super::run_session`] sends on, receives from and applies line
+/// settings to. Every send takes a [`GatedFrame`]; the session hands it only frames its gate admitted.
+pub trait SessionLink {
     /// Send one gated frame.
     fn send(&mut self, frame: GatedFrame) -> Result<()>;
     /// What arrived by `deadline` on the link's clock; `Timeout` when nothing did.
@@ -25,10 +26,18 @@ pub(crate) trait Link {
     fn apply(&mut self, control: Control) -> Result<()>;
 }
 
-/// A stream transport as a session link.
-pub(crate) struct StreamLink(pub(crate) Box<dyn StreamTransport>);
+/// A stream transport as a session link: a receive waits until the deadline and returns whatever bytes arrived.
+/// It owns its transport; a caller that keeps the transport passes `&mut transport` (a `&mut` of a transport is one).
+pub struct StreamLink<'a>(Box<dyn StreamTransport + 'a>);
 
-impl Link for StreamLink {
+impl<'a> StreamLink<'a> {
+    /// `transport` as a session link.
+    pub fn new(transport: impl StreamTransport + 'a) -> StreamLink<'a> {
+        StreamLink(Box::new(transport))
+    }
+}
+
+impl SessionLink for StreamLink<'_> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         self.0.send(frame)
     }
@@ -46,13 +55,25 @@ impl Link for StreamLink {
     }
 }
 
-/// A packet transport as a session link: one receive is one packet of at most `max_len` bytes.
-pub(crate) struct PacketLink {
-    pub(crate) link: Box<dyn PacketTransport>,
-    pub(crate) max_len: usize,
+/// A packet transport as a session link: one receive is one packet of at most `max_len` bytes, waiting at most the
+/// time left to the deadline (none when it has passed: the session ticks the machine).
+/// It owns its transport; a caller that keeps the transport passes `&mut transport`.
+pub struct PacketLink<'a> {
+    link: Box<dyn PacketTransport + 'a>,
+    max_len: usize,
 }
 
-impl Link for PacketLink {
+impl<'a> PacketLink<'a> {
+    /// `transport` as a session link whose receives take at most `max_len` bytes.
+    pub fn new(transport: impl PacketTransport + 'a, max_len: usize) -> PacketLink<'a> {
+        PacketLink {
+            link: Box::new(transport),
+            max_len,
+        }
+    }
+}
+
+impl SessionLink for PacketLink<'_> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         self.link.send(frame)
     }
@@ -77,13 +98,13 @@ impl Link for PacketLink {
 /// Opens the link of each session: the first time, and again for the reconnect.
 pub(crate) trait LinkOpener {
     /// Open the link. An error is a failed attempt.
-    fn open_link(&mut self) -> Result<Box<dyn Link>>;
+    fn open_link(&mut self) -> Result<Box<dyn SessionLink>>;
 }
 
 impl<T: Opener + ?Sized> LinkOpener for T {
-    fn open_link(&mut self) -> Result<Box<dyn Link>> {
+    fn open_link(&mut self) -> Result<Box<dyn SessionLink>> {
         self.open()
-            .map(|l| Box::new(StreamLink(l)) as Box<dyn Link>)
+            .map(|l| Box::new(StreamLink(l)) as Box<dyn SessionLink>)
     }
 }
 
@@ -91,7 +112,7 @@ impl<T: Opener + ?Sized> LinkOpener for T {
 pub(crate) struct Streams<'a>(pub(crate) &'a mut dyn Opener);
 
 impl LinkOpener for Streams<'_> {
-    fn open_link(&mut self) -> Result<Box<dyn Link>> {
+    fn open_link(&mut self) -> Result<Box<dyn SessionLink>> {
         self.0.open_link()
     }
 }
@@ -103,10 +124,10 @@ pub(crate) struct Packets<'a> {
 }
 
 impl LinkOpener for Packets<'_> {
-    fn open_link(&mut self) -> Result<Box<dyn Link>> {
+    fn open_link(&mut self) -> Result<Box<dyn SessionLink>> {
         let max_len = self.max_len;
         self.opener
             .open()
-            .map(|link| Box::new(PacketLink { link, max_len }) as Box<dyn Link>)
+            .map(|link| Box::new(PacketLink { link, max_len }) as Box<dyn SessionLink>)
     }
 }

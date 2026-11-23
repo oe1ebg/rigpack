@@ -2,13 +2,15 @@
 //!
 //! Integration tier of rigpack-io (SPEC R10, R16): every toyclone sequence of `conformance/toyclone/proto/` is
 //! replayed as a transcript over the stream fake (as recorded, byte by byte, in chunks) and over the packet fake,
-//! through a test-only harness that gates every send with the toyclone gate of the machine's path. Injected
+//! through the public session loop `run_session` (`harness.rs`), which gates every batch with the toyclone gate of
+//! the machine's path; write-path sequences first save their recorded backup with `save_backup`. Injected
 //! errors end in their documented failure reasons, and a capture of a run parses back into a transcript. The driver
 //! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`), the packet driver replays every
 //! scenario of `conformance/toypacket/driver/` (`packet_driver.rs`), and a disconnect ends a driver session
 //! whatever the machine answers (`disconnect.rs`). The rate search and the rate change inside a session replay the
-//! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). With the `usb` feature, the USB packet transport and its opener run over
-//! a fake backend (`usb.rs`).
+//! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). The read entry reads every backup
+//! transcript of both driver directories (`read.rs`). With the `usb` feature, the USB packet transport and its
+//! opener run over a fake backend (`usb.rs`).
 
 #![cfg(feature = "integration")]
 
@@ -17,6 +19,7 @@ mod driver;
 mod harness;
 mod packet_driver;
 mod rate;
+mod read;
 #[cfg(feature = "usb")]
 mod usb;
 

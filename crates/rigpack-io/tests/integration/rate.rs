@@ -1,7 +1,9 @@
 //! The serial rate search and the rate change inside a session (SPEC G3, R10; schema 0.3.2) against the recorded
 //! driver scenarios of `conformance/toyclone/driver/`: `rate_search_found` and `rate_search_none` (one transcript per
 //! line the search opens) and `rate_change` (backup, write and read-back, each changing the line rate after the
-//! ident). The misbehaving variants of toyclone's testkit end the search or the session before their frame is sent.
+//! ident). The misbehaving variants of toyclone's testkit end the search or the session before their frame is sent,
+//! and a `Configure` with a rate the pack does not declare ends the session before anything of its batch is sent or
+//! applied (`configure-rate`).
 
 use std::fs;
 
@@ -11,7 +13,9 @@ use rigpack_io::{
     Control, Delivery, Driver, DriverError, DriverOptions, FakeOpener, RateFound, Report,
     Transcript,
 };
-use rigpack_pack_toyclone::driver::{TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange};
+use rigpack_pack_toyclone::driver::{
+    TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange, TcUndeclaredRate, ODD_RATE,
+};
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::gate::TpGate;
 use rigpack_proto::{DriverPack, GatePath, Reason};
@@ -45,7 +49,7 @@ fn search<P: DriverPack + 'static>(
     opener: &mut FakeOpener,
 ) -> (Result<RateFound, DriverError>, Millis) {
     let mut clock = Counted(0);
-    let r = Driver::<P>::new("toyclone", options(None)).search_rate(opener, &mut clock);
+    let r = Driver::<P>::new(options(None)).search_rate(opener, &mut clock);
     (r, clock.0)
 }
 
@@ -221,7 +225,7 @@ fn a_live_write_with_a_rate_change_in_each_session_replays_the_scenario() {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let mut opener = FakeOpener::new(transcripts.clone()).with_delivery(delivery);
-        let r = Driver::<TcRateChange>::new("toyclone", options(Some(dir.clone()))).write(
+        let r = Driver::<TcRateChange>::new(options(Some(dir.clone()))).write(
             image.clone(),
             &mut opener,
             &mut Counted(0),
@@ -250,7 +254,7 @@ fn a_request_for_an_undeclared_rate_is_refused_and_sends_nothing_of_its_batch() 
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let mut opener = FakeOpener::new(transcripts);
-    let r = Driver::<TcOddRate>::new("toyclone", options(Some(dir.clone()))).write(
+    let r = Driver::<TcOddRate>::new(options(Some(dir.clone()))).write(
         image,
         &mut opener,
         &mut Counted(0),
@@ -274,4 +278,43 @@ fn a_request_for_an_undeclared_rate_is_refused_and_sends_nothing_of_its_batch() 
         "no line setting after the opening one"
     );
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_configure_with_an_undeclared_rate_after_an_admitted_request_ends_with_configure_rate() {
+    let (transcripts, meta) = scenario("rate_change");
+    let image = fs::read(root().join(meta["image"].as_str().unwrap())).unwrap();
+    for delivery in DELIVERIES {
+        let dir =
+            std::env::temp_dir().join(format!("rigpack-rate-undeclared-it-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut opener = FakeOpener::new(transcripts.clone()).with_delivery(delivery);
+        let r = Driver::<TcUndeclaredRate>::new(options(Some(dir.clone()))).write(
+            image.clone(),
+            &mut opener,
+            &mut Counted(0),
+        );
+        let e = r.unwrap_err();
+        assert_eq!(e.code(), "configure-rate", "{delivery:?}: {e}");
+        match &e {
+            DriverError::UndeclaredRate { rate, declared } => {
+                assert_eq!(*rate, ODD_RATE);
+                assert_eq!(declared, &[12500, 19200, 25000]);
+            }
+            other => panic!("{other}"),
+        }
+        assert_eq!(opener.attempts(), 1, "the backup session ended");
+        // the admitted request was sent; nothing of the batch of the Configure (the first block read) was
+        assert_eq!(
+            frames(&opener),
+            [
+                (GatePath::Read, "rd_ident".to_string()),
+                (GatePath::Read, "rd_rate_change".to_string())
+            ]
+        );
+        // no line setting for the undeclared rate: only the opening one
+        assert_eq!(rates(&opener), [[19200]], "{delivery:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

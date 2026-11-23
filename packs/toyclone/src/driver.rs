@@ -14,19 +14,19 @@
 //! With the feature `testkit` (and in this crate's tests) variants exist for the driver's tests: one whose session
 //! narrows the read path, one whose write machine reports a changed backup, one whose machines answer a disconnect
 //! with a frame to send instead of their failure, one whose machines change the line rate inside each session
-//! ([`TcRateChange`]), one whose machines ask for a rate no gate entry admits ([`TcOddRate`]), and two whose probe
+//! ([`TcRateChange`]), one whose machines ask for a rate no gate entry admits ([`TcOddRate`]), one whose machines
+//! switch the line to a rate the protocol does not declare after an admitted rate-change request
+//! ([`TcUndeclaredRate`]), and two whose probe
 //! misbehaves: it sends a write-set frame ([`TcProbeWrite`]) or emits a `Configure` ([`TcProbeConfigure`]).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use rigpack_proto::{
-    ApprovedImage, BlockClone, DriverPack, Identity, Machine, ProtoError, Session,
-};
+use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Session};
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
-use crate::proto::{clone_read, probe, protocol, TcHooks, IMAGE_LENGTH};
+use crate::proto::{clone_read, clone_write, probe, protocol, IMAGE_LENGTH};
 use crate::{layout_of, toyclone_spec, IMAGE};
 
 /// The text of a header field of the image, if the bytes hold it.
@@ -95,7 +95,7 @@ fn bounds() -> &'static [(&'static str, u64)] {
 
 /// The write machine of the `clone_write` sequence over an approved image.
 fn write_machine(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
-    BlockClone::write(protocol(), "clone_write", TcHooks, image).map(|m| Box::new(m) as _)
+    clone_write(image).map(|m| Box::new(m) as _)
 }
 
 impl DriverPack for TcGate {
@@ -134,7 +134,7 @@ impl DriverPack for TcGate {
 #[cfg(any(test, feature = "testkit"))]
 pub use variants::{
     disconnected_calls, TcNarrowRead, TcOddRate, TcProbeConfigure, TcProbeWrite, TcRateChange,
-    TcSendAfterDisconnect, TcTamperedBackup, NARROW_READ_BOUND, ODD_RATE,
+    TcSendAfterDisconnect, TcTamperedBackup, TcUndeclaredRate, NARROW_READ_BOUND, ODD_RATE,
 };
 
 #[cfg(any(test, feature = "testkit"))]
@@ -144,13 +144,13 @@ mod variants {
     use std::cell::Cell;
 
     use rigpack_proto::{
-        Action, ApprovedImage, BlockClone, BlockHooks, DriverPack, GatePack, Identity, Machine,
-        Millis, ProtoError, Refinement, Resolver, Session,
+        Action, ApprovedImage, BlockHooks, DriverPack, GatePack, Identity, Machine, Millis,
+        ProtoError, Refinement, Resolver, Session, TransportSettings,
     };
     use rigpack_spec::Region;
 
     use crate::gate::TcGate;
-    use crate::proto::{clone_read_rate, protocol, TcHooks, IMAGE_LENGTH};
+    use crate::proto::{clone_read_rate, clone_write_rate, protocol, TcHooks, IMAGE_LENGTH};
 
     /// The `image_length` bound of [`TcNarrowRead`]: block reads that end above it are refused.
     pub const NARROW_READ_BOUND: u64 = 512;
@@ -178,6 +178,7 @@ mod variants {
     macro_rules! same_rules {
         ($t:ty) => {
             impl GatePack for $t {
+                const ID: &'static str = TcGate::ID;
                 const PROTOCOL: &'static str = TcGate::PROTOCOL;
                 const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
                 const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
@@ -343,6 +344,10 @@ mod variants {
     /// The TC-1 whose read and write machines ask for the rate [`ODD_RATE`] instead of the declared one.
     pub struct TcOddRate;
 
+    /// The TC-1 whose read and write machines send the declared rate-change request, which the gate admits, and then
+    /// emit a `Configure` with [`ODD_RATE`], a rate the protocol does not declare.
+    pub struct TcUndeclaredRate;
+
     /// The TC-1 whose probe sends the end frame of a write (a `write_set` frame) instead of the ident.
     pub struct TcProbeWrite;
 
@@ -397,6 +402,23 @@ mod variants {
         replace(actions, &from, to)
     }
 
+    /// The `Configure` of the rate change (the declared `rate_change` rate) gets the rate [`ODD_RATE`] instead.
+    fn undeclared_configure(actions: Vec<Action>) -> Vec<Action> {
+        let declared = protocol().rate_change.as_ref().map_or(0, |c| c.rate);
+        actions
+            .into_iter()
+            .map(|a| match a {
+                Action::Configure(s) if s.rate == declared => {
+                    Action::Configure(TransportSettings {
+                        rate: ODD_RATE,
+                        ..s
+                    })
+                }
+                other => other,
+            })
+            .collect()
+    }
+
     /// The ident becomes the end frame of a write.
     fn ident_to_end(actions: Vec<Action>) -> Vec<Action> {
         let end = TcHooks.end_frame().unwrap_or_default();
@@ -419,7 +441,7 @@ mod variants {
     }
 
     fn write_rate(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
-        BlockClone::write(protocol(), "clone_write_rate", TcHooks, image).map(|m| Box::new(m) as _)
+        clone_write_rate(image).map(|m| Box::new(m) as _)
     }
 
     /// The identity, the session and the regions of the TC-1; the machines of `$read`, `$write` and `$probe`.
@@ -462,6 +484,12 @@ mod variants {
         TcOddRate,
         |_: &Identity| read_rate().map(Twisted::boxed(odd_rate)),
         |_: &Identity, image| write_rate(image).map(Twisted::boxed(odd_rate)),
+        TcGate::probe_machine
+    );
+    pack!(
+        TcUndeclaredRate,
+        |_: &Identity| read_rate().map(Twisted::boxed(undeclared_configure)),
+        |_: &Identity, image| write_rate(image).map(Twisted::boxed(undeclared_configure)),
         TcGate::probe_machine
     );
     pack!(

@@ -576,12 +576,20 @@ fn volatile_bytes_are_listed_and_never_touch_parse_build_or_check() {
 }
 
 /// Every frame of the recorded protocol sequences (`conformance/toyclone/proto/`, made by `tools/make_fixtures.py`)
-/// passes the toyclone gate on the path of its machine and names the entry of its kind (SPEC R9, ADR 0012).
+/// passes the toyclone gate (built by the kit's `pack_gate`) on the path of its machine and names the entry of its
+/// kind (SPEC R9, ADR 0012).
 #[test]
 fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
-    use rigpack_pack_toyclone::proto::gate;
-    use rigpack_proto::GatePath;
+    use rigpack_io::pack_gate;
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::{GatePath, Identity};
 
+    // the kit's gate of a TC-1 run: the pack's session (target TC1A, the `image_length` bound of the block plan)
+    let identity = Identity {
+        model: "TC1A".to_string(),
+        firmware: "1.00".to_string(),
+        size: 1734,
+    };
     let mut n = 0;
     for entry in fs::read_dir(root().join("proto")).unwrap() {
         let p = entry.unwrap().path();
@@ -590,7 +598,7 @@ fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
             "clone_read" | "clone_read_rate" | "probe" | "live_get" => GatePath::Read,
             _ => GatePath::Write,
         };
-        let g = gate(path, &[], Some("TC1A")).unwrap();
+        let g = pack_gate::<TcGate>(path, &identity).unwrap();
         for ev in seq["events"].as_array().unwrap() {
             let Some(hex) = ev.get("send").and_then(Value::as_str) else {
                 continue;

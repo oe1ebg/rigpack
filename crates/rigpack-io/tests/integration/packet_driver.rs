@@ -1,6 +1,7 @@
 //! The packet driver against every recorded scenario of `conformance/toypacket/driver/` (SPEC R10, R16): each
 //! scenario's transcripts, in order, are the links a fake packet opener hands out; the driver writes the scenario's
-//! image with the toypacket driver pack and ends with the scenario's expected result.
+//! image with the toypacket driver pack and ends with the scenario's expected result. The backup and write transcripts
+//! of `success` also replay through the public session loop (`run_session` over a `PacketLink`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -106,15 +107,12 @@ fn replay(
         .map(|(_, d)| Transcript::from_json(d).unwrap())
         .collect();
     let mut opener = FakePacketOpener::new(transcripts);
-    let driver = Driver::<TpGate>::new(
-        "toypacket",
-        DriverOptions {
-            live: true,
-            backup_dir: Some(dir.clone()),
-            reconnect_attempts: 3,
-            reconnect_delay_ms: 100,
-        },
-    );
+    let driver = Driver::<TpGate>::new(DriverOptions {
+        live: true,
+        backup_dir: Some(dir.clone()),
+        reconnect_attempts: 3,
+        reconnect_delay_ms: 100,
+    });
     let mut clock = Counted {
         total: 0,
         nonzero: 0,
@@ -205,6 +203,7 @@ fn read_back_mismatch() {
 struct Overrun;
 
 impl rigpack_proto::GatePack for Overrun {
+    const ID: &'static str = "toypacket.overrun";
     const PROTOCOL: &'static str = <TpGate as rigpack_proto::GatePack>::PROTOCOL;
     const REFINEMENTS: &'static [rigpack_proto::Refinement] =
         <TpGate as rigpack_proto::GatePack>::REFINEMENTS;
@@ -292,15 +291,12 @@ fn a_frame_beyond_the_announced_length_is_refused_before_anything_of_its_batch_i
         .map(|(_, d)| Transcript::from_json(d).unwrap())
         .collect();
     let mut opener = FakePacketOpener::new(transcripts);
-    let result = Driver::<Overrun>::new(
-        "toypacket",
-        DriverOptions {
-            live: true,
-            backup_dir: Some(dir.clone()),
-            reconnect_attempts: 3,
-            reconnect_delay_ms: 100,
-        },
-    )
+    let result = Driver::<Overrun>::new(DriverOptions {
+        live: true,
+        backup_dir: Some(dir.clone()),
+        reconnect_attempts: 3,
+        reconnect_delay_ms: 100,
+    })
     .write_packets(
         image,
         &mut opener,
@@ -320,4 +316,78 @@ fn a_frame_beyond_the_announced_length_is_refused_before_anything_of_its_batch_i
     // enter, ident and the three backup reads of the write session; not the announce, not the appended block
     assert_eq!(write.sent().len(), 5);
     assert!(write.sent().iter().all(|f| !f.entry.starts_with("wr_")));
+}
+
+/// A clock the session waits on between two frames; the fake keeps its own time.
+struct Idle;
+
+impl Clock for Idle {
+    fn sleep(&mut self, _ms: Millis) {}
+}
+
+#[test]
+fn the_backup_and_write_transcripts_of_success_replay_through_the_public_session_loop() {
+    use rigpack_io::{run_session, save_backup, PacketLink, SessionPath};
+    use rigpack_pack_toypacket::proto::{read_image, write_image};
+    use rigpack_proto::{DriverPack, ImagePolicy, Outcome};
+
+    let all = scenarios();
+    let files = &all["success"];
+    let image = fs::read(root().join(files[0].1["driver"]["image"].as_str().unwrap())).unwrap();
+    let identity = TpGate::identity(&image).unwrap();
+    let max_len = 256;
+
+    // the backup session, on the read path
+    let mut fake = Transcript::from_json(&files[0].1).unwrap().packet_fake();
+    let mut machine = read_image().unwrap();
+    let end = run_session::<TpGate>(
+        "backup",
+        SessionPath::Read,
+        &identity,
+        &mut machine,
+        &mut PacketLink::new(&mut fake, max_len),
+        &mut Idle,
+    )
+    .unwrap();
+    let Ok(Outcome::Image(backup)) = end.outcome else {
+        panic!("{:?}", end.outcome)
+    };
+    assert_eq!(end.frames, fake.sent().len());
+    assert!(end.frames > 0);
+    assert_eq!(fake.unconsumed_sends(), 0);
+    assert!(fake.sent().iter().all(|f| f.path == GatePath::Read));
+
+    // the write session, on the write path, after the backup was saved
+    let dir =
+        std::env::temp_dir().join(format!("rigpack-packet-session-it-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let saved = save_backup::<TpGate>(&dir, &identity, &backup).unwrap();
+    assert!(saved
+        .image()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("toypacket-"));
+    let approved = ImagePolicy::<TpGate>::load()
+        .unwrap()
+        .approve(&backup, image)
+        .unwrap();
+    let mut fake = Transcript::from_json(&files[1].1).unwrap().packet_fake();
+    let mut machine = write_image(approved).unwrap();
+    let end = run_session::<TpGate>(
+        "write",
+        SessionPath::Write(&saved),
+        &identity,
+        &mut machine,
+        &mut PacketLink::new(&mut fake, max_len),
+        &mut Idle,
+    )
+    .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(end.outcome, Ok(Outcome::Completed));
+    assert_eq!(end.frames, fake.sent().len());
+    assert_eq!(fake.unconsumed_sends(), 0);
+    assert!(fake.sent().iter().all(|f| f.path == GatePath::Write));
 }
