@@ -336,6 +336,45 @@ JSON); `in_buffer_size` is at least 1. `zero_length_packets` and `reset_on_start
 `reenumeration` the opener makes one search. If the radio's USB bridge needs more than configuration, claim and reset,
 the product or pack supplies a `UsbAdapter` at compile time; the kit has no bridge-chip adapter.
 
+### Vendor control table (schema 0.3.3)
+
+`protocol.schema.json` 0.3.3 is an additive step of 0.3.2 (ADR 0015): every 0.3.x dictionary stays valid. A pack whose
+device takes USB vendor control requests (the line settings of a USB-to-serial bridge, say) lists them in the optional
+`vendor_control` table; a request reaches the device only as a `GatedVendorRequest` that the gate created from it.
+
+- `requests` (at least one): each entry has a stable `id` (unique across the gate lists, the opt-ins and the vendor
+  table), `direction` (`in` or `out`), `request` (`bRequest`, exact), `value` and `index` (each an exact number or an
+  inclusive `{"lo", "hi"}` range), `length` (`{"min", "max"}`: the OUT data length or the IN `wLength`), `paths` (the
+  gate paths that admit it, exactly these: the write path does not add the read path here), an optional `opt_in`, and
+  `evidence`, `source` and an optional `doc`.
+- `deny` (optional): entries with the same matcher fields and no `paths` or `opt_in`. A request that matches one is
+  refused, always; there is no `except`.
+- `usb.in_header_bytes` (optional, default 0): the per-packet header a bridge puts in front of each IN packet. The
+  packet-to-stream adapter `rigpack_io::PacketStream` strips it. There is no OUT header.
+
+The loaders (the gate's rules loader in `rigpack-proto` and the twin `tools/protocol_gate.py`) refuse, naming the entry
+id: a duplicate id, an undeclared opt-in, a range with `lo` above `hi`, length bounds with `min` above `max`, an empty or
+duplicated `paths` list, and (id `usb`) an `in_header_bytes` that is not below `in_buffer_size`. Bridge code compiled
+into the pack or the product maps a typed `Control` to inert `VendorRequest` values (`UsbAdapter::vendor_requests`);
+the session loop gates them. A made-up example (toyclone has the full table):
+
+```json
+"vendor_control": {
+  "requests": [
+    {"id": "tc_bridge_rate", "direction": "out", "request": 49, "value": {"lo": 0, "hi": 1000}, "index": 0,
+     "length": {"min": 0, "max": 0}, "paths": ["read", "write"], "evidence": "?", "source": ["capture"]}
+  ],
+  "deny": [
+    {"id": "dn_bridge_rate_zero", "direction": "out", "request": 49, "value": 0, "index": 0,
+     "length": {"min": 0, "max": 0}, "evidence": "?", "source": ["capture"]}
+  ]
+}
+```
+
+The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` (made by `tools/make_fixtures.py`) holds made-up
+requests under several path and opt-in configurations with the twin's decision; `rigpack_conformance::replay_vendor`
+checks that the Rust gate decides every case exactly the same.
+
 ### Rate search and rate change (schema 0.3.2)
 
 `protocol.schema.json` 0.3.2 is an additive step of 0.3.1: 0.3.0 and 0.3.1 dictionaries stay valid. It adds two

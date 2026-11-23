@@ -1,13 +1,16 @@
-//! The only file that forwards to the `nusb` crate: device listing, open, claim, bulk transfers and reset. It holds
+//! The only file that forwards to the `nusb` crate: device listing, open, claim, bulk transfers, gated vendor control
+//! transfers and reset. It holds
 //! no logic beyond forwarding and the mapping of errors (excluded from the coverage floor, see
 //! `tools/coverage_floors.json`; the fake backend serves every test).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
+use nusb::transfer::{
+    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError,
+};
 use nusb::{Device, DeviceInfo, Endpoint, Interface, MaybeFuture};
-use rigpack_proto::Millis;
+use rigpack_proto::{GatedVendorRequest, Millis, VendorData};
 
 use super::{DeviceEntry, UsbBackend, UsbDevice};
 use crate::error::{IoError, Result};
@@ -148,6 +151,46 @@ impl UsbDevice for NusbDevice {
         let c = ep.transfer_blocking(Buffer::new(len), Duration::from_millis(timeout));
         c.status.map_err(|e| map_transfer("read", e))?;
         Ok(c.buffer[..c.actual_len].to_vec())
+    }
+
+    fn vendor_control(&mut self, request: GatedVendorRequest, timeout: Millis) -> Result<Vec<u8>> {
+        let timeout = Duration::from_millis(timeout);
+        let interface = self.interface()?;
+        match request.data() {
+            VendorData::Out(data) => interface
+                .control_out(
+                    ControlOut {
+                        control_type: ControlType::Vendor,
+                        recipient: Recipient::Device,
+                        request: request.request(),
+                        value: request.value(),
+                        index: request.index(),
+                        data,
+                    },
+                    timeout,
+                )
+                .wait()
+                .map(|()| Vec::new())
+                .map_err(|e| map_transfer("vendor control out", e)),
+            VendorData::In(length) => {
+                let mut data = interface
+                    .control_in(
+                        ControlIn {
+                            control_type: ControlType::Vendor,
+                            recipient: Recipient::Device,
+                            request: request.request(),
+                            value: request.value(),
+                            index: request.index(),
+                            length: *length,
+                        },
+                        timeout,
+                    )
+                    .wait()
+                    .map_err(|e| map_transfer("vendor control in", e))?;
+                data.truncate(usize::from(*length));
+                Ok(data)
+            }
+        }
     }
 
     fn now(&self) -> Millis {

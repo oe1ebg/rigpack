@@ -6,9 +6,10 @@
 //!   the `in_buffer_size` of the pack's declared USB settings. When the deadline has already passed, nothing is
 //!   received: the session ticks the machine.
 //!
-//! Every send takes a [`GatedFrame`]; a link holds no other way to the transport.
+//! Every send takes a [`GatedFrame`] and every vendor control request a [`GatedVendorRequest`]; a link holds no other
+//! way to the transport. A link passes the transport's mapping of a control to vendor requests through.
 
-use rigpack_proto::{GatedFrame, Millis};
+use rigpack_proto::{GatedFrame, GatedVendorRequest, Millis, VendorRequest};
 
 use crate::error::{IoError, Result};
 use crate::transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
@@ -24,6 +25,20 @@ pub trait SessionLink {
     fn now(&self) -> Millis;
     /// Apply a typed setting.
     fn apply(&mut self, control: Control) -> Result<()>;
+    /// The inert vendor requests that carry out `control` on the link's bridge, in order; empty (the default) when
+    /// [`SessionLink::apply`] applies it. The session gates them before it performs any of them.
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        let _ = control;
+        Ok(Vec::new())
+    }
+    /// Perform one vendor request the gate admitted. The default refuses it (no bridge).
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        Err(IoError::Unsupported(format!(
+            "vendor request {} ({}) on a link without a bridge",
+            request.request(),
+            request.entry()
+        )))
+    }
 }
 
 /// A stream transport as a session link: a receive waits until the deadline and returns whatever bytes arrived.
@@ -52,6 +67,14 @@ impl SessionLink for StreamLink<'_> {
 
     fn apply(&mut self, control: Control) -> Result<()> {
         self.0.apply(control)
+    }
+
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        self.0.vendor_requests(control)
+    }
+
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        self.0.vendor(request)
     }
 }
 
@@ -92,6 +115,14 @@ impl SessionLink for PacketLink<'_> {
 
     fn apply(&mut self, control: Control) -> Result<()> {
         self.link.apply(control)
+    }
+
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        self.link.vendor_requests(control)
+    }
+
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        self.link.vendor(request)
     }
 }
 

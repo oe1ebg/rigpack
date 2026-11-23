@@ -18,6 +18,8 @@ per line the driver opens, in order.
 The gate corpus (conformance/toyclone/gate/corpus.json) holds frames of five classes, made with a fixed-seed
 generator of its own (not Python's random module, so the bytes are the same on every Python), under several gate
 configurations, each with the decision of the reference twin tools/protocol_gate.py over the pack's protocol.json.
+The vendor corpus (conformance/toyclone/gate/vendor_corpus.json) does the same for USB vendor control requests against
+the pack's vendor_control table (ADR 0015).
 
 The layout of the files (the same facts as packs/toyclone/spec/, written down a second time on purpose):
 
@@ -875,6 +877,79 @@ def gate_corpus():
     }
 
 
+# ---- the differential vendor corpus (conformance/toyclone/gate/vendor_corpus.json, ADR 0015)
+# Made-up vendor control requests against the made-up vendor_control table of packs/toyclone/spec/protocol.json, each
+# under several path and opt-in configurations, with the twin's decision. rigpack-conformance replays it in Rust.
+VENDOR_SEED = 0x7C1B
+VENDOR_CONFIGS = [
+    {'name': 'read', 'path': 'read', 'opt_ins': []},
+    {'name': 'read_bridge_opt_in', 'path': 'read', 'opt_ins': ['tc_bridge_diag']},
+    {'name': 'read_frame_opt_in', 'path': 'read', 'opt_ins': ['tc_diagnostics']},
+    {'name': 'write', 'path': 'write', 'opt_ins': []},
+    {'name': 'write_bridge_opt_in', 'path': 'write', 'opt_ins': ['tc_bridge_diag']},
+]
+VENDOR_CLASSES = ('listed', 'unlisted', 'edge_of_range', 'out_of_range', 'wrong_direction', 'length_bound', 'denied',
+                  'opt_in', 'random')
+
+
+def v_out(request, value, index, data=b''):
+    return {'direction': 'out', 'request': request, 'value': value, 'index': index, 'data': data.hex()}
+
+
+def v_in(request, value, index, length):
+    return {'direction': 'in', 'request': request, 'value': value, 'index': index, 'length': length}
+
+
+def vendor_requests():
+    """(class, request) pairs, in a fixed order."""
+    out = [('listed', r) for r in (v_out(49, 192, 0), v_out(49, 250, 0), v_out(50, 0x018, 0), v_out(51, 3, 0),
+                                   v_out(53, 0, 0, b'\x01\x02'), v_in(52, 0, 0, 2))]
+    out += [('unlisted', r) for r in (v_out(54, 0, 0), v_out(48, 192, 0), v_out(70, 1, 1, b'\x00'), v_in(200, 0, 0, 8),
+                                      v_in(0, 0, 0, 0))]
+    out += [('edge_of_range', r) for r in (v_out(49, 1000, 0), v_out(49, 1, 0), v_out(50, 1023, 0), v_out(51, 0, 0),
+                                           v_in(52, 0, 1, 1), v_out(53, 0, 0, bytes(4)), v_out(53, 0, 0, bytes(1)))]
+    out += [('out_of_range', r) for r in (v_out(49, 1001, 0), v_out(50, 1024, 0), v_out(51, 4, 0), v_out(49, 192, 1),
+                                          v_in(52, 0, 2, 1), v_in(52, 1, 0, 1), v_out(53, 1, 0, bytes(2)))]
+    out += [('wrong_direction', r) for r in (v_in(49, 192, 0, 0), v_in(51, 1, 0, 0), v_out(52, 0, 0, bytes(2)),
+                                             v_in(53, 0, 0, 2), v_in(60, 0, 0, 0))]
+    out += [('length_bound', r) for r in (v_out(49, 192, 0, b'\x00'), v_in(52, 0, 0, 0), v_in(52, 0, 0, 3),
+                                          v_out(53, 0, 0), v_out(53, 0, 0, bytes(5)), v_in(52, 0, 0, 65535))]
+    out += [('denied', r) for r in (v_out(49, 0, 0), v_out(60, 0, 0), v_out(60, 65535, 65535, bytes(3)),
+                                    v_out(60, 7, 1, bytes(1)))]
+    out += [('opt_in', r) for r in (v_in(52, 0, 0, 1), v_in(52, 0, 1, 2))]
+    rng = Lcg(VENDOR_SEED)
+    for _ in range(24):
+        request = rng.pick((49, 50, 51, 52, 53, 60, 61))
+        value = rng.pick((0, 1, 3, 192, 1000, 1001, 65535, rng.next(65536)))
+        index = rng.pick((0, 0, 1, 2, rng.next(65536)))
+        if rng.next(3) == 0:
+            out.append(('random', v_in(request, value, index, rng.pick((0, 1, 2, 3, 64)))))
+        else:
+            out.append(('random', v_out(request, value, index, bytes(rng.next(256) for _ in range(rng.pick((0, 0, 1, 4, 5)))))))
+    return out
+
+
+def vendor_corpus():
+    proto = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    gates = [(c['name'], protocol_gate.Gate(proto, c['path'], c['opt_ins'])) for c in VENDOR_CONFIGS]
+    cases = []
+    for cls, r in vendor_requests():
+        length = len(bytes.fromhex(r['data'])) if r['direction'] == 'out' else r['length']
+        for name, gate in gates:
+            twin = gate.check_vendor(r['direction'], r['request'], r['value'], r['index'], length)
+            cases.append({'class': cls, 'config': name, 'request': r, 'twin': twin})
+    return {
+        'comment': 'Differential vendor-request corpus of the made-up toyclone bridge (ADR 0015). Made by '
+                   'tools/make_fixtures.py with a fixed seed; the decisions are those of the reference twin '
+                   'tools/protocol_gate.py. The Rust gate must decide every case exactly the same.',
+        'protocol': 'packs/toyclone/spec/protocol.json',
+        'seed': VENDOR_SEED,
+        'classes': list(VENDOR_CLASSES),
+        'configs': VENDOR_CONFIGS,
+        'cases': cases,
+    }
+
+
 def build_fixtures():
     """-> {relative path: bytes} of every conformance file of toyclone."""
     files = {}
@@ -989,6 +1064,7 @@ def build_fixtures():
     for name, seq in proto_fixtures(images).items():
         put_json('toyclone/proto/%s.json' % name, seq)
     put_json('toyclone/gate/corpus.json', gate_corpus())
+    put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
     files.update(make_fixtures_toypacket.build_fixtures())

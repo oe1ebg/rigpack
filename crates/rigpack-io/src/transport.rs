@@ -4,6 +4,11 @@
 //! crate sends raw bytes, takes control-transfer request, value, index or data bytes, or exposes the port inside a
 //! wrapper.
 //!
+//! A transport behind a bridge maps a typed [`Control`] to inert [`VendorRequest`]s
+//! ([`StreamTransport::vendor_requests`]); the one session loop gates them, and the transport performs only the
+//! [`GatedVendorRequest`]s the gate created ([`StreamTransport::vendor`], ADR 0015). A transport without a bridge
+//! maps no control to vendor requests and performs none.
+//!
 //! ```compile_fail
 //! use rigpack_io::StreamTransport;
 //! fn raw(t: &mut impl StreamTransport) {
@@ -15,6 +20,33 @@
 //! use rigpack_io::PacketTransport;
 //! fn raw(t: &mut impl PacketTransport) {
 //!     let _ = t.send(&[0x01u8][..]);
+//! }
+//! ```
+//!
+//! A vendor control request goes only as a gated value; an inert request is refused by the compiler:
+//!
+//! ```compile_fail,E0308
+//! use rigpack_io::StreamTransport;
+//! use rigpack_proto::VendorRequest;
+//! fn raw(t: &mut impl StreamTransport) {
+//!     let _ = t.vendor(VendorRequest::out(0x31, 192, 0, vec![]));
+//! }
+//! ```
+//!
+//! ```compile_fail,E0308
+//! use rigpack_io::PacketTransport;
+//! use rigpack_proto::VendorRequest;
+//! fn raw(t: &mut impl PacketTransport) {
+//!     let _ = t.vendor(VendorRequest::read(0x34, 0, 0, 2));
+//! }
+//! ```
+//!
+//! and nothing takes the raw fields of a control transfer:
+//!
+//! ```compile_fail,E0061
+//! use rigpack_io::PacketTransport;
+//! fn raw(t: &mut impl PacketTransport) {
+//!     let _ = t.vendor(0x40, 0x31, 192, 0, &[]);
 //! }
 //! ```
 //!
@@ -40,9 +72,19 @@
 //! assert_eq!(fake.unconsumed_sends(), 0);
 //! ```
 
-use rigpack_proto::{GatedFrame, Millis, TransportSettings};
+use rigpack_proto::{GatedFrame, GatedVendorRequest, Millis, TransportSettings, VendorRequest};
 
-use crate::error::Result;
+use crate::error::{IoError, Result};
+
+/// The default of [`StreamTransport::vendor`] and [`PacketTransport::vendor`]: a transport without a bridge performs
+/// no vendor request.
+fn no_vendor(request: GatedVendorRequest) -> Result<Vec<u8>> {
+    Err(IoError::Unsupported(format!(
+        "vendor request {} ({}) on a transport without a bridge",
+        request.request(),
+        request.entry()
+    )))
+}
 
 /// A typed setting of a transport. There is no raw control transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +128,17 @@ pub trait StreamTransport {
     fn now(&self) -> Millis;
     /// Apply a typed setting.
     fn apply(&mut self, control: Control) -> Result<()>;
+    /// The inert vendor requests that carry out `control` on a bridge, in order; empty when the transport applies it
+    /// with [`StreamTransport::apply`] (the default). The session loop gates them before it performs any of them.
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        let _ = control;
+        Ok(Vec::new())
+    }
+    /// Perform one vendor request that the gate admitted: the IN data (at most its length), empty for OUT. The
+    /// default refuses it (no bridge).
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        no_vendor(request)
+    }
 }
 
 /// A packet transport (a bulk endpoint). One receive returns one packet.
@@ -101,6 +154,17 @@ pub trait PacketTransport {
     fn apply(&mut self, control: Control) -> Result<()>;
     /// Reset the device.
     fn reset(&mut self) -> Result<()>;
+    /// The inert vendor requests that carry out `control` on a bridge, in order; empty when the transport applies it
+    /// with [`PacketTransport::apply`] (the default). The session loop gates them before it performs any of them.
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        let _ = control;
+        Ok(Vec::new())
+    }
+    /// Perform one vendor request that the gate admitted: the IN data (at most its length), empty for OUT. The
+    /// default refuses it (no bridge).
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        no_vendor(request)
+    }
 }
 
 /// A borrowed stream transport is one: a caller keeps its transport and lends it to a session link.
@@ -116,6 +180,12 @@ impl<T: StreamTransport + ?Sized> StreamTransport for &mut T {
     }
     fn apply(&mut self, control: Control) -> Result<()> {
         (**self).apply(control)
+    }
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        (**self).vendor_requests(control)
+    }
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        (**self).vendor(request)
     }
 }
 
@@ -135,6 +205,12 @@ impl<T: PacketTransport + ?Sized> PacketTransport for &mut T {
     }
     fn reset(&mut self) -> Result<()> {
         (**self).reset()
+    }
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        (**self).vendor_requests(control)
+    }
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        (**self).vendor(request)
     }
 }
 

@@ -1,0 +1,5341 @@
+{
+ "cases": [
+  {
+   "class": "listed",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 250
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 250
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 250
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 250
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 250
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 24
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 24
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 24
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 24
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 24
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 3
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 3
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 3
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 3
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 3
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read",
+   "request": {
+    "data": "0102",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "0102",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "0102",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write",
+   "request": {
+    "data": "0102",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_latch",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "0102",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_latch",
+    "path": "write"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_status",
+    "path": "read"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "listed",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 54,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 54,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 54,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 54,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 54,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 48,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 48,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 48,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 48,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 48,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 70,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 70,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 70,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 70,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 70,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 8,
+    "request": 200,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 8,
+    "request": 200,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 8,
+    "request": 200,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 8,
+    "request": 200,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 8,
+    "request": 200,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 0,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 0,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 0,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 0,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "unlisted",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 0,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_rate",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1023
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1023
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1023
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1023
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1023
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_line",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_modem",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_status",
+    "path": "read"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "data": "00000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "00000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "00000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "data": "00000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_latch",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "00000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_latch",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_latch",
+    "path": "write"
+   }
+  },
+  {
+   "class": "edge_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_latch",
+    "path": "write"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1024
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1024
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1024
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1024
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 50,
+    "value": 1024
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 4
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 4
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 4
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 4
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 4
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 2,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 2,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 2,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 2,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 2,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "out_of_range",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "0000",
+    "direction": "out",
+    "index": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_direction",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read",
+   "request": {
+    "data": "0000000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "0000000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "0000000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write",
+   "request": {
+    "data": "0000000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "0000000000",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 65535,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 65535,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 65535,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 65535,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "length_bound",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 65535,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_rate_zero",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_rate_zero",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_rate_zero",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_rate_zero",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 49,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_rate_zero",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read",
+   "request": {
+    "data": "000000",
+    "direction": "out",
+    "index": 65535,
+    "request": 60,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "000000",
+    "direction": "out",
+    "index": 65535,
+    "request": 60,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "000000",
+    "direction": "out",
+    "index": 65535,
+    "request": 60,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write",
+   "request": {
+    "data": "000000",
+    "direction": "out",
+    "index": 65535,
+    "request": 60,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "000000",
+    "direction": "out",
+    "index": 65535,
+    "request": 60,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 60,
+    "value": 7
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 60,
+    "value": 7
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 60,
+    "value": 7
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 60,
+    "value": 7
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "denied",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "00",
+    "direction": "out",
+    "index": 1,
+    "request": 60,
+    "value": 7
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_status",
+    "path": "read"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_status",
+    "path": "read"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "opt_in",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 52,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 18815
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 18815
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 18815
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 18815
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 1,
+    "request": 52,
+    "value": 18815
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "4f",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "4f",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "4f",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "4f",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "4f",
+    "direction": "out",
+    "index": 0,
+    "request": 51,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "admit",
+    "entry": "tc_bridge_status",
+    "path": "read"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "entry": "tc_bridge_status",
+    "opt_in": "tc_bridge_diag",
+    "refusal": "opt_in_disabled"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 1,
+    "length": 2,
+    "request": 52,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "2d41589c",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "2d41589c",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "2d41589c",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "2d41589c",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "2d41589c",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 53,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 53,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 53,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 53,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 3,
+    "request": 53,
+    "value": 1000
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "ed66e3f61b",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "ed66e3f61b",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "ed66e3f61b",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "ed66e3f61b",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "ed66e3f61b",
+    "direction": "out",
+    "index": 1,
+    "request": 49,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 15914,
+    "length": 2,
+    "request": 53,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 15914,
+    "length": 2,
+    "request": 53,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 15914,
+    "length": 2,
+    "request": 53,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 15914,
+    "length": 2,
+    "request": 53,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 15914,
+    "length": 2,
+    "request": 53,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 2,
+    "request": 61,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "d5",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "d5",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "d5",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "d5",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "d5",
+    "direction": "out",
+    "index": 2,
+    "request": 60,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 12942
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 12942
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 12942
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 12942
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 60,
+    "value": 12942
+   },
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_bridge_erase",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 1,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 2,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 2,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 2,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 2,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 2,
+    "request": 50,
+    "value": 192
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "77362477",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "77362477",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "77362477",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "77362477",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "77362477",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 63161,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 63161,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 63161,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 63161,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 63161,
+    "request": 51,
+    "value": 0
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "",
+    "direction": "out",
+    "index": 0,
+    "request": 61,
+    "value": 65535
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 64,
+    "request": 53,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 41341,
+    "length": 2,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 41341,
+    "length": 2,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 41341,
+    "length": 2,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 41341,
+    "length": 2,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 41341,
+    "length": 2,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 50,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 50,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 50,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 50,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 0,
+    "request": 50,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 0,
+    "length": 1,
+    "request": 51,
+    "value": 1
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "data": "c3",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "data": "c3",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "data": "c3",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "data": "c3",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "data": "c3",
+    "direction": "out",
+    "index": 0,
+    "request": 53,
+    "value": 1001
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read",
+   "request": {
+    "direction": "in",
+    "index": 62179,
+    "length": 3,
+    "request": 49,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 62179,
+    "length": 3,
+    "request": 49,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "read_frame_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 62179,
+    "length": 3,
+    "request": 49,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write",
+   "request": {
+    "direction": "in",
+    "index": 62179,
+    "length": 3,
+    "request": 49,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "random",
+   "config": "write_bridge_opt_in",
+   "request": {
+    "direction": "in",
+    "index": 62179,
+    "length": 3,
+    "request": 49,
+    "value": 3
+   },
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  }
+ ],
+ "classes": [
+  "listed",
+  "unlisted",
+  "edge_of_range",
+  "out_of_range",
+  "wrong_direction",
+  "length_bound",
+  "denied",
+  "opt_in",
+  "random"
+ ],
+ "comment": "Differential vendor-request corpus of the made-up toyclone bridge (ADR 0015). Made by tools/make_fixtures.py with a fixed seed; the decisions are those of the reference twin tools/protocol_gate.py. The Rust gate must decide every case exactly the same.",
+ "configs": [
+  {
+   "name": "read",
+   "opt_ins": [],
+   "path": "read"
+  },
+  {
+   "name": "read_bridge_opt_in",
+   "opt_ins": [
+    "tc_bridge_diag"
+   ],
+   "path": "read"
+  },
+  {
+   "name": "read_frame_opt_in",
+   "opt_ins": [
+    "tc_diagnostics"
+   ],
+   "path": "read"
+  },
+  {
+   "name": "write",
+   "opt_ins": [],
+   "path": "write"
+  },
+  {
+   "name": "write_bridge_opt_in",
+   "opt_ins": [
+    "tc_bridge_diag"
+   ],
+   "path": "write"
+  }
+ ],
+ "protocol": "packs/toyclone/spec/protocol.json",
+ "seed": 31771
+}

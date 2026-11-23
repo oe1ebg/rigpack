@@ -485,3 +485,36 @@ def test_the_gate_corpus_has_the_rate_change_request_as_an_admitted_seed(files):
     seen = {(c['config'], c['twin'].get('entry'))
             for c in corpus['cases'] if c['frame'] == mf.RATE_REQ.hex()}
     assert ('read', 'rd_rate_change') in seen and ('write', 'rd_rate_change') in seen
+
+
+VENDOR = 'toyclone/gate/vendor_corpus.json'
+
+
+def test_the_vendor_corpus_is_listed_and_covers_every_class_configuration_and_refusal(files):
+    assert VENDOR in json.loads(files['MANIFEST.json'])['files']
+    c = json.loads(files[VENDOR])
+    assert c['protocol'] == 'packs/toyclone/spec/protocol.json' and c['seed'] == mf.VENDOR_SEED
+    names = [g['name'] for g in c['configs']]
+    assert len(names) == len(set(names)) >= 4
+    assert {(g['path'], tuple(g['opt_ins'])) for g in c['configs']} >= {
+        ('read', ()), ('read', ('tc_bridge_diag',)), ('write', ()), ('write', ('tc_bridge_diag',))}
+    assert set(c['classes']) == {'listed', 'unlisted', 'edge_of_range', 'out_of_range', 'wrong_direction',
+                                 'length_bound', 'denied', 'opt_in', 'random'}
+    assert {x['class'] for x in c['cases']} == set(c['classes'])
+    assert {x['config'] for x in c['cases']} == set(names)
+    kinds = {x['twin'].get('refusal') for x in c['cases']}
+    assert kinds == {None, 'denied', 'not_admitted', 'opt_in_disabled'}
+    # every denied case is refused whatever the configuration; an opt-in case is admitted only with the opt-in
+    for x in c['cases']:
+        if x['class'] == 'denied':
+            assert x['twin']['refusal'] == 'denied', x
+        if x['class'] == 'opt_in':
+            want = 'admit' if x['config'] == 'read_bridge_opt_in' else 'refuse'
+            assert x['twin']['decision'] == want, x
+    for r in (x['request'] for x in c['cases']):
+        assert ('data' in r) == (r['direction'] == 'out') and ('length' in r) == (r['direction'] == 'in')
+
+
+def test_the_vendor_request_generator_is_deterministic():
+    assert mf.vendor_requests() == mf.vendor_requests()
+    assert mf.vendor_corpus() == mf.vendor_corpus()

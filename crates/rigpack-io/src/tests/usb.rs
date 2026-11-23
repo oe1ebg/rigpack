@@ -24,6 +24,7 @@ fn settings() -> UsbSettings {
         endpoint_out: 0x02,
         endpoint_in: 0x81,
         in_buffer_size: 8,
+        in_header_bytes: 0,
         send_timeout_ms: 500,
         recv_timeout_ms: 300,
         zero_length_packets: false,
@@ -468,5 +469,219 @@ mod through_the_driver {
         assert_ne!(opened[2], first, "the read-back runs on the new address");
         assert_eq!(radio.borrow().image(), edited.as_slice());
         assert_eq!(radio.borrow().packets(), fake.outs().len());
+    }
+}
+
+/// Vendor control transfers (ADR 0015): only gated requests reach the device, with exactly the gated fields; an IN
+/// transfer returns at most the gated length; the toy bridge carries toyclone's stream protocol through the one
+/// session loop, and a request the table does not list never reaches the device.
+mod vendor {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use rigpack_pack_toyclone::fake_radio::FakeRadio;
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::{
+        DriverPack, Gate, GatePack, GatePath, GatedVendorRequest, Millis, Outcome, Protocol,
+        Refusal, Session, UsbSettings, VendorRequest,
+    };
+
+    use super::{bus, open, settings, VirtualClock, PID, VID};
+    use crate::tests::bench::held;
+    use crate::tests::doubles::{
+        tc_bridge_line, tc_bridge_modem, TC_BRIDGE_HEADER, TC_BRIDGE_UNLISTED,
+    };
+    use crate::usb::fake::{FakeUsb, InStep};
+    use crate::usb::{PlainUsb, UsbAdapter, UsbOperation};
+    use crate::{
+        run_session, Clock, Control, DriverError, IoError, PacketOpener, PacketStream, SessionPath,
+        StreamLink,
+    };
+
+    fn gated(r: &VendorRequest, path: GatePath, opt_ins: &[&str]) -> GatedVendorRequest {
+        let session = Session {
+            opt_ins,
+            ..Session::default()
+        };
+        Gate::<TcGate>::new(path, &session)
+            .unwrap()
+            .check_vendor(r)
+            .unwrap()
+    }
+
+    #[test]
+    fn an_admitted_request_reaches_the_device_with_exactly_the_gated_fields() {
+        let fake = bus(64);
+        let mut t = open(&fake, settings());
+        let modem = tc_bridge_modem(true, true);
+        assert!(t
+            .vendor(gated(&modem, GatePath::Read, &[]))
+            .unwrap()
+            .is_empty());
+        // an IN request returns at most its gated length, whatever the device answers
+        fake.push_control_answer(vec![7, 8, 9]);
+        let status = VendorRequest::read(52, 0, 1, 2);
+        let answer = t
+            .vendor(gated(&status, GatePath::Read, &["tc_bridge_diag"]))
+            .unwrap();
+        assert_eq!(answer, [7, 8]);
+        // an IN request the device does not answer returns nothing
+        assert!(t
+            .vendor(gated(&status, GatePath::Read, &["tc_bridge_diag"]))
+            .unwrap()
+            .is_empty());
+        assert_eq!(fake.controls(), [modem, status.clone(), status]);
+        assert_eq!(
+            fake.control_entries(),
+            ["tc_bridge_modem", "tc_bridge_status", "tc_bridge_status"]
+        );
+        assert!(fake.outs().is_empty(), "no bulk transfer");
+    }
+
+    #[test]
+    fn a_vendor_operation_carries_a_gated_request() {
+        let r = tc_bridge_modem(false, true);
+        let op = UsbOperation::Vendor(gated(&r, GatePath::Write, &[]));
+        assert!(matches!(&op, UsbOperation::Vendor(g) if g.entry() == "tc_bridge_modem"));
+        assert_ne!(op, UsbOperation::Reset);
+    }
+
+    #[test]
+    fn the_kit_adapter_maps_no_control_to_vendor_requests() {
+        let modem = Control::ModemLines {
+            dtr: true,
+            rts: false,
+        };
+        assert!(PlainUsb.vendor_requests(&modem).unwrap().is_empty());
+        let t = open(&bus(64), settings());
+        assert!(t.vendor_requests(&modem).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_vendor_request_on_a_gone_device_is_a_disconnect_and_the_transport_stays_dead() {
+        let fake = bus(64);
+        let mut t = open(&fake, settings());
+        fake.unplug_all();
+        let r = tc_bridge_modem(true, false);
+        assert!(matches!(
+            t.vendor(gated(&r, GatePath::Read, &[])),
+            Err(IoError::Disconnected)
+        ));
+        assert!(matches!(
+            t.vendor(gated(&r, GatePath::Read, &[])),
+            Err(IoError::Disconnected)
+        ));
+        assert!(fake.controls().is_empty());
+    }
+
+    /// The toy bridge (test-only bridge code): line settings and modem lines become toyclone's made-up vendor
+    /// requests; `unlisted` adds a request the table does not list after the line requests.
+    struct ToyBridge {
+        unlisted: bool,
+    }
+
+    impl UsbAdapter for ToyBridge {
+        fn setup(&self, settings: &UsbSettings) -> Vec<UsbOperation> {
+            vec![UsbOperation::ClaimInterface(settings.interface)]
+        }
+        fn operation(&self, control: &Control) -> crate::Result<UsbOperation> {
+            PlainUsb.operation(control)
+        }
+        fn vendor_requests(&self, control: &Control) -> crate::Result<Vec<VendorRequest>> {
+            let mut out = match control {
+                Control::Line(line) => tc_bridge_line(line),
+                Control::ModemLines { dtr, rts } => vec![tc_bridge_modem(*dtr, *rts)],
+                _ => Vec::new(),
+            };
+            if self.unlisted {
+                out.push(VendorRequest::out(TC_BRIDGE_UNLISTED, 1, 0, Vec::new()));
+            }
+            Ok(out)
+        }
+    }
+
+    /// toyclone's own usb settings (made up).
+    fn toyclone_usb() -> UsbSettings {
+        let v: serde_json::Value = serde_json::from_str(TcGate::PROTOCOL).unwrap();
+        Protocol::from_value(&v).unwrap().usb().unwrap().clone()
+    }
+
+    /// A fake bus with the toy bridge in front of toyclone's fake radio: each answer comes back in packets of at
+    /// most the IN buffer, each with the bridge header.
+    fn bridged_radio() -> (FakeUsb, Rc<RefCell<FakeRadio>>) {
+        let s = toyclone_usb();
+        let fake = FakeUsb::new();
+        fake.plug(s.device.vendor_id, s.device.product_id, 64);
+        let radio = Rc::new(RefCell::new(FakeRadio::new(held())));
+        let r = Rc::clone(&radio);
+        let room = s.in_buffer_size - s.in_header_bytes;
+        fake.respond_with_steps(move |out| {
+            let answer = r.borrow_mut().answer(out).unwrap_or_default();
+            answer
+                .chunks(room)
+                .map(|c| InStep::Packet([&TC_BRIDGE_HEADER[..], c].concat()))
+                .collect()
+        });
+        (fake, radio)
+    }
+
+    struct NoSleep;
+
+    impl Clock for NoSleep {
+        fn sleep(&mut self, _ms: Millis) {}
+    }
+
+    fn read_over_bridge(fake: &FakeUsb, unlisted: bool) -> Result<crate::SessionEnd, DriverError> {
+        let s = toyclone_usb();
+        let mut t = fake
+            .opener(s.clone(), Box::new(VirtualClock::default()))
+            .with_adapter(ToyBridge { unlisted })
+            .open()
+            .unwrap();
+        let mut stream = PacketStream::new(&mut *t, &s);
+        let id = TcGate::identity(&held()).unwrap();
+        let mut m = TcGate::read_machine(&id).unwrap();
+        let mut link = StreamLink::new(&mut stream);
+        run_session::<TcGate>(
+            "read",
+            SessionPath::Read,
+            &id,
+            &mut *m,
+            &mut link,
+            &mut NoSleep,
+        )
+    }
+
+    #[test]
+    fn toyclone_reads_over_the_bridge_with_gated_line_settings() {
+        let (fake, _radio) = bridged_radio();
+        let end = read_over_bridge(&fake, false).unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(held())));
+        let line = rigpack_pack_toyclone::proto::protocol()
+            .transport
+            .clone()
+            .unwrap();
+        assert_eq!(fake.controls(), tc_bridge_line(&line));
+        assert_eq!(fake.control_entries(), ["tc_bridge_rate", "tc_bridge_line"]);
+        assert_eq!(fake.outs().len(), end.frames);
+    }
+
+    #[test]
+    fn an_unlisted_bridge_request_is_refused_before_it_reaches_the_device() {
+        let (fake, _radio) = bridged_radio();
+        let e = read_over_bridge(&fake, true).unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: Refusal::NotAdmitted { .. }
+                }
+            ),
+            "{e}"
+        );
+        assert!(fake.controls().is_empty(), "nothing of the control");
+        assert!(fake.outs().is_empty(), "no frame of the session");
+        let _ = (VID, PID);
     }
 }

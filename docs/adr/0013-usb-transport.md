@@ -1,6 +1,6 @@
 # 0013. USB transport
 
-**Status:** accepted
+**Status:** accepted; the part on control transfers is superseded in part by [ADR 0015](0015-vendor-control-requests-and-packet-stream-adapter.md)
 **Date:** 2026-11-22
 
 ## Context
@@ -56,6 +56,7 @@ line control, modem lines, configuration and claim, reset. A compiled-in adapter
 Bridge-specific adapters come from the product or the pack, not from the kit, so rigpack holds no chip or radio
 facts. The other choice, a pack allowlist for control transfers behind the gate, would need a schema addition (R3)
 and is not taken.
+*(This paragraph is superseded in part by [ADR 0015](0015-vendor-control-requests-and-packet-stream-adapter.md): typed vendor control requests may come from pack code, and the gate admits them from the pack's compiled-in `vendor_control` table.)*
 
 A packet-to-stream adapter lets a stream protocol run over a USB-serial bridge and strips any per-packet bridge
 header.

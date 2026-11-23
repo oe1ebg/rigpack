@@ -191,3 +191,29 @@ fn a_probe_that_answers_on_the_first_line_ends_the_search_there() {
     assert_eq!(bench.opens().len(), 1);
     assert_eq!(bench.received().as_slice(), [(1, GatePath::Read)]);
 }
+
+/// A pack whose read-path gate of the empty session cannot be built ends the rate search with `pack` on the first
+/// line, before its line setting is gated or applied and before any probe (ADR 0015: the line setting of a candidate
+/// is gated with that gate).
+#[test]
+fn a_probe_gate_that_cannot_be_built_ends_the_rate_search_before_the_line_is_set() {
+    fn broken() -> Result<super::GateFn, rigpack_proto::ProtoError> {
+        Err(rigpack_proto::ProtoError::Spec {
+            step: "gate".into(),
+            message: "test".into(),
+        })
+    }
+    let b = bench(None);
+    let mut pack = Driver::<TcGate>::fns();
+    pack.probe_gate = broken;
+    let mut opener = b.clone();
+    let e = super::search::search(&pack, &mut opener, &mut b.clock()).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert_eq!(b.opens().len(), 1);
+    assert!(b.sent().is_empty());
+    assert!(!b
+        .events
+        .borrow()
+        .iter()
+        .any(|e| matches!(e, crate::tests::bench::Ev::Control(..))));
+}

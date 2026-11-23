@@ -7,13 +7,19 @@
 //!   every case whose twin decision does not rest on a refinement.
 //!
 //! The corpus must cover the five classes, every configuration and the four refusal kinds.
+//!
+//! A vendor corpus (`conformance/<pack>/gate/vendor_corpus.json`, ADR 0015) holds USB vendor control requests under
+//! several path and opt-in configurations, with the twin's decision. [`replay_vendor`] requires the Rust decision
+//! (admit or refuse, the refusal kind, the named entry, deny id or opt-in) to be exactly the twin's for every case.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::{json, Value};
 
-use rigpack_proto::{Gate, GatePack, GatePath, GatedFrame, Refusal, Session};
+use rigpack_proto::{
+    Gate, GatePack, GatePath, GatedFrame, GatedVendorRequest, Refusal, Session, VendorRequest,
+};
 
 use crate::files::json_file;
 
@@ -77,16 +83,30 @@ fn gate<G: GatePack>(config: &Value) -> Gate<G> {
 pub fn decision(r: Result<GatedFrame, Refusal>) -> Value {
     match r {
         Ok(g) => json!({"decision": "admit", "entry": g.entry(), "path": g.path().to_string()}),
-        Err(Refusal::Denied { deny }) => {
+        Err(refusal) => refused(refusal),
+    }
+}
+
+/// A Rust vendor decision in the vendor corpus's form.
+pub fn vendor_decision(r: Result<GatedVendorRequest, Refusal>) -> Value {
+    match r {
+        Ok(g) => json!({"decision": "admit", "entry": g.entry(), "path": g.path().to_string()}),
+        Err(refusal) => refused(refusal),
+    }
+}
+
+fn refused(refusal: Refusal) -> Value {
+    match refusal {
+        Refusal::Denied { deny } => {
             json!({"decision": "refuse", "refusal": "denied", "deny": deny})
         }
-        Err(Refusal::NotAdmitted { path }) => {
+        Refusal::NotAdmitted { path } => {
             json!({"decision": "refuse", "refusal": "not_admitted", "path": path.to_string()})
         }
-        Err(Refusal::OptInDisabled { entry, opt_in }) => {
+        Refusal::OptInDisabled { entry, opt_in } => {
             json!({"decision": "refuse", "refusal": "opt_in_disabled", "entry": entry, "opt_in": opt_in})
         }
-        Err(Refusal::BoundExceeded { entry, bound }) => {
+        Refusal::BoundExceeded { entry, bound } => {
             json!({"decision": "refuse", "refusal": "bound_exceeded", "entry": entry, "bound": bound})
         }
     }
@@ -184,4 +204,119 @@ fn coverage(c: &Value) {
     .into_iter()
     .collect();
     assert_eq!(kinds, want, "the refusal kinds of the corpus");
+}
+
+/// What a vendor replay saw, for the pack to assert on.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct VendorCounts {
+    /// Every case of the corpus (each one decided exactly as the twin).
+    pub cases: usize,
+    /// The cases the gate admitted.
+    pub admits: usize,
+    /// The entries of every admit.
+    pub admitting_entries: BTreeSet<String>,
+}
+
+/// The inert request of a vendor corpus case.
+fn vendor_request(r: &Value) -> VendorRequest {
+    let field = |k: &str| r[k].as_u64().unwrap();
+    let (request, value, index) = (
+        field("request") as u8,
+        field("value") as u16,
+        field("index") as u16,
+    );
+    match r["direction"].as_str().unwrap() {
+        "out" => VendorRequest::out(request, value, index, unhex(r["data"].as_str().unwrap())),
+        _ => VendorRequest::read(request, value, index, field("length") as u16),
+    }
+}
+
+/// Replay the vendor corpus at `corpus` against `Gate::<G>::check_vendor`. Panics at the first case whose Rust
+/// decision is not exactly the twin's, or when the corpus misses a class, a configuration or one of the refusal kinds
+/// `denied`, `not_admitted` and `opt_in_disabled`.
+pub fn replay_vendor<G: GatePack>(corpus: &Path) -> VendorCounts {
+    let c = json_file(corpus);
+    let configs: Vec<(&str, Gate<G>)> = c["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cfg| {
+            // a vendor configuration has a path and opt-ins: no target, no bounds
+            let mut full = cfg.clone();
+            full["target"] = Value::Null;
+            full["bounds"] = json!({});
+            (cfg["name"].as_str().unwrap(), gate::<G>(&full))
+        })
+        .collect();
+    let cases = c["cases"].as_array().unwrap();
+    let mut n = VendorCounts {
+        cases: cases.len(),
+        ..VendorCounts::default()
+    };
+    for case in cases {
+        let name = case["config"].as_str().unwrap();
+        let g = &configs
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("no configuration {name}"))
+            .1;
+        let got = vendor_decision(g.check_vendor(&vendor_request(&case["request"])));
+        assert_eq!(
+            got, case["twin"],
+            "{} {} {}",
+            case["class"], case["config"], case["request"]
+        );
+        if got["decision"] == "admit" {
+            n.admits += 1;
+            n.admitting_entries
+                .insert(got["entry"].as_str().unwrap().to_owned());
+        }
+    }
+    vendor_coverage(&c);
+    n
+}
+
+/// The vendor corpus covers its classes, every configuration and the three vendor refusal kinds.
+fn vendor_coverage(c: &Value) {
+    let cases = c["cases"].as_array().unwrap();
+    let classes: BTreeSet<&str> = cases.iter().map(|x| x["class"].as_str().unwrap()).collect();
+    let want: BTreeSet<&str> = c["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert_eq!(classes, want, "the classes of the vendor corpus");
+    for class in [
+        "listed",
+        "unlisted",
+        "edge_of_range",
+        "out_of_range",
+        "wrong_direction",
+        "length_bound",
+        "denied",
+        "opt_in",
+    ] {
+        assert!(
+            classes.contains(class),
+            "the vendor corpus has no {class} case"
+        );
+    }
+    let configs: BTreeSet<&str> = cases
+        .iter()
+        .map(|x| x["config"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        configs.len(),
+        c["configs"].as_array().unwrap().len(),
+        "every configuration has cases"
+    );
+    let kinds: BTreeSet<&str> = cases
+        .iter()
+        .filter_map(|x| x["twin"]["refusal"].as_str())
+        .collect();
+    let want: BTreeSet<&str> = ["denied", "not_admitted", "opt_in_disabled"]
+        .into_iter()
+        .collect();
+    assert_eq!(kinds, want, "the refusal kinds of the vendor corpus");
 }

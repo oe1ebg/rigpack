@@ -26,7 +26,9 @@
 //!     the read byte).
 //!
 //! Every action batch of a machine goes through the gate of the session's own path, built with the pack's
-//! session; a refused batch sends nothing (`gate-refused`). A failed run is `machine-failed` with the reason.
+//! session; a refused batch sends nothing (`gate-refused`). On a link behind a bridge, the vendor requests that carry
+//! out a line setting are gated with the same gate in that batch (ADR 0015); a refused request ends the session the
+//! same way, before anything of its batch reaches the link. A failed run is `machine-failed` with the reason.
 //!
 //! [`Driver::search_rate`] searches the serial rate of the radio before any session (schema 0.3.2, [`search`]): one
 //! line per candidate rate of the pack's `rate_search`, a bounded number of probes on each, every probe frame on the
@@ -238,8 +240,7 @@ pub(crate) struct PackFns {
 
 /// The read-path gate of the pack type with the empty session.
 fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
-    Gate::<P>::new(GatePath::Read, &Session::default())
-        .map(|g| Box::new(move |actions| g.gate_actions(actions)) as GateFn)
+    Gate::<P>::new(GatePath::Read, &Session::default()).map(|g| Box::new(g) as GateFn)
 }
 
 /// The static bounds of `session`, each replaced by its narrowed value when `narrowed` names it. A name the static
@@ -290,8 +291,7 @@ fn gate_of<P: DriverPack + 'static>(
     identity: &Identity,
     narrowed: &[(&'static str, u64)],
 ) -> Result<GateFn, ProtoError> {
-    narrowed_gate::<P>(path, identity, narrowed)
-        .map(|g| Box::new(move |actions| g.gate_actions(actions)) as GateFn)
+    narrowed_gate::<P>(path, identity, narrowed).map(|g| Box::new(g) as GateFn)
 }
 
 /// Save `backup`, the image of a radio of `identity`, in `dir` under the backup rules: `<P::ID>-<sha256>.img` and a
@@ -437,7 +437,7 @@ impl<P: DriverPack + 'static> Driver<P> {
 }
 
 /// The packet read: the receive size from the pack's USB settings, then [`read_image`].
-fn read_packets(
+pub(crate) fn read_packets(
     pack: &PackFns,
     options: &DriverOptions,
     identity: &Identity,
@@ -486,7 +486,7 @@ fn backup_dir(options: &DriverOptions) -> Result<&Path, DriverError> {
 }
 
 /// The packet entry point: the receive size from the pack's USB settings, then the rule order of [`run`].
-fn run_packets(
+pub(crate) fn run_packets(
     pack: &PackFns,
     options: &DriverOptions,
     image: Vec<u8>,

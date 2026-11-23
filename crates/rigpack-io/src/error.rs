@@ -57,6 +57,14 @@ pub enum IoError {
         /// How many devices matched.
         count: usize,
     },
+    /// A packet is shorter than the per-packet bridge header the pack declares (`usb.in_header_bytes`), but not empty.
+    #[error("short-packet: a packet of {length} byte(s) is shorter than the {header}-byte bridge header")]
+    ShortPacket {
+        /// The length of the packet.
+        length: usize,
+        /// The declared header size.
+        header: usize,
+    },
     /// A transcript, a capture or an injection is invalid.
     #[error("transcript event {event}: {message}")]
     Transcript {

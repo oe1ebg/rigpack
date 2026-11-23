@@ -1,14 +1,15 @@
 //! A fake USB backend: it scripts bulk transfers, timeouts, zero-length packets, disconnects and re-enumeration
-//! under a new bus address. For the tests of this crate and the integration tier. Every id and address is made up.
+//! under a new bus address, and records every vendor control transfer it receives (with scripted IN answers). For the
+//! tests of this crate and the integration tier. Every id and address is made up.
 //!
 //! An optional responder answers each OUT transfer (a sans-IO fake radio, say): what it returns is queued as the next
-//! IN step, after the steps already queued.
+//! IN steps, after the steps already queued.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use rigpack_proto::{Millis, UsbSettings};
+use rigpack_proto::{GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest};
 
 use super::{DeviceEntry, UsbBackend, UsbDevice, UsbOpener};
 use crate::driver::Clock;
@@ -31,8 +32,8 @@ struct Dev {
     max_packet: usize,
 }
 
-/// Answers one OUT transfer: the IN step it causes, or `None` for no answer.
-pub type Responder = Box<dyn FnMut(&[u8]) -> Option<InStep>>;
+/// Answers one OUT transfer: the IN steps it causes, in order (none for no answer).
+pub type Responder = Box<dyn FnMut(&[u8]) -> Vec<InStep>>;
 
 #[derive(Default)]
 struct State {
@@ -49,6 +50,8 @@ struct State {
     ins: VecDeque<InStep>,
     now: Millis,
     responder: Option<Responder>,
+    controls: Vec<(VendorRequest, String)>,
+    control_answers: VecDeque<Vec<u8>>,
 }
 
 /// The scripting and inspection handle of the fake backend. Clones share the state.
@@ -106,8 +109,14 @@ impl FakeUsb {
         self.state.borrow_mut().ins.push_back(step);
     }
 
-    /// Answer every later OUT transfer with `responder`.
-    pub fn respond_with(&self, responder: impl FnMut(&[u8]) -> Option<InStep> + 'static) {
+    /// Answer every later OUT transfer with `responder`: one IN step or none.
+    pub fn respond_with(&self, mut responder: impl FnMut(&[u8]) -> Option<InStep> + 'static) {
+        self.respond_with_steps(move |out| responder(out).into_iter().collect());
+    }
+
+    /// Answer every later OUT transfer with `responder`: any number of IN steps, in order (an answer longer than
+    /// the IN buffer arrives as several packets, say).
+    pub fn respond_with_steps(&self, responder: impl FnMut(&[u8]) -> Vec<InStep> + 'static) {
         self.state.borrow_mut().responder = Some(Box::new(responder));
     }
 
@@ -115,6 +124,32 @@ impl FakeUsb {
     pub fn unplug_all(&self) {
         let mut s = self.state.borrow_mut();
         s.devices.clear();
+    }
+
+    /// Answer the next vendor IN control transfer with `data` (cut to the transfer's length). Without one, an IN
+    /// transfer answers nothing.
+    pub fn push_control_answer(&self, data: Vec<u8>) {
+        self.state.borrow_mut().control_answers.push_back(data);
+    }
+
+    /// The vendor control transfers so far, in order: the fields the device received.
+    pub fn controls(&self) -> Vec<VendorRequest> {
+        self.state
+            .borrow()
+            .controls
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect()
+    }
+
+    /// The ids of the gate entries that admitted each vendor control transfer, in order.
+    pub fn control_entries(&self) -> Vec<String> {
+        self.state
+            .borrow()
+            .controls
+            .iter()
+            .map(|(_, e)| e.clone())
+            .collect()
     }
 
     /// The OUT transfers so far: endpoint and data.
@@ -242,9 +277,8 @@ impl UsbDevice for FakeDevice {
         self.alive()?;
         let mut s = self.state.borrow_mut();
         s.outs.push((endpoint, data.to_vec()));
-        if let Some(step) = s.responder.as_mut().and_then(|r| r(data)) {
-            s.ins.push_back(step);
-        }
+        let steps = s.responder.as_mut().map(|r| r(data)).unwrap_or_default();
+        s.ins.extend(steps);
         Ok(())
     }
 
@@ -265,6 +299,26 @@ impl UsbDevice for FakeDevice {
                 s.now += timeout;
                 Err(IoError::Timeout)
             }
+        }
+    }
+
+    fn vendor_control(&mut self, request: GatedVendorRequest, _timeout: Millis) -> Result<Vec<u8>> {
+        self.alive()?;
+        let mut s = self.state.borrow_mut();
+        let fields = VendorRequest {
+            request: request.request(),
+            value: request.value(),
+            index: request.index(),
+            data: request.data().clone(),
+        };
+        s.controls.push((fields, request.entry().to_string()));
+        match request.data() {
+            VendorData::In(n) => {
+                let mut answer = s.control_answers.pop_front().unwrap_or_default();
+                answer.truncate(usize::from(*n));
+                Ok(answer)
+            }
+            VendorData::Out(_) => Ok(Vec::new()),
         }
     }
 

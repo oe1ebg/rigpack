@@ -3,6 +3,8 @@
 //! * [`transport`]: two traits, a byte-stream transport and a packet transport, and the typed [`Control`]. Every
 //!   send takes a [`rigpack_proto::GatedFrame`] by value (ADR 0012); nothing here sends raw bytes.
 //! * [`serial`]: the stream transport over a serial port.
+//! * [`packet_stream`]: [`PacketStream`], a stream transport over any packet transport: a stream protocol over a USB
+//!   bridge, with the pack's per-packet IN header stripped (ADR 0015).
 //! * [`fake`]: a stream fake and a packet fake with a virtual clock, scripted by a transcript, with error
 //!   injection and several ways to deliver bytes.
 //! * [`transcript`]: the transcript format (`spec/schema/transcript.schema.json`), load, save and replay.
@@ -27,6 +29,7 @@ pub mod driver;
 pub mod error;
 pub mod fake;
 pub mod hex;
+pub mod packet_stream;
 pub mod serial;
 pub mod transcript;
 pub mod transport;
@@ -45,6 +48,7 @@ pub use fake::{
     SharedFake, SharedPacketFake, StreamFake,
 };
 pub use hex::HexError;
+pub use packet_stream::PacketStream;
 pub use serial::{SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};

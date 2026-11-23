@@ -72,6 +72,14 @@ fn dry(r: Result<Report, DriverError>) -> DryRunPlan {
     }
 }
 
+/// toyclone's dictionary without its usb object: the protocol of a pack that cannot run a packet session.
+fn without_usb() -> &'static str {
+    let mut v: serde_json::Value =
+        serde_json::from_str(<TcGate as rigpack_proto::GatePack>::PROTOCOL).unwrap();
+    assert!(v.as_object_mut().unwrap().remove("usb").is_some());
+    Box::leak(v.to_string().into_boxed_str())
+}
+
 fn err(r: Result<Report, DriverError>) -> DriverError {
     r.expect_err("the write must fail")
 }
@@ -1009,9 +1017,14 @@ mod packets {
             &mut b.clock(),
         ));
         assert_eq!(e.code(), "backup-dir-missing");
-        // toyclone declares no usb settings: no packet session, before anything is opened (even a dry run)
+        // a pack without usb settings (toyclone's dictionary without its usb object): no packet session, before
+        // anything is opened (even a dry run)
+        let mut pack = Driver::<TcGate>::fns();
+        pack.protocol = super::without_usb();
         for live in [false, true] {
-            let e = err(Driver::<TcGate>::new(options(None, live)).write_packets(
+            let e = err(crate::driver::run_packets(
+                &pack,
+                &options(None, live),
                 super::edited(),
                 &mut b.clone(),
                 &mut b.clock(),
@@ -2153,7 +2166,7 @@ mod session_api {
             let g = gate(GatePath::Write, &id(), narrowed).unwrap();
             corpus()
                 .into_iter()
-                .map(|f| match g(vec![Action::Send(f)]) {
+                .map(|f| match g.actions(vec![Action::Send(f)]) {
                     Ok(_) => "ok".to_string(),
                     Err(r) => r.to_string(),
                 })
@@ -2483,10 +2496,416 @@ mod session_api {
     fn a_pack_without_usb_settings_reads_no_packets() {
         let dir = backup_dir("read-packets-no-usb");
         let mut opener = crate::FakePacketOpener::new(vec![]);
-        let e = Driver::<TcGate>::new(read_options(&dir))
-            .read_packets(&id(), &mut opener, &mut SystemClock)
-            .unwrap_err();
+        let mut pack = Driver::<TcGate>::fns();
+        pack.protocol = super::without_usb();
+        let e = crate::driver::read_packets(
+            &pack,
+            &read_options(&dir),
+            &id(),
+            &mut opener,
+            &mut SystemClock,
+        )
+        .unwrap_err();
         assert_eq!(e.code(), "pack");
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// The session loop and the rate search over a link behind a bridge (ADR 0015): the line setting of a `Configure` is
+/// carried out by the made-up vendor requests of the toy bridge, each gated with the session's gate before any of
+/// them is performed, in place of applying the control. A request the gate refuses ends the session before anything
+/// of its control or its batch reaches the link.
+mod bridge {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::tests::doubles::{tc_bridge_line, TC_BRIDGE_UNLISTED};
+    use crate::{
+        run_session, Opener, PacketLink, PacketTransport, RateFound, SessionLink, SessionPath,
+        StreamLink, StreamTransport,
+    };
+    use rigpack_proto::{
+        Gate, GatedFrame, GatedVendorRequest, Outcome, Refusal, Session, TransportSettings,
+        VendorRequest,
+    };
+
+    /// What a bridge adds to the vendor requests of a line setting.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Map {
+        /// Only the listed rate and line-control requests.
+        Listed,
+        /// Then a request the table does not list.
+        Unlisted,
+        /// Then the latch request, which the table admits on the write path only.
+        WriteOnly,
+        /// The mapping fails.
+        Fails,
+        /// The bridge maps nothing: the control is applied.
+        Nothing,
+        /// Performing a request fails.
+        PerformFails,
+    }
+
+    #[derive(Default)]
+    struct Log {
+        performed: Vec<(VendorRequest, String)>,
+        sent: Vec<Vec<u8>>,
+        applied: Vec<Control>,
+        opens: usize,
+    }
+
+    /// A stream transport to the toyclone fake radio behind the toy bridge: a performed rate request sets the line
+    /// rate the radio hears.
+    struct Bridge {
+        radio: Rc<RefCell<FakeRadio>>,
+        log: Rc<RefCell<Log>>,
+        map: Map,
+        now: Millis,
+        pending: Option<Vec<u8>>,
+    }
+
+    impl StreamTransport for Bridge {
+        fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
+            self.log.borrow_mut().sent.push(frame.bytes().to_vec());
+            self.pending = self.radio.borrow_mut().answer(frame.bytes());
+            Ok(())
+        }
+        fn recv(&mut self, deadline: Millis) -> crate::Result<Vec<u8>> {
+            match self.pending.take() {
+                Some(answer) => {
+                    self.now += 1;
+                    Ok(answer)
+                }
+                None => {
+                    self.now = self.now.max(deadline);
+                    Err(IoError::Timeout)
+                }
+            }
+        }
+        fn now(&self) -> Millis {
+            self.now
+        }
+        fn apply(&mut self, control: Control) -> crate::Result<()> {
+            self.log.borrow_mut().applied.push(control);
+            Ok(())
+        }
+        fn vendor_requests(&self, control: &Control) -> crate::Result<Vec<VendorRequest>> {
+            let Control::Line(line) = control else {
+                return Ok(Vec::new());
+            };
+            let mut requests = tc_bridge_line(line);
+            match self.map {
+                Map::Unlisted => {
+                    requests.push(VendorRequest::out(TC_BRIDGE_UNLISTED, 0, 0, vec![]))
+                }
+                Map::WriteOnly => requests.push(VendorRequest::out(53, 0, 0, vec![1])),
+                Map::Fails => return Err(IoError::Unsupported("toy bridge mapping".into())),
+                Map::Nothing => requests.clear(),
+                Map::Listed | Map::PerformFails => {}
+            }
+            Ok(requests)
+        }
+        fn vendor(&mut self, request: GatedVendorRequest) -> crate::Result<Vec<u8>> {
+            if self.map == Map::PerformFails {
+                return Err(IoError::Unsupported("toy bridge transfer".into()));
+            }
+            if request.request() == 49 {
+                let rate = u32::from(request.value()) * 100;
+                self.radio.borrow_mut().set_line_rate(rate);
+            }
+            let fields = VendorRequest {
+                request: request.request(),
+                value: request.value(),
+                index: request.index(),
+                data: request.data().clone(),
+            };
+            self.log
+                .borrow_mut()
+                .performed
+                .push((fields, request.entry().to_string()));
+            Ok(Vec::new())
+        }
+    }
+
+    fn bridge(radio: FakeRadio, map: Map) -> (Bridge, Rc<RefCell<Log>>) {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let b = Bridge {
+            radio: Rc::new(RefCell::new(radio)),
+            log: Rc::clone(&log),
+            map,
+            now: 0,
+            pending: None,
+        };
+        (b, log)
+    }
+
+    fn id() -> Identity {
+        TcGate::identity(&held()).unwrap()
+    }
+
+    /// The vendor requests of toyclone's serial line settings.
+    fn line_requests(rate: u32) -> Vec<VendorRequest> {
+        let line = rigpack_pack_toyclone::proto::protocol()
+            .transport
+            .clone()
+            .unwrap();
+        tc_bridge_line(&TransportSettings { rate, ..line })
+    }
+
+    fn read(link: &mut dyn SessionLink) -> Result<crate::SessionEnd, DriverError> {
+        let mut m = TcGate::read_machine(&id()).unwrap();
+        run_session::<TcGate>(
+            "read",
+            SessionPath::Read,
+            &id(),
+            &mut *m,
+            link,
+            &mut NoSleep,
+        )
+    }
+
+    struct NoSleep;
+
+    impl Clock for NoSleep {
+        fn sleep(&mut self, _ms: Millis) {}
+    }
+
+    fn performed(log: &Rc<RefCell<Log>>) -> Vec<VendorRequest> {
+        log.borrow()
+            .performed
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_line_setting_of_a_read_session_goes_as_gated_vendor_requests_in_order() {
+        let (mut b, log) = bridge(FakeRadio::new(held()), Map::Listed);
+        let end = read(&mut StreamLink::new(&mut b)).unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(held())));
+        assert_eq!(performed(&log), line_requests(19200));
+        let entries: Vec<String> = log
+            .borrow()
+            .performed
+            .iter()
+            .map(|(_, e)| e.clone())
+            .collect();
+        assert_eq!(entries, ["tc_bridge_rate", "tc_bridge_line"]);
+        assert!(
+            log.borrow().applied.is_empty(),
+            "the control itself is not applied"
+        );
+        assert_eq!(log.borrow().sent.len(), end.frames);
+    }
+
+    #[test]
+    fn an_unlisted_vendor_request_ends_the_session_before_anything_reaches_the_link() {
+        let (mut b, log) = bridge(FakeRadio::new(held()), Map::Unlisted);
+        let e = read(&mut StreamLink::new(&mut b)).unwrap_err();
+        assert_eq!(e.code(), "gate-refused");
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: Refusal::NotAdmitted { .. }
+                }
+            ),
+            "{e}"
+        );
+        let log = log.borrow();
+        assert!(log.performed.is_empty() && log.sent.is_empty() && log.applied.is_empty());
+    }
+
+    #[test]
+    fn a_vendor_request_admitted_only_on_the_write_path_is_refused_in_a_read_session() {
+        let (mut b, log) = bridge(FakeRadio::new(held()), Map::WriteOnly);
+        let e = read(&mut StreamLink::new(&mut b)).unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: Refusal::NotAdmitted {
+                        path: GatePath::Read
+                    }
+                }
+            ),
+            "{e}"
+        );
+        assert!(log.borrow().performed.is_empty() && log.borrow().sent.is_empty());
+    }
+
+    #[test]
+    fn a_failed_mapping_or_transfer_ends_the_session_as_io() {
+        let (mut b, log) = bridge(FakeRadio::new(held()), Map::Fails);
+        let e = read(&mut StreamLink::new(&mut b)).unwrap_err();
+        assert_eq!(e.code(), "io", "{e}");
+        assert!(log.borrow().sent.is_empty());
+        let (mut b, log) = bridge(FakeRadio::new(held()), Map::PerformFails);
+        let e = read(&mut StreamLink::new(&mut b)).unwrap_err();
+        assert!(matches!(e, DriverError::Io(IoError::Unsupported(_))), "{e}");
+        assert!(log.borrow().sent.is_empty());
+    }
+
+    #[test]
+    fn a_bridge_that_maps_nothing_applies_the_control() {
+        let (mut b, log) = bridge(FakeRadio::new(held()), Map::Nothing);
+        read(&mut StreamLink::new(&mut b)).unwrap();
+        assert!(log.borrow().performed.is_empty());
+        assert!(matches!(log.borrow().applied[..], [Control::Line(_)]));
+    }
+
+    /// A packet transport over the same bridge: one packet per receive.
+    struct PacketBridge(Bridge);
+
+    impl PacketTransport for PacketBridge {
+        fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
+            self.0.send(frame)
+        }
+        fn recv(&mut self, timeout: Millis, _max_len: usize) -> crate::Result<Vec<u8>> {
+            let deadline = self.0.now + timeout;
+            self.0.recv(deadline)
+        }
+        fn now(&self) -> Millis {
+            self.0.now
+        }
+        fn apply(&mut self, control: Control) -> crate::Result<()> {
+            self.0.apply(control)
+        }
+        fn reset(&mut self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn vendor_requests(&self, control: &Control) -> crate::Result<Vec<VendorRequest>> {
+            self.0.vendor_requests(control)
+        }
+        fn vendor(&mut self, request: GatedVendorRequest) -> crate::Result<Vec<u8>> {
+            self.0.vendor(request)
+        }
+    }
+
+    #[test]
+    fn a_packet_link_passes_the_bridge_through() {
+        let (b, log) = bridge(FakeRadio::new(held()), Map::Listed);
+        let mut t = PacketBridge(b);
+        t.reset().unwrap();
+        let end = read(&mut PacketLink::new(&mut t, 4096)).unwrap();
+        assert_eq!(end.outcome, Ok(Outcome::Image(held())));
+        assert_eq!(performed(&log), line_requests(19200));
+    }
+
+    /// A link with no bridge methods of its own: it maps nothing and performs nothing.
+    struct Plain;
+
+    impl SessionLink for Plain {
+        fn send(&mut self, _frame: GatedFrame) -> crate::Result<()> {
+            Ok(())
+        }
+        fn recv(&mut self, _deadline: Millis) -> crate::Result<Vec<u8>> {
+            Err(IoError::Timeout)
+        }
+        fn now(&self) -> Millis {
+            0
+        }
+        fn apply(&mut self, _control: Control) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_link_without_a_bridge_maps_no_control_and_refuses_a_vendor_request() {
+        let mut plain = Plain;
+        assert!(plain
+            .vendor_requests(&Control::ModemLines {
+                dtr: true,
+                rts: true
+            })
+            .unwrap()
+            .is_empty());
+        let gate = Gate::<TcGate>::new(GatePath::Read, &Session::default()).unwrap();
+        let gated = gate.check_vendor(&line_requests(19200)[0]).unwrap();
+        let e = plain.vendor(gated).unwrap_err();
+        assert!(e.to_string().contains("tc_bridge_rate"), "{e}");
+        // the stream and packet transports' own defaults too
+        let gated = gate.check_vendor(&line_requests(19200)[1]).unwrap();
+        let mut fake = crate::Transcript::new(crate::Kind::Stream, vec![]).stream_fake();
+        assert!(
+            StreamTransport::vendor_requests(&fake, &Control::Timeout(1))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(StreamTransport::vendor(&mut fake, gated).is_err());
+        let gated = gate.check_vendor(&line_requests(19200)[1]).unwrap();
+        let mut fake = crate::Transcript::new(crate::Kind::Packet, vec![]).packet_fake();
+        assert!(
+            PacketTransport::vendor_requests(&fake, &Control::Timeout(1))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(PacketTransport::vendor(&mut fake, gated).is_err());
+    }
+
+    /// Hands out a fresh bridge to the same radio for each open.
+    struct Bridges {
+        radio: Rc<RefCell<FakeRadio>>,
+        log: Rc<RefCell<Log>>,
+        map: Map,
+    }
+
+    impl Opener for Bridges {
+        fn open(&mut self) -> crate::Result<Box<dyn StreamTransport>> {
+            self.log.borrow_mut().opens += 1;
+            Ok(Box::new(Bridge {
+                radio: Rc::clone(&self.radio),
+                log: Rc::clone(&self.log),
+                map: self.map,
+                now: 0,
+                pending: None,
+            }))
+        }
+    }
+
+    fn search(radio: FakeRadio, map: Map) -> (Result<RateFound, DriverError>, Rc<RefCell<Log>>) {
+        let log = Rc::new(RefCell::new(Log::default()));
+        let mut opener = Bridges {
+            radio: Rc::new(RefCell::new(radio)),
+            log: Rc::clone(&log),
+            map,
+        };
+        let found =
+            Driver::<TcGate>::new(DriverOptions::default()).search_rate(&mut opener, &mut NoSleep);
+        (found, log)
+    }
+
+    #[test]
+    fn the_rate_search_sets_each_candidate_through_gated_vendor_requests() {
+        let (found, log) = search(FakeRadio::new(held()).with_line_rate(12500), Map::Listed);
+        assert_eq!(found.unwrap().rate, 12500);
+        let want: Vec<VendorRequest> = [19200, 25000, 12500]
+            .into_iter()
+            .flat_map(line_requests)
+            .collect();
+        assert_eq!(performed(&log), want);
+        assert!(log.borrow().applied.is_empty());
+    }
+
+    #[test]
+    fn a_failed_vendor_transfer_ends_the_rate_search_before_any_probe() {
+        let (found, log) = search(FakeRadio::new(held()), Map::PerformFails);
+        let e = found.unwrap_err();
+        assert_eq!(e.code(), "io", "{e}");
+        assert_eq!(log.borrow().opens, 1);
+        assert!(log.borrow().sent.is_empty());
+    }
+
+    #[test]
+    fn a_refused_vendor_request_ends_the_rate_search_before_any_probe() {
+        let (found, log) = search(FakeRadio::new(held()), Map::Unlisted);
+        let e = found.unwrap_err();
+        assert_eq!(e.code(), "gate-refused", "{e}");
+        let log = log.borrow();
+        assert_eq!(log.opens, 1);
+        assert!(log.performed.is_empty() && log.sent.is_empty());
     }
 }

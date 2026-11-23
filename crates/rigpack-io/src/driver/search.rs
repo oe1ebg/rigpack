@@ -3,7 +3,9 @@
 //! Before anything is opened, the pack must declare a `rate_search` and a serial `transport` (`pack`). Then, for each
 //! candidate in the declared order, the search opens one line (an open error ends it with `io`), applies
 //! `Control::Line` with the protocol's settings and the candidate rate, and runs the pack's probe machine on it up to
-//! `attempts` times, sleeping `pause_ms` on the injected clock before each repeated probe.
+//! `attempts` times, sleeping `pause_ms` on the injected clock before each repeated probe. On a line behind a bridge
+//! the line setting is carried out by vendor requests, each gated first with the read-path gate of the empty session
+//! (ADR 0015); a refused request ends the search (`gate-refused`) before any of them is performed.
 //!
 //! Every probe batch goes through the read-path gate only, built with the empty session: no opt-in, no target, no
 //! bounds (the radio's identity is not known before it answers). The search never builds a write-path gate and never
@@ -14,7 +16,7 @@
 //! used up, the search ends with `rate-not-found`. At most `rates.len()` lines are opened and at most
 //! `rates.len() * attempts` probes are sent.
 
-use rigpack_proto::{ProtoError, TransportSettings};
+use rigpack_proto::{GatePath, ProtoError, TransportSettings};
 
 use super::link::LinkOpener;
 use super::{protocol_of, session, Clock, PackFns};
@@ -50,11 +52,13 @@ pub(crate) fn search(
         .map_err(DriverError::Pack)?;
     for (index, &rate) in search.rates.iter().enumerate() {
         let mut link = opener.open_link().map_err(DriverError::Io)?;
-        link.apply(Control::Line(TransportSettings {
+        let control = Control::Line(TransportSettings {
             rate,
             ..line.clone()
-        }))
-        .map_err(DriverError::Io)?;
+        });
+        let gate = (pack.probe_gate)().map_err(DriverError::Pack)?;
+        let gated = session::gate_control(&*link, &*gate, GatePath::Read, &control)?;
+        session::apply_control(&mut *link, control, gated)?;
         for attempt in 1..=search.attempts {
             if attempt > 1 {
                 clock.sleep(search.pause_ms);

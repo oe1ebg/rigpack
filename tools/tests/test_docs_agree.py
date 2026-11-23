@@ -101,3 +101,29 @@ def test_agents_is_in_line_with_the_code():
     assert 'planned, see' not in layout
     for manifest in sorted(list((ROOT / 'crates').glob('*/Cargo.toml')) + list((ROOT / 'packs').glob('*/Cargo.toml'))):
         assert manifest.parent.name in layout, manifest.parent.name
+
+
+def test_adr_0015_is_proposed_and_0013_is_marked_superseded_in_part():
+    name15 = '0015-vendor-control-requests-and-packet-stream-adapter.md'
+    adr15 = read('docs/adr/' + name15)
+    assert adr15.startswith('# 0015. Gated USB vendor control requests and a packet-to-stream adapter\n\n'
+                            '**Status:** proposed\n**Date:** 2026-11-23\n')
+    for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
+        assert '\n%s\n' % heading in adr15, heading
+    assert '[ADR 0013](0013-usb-transport.md)' in adr15
+    index = read('docs/adr/README.md').splitlines()
+    row15 = next(line for line in index if line.startswith('| [0015]'))
+    row13 = next(line for line in index if line.startswith('| [0013]'))
+    assert row15.endswith('| proposed | 2026-11-23 |') and name15 in row15
+    assert 'superseded in part by 0015' in row13
+    adr13 = read('docs/adr/0013-usb-transport.md')
+    status = next(line for line in adr13.splitlines() if line.startswith('**Status:**'))
+    assert status.startswith('**Status:** accepted') and 'superseded in part by' in status and name15 in status
+    original = 'The other choice, a pack allowlist for control transfers behind the gate, would need a schema addition (R3)\nand is not taken.'
+    after = adr13[adr13.index(original) + len(original):]
+    assert 'superseded in part by' in after[:300] and name15 in after[:300]
+    # the decision text of 0013 is unchanged: only the two notes were added
+    out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/0013-usb-transport.md'], cwd=ROOT,
+                         capture_output=True, text=True, encoding='utf-8')
+    removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
+    assert all(line.startswith('-**Status:** accepted') for line in removed), removed

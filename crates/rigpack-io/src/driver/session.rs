@@ -23,6 +23,12 @@
 //! on a read path a machine that answers with frames ends it with `send-after-disconnect`, one that answers with its
 //! failure with `machine-failed`.
 //!
+//! A link behind a bridge maps a control to inert vendor requests ([`SessionLink::vendor_requests`], ADR 0015). The
+//! session gates every one of them with the gate of its path and session while it gates the batch, before anything
+//! of the batch is performed, and then hands them to the link in order in place of applying the control. A refused
+//! request ends the session as `gate-refused`: nothing of that control, of its batch or after it reaches the link.
+//! The rate search gates the line setting of each candidate with the read-path gate of the empty session the same way.
+//!
 //! A declared `Configure` is applied wherever the machine emits it, in batch order: at the start, and after an
 //! accepted rate-change answer (schema 0.3.2), so the new line settings are in force before the next frame is sent.
 //! Nothing else changes, and nothing is retried or reopened. A probe session of the rate search ([`probe`]) runs on a
@@ -31,8 +37,9 @@
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
-    Action, ApprovedImage, DriverPack, Failure, GatePath, GatedAction, Identity, Machine, Millis,
-    Outcome, Reason, Refusal,
+    Action, ApprovedImage, DriverPack, Failure, Gate, GatePack, GatePath, GatedAction,
+    GatedVendorRequest, Identity, Machine, Millis, Outcome, Reason, Refusal, TransportSettings,
+    VendorRequest,
 };
 
 use super::backup::SavedBackup;
@@ -41,8 +48,66 @@ use super::{protocol_of, Clock, Driver, PackFns};
 use crate::error::{DriverError, IoError};
 use crate::transport::Control;
 
-/// A gate of one path, as a function of an action batch.
-pub(crate) type GateFn = Box<dyn Fn(Vec<Action>) -> Result<Vec<GatedAction>, Refusal>>;
+/// A gate of one path: its decision on an action batch and on a vendor request.
+pub(crate) trait PathGate {
+    /// [`Gate::gate_actions`].
+    fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal>;
+    /// [`Gate::check_vendor`].
+    fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal>;
+}
+
+impl<P: GatePack> PathGate for Gate<P> {
+    fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
+        self.gate_actions(actions)
+    }
+
+    fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal> {
+        self.check_vendor(request)
+    }
+}
+
+/// The gate of one path of a pack.
+pub(crate) type GateFn = Box<dyn PathGate>;
+
+/// An action after the gate: a gated action, or a `Configure` with the gated vendor requests that carry out its line
+/// setting on the link (none when the link applies the control itself).
+enum Ready {
+    Action(GatedAction),
+    Configure(TransportSettings, Vec<GatedVendorRequest>),
+}
+
+/// Gate the vendor requests that carry out `control` on `link`, every one before any is performed: the gated
+/// requests in order (none when the link applies the control itself), or the refusal of the first one.
+pub(crate) fn gate_control(
+    link: &dyn SessionLink,
+    gate: &dyn PathGate,
+    path: GatePath,
+    control: &Control,
+) -> Result<Vec<GatedVendorRequest>, DriverError> {
+    link.vendor_requests(control)
+        .map_err(DriverError::Io)?
+        .iter()
+        .map(|r| {
+            gate.vendor(r)
+                .map_err(|refusal| DriverError::GateRefused { path, refusal })
+        })
+        .collect()
+}
+
+/// Carry out `control` on `link`: the gated vendor requests in order, or (none) the control itself.
+pub(crate) fn apply_control(
+    link: &mut dyn SessionLink,
+    control: Control,
+    gated: Vec<GatedVendorRequest>,
+) -> Result<(), DriverError> {
+    if gated.is_empty() {
+        return link.apply(control).map_err(DriverError::Io);
+    }
+    for request in gated {
+        link.vendor(request).map_err(DriverError::Io)?;
+    }
+    Ok(())
+}
 
 /// The session bounds a write session narrowed: name and value in force.
 pub(crate) type Narrowed = Vec<(&'static str, u64)>;
@@ -348,17 +413,25 @@ impl<'a> Session<'a> {
     }
 
     /// Gate a whole batch, one action after the other, before anything in it is performed: a `Configure` must set a
-    /// declared rate, a frame must be admitted. On the write path a frame that announces a bound narrows the gate of
-    /// every later action.
-    fn gate_batch(&mut self, actions: Vec<Action>) -> Result<Vec<GatedAction>, DriverError> {
+    /// declared rate and every vendor request of its line setting must be admitted, a frame must be admitted. On the
+    /// write path a frame that announces a bound narrows the gate of every later action.
+    fn gate_batch(&mut self, actions: Vec<Action>) -> Result<Vec<Ready>, DriverError> {
         let path = self.path;
         let mut out = Vec::with_capacity(actions.len());
         for action in actions {
             self.check_rate(&action)?;
-            let gated = (self.gate)(vec![action])
+            if let Action::Configure(settings) = action {
+                let control = Control::Line(settings.clone());
+                let gated = gate_control(&*self.link, &*self.gate, path, &control)?;
+                out.push(Ready::Configure(settings, gated));
+                continue;
+            }
+            let gated = self
+                .gate
+                .actions(vec![action])
                 .map_err(|refusal| DriverError::GateRefused { path, refusal })?;
             gated.iter().try_for_each(|g| self.narrow(g))?;
-            out.extend(gated);
+            out.extend(gated.into_iter().map(Ready::Action));
         }
         Ok(out)
     }
@@ -434,8 +507,16 @@ impl<'a> Session<'a> {
     }
 
     /// Carry out a gated batch in order.
-    fn perform(&mut self, gated: Vec<GatedAction>) -> Result<Step, DriverError> {
-        for action in gated {
+    fn perform(&mut self, gated: Vec<Ready>) -> Result<Step, DriverError> {
+        for ready in gated {
+            let action = match ready {
+                Ready::Configure(settings, vendor) => {
+                    self.spacing = settings.inter_frame_ms;
+                    apply_control(&mut *self.link, Control::Line(settings), vendor)?;
+                    continue;
+                }
+                Ready::Action(action) => action,
+            };
             match action {
                 GatedAction::Send(frame) => {
                     let now = self.link.now();
@@ -443,12 +524,6 @@ impl<'a> Session<'a> {
                     self.link.send(frame).map_err(DriverError::Io)?;
                     self.frames += 1;
                     self.next_send = self.link.now().saturating_add(self.spacing);
-                }
-                GatedAction::Other(Action::Configure(settings)) => {
-                    self.spacing = settings.inter_frame_ms;
-                    self.link
-                        .apply(Control::Line(settings))
-                        .map_err(DriverError::Io)?;
                 }
                 GatedAction::Other(Action::Wait(deadline)) => self.deadline = deadline,
                 GatedAction::Other(Action::SaveBackup(backup)) => {

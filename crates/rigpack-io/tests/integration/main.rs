@@ -12,7 +12,8 @@
 //! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). The read entry reads every backup
 //! transcript of both driver directories (`read.rs`). The pack doubles of `rate.rs` and `read.rs` are the
 //! unit tier's (`src/tests/doubles.rs`, included through `#[path]`). With the `usb` feature, the USB packet transport and its
-//! opener run over a fake backend (`usb.rs`).
+//! opener run over a fake backend (`usb.rs`), and toyclone's stream protocol runs over a fake USB bridge through the
+//! packet-to-stream adapter, with its line settings sent as gated vendor requests (`usb_bridge.rs`).
 
 #![cfg(feature = "integration")]
 
@@ -25,6 +26,8 @@ mod rate;
 mod read;
 #[cfg(feature = "usb")]
 mod usb;
+#[cfg(feature = "usb")]
+mod usb_bridge;
 
 use std::fs;
 use std::path::{Path, PathBuf};

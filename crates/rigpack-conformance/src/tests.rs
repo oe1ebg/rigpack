@@ -105,6 +105,7 @@ fn a_rust_decision_takes_the_form_of_the_corpus() {
         ),
     ];
     for (refusal, want) in cases {
+        assert_eq!(crate::gate::vendor_decision(Err(refusal.clone())), want);
         assert_eq!(decision(Err(refusal)), want);
     }
 }

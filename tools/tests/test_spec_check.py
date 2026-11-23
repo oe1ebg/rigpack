@@ -204,9 +204,41 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_2_and_has_no_usb_object(tree):
+def test_toyclone_declares_0_3_3_with_a_usb_object_and_a_vendor_table(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.2' and 'usb' not in doc
+    assert doc['schema_version'] == '0.3.3'
+    assert doc['usb']['in_header_bytes'] > 0 and doc['vendor_control']['requests'] and doc['vendor_control']['deny']
+    assert any('opt_in' in e for e in doc['vendor_control']['requests'])
+
+
+# ------------------------------------------------------------------------ vendor control table (0.3.3)
+
+def test_a_0_3_2_dictionary_still_passes(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: (d.update(schema_version='0.3.2'), d.pop('vendor_control'),
+                                                      d['usb'].pop('in_header_bytes')))
+    assert problems_of(tree) == []
+
+
+@pytest.mark.parametrize('edit', [
+    lambda v: v['requests'][0].update(direction='both'),
+    lambda v: v['requests'][0].update(request=256),
+    lambda v: v['requests'][0].update(value={'lo': 0}),
+    lambda v: v['requests'][0].update(index=70000),
+    lambda v: v['requests'][0].update(length={'min': 0, 'max': 65536}),
+    lambda v: v['requests'][0].update(paths=['erase']),
+    lambda v: v['requests'][0].pop('paths'),
+    lambda v: v['deny'][0].update(paths=['read']),
+    lambda v: v['deny'][0].update(opt_in='tc_bridge_diag'),
+    lambda v: v.update(requests=[]),
+])
+def test_a_vendor_table_of_the_wrong_shape_does_not_follow_the_schema(tree, edit):
+    edit_dictionary(tree, 'protocol.json', lambda d: edit(d['vendor_control']))
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
+
+
+def test_a_negative_in_header_does_not_follow_the_schema(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d['usb'].update(in_header_bytes=-1))
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
 
 
 def test_a_valid_usb_object_passes(tree):
@@ -227,15 +259,15 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.2' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.3' in x
                for x in problems_of(tree))
 
 
 def test_a_protocol_needs_a_serial_transport_or_usb_settings(tree):
     """Schema 0.3.1: `transport` is optional when `usb` is present; with neither the schema refuses the file."""
     toyclone = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert 'transport' in toyclone and 'usb' not in toyclone
-    edit_dictionary(tree, 'protocol.json', lambda d: (d.pop('transport'), d.pop('rate_search')))
+    assert 'transport' in toyclone and 'usb' in toyclone
+    edit_dictionary(tree, 'protocol.json', lambda d: (d.pop('transport'), d.pop('rate_search'), d.pop('usb')))
     found = problems_of(tree)
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in found), found
     # usb alone is enough (without a rate search, which needs a serial transport)

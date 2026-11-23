@@ -58,14 +58,24 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   more than one match, claims the interface and, when the device went away, re-finds it by its match (not its old bus
   address) within the declared `reenumeration` bounds, waiting on the injected `Clock` before each search. Packet
   sessions run through `rigpack_io::run_session` over a `PacketLink` (P15 stays partial).
-- `UsbAdapter`: maps the typed `Control` values to typed `UsbOperation`s (configuration, claim, reset, timeout).
-  The kit has one adapter, `PlainUsb`, which refuses `Line` and `ModemLines`. A bridge chip's adapter is compiled into
-  the product or pack that needs it; the kit holds none. No public item takes raw bytes to send or the request, value,
-  index or data of a control transfer.
+- `UsbAdapter`: maps the typed `Control` values to typed `UsbOperation`s (configuration, claim, reset, timeout), or,
+  for a bridge, to inert `VendorRequest`s (`vendor_requests`, ADR 0015). The kit has one adapter, `PlainUsb`, which
+  refuses `Line` and `ModemLines` and maps nothing to vendor requests. A bridge chip's adapter is compiled into the
+  product or pack that needs it; the kit holds none. No public item takes raw bytes to send or the request, value,
+  index or data of a control transfer: `UsbOperation::Vendor` and the transports' `vendor` take only a
+  `GatedVendorRequest`, which only `Gate::check_vendor` creates from the pack's `vendor_control` table. The backend
+  issues it as a vendor-type, device-recipient control transfer; an IN transfer returns at most the gated length.
 - A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 
 The settings come from the optional `usb` object of `protocol.json` (schema 0.3.0, `UsbSettings` in `rigpack-proto`).
+
+`PacketStream` (`crates/rigpack-io/src/packet_stream.rs`, not behind the feature) is a `StreamTransport` over any
+`PacketTransport`: a stream protocol runs over a USB bridge through it. A send is the gated frame as one packet,
+unchanged; a receive strips the pack's `usb.in_header_bytes` from each IN packet (schema 0.3.3), skips empty and
+header-only packets and refuses a shorter one (`short-packet`). Controls and vendor requests pass through. The one
+session loop gates the vendor requests of every control with the session's gate before it performs any of them
+(`docs/SAFETY.md`).
 
 ## Serial rate search and rate change
 

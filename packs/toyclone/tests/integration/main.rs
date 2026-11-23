@@ -59,6 +59,29 @@ fn the_gate_corpus_replays_against_the_toyclone_gate() {
     );
 }
 
+/// The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` against the toyclone gate: every Rust decision on
+/// a vendor control request is exactly the twin's (ADR 0015).
+#[test]
+fn the_vendor_corpus_replays_against_the_toyclone_gate() {
+    let n = rigpack_conformance::replay_vendor::<TcGate>(&root().join("gate/vendor_corpus.json"));
+    assert!(n.cases > 300, "the vendor corpus has {} cases", n.cases);
+    assert!(n.admits > 0, "{n:?}");
+    let every: Vec<&str> = vec![
+        "tc_bridge_latch",
+        "tc_bridge_line",
+        "tc_bridge_modem",
+        "tc_bridge_rate",
+        "tc_bridge_status",
+    ];
+    assert_eq!(
+        n.admitting_entries
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        every
+    );
+}
+
 /// No output but the secrets document holds a secret value: not the plain document, an error, a finding or the debug
 /// text of the secrets (the serial field is a number that can hold the same digits).
 #[test]

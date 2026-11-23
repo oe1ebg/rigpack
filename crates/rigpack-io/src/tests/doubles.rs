@@ -8,13 +8,17 @@
 //! machines ask for a rate no gate entry admits ([`TcOddRate`]), one's machines switch the line to a rate the protocol
 //! does not declare after an admitted rate-change request ([`TcUndeclaredRate`]), and two have a probe that
 //! misbehaves: it sends a write-set frame ([`TcProbeWrite`]) or emits a `Configure` ([`TcProbeConfigure`]).
+//!
+//! The test-only bridge code of the toy USB bridge ([`tc_bridge_line`], [`tc_bridge_modem`], ADR 0015) maps line
+//! settings and modem lines to the made-up vendor requests of toyclone's `vendor_control` table; each tier wraps it
+//! in its own adapter. [`TC_BRIDGE_UNLISTED`] is a made-up request the table does not list.
 #![allow(dead_code)]
 
 use std::cell::Cell;
 
 use rigpack_proto::{
-    Action, ApprovedImage, BlockHooks, DriverPack, GatePack, Identity, Machine, Millis, ProtoError,
-    Refinement, Resolver, Session, TransportSettings,
+    Action, ApprovedImage, BlockHooks, DriverPack, GatePack, Identity, Machine, Millis, Parity,
+    ProtoError, Refinement, Resolver, Session, TransportSettings, VendorRequest,
 };
 use rigpack_spec::Region;
 
@@ -22,6 +26,32 @@ use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toyclone::proto::{
     clone_read_rate, clone_write_rate, protocol, TcHooks, IMAGE_LENGTH,
 };
+
+/// The made-up per-packet IN header of the toy USB bridge (toyclone's `usb.in_header_bytes` is its length).
+pub const TC_BRIDGE_HEADER: [u8; 2] = [0x31, 0x60];
+
+/// A made-up vendor request number that toyclone's `vendor_control` table does not list.
+pub const TC_BRIDGE_UNLISTED: u8 = 55;
+
+/// The made-up vendor requests of the toy bridge that set `line`: the rate in hundreds of baud (request 49), then the
+/// data bits, the parity in bits 4-5 and the stop bits less one in bits 8-9 (request 50).
+pub fn tc_bridge_line(line: &TransportSettings) -> Vec<VendorRequest> {
+    let parity: u16 = match line.parity {
+        Parity::None => 0,
+        Parity::Odd => 1,
+        Parity::Even => 2,
+    };
+    let bits = u16::from(line.data_bits) | parity << 4 | u16::from(line.stop_bits - 1) << 8;
+    vec![
+        VendorRequest::out(49, (line.rate / 100) as u16, 0, Vec::new()),
+        VendorRequest::out(50, bits, 0, Vec::new()),
+    ]
+}
+
+/// The made-up vendor request of the toy bridge that sets the modem lines: DTR in bit 0, RTS in bit 1 (request 51).
+pub fn tc_bridge_modem(dtr: bool, rts: bool) -> VendorRequest {
+    VendorRequest::out(51, u16::from(dtr) | u16::from(rts) << 1, 0, Vec::new())
+}
 
 /// The `image_length` bound of [`TcNarrowRead`]: block reads that end above it are refused.
 pub const NARROW_READ_BOUND: u64 = 512;

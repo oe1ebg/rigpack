@@ -12,6 +12,7 @@ pub(crate) mod doubles;
 mod driver;
 mod fake;
 mod hex;
+mod packet_stream;
 mod serial;
 mod transcript;
 #[cfg(feature = "usb")]

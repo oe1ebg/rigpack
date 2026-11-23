@@ -8,6 +8,7 @@ use crate::error::ProtoError;
 use crate::gate::rules::Rules;
 use crate::gate::{
     load_rules, FieldValue, Gate, GatePack, GatePath, GatedAction, Refinement, Refusal, Session,
+    VendorData, VendorDirection, VendorRequest,
 };
 use crate::testkit::{demo_json, DemoPack, DEMO_PROTOCOL};
 use crate::write_policy::Resolver;
@@ -1153,6 +1154,7 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         include_str!("../gate/matcher.rs"),
         include_str!("../gate/rules.rs"),
         include_str!("../write_policy/mod.rs"),
+        include_str!("../gate/vendor.rs"),
     ];
     let mut public: Vec<String> = sources
         .iter()
@@ -1168,17 +1170,29 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         "pub fn bytes(&self) -> &[u8]",
         "pub fn bytes(&self) -> &[u8]",
         "pub fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal>",
+        "pub fn check_vendor(",
+        "pub fn data(&self) -> &VendorData",
+        "pub fn direction(&self) -> VendorDirection",
+        "pub fn direction(&self) -> VendorDirection",
+        "pub fn entry(&self) -> &str",
         "pub fn entry(&self) -> &str",
         "pub fn field(&self, name: &str) -> Option<&FieldValue>",
         "pub fn gate_actions(",
         "pub fn image(&self) -> &[u8]",
+        "pub fn index(&self) -> u16",
         "pub fn int(&self, name: &str) -> Option<u64>",
         "pub fn into_send(self) -> Vec<u8>",
+        "pub fn length(&self) -> usize",
         "pub fn load() -> Result<ImagePolicy<P>>",
         "pub fn new(path: GatePath, session: &Session<'_>) -> Result<Gate<P>>",
+        "pub fn out(request: u8, value: u16, index: u16, data: Vec<u8>) -> VendorRequest",
+        "pub fn path(&self) -> GatePath",
         "pub fn path(&self) -> GatePath",
         "pub fn path(&self) -> GatePath",
         "pub fn payload(&self) -> Option<&[u8]>",
+        "pub fn read(request: u8, value: u16, index: u16, length: u16) -> VendorRequest",
+        "pub fn request(&self) -> u8",
+        "pub fn value(&self) -> u16",
     ];
     assert_eq!(public, want);
     // the two multi-line signatures: approve(&self, backup, image) and gate_actions(&self, actions)
@@ -1189,6 +1203,8 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
     assert!(
         all.contains("pub fn gate_actions(\n        &self,\n        actions: Vec<Action>,\n    )")
     );
+    assert!(all
+        .contains("pub fn check_vendor(\n        &self,\n        request: &VendorRequest,\n    )"));
     for s in &public {
         for word in [
             "Value",
@@ -1226,8 +1242,347 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         ]
     );
     assert_eq!(<DemoPack as GatePack>::ID, "demo");
-    // the GatedFrame constructor is private to the gate module
+    // the GatedFrame and GatedVendorRequest constructors are private to the gate module
     assert!(
         sources[1].contains("    pub(super) fn new(bytes: Vec<u8>, path: GatePath, entry: String)")
+    );
+    assert!(sources[6].contains(
+        "    pub(super) fn new(request: VendorRequest, path: GatePath, entry: String) -> GatedVendorRequest"
+    ));
+}
+
+// ---------------------------------------------------------------------------------------------- vendor requests
+
+/// A made-up vendor table on the demo dictionary: two requests on both paths, one read-only request behind the
+/// read-only opt-in `diag`, one request behind `expert` (read and write), one write-only request, and two deny entries.
+fn vendor_table() -> Value {
+    let m = |v: Value| {
+        let mut v = v;
+        v["evidence"] = json!("?");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    json!({
+        "requests": [
+            m(json!({"id": "v_rate", "direction": "out", "request": 1, "value": {"lo": 0, "hi": 100}, "index": 0,
+                     "length": {"min": 0, "max": 0}, "paths": ["read", "write"]})),
+            m(json!({"id": "v_rate_wide", "direction": "out", "request": 1, "value": {"lo": 0, "hi": 200}, "index": 0,
+                     "length": {"min": 0, "max": 0}, "paths": ["write"]})),
+            m(json!({"id": "v_status", "direction": "in", "request": 2, "value": 0, "index": {"lo": 1, "hi": 3},
+                     "length": {"min": 1, "max": 4}, "paths": ["read"], "opt_in": "diag"})),
+            m(json!({"id": "v_expert", "direction": "out", "request": 3, "value": 7, "index": 0,
+                     "length": {"min": 2, "max": 2}, "paths": ["read", "write"], "opt_in": "expert"})),
+            m(json!({"id": "v_expert_plain", "direction": "out", "request": 3, "value": 7, "index": 0,
+                     "length": {"min": 2, "max": 2}, "paths": ["write"]})),
+        ],
+        "deny": [
+            m(json!({"id": "v_no_zero", "direction": "out", "request": 1, "value": 0, "index": 0,
+                     "length": {"min": 0, "max": 0}})),
+            m(json!({"id": "v_no_erase", "direction": "out", "request": 9, "value": {"lo": 0, "hi": 65535},
+                     "index": {"lo": 0, "hi": 65535}, "length": {"min": 0, "max": 65535}})),
+        ],
+    })
+}
+
+fn with_vendor(v: &mut Value) {
+    v["vendor_control"] = vendor_table();
+}
+
+fn vendor_gate(path: GatePath, opt_ins: &[&str]) -> Gate<DemoPack> {
+    let rules = load_with(with_vendor).unwrap();
+    Gate::with_rules(
+        rules,
+        DemoPack::REFINEMENTS,
+        path,
+        &session(opt_ins, None, None),
+    )
+    .unwrap()
+}
+
+fn vendor_mut<'a>(v: &'a mut Value, id: &str) -> &'a mut Value {
+    for list in ["requests", "deny"] {
+        if let Some(i) = v["vendor_control"][list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|e| e["id"] == id)
+        {
+            return &mut v["vendor_control"][list][i];
+        }
+    }
+    panic!("no vendor entry {id}")
+}
+
+/// A refusal of the demo dictionary with the vendor table after `f`.
+fn vendor_refused(f: impl FnOnce(&mut Value)) -> (String, String) {
+    refused(|v| {
+        with_vendor(v);
+        f(v);
+    })
+}
+
+#[test]
+fn the_vendor_table_loads_and_a_dictionary_without_one_admits_no_request() {
+    let rules = load_with(with_vendor).unwrap();
+    assert_eq!(rules.vendor.len(), 5);
+    assert_eq!(rules.vendor_deny.len(), 2);
+    assert!(rules.vendor_deny.iter().all(|d| d.paths.is_empty()));
+    let plain = demo(Read, &[]);
+    assert_eq!(
+        plain.check_vendor(&VendorRequest::out(1, 5, 0, vec![])),
+        Err(not_admitted(Read))
+    );
+}
+
+#[test]
+fn a_vendor_id_is_unique_across_requests_deny_and_the_gate_lists() {
+    for (target, id) in [
+        ("v_rate", "r_ident"),
+        ("v_no_zero", "d_set"),
+        ("v_status", "diag"),
+        ("v_no_erase", "v_rate"),
+        ("v_expert", "v_rate"),
+    ] {
+        let (got, m) = vendor_refused(|v| vendor_mut(v, target)["id"] = json!(id));
+        assert_eq!(got, id);
+        assert!(m.starts_with("the id is used twice"), "{m}");
+    }
+}
+
+#[test]
+fn a_vendor_entry_with_an_undeclared_opt_in_is_refused() {
+    let (id, m) = vendor_refused(|v| vendor_mut(v, "v_status")["opt_in"] = json!("nope"));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("v_status", "names the undeclared opt-in nope")
+    );
+}
+
+#[test]
+fn a_vendor_range_with_lo_above_hi_is_refused() {
+    let (id, m) = vendor_refused(|v| vendor_mut(v, "v_rate")["value"] = json!({"lo": 9, "hi": 8}));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("v_rate", "the value range has lo 9 above hi 8")
+    );
+    let (id, m) =
+        vendor_refused(|v| vendor_mut(v, "v_no_erase")["index"] = json!({"lo": 2, "hi": 1}));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("v_no_erase", "the index range has lo 2 above hi 1")
+    );
+}
+
+#[test]
+fn vendor_length_bounds_with_min_above_max_are_refused() {
+    let (id, m) =
+        vendor_refused(|v| vendor_mut(v, "v_status")["length"] = json!({"min": 5, "max": 4}));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("v_status", "the length bounds have min 5 above max 4")
+    );
+}
+
+#[test]
+fn an_empty_or_duplicated_vendor_path_list_is_refused() {
+    let (id, m) = vendor_refused(|v| vendor_mut(v, "v_rate")["paths"] = json!([]));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("v_rate", "paths must name at least one path")
+    );
+    let (id, m) =
+        vendor_refused(|v| vendor_mut(v, "v_rate")["paths"] = json!(["read", "write", "read"]));
+    assert_eq!(
+        (id.as_str(), m.as_str()),
+        ("v_rate", "paths names read twice")
+    );
+}
+
+#[test]
+fn an_in_header_that_fills_the_in_buffer_is_refused() {
+    let usb = |header: u64| {
+        json!({"match": {"vendor_id": 1, "product_id": 2}, "interface": 0, "endpoint_out": 1, "endpoint_in": 129,
+               "in_buffer_size": 8, "in_header_bytes": header, "send_timeout_ms": 1, "recv_timeout_ms": 1,
+               "evidence": "?", "source": ["capture"]})
+    };
+    assert!(load_with(|v| v["usb"] = usb(7)).is_ok());
+    for header in [8, 9] {
+        let (id, m) = refused(|v| v["usb"] = usb(header));
+        assert_eq!(id, "usb");
+        assert_eq!(
+            m,
+            format!("in_header_bytes {header} must be below in_buffer_size 8")
+        );
+    }
+}
+
+#[test]
+fn a_listed_vendor_request_is_admitted_with_its_fields_path_and_entry() {
+    let g = vendor_gate(Read, &[]);
+    let r = VendorRequest::out(1, 100, 0, vec![]);
+    let gated = g.check_vendor(&r).unwrap();
+    assert_eq!(gated.entry(), "v_rate");
+    assert_eq!(gated.path(), Read);
+    assert_eq!(gated.direction(), VendorDirection::Out);
+    assert_eq!((gated.request(), gated.value(), gated.index()), (1, 100, 0));
+    assert_eq!(gated.data(), &VendorData::Out(vec![]));
+    let r = VendorRequest::read(2, 0, 3, 4);
+    assert_eq!((r.direction(), r.length()), (VendorDirection::In, 4));
+    let gated = vendor_gate(Read, &["diag"]).check_vendor(&r).unwrap();
+    assert_eq!(gated.entry(), "v_status");
+    assert_eq!(gated.data(), &VendorData::In(4));
+    assert_eq!(VendorDirection::In.to_string(), "in");
+    assert_eq!(VendorDirection::Out.to_string(), "out");
+}
+
+#[test]
+fn every_vendor_field_must_be_inside_the_entry() {
+    let g = vendor_gate(Read, &["diag"]);
+    let refused = |r: VendorRequest| g.check_vendor(&r).unwrap_err();
+    // value and index at and past their edges
+    assert!(g.check_vendor(&VendorRequest::out(1, 1, 0, vec![])).is_ok());
+    assert_eq!(
+        refused(VendorRequest::out(1, 101, 0, vec![])),
+        not_admitted(Read)
+    );
+    assert_eq!(
+        refused(VendorRequest::out(1, 50, 1, vec![])),
+        not_admitted(Read)
+    );
+    assert!(g.check_vendor(&VendorRequest::read(2, 0, 1, 1)).is_ok());
+    assert_eq!(refused(VendorRequest::read(2, 0, 0, 1)), not_admitted(Read));
+    assert_eq!(refused(VendorRequest::read(2, 0, 4, 1)), not_admitted(Read));
+    assert_eq!(refused(VendorRequest::read(2, 1, 1, 1)), not_admitted(Read));
+    // the request number, the direction and the length bounds
+    assert_eq!(
+        refused(VendorRequest::out(4, 50, 0, vec![])),
+        not_admitted(Read)
+    );
+    assert_eq!(
+        refused(VendorRequest::read(1, 50, 0, 0)),
+        not_admitted(Read)
+    );
+    assert_eq!(
+        refused(VendorRequest::out(2, 0, 1, vec![0])),
+        not_admitted(Read)
+    );
+    assert_eq!(
+        refused(VendorRequest::out(1, 50, 0, vec![0])),
+        not_admitted(Read)
+    );
+    assert_eq!(refused(VendorRequest::read(2, 0, 1, 0)), not_admitted(Read));
+    assert_eq!(refused(VendorRequest::read(2, 0, 1, 5)), not_admitted(Read));
+}
+
+#[test]
+fn a_vendor_entry_admits_on_exactly_its_own_paths() {
+    // v_rate_wide is on the write path only: the read path does not see it, and the write path does not add the
+    // read-only v_status
+    let wide = VendorRequest::out(1, 150, 0, vec![]);
+    assert_eq!(
+        vendor_gate(Read, &[]).check_vendor(&wide),
+        Err(not_admitted(Read))
+    );
+    assert_eq!(
+        vendor_gate(Write, &[]).check_vendor(&wide).unwrap().entry(),
+        "v_rate_wide"
+    );
+    let status = VendorRequest::read(2, 0, 1, 1);
+    assert_eq!(
+        vendor_gate(Write, &["diag"]).check_vendor(&status),
+        Err(not_admitted(Write))
+    );
+    // the first admitting entry in dictionary order is named
+    let narrow = VendorRequest::out(1, 50, 0, vec![]);
+    assert_eq!(
+        vendor_gate(Write, &[])
+            .check_vendor(&narrow)
+            .unwrap()
+            .entry(),
+        "v_rate"
+    );
+}
+
+#[test]
+fn a_vendor_entry_behind_an_opt_in_needs_it_on_the_path() {
+    let status = VendorRequest::read(2, 0, 2, 2);
+    let disabled = |entry: &str, opt_in: &str| Refusal::OptInDisabled {
+        entry: entry.to_string(),
+        opt_in: opt_in.to_string(),
+    };
+    assert_eq!(
+        vendor_gate(Read, &[]).check_vendor(&status),
+        Err(disabled("v_status", "diag"))
+    );
+    assert_eq!(
+        vendor_gate(Read, &["expert"]).check_vendor(&status),
+        Err(disabled("v_status", "diag"))
+    );
+    assert!(vendor_gate(Read, &["diag"]).check_vendor(&status).is_ok());
+    // v_expert needs `expert`; on the write path the plain v_expert_plain admits it without
+    let expert = VendorRequest::out(3, 7, 0, vec![1, 2]);
+    assert_eq!(
+        vendor_gate(Read, &[]).check_vendor(&expert),
+        Err(disabled("v_expert", "expert"))
+    );
+    assert_eq!(
+        vendor_gate(Read, &["expert"])
+            .check_vendor(&expert)
+            .unwrap()
+            .entry(),
+        "v_expert"
+    );
+    assert_eq!(
+        vendor_gate(Write, &[])
+            .check_vendor(&expert)
+            .unwrap()
+            .entry(),
+        "v_expert_plain"
+    );
+    assert_eq!(
+        vendor_gate(Write, &["expert"])
+            .check_vendor(&expert)
+            .unwrap()
+            .entry(),
+        "v_expert"
+    );
+}
+
+#[test]
+fn a_vendor_deny_entry_wins_whatever_admits_the_request() {
+    for (path, opt_ins) in [(Read, &[][..]), (Write, &["expert"][..])] {
+        let g = vendor_gate(path, opt_ins);
+        // v_rate admits value 0, the deny entry refuses it
+        assert_eq!(
+            g.check_vendor(&VendorRequest::out(1, 0, 0, vec![])),
+            Err(denied("v_no_zero"))
+        );
+        assert_eq!(
+            g.check_vendor(&VendorRequest::out(9, 65535, 65535, vec![0; 3])),
+            Err(denied("v_no_erase"))
+        );
+        // the deny matcher is exact too: another direction is not denied
+        assert_eq!(
+            g.check_vendor(&VendorRequest::read(9, 0, 0, 0)),
+            Err(not_admitted(path))
+        );
+    }
+}
+
+#[test]
+fn a_session_opt_in_only_narrows_the_vendor_table() {
+    // an undeclared opt-in gets no gate; a declared one never opens a path its declaration lacks
+    let rules = load_with(with_vendor).unwrap();
+    assert!(Gate::<DemoPack>::with_rules(
+        rules,
+        DemoPack::REFINEMENTS,
+        Read,
+        &session(&["v_rate"], None, None)
+    )
+    .is_err());
+    let g = vendor_gate(Write, &["diag", "expert"]);
+    assert_eq!(
+        g.check_vendor(&VendorRequest::read(2, 0, 1, 1)),
+        Err(not_admitted(Write))
     );
 }
