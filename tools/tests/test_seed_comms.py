@@ -1,7 +1,10 @@
 """The comms-layer section of docs/SEED.md and docs/SWITCHOVER.md (R2, ADR 0010)."""
+import os
 import pathlib
 import re
 import sys
+
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_switchover_paths import DOCS, TICKS, section  # noqa: E402
@@ -82,10 +85,20 @@ def test_the_driver_files_map_to_the_driver_and_live_is_planned():
     assert '| planned |' in line and rows[PLANNED[0]] == []
 
 
-def test_the_unseeded_list_is_generic_and_defers_the_gate():
-    body = comms_section()
-    assert 'protocol/gate.rs' in body
-    assert 'ftx1' not in body.lower() and 'ft3185' not in body.lower()
+def test_the_unseeded_list_names_the_gate_module():
+    assert 'protocol/gate.rs' in comms_section()
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def test_the_comms_section_spec_and_this_test_hold_no_deny_listed_word():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from check_deny_list import patterns, scan
+    sources = [
+        ('docs/SEED.md (comms)', comms_section()),
+        ('SPEC.md', (ROOT / 'SPEC.md').read_text(encoding='utf-8')),
+        ('test_seed_comms.py', pathlib.Path(__file__).read_text(encoding='utf-8')),
+    ]
+    assert scan(sources, patterns()) == []
 
 
 def test_switchover_lists_the_seeded_paths_and_needs_no_trailer():

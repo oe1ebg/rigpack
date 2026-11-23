@@ -1,4 +1,4 @@
-//! Integration tier of the toyclone pack (SPEC R16, R22): the shared conformance fixtures in `conformance/toyclone/`
+//! Integration tier of the toyclone pack (SPEC R16): the shared conformance fixtures in `conformance/toyclone/`
 //! (made by `tools/make_fixtures.py`, from its own facts and not through this code) are replayed through the pack by
 //! the shared runner of `rigpack-conformance` (detection, documents, rebuild, the lossless round trip through JSON
 //! and YAML, secrets, check mutants, result schemas, normalisation, the manifest) and its gate-corpus replay. This

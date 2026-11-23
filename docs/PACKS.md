@@ -11,24 +11,25 @@ layout, value and name in it is invented, and it describes no real radio. This p
 
 - An id and a display name.
 - Its spec, embedded with `embed_spec!`: field dictionary, regions, enums, undecoded ranges, check rules, normalisation
-  rules, model list, and protocol data (`protocol.json`: transport, framing, block plan, item commands, steps and sequences). The gate (`read_allowlist`, `write_set`, `deny`, opt-ins) follows with the gate change.
+  rules, model list, and protocol data (`protocol.json`: transport, framing, block plan, item commands, steps and sequences). The gate (`read_allowlist`, `write_set`, `deny`, opt-ins) is part of the same file (section 9).
 - One `Format` per file format: content detection, parse, build and import.
 - Extra field types, when a value needs code (`FieldType`).
 - Check rules with their own finding codes (`CheckRule`).
-- Hooks for the protocol machines (`BlockHooks`, `ItemHooks`) and public constructors of its machines (section 8). Later (K2): gate matchers, writable image ranges.
+- Hooks for the protocol machines (`BlockHooks`, `ItemHooks`) and public constructors of its machines (section 8). The gate matchers and the writable image ranges come with `GatePack` and `DriverPack` (sections 8 and 9).
 
 ## Rules for packs
 
 - A pack never loads a spec at run time.
-- Every spec statement has an evidence mark and a generic source (`spec/README.md`).
-- A pack passes the unit tier and the integration tier (SPEC R22). The integration tier replays the shared fixtures in
+- Every spec statement has an evidence mark and a generic source (the evidence marks rule in `AGENTS.md`).
+- A pack passes the unit tier and the integration tier (SPEC R16). The integration tier replays the shared fixtures in
   `conformance/<pack>/`.
 - Real-radio facts live in the product's repository, not in rigpack.
 - The pack crate and the codec do no I/O and use no `unsafe`.
 
 ## The traits (ADR 0008)
 
-All traits are in `rigpack_codec`.
+The file traits (`Pack`, `Format`, `FieldType`, `CheckRule`) are in `rigpack_codec`. The protocol and driver traits
+(`BlockHooks`, `ItemHooks`, `GatePack`, `DriverPack`) are in `rigpack_proto`.
 
 | Trait | What the pack implements | toyclone |
 | --- | --- | --- |
@@ -247,7 +248,8 @@ returns the counts of exact, refined and narrowed cases, the refined twin admits
 below, in section 9). The helpers a pack's own tests need (`fixtures`, `sidecar`, `json_file`, `export`,
 `import_with`, `rows`, `assert_same`) are public, so no pack carries a copy of them.
 - `conformance/toyclone/proto/` holds the recorded frame sequences of the protocol (section 8). The integration tier
-  replays each one (`tests/integration/proto.rs`).
+  replays each one, in the integration tiers of `rigpack-proto` and `rigpack-io` and in
+  `every_recorded_frame_is_admitted_on_the_path_of_its_machine` in `packs/toyclone/tests/integration/main.rs`.
 - Coverage floors are in `tools/coverage_floors.json`. The pack and `rigpack-proto` have 90 percent each.
 
 ## 8. The protocol and its machines
@@ -255,7 +257,7 @@ below, in section 9). The helpers a pack's own tests need (`fixtures`, `sidecar`
 `rigpack-proto` (sans-IO) runs a protocol as a machine: events in (`start(now)`, `feed(bytes, now)`, `tick(now)`,
 `disconnected()`; the caller passes the time), actions out. A pack gives it data and hooks:
 
-- **Data**, `spec/protocol.json` (kit schema `protocol.schema.json`, the single definition): the serial settings
+- **Data**, `protocol.json` in the pack's `spec/` (kit schema `protocol.schema.json`, the single definition): the serial settings
   (`transport`), the `framings` (terminator, length-prefixed, fixed-size), the `block_plan` (image size, block size,
   ordered read and write ranges; ranges that overlap or leave the image are refused when the spec is loaded), the live
   `items` (get and set command texts, answer prefix, form of a set answer), the `steps` (the framing and the timeout of
@@ -394,7 +396,7 @@ whether the chunks are replayed as recorded or one byte at a time. The sequences
 ## 9. The gate and the image write policy
 
 The gate (ADR 0012, `rigpack_proto::gate`) and the image-level write policy (`rigpack_proto::write_policy`) are the
-kit's mechanism; the rules are the pack's, in `spec/protocol.json` (schema 0.2.0), and every entry keeps its evidence
+kit's mechanism; the rules are the pack's, in the pack's `protocol.json` (schema 0.2.0), and every entry keeps its evidence
 mark. `docs/SAFETY.md` has the invariants.
 
 - **`frame_layouts`**: named layouts for structured matchers. `binary`: fields (`name`, `offset`, `width` 1, 2 or 4,
@@ -537,8 +539,8 @@ one transcript per line the driver opens).
 ## 11. The toypacket pack: run-time tables and a sealed container
 
 `packs/toypacket` (crate `rigpack-pack-toypacket`, made-up radio TP-1) is the second reference pack. This part has the
-file side and a packet protocol over USB (the radio side, the last subsection of this part; the driver's packet
-session follows). Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
+file side and a packet protocol over USB (the radio side, the last subsection of this part, with the driver's packet
+session). Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
 `check.json`, `version.json`, `protocol.json`), every statement with an evidence mark.
 
 ### The image and its directory

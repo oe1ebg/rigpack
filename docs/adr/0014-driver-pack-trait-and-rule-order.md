@@ -1,6 +1,6 @@
 # 0014. Driver pack trait and rule order of the driver
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-23)
 **Date:** 2026-11-22
 
 ## Context

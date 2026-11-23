@@ -12,10 +12,10 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0005](0005-kit-owns-schemas.md) | The kit owns the schemas, products own the radio dictionaries | accepted | 2026-11-10 |
 | [0006](0006-safety-mechanism-in-kit-rules-in-packs.md) | The kit enforces the safety invariants, packs supply the rules | accepted | 2026-11-10 |
 | [0007](0007-crate-and-package-layout.md) | Crate and package layout | accepted | 2026-11-10 |
-| [0008](0008-pack-interface.md) | The pack interface: a Spec value per pack and small traits | accepted | 2026-11-10 |
+| [0008](0008-pack-interface.md) | The pack interface: a Spec value per pack and small traits | accepted, the K2 extension of `Pack` superseded by 0014 | 2026-11-10 |
 | [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted | 2026-11-10 |
 | [0010](0010-seed-and-freeze-per-layer.md) | Seed and freeze jayt per layer | accepted | 2026-11-22 |
 | [0011](0011-factory-delivery-and-automation-signing.md) | Changes delivered by the factory, signed with an automation identity | accepted | 2026-11-22 |
 | [0012](0012-gate-matcher-model-and-image-write-policy.md) | Gate matcher model and image-level write policy | accepted | 2026-11-22 |
 | [0013](0013-usb-transport.md) | USB transport | accepted | 2026-11-22 |
-| [0014](0014-driver-pack-trait-and-rule-order.md) | Driver pack trait and rule order of the driver | proposed | 2026-11-22 |
+| [0014](0014-driver-pack-trait-and-rule-order.md) | Driver pack trait and rule order of the driver | accepted | 2026-11-22 |

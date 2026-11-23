@@ -1,7 +1,5 @@
 # Architecture
 
-**Status:** K1 is built (`rigpack-spec`, `rigpack-codec`, `toyclone`). K2 part 1 added `rigpack-proto` (machines and framers); the gate, the write policy and `rigpack-io` are still to come. The layout below comes from `SPEC.md` (Design) and is built in K1 to K4.
-
 rigpack has radio-neutral layers. A product links them with its packs. A pack supplies one radio family's spec and radio-specific code.
 
 ## Crates and packages
@@ -10,11 +8,11 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | --- | --- | --- |
 | `crates/rigpack-spec` | schema types, embedding helpers, schema versions | K1 |
 | `crates/rigpack-codec` | field codec, regions, documents, diff, YAML, dump, normalise, check framework | K1 |
-| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds (delivered, K2 part 1); gate and image-level write policy (still to come) | K2 |
+| `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds, the gate, the image-level write policy and the driver pack trait | K2 |
 | `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | K2 |
 | `crates/rigpack-conformance` | dev-only (`publish = false`, only a dev-dependency): the shared conformance file runner and the gate-corpus replay that every pack's integration tier calls | K2 |
-| `crates/rigpack-cli` | CLI and MCP shell (library) | K3 |
-| `crates/rigpack-py`, `crates/rigpack-wasm` | binding helpers | K3 |
+| crate `rigpack-cli` (planned) | CLI and MCP shell (library) | K3 |
+| crates `rigpack-py`, `rigpack-wasm` (planned) | binding helpers | K3 |
 | `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | K3, K4 |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
 | `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released | K3 |
@@ -46,7 +44,7 @@ K1 copies the radio-neutral modules of jayt at one commit (`645c729`), without h
 The comms layer was seeded in K2 part 1 at jayt `ab883f2` (see [SEED.md](SEED.md#comms-layer-k2)). `rigpack-proto` is sans-IO:
 a machine takes events (`start`, `feed`, `tick`, `disconnected`, with the time passed in) and returns actions (`Send`,
 `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, `Configure`). A `Send` carries plain frame bytes. The gate, which
-alone may turn them into transport values, is the next change.
+alone may turn them into transport values, is built new in `rigpack-proto` (K2, ADR 0012).
 
 ## USB packet transport
 
@@ -59,7 +57,7 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
 - `UsbOpener` (a `PacketOpener`, `transport.rs`): finds the device by the declared vendor and product id (P13), refuses
   more than one match, claims the interface and, when the device went away, re-finds it by its match (not its old bus
   address) within the declared `reenumeration` bounds, waiting on the injected `Clock` before each search. Packet
-  sessions and the connection of the opener to the driver come with toypacket (P15 stays partial).
+  sessions run through `rigpack_io::run_session` over a `PacketLink` (P15 stays partial).
 - `UsbAdapter`: maps the typed `Control` values to typed `UsbOperation`s (configuration, claim, reset, timeout).
   The kit has one adapter, `PlainUsb`, which refuses `Line` and `ModemLines`. A bridge chip's adapter is compiled into
   the product or pack that needs it; the kit holds none. No public item takes raw bytes to send or the request, value,

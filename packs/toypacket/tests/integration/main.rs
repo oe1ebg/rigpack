@@ -1,4 +1,4 @@
-//! Integration tier of the toypacket pack (SPEC R16, R22): the shared conformance fixtures in
+//! Integration tier of the toypacket pack (SPEC R16): the shared conformance fixtures in
 //! `conformance/toypacket/` (made by `tools/make_fixtures.py` from its own facts, not through this code) are replayed
 //! through the pack by the shared runner of `rigpack-conformance` (detection, documents, rebuild, the lossless round
 //! trip through JSON and YAML, secrets, check mutants, result schemas, the manifest). This file keeps what only
