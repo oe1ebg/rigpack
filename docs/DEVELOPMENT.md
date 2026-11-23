@@ -2,7 +2,7 @@
 
 Everything a developer machine needs to build, test and check this repository. There are two kinds of dependency:
 **system tools** that you install once with your package manager, and **pinned dev tools** whose exact versions live in
-`tools/build_deps.json` and that `just dev-tools` installs. CI installs the exact pins with `--exact`. Locally, a version with
+`tools/build_deps.json` and that `just dev-tools` installs. A version already installed with
 the same major version (the same minor version for 0.x) is accepted.
 
 ## System tools
@@ -12,7 +12,6 @@ the same major version (the same minor version for 0.x) is accepted.
 | rustup | the Rust toolchain pinned in `rust-toolchain.toml` | `brew install rustup` | the rustup installer or `apt install rustup` |
 | uv | every Python tool in `tools/` (never `pip install` into the system Python) | `brew install uv` | the uv installer |
 | just | the runbook (`just` lists the recipes) | `brew install just` | `apt install just` |
-| Java runtime and kaitai-struct-compiler 0.11 | compiling `.ksy` files (from K1) | `brew install kaitai-struct-compiler` | the `.deb` of the kaitai release (CI: `tools/build_deps.json`) |
 | Node.js | the JavaScript workspace (from K3) | `brew install node` | `apt install nodejs` |
 | git, pre-commit | commits and the local hooks | `brew install git`. pre-commit runs through `uvx` (`just hooks`) | `apt install git` |
 
@@ -24,9 +23,6 @@ the same major version (the same minor version for 0.x) is accepted.
 | cargo-deny | 0.20.2 | dependency policy: licences, advisories, bans, sources (`just audit`, `deny.toml`) | `cargo install --locked` |
 | wasm-pack | 0.15.0 | builds `crates/rigpack-wasm` for `packages/rigpack-js` | `cargo install --locked`, plus the rustup target `wasm32-unknown-unknown` |
 | pnpm | 12.15.0 | the JavaScript workspace | `npm install -g` |
-
-Download-only build dependencies (Mermaid for the docs, the kaitai `.deb` in CI) are pinned by version and sha256 in the same
-file. `just deps` fetches them into the git-ignored `.cache/`.
 
 Adding a tool to either list is a dependency decision for the owner. A new pinned tool goes into `tools/build_deps.json` and
 into the table above. A test checks that every pinned tool is listed here.
@@ -54,7 +50,6 @@ signature of a real radio. To add some, put a JSON file at `.local/signatures.js
 
 ```sh
 just dev-tools        # pinned dev tools
-just deps             # pinned downloads
 just hooks            # pre-commit hooks
 just ci               # the unit tier. Also: just ci --integration, just ci --coverage
 ```

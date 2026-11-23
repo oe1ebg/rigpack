@@ -120,7 +120,6 @@ the owner prefers the crate, the licence list needs MIT-0.
 
 ## Not done yet
 
-- The pack's `.ksy` files are not written (toyclone has none, so `--kaitai` skips with a note).
 - Table edits (R21), conversion (F18), templates (F19) and the protocol layers are K2 and K3.
 - Check findings for a counted field with `count_from` do not look inside the list (enum and range checks skip such
   fields).

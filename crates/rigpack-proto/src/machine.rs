@@ -129,21 +129,16 @@ impl Core {
         }
     }
 
-    /// Emit a `Send` and its `Wait`, and expect the answer of `step`. `size` overrides a fixed-size framing.
+    /// Emit a `Send` and its `Wait`, and expect the answer of `step`.
     pub fn send(
         &mut self,
         out: &mut Vec<Action>,
         now: Millis,
         step: &Resolved,
         frame: Vec<u8>,
-        size: Option<usize>,
         at: (Option<u32>, Option<&str>),
     ) {
-        let mut f = framer_for(&step.framing);
-        if let Some(n) = size {
-            f.set_size(n);
-        }
-        self.framer = Some(f);
+        self.framer = Some(framer_for(&step.framing));
         let deadline = now.saturating_add(step.timeout_ms);
         self.deadline = Some(deadline);
         self.ctx = Context {

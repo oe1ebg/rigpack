@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/common.schema.json",
   "title": "Shared definitions of the rigpack spec dictionaries",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "0.1.1",
   "$defs": {
     "evidence": {
       "description": "C confirmed (byte-exact check or vendor-program behaviour reproduced), E empirical (seen in files or on the radio, not proven complete), ? guess.",
@@ -53,11 +53,6 @@
       "description": "Dotted lower-case identifier, unique within its file.",
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*$"
-    },
-    "ksy_ref": {
-      "description": "Optional reference into a .ksy file of the pack: <file stem>::<type path>[.<seq or instance id>].",
-      "type": "string",
-      "pattern": "^[a-z0-9_]+::[a-z0-9_]+(\\.[a-z0-9_]+)*$"
     },
     "radio": {
       "description": "Name of a radio or radio family as a pack spells it (a pack's own words, never the kit's).",

@@ -289,34 +289,6 @@ def test_a_repository_without_conformance_or_packs_is_fine(tmp_path):
     assert problems == [] and '0 packs, 0 conformance documents' in notes[0]
 
 
-def test_kaitai_is_skipped_with_a_note_when_there_is_nothing_to_do(tree, monkeypatch):
-    problems, notes = sc.check(tree, kaitai=True)
-    assert problems == [] and 'kaitai: no .ksy files' in notes
-    ksy = tree / 'packs' / 'toyclone' / 'spec' / 'a.ksy'
-    ksy.write_text('meta:\n  id: a\n', encoding='utf-8')
-    monkeypatch.setattr(sc.shutil, 'which', lambda name: None)
-    problems, notes = sc.check(tree, kaitai=True)
-    assert problems == [] and any('not installed (skipped)' in n for n in notes)
-
-
-def test_kaitai_failures_are_reported(tree, monkeypatch):
-    (tree / 'packs' / 'toyclone' / 'spec' / 'a.ksy').write_text('broken', encoding='utf-8')
-    monkeypatch.setattr(sc.shutil, 'which', lambda name: '/bin/kaitai')
-
-    class Done:
-        returncode = 1
-        stderr = 'syntax error'
-    monkeypatch.setattr(sc.subprocess, 'run', lambda *a, **k: Done())
-    problems, _ = sc.check(tree, kaitai=True)
-    assert any('a.ksy: kaitai-struct-compiler -t python failed: syntax error' in x for x in problems)
-
-    class Ok:
-        returncode = 0
-        stderr = ''
-    monkeypatch.setattr(sc.subprocess, 'run', lambda *a, **k: Ok())
-    assert sc.check(tree, kaitai=True)[0] == []
-
-
 def test_a_protocol_dictionary_must_follow_its_schema(tree):
     assert problems_of(tree) == []
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(read_allowlist=[]))

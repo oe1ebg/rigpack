@@ -3,8 +3,6 @@
 
     spec_check.py           run every check
     spec_check.py -q        print problems only (the pre-commit hook)
-    spec_check.py --kaitai  also compile the .ksy files of the packs with kaitai-struct-compiler (skipped with a note
-                            when there are none or the compiler is not installed)
 
 What it checks:
 
@@ -33,8 +31,6 @@ import hashlib
 import json
 import pathlib
 import re
-import shutil
-import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -424,25 +420,7 @@ def check_conformance(root, schemas, registry, versions, problems):
     return n
 
 
-def check_kaitai(root, notes, problems):
-    files = sorted(pathlib.Path(root).glob('packs/*/spec/**/*.ksy')) + sorted(pathlib.Path(root).glob('spec/ksy/*.ksy'))
-    if not files:
-        notes.append('kaitai: no .ksy files')
-        return
-    compiler = shutil.which('kaitai-struct-compiler')
-    if compiler is None:
-        notes.append('kaitai: %d .ksy files, kaitai-struct-compiler is not installed (skipped)' % len(files))
-        return
-    import tempfile
-    with tempfile.TemporaryDirectory() as tmp:
-        for f in files:
-            for target in ('python', 'javascript'):
-                r = subprocess.run([compiler, '-t', target, '-d', tmp, str(f)], capture_output=True, text=True, encoding='utf-8')
-                if r.returncode != 0:
-                    problems.append('%s: kaitai-struct-compiler -t %s failed: %s' % (f.relative_to(root), target, r.stderr.strip()[:300]))
-
-
-def check(root=ROOT, kaitai=False):
+def check(root=ROOT):
     """Run every check under `root`; returns (problems, notes)."""
     root = pathlib.Path(root)
     problems, notes = [], []
@@ -455,18 +433,15 @@ def check(root=ROOT, kaitai=False):
         check_pack(pack, schemas, registry, versions, problems)
     n = check_conformance(root, schemas, registry, versions, problems)
     notes.append('%d schemas, %d packs, %d conformance documents' % (len(schemas), len(packs), n))
-    if kaitai:
-        check_kaitai(root, notes, problems)
     return problems, notes
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--kaitai', action='store_true', help='also compile the .ksy files')
     ap.add_argument('-q', '--quiet', action='store_true', help='print problems only')
     ap.add_argument('--root', default=str(ROOT), help='repository root (default: this repository)')
     args = ap.parse_args(argv)
-    problems, notes = check(args.root, args.kaitai)
+    problems, notes = check(args.root)
     for n in notes:
         if not args.quiet:
             print(n)

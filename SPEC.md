@@ -100,7 +100,6 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 - Licence MIT OR Apache-2.0.
 - TypeScript strict, ESM only. Python 3.9+ API, abi3 wheels. Python text I/O always names its encoding.
 - Python tooling through uv only. JS through pnpm.
-- `kaitai-struct-compiler` 0.11 for the synthetic packs' `.ksy` files.
 - Conventional Commits. Factory runs (radio-cps-factory, `.archon/radio-cps-factory.json`) sign with the automation identity, push without force and open a PR after the owner approved their specification (ADR 0011). Agents in an interactive session commit locally without a signature, ask before a push or a PR, and the owner re-signs before the push. The owner merges.
 - The repository is private. Nothing goes to public registries without the owner's go.
 - Data policy as in jayt: no real codeplugs, images, captures, vendor material, or anything from either product's oracle.

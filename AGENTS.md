@@ -34,7 +34,7 @@ docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 - Python tooling is **uv only**. Never `pip install` into the system Python.
 - Rust: stable toolchain from `rust-toolchain.toml`, `cargo test --workspace`, `cargo clippy --workspace -- -D warnings`, `cargo fmt --check`.
 - JavaScript (from K3): `pnpm install`, `pnpm -r build`, `pnpm -r test`.
-- Setup and pinned dev tools: `docs/DEVELOPMENT.md` and `tools/build_deps.json`. Download-only dependencies are pinned by version and sha256 and fetched into the git-ignored `.cache/`. Never vendor third-party code.
+- Setup and pinned dev tools: `docs/DEVELOPMENT.md` and `tools/build_deps.json`. Never vendor third-party code.
 - Hooks: `just hooks` installs local pre-commit hooks. Never bypass them with `--no-verify`.
 
 ## Working rules

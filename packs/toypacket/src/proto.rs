@@ -282,11 +282,11 @@ impl TpMachine {
                     PASSWORD.len() as u16,
                     PASSWORD,
                 );
-                self.core.send(out, now, &self.enter, f, None, (None, None));
+                self.core.send(out, now, &self.enter, f, (None, None));
             }
             Phase::Ident => {
                 let f = message(cmd::IDENT, mode::NORMAL, 0, 0, &[]);
-                self.core.send(out, now, &self.ident, f, None, (None, None));
+                self.core.send(out, now, &self.ident, f, (None, None));
             }
             Phase::Read(i) => match self.blocks.get(i).copied() {
                 Some(b) => {
@@ -298,8 +298,7 @@ impl TpMachine {
                         &[],
                     );
                     if let Some(step) = &self.read {
-                        self.core
-                            .send(out, now, step, f, None, (Some(b.address), None));
+                        self.core.send(out, now, step, f, (Some(b.address), None));
                     }
                 }
                 None => match &self.job {
@@ -318,7 +317,7 @@ impl TpMachine {
                             announce_message(self.compressed.len() as u32, a.image().len() as u32);
                         if let Some(step) = &self.announce {
                             self.phase = Phase::Announce;
-                            self.core.send(out, now, step, f, None, (None, None));
+                            self.core.send(out, now, step, f, (None, None));
                         }
                     }
                     _ => self.go(Phase::Leave, now, out),
@@ -329,7 +328,7 @@ impl TpMachine {
                     let f = entry_message(t, e);
                     if let Some(step) = &self.entry {
                         let key = format!("{t}/{e}");
-                        self.core.send(out, now, step, f, None, (None, Some(&key)));
+                        self.core.send(out, now, step, f, (None, Some(&key)));
                     }
                 }
                 None => self.go(Phase::Leave, now, out),
@@ -346,15 +345,14 @@ impl TpMachine {
                         &self.compressed[a..a + b.length],
                     );
                     if let Some(step) = &self.write {
-                        self.core
-                            .send(out, now, step, f, None, (Some(b.address), None));
+                        self.core.send(out, now, step, f, (Some(b.address), None));
                     }
                 }
                 None => self.go(Phase::Leave, now, out),
             },
             Phase::Leave => {
                 let f = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
-                self.core.send(out, now, &self.leave, f, None, (None, None));
+                self.core.send(out, now, &self.leave, f, (None, None));
             }
         }
     }

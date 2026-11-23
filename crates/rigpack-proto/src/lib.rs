@@ -51,7 +51,7 @@ pub mod plan;
 pub mod usb_settings;
 pub mod write_policy;
 
-#[cfg(any(test, feature = "testkit"))]
+#[cfg(test)]
 pub mod testkit;
 
 pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSettings};

@@ -11,7 +11,7 @@ ci *ARGS:
 
 # schemas, pack dictionaries and conformance documents (R3); needs the uv dev group (jsonschema)
 spec:
-    uv run --group dev tools/spec_check.py --kaitai
+    uv run --group dev tools/spec_check.py
 
 # regenerate the synthetic conformance fixtures (conformance/, MANIFEST.json)
 fixtures:
@@ -24,10 +24,6 @@ fixtures-check:
 # install the pinned developer tools (cargo-llvm-cov, cargo-deny, wasm-pack, pnpm; versions in tools/build_deps.json)
 dev-tools:
     uv run tools/install_dev_tools.py
-
-# fetch the pinned build-time dependencies into .cache/build-deps/
-deps:
-    uv run tools/fetch_build_deps.py
 
 # unit tests of the repository tools
 test-tools:

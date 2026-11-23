@@ -30,9 +30,6 @@ decompiled/
 
 # --- build output ---
 .cache/
-# parsers generated from the spec are build output, never committed
-spec/ksy/*.py
-spec/ksy/*.js
 target/
 node_modules/
 dist/

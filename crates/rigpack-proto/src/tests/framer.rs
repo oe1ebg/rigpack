@@ -62,17 +62,9 @@ fn length_frames_in_every_width_and_order() {
 }
 
 #[test]
-fn fixed_frames_and_the_size_override() {
+fn fixed_frames() {
     let make = || Box::new(FixedFramer::new("f", 3)) as Box<dyn Framer>;
     every_split(make, &[1, 2, 3, 4, 5, 6], &[&[1, 2, 3], &[4, 5, 6]]);
-    let mut f = FixedFramer::new("f", 3);
-    f.set_size(2);
-    assert_eq!(f.push(&[1, 2, 3]).unwrap(), vec![vec![1, 2]]);
-    assert_eq!(f.pending_len(), 1);
-    // other kinds ignore the override
-    let mut t = TerminatorFramer::new("t", vec![b'\n'], 8);
-    t.set_size(1);
-    assert_eq!(t.push(b"ab\n").unwrap().len(), 1);
 }
 
 #[test]
