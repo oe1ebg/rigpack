@@ -11,6 +11,7 @@
 //! * [`capture`]: a recorder and a debug capture, with the gate's verdict for each sent frame (P12).
 //! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
 //! * [`hex`]: the hex encoding of both.
+//! * [`report`]: the JSON forms of the driver's results (`spec/schema/machine_results.schema.json`).
 //!
 //! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
 //!   policy, the gated write with run-time narrowing of an announced bound, a bounded reconnect and the read-back
@@ -30,6 +31,7 @@ pub mod error;
 pub mod fake;
 pub mod hex;
 pub mod packet_stream;
+pub mod report;
 pub mod serial;
 pub mod transcript;
 pub mod transport;

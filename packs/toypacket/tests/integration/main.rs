@@ -58,6 +58,15 @@ fn the_shared_runner_passes_over_every_toypacket_fixture() {
 
 /// No output but the secrets document holds the pin: not the documents (JSON or YAML), an error, the debug text of
 /// the secrets or a finding.
+/// The results of every toypacket fixture (detect, info, regions, dump, diff) follow their kit schemas, through the
+/// shared results runner.
+#[test]
+fn the_results_of_every_toypacket_fixture_follow_their_schemas() {
+    let s = rigpack_conformance::results::run(&KIT, &root());
+    assert!(s.fixtures >= 5 && s.dumps >= s.fixtures, "{s:?}");
+    assert!(s.same_diffs == s.fixtures && s.differing_diffs > 0, "{s:?}");
+}
+
 #[test]
 fn no_output_holds_the_pin() {
     for (name, path) in fixtures(&root().join("files"), EXTS) {

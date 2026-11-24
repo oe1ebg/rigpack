@@ -15,6 +15,38 @@ use crate::validate::Schemas;
 /// Every kit schema: file name and text.
 pub const SCHEMAS: &[(&str, &str)] = &[
     (
+        "binding_api.schema.json",
+        include_str!("../../../spec/schema/binding_api.schema.json"),
+    ),
+    (
+        "build_result.schema.json",
+        include_str!("../../../spec/schema/build_result.schema.json"),
+    ),
+    (
+        "convert.schema.json",
+        include_str!("../../../spec/schema/convert.schema.json"),
+    ),
+    (
+        "diff.schema.json",
+        include_str!("../../../spec/schema/diff.schema.json"),
+    ),
+    (
+        "dump.schema.json",
+        include_str!("../../../spec/schema/dump.schema.json"),
+    ),
+    (
+        "info.schema.json",
+        include_str!("../../../spec/schema/info.schema.json"),
+    ),
+    (
+        "machine_results.schema.json",
+        include_str!("../../../spec/schema/machine_results.schema.json"),
+    ),
+    (
+        "mcp_results.schema.json",
+        include_str!("../../../spec/schema/mcp_results.schema.json"),
+    ),
+    (
         "check.schema.json",
         include_str!("../../../spec/schema/check.schema.json"),
     ),
@@ -147,6 +179,29 @@ pub fn validate(name: &str, instance: &Value, what: &str) -> Result<()> {
     }
 }
 
+/// Validate `instance` against one definition (`$defs/<def>`) of the kit schema `name`: the way to check a result
+/// whose schema file holds several forms. `what` names the instance in the error message.
+pub fn validate_def(name: &str, def: &str, instance: &Value, what: &str) -> Result<()> {
+    let mut set = loaded()?.clone();
+    if !set.get(name).is_some_and(|s| s["$defs"].get(def).is_some()) {
+        return Err(Error::Request(format!("no definition {def:?} in {name}")));
+    }
+    const PROBE: &str = "$probe.schema.json";
+    set.insert(
+        PROBE,
+        serde_json::json!({"$ref": format!("{name}#/$defs/{def}")}),
+    );
+    let errors = Schemas::new(&set).validate(PROBE, instance, 6);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Spec(format!(
+            "{what} does not follow {name} {def}: {}",
+            errors.join("; ")
+        )))
+    }
+}
+
 fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
     let mut it = s.split('.');
     let v = (
@@ -259,6 +314,226 @@ mod tests {
         walk(file, v, false);
     }
 
+    /// The binding API dictionary, static data embedded for the tests (SPEC R12).
+    const BINDING_API: &str = include_str!("../../../spec/dictionary/binding_api.json");
+
+    fn binding_api() -> Value {
+        serde_json::from_str(BINDING_API).unwrap()
+    }
+
+    #[test]
+    fn the_binding_api_dictionary_follows_its_schema_and_version() {
+        let d = binding_api();
+        validate("binding_api.schema.json", &d, "binding_api.json").unwrap();
+        check_schema_version(
+            d["schema_version"].as_str().unwrap(),
+            "binding_api.schema.json",
+            "binding_api.json",
+        )
+        .unwrap();
+        let mut bad = d.clone();
+        bad["extra"] = json!(1);
+        assert!(validate("binding_api.schema.json", &bad, "x").is_err());
+        let mut bad = d.clone();
+        bad["functions"]["detect"]["status"] = json!("soon");
+        assert!(validate("binding_api.schema.json", &bad, "x").is_err());
+    }
+
+    #[test]
+    fn the_binding_api_functions_have_the_stated_status() {
+        let d = binding_api();
+        let f = &d["functions"];
+        for n in [
+            "detect",
+            "check",
+            "info",
+            "export",
+            "build",
+            "convert",
+            "diff",
+            "dump",
+            "regions",
+            "document_to_yaml",
+            "document_from_yaml",
+        ] {
+            assert_eq!(f[n]["status"], "available", "{n}");
+        }
+        for n in [
+            "spec_version",
+            "dict_lookup",
+            "dict_search",
+            "command_describe",
+            "channel_lists",
+            "channels_get",
+            "channels_set",
+            "channels_delete",
+            "settings_get",
+            "settings_set",
+            "classify_ports",
+            "link_settings",
+        ] {
+            assert_eq!(f[n]["status"], "planned", "{n}");
+        }
+        assert_eq!(f.as_object().unwrap().len(), 23);
+    }
+
+    /// Every `$Name` of a type names a shape, every error of a function is an error kind and every `schema` of a
+    /// result names a kit schema.
+    #[test]
+    fn the_binding_api_references_resolve() {
+        let d = binding_api();
+        let shapes = d["shapes"].as_object().unwrap();
+        let kinds: Vec<&str> = d["error_kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["name"].as_str().unwrap())
+            .collect();
+        let check_type = |t: &str| {
+            if let Some(rest) = t.strip_prefix('$') {
+                let name = rest
+                    .trim_end_matches('?')
+                    .trim_end_matches("[]")
+                    .trim_end_matches('?');
+                assert!(shapes.contains_key(name), "type {t}: no shape {name}");
+            }
+        };
+        for (name, s) in shapes {
+            for k in ["keys", "optional_keys"] {
+                for (_, t) in s.get(k).and_then(Value::as_object).into_iter().flatten() {
+                    check_type(t.as_str().unwrap());
+                }
+            }
+            assert!(!name.is_empty());
+        }
+        for (name, f) in d["functions"].as_object().unwrap() {
+            for a in f["args"].as_array().unwrap() {
+                check_type(a["type"].as_str().unwrap());
+            }
+            if let Some(t) = f["result"]["type"].as_str() {
+                check_type(t);
+            }
+            if let Some(s) = f["result"]["schema"].as_str() {
+                let file = s.split('#').next().unwrap();
+                assert!(SCHEMAS.iter().any(|(n, _)| *n == file), "{name}: {s}");
+            }
+            for e in f["errors"].as_array().unwrap() {
+                assert!(kinds.contains(&e.as_str().unwrap()), "{name}: error {e}");
+            }
+        }
+        let members = d["machines"]["members"].as_array().unwrap();
+        let names: Vec<&str> = members
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["start", "feed", "tick", "disconnected"]);
+    }
+
+    /// The error kind of each `Error` variant. An exhaustive match: a new variant fails to compile until it is mapped.
+    fn kind_of(e: &Error) -> &'static str {
+        match e {
+            Error::Parse { .. } => "parse",
+            Error::UnknownFormat(_) => "unknown_format",
+            Error::Spec(_) => "spec",
+            Error::Document(_) => "document",
+            Error::FieldType(_) => "field_type",
+            Error::Unsupported(_) => "unsupported",
+            Error::Request(_) => "request",
+            Error::Json(_) => "json",
+        }
+    }
+
+    #[test]
+    fn every_error_variant_maps_to_a_kind_of_the_binding_api() {
+        let d = binding_api();
+        let kinds: Vec<&str> = d["error_kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["name"].as_str().unwrap())
+            .collect();
+        let all = [
+            Error::parse(0, "r", "m"),
+            Error::UnknownFormat("x".into()),
+            Error::Spec("x".into()),
+            Error::Document("x".into()),
+            Error::field_type("x"),
+            Error::Unsupported("x"),
+            Error::Request("x".into()),
+            Error::Json(serde_json::from_str::<u8>("x").unwrap_err()),
+        ];
+        for e in &all {
+            assert!(kinds.contains(&kind_of(e)), "{e}");
+        }
+        for k in ["transport", "driver", "refused", "internal"] {
+            assert!(kinds.contains(&k), "{k}");
+        }
+        assert_eq!(kinds.len(), 12);
+    }
+
+    #[test]
+    fn every_mcp_tool_result_has_a_group_and_a_tier() {
+        let s = schema("mcp_results.schema.json").unwrap();
+        let defs = s["$defs"].as_object().unwrap();
+        for (name, def) in defs {
+            if name == "error_result" {
+                assert!(def.get("x-group").is_none());
+                continue;
+            }
+            let group = def["x-group"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: x-group"));
+            assert!(
+                ["files", "lookup", "radio-read", "radio-write"].contains(&group),
+                "{name}"
+            );
+            let tier = def["x-tier"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: x-tier"));
+            assert!(["read-only", "write"].contains(&tier), "{name}");
+            if group == "radio-write" {
+                assert_eq!(tier, "write", "{name}");
+            } else {
+                assert_eq!(tier, "read-only", "{name}");
+            }
+        }
+        assert_eq!(defs.len(), 26);
+    }
+
+    #[test]
+    fn synthetic_mcp_results_follow_their_definitions() {
+        let check =
+            |def: &str, v: Value| match validate_def("mcp_results.schema.json", def, &v, def) {
+                Ok(()) => Vec::new(),
+                Err(e) => vec![e.to_string()],
+            };
+        let err = json!({"content": [{"type": "text", "text": "no"}], "isError": true});
+        assert!(check("error_result", err).is_empty());
+        let not_err = json!({"content": [{"type": "text", "text": "no"}], "isError": false});
+        assert!(!check("error_result", not_err).is_empty());
+        let import =
+            json!({"bytes": 3, "sha256": "0".repeat(64), "notes": [], "output": "out.bin"});
+        assert!(check("file_import", import.clone()).is_empty());
+        let mut with_data = import;
+        with_data["data"] = json!("000102");
+        assert!(!check("file_import", with_data).is_empty());
+        let plan = json!({
+            "kind": "dry-run",
+            "identity": {"model": "m", "firmware": "f", "size": 4},
+            "image_size": 4,
+            "sessions": [{"name": "backup", "path": "read", "read_blocks": 1, "write_blocks": 0}],
+            "missing": ["live flag"],
+            "partial_write": false,
+            "plan_token": "abc",
+            "token_valid_seconds": 300,
+            "file_sha256": "1".repeat(64),
+        });
+        assert!(check("radio_write_plan", plan.clone()).is_empty());
+        let mut no_token = plan;
+        no_token.as_object_mut().unwrap().remove("plan_token");
+        assert!(!check("radio_write_plan", no_token).is_empty());
+    }
+
     #[test]
     fn every_dictionary_file_has_a_schema() {
         for (file, schema_name) in DICTIONARY_SCHEMAS {
@@ -276,6 +551,19 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), n);
+    }
+
+    #[test]
+    fn validate_def_checks_one_definition() {
+        let ok = json!({"offset": 1, "length": 2, "region": "r"});
+        validate_def("diff.schema.json", "byte_range", &ok, "range").unwrap();
+        let zero = json!({"offset": 1, "length": 0, "region": "r"});
+        let e = validate_def("diff.schema.json", "byte_range", &zero, "range").unwrap_err();
+        assert!(e
+            .to_string()
+            .contains("range does not follow diff.schema.json byte_range"));
+        assert!(validate_def("diff.schema.json", "nope", &ok, "x").is_err());
+        assert!(validate_def("nope.schema.json", "x", &ok, "x").is_err());
     }
 
     #[test]

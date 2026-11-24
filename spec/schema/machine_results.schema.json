@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
+  "title": "The JSON forms of the driver results",
+  "x-schema-version": "0.1.0",
+  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/report"
+    },
+    {
+      "$ref": "#/$defs/read"
+    },
+    {
+      "$ref": "#/$defs/live_get"
+    },
+    {
+      "$ref": "#/$defs/live_report"
+    },
+    {
+      "$ref": "#/$defs/driver_error"
+    }
+  ],
+  "$defs": {
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "firmware",
+        "size"
+      ],
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "firmware": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "planned_session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "read_blocks",
+        "write_blocks"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "backup",
+            "write",
+            "read-back",
+            "live-get",
+            "live-set",
+            "live-read-back"
+          ]
+        },
+        "path": {
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "read_blocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "write_blocks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "description": "Any JSON value."
+        }
+      }
+    },
+    "dry_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "image_size",
+        "sessions",
+        "missing",
+        "partial_write"
+      ],
+      "properties": {
+        "kind": {
+          "const": "dry-run"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "image_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/planned_session"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "partial_write": {
+          "type": "boolean"
+        }
+      }
+    },
+    "written": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "backup",
+        "sidecar",
+        "sha256",
+        "reconnect_attempts",
+        "blocks_written"
+      ],
+      "properties": {
+        "kind": {
+          "const": "written"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "backup": {
+          "type": "string"
+        },
+        "sidecar": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "reconnect_attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocks_written": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "unchanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "backup",
+        "sidecar",
+        "sha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "unchanged"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "backup": {
+          "type": "string"
+        },
+        "sidecar": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "bytes",
+        "backup",
+        "sidecar",
+        "sha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "read"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backup": {
+          "type": "string"
+        },
+        "sidecar": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "live_get": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "values"
+      ],
+      "properties": {
+        "kind": {
+          "const": "live-get"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pair"
+          }
+        }
+      }
+    },
+    "live_dry_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "pairs",
+        "sessions",
+        "missing"
+      ],
+      "properties": {
+        "kind": {
+          "const": "live-dry-run"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pair"
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/planned_session"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "live_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "backup",
+        "sidecar",
+        "sha256",
+        "record",
+        "old",
+        "read_back"
+      ],
+      "properties": {
+        "kind": {
+          "const": "live-set"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "backup": {
+          "type": "string"
+        },
+        "sidecar": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "record": {
+          "type": "string"
+        },
+        "old": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pair"
+          }
+        },
+        "read_back": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pair"
+          }
+        }
+      }
+    },
+    "driver_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "image-unknown",
+            "image-size-plan",
+            "backup-dir-missing",
+            "machine-failed",
+            "gate-refused",
+            "model-mismatch",
+            "firmware-mismatch",
+            "size-mismatch",
+            "backup-unknown",
+            "backup-exists-different",
+            "policy-refused",
+            "backup-digest",
+            "write-disconnected",
+            "send-after-disconnect",
+            "announced-bound",
+            "reconnect-exhausted",
+            "readback-mismatch",
+            "rate-not-found",
+            "probe-configure",
+            "configure-rate",
+            "live-keys",
+            "live-readback-mismatch",
+            "pack",
+            "io",
+            "backup-io"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "report": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/dry_run"
+        },
+        {
+          "$ref": "#/$defs/written"
+        },
+        {
+          "$ref": "#/$defs/unchanged"
+        }
+      ]
+    },
+    "live_report": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/live_dry_run"
+        },
+        {
+          "$ref": "#/$defs/live_set"
+        }
+      ]
+    }
+  }
+}

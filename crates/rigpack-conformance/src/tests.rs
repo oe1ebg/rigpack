@@ -362,3 +362,35 @@ mod convert_harness {
         run(&KIT, &t.0);
     }
 }
+
+#[test]
+fn a_result_that_follows_its_schema_passes() {
+    crate::results::assert_result(
+        "diff.schema.json",
+        None,
+        &json!({"radio": "R", "named": [], "ranges": [], "bytes_skipped": null, "differs": false}),
+        "diff",
+    );
+}
+
+#[test]
+#[should_panic(expected = "fixture one: diff does not follow diff.schema.json")]
+fn a_result_that_does_not_follow_its_schema_panics_with_the_fixture() {
+    crate::results::assert_result(
+        "diff.schema.json",
+        None,
+        &json!({"radio": "R", "named": [], "ranges": [{"offset": 0, "length": 0, "region": "r"}], "bytes_skipped": null, "differs": true}),
+        "fixture one: diff",
+    );
+}
+
+#[test]
+#[should_panic(expected = "region_info")]
+fn a_definition_that_the_value_does_not_follow_panics() {
+    crate::results::assert_result(
+        "dump.schema.json",
+        Some("region_info"),
+        &json!({"key": "k"}),
+        "fixture two",
+    );
+}

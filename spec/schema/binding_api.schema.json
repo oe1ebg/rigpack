@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/binding_api.schema.json",
+  "title": "spec/dictionary/binding_api.json",
+  "x-schema-version": "0.1.0",
+  "description": "The API of the kit's bindings (SPEC R12): the functions with their arguments and result, the error kinds, the shapes and the generic machine members. Radio-neutral: a pack supplies the machine classes. A function is `available` (the kit implements it) or `planned`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "doc",
+    "error_kinds",
+    "shapes",
+    "functions",
+    "machines"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "doc": {
+      "type": "string"
+    },
+    "error_kinds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "doc",
+          "source"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z_]+$"
+          },
+          "doc": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "codec",
+              "io",
+              "binding"
+            ]
+          }
+        }
+      }
+    },
+    "shapes": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/shape"
+      }
+    },
+    "functions": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/function"
+      }
+    },
+    "machines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "doc",
+        "members"
+      ],
+      "properties": {
+        "doc": {
+          "type": "string"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "args",
+              "returns",
+              "doc"
+            ],
+            "properties": {
+              "name": {
+                "enum": [
+                  "start",
+                  "feed",
+                  "tick",
+                  "disconnected"
+                ]
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "type"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "$ref": "#/$defs/type"
+                    }
+                  }
+                }
+              },
+              "returns": {
+                "$ref": "#/$defs/type"
+              },
+              "doc": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "type": {
+      "description": "string, int, number, bool, bytes, any, object, document, finding, action, bytes|document, $Shape, enum:a|b; suffix [] for a list and ? for nullable.",
+      "type": "string",
+      "pattern": "^(string|int|number|bool|bytes\\|document|bytes|any|object|document|finding|action|\\$[A-Za-z0-9]+|enum:[a-z0-9_]+(\\|[a-z0-9_]+)*)(\\[\\])?\\??$"
+    },
+    "keys": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/type"
+      }
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "doc",
+        "keys"
+      ],
+      "properties": {
+        "doc": {
+          "type": "string"
+        },
+        "keys": {
+          "$ref": "#/$defs/keys"
+        },
+        "optional_keys": {
+          "$ref": "#/$defs/keys"
+        }
+      }
+    },
+    "arg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "type": {
+          "$ref": "#/$defs/type"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "default": {},
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/type"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schema"
+          ],
+          "properties": {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z_]+\\.schema\\.json(#/.+)?$",
+              "description": "A kit schema, with a pointer into it."
+            }
+          }
+        }
+      ]
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "doc",
+        "args",
+        "result",
+        "errors",
+        "status"
+      ],
+      "properties": {
+        "doc": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arg"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/result"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "status": {
+          "enum": [
+            "available",
+            "planned"
+          ]
+        }
+      }
+    }
+  }
+}

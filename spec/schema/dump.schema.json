@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/dump.schema.json",
+  "title": "The JSON forms of dump and regions",
+  "x-schema-version": "0.1.0",
+  "description": "The result of `dump` and `regions` (SPEC R5). `region_dump` is the hex form of one region, `region_info` one row of the region list, `region_decoded` the decoded form: an object or a list whose keys are the fields of the pack's own dictionaries.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/region_dump"
+    },
+    {
+      "$ref": "#/$defs/region_decoded"
+    }
+  ],
+  "$defs": {
+    "kind": {
+      "enum": [
+        "structure",
+        "decoded",
+        "unused",
+        "zero",
+        "unknown"
+      ]
+    },
+    "region_dump": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "name",
+        "kind",
+        "format",
+        "offset",
+        "size",
+        "note",
+        "hex"
+      ],
+      "properties": {
+        "region": {
+          "type": "string",
+          "description": "Region key of the pack's fields.json."
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "format": {
+          "type": "string",
+          "description": "Format key of the pack's fields.json."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the offset is relative to when that is not the plain file."
+        },
+        "hex": {
+          "$ref": "common.schema.json#/$defs/hex_bytes"
+        }
+      }
+    },
+    "region_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "kind",
+        "format",
+        "offset",
+        "size",
+        "parent",
+        "space",
+        "note"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "format": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The region that contains it, null for a top-level region."
+        },
+        "space": {
+          "type": "string",
+          "description": "`file`, or the format key of the derived byte string the offset belongs to."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "region_decoded": {
+      "type": [
+        "object",
+        "array"
+      ],
+      "description": "Decoded values; the keys are those of the pack's records."
+    }
+  }
+}

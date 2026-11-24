@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/build_result.schema.json",
+  "title": "The JSON form of a built file",
+  "x-schema-version": "0.1.0",
+  "description": "What a build from defaults or an import returns (SPEC R3, R12, ADR 0018). `build_facts` is the value without the bytes; `build_result` adds them as lowercase hex in `data`.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/build_facts"
+    },
+    {
+      "$ref": "#/$defs/build_result"
+    }
+  ],
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "path",
+        "from",
+        "to",
+        "text"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "path": {
+          "type": "string"
+        },
+        "from": {
+          "description": "The value before; null for a secret."
+        },
+        "to": {
+          "description": "The value after; null for a secret."
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "description": "One ADR 0018 note."
+    },
+    "build_facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "sha256",
+        "notes"
+      ],
+      "properties": {
+        "bytes": {
+          "$ref": "#/$defs/count",
+          "description": "The number of bytes built."
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256",
+          "description": "Digest of the built bytes."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        },
+        "errors": {
+          "$ref": "#/$defs/count"
+        },
+        "warnings": {
+          "$ref": "#/$defs/count"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "findings.schema.json#/$defs/finding"
+          }
+        },
+        "check_failed": {
+          "type": "string",
+          "description": "Why the check could not run (only with force)."
+        }
+      }
+    },
+    "build_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "sha256",
+        "notes",
+        "data"
+      ],
+      "properties": {
+        "bytes": {
+          "$ref": "#/$defs/count",
+          "description": "The number of bytes built."
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256",
+          "description": "Digest of the built bytes."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        },
+        "errors": {
+          "$ref": "#/$defs/count"
+        },
+        "warnings": {
+          "$ref": "#/$defs/count"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "findings.schema.json#/$defs/finding"
+          }
+        },
+        "check_failed": {
+          "type": "string",
+          "description": "Why the check could not run (only with force)."
+        },
+        "data": {
+          "$ref": "common.schema.json#/$defs/hex_bytes",
+          "description": "The built file."
+        }
+      }
+    }
+  }
+}

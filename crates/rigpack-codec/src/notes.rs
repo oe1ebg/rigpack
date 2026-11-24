@@ -88,6 +88,25 @@ pub fn notes_json(notes: &[Note]) -> Value {
     Value::Array(notes.iter().map(Note::to_json).collect())
 }
 
+/// The facts of a built file as JSON (`build_facts` of `build_result.schema.json`): the number of bytes, their SHA-256
+/// and the notes.
+pub fn build_json(bytes: &[u8], notes: &[Note]) -> Value {
+    json!({
+        "bytes": bytes.len(),
+        "sha256": crate::format::walker::sha256_hex(bytes),
+        "notes": notes_json(notes),
+    })
+}
+
+/// The facts of a converted file as JSON (`convert.schema.json`): the keys of [`build_json`] plus the pack and the
+/// format of the target.
+pub fn convert_json(pack: &str, format: &str, bytes: &[u8], notes: &[Note]) -> Value {
+    let mut v = build_json(bytes, notes);
+    v["pack"] = json!(pack);
+    v["format"] = json!(format);
+    v
+}
+
 /// The summary of notes: every distinct text once, sorted; a text that occurs N > 1 times ends with ` (N entries)`.
 pub fn summary(notes: &[Note]) -> Vec<String> {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();

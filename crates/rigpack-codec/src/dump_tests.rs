@@ -424,3 +424,25 @@ fn dump_and_diff_walk_a_region_by_its_run_time_stride() {
         .collect();
     assert_eq!(at, [(17, 1, "demo_image.chan")]);
 }
+
+#[test]
+fn the_json_forms_of_dump_and_regions_follow_the_dump_schema() {
+    use rigpack_spec::schema::{validate, validate_def};
+    let (_, v) = views_of(&demo_image());
+    let rows = regions_json(demo_spec(), &v).unwrap();
+    for row in rows.as_array().unwrap() {
+        validate_def("dump.schema.json", "region_info", row, "row").unwrap();
+    }
+    let mut bad = rows[0].clone();
+    bad["kind"] = json!("other");
+    assert!(validate_def("dump.schema.json", "region_info", &bad, "row").is_err());
+    for key in region_keys(demo_spec(), &v) {
+        let d = find_region(demo_spec(), &v, &key).unwrap();
+        let j = dump_json(&d);
+        validate("dump.schema.json", &j, &key).unwrap();
+        validate_def("dump.schema.json", "region_dump", &j, &key).unwrap();
+    }
+    let mut upper = dump_json(&find_region(demo_spec(), &v, "settings").unwrap());
+    upper["hex"] = json!("AB");
+    assert!(validate_def("dump.schema.json", "region_dump", &upper, "x").is_err());
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/info.schema.json",
+  "title": "The JSON form of the facts of a file (info)",
+  "x-schema-version": "0.1.0",
+  "description": "What `info` returns (SPEC R5). An open object: a format may add facts of its own (and replace the standard ones). The standard ones are listed here and checked when present.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "description": "Format key of the pack's fields.json."
+    },
+    "layout": {
+      "type": "string"
+    },
+    "model_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The model code the file reports, if it has one."
+    },
+    "model_status": {
+      "enum": [
+        "verified",
+        "unverified",
+        "unknown",
+        null
+      ]
+    }
+  }
+}
