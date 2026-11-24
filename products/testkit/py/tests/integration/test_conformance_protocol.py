@@ -1,0 +1,105 @@
+"""The driver cases of the corpus through the fake radios and the shell's path (`_testkit._fake`).
+
+Each scenario is a list of recorded sessions. A live write plays them in order; the case's own `expect` says how it ends.
+The shell has no rate search and no rate change, so for those three cases the recorded outcome is not reachable: the test
+says what the shell does instead, and a new scenario that nobody listed fails.
+"""
+import pytest
+
+import rigpack_testkit as rk
+from rigpack_testkit import _testkit
+from corpus import (
+    CORPUS,
+    PACKS,
+    driver_scenarios,
+    driver_scenarios_in_manifest,
+    first_session,
+    sessions,
+)
+from support import validate
+
+fake = _testkit._fake
+SCENARIOS = driver_scenarios()
+NO_SHELL_PATH = {"rate_change", "rate_search_found", "rate_search_none"}
+SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH]
+READS = [c for c in SHELL_WRITE if first_session(*c)["image"]]
+
+EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4}
+
+
+def feed(pack, scenario):
+    s = sessions(pack, scenario)
+    return {"stream": s} if pack == "toyclone" else {"packet": s}
+
+
+def test_every_listed_scenario_is_collected():
+    assert SCENARIOS == driver_scenarios_in_manifest() != []
+    assert {p for p, _ in SCENARIOS} == set(PACKS)
+    assert {n for _, n in SCENARIOS} >= NO_SHELL_PATH
+    for pack, name in SCENARIOS:
+        assert sessions(pack, name), (pack, name)
+
+
+@pytest.mark.parametrize("case", SHELL_WRITE, ids=lambda c: f"{c[0]}/{c[1]}")
+def test_a_live_write_ends_as_the_case_records(case, tmp_path):
+    pack, name = case
+    meta = first_session(pack, name)
+    image = CORPUS / meta["image"]
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")), **feed(pack, name))
+    if pack == "toyclone":
+        args["port"] = "fake-port"
+    expect = meta["expect"]
+    if expect in ("ok", "unchanged"):
+        result, opens, sent = fake.write(str(image), **args)
+        assert result["kind"] == ("unchanged" if expect == "unchanged" else "written")
+        validate("machine_results.schema.json#/$defs/report", result)
+        assert opens >= 1 and sent
+        # the backup is read before the first write frame
+        paths = [p for p, _ in sent]
+        if "write" in paths:
+            assert paths.index("read") < paths.index("write")
+        assert list(backup.iterdir())
+        return
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), **args)
+    assert e.value.code == expect
+    assert e.value.exit_code == EXIT.get(expect, 1)
+    assert e.value.opens >= 1
+
+
+@pytest.mark.parametrize("case", READS, ids=lambda c: f"{c[0]}/{c[1]}")
+def test_a_read_of_the_first_session(case, tmp_path):
+    pack, name = case
+    meta = first_session(pack, name)
+    image = (CORPUS / meta["image"]).read_bytes()
+    model = rk.detect(image)["model"]
+    args = dict(model=model, out=str(tmp_path / "image"), backup_dir=str(tmp_path / "bk"), **feed(pack, name))
+    if pack == "toyclone":
+        args["port"] = "fake-port"
+    try:
+        result, opens, sent = fake.read(pack, **args)
+    except rk.DriverError as e:
+        # a refusal of the identity, or a machine that did not finish: the code is the one of the case
+        assert e.code in {"model-mismatch", "size-mismatch", "firmware-mismatch", "machine-failed"}, e
+        assert e.exit_code in (1, 4)
+        return
+    validate("machine_results.schema.json#/$defs/read", result)
+    assert result["kind"] == "read" and (tmp_path / "image").exists()
+    assert {p for p, _ in sent} == {"read"}
+
+
+@pytest.mark.parametrize("name", sorted(NO_SHELL_PATH))
+def test_the_shell_does_not_search_or_change_a_rate(name, tmp_path):
+    with pytest.raises(rk.RigpackError) as e:
+        fake.read(
+            "toyclone",
+            model="TC1A",
+            port="fake-port",
+            out=str(tmp_path / "image"),
+            backup_dir=str(tmp_path / "bk"),
+            **feed("toyclone", name),
+        )
+    assert e.value.exit_code == 1
+    assert e.value.opens == 1

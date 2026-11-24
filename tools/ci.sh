@@ -95,15 +95,17 @@ step "dependency policy (cargo-deny, deny.toml)"
 if [ -f Cargo.toml ] && [ -f deny.toml ] && cargo deny --version >/dev/null 2>&1; then cargo deny check; else skip "no Cargo workspace or cargo-deny not installed (just dev-tools)"; fi
 
 step "python"
-if [ -d crates/rigpack-py ]; then
-  uv run --project crates/rigpack-py maturin develop --release -m crates/rigpack-py/Cargo.toml
+if [ -d products/testkit/py ]; then
+  # the test product's wheel (ADR 0024), in the project environment, in debug mode (the tests are fast either way). The
+  # feature `fake-radios` puts the recorded radios behind `_fake`; only the tests turn it on, never a wheel for use
+  uv run --project products/testkit/py maturin develop -m products/testkit/py/Cargo.toml --features fake-radios
   if [ "$COVERAGE" = 1 ]; then
-    # the pure-Python package of crates/rigpack-py is measured. Its data joins the tools' in coverage/ (parallel mode)
+    # the pure-Python package rigpack_testkit is measured. Its data joins the tools' in coverage/ (parallel mode)
     if [ "$INTEGRATION" = 1 ]; then SEL=(); else SEL=(-m "not integration"); fi
-    COVERAGE_FILE="$PWD/coverage/.coverage" uv run --project crates/rigpack-py python -m coverage run --rcfile=crates/rigpack-py/pyproject.toml --parallel-mode -m pytest crates/rigpack-py/tests -q ${SEL[@]+"${SEL[@]}"}
+    COVERAGE_FILE="$PWD/coverage/.coverage" uv run --project products/testkit/py python -m coverage run --rcfile=products/testkit/py/pyproject.toml --parallel-mode -m pytest products/testkit/py/tests -q ${SEL[@]+"${SEL[@]}"}
   else
-    uv run --project crates/rigpack-py pytest crates/rigpack-py/tests -m "not integration"
-    if [ "$INTEGRATION" = 1 ]; then uv run --project crates/rigpack-py pytest crates/rigpack-py/tests -m integration; fi
+    uv run --project products/testkit/py pytest products/testkit/py/tests -m "not integration"
+    if [ "$INTEGRATION" = 1 ]; then uv run --project products/testkit/py pytest products/testkit/py/tests -m integration; fi
   fi
 else skip "no Python binding yet"; fi
 if [ "$COVERAGE" = 1 ] && [ -d tools/tests ]; then uv run --group dev tools/check_coverage.py --python; fi

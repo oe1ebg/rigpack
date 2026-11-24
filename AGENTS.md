@@ -16,13 +16,13 @@ Read it before you start. `SPEC.notes.md` is the decision log: append to it, nev
 ```
 spec/            schemas (spec/schema/) and docs generator
 conformance/     synthetic fixtures and fake-radio transcripts shared by every implementation
-crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rigpack-io, rigpack-cli,
+crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rigpack-io, rigpack-cli, rigpack-py,
                  and rigpack-conformance (dev-only, never published). rigpack-cli has the file subcommands and
                  the radio subcommands ports, read, write and capture decode, and the mcp subcommand (the MCP server); only identify is a stub that returns exit code 2
-                 planned: rigpack-py, rigpack-wasm
+                 planned: rigpack-wasm
 packages/        planned (K3): pnpm workspace rigpack-js, rigpack-ui
 packs/           synthetic packs: toyclone, toypacket
-products/        planned (K4): testkit, the test product (never released)
+products/        testkit/py: the test product's Python wheel (never released); the rest of testkit is planned (K4)
 tools/           repo-internal scripts and their tests
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```

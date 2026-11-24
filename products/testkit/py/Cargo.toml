@@ -1,0 +1,35 @@
+[package]
+name = "rigpack-testkit-py"
+description = "The test product of rigpack's Python binding (ADR 0024): toyclone and toypacket behind rigpack-py, built into the wheel rigpack-testkit with maturin. Never released"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "_testkit"
+crate-type = ["cdylib"]
+# a pyo3 extension module links against the interpreter that loads it: maturin builds it; `cargo test` must not try to
+# link a test binary (the Python tests are the tests, tests/)
+test = false
+doctest = false
+
+[features]
+# fake radios behind the module's `_fake` submodule, for the Python tests only. Off by default, not enabled in
+# pyproject.toml: a wheel for anything but tests is built without it (docs/DEVELOPMENT.md). tools/ci.sh turns it on
+fake-radios = ["dep:rigpack-io"]
+# integration tier (SPEC R16); lets `cargo test --workspace --features integration` resolve in every member
+integration = []
+
+[dependencies]
+rigpack-codec = { path = "../../../crates/rigpack-codec" }
+rigpack-cli = { path = "../../../crates/rigpack-cli", features = ["usb"] }
+rigpack-py = { path = "../../../crates/rigpack-py" }
+rigpack-pack-toyclone = { path = "../../../packs/toyclone" }
+rigpack-pack-toypacket = { path = "../../../packs/toypacket" }
+rigpack-io = { path = "../../../crates/rigpack-io", optional = true }
+serde_json.workspace = true
+pyo3.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"

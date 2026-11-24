@@ -44,3 +44,8 @@ hooks:
 # run every pre-commit hook on all files
 pre-commit:
     uvx pre-commit run --all-files
+
+# build the test product's Python wheel into its environment and run both Python tiers (ADR 0024)
+py:
+    uv run --project products/testkit/py maturin develop -m products/testkit/py/Cargo.toml --features fake-radios
+    uv run --project products/testkit/py pytest products/testkit/py/tests

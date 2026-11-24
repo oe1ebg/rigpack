@@ -1,0 +1,266 @@
+//! The radio operations of the binding: `ports`, `read` and `write` (decision D1 of ADR 0024).
+//!
+//! Each one runs in-process as the product's own command line command with `--json`, through `rigpack_cli::run_with`. That
+//! is the shell's path through the one public driver and its one session loop. Python gets the JSON result, and no
+//! machine, no frame and no way to send bytes. The argument vector is built only from the typed parameters below and
+//! from a fixed list of option names: no Python value becomes a free argument, a subcommand name or an option that is
+//! not listed here.
+
+use std::path::PathBuf;
+
+use pyo3::prelude::*;
+use rigpack_cli::{run_with, RadioIo};
+use serde_json::Value;
+
+use crate::api::{guard, product};
+use crate::convert::to_py;
+use crate::errors::{radio_error, request};
+
+/// The exit codes of the shell (`rigpack_cli`): a usage error, a read-back that differs, a refusal.
+const USAGE: u8 = 2;
+const DIFFERENT: u8 = 3;
+const REFUSAL: u8 = 4;
+
+/// What a command returned: its exit code and the two streams as text.
+struct Ran {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+/// The options of the commands, the only ones this module passes.
+mod opt {
+    pub const JSON: &str = "--json";
+    pub const PORT: &str = "--port";
+    pub const RADIO: &str = "--radio";
+    pub const MODEL: &str = "--model";
+    pub const OUT: &str = "--out";
+    pub const BACKUP_DIR: &str = "--backup-dir";
+    pub const FORCE: &str = "--force";
+    pub const LIVE: &str = "--live";
+    pub const ALL_BLOCKS: &str = "--all-blocks";
+}
+
+fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
+    let product = product(py)?;
+    let mut args = vec![product.name.to_owned()];
+    args.extend(tail);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_with(product, &args, io, &mut out, &mut err);
+    Ok(Ran {
+        code,
+        out: String::from_utf8_lossy(&out).into_owned(),
+        err: String::from_utf8_lossy(&err).into_owned(),
+    })
+}
+
+/// The JSON values of the lines of stdout.
+fn lines(ran: &Ran) -> Vec<Value> {
+    ran.out
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// The error of a command that did not end with 0.
+fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
+    let json = lines(ran).into_iter().next();
+    let code = json
+        .as_ref()
+        .and_then(|v| v.get("code"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let text = json
+        .as_ref()
+        .and_then(|v| v.get("message"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| ran.err.trim().to_owned());
+    let text = if text.is_empty() {
+        format!("the command ended with exit code {}", ran.code)
+    } else {
+        text
+    };
+    match ran.code {
+        USAGE => request(py, text),
+        DIFFERENT | REFUSAL => radio_error(py, "driver", text, code, ran.code),
+        // exit 1: nothing was opened or the open failed (no driver code, or an I/O code), else the driver ended it
+        _ => match code.as_deref() {
+            None | Some("io") => radio_error(py, "transport", text, code, ran.code),
+            Some(_) => radio_error(py, "driver", text, code, ran.code),
+        },
+    }
+}
+
+/// The one JSON result of a command, or its error.
+fn one<'py>(py: Python<'py>, ran: Ran) -> PyResult<Bound<'py, PyAny>> {
+    if ran.code != 0 {
+        return Err(failure(py, &ran));
+    }
+    let mut all = lines(&ran);
+    if all.len() != 1 {
+        return Err(crate::errors::internal(
+            py,
+            format!("expected one result, got {}", all.len()),
+        ));
+    }
+    to_py(py, &all.remove(0))
+}
+
+/// The serial ports of the machine.
+pub fn ports_with<'py>(py: Python<'py>, io: &mut RadioIo) -> PyResult<Bound<'py, PyAny>> {
+    let ran = execute(py, vec!["ports".into(), opt::JSON.into()], io)?;
+    if ran.code != 0 {
+        return Err(failure(py, &ran));
+    }
+    let rows = Value::Array(lines(&ran));
+    to_py(py, &rows)
+}
+
+/// What `read` needs, as typed values.
+pub struct ReadArgs<'a> {
+    pub radio: &'a str,
+    pub model: &'a str,
+    pub port: Option<&'a str>,
+    pub out: Option<&'a std::path::Path>,
+    pub backup_dir: Option<&'a std::path::Path>,
+    pub force: bool,
+}
+
+fn text<'a>(py: Python<'_>, p: &'a std::path::Path, what: &str) -> PyResult<&'a str> {
+    p.to_str()
+        .ok_or_else(|| request(py, format!("{what}: the path is not valid text")))
+}
+
+/// Read the radio into the file `out`.
+pub fn read_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &ReadArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let Some(out) = a.out else {
+        return Err(request(
+            py,
+            "read needs out: the file to write the image to",
+        ));
+    };
+    let mut tail: Vec<String> = vec![
+        "read".into(),
+        opt::JSON.into(),
+        opt::RADIO.into(),
+        a.radio.into(),
+        opt::MODEL.into(),
+        a.model.into(),
+        opt::OUT.into(),
+        text(py, out, "out")?.into(),
+    ];
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    if let Some(d) = a.backup_dir {
+        tail.extend([opt::BACKUP_DIR.into(), text(py, d, "backup_dir")?.into()]);
+    }
+    if a.force {
+        tail.push(opt::FORCE.into());
+    }
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// What `write` needs, as typed values.
+pub struct WriteArgs<'a> {
+    pub path: &'a std::path::Path,
+    pub radio: Option<&'a str>,
+    pub port: Option<&'a str>,
+    pub live: bool,
+    pub backup_dir: Option<&'a std::path::Path>,
+    pub all_blocks: bool,
+}
+
+/// Write the image `path` to the radio: a dry run unless `live`.
+pub fn write_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &WriteArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec!["write".into(), opt::JSON.into()];
+    if let Some(r) = a.radio {
+        tail.extend([opt::RADIO.into(), r.into()]);
+    }
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    if a.live {
+        tail.push(opt::LIVE.into());
+    }
+    if let Some(d) = a.backup_dir {
+        tail.extend([opt::BACKUP_DIR.into(), text(py, d, "backup_dir")?.into()]);
+    }
+    if a.all_blocks {
+        tail.push(opt::ALL_BLOCKS.into());
+    }
+    // the image comes last, after a `--`: a path that starts with a dash is still a path
+    tail.push("--".into());
+    tail.push(text(py, a.path, "path")?.into());
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// The serial ports of the machine (the system's transports).
+#[pyfunction]
+#[pyo3(signature = ())]
+pub fn ports(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    guard(py, || ports_with(py, &mut RadioIo::system()))
+}
+
+/// Read the radio `radio` (model `model`) into the file `out`; its backup goes to `backup_dir` or the product's
+/// default folder.
+#[pyfunction]
+#[pyo3(signature = (radio, *, model, port=None, out=None, backup_dir=None, force=false))]
+pub fn read<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    port: Option<&str>,
+    out: Option<PathBuf>,
+    backup_dir: Option<PathBuf>,
+    force: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = ReadArgs {
+            radio,
+            model,
+            port,
+            out: out.as_deref(),
+            backup_dir: backup_dir.as_deref(),
+            force,
+        };
+        read_with(py, &mut RadioIo::system(), &args)
+    })
+}
+
+/// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
+/// backup first and reads back after.
+#[pyfunction]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false))]
+pub fn write<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    radio: Option<&str>,
+    port: Option<&str>,
+    live: bool,
+    backup_dir: Option<PathBuf>,
+    all_blocks: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = WriteArgs {
+            path: &path,
+            radio,
+            port,
+            live,
+            backup_dir: backup_dir.as_deref(),
+            all_blocks,
+        };
+        write_with(py, &mut RadioIo::system(), &args)
+    })
+}

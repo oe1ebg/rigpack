@@ -218,11 +218,11 @@ shell-layer seed (R12, channels and settings get/set).
 The result and binding-API schemas of jayt, generalised (SPEC R3, R12), and the structure of its command line (SPEC
 R13). Part 1 of K3 is the schemas and the binding API dictionary; part 2 is the CLI library `rigpack-cli` with the file
 subcommands; part 3 is its radio subcommands `ports`, `read`, `write` and `capture decode`; part 4 is its MCP server (five
-files). The bindings, `identify` and the UI follow.
+files); part 5 is the Python binding `rigpack-py` with the test product's wheel (29 files). The wasm binding, `identify` and the UI follow.
 
 - **Source:** jayt at commit `a781aa1`.
 - **Method:** the factory's seed-source input, read-only: read-only copies of the jayt files at that commit (nine
-  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2, eight files of `crates/jayt-cli` in part 3, five files of `crates/jayt-cli` in part 4). No history was copied and no jayt
+  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2, eight files of `crates/jayt-cli` in part 3, five files of `crates/jayt-cli` in part 4, 29 files of `crates/jayt-py` in part 5). No history was copied and no jayt
   tree was written. Only the shape of each file was kept. The schemas were rewritten around
   the kit's own results (`rigpack-codec`, `rigpack-io`); each has `x-schema-version` 0.1.0 and a row in
   `spec/schema/versions.json`.
@@ -258,9 +258,49 @@ files). The bindings, `identify` and the UI follow.
 | `crates/jayt-cli/src/mcp_tests.rs` | `crates/rigpack-cli/src/mcp_tests.rs` | The idea of unit tests for the flags, the tool tables, the schemas and the argument checks. The tests are new and use no fixture. |
 | `crates/jayt-cli/src/mcp_write_tests.rs` | `crates/rigpack-cli/src/mcp_write_tests.rs` | The idea of unit tests for the plan table and the order of the checks of `radio_write`. The tests are new; a counting `RadioIo` shows that no refusal opens anything. |
 | `crates/jayt-cli/tests/mcp.rs` | `crates/rigpack-cli/tests/integration/mcp.rs` | The shape of a full stdio session. The sessions run in process through `mcp_with` over the synthetic fixtures and the fake radios of `conformance/`; every result is validated against the MCP result schema. |
+| `crates/jayt-py/Cargo.toml` | `crates/rigpack-py/Cargo.toml`, `products/testkit/py/Cargo.toml` | Split in two: a library crate over the static `Product` of a product, and the `cdylib` `_testkit` of the test product (`test = false`). Both set `unsafe_code = "deny"`, the one place where the workspace `forbid` is lifted. The dependency is `rigpack-cli`, not a core crate. The feature `fake-radios` of the testkit crate is off by default. |
+| `crates/jayt-py/pyproject.toml` | `products/testkit/py/pyproject.toml` | The distribution `rigpack-testkit`: maturin 1.15.0, a static version equal to the workspace version, no `serial` extra, no publish configuration, a dev group with pytest, coverage and jsonschema. |
+| `crates/jayt-py/README.md` | left out | See the list below. |
+| `crates/jayt-py/python/jayt/__init__.py` | `products/testkit/py/python/rigpack_testkit/__init__.py` | A re-export with a fixed `__all__`: the 11 available dictionary functions, `ports`, `read`, `write`, the exception classes and `__version__`. |
+| `crates/jayt-py/python/jayt/_jayt.pyi` | `products/testkit/py/python/rigpack_testkit/_testkit.pyi` | Typed stubs of exactly the exported names; a unit test compares them with the native signatures. |
+| `crates/jayt-py/python/jayt/errors.py` | `crates/rigpack-py/src/errors.rs` | One base class and one subclass per `error_kinds` entry, made at module init in Rust with a `kind` attribute; `offset` and `region` on parse errors, `code` and `exit_code` on driver and transport errors. |
+| `crates/jayt-py/python/jayt/serial.py` | left out | See the list below. |
+| `crates/jayt-py/python/jayt/py.typed` | `products/testkit/py/python/rigpack_testkit/py.typed` | An empty marker file. |
+| `crates/jayt-py/src/api.rs` | `crates/rigpack-py/src/api.rs`, `crates/rigpack-py/src/radio.rs` | The file functions run the codec of the kit that the product compiled and convert plain data; the planned functions and the radio-specific ones are left out. `ports`, `read` and `write` are new: they run as the own commands of the product through `rigpack_cli::run_with` and return their JSON results. |
+| `crates/jayt-py/src/convert.rs` | `crates/rigpack-py/src/convert.rs` | Plain Python data to and from JSON values; adds the bytes-like argument rule (`bytes`, `bytearray`, `memoryview`). |
+| `crates/jayt-py/src/error.rs` | `crates/rigpack-py/src/errors.rs` | The mapping of the codec errors to the exception classes. |
+| `crates/jayt-py/src/lib.rs` | `crates/rigpack-py/src/lib.rs`, `products/testkit/py/src/lib.rs`, `products/testkit/py/src/fake.rs` | `init(module, product)` in the library, and the `#[pymodule]` with one static product in the testkit crate. The fake radios of the tests come only from the module `fake`, compiled with the feature `fake-radios`. |
+| `crates/jayt-py/src/machines.rs` | left out | See the list below. |
+| `crates/jayt-py/tests/conftest.py` | `products/testkit/py/tests/conftest.py` | Puts the test support on the path. |
+| `crates/jayt-py/tests/contract.py` | `products/testkit/py/tests/support.py` | Rewritten: the dictionary has no samples, so the inputs are made in memory by the fixture generators of the repository and the results are validated against the kit schemas. |
+| `crates/jayt-py/tests/support.py` | `products/testkit/py/tests/support.py` | The helpers shared by both tiers, rewritten around the synthetic packs. |
+| `crates/jayt-py/tests/integration/conftest.py` | `products/testkit/py/tests/integration/conftest.py` | Marks every test of the folder `integration`. |
+| `crates/jayt-py/tests/integration/corpus.py` | `products/testkit/py/tests/integration/corpus.py` | The corpus lists come from `conformance/MANIFEST.json` and from the directories, and must agree. |
+| `crates/jayt-py/tests/integration/test_conformance_check.py` | `products/testkit/py/tests/integration/test_conformance_files.py` | The check mutants run in the file test, with the recorded findings. |
+| `crates/jayt-py/tests/integration/test_conformance_files.py` | `products/testkit/py/tests/integration/test_conformance_files.py`, `products/testkit/py/tests/integration/test_conformance_convert.py` | Per fixture: detect, the two exports against their sidecars, the lossless round trip. The convert cases are a file of their own. |
+| `crates/jayt-py/tests/integration/test_conformance_protocol.py` | `products/testkit/py/tests/integration/test_conformance_protocol.py` | The driver cases run through `_fake.read` and `_fake.write` and end as the case records; no machine runs in Python. |
+| `crates/jayt-py/tests/integration/test_sdist_standalone.py` | left out | See the list below. |
+| `crates/jayt-py/tests/integration/test_settings_enum.py` | left out | See the list below. |
+| `crates/jayt-py/tests/unit/test_contract.py` | `products/testkit/py/tests/unit/test_package.py` | The contract checks against `binding_api.json`: the available functions are exported and the planned ones are not. |
+| `crates/jayt-py/tests/unit/test_documents.py` | `products/testkit/py/tests/unit/test_files.py` | Documents, YAML and the plain-data conversion; the tests are new and data-free. |
+| `crates/jayt-py/tests/unit/test_files.py` | `products/testkit/py/tests/unit/test_files.py` | Every file function over inputs made in memory. The tests of the radio arguments are new (`products/testkit/py/tests/unit/test_radio.py`). |
+| `crates/jayt-py/tests/unit/test_machines.py` | left out | See the list below. |
+| `crates/jayt-py/tests/unit/test_package.py` | `products/testkit/py/tests/unit/test_package.py` | Layout, version, exported names, stubs, the source rules of the two crates and the gate of the fake radios. |
+| `crates/jayt-py/tests/unit/test_serial.py` | left out | See the list below. |
 
 ### Left out
 
+- The protocol machines of the seed's Python binding (`crates/jayt-py/src/machines.rs`, `tests/unit/test_machines.py`) and its
+  Python serial loop (`python/jayt/serial.py`, `tests/unit/test_serial.py`) with the `serial` extra and pyserial: Python
+  gets the results of `ports`, `read` and `write` from the path of the shell, never a machine or a frame, so there is
+  one session loop (ADR 0024). The machines stay for the wasm binding.
+- The radio-specific functions of the seed's binding (the command description, the tone tables, the per-radio link
+  settings) and every function that the dictionary marks `planned`: they are absent, not stubs.
+- `tests/integration/test_sdist_standalone.py`: the test product is never released, and its path dependencies are
+  outside its folder (sdist standalone).
+- `tests/integration/test_settings_enum.py`: the settings functions are planned.
+- `README.md` of the seed's binding: the test product has no readme.
+- `identify` in Python: it follows after the identify change (`Driver::identify`) has merged.
 - The lookup, channels and settings tools of the MCP server (`dict_lookup`, `dict_search`, `command_describe`,
   `channels_get`, `settings_get`, `channels_set`, `channels_delete`, `settings_set`, `spec_version`): they are planned
   with the document edit operations.
