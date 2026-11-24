@@ -1,6 +1,6 @@
 # 0016. Table edits, references and derived values
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-24)
 **Date:** 2026-11-24
 
 ## Context

@@ -39,7 +39,7 @@ def test_adr_0014_is_accepted_and_0008_is_marked_superseded():
     index = read('docs/adr/README.md').splitlines()
     row14 = next(line for line in index if line.startswith('| [0014]'))
     row8 = next(line for line in index if line.startswith('| [0008]'))
-    assert '| accepted |' in row14
+    assert '| accepted' in row14
     assert 'superseded by 0014' in row8
     adr8 = read('docs/adr/0008-pack-interface.md')
     status = next(line for line in adr8.splitlines() if line.startswith('**Status:**'))
@@ -52,7 +52,7 @@ def test_adr_0014_is_accepted_and_0008_is_marked_superseded():
 
 def test_status_lives_in_the_spec_verdict_only():
     verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
-    assert 'K1 done' in verdict and 'K2 code delivered on the open PR stack' in verdict
+    assert 'K1 done' in verdict and 'K2 done in rigpack' in verdict
     assert '**Status:**' not in read('AGENTS.md')
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
@@ -124,6 +124,50 @@ def test_adr_0015_is_accepted_and_0013_is_marked_superseded_in_part():
     assert 'superseded in part by' in after[:300] and name15 in after[:300]
     # the decision text of 0013 is unchanged: only the two notes were added
     out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/0013-usb-transport.md'], cwd=ROOT,
+                         capture_output=True, text=True, encoding='utf-8')
+    removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
+    assert all(line.startswith('-**Status:** accepted') for line in removed), removed
+
+
+def _check_adr_accepted_2026_11_24(name, title):
+    adr = read('docs/adr/' + name)
+    assert adr.startswith('# %s\n\n**Status:** accepted (owner, 2026-11-24)\n**Date:** 2026-11-24\n' % title)
+    for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
+        assert '\n%s\n' % heading in adr, heading
+    row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [%s]' % name[:4]))
+    assert row.endswith('| accepted | 2026-11-24 |') and name in row
+    out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + name], cwd=ROOT,
+                         capture_output=True, text=True, encoding='utf-8')
+    removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
+    assert all(line.startswith('-**Status:** proposed') for line in removed), removed
+    return adr
+
+
+def test_adr_0016_is_accepted():
+    _check_adr_accepted_2026_11_24('0016-table-edits-references-and-derived-values.md',
+                                   '0016. Table edits, references and derived values')
+
+
+def test_adr_0018_is_accepted():
+    _check_adr_accepted_2026_11_24('0018-conversion-with-notes-and-build-from-defaults.md',
+                                   '0018. Conversion with notes and build from defaults or a template')
+
+
+def test_adr_0017_is_accepted_and_0014_is_marked_superseded_in_part():
+    name17 = '0017-live-get-and-set-through-the-driver.md'
+    adr17 = _check_adr_accepted_2026_11_24(name17, '0017. Live get and live set through the driver')
+    assert '0014-driver-pack-trait-and-rule-order.md' in adr17
+    name14 = '0014-driver-pack-trait-and-rule-order.md'
+    adr14 = read('docs/adr/' + name14)
+    status = next(line for line in adr14.splitlines() if line.startswith('**Status:**'))
+    assert status.startswith('**Status:** accepted') and 'superseded in part by' in status and name17 in status
+    anchor = adr14.index('Option 1. `rigpack_proto::DriverPack`')
+    before = adr14[max(0, anchor - 400):anchor]
+    for needle in ('superseded in part by', name17, 'live_get_machine', 'live_set_machine'):
+        assert needle in before, needle
+    row14 = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [0014]'))
+    assert 'superseded in part by 0017' in row14
+    out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + name14], cwd=ROOT,
                          capture_output=True, text=True, encoding='utf-8')
     removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
     assert all(line.startswith('-**Status:** accepted') for line in removed), removed
