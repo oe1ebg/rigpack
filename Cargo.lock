@@ -406,6 +406,7 @@ dependencies = [
  "rigpack-codec",
  "rigpack-conformance",
  "rigpack-io",
+ "rigpack-pack-toypacket",
  "rigpack-proto",
  "rigpack-spec",
  "serde_json",

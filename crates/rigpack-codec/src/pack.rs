@@ -180,11 +180,82 @@ impl Kit {
                     )));
                 }
             }
+            self.validate_defaults(*p)?;
+            self.validate_conversions(*p)?;
             schema::validate(
                 "pack.schema.json",
                 &p.descriptor(),
                 &format!("the descriptor of pack {}", p.id()),
             )?;
+        }
+        Ok(())
+    }
+
+    /// Every `default` of a field encodes through the field's type, lies inside its range and, for an enum, names a
+    /// value of the enum.
+    fn validate_defaults(&self, p: &dyn Pack) -> Result<()> {
+        let codec = p.codec();
+        for f in &p.spec().fields {
+            let Some(v) = &f.default else { continue };
+            let bad = |why: String| {
+                Err(Error::Spec(format!(
+                    "pack {}: field {}: default {why}",
+                    p.id(),
+                    f.key
+                )))
+            };
+            if matches!(f.ty.as_str(), "record" | "union") {
+                return bad(format!("is not supported for a field of type {}", f.ty));
+            }
+            if let (Some(r), Some(n)) = (&f.range, v.as_f64()) {
+                let lo = r.get("min").and_then(Value::as_f64);
+                let hi = r.get("max").and_then(Value::as_f64);
+                if lo.is_some_and(|m| n < m) || hi.is_some_and(|m| n > m) {
+                    return bad(format!("{v} is outside the range of the field"));
+                }
+            }
+            let mut buf = vec![0u8; f.offset + f.size + 64];
+            if let Err(e) = codec.encode_field(f, v, &mut buf, 0) {
+                return bad(format!("{v} does not encode: {e}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The source format of every conversion rule exists, and the source paths name fields of the source pack, when
+    /// the source pack is in the kit.
+    fn validate_conversions(&self, p: &dyn Pack) -> Result<()> {
+        for r in &p.spec().conversions {
+            let Some(src) = self.pack(&r.source.pack) else {
+                continue;
+            };
+            let bad = |why: String| {
+                Err(Error::Spec(format!(
+                    "pack {}: conversion rule {}: {why}",
+                    p.id(),
+                    r.key
+                )))
+            };
+            let sspec = src.spec();
+            if sspec.format(&r.source.format).is_none() {
+                return bad(format!(
+                    "pack {} has no format {}",
+                    r.source.pack, r.source.format
+                ));
+            }
+            for m in &r.fields {
+                let last = m.from.rsplit('.').next().unwrap_or(&m.from);
+                if !sspec.fields.iter().any(|f| {
+                    f.doc_key
+                        .as_deref()
+                        .is_some_and(|k| k.rsplit('.').next() == Some(last))
+                }) {
+                    return bad(format!(
+                        "source path {} is no document key of pack {}",
+                        m.from, r.source.pack
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -218,7 +289,10 @@ impl Kit {
         Ok((p, f, d))
     }
 
-    fn format_of(&self, parsed: &Parsed) -> Result<(&'static dyn Pack, &'static dyn Format)> {
+    pub(crate) fn format_of(
+        &self,
+        parsed: &Parsed,
+    ) -> Result<(&'static dyn Pack, &'static dyn Format)> {
         let d = parsed.detected();
         let p = self
             .pack(&d.pack)

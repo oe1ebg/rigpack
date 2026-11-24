@@ -255,6 +255,40 @@ pub struct TcProbeWrite;
 /// The TC-1 whose probe emits a `Configure` before its ident.
 pub struct TcProbeConfigure;
 
+/// The TC-1 whose write factory panics: it shows that the driver never asks for a write machine.
+pub struct TcNoWrite;
+
+/// The TC-1 whose `protocol.json` text is not JSON: its plan cannot be parsed.
+pub struct TcBadPlan;
+
+impl GatePack for TcBadPlan {
+    const ID: &'static str = TcGate::ID;
+    const PROTOCOL: &'static str = "not json";
+    const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+    const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
+}
+
+impl DriverPack for TcBadPlan {
+    fn identity(image: &[u8]) -> Option<Identity> {
+        TcGate::identity(image)
+    }
+    fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        TcGate::read_machine(identity)
+    }
+    fn write_machine(
+        identity: &Identity,
+        image: ApprovedImage,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        TcGate::write_machine(identity, image)
+    }
+    fn session(identity: &Identity) -> Session<'_> {
+        TcGate::session(identity)
+    }
+    fn regions(identity: &Identity) -> &'static [Region] {
+        TcGate::regions(identity)
+    }
+}
+
 /// A machine whose every batch goes through `twist`.
 struct Twisted {
     inner: Box<dyn Machine>,
@@ -389,6 +423,14 @@ pack!(
     TcUndeclaredRate,
     |_: &Identity| read_rate().map(Twisted::boxed(undeclared_configure)),
     |_: &Identity, image| write_rate(image).map(Twisted::boxed(undeclared_configure)),
+    TcGate::probe_machine
+);
+pack!(
+    TcNoWrite,
+    TcGate::read_machine,
+    |_: &Identity, _: ApprovedImage| -> Result<Box<dyn Machine>, ProtoError> {
+        panic!("the write factory must not be called")
+    },
     TcGate::probe_machine
 );
 pack!(

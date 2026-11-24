@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/conversion.schema.json",
+  "title": "spec/conversion.json",
+  "x-schema-version": "0.1.0",
+  "description": "Conversion rules of a target pack: how the plain document of a file of another format (a source pack and format) becomes a document of a format of this pack. A rule lives in the target pack. Notes never block a conversion; only a refuse entry ends it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "rules",
+    "schema_version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "spec_version": {
+      "type": "string"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+|\\[\\])*$",
+      "description": "A document path: dotted keys; `[]` stands for every entry of a list (one level)."
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "source",
+        "target",
+        "fields"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "doc": {
+          "type": "string"
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pack",
+            "format"
+          ],
+          "properties": {
+            "pack": {
+              "type": "string",
+              "description": "Id of the source pack."
+            },
+            "format": {
+              "$ref": "common.schema.json#/$defs/key"
+            }
+          }
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Format of this pack that the rule builds."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "to_path"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/path",
+                "description": "Path in the plain document of the source."
+              },
+              "to": {
+                "$ref": "common.schema.json#/$defs/key",
+                "description": "Key of the target field (fields.json) that types the value: range, enum, text size."
+              },
+              "to_path": {
+                "$ref": "#/$defs/path",
+                "description": "Path in the target document; its last key is the doc_key of the target field."
+              },
+              "enum_map": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Source enum name -> target enum name."
+              },
+              "replacement": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1,
+                "description": "Text: the character that stands for a character the target cannot hold (default: the character is removed)."
+              },
+              "multiply": {
+                "type": "integer",
+                "description": "Numbers: the factor between the unit of the source and the unit of the target."
+              }
+            }
+          }
+        },
+        "filters": {
+          "type": "array",
+          "description": "Entries of a source list that are left out.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "equals"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/path",
+                "description": "A path with one `[]`: the entries whose field equals the value are dropped."
+              },
+              "equals": true
+            }
+          }
+        },
+        "ignore": {
+          "type": "array",
+          "description": "Source paths that the rule leaves out on purpose (no field-missing note).",
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        },
+        "refuse": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "out-of-range",
+                  "enum-unmapped",
+                  "text-charset",
+                  "text-truncated",
+                  "field-missing",
+                  "entry-dropped",
+                  "defaulted"
+                ]
+              },
+              "path": {
+                "$ref": "#/$defs/path",
+                "description": "Limit the refusal to the notes of this path (a `[]` matches any index)."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

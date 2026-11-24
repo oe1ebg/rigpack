@@ -121,6 +121,11 @@ pub fn machine(seq: &Value) -> Box<dyn Machine> {
                     file(inputs["image"].as_str().unwrap()),
                 )
                 .unwrap();
+            let approved = if inputs["all_blocks"] == true {
+                approved.all_blocks()
+            } else {
+                approved
+            };
             Box::new(clone_write(approved).unwrap())
         }
         "live_get" => {

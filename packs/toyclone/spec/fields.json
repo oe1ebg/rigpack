@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.4",
+ "schema_version": "0.1.5",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -65,7 +65,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "build_from_defaults": true
   },
   {
    "key": "tc_container",
@@ -129,7 +130,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "build_from_defaults": true
   }
  ],
  "regions": [
@@ -264,7 +266,8 @@
      "capture"
     ],
     "doc": "A made-up counter that ticks while the toy radio idles."
-   }
+   },
+   "fill": "0x00"
   },
   {
    "key": "tc_image.vendor",
@@ -280,7 +283,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "fill": "0x00"
   },
   {
    "key": "tc_image.channels_b",
@@ -329,7 +333,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "fill": "0x00"
   },
   {
    "key": "tc_image.vendor_b",
@@ -345,7 +350,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "fill": "0x00"
   },
   {
    "key": "tc_container.header",
@@ -380,7 +386,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "fill": "0x00"
   },
   {
    "key": "tc_container.image",
@@ -515,7 +522,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "TCIM"
   },
   {
    "key": "tc.header.model_code",
@@ -528,7 +536,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default_param": "model"
   },
   {
    "key": "tc.header.firmware",
@@ -542,7 +551,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "1.01"
   },
   {
    "key": "tc.header.beep",
@@ -556,7 +566,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": true
   },
   {
    "key": "tc.header.backlight",
@@ -571,7 +582,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "low"
   },
   {
    "key": "tc.header.serial",
@@ -584,7 +596,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.header.build",
@@ -597,7 +610,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.bitmaps.used",
@@ -612,7 +626,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": []
   },
   {
    "key": "tc.bitmaps.skip",
@@ -627,7 +642,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": []
   },
   {
    "key": "tc.settings.lock_code",
@@ -642,7 +658,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.settings.squelch",
@@ -659,7 +676,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 3
   },
   {
    "key": "tc.settings.step",
@@ -675,7 +693,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 12500
   },
   {
    "key": "tc.settings.scan_count",
@@ -703,7 +722,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": []
   },
   {
    "key": "tc.settings.timeout",
@@ -718,7 +738,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 600
   },
   {
    "key": "tc.settings.title",
@@ -732,7 +753,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": ""
   },
   {
    "key": "tc.channel_a.rx",
@@ -747,7 +769,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.channel_a.offset",
@@ -762,7 +785,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.channel_a.mode",
@@ -777,7 +801,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "FM"
   },
   {
    "key": "tc.channel_a.high_power",
@@ -791,7 +816,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": false
   },
   {
    "key": "tc.channel_a.scramble",
@@ -805,7 +831,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": false
   },
   {
    "key": "tc.channel_a.busy_lock",
@@ -819,7 +846,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": false
   },
   {
    "key": "tc.channel_a.tone_mode",
@@ -834,7 +862,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "off"
   },
   {
    "key": "tc.channel_a.tone",
@@ -848,7 +877,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "none"
   },
   {
    "key": "tc.channel_a.name",
@@ -867,7 +897,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": null
   },
   {
    "key": "tc.channel_b.base",
@@ -898,7 +929,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.channel_b.talkback",
@@ -912,7 +944,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": false
   },
   {
    "key": "tc.channel_b.priority",
@@ -926,7 +959,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tc.channel_b.dtmf",
@@ -940,7 +974,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": ""
   },
   {
    "key": "tc.channel_b.label",
@@ -953,7 +988,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": ""
   },
   {
    "key": "tc.container_header.magic",
@@ -966,7 +1002,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "TOYC"
   },
   {
    "key": "tc.container_header.version",
@@ -979,7 +1016,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 1
   },
   {
    "key": "tc.container_header.model_code",
@@ -992,7 +1030,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default_param": "model"
   },
   {
    "key": "tc.container_header.tool_version",
@@ -1006,7 +1045,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": "TCW 2.1.0"
   }
  ],
  "tables": [

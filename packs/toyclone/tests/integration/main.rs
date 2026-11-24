@@ -8,6 +8,8 @@
 //! Run with `cargo test -p rigpack-pack-toyclone --features integration`.
 #![cfg(feature = "integration")]
 
+mod convert;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -340,9 +342,10 @@ mod fake_radio {
             "model_mismatch" => basic.with_model("TC1B"),
             "firmware_mismatch" => basic.with_firmware("1.00"),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
-            "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(2), None),
+            "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
             "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
             "read_back_mismatch" => basic.corrupt_after_write(300),
+            "partial_read_back_mismatch" => basic.corrupt_after_write(1000),
             "volatile_difference" => basic.alter_volatile_after_write(),
             "rate_search_found" => basic.with_line_rate(12500),
             "rate_search_none" => basic.with_line_rate(9600),
@@ -455,7 +458,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 11);
+        assert_eq!(all.len(), 14);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

@@ -1,0 +1,7 @@
+{
+ "document": "document.json",
+ "expect": "expected.bin",
+ "notes": "expected.notes.json",
+ "op": "merge",
+ "template": "template.tcx"
+}

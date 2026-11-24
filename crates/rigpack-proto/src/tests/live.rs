@@ -127,3 +127,53 @@ fn an_answer_that_does_not_decode_is_unexpected() {
     m.start(0);
     assert_eq!(failed(&m.disconnected()).reason, Reason::Disconnected);
 }
+
+mod driver_pack_defaults {
+    use serde_json::json;
+
+    use crate::{ApprovedImage, DriverPack, GatePack, Identity, Machine, ProtoError, Session};
+
+    struct Bare;
+
+    impl GatePack for Bare {
+        const ID: &'static str = "bare";
+        const PROTOCOL: &'static str = "";
+        const REFINEMENTS: &'static [crate::gate::Refinement] = &[];
+        const RESOLVERS: &'static [crate::Resolver] = &[];
+    }
+
+    impl DriverPack for Bare {
+        fn identity(_: &[u8]) -> Option<Identity> {
+            None
+        }
+        fn read_machine(_: &Identity) -> crate::Result<Box<dyn Machine>> {
+            unreachable!()
+        }
+        fn write_machine(_: &Identity, _: ApprovedImage) -> crate::Result<Box<dyn Machine>> {
+            unreachable!()
+        }
+        fn session(_: &Identity) -> Session<'_> {
+            Session::default()
+        }
+        fn regions(_: &Identity) -> &'static [rigpack_spec::Region] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn the_live_factories_default_to_a_pack_error() {
+        let id = Identity {
+            model: "m".into(),
+            firmware: "f".into(),
+            size: 1,
+        };
+        assert!(matches!(
+            Bare::live_get_machine(&id, &["volume"]),
+            Err(ProtoError::Spec { step, message }) if step == "live" && message.contains("no live items")
+        ));
+        assert!(matches!(
+            Bare::live_set_machine(&id, &[("volume", json!(1))]),
+            Err(ProtoError::Spec { step, .. }) if step == "live"
+        ));
+    }
+}

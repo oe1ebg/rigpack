@@ -27,6 +27,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/common.schema.json"),
     ),
     (
+        "conversion.schema.json",
+        include_str!("../../../spec/schema/conversion.schema.json"),
+    ),
+    (
         "detect.schema.json",
         include_str!("../../../spec/schema/detect.schema.json"),
     ),
@@ -84,6 +88,7 @@ pub const SCHEMAS: &[(&str, &str)] = &[
 /// not validated by the kit.
 pub const DICTIONARY_SCHEMAS: &[(&str, &str)] = &[
     ("check.json", "check.schema.json"),
+    ("conversion.json", "conversion.schema.json"),
     ("enums.json", "enums.schema.json"),
     ("fields.json", "fields.schema.json"),
     ("normalisation.json", "normalisation.schema.json"),
@@ -183,6 +188,15 @@ mod tests {
     use super::*;
     use crate::validate::{EVALUATED_KEYWORDS, IGNORED_KEYWORDS};
     use serde_json::json;
+
+    #[test]
+    fn fields_dictionaries_from_0_1_0_to_0_1_5_load_and_0_2_0_does_not() {
+        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.5");
+        for v in ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5"] {
+            check_schema_version(v, "fields.schema.json", "fields.json").unwrap();
+        }
+        assert!(check_schema_version("0.2.0", "fields.schema.json", "fields.json").is_err());
+    }
 
     #[test]
     fn every_schema_parses_is_a_schema_and_has_a_version() {

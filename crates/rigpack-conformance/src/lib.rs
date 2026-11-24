@@ -10,14 +10,18 @@
 //!   vendor corpus (`conformance/<pack>/gate/vendor_corpus.json`) against its vendor decision.
 //!
 //! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
+//! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
+//!   a template, build from defaults and convert (ADR 0018), comparing bytes and notes by case name.
 //!
 //! The helpers a pack's own tests need (the fixture list, sidecars, document comparison with the path of the first
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
 
+pub mod convert;
 pub mod edits;
 pub mod files;
 pub mod gate;
 
+pub use convert::{run_case, ConvertSummary};
 pub use files::{
     assert_same, b64z_normalised, count_files, expected_rows, export, first_diff, fixtures,
     import_with, json_file, rows, same, sidecar, FilesSummary, Row,

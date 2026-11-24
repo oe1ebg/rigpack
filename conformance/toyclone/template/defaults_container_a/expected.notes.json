@@ -1,0 +1,219 @@
+[
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.bitmaps.skip",
+  "text": "tc.bitmaps.skip: the default of the spec is used",
+  "to": []
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.bitmaps.used",
+  "text": "tc.bitmaps.used: the default of the spec is used",
+  "to": []
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.busy_lock",
+  "text": "tc.channel_a.busy_lock: the default of the spec is used",
+  "to": false
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.high_power",
+  "text": "tc.channel_a.high_power: the default of the spec is used",
+  "to": false
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.mode",
+  "text": "tc.channel_a.mode: the default of the spec is used",
+  "to": "FM"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.name",
+  "text": "tc.channel_a.name: the default of the spec is used",
+  "to": null
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.offset",
+  "text": "tc.channel_a.offset: the default of the spec is used",
+  "to": 0
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.rx",
+  "text": "tc.channel_a.rx: the default of the spec is used",
+  "to": 0
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.scramble",
+  "text": "tc.channel_a.scramble: the default of the spec is used",
+  "to": false
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.tone",
+  "text": "tc.channel_a.tone: the default of the spec is used",
+  "to": "none"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.channel_a.tone_mode",
+  "text": "tc.channel_a.tone_mode: the default of the spec is used",
+  "to": "off"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.container_header.magic",
+  "text": "tc.container_header.magic: the default of the spec is used",
+  "to": "TOYC"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.container_header.model_code",
+  "text": "tc.container_header.model_code: the parameter model is used",
+  "to": "TC1A"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.container_header.tool_version",
+  "text": "tc.container_header.tool_version: the default of the spec is used",
+  "to": "TCW 2.1.0"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.container_header.version",
+  "text": "tc.container_header.version: the default of the spec is used",
+  "to": 1
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.backlight",
+  "text": "tc.header.backlight: the default of the spec is used",
+  "to": "low"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.beep",
+  "text": "tc.header.beep: the default of the spec is used",
+  "to": true
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.build",
+  "text": "tc.header.build: the default of the spec is used",
+  "to": 0
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.firmware",
+  "text": "tc.header.firmware: the default of the spec is used",
+  "to": "1.01"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.magic",
+  "text": "tc.header.magic: the default of the spec is used",
+  "to": "TCIM"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.model_code",
+  "text": "tc.header.model_code: the parameter model is used",
+  "to": "TC1A"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.header.serial",
+  "text": "tc.header.serial: the default of the spec is used",
+  "to": 0
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.settings.lock_code",
+  "text": "tc.settings.lock_code: the default of the spec is used",
+  "to": null
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.settings.scan_list",
+  "text": "tc.settings.scan_list: the default of the spec is used",
+  "to": []
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.settings.squelch",
+  "text": "tc.settings.squelch: the default of the spec is used",
+  "to": 3
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.settings.step",
+  "text": "tc.settings.step: the default of the spec is used",
+  "to": 12500
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.settings.timeout",
+  "text": "tc.settings.timeout: the default of the spec is used",
+  "to": 600
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.settings.title",
+  "text": "tc.settings.title: the default of the spec is used",
+  "to": ""
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc_container.blob",
+  "text": "tc_container.blob: filled with 0x00",
+  "to": "0x00"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc_image.spare",
+  "text": "tc_image.spare: filled with 0x00",
+  "to": "0x00"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc_image.vendor",
+  "text": "tc_image.vendor: filled with 0x00",
+  "to": "0x00"
+ }
+]

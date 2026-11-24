@@ -204,9 +204,10 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_3_with_a_usb_object_and_a_vendor_table(tree):
+def test_toyclone_declares_0_3_4_with_a_usb_object_a_vendor_table_and_partial_write(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.3'
+    assert doc['schema_version'] == '0.3.4'
+    assert doc['block_plan']['partial_write'] is True
     assert doc['usb']['in_header_bytes'] > 0 and doc['vendor_control']['requests'] and doc['vendor_control']['deny']
     assert any('opt_in' in e for e in doc['vendor_control']['requests'])
 
@@ -259,7 +260,7 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.3' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.4' in x
                for x in problems_of(tree))
 
 
@@ -341,3 +342,54 @@ def test_a_minor_bump_fails_every_dictionary_at_the_old_minor(tree):
     found = problems_of(tree)
     assert found and all('is not supported by' in x for x in found), found
     assert any('enums.json' in x for x in found)
+
+
+# ---------------------------------------------------------------------------------------- F18, F19 (ADR 0018)
+
+def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
+    assert problems_of(tree) == []
+    assert (tree / 'packs' / 'toyclone' / 'spec' / 'conversion.json').is_file()
+    edit_dictionary(tree, 'conversion.json', lambda d: d['rules'][0].pop('target'))
+    problems = problems_of(tree)
+    assert any('conversion.json' in p and 'conversion.schema.json' in p for p in problems)
+
+
+def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
+    versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
+    assert versions['conversion.schema.json']['version'] == '0.1.0'
+    assert versions['fields.schema.json']['version'] == '0.1.5'
+    p = tree / 'spec' / 'schema' / 'conversion.schema.json'
+    schema = load(p)
+    schema['description'] += ' (changed)'
+    save(p, schema)
+    assert any('conversion.schema.json' in x and 'without a version bump' in x for x in problems_of(tree))
+
+
+def test_a_field_with_a_default_and_a_default_param_does_not_follow_the_schema(tree):
+    def both(d):
+        f = next(x for x in d['fields'] if x['key'] == 'tc.header.firmware')
+        f['default_param'] = 'firmware'
+    edit_dictionary(tree, 'fields.json', both)
+    assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(tree))
+
+
+@pytest.mark.parametrize('fill', ['5A', '0x5', '0x5AA', 90])
+def test_a_fill_that_is_not_0xnn_does_not_follow_the_schema(tree, fill):
+    def bad(d):
+        next(r for r in d['regions'] if r['key'] == 'tc_image.spare')['fill'] = fill
+    edit_dictionary(tree, 'fields.json', bad)
+    assert any('fields.schema.json' in p for p in problems_of(tree))
+
+
+def test_a_dictionary_that_still_declares_0_1_3_and_uses_no_new_key_passes(tree):
+    def old(d):
+        d['schema_version'] = '0.1.3'
+        for f in d['fields']:
+            f.pop('default', None)
+            f.pop('default_param', None)
+        for r in d['regions']:
+            r.pop('fill', None)
+        for x in d['formats']:
+            x.pop('build_from_defaults', None)
+    edit_dictionary(tree, 'fields.json', old)
+    assert problems_of(tree) == []

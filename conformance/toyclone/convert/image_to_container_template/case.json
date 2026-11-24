@@ -1,0 +1,11 @@
+{
+ "base": {
+  "template": "template.tcx"
+ },
+ "expect": "expected.bin",
+ "notes": "expected.notes.json",
+ "op": "convert",
+ "source": "source.tcimg",
+ "target_format": "tc_container",
+ "target_pack": "toyclone"
+}

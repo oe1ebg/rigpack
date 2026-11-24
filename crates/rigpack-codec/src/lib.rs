@@ -10,10 +10,14 @@
 //! * [`secrets`]: secret fields (R20).
 //! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
 //! * [`volatile`]: volatile byte ranges as file spans (F23).
+//! * [`notes`], [`template`], [`defaults`], [`convert`]: notes, merging a document into a template, building from the
+//!   defaults of the spec and converting between formats (ADR 0018). Never used on a write path to a radio.
 //! * [`diff`], [`dump`], [`yaml`]: diff by meaning, region dumps, the YAML form of a document.
 //! * [`testkit`] (tests only): a small synthetic pack for tests.
 
 pub mod check;
+pub mod convert;
+pub mod defaults;
 pub mod detect;
 pub mod diff;
 pub mod document;
@@ -22,8 +26,10 @@ pub mod edit;
 pub mod field_type;
 pub mod format;
 pub mod normalise;
+pub mod notes;
 pub mod pack;
 pub mod secrets;
+pub mod template;
 pub mod volatile;
 pub mod yaml;
 
@@ -31,12 +37,14 @@ pub mod yaml;
 pub mod testkit;
 
 pub use check::{CheckInput, CheckRule, Ctx, Finding, Report, Severity};
+pub use convert::ConvertBase;
 pub use detect::Detected;
 pub use document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
 pub use edit::{Applied, Edit, EditOutcome};
 pub use field_type::{FieldType, FieldTypes};
 pub use format::walker::{Codec, EncodeOptions, Missing};
 pub use format::Format;
+pub use notes::Note;
 pub use pack::{Kit, Pack};
 pub use rigpack_spec::{embed_spec, Error, Location, Result, Spec};
 pub use secrets::{Secrets, SecretsSource};

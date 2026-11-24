@@ -1,6 +1,7 @@
 {
  "description": "After the write the radio holds byte 300 inverted: the read-back names it. Session 3: read-back.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": 300,
   "expect": "readback-mismatch",
   "image": "toyclone/files/image_a_edit.tcimg",

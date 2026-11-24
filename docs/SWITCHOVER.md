@@ -84,18 +84,33 @@ Seeded in part 1 at jayt `ab883f2` (see [SEED.md](SEED.md#comms-layer-k2)). The 
 - `crates/jayt-core/src/protocol/session/io.rs`
 - `crates/jayt-core/src/protocol/session/params.rs`
 
-The driver paths of jayt-serial mapped in part 4 (the radio-neutral driver, `crates/rigpack-io/src/driver`):
+The driver paths of jayt-serial mapped in part 4 and ADR 0017 (the radio-neutral driver,
+`crates/rigpack-io/src/driver`):
 
 - `crates/jayt-serial/src/driver.rs`
 - `crates/jayt-serial/src/backup.rs`
 - `crates/jayt-serial/src/identity.rs`
 - `crates/jayt-serial/src/plans.rs`
+- `crates/jayt-serial/src/live.rs`
 
-`crates/jayt-serial/src/live.rs` is planned (live set through the driver) and stays free.
+The six transport paths of jayt-serial:
 
-These paths stay free in jayt until the catch-up and freeze (ADR 0010), which come after the gate is seeded. No freeze
-applies yet, so no `Kit-Port:` trailer is needed, and the layer has no entry in jayt's `tools/kit_frozen_paths.json`
-yet.
+- `crates/jayt-serial/src/transport.rs`
+- `crates/jayt-serial/src/serial.rs`
+- `crates/jayt-serial/src/fake.rs`
+- `crates/jayt-serial/src/transcript.rs`
+- `crates/jayt-serial/src/capture.rs`
+- `crates/jayt-serial/src/hex.rs`
+
+### Freeze list
+
+Seed `ab883f2`, caught up to jayt `46dd161` on 2026-11-24 (no seeded path changed, see
+[SEED.md](SEED.md#catch-up-and-freeze)). The 16 paths to freeze are the 5 protocol paths, the 6 transport paths and
+the 5 driver paths listed above. `live.rs` joined the list with the live get and set through the driver (ADR 0017).
+This change did not check whether jayt's `live.rs` changed after the catch-up commit.
+
+The freeze is installed in jayt by a comms entry in jayt's `tools/kit_frozen_paths.json`, with the owner's go in jayt.
+It is not installed yet. Until that entry exists, no `Kit-Port:` trailer is needed.
 
 ### Switch steps
 

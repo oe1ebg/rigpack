@@ -1,6 +1,7 @@
 {
  "description": "A layout b image for a radio of layout b: the one block plan reads 1734 bytes, the image has 3334. Session 1: backup.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "size-mismatch",
   "image": "toyclone/files/image_b_basic.tcimg",

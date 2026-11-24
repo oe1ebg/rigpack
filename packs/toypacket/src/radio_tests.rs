@@ -1599,6 +1599,7 @@ mod through_the_driver {
             backup_dir: Some(d.clone()),
             reconnect_attempts: 2,
             reconnect_delay_ms: 50,
+            ..DriverOptions::default()
         };
         let r = Driver::<P>::new(options).write_packets(
             image,
@@ -1640,6 +1641,7 @@ mod through_the_driver {
             backup_dir: Some(d.clone()),
             reconnect_attempts: 1,
             reconnect_delay_ms: 0,
+            ..DriverOptions::default()
         };
         let r = Driver::<TpGate>::new(options).write_packets(
             edited(),

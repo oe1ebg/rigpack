@@ -13,8 +13,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::bench::{edited, held, image, Bench, Ev, Knob, TestClock, SIZE_A, SIZE_B};
-use super::doubles::{TcNarrowRead, TcTamperedBackup};
-use crate::driver::{check_identity, plan, session};
+use super::doubles::{TcBadPlan, TcNarrowRead, TcNoWrite, TcTamperedBackup};
+use crate::driver::{check_identity, session};
 use crate::{
     Clock, Control, Driver, DriverError, DriverOptions, DryRunPlan, IoError, Opener, Report,
     SentFrame, SerialOpener, SystemClock, Written,
@@ -41,6 +41,16 @@ fn live(dir: &Path) -> DriverOptions {
         backup_dir: Some(dir.to_path_buf()),
         reconnect_attempts: 5,
         reconnect_delay_ms: 250,
+        // the tests of a full write; `partial` is the same without the marker
+        all_blocks: true,
+    }
+}
+
+/// [`live`] as a pack with `partial_write` runs it by default: only the changed blocks are written.
+fn partial(dir: &Path) -> DriverOptions {
+    DriverOptions {
+        all_blocks: false,
+        ..live(dir)
     }
 }
 
@@ -131,6 +141,8 @@ fn without_the_live_flag_the_driver_plans_and_touches_nothing() {
             &["live flag", "backup directory"]
         };
         assert_eq!(p.missing, want);
+        // toyclone's plan allows a partial write; the dry run only names it (the backup is unknown)
+        assert!(p.partial_write);
         assert_eq!(b.radio.borrow().image(), held());
     }
 }
@@ -138,7 +150,7 @@ fn without_the_live_flag_the_driver_plans_and_touches_nothing() {
 #[test]
 fn the_kit_defaults() {
     let d = DriverOptions::default();
-    assert!(!d.live && d.backup_dir.is_none());
+    assert!(!d.live && d.backup_dir.is_none() && !d.all_blocks);
     assert_eq!(
         d.reconnect_attempts,
         crate::driver::DEFAULT_RECONNECT_ATTEMPTS
@@ -583,6 +595,113 @@ fn a_changed_volatile_byte_is_not_a_read_back_difference() {
     assert_ne!(b.radio.borrow().image()[at], edited()[at]);
 }
 
+/// The frames of a session's write path, by entry.
+fn write_entries(b: &Bench) -> Vec<String> {
+    b.sent()
+        .iter()
+        .filter(|f| f.path == GatePath::Write)
+        .map(|f| f.entry.clone())
+        .collect()
+}
+
+#[test]
+fn a_partial_write_sends_only_the_changed_blocks_and_reads_back_the_whole_image() {
+    let dir = backup_dir("partial");
+    let b = Bench::new(FakeRadio::new(held()));
+    let w = written(write(&b, partial(&dir), edited()));
+    // the edit is in block 0: one block write, between the backup read of the write session and its end frame
+    let want: Vec<String> = std::iter::once("rd_ident")
+        .chain(std::iter::repeat_n("rd_block", 7))
+        .chain(["wr_block", "wr_end"])
+        .map(str::to_string)
+        .collect();
+    assert_eq!(write_entries(&b), want);
+    assert_eq!(w.blocks_written, 1);
+    assert_eq!(w.reconnect_attempts, 1);
+    assert_eq!(b.radio.borrow().image(), edited());
+    assert_eq!(sessions(&b).len(), 3);
+}
+
+#[test]
+fn all_blocks_writes_every_block_and_reports_the_count() {
+    let dir = backup_dir("all-blocks");
+    let b = Bench::new(FakeRadio::new(held()));
+    let w = written(write(&b, live(&dir), edited()));
+    assert_eq!(w.blocks_written, 7);
+    assert_eq!(
+        write_entries(&b)
+            .iter()
+            .filter(|e| *e == "wr_block")
+            .count(),
+        7
+    );
+    // the marker also forces the write of an image that equals the backup
+    let dir = backup_dir("all-blocks-unchanged");
+    let b = Bench::new(FakeRadio::new(held()));
+    let w = written(write(&b, live(&dir), held()));
+    assert_eq!(w.blocks_written, 7);
+    assert_eq!(sessions(&b).len(), 3);
+}
+
+#[test]
+fn an_unchanged_image_in_partial_mode_stops_after_the_backup_and_never_asks_for_a_write_machine() {
+    for (i, factory_panics) in [false, true].into_iter().enumerate() {
+        let dir = backup_dir(&format!("unchanged-{i}"));
+        let b = Bench::new(FakeRadio::new(held()));
+        let r = if factory_panics {
+            write_with::<TcNoWrite>(&b, partial(&dir), held())
+        } else {
+            write(&b, partial(&dir), held())
+        };
+        let Ok(Report::Unchanged(u)) = r else {
+            panic!("expected Unchanged, got {r:?}");
+        };
+        assert_eq!(u.identity.model, "TC1A");
+        assert_eq!(u.sha256, sha(&held()));
+        assert_eq!(fs::read(&u.backup).unwrap(), held());
+        assert!(u.sidecar.is_file());
+        // one opened line: the backup read on the read path; nothing on the write path
+        assert_eq!(b.opens().len(), 1);
+        assert_eq!(b.write_frames(), 0);
+        assert!(b.sent().iter().all(|f| f.path == GatePath::Read));
+    }
+}
+
+#[test]
+fn a_partial_write_is_read_back_whole_and_a_difference_in_an_unwritten_block_is_found() {
+    let dir = backup_dir("partial-corrupt");
+    let b = Bench::new(FakeRadio::new(held()).corrupt_after_write(300));
+    let e = err(write(&b, partial(&dir), edited()));
+    assert!(
+        matches!(&e, DriverError::ReadbackMismatch { offset: 300, .. }),
+        "{e:?}"
+    );
+    // byte 300 is in block 1, which the write did not send
+    assert_eq!(
+        write_entries(&b)
+            .iter()
+            .filter(|e| *e == "wr_block")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_dry_run_names_a_partial_write_unless_all_blocks_is_set() {
+    for (all_blocks, want) in [(false, true), (true, false)] {
+        let b = Bench::new(FakeRadio::new(held()));
+        let options = DriverOptions {
+            all_blocks,
+            ..DriverOptions::default()
+        };
+        let p = dry(write(&b, options, edited()));
+        assert_eq!(p.partial_write, want);
+        // the write session may send every write block
+        assert_eq!(p.sessions[1].write_blocks, 7);
+        untouched(&b);
+    }
+}
+
 #[test]
 fn transport_faults_end_the_run_with_their_codes() {
     // (knobs, code, session of a machine failure)
@@ -627,13 +746,18 @@ fn untouched_but_open(b: &Bench) {
 
 #[test]
 fn a_pack_protocol_without_a_usable_plan_is_a_pack_error() {
-    let id = Identity {
-        model: "TC1A".into(),
-        firmware: "1.01".into(),
-        size: SIZE_A,
-    };
-    let e = plan("not json", id, SIZE_A, Vec::new()).unwrap_err();
+    let b = Bench::new(FakeRadio::new(held()));
+    let e = err(write_with::<TcBadPlan>(
+        &b,
+        DriverOptions::default(),
+        edited(),
+    ));
     assert_eq!(e.code(), "pack");
+    untouched(&b);
+    assert_eq!(
+        crate::driver::block_plan_of("not json").unwrap_err().code(),
+        "pack"
+    );
 }
 
 #[test]
@@ -941,6 +1065,7 @@ mod packets {
             backup_dir: dir.map(std::path::Path::to_path_buf),
             reconnect_attempts: 4,
             reconnect_delay_ms: DELAY,
+            ..DriverOptions::default()
         }
     }
 
@@ -985,7 +1110,13 @@ mod packets {
                 &mut b.clock(),
             ));
             let id = TpGate::identity(&edited()).unwrap();
-            let expected = plan(TpGate::PROTOCOL, id.clone(), 172, p.missing.clone()).unwrap();
+            let expected = plan(
+                &crate::driver::block_plan_of(TpGate::PROTOCOL).unwrap(),
+                id.clone(),
+                172,
+                p.missing.clone(),
+                false,
+            );
             assert_eq!(p, expected);
             assert_eq!(id.model, "TP1A");
             let blocks: Vec<(&str, GatePath, usize, usize)> = p

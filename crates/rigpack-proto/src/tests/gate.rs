@@ -1165,6 +1165,7 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         .collect();
     public.sort();
     let want = [
+        "pub fn all_blocks(mut self) -> ApprovedImage",
         "pub fn approve(",
         "pub fn backup(&self) -> &[u8]",
         "pub fn bytes(&self) -> &[u8]",
@@ -1182,6 +1183,7 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         "pub fn index(&self) -> u16",
         "pub fn int(&self, name: &str) -> Option<u64>",
         "pub fn into_send(self) -> Vec<u8>",
+        "pub fn is_all_blocks(&self) -> bool",
         "pub fn length(&self) -> usize",
         "pub fn load() -> Result<ImagePolicy<P>>",
         "pub fn new(path: GatePath, session: &Session<'_>) -> Result<Gate<P>>",

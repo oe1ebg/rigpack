@@ -182,7 +182,63 @@ the same batch included, is gated with it, so a data frame that ends beyond the 
 - It is scoped to one write session. The backup, the read-back and any later run use the pack's static session.
 - It changes no gate rule and no gate semantics: the static session is the pack's, compiled in.
 
-Not built yet: live sets through the driver, partial writes (P8).
+### Partial write (P8)
+
+A pack may set `block_plan.partial_write` (schema 0.3.4). The block-clone write machine then sends only the write
+blocks whose bytes in the approved image differ from the approved backup; one function, `BlockPlan::write_blocks`,
+picks them. Nothing else changes:
+
+- The full backup is still read first and compared block by block with the approved backup; a difference ends the run
+  before any write frame. The image policy, the gate, `deny` and the rule order are the same, and every frame of a
+  partial write passes the write-path gate in the one session loop.
+- After a partial write the driver reconnects and reads the whole image back and compares it with the whole approved
+  image (without the volatile spans), so a byte that differs in a block that was not written is found.
+- `DriverOptions::all_blocks` marks the approved image (`ApprovedImage::all_blocks`) so that every write block is sent.
+  The marker never changes the approved bytes or the backup.
+- In partial mode an image that equals the backup ends after the backup is read, checked, saved and approved: the
+  driver returns `Report::Unchanged` and opens no write session and no read-back line, builds no write-path gate and
+  does not call the pack's write factory.
+
+### Live get and live set (ADR 0017)
+
+`Driver::live_get` reads live items on the read path: no live flag, no backup directory, one line, one read-path
+session, nothing saved, no write-path gate. `Driver::live_set` is a dry run by default and runs on stream transports.
+Its rule order:
+
+1. the pack id (`pack`);
+2. the keys: an empty list or a key twice is `live-keys`; both checks run before any machine factory and before
+   anything is opened;
+3. dry run by default: without the live flag nothing is opened or sent (`LiveReport::DryRun` lists the sessions and the
+   missing preconditions);
+4. the live flag and an existing backup directory (`backup-dir-missing`);
+5. a pre-flight gate of every set frame on the write path before any line opens (`gate-refused`), so a gate refusal
+   cannot leave a half-applied set; the frames of the pre-flight are dropped;
+6. a full backup on its own read-path session, checked in the order `backup-unknown`, `model-mismatch`,
+   `firmware-mismatch`, `size-mismatch`;
+7. the backup is saved and flushed (`backup-exists-different`);
+8. the old values are read on a read-path session;
+9. the live record `<id>-live-<sha256>.json` (old and new values, the backup's digest) is written and flushed, and a
+   different file of that name is never overwritten;
+10. the set on one write-path session; a disconnect ends it with `write-disconnected`, a failed answer with
+    `machine-failed` naming the item; nothing is retried or reopened;
+11. a fresh read-path get of the same keys, compared as JSON values (`live-readback-mismatch`).
+
+A live set that fails after its first item leaves the earlier items set; the live record holds their old values for a
+manual restore. Every session runs on `run_session` with the gate of `pack_gate`; no gate rule changed.
+
+| Error code | Meaning |
+| --- | --- |
+| `live-keys` | A live request has no key or names a key twice; nothing was opened |
+| `live-readback-mismatch` | A fresh read after the set gave another value than the one set; names the key, the value set and the value read |
+
+## Writes never use defaults
+
+The write path never builds from defaults, never merges a document into a template and never converts (ADR 0018). A
+write sends the changed blocks of the image that the caller gives, compared with the full backup that was read first;
+a default built from the spec, a merged template or a converted document is a file the caller makes beforehand and
+reviews, never something the driver makes on its own. `rigpack-proto` and `rigpack-io` do not name
+`build_from_defaults`, `merge_into_template` or `convert`; `tools/tests/test_no_defaults_on_write_path.py` fails when
+they do.
 
 ## Tiers
 

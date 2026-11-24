@@ -1,0 +1,21 @@
+{
+ "channels": [
+  {
+   "mode": "NFM",
+   "name": "Home",
+   "rx_hz": 446006250,
+   "tone": "74.4",
+   "tone_mode": "tone"
+  },
+  {
+   "high_power": true,
+   "mode": "FM",
+   "name": "Relay 7",
+   "offset_khz": 600,
+   "rx_hz": 145500000
+  }
+ ],
+ "settings": {
+  "title": "Home base"
+ }
+}

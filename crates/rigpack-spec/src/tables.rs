@@ -1,4 +1,4 @@
-//! Tables, references and derived values of `fields.json` (schema 0.1.4, ADR 0016): the rules an edit of a table
+//! Tables, references and derived values of `fields.json` (schema 0.1.5, ADR 0016): the rules an edit of a table
 //! (add, delete, move) follows. They are loaded into typed values by [`Spec::new`](crate::Spec::new), which makes
 //! every semantic check of them here, once. Every error names the key of the entry.
 

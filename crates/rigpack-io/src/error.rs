@@ -256,6 +256,19 @@ pub enum DriverError {
         /// The declared rates, sorted (empty when the pack declares none).
         declared: Vec<u32>,
     },
+    /// A live request has no key, or names a key twice (ADR 0017). Nothing was opened.
+    #[error("live-keys: {0}")]
+    LiveKeys(String),
+    /// After a live set, a fresh read of the key gave another value than the one set.
+    #[error("live-readback-mismatch: {key}: expected {expected}, read {read}")]
+    LiveReadbackMismatch {
+        /// The key of the item.
+        key: String,
+        /// The value that was set.
+        expected: serde_json::Value,
+        /// The value read back.
+        read: serde_json::Value,
+    },
     /// The pack could not build a machine, a gate or its image policy, or its id is not a lower-case dotted key.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
@@ -297,6 +310,8 @@ impl DriverError {
             DriverError::RateNotFound { .. } => "rate-not-found",
             DriverError::ProbeConfigure => "probe-configure",
             DriverError::UndeclaredRate { .. } => "configure-rate",
+            DriverError::LiveKeys(_) => "live-keys",
+            DriverError::LiveReadbackMismatch { .. } => "live-readback-mismatch",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.4",
+  "x-schema-version": "0.1.5",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -156,6 +156,11 @@
         "params": {
           "type": "object",
           "description": "Free-form facts of the pack's code for this format (container constants, frame rules). The kit does not read them."
+        },
+        "build_from_defaults": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when a file of this format can be built from the defaults of the spec (no template). Absent means false."
         }
       }
     },
@@ -266,6 +271,11 @@
         },
         "volatile": {
           "$ref": "#/$defs/volatile"
+        },
+        "fill": {
+          "type": "string",
+          "pattern": "^0x[0-9A-Fa-f]{2}$",
+          "description": "Build from defaults: the byte value of every byte of the region that no field sets, undecoded ranges included."
         }
       }
     },
@@ -555,8 +565,37 @@
         "count_from": {
           "$ref": "common.schema.json#/$defs/key",
           "description": "Counted fields (count = capacity): key of an integer field of the same record that holds the number of live elements. Only that many elements are in the document; the bytes after them are kept in a sibling key <doc_key>_tail_hex when they are not zero. The count field has no doc_key: an import writes it from the list length."
+        },
+        "default": {
+          "description": "Build from defaults: the document value (in the form the field decodes to) that a file built without a template gets. Exclusive with default_param."
+        },
+        "default_param": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Build from defaults: the name of a caller parameter that supplies the document value. Exclusive with default."
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "default"
+          ]
+        },
+        {
+          "required": [
+            "default_param"
+          ]
+        },
+        {
+          "properties": {
+            "default": {
+              "enum": []
+            },
+            "default_param": {
+              "enum": []
+            }
+          }
+        }
+      ]
     },
     "detect": {
       "allOf": [

@@ -1,6 +1,7 @@
 {
  "description": "A rate search against a radio that listens at 9600, which is no candidate: every candidate gets two unanswered probes. Session 1: probe.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "rate-not-found",
   "image": null,

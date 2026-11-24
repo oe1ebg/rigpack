@@ -10,6 +10,10 @@
 //! [`DriverPack::announced`]. The driver then narrows that session bound for the rest of the write session (ADR 0012,
 //! ADR 0014): a bound only narrows, never widens, and a bound the static session lacks is never added.
 //!
+//! A pack with live items supplies the machines of a live get and a live set through
+//! [`DriverPack::live_get_machine`] and [`DriverPack::live_set_machine`] (ADR 0017). Both have a default that is a
+//! pack error.
+//!
 //! A pack whose protocol declares a serial rate search (schema 0.3.2) supplies the probe machine of its search through
 //! [`DriverPack::probe_machine`]. The driver runs it on a line it has set to each candidate rate, behind the read-path
 //! gate built with the empty session: the identity of the radio is not known before the probe answers.
@@ -20,6 +24,13 @@ use crate::error::{ProtoError, Result};
 use crate::gate::{GatePack, Session};
 use crate::machine::Machine;
 use crate::write_policy::ApprovedImage;
+
+fn no_live_items() -> ProtoError {
+    ProtoError::Spec {
+        step: "live".to_string(),
+        message: "the pack has no live items".to_string(),
+    }
+}
 
 /// The identity of an image or of a radio's backup, as the pack reads it from the bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +66,21 @@ pub trait DriverPack: GatePack {
     /// the bytes of each frame the gate admitted, in order. The default announces nothing.
     fn announced(_frame: &[u8]) -> Option<(&'static str, u64)> {
         None
+    }
+
+    /// A machine that reads the live items `keys` of a radio of this identity (ADR 0017). It supplies the values in
+    /// the order of `keys`. The default is a pack error: the pack has no live items.
+    fn live_get_machine(_identity: &Identity, _keys: &[&str]) -> Result<Box<dyn Machine>> {
+        Err(no_live_items())
+    }
+
+    /// A machine that sets the live items of `pairs` on a radio of this identity (ADR 0017). The driver gates every
+    /// frame of it on the write path. The default is a pack error: the pack has no live items.
+    fn live_set_machine(
+        _identity: &Identity,
+        _pairs: &[(&str, serde_json::Value)],
+    ) -> Result<Box<dyn Machine>> {
+        Err(no_live_items())
     }
 
     /// The probe machine of the pack's serial rate search: it sends the ident of the probe sequence and ends with
