@@ -1,0 +1,10 @@
+{
+ "document": "document.json",
+ "op": "merge",
+ "refused": [
+  "layout variant",
+  "b",
+  "a"
+ ],
+ "template": "template.tcimg"
+}

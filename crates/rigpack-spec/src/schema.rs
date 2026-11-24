@@ -27,6 +27,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/common.schema.json"),
     ),
     (
+        "conversion.schema.json",
+        include_str!("../../../spec/schema/conversion.schema.json"),
+    ),
+    (
         "detect.schema.json",
         include_str!("../../../spec/schema/detect.schema.json"),
     ),
@@ -80,6 +84,7 @@ pub const SCHEMAS: &[(&str, &str)] = &[
 /// not validated by the kit.
 pub const DICTIONARY_SCHEMAS: &[(&str, &str)] = &[
     ("check.json", "check.schema.json"),
+    ("conversion.json", "conversion.schema.json"),
     ("enums.json", "enums.schema.json"),
     ("fields.json", "fields.schema.json"),
     ("normalisation.json", "normalisation.schema.json"),

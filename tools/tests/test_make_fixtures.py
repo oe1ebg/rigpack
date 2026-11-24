@@ -541,3 +541,46 @@ def test_the_vendor_corpus_is_listed_and_covers_every_class_configuration_and_re
 def test_the_vendor_request_generator_is_deterministic():
     assert mf.vendor_requests() == mf.vendor_requests()
     assert mf.vendor_corpus() == mf.vendor_corpus()
+
+
+# ---------------------------------------------------------------------------------------- F18, F19 cases (ADR 0018)
+
+def case_dirs(files):
+    cases = {}
+    for rel in files:
+        parts = rel.split('/')
+        if len(parts) == 4 and parts[0] == 'toyclone' and parts[1] in ('convert', 'template'):
+            cases.setdefault('/'.join(parts[:3]), []).append(parts[3])
+    return cases
+
+
+def test_every_convert_and_template_case_holds_inputs_expected_bytes_and_expected_notes(files):
+    cases = case_dirs(files)
+    assert len(cases) >= 15
+    for d, names in cases.items():
+        spec = json.loads(files[d + '/case.json'])
+        assert spec['op'] in ('merge', 'defaults', 'convert'), d
+        if 'refused' in spec:
+            assert 'expected.bin' not in names and spec['refused'], d
+            continue
+        assert {'expected.bin', 'expected.notes.json'} <= set(names), d
+        notes = json.loads(files[d + '/expected.notes.json'])
+        for n in notes:
+            assert sorted(n) == ['code', 'from', 'path', 'text', 'to'], d
+    assert 'MANIFEST.json' in files
+    listed = json.loads(files['MANIFEST.json'])['files']
+    assert all(rel in listed for rel in files if rel != 'MANIFEST.json')
+
+
+def test_the_cross_pack_case_has_a_note_of_every_code(files):
+    notes = json.loads(files['toyclone/convert/toypacket_image_to_image_defaults/expected.notes.json'])
+    assert {n['code'] for n in notes} == {'out-of-range', 'enum-unmapped', 'text-charset', 'text-truncated',
+                                          'field-missing', 'entry-dropped', 'defaulted'}
+
+
+def test_the_defaulted_notes_are_sorted_and_secret_notes_hold_no_value(files):
+    notes = json.loads(files['toyclone/template/defaults_image_a_empty/expected.notes.json'])
+    paths = [n['path'] for n in notes]
+    assert paths == sorted(paths)
+    lock = next(n for n in notes if n['path'] == 'tc.settings.lock_code')
+    assert lock['from'] is None and lock['to'] is None

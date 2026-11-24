@@ -1,0 +1,317 @@
+{
+ "schema_version": "0.1.0",
+ "spec_version": "1.0.0",
+ "rules": [
+  {
+   "key": "image_from_container",
+   "doc": "The image of a container.",
+   "source": {
+    "pack": "toyclone",
+    "format": "tc_container"
+   },
+   "target": "tc_image",
+   "fields": [
+    {
+     "from": "header.firmware",
+     "to": "tc.header.firmware",
+     "to_path": "header.firmware"
+    },
+    {
+     "from": "header.beep",
+     "to": "tc.header.beep",
+     "to_path": "header.beep"
+    },
+    {
+     "from": "header.backlight",
+     "to": "tc.header.backlight",
+     "to_path": "header.backlight"
+    },
+    {
+     "from": "header.serial",
+     "to": "tc.header.serial",
+     "to_path": "header.serial"
+    },
+    {
+     "from": "header.build",
+     "to": "tc.header.build",
+     "to_path": "header.build"
+    },
+    {
+     "from": "slots.used",
+     "to": "tc.bitmaps.used",
+     "to_path": "slots.used"
+    },
+    {
+     "from": "slots.skip",
+     "to": "tc.bitmaps.skip",
+     "to_path": "slots.skip"
+    },
+    {
+     "from": "settings.squelch",
+     "to": "tc.settings.squelch",
+     "to_path": "settings.squelch"
+    },
+    {
+     "from": "settings.step_hz",
+     "to": "tc.settings.step",
+     "to_path": "settings.step_hz"
+    },
+    {
+     "from": "settings.scan_list",
+     "to": "tc.settings.scan_list",
+     "to_path": "settings.scan_list"
+    },
+    {
+     "from": "settings.timeout_s",
+     "to": "tc.settings.timeout",
+     "to_path": "settings.timeout_s"
+    },
+    {
+     "from": "settings.title",
+     "to": "tc.settings.title",
+     "to_path": "settings.title"
+    },
+    {
+     "from": "channels[].rx_hz",
+     "to": "tc.channel_a.rx",
+     "to_path": "channels[].rx_hz"
+    },
+    {
+     "from": "channels[].offset_khz",
+     "to": "tc.channel_a.offset",
+     "to_path": "channels[].offset_khz"
+    },
+    {
+     "from": "channels[].mode",
+     "to": "tc.channel_a.mode",
+     "to_path": "channels[].mode"
+    },
+    {
+     "from": "channels[].high_power",
+     "to": "tc.channel_a.high_power",
+     "to_path": "channels[].high_power"
+    },
+    {
+     "from": "channels[].scramble",
+     "to": "tc.channel_a.scramble",
+     "to_path": "channels[].scramble"
+    },
+    {
+     "from": "channels[].busy_lock",
+     "to": "tc.channel_a.busy_lock",
+     "to_path": "channels[].busy_lock"
+    },
+    {
+     "from": "channels[].tone_mode",
+     "to": "tc.channel_a.tone_mode",
+     "to_path": "channels[].tone_mode"
+    },
+    {
+     "from": "channels[].tone",
+     "to": "tc.channel_a.tone",
+     "to_path": "channels[].tone"
+    },
+    {
+     "from": "channels[].name",
+     "to": "tc.channel_a.name",
+     "to_path": "channels[].name"
+    }
+   ],
+   "ignore": [
+    "header.magic",
+    "header.model_code",
+    "settings.scan_list_tail_hex",
+    "container.magic",
+    "container.version",
+    "container.model_code",
+    "container.tool_version"
+   ]
+  },
+  {
+   "key": "container_from_image",
+   "doc": "A container around the fields of an image; the container header, the blob and the checksum come from the template.",
+   "source": {
+    "pack": "toyclone",
+    "format": "tc_image"
+   },
+   "target": "tc_container",
+   "fields": [
+    {
+     "from": "header.firmware",
+     "to": "tc.header.firmware",
+     "to_path": "header.firmware"
+    },
+    {
+     "from": "header.beep",
+     "to": "tc.header.beep",
+     "to_path": "header.beep"
+    },
+    {
+     "from": "header.backlight",
+     "to": "tc.header.backlight",
+     "to_path": "header.backlight"
+    },
+    {
+     "from": "header.serial",
+     "to": "tc.header.serial",
+     "to_path": "header.serial"
+    },
+    {
+     "from": "header.build",
+     "to": "tc.header.build",
+     "to_path": "header.build"
+    },
+    {
+     "from": "slots.used",
+     "to": "tc.bitmaps.used",
+     "to_path": "slots.used"
+    },
+    {
+     "from": "slots.skip",
+     "to": "tc.bitmaps.skip",
+     "to_path": "slots.skip"
+    },
+    {
+     "from": "settings.squelch",
+     "to": "tc.settings.squelch",
+     "to_path": "settings.squelch"
+    },
+    {
+     "from": "settings.step_hz",
+     "to": "tc.settings.step",
+     "to_path": "settings.step_hz"
+    },
+    {
+     "from": "settings.scan_list",
+     "to": "tc.settings.scan_list",
+     "to_path": "settings.scan_list"
+    },
+    {
+     "from": "settings.timeout_s",
+     "to": "tc.settings.timeout",
+     "to_path": "settings.timeout_s"
+    },
+    {
+     "from": "settings.title",
+     "to": "tc.settings.title",
+     "to_path": "settings.title"
+    },
+    {
+     "from": "channels[].rx_hz",
+     "to": "tc.channel_a.rx",
+     "to_path": "channels[].rx_hz"
+    },
+    {
+     "from": "channels[].offset_khz",
+     "to": "tc.channel_a.offset",
+     "to_path": "channels[].offset_khz"
+    },
+    {
+     "from": "channels[].mode",
+     "to": "tc.channel_a.mode",
+     "to_path": "channels[].mode"
+    },
+    {
+     "from": "channels[].high_power",
+     "to": "tc.channel_a.high_power",
+     "to_path": "channels[].high_power"
+    },
+    {
+     "from": "channels[].scramble",
+     "to": "tc.channel_a.scramble",
+     "to_path": "channels[].scramble"
+    },
+    {
+     "from": "channels[].busy_lock",
+     "to": "tc.channel_a.busy_lock",
+     "to_path": "channels[].busy_lock"
+    },
+    {
+     "from": "channels[].tone_mode",
+     "to": "tc.channel_a.tone_mode",
+     "to_path": "channels[].tone_mode"
+    },
+    {
+     "from": "channels[].tone",
+     "to": "tc.channel_a.tone",
+     "to_path": "channels[].tone"
+    },
+    {
+     "from": "channels[].name",
+     "to": "tc.channel_a.name",
+     "to_path": "channels[].name"
+    }
+   ],
+   "ignore": [
+    "header.magic",
+    "header.model_code",
+    "settings.scan_list_tail_hex"
+   ]
+  },
+  {
+   "key": "image_from_tp_image",
+   "doc": "A toypacket image into a toyclone image (layout b): channels, zones and settings by position.",
+   "source": {
+    "pack": "toypacket",
+    "format": "tp_image"
+   },
+   "target": "tc_image",
+   "fields": [
+    {
+     "from": "channels[].freq_khz",
+     "to": "tc.channel_a.rx",
+     "to_path": "channels[].rx_hz",
+     "multiply": 1000
+    },
+    {
+     "from": "channels[].mode",
+     "to": "tc.channel_a.mode",
+     "to_path": "channels[].mode",
+     "enum_map": {
+      "AM": "USB"
+     }
+    },
+    {
+     "from": "channels[].name",
+     "to": "tc.channel_a.name",
+     "to_path": "channels[].name",
+     "replacement": "?"
+    },
+    {
+     "from": "channels[].power",
+     "to": "tc.channel_b.group",
+     "to_path": "channels[].group"
+    },
+    {
+     "from": "zones[].name",
+     "to": "tc.channel_b.label",
+     "to_path": "channels[].label"
+    },
+    {
+     "from": "settings.volume",
+     "to": "tc.settings.squelch",
+     "to_path": "settings.squelch"
+    },
+    {
+     "from": "settings.label",
+     "to": "tc.settings.title",
+     "to_path": "settings.title"
+    }
+   ],
+   "filters": [
+    {
+     "path": "channels[].power",
+     "equals": 0
+    }
+   ],
+   "ignore": [
+    "directory[].flags",
+    "directory[].record_size",
+    "directory[].table",
+    "header.firmware",
+    "header.magic",
+    "header.model_code"
+   ]
+  }
+ ]
+}

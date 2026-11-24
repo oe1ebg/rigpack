@@ -987,6 +987,195 @@ def vendor_corpus():
     }
 
 
+# ---------------------------------------------------------------------------------------------- convert and template cases
+# Cases of the F18 and F19 tests: merge into a template, build from defaults, convert. The expected bytes come from the
+# image description above (not from the Rust code); the expected notes are written down here, field by field.
+
+DEFAULT_FIELDS = {   # field key -> default (the facts of packs/toyclone/spec/fields.json, written down a second time)
+    'tc.header.magic': 'TCIM', 'tc.header.firmware': '1.01', 'tc.header.beep': True, 'tc.header.backlight': 'low',
+    'tc.header.serial': 0, 'tc.header.build': 0, 'tc.bitmaps.used': [], 'tc.bitmaps.skip': [],
+    'tc.settings.squelch': 3, 'tc.settings.step': 12500, 'tc.settings.scan_list': [], 'tc.settings.timeout': 600,
+    'tc.settings.title': '', 'tc.channel_a.rx': 0, 'tc.channel_a.offset': 0, 'tc.channel_a.mode': 'FM',
+    'tc.channel_a.high_power': False, 'tc.channel_a.scramble': False, 'tc.channel_a.busy_lock': False,
+    'tc.channel_a.tone_mode': 'off', 'tc.channel_a.tone': 'none', 'tc.channel_a.name': None,
+}
+DEFAULT_FIELDS_B = {'tc.channel_b.group': 0, 'tc.channel_b.talkback': False, 'tc.channel_b.priority': 0,
+                    'tc.channel_b.dtmf': '', 'tc.channel_b.label': ''}
+DEFAULT_FIELDS_CONTAINER = {'tc.container_header.magic': 'TOYC', 'tc.container_header.version': 1,
+                            'tc.container_header.tool_version': 'TCW 2.1.0'}
+
+
+def note(code, path, frm, to, text):
+    return {'code': code, 'path': path, 'from': frm, 'to': to, 'text': text}
+
+
+def default_notes(layout, model, container):
+    """The `defaulted` notes of a build from defaults, sorted by path."""
+    rows = {}
+    fields = dict(DEFAULT_FIELDS)
+    if layout == 'b':
+        fields.update(DEFAULT_FIELDS_B)
+    if container:
+        fields.update(DEFAULT_FIELDS_CONTAINER)
+    for key, v in fields.items():
+        rows[key] = note('defaulted', key, None, v, '%s: the default of the spec is used' % key)
+    rows['tc.settings.lock_code'] = note('defaulted', 'tc.settings.lock_code', None, None,
+                                         'tc.settings.lock_code: the default of the spec is used')
+    models = ['tc.header.model_code'] + (['tc.container_header.model_code'] if container else [])
+    for key in models:
+        rows[key] = note('defaulted', key, None, model, '%s: the parameter model is used' % key)
+    fills = ['tc_image.spare', 'tc_image.vendor'] if layout == 'a' else ['tc_image.spare_b', 'tc_image.vendor_b']
+    if container:
+        fills.append('tc_container.blob')
+    for key in fills:
+        rows[key] = note('defaulted', key, None, '0x00', '%s: filled with 0x00' % key)
+    return [rows[k] for k in sorted(rows)]
+
+
+def default_image(layout, model, **kw):
+    args = dict(firmware='1.01', beep=True, backlight=1, serial=0, build=0, lock=0, squelch=3, step_hz=12500,
+                scan=[], timeout_s=600, title='')
+    args.update(kw)
+    return image(layout, model, args.pop('channels', {}), args.pop('used', set()), **args)
+
+
+def copy_channels(im, extra=None):
+    c = dict(im['channels'])
+    c.update(extra or {})
+    return c
+
+
+def case_files(files, kind, name, spec, inputs, expected, notes, refused=None):
+    """One case directory: case.json, the input files, the expected bytes and the expected notes."""
+    base = 'toyclone/%s/%s/' % (kind, name)
+    spec = dict(spec)
+    if refused is not None:
+        spec['refused'] = refused
+    else:
+        spec['expect'] = 'expected.bin'
+        spec['notes'] = 'expected.notes.json'
+        files[base + 'expected.bin'] = expected
+        files[base + 'expected.notes.json'] = (json.dumps(notes, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+    for fname, data in inputs.items():
+        if isinstance(data, (dict, list)):
+            data = (json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+        files[base + fname] = data
+    files[base + 'case.json'] = (json.dumps(spec, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+
+def convert_fixtures(images, blob):
+    files = {}
+    a_basic, b_basic = images['image_a_basic'], images['image_b_basic']
+    a_bytes = image_bytes(a_basic)
+    c_a = container_bytes(a_basic, 1, 'TCW 2.1.0', blob)
+    c_b = container_bytes(b_basic, 2, 'TCW 2.2.0', blob)
+    ga = layout_geometry('a')
+
+    # ---- merge into a template (F19, REQ-6, REQ-7)
+    edited = copy_channels(a_basic, {2: dict(a_basic['channels'][2], name='Peak 9°C')})
+    case_files(files, 'template', 'merge_edit_a', {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
+               {'template.tcimg': a_bytes,
+                'document.json': {'channels': [{}, {}, {'name': 'Peak 9°C'}], 'settings': {'squelch': 7}}},
+               image_bytes(dict(a_basic, channels=edited, squelch=7)), [])
+    vendor = bytes([0xAB] * 12)
+    case_files(files, 'template', 'merge_unknown_hex_wins', {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
+               {'template.tcimg': a_bytes,
+                'document.json': {'unknown_hex': [unknown_entry('vendor', ga['vendor'], vendor, False)]}},
+               image_bytes(dict(a_basic, vendor=vendor)), [])
+    case_files(files, 'template', 'merge_keeps_template_unknown_hex', {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
+               {'template.tcimg': a_bytes, 'document.json': {'settings': {'title': 'Other'}}},
+               image_bytes(dict(a_basic, title='Other')), [])
+    _, _, lossless, _ = expected_for_image(a_basic, 'image_a_basic')
+    case_files(files, 'template', 'merge_own_lossless_export', {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
+               {'template.tcimg': a_bytes, 'document.json': lossless}, a_bytes, [])
+    case_files(files, 'template', 'merge_container_b', {'op': 'merge', 'template': 'template.tcx', 'document': 'document.json'},
+               {'template.tcx': c_b, 'document.json': {'settings': {'title': 'Edited'}}},
+               container_bytes(dict(b_basic, title='Edited'), 2, 'TCW 2.2.0', blob), [])
+    for name, doc, words in (('refused_layout', {'layout': 'b'}, ['layout variant', 'b', 'a']),
+                             ('refused_model', {'header': {'model_code': 'TC1B'}}, ['model', 'TC1B', 'TC1A']),
+                             ('refused_size', {'source': {'file': {'size': 3334}}}, ['image size', '3334', '1734'])):
+        case_files(files, 'template', name, {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
+                   {'template.tcimg': a_bytes, 'document.json': doc}, None, None, refused=words)
+
+    # ---- build from defaults (F19, REQ-8)
+    def defaults_case(name, fmt, model, doc, data, layout, container):
+        case_files(files, 'template', name,
+                   {'op': 'defaults', 'pack': 'toyclone', 'format': fmt, 'model': model, 'params': {'model': model},
+                    'document': 'document.json'},
+                   {'document.json': doc}, data, default_notes(layout, model, container))
+
+    defaults_case('defaults_image_a_empty', 'tc_image', 'TC1A', {}, image_bytes(default_image('a', 'TC1A')), 'a', False)
+    two = {0: chan(rx=446006250, mode=1, tone_mode=1, tone=3, name='Home'),
+           1: chan(rx=145500000, offset_khz=600, mode=0, high_power=True, name='Relay 7')}
+    defaults_case('defaults_image_a_two_channels', 'tc_image', 'TC1A',
+                  {'channels': [{'rx_hz': 446006250, 'mode': 'NFM', 'name': 'Home', 'tone_mode': 'tone', 'tone': '74.4'},
+                                {'rx_hz': 145500000, 'offset_khz': 600, 'mode': 'FM', 'high_power': True, 'name': 'Relay 7'}],
+                   'settings': {'title': 'Home base'}},
+                  image_bytes(default_image('a', 'TC1A', channels=two, title='Home base')), 'a', False)
+    defaults_case('defaults_image_b', 'tc_image', 'TC1B',
+                  {'channels': [{'rx_hz': 446006250, 'name': 'Base', 'group': 3, 'dtmf': '*123#', 'label': 'Tür1'}]},
+                  image_bytes(default_image('b', 'TC1B', channels={0: chan(rx=446006250, name='Base', group=3, dtmf='*123#', label='Tür1')})),
+                  'b', False)
+    defaults_case('defaults_container_a', 'tc_container', 'TC1A', {},
+                  container_bytes(default_image('a', 'TC1A'), 1, 'TCW 2.1.0', bytes(BLOB)), 'a', True)
+
+    # ---- conversion (F18, REQ-10, REQ-11)
+    def mode_note(i):
+        return note('enum-unmapped', 'channels[%d].mode' % i, 7, None,
+                    'channels[%d].mode: no value of enum tc.mode for it; the default or the template\'s value is used' % i)
+
+    lock_missing = note('field-missing', 'settings.lock_code', None, None, 'settings.lock_code: the rule does not map this field')
+    # tc_container -> tc_image over the defaults: what the rule carries, the rest is default
+    carried = dict(a_basic, lock=0, resid16=0, byte17=0, scan_tail=b'', spare=bytes(16), vendor=bytes(12),
+                   channels=copy_channels(a_basic, {9: dict(a_basic['channels'][9], mode=0)}))
+    case_files(files, 'convert', 'container_to_image_defaults',
+               {'op': 'convert', 'source': 'source.tcx', 'target_pack': 'toyclone', 'target_format': 'tc_image',
+                'base': {'defaults': {'model': 'TC1A', 'params': {'model': 'TC1A'}}}},
+               {'source.tcx': c_a}, image_bytes(carried),
+               [mode_note(9), lock_missing] + default_notes('a', 'TC1A', False))
+    # tc_image -> tc_container over a template (the container of layout b): the carried fields win, the rest stays
+    merged = {}
+    for i in range(SLOTS):
+        c, s = dict(b_basic['channels'].get(i, chan())), a_basic['channels'].get(i, chan())
+        c.update({k: s[k] for k in ('rx', 'offset_khz', 'high_power', 'scramble', 'busy_lock', 'tone_mode', 'tone')})
+        if s['mode'] < len(MODES):
+            c['mode'] = s['mode']
+        if s['name'] is not None:
+            c['name'] = s['name']
+        merged[i] = c
+    over = dict(b_basic, firmware='1.01', beep=True, backlight=1, serial=20260307, build=4242, used=a_basic['used'],
+                skip=a_basic['skip'], squelch=3, step_hz=7500, scan=[0, 1, 40], scan_tail=b'', timeout_s=600,
+                title='Home base', channels=merged)
+    case_files(files, 'convert', 'image_to_container_template',
+               {'op': 'convert', 'source': 'source.tcimg', 'target_pack': 'toyclone', 'target_format': 'tc_container',
+                'base': {'template': 'template.tcx'}},
+               {'source.tcimg': a_bytes, 'template.tcx': c_b},
+               container_bytes(over, 2, 'TCW 2.2.0', blob), [mode_note(9), lock_missing])
+    # toypacket image -> toyclone image over the defaults of model TC1B: every note code
+    tp = make_fixtures_toypacket.image_bytes(make_fixtures_toypacket.fixture_images()['image_a_basic'])
+    chans = {0: chan(rx=446006000, mode=1, name='Home', group=2, label='Loca'),
+             1: chan(rx=145500000, mode=0, name='Rel', group=1, label='Fern'),
+             2: chan(rx=433500000, mode=0, name='T?r1', group=3)}
+    tp_notes = [
+        note('entry-dropped', 'channels[3]', None, None, 'channels[3]: left out by the filter channels[].power'),
+        mode_note(2),
+        note('text-charset', 'channels[2].name', 'Tür1', 'T?r1', 'channels[2].name: characters the target cannot hold are replaced or removed'),
+        note('text-truncated', 'channels[0].label', 'Local', 'Loca', 'channels[0].label: the text is longer than the target holds and is cut'),
+        note('text-truncated', 'channels[1].label', 'Fernzone', 'Fern', 'channels[1].label: the text is longer than the target holds and is cut'),
+        note('out-of-range', 'settings.squelch', 11, 9, 'settings.squelch: 11 is outside the target range; 9 is used'),
+    ]
+    tp_notes += [note('field-missing', p, None, None, '%s: the rule does not map this field' % p)
+                 for p in ('channels[].dwell_ms', 'settings.language', 'settings.pin', 'zones[].depth',
+                           'zones[].first_channel', 'zones[].locked', 'zones[].members')]
+    case_files(files, 'convert', 'toypacket_image_to_image_defaults',
+               {'op': 'convert', 'source': 'source.tpimg', 'target_pack': 'toyclone', 'target_format': 'tc_image',
+                'base': {'defaults': {'model': 'TC1B', 'params': {'model': 'TC1B'}}}},
+               {'source.tpimg': tp},
+               image_bytes(default_image('b', 'TC1B', channels=chans, squelch=9, title='Base')),
+               tp_notes + default_notes('b', 'TC1B', False))
+    return files
+
+
 def build_fixtures():
     """-> {relative path: bytes} of every conformance file of toyclone."""
     files = {}
@@ -1105,6 +1294,7 @@ def build_fixtures():
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
     files.update(make_fixtures_toypacket.build_fixtures())
+    files.update(convert_fixtures(images, blob))
     return files
 
 

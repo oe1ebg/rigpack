@@ -1,0 +1,12 @@
+{
+ "document": "document.json",
+ "expect": "expected.bin",
+ "format": "tc_image",
+ "model": "TC1A",
+ "notes": "expected.notes.json",
+ "op": "defaults",
+ "pack": "toyclone",
+ "params": {
+  "model": "TC1A"
+ }
+}

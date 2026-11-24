@@ -109,3 +109,190 @@ fn a_rust_decision_takes_the_form_of_the_corpus() {
         assert_eq!(decision(Err(refusal)), want);
     }
 }
+
+// ------------------------------------------------------------------------------------ the convert harness
+
+mod convert_harness {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use serde_json::{json, Value};
+
+    use rigpack_codec::defaults::Params;
+    use rigpack_codec::notes::notes_json;
+    use rigpack_codec::Kit;
+    use rigpack_pack_toyclone::TOYCLONE;
+    use rigpack_pack_toypacket::TOYPACKET;
+
+    use crate::convert::{run, run_case};
+
+    static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+
+    /// A fresh temporary tree with one case written from what the kit itself builds (data-free).
+    struct Tree(PathBuf);
+
+    impl Tree {
+        fn new(tag: &str) -> Tree {
+            let p =
+                std::env::temp_dir().join(format!("rigpack-convert-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Tree(p)
+        }
+
+        fn case(&self, kind: &str, name: &str, spec: Value, files: &[(&str, Vec<u8>)]) -> PathBuf {
+            let d = self.0.join(kind).join(name);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("case.json"), spec.to_string()).unwrap();
+            for (n, b) in files {
+                fs::write(d.join(n), b).unwrap();
+            }
+            d
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn defaults_case(t: &Tree, name: &str) -> PathBuf {
+        let p = Params::from([("model".to_owned(), json!("TC1A"))]);
+        let (bytes, notes) = KIT
+            .build_from_defaults("toyclone", "tc_image", "TC1A", &p, &json!({}))
+            .unwrap();
+        let spec = json!({"op": "defaults", "pack": "toyclone", "format": "tc_image", "model": "TC1A",
+            "params": {"model": "TC1A"}, "document": "document.json", "expect": "expected.bin", "notes": "expected.notes.json"});
+        t.case(
+            "template",
+            name,
+            spec,
+            &[
+                ("document.json", b"{}".to_vec()),
+                ("expected.bin", bytes),
+                (
+                    "expected.notes.json",
+                    notes_json(&notes).to_string().into_bytes(),
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_case_passes_and_a_mutated_expected_notes_file_fails_naming_the_case() {
+        let t = Tree::new("notes");
+        let case = defaults_case(&t, "the_case");
+        assert_eq!(run_case(&KIT, &case), Ok("defaults"));
+        let s = run(&KIT, &t.0);
+        assert_eq!((s.cases, s.defaults), (1, 1));
+        let notes = case.join("expected.notes.json");
+        let text = fs::read_to_string(&notes)
+            .unwrap()
+            .replacen("defaulted", "field-missing", 1);
+        fs::write(&notes, text).unwrap();
+        let e = run_case(&KIT, &case).unwrap_err();
+        assert!(e.contains("the_case") && e.contains("notes differ"), "{e}");
+        let r = std::panic::catch_unwind(|| run(&KIT, &t.0));
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn mutated_bytes_a_missing_refusal_and_a_bad_case_fail() {
+        let t = Tree::new("bytes");
+        let case = defaults_case(&t, "c");
+        let mut b = fs::read(case.join("expected.bin")).unwrap();
+        b[0] ^= 1;
+        fs::write(case.join("expected.bin"), b).unwrap();
+        assert!(run_case(&KIT, &case).unwrap_err().contains("bytes differ"));
+        let spec = fs::read_to_string(case.join("case.json"))
+            .unwrap()
+            .replace("\"expect\"", "\"refused\": [\"x\"], \"expect\"");
+        fs::write(case.join("case.json"), spec).unwrap();
+        assert!(run_case(&KIT, &case)
+            .unwrap_err()
+            .contains("expected a refusal"));
+        fs::write(case.join("case.json"), "{\"op\": \"nope\"}").unwrap();
+        assert!(run_case(&KIT, &case)
+            .unwrap_err()
+            .contains("unknown operation"));
+        fs::write(case.join("case.json"), "{}").unwrap();
+        assert!(run_case(&KIT, &case).unwrap_err().contains("no op"));
+    }
+
+    #[test]
+    fn merge_and_convert_cases_run_and_a_refusal_must_name_its_words() {
+        let t = Tree::new("ops");
+        let p = Params::from([("model".to_owned(), json!("TC1A"))]);
+        let (image, _) = KIT
+            .build_from_defaults("toyclone", "tc_image", "TC1A", &p, &json!({}))
+            .unwrap();
+        let (cont, _) = KIT
+            .build_from_defaults("toyclone", "tc_container", "TC1A", &p, &json!({}))
+            .unwrap();
+        let merge = |name: &str, doc: Value, words: Value| {
+            t.case(
+                "template",
+                name,
+                json!({"op": "merge", "template": "t.tcimg", "document": "d.json", "refused": words}),
+                &[("t.tcimg", image.clone()), ("d.json", doc.to_string().into_bytes())],
+            )
+        };
+        let ok = merge(
+            "refusal",
+            json!({"layout": "b"}),
+            json!(["layout variant", "b"]),
+        );
+        assert_eq!(run_case(&KIT, &ok), Ok("merge"));
+        let bad = merge("bad_words", json!({"layout": "b"}), json!(["zebra"]));
+        assert!(run_case(&KIT, &bad).unwrap_err().contains("zebra"));
+        let (want, notes) = KIT
+            .convert(
+                &KIT.parse(&cont).unwrap(),
+                "toyclone",
+                "tc_image",
+                &rigpack_codec::ConvertBase::Defaults {
+                    model: "TC1A",
+                    params: &p,
+                },
+            )
+            .unwrap();
+        let conv = |name: &str, base: Value, files: Vec<(&str, Vec<u8>)>| {
+            let mut all = vec![
+                ("s.tcx", cont.clone()),
+                ("expected.bin", want.clone()),
+                (
+                    "expected.notes.json",
+                    notes_json(&notes).to_string().into_bytes(),
+                ),
+            ];
+            all.extend(files);
+            t.case(
+                "convert",
+                name,
+                json!({"op": "convert", "source": "s.tcx", "target_pack": "toyclone", "target_format": "tc_image",
+                    "base": base, "expect": "expected.bin", "notes": "expected.notes.json"}),
+                &all,
+            )
+        };
+        let d = conv(
+            "by_defaults",
+            json!({"defaults": {"model": "TC1A", "params": {"model": "TC1A"}}}),
+            vec![],
+        );
+        assert_eq!(run_case(&KIT, &d), Ok("convert"));
+        let tpl = conv(
+            "by_template",
+            json!({"template": "t.tcimg"}),
+            vec![("t.tcimg", image)],
+        );
+        assert!(run_case(&KIT, &tpl).unwrap_err().contains("by_template"));
+    }
+
+    #[test]
+    #[should_panic(expected = "no convert or template cases")]
+    fn a_tree_without_cases_is_an_error() {
+        let t = Tree::new("empty");
+        run(&KIT, &t.0);
+    }
+}

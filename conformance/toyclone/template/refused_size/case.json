@@ -1,0 +1,10 @@
+{
+ "document": "document.json",
+ "op": "merge",
+ "refused": [
+  "image size",
+  "3334",
+  "1734"
+ ],
+ "template": "template.tcimg"
+}

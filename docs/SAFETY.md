@@ -231,6 +231,15 @@ manual restore. Every session runs on `run_session` with the gate of `pack_gate`
 | `live-keys` | A live request has no key or names a key twice; nothing was opened |
 | `live-readback-mismatch` | A fresh read after the set gave another value than the one set; names the key, the value set and the value read |
 
+## Writes never use defaults
+
+The write path never builds from defaults, never merges a document into a template and never converts (ADR 0018). A
+write sends the changed blocks of the image that the caller gives, compared with the full backup that was read first;
+a default built from the spec, a merged template or a converted document is a file the caller makes beforehand and
+reviews, never something the driver makes on its own. `rigpack-proto` and `rigpack-io` do not name
+`build_from_defaults`, `merge_into_template` or `convert`; `tools/tests/test_no_defaults_on_write_path.py` fails when
+they do.
+
 ## Tiers
 
 | Tier | May send | Enabled by |

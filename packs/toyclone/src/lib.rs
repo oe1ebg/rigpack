@@ -52,6 +52,7 @@ pub fn toyclone_spec() -> &'static Spec {
                 "enums.json",
                 "undecoded.json",
                 "check.json",
+                "conversion.json",
                 "normalisation.json",
                 "version.json",
                 "protocol.json"

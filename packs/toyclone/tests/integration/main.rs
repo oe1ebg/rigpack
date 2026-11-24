@@ -8,6 +8,8 @@
 //! Run with `cargo test -p rigpack-pack-toyclone --features integration`.
 #![cfg(feature = "integration")]
 
+mod convert;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

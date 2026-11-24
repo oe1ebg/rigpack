@@ -1,0 +1,11 @@
+{
+ "channels": [
+  {
+   "dtmf": "*123#",
+   "group": 3,
+   "label": "Tür1",
+   "name": "Base",
+   "rx_hz": 446006250
+  }
+ ]
+}

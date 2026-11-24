@@ -1469,3 +1469,95 @@ mod driver_pack {
         assert_eq!(radio.live_value("squelch"), Some("2"));
     }
 }
+
+// ------------------------------------------------------------------------------------ F18, F19: defaults, templates
+
+mod build_and_convert {
+    use serde_json::json;
+
+    use rigpack_codec::defaults::Params;
+    use rigpack_codec::{ConvertBase, Kit};
+    use rigpack_pack_toypacket::TOYPACKET;
+
+    use crate::{CONTAINER, IMAGE, TOYCLONE};
+
+    static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+
+    fn model(m: &str) -> Params {
+        Params::from([("model".to_owned(), json!(m))])
+    }
+
+    #[test]
+    fn the_kit_of_both_synthetic_packs_is_valid_and_toyclone_declares_its_conversions() {
+        KIT.validate().unwrap();
+        let spec = crate::toyclone_spec();
+        assert_eq!(spec.conversions.len(), 3);
+        assert!(spec.format(IMAGE).unwrap().build_from_defaults);
+        assert!(spec.format(CONTAINER).unwrap().build_from_defaults);
+        assert_eq!(spec.region_fill("tc_container.blob"), Some((0, "0x00")));
+    }
+
+    #[test]
+    fn a_default_image_parses_in_every_layout_and_builds_the_same_bytes_again() {
+        for (fmt, m) in [
+            (IMAGE, "TC1A"),
+            (IMAGE, "TC1B"),
+            (IMAGE, "TC1C"),
+            (CONTAINER, "TC1A"),
+            (CONTAINER, "TC1B"),
+        ] {
+            let (bytes, notes) = KIT
+                .build_from_defaults("toyclone", fmt, m, &model(m), &json!({}))
+                .unwrap();
+            let parsed = KIT.parse(&bytes).unwrap();
+            assert_eq!(parsed.detected().model.as_deref(), Some(m));
+            assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{fmt} {m}");
+            assert!(notes.iter().all(|n| n.code == "defaulted"));
+        }
+    }
+
+    #[test]
+    fn toypacket_declares_no_build_from_defaults_and_is_refused_by_format() {
+        let e = KIT
+            .build_from_defaults("toypacket", "tp_image", "TP1A", &Params::new(), &json!({}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("tp_image") && e.contains("build_from_defaults"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_container_converts_to_an_image_and_back_over_a_template() {
+        let (cbytes, _) = KIT
+            .build_from_defaults(
+                "toyclone",
+                CONTAINER,
+                "TC1A",
+                &model("TC1A"),
+                &json!({"settings": {"squelch": 8}}),
+            )
+            .unwrap();
+        let container = KIT.parse(&cbytes).unwrap();
+        let p = model("TC1A");
+        let base = ConvertBase::Defaults {
+            model: "TC1A",
+            params: &p,
+        };
+        let (image, _) = KIT.convert(&container, "toyclone", IMAGE, &base).unwrap();
+        let img = KIT.parse(&image).unwrap();
+        let doc = img.export(Default::default()).unwrap();
+        assert_eq!(doc["settings"]["squelch"], 8);
+        let (back, notes) = KIT
+            .convert(
+                &img,
+                "toyclone",
+                CONTAINER,
+                &ConvertBase::Template(&container),
+            )
+            .unwrap();
+        assert_eq!(back, cbytes);
+        assert!(notes.iter().all(|n| n.code == "field-missing"));
+    }
+}

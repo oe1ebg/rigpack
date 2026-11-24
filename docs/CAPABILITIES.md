@@ -28,8 +28,8 @@ hook and a pack implements the mechanism).
 | F15 | Secret fields: redacted in export, kept in a separate secrets document, merged on import | codec | R20 | K1 | toyclone secret field | covered |
 | F16 | Values that a vendor program cannot represent, normalised to the nearest allowed value | codec | R5 | K1 | toyclone normalisation case | covered |
 | F17 | Strict check: unknown version, structure, unknown bytes, value range, round trip | codec | R6 | K1 | check mutants | covered |
-| F18 | Conversion between two formats of one radio, and between two radios of one product, with notes | pack | R7 (`Format`) | K3 | toyclone conversion | planned |
-| F19 | Build without a template from spec defaults, or merge into a template | codec | R5 | K3 | toyclone template | planned |
+| F18 | Conversion between two formats of one radio, and between two radios of one product, with notes | pack | R7 (`Format`) | K3 | toyclone conversion: `container_to_image_defaults`, `image_to_container_template`, `toypacket_image_to_image_defaults` (conformance `convert/`), `build_and_convert::a_container_converts_to_an_image_and_back_over_a_template` | covered |
+| F19 | Build without a template from spec defaults, or merge into a template | codec | R5 | K3 | toyclone template: `defaults_image_a_empty`, `merge_edit_a` (conformance `template/`), `build_and_convert::a_default_image_parses_in_every_layout_and_builds_the_same_bytes_again` | covered |
 | F20 | Diff by meaning, matched by name, independent of record positions | codec | R5 | K1 | toyclone diff | covered |
 | F21 | Large raw blocks carried compressed and encoded in a lossless document | codec | R5 | K1 | toyclone container | covered |
 | F22 | Model detection with a status: verified, known but unverified (with a warning), unknown | codec | R6, R7 | K1 | toyclone unverified model | covered |

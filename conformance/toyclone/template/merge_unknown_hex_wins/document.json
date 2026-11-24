@@ -1,0 +1,10 @@
+{
+ "unknown_hex": [
+  {
+   "length": 12,
+   "name": "vendor",
+   "offset": 1722,
+   "unknown_hex": "abababababababababababab"
+  }
+ ]
+}

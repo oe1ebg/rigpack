@@ -99,8 +99,14 @@ regions of every fixed layout tile it without a gap.
 - **Records and fields.** A field has an offset, a size, a type and a `doc_key`, the dotted path in the document.
   Built-in types: integers of 8 to 64 bits in both byte orders, `bits`, `flag`, `bytes`, `bitmap` (`lsb0` or `msb0`),
   `bcd_le`, `bcd_be`, `ascii`, `utf8`, `utf16le`, `utf16be`, `record`, `union`. Options: `mask`, `scale`, `bias`, `enum`,
-  `range`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`.
+  `range`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`, `default`, `default_param`.
   A record can contain another record: the layout-b channel record is the layout-a record plus new fields.
+- **Defaults, fill and conversion (ADR 0018, F18, F19).** A field may have a `default` (the document value, in the form
+  the field decodes to) or a `default_param` (the name of a caller parameter, for example the model code); never both.
+  A region may have a `fill` (`0xNN`): the value of every byte of it that no field sets, undecoded ranges included. A
+  format with `build_from_defaults: true` can be built without a template. `conversion.json` (optional, in the target
+  pack) holds the rules that turn the document of another format into one of this pack.
+
 - **Enums** map a stored number to a name. A code that is neither listed nor in `raw_values` is a `value` finding.
 - **Undecoded ranges** list what no field decodes, with `values_seen`. Bytes in such a range are kept as `unknown_hex`
   in a lossless export (F12).
@@ -118,6 +124,27 @@ Keep the dictionaries valid with `uv run --group dev tools/spec_check.py` (`just
 schema changed without a version bump. It checks nothing else: keys, references, tiling, field types, check rules and
 protocol and gate rules are checked once, by the Rust loaders (`Spec::new`, `Kit::validate`, `Protocol::from_value`)
 when a pack's tests build its spec (`cargo test`).
+
+### Conversion, defaults and notes (ADR 0018)
+
+Three calls of `rigpack-codec` build a file without reading a radio. They never run on a write path (docs/SAFETY.md).
+
+- `Kit::merge_into_template(template, doc)`: the document's values win over the template's bytes; a key it lacks keeps
+  the template's; an `unknown_hex` entry replaces the template entries it overlaps. The format's `import` recomputes
+  structure bytes and checksums. A document of another model, image size or layout variant is refused.
+- `Kit::build_from_defaults(pack, format, model, params, doc)`: a template made from `fill`, the detect constants
+  (`bytes_at`, the model code) and the `default` / `default_param` of every field, then the same merge. Refused, with the
+  cause named, when the format lacks `build_from_defaults`, the model has no layout, a parameter is missing, a field
+  has no default and the document does not supply it, or an unused or unknown region has no `fill`.
+- `Kit::convert(source, target_pack, target_format, base)`: the rule of the target pack for the source's pack and
+  format maps the plain export of the source (`from` path to target field key and `to_path`, with `enum_map`,
+  `replacement`, `multiply`, `filters` and `ignore`), and the result is built over `ConvertBase::Defaults` or
+  `ConvertBase::Template`. A `refuse` entry (a note code, optionally at a path) ends the conversion.
+
+Every call returns notes: `{code, path, from, to, text}` with the codes `out-of-range`, `enum-unmapped`,
+`text-charset`, `text-truncated`, `field-missing`, `entry-dropped` and `defaulted`. Notes never block; a secret field has
+no value in its note. The toyclone cases are in `conformance/toyclone/template/` and `conformance/toyclone/convert/` (made by
+`tools/make_fixtures.py`) and run by `rigpack_conformance::convert::run` from the pack's integration tests.
 
 ## 3. A format
 
