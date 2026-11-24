@@ -10,5 +10,6 @@ mod common;
 mod convert;
 mod docs;
 mod extension;
+mod mcp;
 mod radio;
 mod read;

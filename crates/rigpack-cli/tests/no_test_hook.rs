@@ -103,3 +103,33 @@ fn the_source_has_no_environment_session_loop_frame_or_fake() {
         }
     }
 }
+
+#[test]
+fn the_mcp_sources_reach_radios_only_through_the_crates_run_with() {
+    for file in ["mcp.rs", "mcp_write.rs"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        for word in [
+            "rigpack_io",
+            "Driver",
+            "Opener",
+            "env::var",
+            "env::args",
+            "StreamTransport",
+            "run_session",
+        ] {
+            assert!(!text.contains(word), "{file} holds {word}");
+        }
+    }
+}
+
+#[test]
+fn the_mcp_help_names_no_test_transport_option() {
+    let (code, text, _) = run(&["mcp", "--help"]);
+    assert_eq!(code, 0);
+    assert!(!text.contains("not implemented"), "{text}");
+    let text = text.to_lowercase();
+    for word in ["transcript", "fake", "script", "test"] {
+        assert!(!text.contains(word), "mcp --help names {word}: {text}");
+    }
+}

@@ -18,7 +18,7 @@ spec/            schemas (spec/schema/) and docs generator
 conformance/     synthetic fixtures and fake-radio transcripts shared by every implementation
 crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rigpack-io, rigpack-cli,
                  and rigpack-conformance (dev-only, never published). rigpack-cli has the file subcommands and
-                 the radio subcommands ports, read, write and capture decode; identify and mcp are stubs that return exit code 2
+                 the radio subcommands ports, read, write and capture decode, and the mcp subcommand (the MCP server); only identify is a stub that returns exit code 2
                  planned: rigpack-py, rigpack-wasm
 packages/        planned (K3): pnpm workspace rigpack-js, rigpack-ui
 packs/           synthetic packs: toyclone, toypacket

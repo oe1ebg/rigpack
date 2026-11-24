@@ -9,8 +9,8 @@ use crate::args::{check_spec, command, values, ArgSpec, CommandSpec, ValueType};
 use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
-    capture_cmd, convert_cmd, export_cmd, import_cmd, inspect, radio, radio_write, Call, Extension,
-    Product, NOT_IMPLEMENTED,
+    capture_cmd, convert_cmd, export_cmd, import_cmd, inspect, mcp, radio, radio_write, Call,
+    Extension, Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -227,15 +227,26 @@ static CAPTURE: CommandSpec = CommandSpec {
     ],
     rest: false,
 };
-static MCP: CommandSpec = stub("mcp", "Serve the MCP shell (not implemented yet)");
+static MCP: CommandSpec = CommandSpec {
+    name: "mcp",
+    help: "Serve MCP on stdin and stdout: read-only by default, `--allow-write --backup-dir DIR` adds the write tier",
+    args: &[
+        ArgSpec::flag("read-only", "Serve the read-only tier (the default)"),
+        ArgSpec::flag("allow-write", "Add the write tier (needs --backup-dir)"),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "The directory of the write tier's backups (needs --allow-write)",
+        ),
+    ],
+    rest: false,
+};
 
 /// The built-in subcommands, in the order of `--help`.
 static BUILTINS: [&CommandSpec; 14] = [
     &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &PORTS, &IDENTIFY, &READ,
     &WRITE, &CAPTURE, &MCP,
 ];
-
-const STUBS: [&str; 2] = ["identify", "mcp"];
 
 /// The reason the product's extensions cannot be used, if so.
 fn refuse(product: &Product) -> Option<String> {
@@ -285,6 +296,7 @@ pub(crate) fn run(
     io: &mut RadioIo,
     out: &mut dyn Write,
     err: &mut dyn Write,
+    streams: Option<mcp::Streams>,
 ) -> u8 {
     if let Some(msg) = refuse(product) {
         line(err, &format!("{}: {msg}", product.name));
@@ -310,14 +322,16 @@ pub(crate) fn run(
         line(err, "no subcommand");
         return NOT_IMPLEMENTED;
     };
-    if STUBS.contains(&name) {
-        let why = if name == "identify" {
-            "it waits for a driver identity read"
-        } else {
-            "the MCP shell comes later"
-        };
-        line(err, &format!("{name} is not implemented yet: {why}"));
+    if name == "identify" {
+        line(
+            err,
+            "identify is not implemented yet: it waits for a driver identity read",
+        );
         return NOT_IMPLEMENTED;
+    }
+    if name == "mcp" {
+        let vals = values(&MCP, sub);
+        return mcp::command(product, &vals, io, streams, err);
     }
     let ext: Option<&dyn Extension> = product
         .extensions

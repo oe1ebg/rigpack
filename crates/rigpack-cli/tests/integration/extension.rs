@@ -34,7 +34,7 @@ fn run_dispatches_to_an_extension_with_its_argument_and_the_json_flag() {
 }
 
 #[test]
-fn identify_mcp_and_a_serial_write_without_a_port_return_2_and_touch_nothing() {
+fn identify_a_bad_mcp_flag_set_and_a_serial_write_without_a_port_return_2_and_touch_nothing() {
     let d = Dir::new("stubs");
     let backups = d.path("backups");
     std::fs::create_dir(&backups).unwrap();
@@ -46,7 +46,7 @@ fn identify_mcp_and_a_serial_write_without_a_port_return_2_and_touch_nothing() {
         vec!["read", "--port", "X", "-o", &out],
         vec!["write", &fixture, "--live", "--backup-dir", &backups],
         vec!["capture", "--port", "X"],
-        vec!["mcp"],
+        vec!["mcp", "--allow-write"],
     ];
     for args in cases {
         let o = cli(&args);
