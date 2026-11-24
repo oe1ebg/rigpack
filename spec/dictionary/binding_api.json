@@ -1,0 +1,792 @@
+{
+  "schema_version": "0.1.0",
+  "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet.",
+  "error_kinds": [
+    {
+      "name": "parse",
+      "doc": "The bytes are not (or not completely) a file of the format; offset and region say where.",
+      "source": "codec"
+    },
+    {
+      "name": "unknown_format",
+      "doc": "Content detection found no known format, or more than one.",
+      "source": "codec"
+    },
+    {
+      "name": "spec",
+      "doc": "A pack's spec is inconsistent or lacks a fact the operation needs: a bug in the spec or the code.",
+      "source": "codec"
+    },
+    {
+      "name": "document",
+      "doc": "An invalid document.",
+      "source": "codec"
+    },
+    {
+      "name": "field_type",
+      "doc": "A pack's field type could not decode or encode a value.",
+      "source": "codec"
+    },
+    {
+      "name": "unsupported",
+      "doc": "The operation exists in the API but the pack has not implemented it.",
+      "source": "codec"
+    },
+    {
+      "name": "request",
+      "doc": "A request that cannot be served as asked (an unknown name or region, files of different radios).",
+      "source": "codec"
+    },
+    {
+      "name": "json",
+      "doc": "A value could not be converted to or from JSON.",
+      "source": "codec"
+    },
+    {
+      "name": "transport",
+      "doc": "A port or a transport could not be opened, or failed or went away.",
+      "source": "io"
+    },
+    {
+      "name": "driver",
+      "doc": "The driver refused or ended a session; its code names why (docs/SAFETY.md).",
+      "source": "io"
+    },
+    {
+      "name": "refused",
+      "doc": "A gate said no: a built file whose own check found errors and was not forced, or a request the binding does not serve.",
+      "source": "binding"
+    },
+    {
+      "name": "internal",
+      "doc": "The binding failed in a way that is not an error of the core.",
+      "source": "binding"
+    }
+  ],
+  "shapes": {
+    "ChannelList": {
+      "doc": "One editable list of a document. `address`: by `slot`, by `index` or by `position`.",
+      "keys": {
+        "list": "string",
+        "address": "enum:slot|index|position",
+        "fixed_size": "int?",
+        "create": "bool",
+        "delete": "bool"
+      }
+    },
+    "ChannelListsResult": {
+      "doc": "The editable lists of a pack's document.",
+      "keys": {
+        "pack": "string",
+        "lists": "$ChannelList[]"
+      }
+    },
+    "RegionInfo": {
+      "doc": "One region of a file in the spec's tiling.",
+      "keys": {
+        "key": "string",
+        "name": "string",
+        "kind": "enum:structure|decoded|unused|zero|unknown",
+        "format": "string",
+        "offset": "int",
+        "size": "int",
+        "parent": "string?",
+        "space": "string",
+        "note": "string?"
+      }
+    },
+    "SpecVersionResult": {
+      "doc": "The version of the kit and the packs it holds.",
+      "keys": {
+        "kit_version": "string",
+        "packs": "string[]"
+      }
+    },
+    "DictEntry": {
+      "doc": "One entry of a dictionary file.",
+      "keys": {
+        "dictionary": "string",
+        "section": "string",
+        "entry": "object"
+      }
+    },
+    "DictLookupResult": {
+      "doc": "Dictionary entries with a key.",
+      "keys": {
+        "count": "int",
+        "entries": "$DictEntry[]"
+      }
+    },
+    "DictSearchResult": {
+      "doc": "Dictionary entries that match every word of a query.",
+      "keys": {
+        "total": "int",
+        "shown": "int",
+        "hits": "object[]"
+      }
+    },
+    "CommandDescription": {
+      "doc": "What a command means; for a whole frame also what the read and the write gate say about it.",
+      "keys": {
+        "pack": "string",
+        "code": "string",
+        "command": "object?"
+      },
+      "optional_keys": {
+        "read_path": "object",
+        "write_path": "object",
+        "note": "string"
+      }
+    },
+    "ChannelsGetResult": {
+      "doc": "The entries of a channel list.",
+      "keys": {
+        "pack": "string",
+        "list": "string",
+        "count": "int",
+        "entries": "object[]"
+      }
+    },
+    "ChannelsSetResult": {
+      "doc": "What changed, and the edited document (the input is not changed).",
+      "keys": {
+        "document": "document",
+        "list": "string",
+        "slot": "int",
+        "created": "bool",
+        "changed": "string[]"
+      }
+    },
+    "ChannelsDeleteResult": {
+      "doc": "How many entries were removed, and the edited document.",
+      "keys": {
+        "document": "document",
+        "list": "string",
+        "removed": "int",
+        "slots": "int[]"
+      }
+    },
+    "SettingsGetResult": {
+      "doc": "The settings of a document, or one setting.",
+      "keys": {
+        "pack": "string",
+        "setting": "string?",
+        "value": "any"
+      }
+    },
+    "SettingsSetResult": {
+      "doc": "The old and the new value, and the edited document.",
+      "keys": {
+        "document": "document",
+        "setting": "string",
+        "old": "any",
+        "new": "any"
+      }
+    },
+    "LinkSettings": {
+      "doc": "The serial settings of a pack's link, which a transport needs to open a port. The values are the pack's own.",
+      "keys": {
+        "pack": "string",
+        "default_baud": "int",
+        "allowed_bauds": "int[]",
+        "data_bits": "int",
+        "parity": "enum:none|even|odd",
+        "stop_bits": "int",
+        "flow_control": "enum:none|software|hardware",
+        "details": "object"
+      }
+    },
+    "PortDescription": {
+      "doc": "A serial port as the operating system describes it; only `name` is required.",
+      "keys": {
+        "name": "string"
+      },
+      "optional_keys": {
+        "kind": "string",
+        "details": "object"
+      }
+    },
+    "ClassifiedPort": {
+      "doc": "A port with the verdict about it: can it be a programming port, and is it worth offering to a user?",
+      "keys": {
+        "name": "string",
+        "class": "string",
+        "offered": "bool",
+        "reason": "string"
+      },
+      "optional_keys": {
+        "packs": "string[]",
+        "details": "object"
+      }
+    }
+  },
+  "functions": {
+    "detect": {
+      "doc": "Identify the format of a file by its content.",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "doc": "The file."
+        }
+      ],
+      "result": {
+        "schema": "detect.schema.json"
+      },
+      "errors": [
+        "unknown_format"
+      ],
+      "status": "available"
+    },
+    "check": {
+      "doc": "Run the check rules over a file or a document.",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "doc": "The file."
+        },
+        {
+          "name": "strict",
+          "type": "bool",
+          "optional": true,
+          "default": false,
+          "doc": "Count every finding as an error."
+        }
+      ],
+      "result": {
+        "schema": "check_report.schema.json"
+      },
+      "errors": [
+        "unknown_format",
+        "parse",
+        "document"
+      ],
+      "status": "available"
+    },
+    "info": {
+      "doc": "The facts of a file; their keys depend on the format.",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "doc": "The file."
+        }
+      ],
+      "result": {
+        "schema": "info.schema.json"
+      },
+      "errors": [
+        "unknown_format",
+        "parse",
+        "unsupported"
+      ],
+      "status": "available"
+    },
+    "export": {
+      "doc": "The document of a file; `lossless` keeps every byte the document can express.",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "doc": "The file."
+        },
+        {
+          "name": "lossless",
+          "type": "bool",
+          "optional": true,
+          "default": false,
+          "doc": "Keep every byte."
+        }
+      ],
+      "result": {
+        "type": "document"
+      },
+      "errors": [
+        "unknown_format",
+        "parse",
+        "document",
+        "unsupported"
+      ],
+      "status": "available"
+    },
+    "build": {
+      "doc": "Build a file from a document, checked first; refused on errors unless `force`.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "template",
+          "type": "bytes|document",
+          "doc": "What the document lacks."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "doc": "The format key; default: the document's own."
+        },
+        {
+          "name": "force",
+          "type": "bool",
+          "optional": true,
+          "default": false,
+          "doc": "Build despite errors."
+        }
+      ],
+      "result": {
+        "schema": "build_result.schema.json#/$defs/build_result"
+      },
+      "errors": [
+        "document",
+        "request",
+        "unsupported",
+        "refused"
+      ],
+      "status": "available"
+    },
+    "convert": {
+      "doc": "Convert a document to another pack or format.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "to_pack",
+          "type": "string",
+          "doc": "The target pack."
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "doc": "The target format key."
+        }
+      ],
+      "result": {
+        "schema": "convert.schema.json"
+      },
+      "errors": [
+        "document",
+        "request",
+        "unknown_format",
+        "refused"
+      ],
+      "status": "available"
+    },
+    "diff": {
+      "doc": "Compare two files: the named values that differ and the byte ranges no named value explains.",
+      "args": [
+        {
+          "name": "old",
+          "type": "bytes",
+          "doc": "The old file."
+        },
+        {
+          "name": "new",
+          "type": "bytes",
+          "doc": "The new file."
+        }
+      ],
+      "result": {
+        "schema": "diff.schema.json"
+      },
+      "errors": [
+        "unknown_format",
+        "parse",
+        "request"
+      ],
+      "status": "available"
+    },
+    "dump": {
+      "doc": "One region of a file: its bytes as hex, or with `decoded` its decoded values.",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "doc": "The file."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "doc": "The region key."
+        },
+        {
+          "name": "decoded",
+          "type": "bool",
+          "optional": true,
+          "default": false,
+          "doc": "The decoded form."
+        }
+      ],
+      "result": {
+        "schema": "dump.schema.json"
+      },
+      "errors": [
+        "unknown_format",
+        "parse",
+        "request"
+      ],
+      "status": "available"
+    },
+    "regions": {
+      "doc": "The regions of a file: the spec's gap-free tiling with each region's kind, place and parent.",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "doc": "The file."
+        }
+      ],
+      "result": {
+        "type": "$RegionInfo[]"
+      },
+      "errors": [
+        "unknown_format",
+        "parse"
+      ],
+      "status": "available"
+    },
+    "document_to_yaml": {
+      "doc": "The YAML text of a document (stable layout).",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        }
+      ],
+      "result": {
+        "type": "string"
+      },
+      "errors": [
+        "document"
+      ],
+      "status": "available"
+    },
+    "document_from_yaml": {
+      "doc": "The document in a YAML (or JSON) text.",
+      "args": [
+        {
+          "name": "text",
+          "type": "string",
+          "doc": "The text."
+        }
+      ],
+      "result": {
+        "type": "document"
+      },
+      "errors": [
+        "document"
+      ],
+      "status": "available"
+    },
+    "spec_version": {
+      "doc": "The version of the kit and the packs it holds.",
+      "args": [],
+      "result": {
+        "type": "$SpecVersionResult"
+      },
+      "errors": [],
+      "status": "planned"
+    },
+    "dict_lookup": {
+      "doc": "The dictionary entries with this key.",
+      "args": [
+        {
+          "name": "key",
+          "type": "string",
+          "doc": "The key."
+        },
+        {
+          "name": "limit",
+          "type": "int",
+          "doc": "Clamped to 1 to 200.",
+          "optional": true,
+          "default": null
+        }
+      ],
+      "result": {
+        "type": "$DictLookupResult"
+      },
+      "errors": [
+        "request"
+      ],
+      "status": "planned"
+    },
+    "dict_search": {
+      "doc": "The dictionary entries that match every word of the query.",
+      "args": [
+        {
+          "name": "query",
+          "type": "string",
+          "doc": "The words."
+        },
+        {
+          "name": "limit",
+          "type": "int",
+          "doc": "Clamped to 1 to 200.",
+          "optional": true,
+          "default": null
+        }
+      ],
+      "result": {
+        "type": "$DictSearchResult"
+      },
+      "errors": [
+        "request"
+      ],
+      "status": "planned"
+    },
+    "command_describe": {
+      "doc": "What a command or a whole frame means, and what the gates say about it.",
+      "args": [
+        {
+          "name": "pack",
+          "type": "string",
+          "doc": "The pack id."
+        },
+        {
+          "name": "frame",
+          "type": "string",
+          "doc": "A command code or a whole frame."
+        }
+      ],
+      "result": {
+        "type": "$CommandDescription"
+      },
+      "errors": [
+        "request"
+      ],
+      "status": "planned"
+    },
+    "channel_lists": {
+      "doc": "The editable lists of a pack's documents.",
+      "args": [
+        {
+          "name": "pack",
+          "type": "string",
+          "doc": "The pack id."
+        }
+      ],
+      "result": {
+        "type": "$ChannelListsResult"
+      },
+      "errors": [
+        "request"
+      ],
+      "status": "planned"
+    },
+    "channels_get": {
+      "doc": "The entries of a channel list.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsGetResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "planned"
+    },
+    "channels_set": {
+      "doc": "Set an entry of a channel list; the input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        },
+        {
+          "name": "slot",
+          "type": "int",
+          "doc": "The slot or index."
+        },
+        {
+          "name": "values",
+          "type": "object",
+          "doc": "The values to set."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsSetResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "planned"
+    },
+    "channels_delete": {
+      "doc": "Delete entries of a channel list; the input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        },
+        {
+          "name": "slots",
+          "type": "int[]",
+          "doc": "The slots."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsDeleteResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "planned"
+    },
+    "settings_get": {
+      "doc": "The settings of a document, or one setting.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "setting",
+          "type": "string",
+          "doc": "One setting."
+        }
+      ],
+      "result": {
+        "type": "$SettingsGetResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "planned"
+    },
+    "settings_set": {
+      "doc": "Set a setting; the input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "setting",
+          "type": "string",
+          "doc": "The setting."
+        },
+        {
+          "name": "value",
+          "type": "any",
+          "doc": "The new value."
+        }
+      ],
+      "result": {
+        "type": "$SettingsSetResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "planned"
+    },
+    "classify_ports": {
+      "doc": "Say which of the serial ports can be programming ports.",
+      "args": [
+        {
+          "name": "ports",
+          "type": "$PortDescription[]",
+          "doc": "The ports as the system describes them."
+        }
+      ],
+      "result": {
+        "type": "$ClassifiedPort[]"
+      },
+      "errors": [
+        "request"
+      ],
+      "status": "planned"
+    },
+    "link_settings": {
+      "doc": "The serial settings of a pack's link.",
+      "args": [
+        {
+          "name": "pack",
+          "type": "string",
+          "doc": "The pack id."
+        }
+      ],
+      "result": {
+        "type": "$LinkSettings"
+      },
+      "errors": [
+        "request"
+      ],
+      "status": "planned"
+    }
+  },
+  "machines": {
+    "doc": "The protocol machines of the bindings. Every machine has these members; the machine classes are supplied by the packs.",
+    "members": [
+      {
+        "name": "start",
+        "args": [],
+        "returns": "action[]",
+        "doc": "Begin the run."
+      },
+      {
+        "name": "feed",
+        "args": [
+          {
+            "name": "data",
+            "type": "bytes"
+          }
+        ],
+        "returns": "action[]",
+        "doc": "Give the machine the bytes that arrived."
+      },
+      {
+        "name": "tick",
+        "args": [
+          {
+            "name": "seconds",
+            "type": "number"
+          }
+        ],
+        "returns": "action[]",
+        "doc": "Tell the machine that time passed."
+      },
+      {
+        "name": "disconnected",
+        "args": [],
+        "returns": "action[]",
+        "doc": "Tell the machine that the link is gone."
+      }
+    ]
+  }
+}

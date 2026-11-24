@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/diff.schema.json",
+  "title": "The JSON form of a diff report",
+  "x-schema-version": "0.1.0",
+  "description": "The result of `diff` (SPEC R5): the named differences between two files of one radio, then the byte ranges no named difference explains. `differs` is true when either list is not empty. Bytes are never carried here.",
+  "$ref": "#/$defs/diff_report",
+  "$defs": {
+    "difference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "old",
+        "new"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path in the document."
+        },
+        "old": {
+          "description": "The value in the old file; null when absent there."
+        },
+        "new": {
+          "description": "The value in the new file; null when absent there."
+        }
+      }
+    },
+    "byte_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "length",
+        "region"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "region": {
+          "type": "string"
+        }
+      }
+    },
+    "diff_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "radio",
+        "named",
+        "ranges",
+        "bytes_skipped",
+        "differs"
+      ],
+      "properties": {
+        "radio": {
+          "type": "string",
+          "description": "The radio as the pack spells it."
+        },
+        "named": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        },
+        "ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/byte_range"
+          }
+        },
+        "bytes_skipped": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the byte comparison was not made (different formats or layouts), if so."
+        },
+        "differs": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

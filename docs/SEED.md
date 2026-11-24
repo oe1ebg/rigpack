@@ -137,7 +137,7 @@ frozen in jayt only after every row below is ported or planned (ADR 0010).
 | `lib.rs`: import returns notes next to the bytes | radio-neutral | Planned with F18 (conversion with notes), K3. |
 | field schema: `volatile` byte ranges of a region (bytes that change between two reads of an idle radio) | radio-neutral | Ported: capability F23, fields schema 0.1.2; the read-back compare (R10) uses it in K2. |
 | `protocol.schema.json`: operator hints | radio-neutral | Ported: P17, the optional `hints` of a sequence, covered by `the_clone_sequences_carry_operator_hints`. |
-| `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Ported: the detect and check-report shapes as kit schemas `detect.schema.json` and `check_report.schema.json` 0.1.0, with `ok` (no error finding) added to the check report. Left out: `image_state` and `sd_kind` (radio-specific; the general form is the `attributes` map), the CLI line shapes with `file` (R13, K3), the absent-key-as-null convention and the strict-mode meaning of `ok` (binding API, R12, K3). Planned: `binding_api`, diff, dump, info, convert, build result, machine results and MCP results (R12, K3). |
+| `binding_api.schema.json` and new result schemas (detect, check report, diff, dump, info, convert, build result, machine results, MCP results) | radio-neutral shapes, some radio fields | Ported: the detect and check-report shapes as kit schemas `detect.schema.json` and `check_report.schema.json` 0.1.0, with `ok` (no error finding) added to the check report. Left out: `image_state` and `sd_kind` (radio-specific; the general form is the `attributes` map), the CLI line shapes with `file` (R13, K3), the absent-key-as-null convention and the strict-mode meaning of `ok` (binding API, R12, K3). The other schemas (`binding_api`, diff, dump, info, convert, build result, machine results and MCP results) are ported in the shell-layer seed (K3, see Shell layer below). |
 
 ## Comms layer (K2)
 
@@ -212,3 +212,39 @@ radio-specific.
 
 Result: nothing was seeded for R21. The table edits were built new. jayt's `edit.rs` is a candidate for the K3
 shell-layer seed (R12, channels and settings get/set).
+
+## Shell layer (K3)
+
+The result and binding-API schemas of jayt, generalised (SPEC R3, R12). This is part 1 of K3: the schemas and the
+binding API dictionary. The bindings, the CLI, the MCP server and the UI follow.
+
+- **Source:** jayt at commit `a781aa1`.
+- **Method:** the factory's seed-source input, read-only: read-only copies of nine jayt files at that commit. No history
+  was copied and no jayt tree was written. Only the shape of each file was kept. The schemas were rewritten around
+  the kit's own results (`rigpack-codec`, `rigpack-io`); each has `x-schema-version` 0.1.0 and a row in
+  `spec/schema/versions.json`.
+
+### Mapping (shell)
+
+| jayt path | rigpack path | What was generalised |
+| --- | --- | --- |
+| `spec/schema/binding_api.schema.json` | `spec/schema/binding_api.schema.json` | The dictionary schema without samples, examples, `if`/`then` rules or the radio-specific machine classes; every function has a `status` (`available` or `planned`). |
+| `spec/dictionary/binding_api.json` | `spec/dictionary/binding_api.json` | A pack-neutral dictionary: the R12 functions, the error kinds of the kit, shapes and the generic machine members. The functions with no kit operation yet are `planned`. |
+| `spec/schema/build_result.schema.json` | `spec/schema/build_result.schema.json` | Bytes as lowercase hex with their SHA-256; notes in the ADR 0018 object form instead of strings. |
+| `spec/schema/convert.schema.json` | `spec/schema/convert.schema.json` | The result of a conversion with the pack and the format of the target, not a radio name. |
+| `spec/schema/diff.schema.json` | `spec/schema/diff.schema.json` | The radio is a pack-spelled string; no CLI path form. |
+| `spec/schema/dump.schema.json` | `spec/schema/dump.schema.json` | Adds the region list row; the region kinds are the kit's. |
+| `spec/schema/info.schema.json` | `spec/schema/info.schema.json` | An open object with the standard facts of the kit; every per-radio fact is left to the format. |
+| `spec/schema/machine_results.schema.json` | `spec/schema/machine_results.schema.json` | Rewritten for the driver reports of `rigpack-io` (dry run, written, unchanged, read, live get and set, driver error) instead of the machine action records. |
+| `spec/schema/mcp_results.schema.json` | `spec/schema/mcp_results.schema.json` | One definition per tool with a group and a tier; radio-specific values are pack-defined strings or open objects. |
+
+### Left out because it is radio-specific
+
+- Every model name, radio format key, menu, vendor program name, command code and USB id of the seed files.
+- The radio enums and the per-radio variants of the tool results; they are pack-defined strings or `details` objects.
+- The sample inputs and examples of the dictionary, which named formats of real radios.
+- The machine action records and the per-pack machine classes (left to the bindings work, R12).
+- The table-edit binding (R21), which follows with the bindings.
+
+The shell layer is not frozen in jayt. The freeze list in [SWITCHOVER.md](SWITCHOVER.md#shell-layer-k3) waits for the
+catch-up and for the owner's go in jayt.

@@ -18,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 def tree(tmp_path):
     """A copy of the schemas, the toyclone pack (spec and Rust sources) and the conformance documents."""
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
+    shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')
     shutil.copytree(ROOT / 'packs' / 'toyclone', tmp_path / 'packs' / 'toyclone',
                     ignore=shutil.ignore_patterns('target', 'tests'))
     shutil.copytree(ROOT / 'conformance', tmp_path / 'conformance')
@@ -51,6 +52,7 @@ def test_the_repository_passes():
 
 def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_0_3_1(tmp_path):
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
+    shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')
     shutil.copytree(ROOT / 'packs' / 'toypacket', tmp_path / 'packs' / 'toypacket',
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
@@ -94,6 +96,30 @@ def test_a_version_bump_that_is_not_recorded_fails(tree):
     table['schemas']['enums.schema.json']['sha256'] = hashlib.sha256(p.read_bytes()).hexdigest()
     save(table_path, table)
     assert problems_of(tree) == []
+
+
+def test_a_changed_byte_of_a_new_schema_without_a_version_bump_fails(tree):
+    p = tree / 'spec' / 'schema' / 'diff.schema.json'
+    p.write_text(p.read_text(encoding='utf-8').replace('The result of', 'The Result of', 1), encoding='utf-8')
+    problems = problems_of(tree)
+    assert any('diff.schema.json: the schema changed without a version bump' in x for x in problems), problems
+
+
+def test_the_binding_api_dictionary_is_checked(tree):
+    path = tree / 'spec' / 'dictionary' / 'binding_api.json'
+    assert problems_of(tree) == []
+    doc = load(path)
+    doc['unknown_key'] = 1
+    save(path, doc)
+    assert any('binding_api.json: does not follow binding_api.schema.json' in x for x in problems_of(tree))
+    doc = load(ROOT / 'spec' / 'dictionary' / 'binding_api.json')
+    doc['schema_version'] = '0.2.0'
+    save(path, doc)
+    assert any('binding_api.json: schema_version 0.2.0 is not supported' in x for x in problems_of(tree))
+    path.write_text('{', encoding='utf-8')
+    assert any('binding_api.json: not JSON' in x for x in problems_of(tree))
+    path.unlink()
+    assert any('spec/dictionary/binding_api.json is missing' in x for x in problems_of(tree))
 
 
 def test_unlisted_and_missing_schemas_are_reported(tree):
@@ -169,6 +195,7 @@ def test_conformance_documents_must_follow_their_schemas(tree):
 
 def test_a_repository_without_conformance_or_packs_is_fine(tmp_path):
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
+    shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')
     problems, notes = sc.check(tmp_path)
     assert problems == [] and '0 packs, 0 conformance documents' in notes[0]
 

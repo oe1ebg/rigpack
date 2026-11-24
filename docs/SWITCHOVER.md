@@ -122,10 +122,11 @@ Jayt's safety behaviour and gate tests must not change in a switchover (ADR 0004
 
 ## Shell layer (K3)
 
-Not seeded yet. Its jayt paths are free: no freeze applies and no trailer is needed.
+Part 1 is seeded from jayt at commit `a781aa1` (the schemas and the binding API dictionary, see [SEED.md](SEED.md)).
 
-When the kit seeds the layer (K3), the layer gets a seed SHA in [SEED.md](SEED.md), a section here, and an entry in
-jayt's `tools/kit_frozen_paths.json`.
+The freeze waits for the catch-up and for the owner's go in jayt. No path is listed as frozen yet, so no trailer is
+needed. When the catch-up is recorded and the owner agrees, the layer gets its list here and an entry in jayt's
+`tools/kit_frozen_paths.json`.
 
 ### Switch steps
 

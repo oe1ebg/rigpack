@@ -1,0 +1,760 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
+  "title": "The results of the MCP tools",
+  "x-schema-version": "0.1.0",
+  "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
+  "$defs": {
+    "error_result": {
+      "description": "What every tool returns when it fails.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "content",
+        "isError"
+      ],
+      "properties": {
+        "content": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "text"
+            ],
+            "properties": {
+              "type": {
+                "const": "text"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "isError": {
+          "const": true
+        }
+      }
+    },
+    "file_detect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "format",
+        "layout",
+        "radio",
+        "size",
+        "attributes",
+        "notes"
+      ],
+      "properties": {
+        "pack": {
+          "$ref": "detect.schema.json#/properties/pack"
+        },
+        "format": {
+          "$ref": "detect.schema.json#/properties/format"
+        },
+        "layout": {
+          "$ref": "detect.schema.json#/properties/layout"
+        },
+        "radio": {
+          "$ref": "detect.schema.json#/properties/radio"
+        },
+        "size": {
+          "$ref": "detect.schema.json#/properties/size"
+        },
+        "model": {
+          "$ref": "detect.schema.json#/properties/model"
+        },
+        "model_status": {
+          "$ref": "detect.schema.json#/properties/model_status"
+        },
+        "model_offset": {
+          "$ref": "detect.schema.json#/properties/model_offset"
+        },
+        "attributes": {
+          "$ref": "detect.schema.json#/properties/attributes"
+        },
+        "notes": {
+          "$ref": "detect.schema.json#/properties/notes"
+        },
+        "stderr": {
+          "type": "string",
+          "description": "What the CLI command wrote on standard error."
+        }
+      },
+      "description": "Content detection of a file.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "findings",
+        "notes",
+        "ok",
+        "file"
+      ],
+      "properties": {
+        "format": {
+          "$ref": "check_report.schema.json#/properties/format"
+        },
+        "findings": {
+          "$ref": "check_report.schema.json#/properties/findings"
+        },
+        "notes": {
+          "$ref": "check_report.schema.json#/properties/notes"
+        },
+        "ok": {
+          "$ref": "check_report.schema.json#/properties/ok"
+        },
+        "file": {
+          "type": "string",
+          "description": "The path checked."
+        },
+        "stderr": {
+          "type": "string",
+          "description": "What the CLI command wrote on standard error."
+        }
+      },
+      "description": "The check report of a file.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_info": {
+      "$ref": "info.schema.json",
+      "description": "The facts of a file.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_export": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "format",
+            "text"
+          ],
+          "properties": {
+            "format": {
+              "const": "yaml"
+            },
+            "text": {
+              "type": "string"
+            },
+            "stderr": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "output",
+            "bytes"
+          ],
+          "properties": {
+            "output": {
+              "type": "string",
+              "description": "The path written."
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stderr": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "description": "The document of a file: as text, or written to a path.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_import": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "sha256",
+        "notes",
+        "output"
+      ],
+      "properties": {
+        "bytes": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/bytes"
+        },
+        "sha256": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/sha256"
+        },
+        "notes": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/notes"
+        },
+        "errors": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/errors"
+        },
+        "warnings": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/warnings"
+        },
+        "findings": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/findings"
+        },
+        "check_failed": {
+          "$ref": "build_result.schema.json#/$defs/build_facts/properties/check_failed"
+        },
+        "output": {
+          "type": "string",
+          "description": "The path written."
+        },
+        "stderr": {
+          "type": "string",
+          "description": "What the CLI command wrote on standard error."
+        }
+      },
+      "description": "Build a file from a document and write it; the bytes are not in the result.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_diff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "radio",
+        "named",
+        "ranges",
+        "bytes_skipped",
+        "differs",
+        "old",
+        "new"
+      ],
+      "properties": {
+        "radio": {
+          "$ref": "diff.schema.json#/$defs/diff_report/properties/radio"
+        },
+        "named": {
+          "$ref": "diff.schema.json#/$defs/diff_report/properties/named"
+        },
+        "ranges": {
+          "$ref": "diff.schema.json#/$defs/diff_report/properties/ranges"
+        },
+        "bytes_skipped": {
+          "$ref": "diff.schema.json#/$defs/diff_report/properties/bytes_skipped"
+        },
+        "differs": {
+          "$ref": "diff.schema.json#/$defs/diff_report/properties/differs"
+        },
+        "old": {
+          "type": "string"
+        },
+        "new": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string",
+          "description": "What the CLI command wrote on standard error."
+        }
+      },
+      "description": "Compare two files.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_dump": {
+      "$ref": "dump.schema.json",
+      "description": "One region of a file, as hex or decoded.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "convert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "sha256",
+        "notes",
+        "pack",
+        "format",
+        "output"
+      ],
+      "properties": {
+        "bytes": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/bytes"
+        },
+        "sha256": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/sha256"
+        },
+        "notes": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/notes"
+        },
+        "errors": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/errors"
+        },
+        "warnings": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/warnings"
+        },
+        "findings": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/findings"
+        },
+        "check_failed": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/check_failed"
+        },
+        "pack": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/pack"
+        },
+        "format": {
+          "$ref": "convert.schema.json#/$defs/convert_result/properties/format"
+        },
+        "output": {
+          "type": "string",
+          "description": "The path written."
+        },
+        "stderr": {
+          "type": "string",
+          "description": "What the CLI command wrote on standard error."
+        }
+      },
+      "description": "Convert a document to another pack or format and write it.",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "spec_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kit_version",
+        "packs"
+      ],
+      "properties": {
+        "kit_version": {
+          "type": "string"
+        },
+        "packs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The version of the kit and the packs it holds.",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "dict_lookup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "entries"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dictionary",
+              "section",
+              "entry"
+            ],
+            "properties": {
+              "dictionary": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "entry": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "description": "Dictionary entries with a key.",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "dict_search": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "shown",
+        "hits"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "description": "Dictionary entries that match every word of a query.",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "command_describe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "code",
+        "command"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "command": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "read_path": {
+          "type": "object"
+        },
+        "write_path": {
+          "type": "object"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "description": "What a command means, and what the gate says about a whole frame.",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "channels_get": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "list",
+        "count",
+        "entries"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "list": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "description": "The entries of a channel list of a document.",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "settings_get": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "setting",
+        "value"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "setting": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {}
+      },
+      "description": "The settings of a document, or one setting.",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "radio_list_ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ports"
+      ],
+      "properties": {
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "description": "The serial ports; the facts of a port are open.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_identify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity",
+        "details"
+      ],
+      "properties": {
+        "identity": {
+          "$ref": "machine_results.schema.json#/$defs/identity"
+        },
+        "details": {
+          "type": "object"
+        }
+      },
+      "description": "Identify the radio on a port.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_read": {
+      "$ref": "machine_results.schema.json#/$defs/read",
+      "description": "Read the image of a radio and save it.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_get_setting": {
+      "$ref": "machine_results.schema.json#/$defs/live_get",
+      "description": "Read live settings.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_get_channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity",
+        "list",
+        "entries"
+      ],
+      "properties": {
+        "identity": {
+          "$ref": "machine_results.schema.json#/$defs/identity"
+        },
+        "list": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "description": "Read live channel entries.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_write_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "image_size",
+        "sessions",
+        "missing",
+        "partial_write",
+        "plan_token",
+        "token_valid_seconds",
+        "file_sha256"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/kind"
+        },
+        "identity": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/identity"
+        },
+        "image_size": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/image_size"
+        },
+        "sessions": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/sessions"
+        },
+        "missing": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/missing"
+        },
+        "partial_write": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/partial_write"
+        },
+        "plan_token": {
+          "type": "string"
+        },
+        "token_valid_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "file_sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      },
+      "description": "The dry run of a write, with the token a live write must present.",
+      "x-group": "radio-write",
+      "x-tier": "write"
+    },
+    "radio_write": {
+      "$ref": "machine_results.schema.json#/$defs/report",
+      "description": "A write to the radio, read back and compared.",
+      "x-group": "radio-write",
+      "x-tier": "write"
+    },
+    "radio_set_setting": {
+      "$ref": "machine_results.schema.json#/$defs/live_report",
+      "description": "A live set of settings, read back and compared.",
+      "x-group": "radio-write",
+      "x-tier": "write"
+    },
+    "channels_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "list",
+        "slot",
+        "created",
+        "changed",
+        "document"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "list": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "document": {
+          "type": "object"
+        }
+      },
+      "description": "Set a channel of a document.",
+      "x-group": "radio-write",
+      "x-tier": "write"
+    },
+    "channels_delete": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "list",
+        "removed",
+        "slots",
+        "document"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "list": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "document": {
+          "type": "object"
+        }
+      },
+      "description": "Delete channels of a document.",
+      "x-group": "radio-write",
+      "x-tier": "write"
+    },
+    "settings_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "setting",
+        "old",
+        "new",
+        "document"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "setting": {
+          "type": "string"
+        },
+        "old": {},
+        "new": {},
+        "document": {
+          "type": "object"
+        }
+      },
+      "description": "Set a setting of a document.",
+      "x-group": "radio-write",
+      "x-tier": "write"
+    }
+  }
+}

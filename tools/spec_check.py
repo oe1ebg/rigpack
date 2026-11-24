@@ -12,7 +12,9 @@ What it checks:
 2. Every dictionary under packs/*/spec/ validates against its kit schema (Python `jsonschema`, draft 2020-12), and its
    `schema_version` follows the schema's version by the rule of rigpack-spec: before 1.0 the same minor, after 1.0 the
    same major and a minor not above the kit's.
-3. The documents under conformance/ follow their schemas: `*.findings.json` (findings.schema.json),
+3. The binding API dictionary spec/dictionary/binding_api.json validates against binding_api.schema.json, and its
+   `schema_version` follows that schema's version by the same rule. A missing or invalid dictionary is a problem.
+4. The documents under conformance/ follow their schemas: `*.findings.json` (findings.schema.json),
    `normalisation/*.json` (normalisation_case.schema.json), `*.plain.json` and `*.lossless.json` (document.schema.json).
 
 The semantic checks (unique keys, references, tiling, field types, check rules, protocol and gate rules) live once, in
@@ -137,6 +139,29 @@ def check_pack(pack_dir, schemas, registry, versions, problems):
                             % (where, p.name, doc.get('schema_version'), schema_name, versions.get(schema_name)))
 
 
+def check_binding_api(root, schemas, registry, versions, problems):
+    """spec/dictionary/binding_api.json follows binding_api.schema.json and its version."""
+    name, schema_name = 'binding_api.json', 'binding_api.schema.json'
+    path = pathlib.Path(root) / 'spec' / 'dictionary' / name
+    if not path.is_file():
+        problems.append('spec/dictionary/%s is missing' % name)
+        return
+    try:
+        doc = read_json(path)
+    except ValueError as e:
+        problems.append('spec/dictionary/%s: not JSON: %s' % (name, e))
+        return
+    if schema_name not in schemas:
+        problems.append('spec/schema/%s is missing' % schema_name)
+        return
+    for e in validation_errors(schemas, registry, schema_name, doc):
+        problems.append('spec/dictionary/%s: does not follow %s: %s' % (name, schema_name, e))
+    declared, kit = semver(doc.get('schema_version')), semver(versions.get(schema_name))
+    if declared is None or kit is None or not compatible(declared, kit):
+        problems.append('spec/dictionary/%s: schema_version %s is not supported by %s %s'
+                        % (name, doc.get('schema_version'), schema_name, versions.get(schema_name)))
+
+
 def check_conformance(root, schemas, registry, versions, problems):
     base = pathlib.Path(root) / 'conformance'
     if not base.is_dir():
@@ -182,6 +207,7 @@ def check(root=ROOT):
     packs = sorted(p for p in root.glob('packs/*') if (p / 'spec').is_dir())
     for pack in packs:
         check_pack(pack, schemas, registry, versions, problems)
+    check_binding_api(root, schemas, registry, versions, problems)
     n = check_conformance(root, schemas, registry, versions, problems)
     notes.append('%d schemas, %d packs, %d conformance documents' % (len(schemas), len(packs), n))
     return problems, notes

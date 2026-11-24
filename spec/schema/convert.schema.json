@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/convert.schema.json",
+  "title": "The JSON form of a conversion result",
+  "x-schema-version": "0.1.0",
+  "description": "What a conversion returns (SPEC R3, R12, ADR 0018): the keys of `build_facts` of build_result.schema.json plus the pack and the format of the target.",
+  "$ref": "#/$defs/convert_result",
+  "$defs": {
+    "convert_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "sha256",
+        "notes",
+        "pack",
+        "format"
+      ],
+      "properties": {
+        "bytes": {
+          "$ref": "build_result.schema.json#/$defs/count",
+          "description": "The number of bytes built."
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256",
+          "description": "Digest of the built bytes."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "build_result.schema.json#/$defs/note"
+          }
+        },
+        "errors": {
+          "$ref": "build_result.schema.json#/$defs/count"
+        },
+        "warnings": {
+          "$ref": "build_result.schema.json#/$defs/count"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "findings.schema.json#/$defs/finding"
+          }
+        },
+        "check_failed": {
+          "type": "string",
+          "description": "Why the check could not run (only with force)."
+        },
+        "pack": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of the target pack."
+        },
+        "format": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Format key of the target."
+        }
+      }
+    }
+  }
+}

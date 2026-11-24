@@ -12,6 +12,8 @@
 //! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
 //! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
 //!   a template, build from defaults and convert (ADR 0018), comparing bytes and notes by case name.
+//! * [`results::run`] validates the results of every file fixture (detect, info, regions, dump, diff) against their kit
+//!   schemas (SPEC R3).
 //!
 //! The helpers a pack's own tests need (the fixture list, sidecars, document comparison with the path of the first
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
@@ -20,6 +22,7 @@ pub mod convert;
 pub mod edits;
 pub mod files;
 pub mod gate;
+pub mod results;
 
 pub use convert::{run_case, ConvertSummary};
 pub use files::{
@@ -27,6 +30,7 @@ pub use files::{
     import_with, json_file, rows, same, sidecar, FilesSummary, Row,
 };
 pub use gate::{decision, replay, replay_vendor, vendor_decision, ReplayCounts, VendorCounts};
+pub use results::{assert_result, ResultsSummary};
 
 #[cfg(test)]
 mod tests;

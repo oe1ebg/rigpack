@@ -45,6 +45,13 @@ impl DiffReport {
     pub fn differs(&self) -> bool {
         !self.named.is_empty() || !self.ranges.is_empty()
     }
+
+    /// The report as JSON (`diff.schema.json`): the serialised report plus `differs`.
+    pub fn to_json(&self) -> Value {
+        let mut v = serde_json::to_value(self).expect("a diff report is plain data");
+        v["differs"] = Value::Bool(self.differs());
+        v
+    }
 }
 
 /// How two documents are compared.
@@ -303,6 +310,52 @@ pub fn show(v: &Option<Value>) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_json_form_of_a_report_follows_the_diff_schema() {
+        use rigpack_spec::schema::validate;
+        let report = DiffReport {
+            radio: "Demo".into(),
+            named: vec![
+                Difference {
+                    path: "settings.apo".into(),
+                    old: Some(json!(1)),
+                    new: None,
+                },
+                Difference {
+                    path: "channels[1]".into(),
+                    old: None,
+                    new: Some(json!({"name": "A"})),
+                },
+            ],
+            ranges: vec![ByteRange {
+                offset: 4,
+                length: 2,
+                region: "demo.vault".into(),
+            }],
+            bytes_skipped: Some("different layouts".into()),
+        };
+        let j = report.to_json();
+        validate("diff.schema.json", &j, "diff").unwrap();
+        assert_eq!(j["differs"], json!(report.differs()));
+        assert_eq!(j["named"][0]["new"], Value::Null);
+        let same = DiffReport {
+            radio: "Demo".into(),
+            named: vec![],
+            ranges: vec![],
+            bytes_skipped: None,
+        };
+        let j = same.to_json();
+        validate("diff.schema.json", &j, "diff").unwrap();
+        assert_eq!(j["differs"], json!(false));
+        // an extra key and a range of length 0 are refused
+        let mut extra = report.to_json();
+        extra["more"] = json!(1);
+        assert!(validate("diff.schema.json", &extra, "x").is_err());
+        let mut zero = report.to_json();
+        zero["ranges"][0]["length"] = json!(0);
+        assert!(validate("diff.schema.json", &zero, "x").is_err());
+    }
 
     fn d(a: &Value, b: &Value) -> Vec<Difference> {
         diff_documents(a, b, &DiffOptions::default())

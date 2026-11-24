@@ -10,10 +10,11 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use rigpack_codec::defaults::Params;
-use rigpack_codec::notes::notes_json;
+use rigpack_codec::notes::{build_json, convert_json, notes_json};
 use rigpack_codec::{ConvertBase, Kit};
 
 use crate::files::{first_diff, json_file};
+use rigpack_spec::schema::{validate, validate_def};
 
 /// What a run replayed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -124,6 +125,23 @@ fn run_inner(kit: &Kit, dir: &Path) -> Result<&'static str, String> {
     if let Some(d) = first_diff(&expected, &got, "") {
         return Err(format!("the notes differ: {d}"));
     }
+    // the result as the bindings return it follows its kit schema
+    if op == "convert" {
+        let (pack, format) = (text(&spec, "target_pack")?, text(&spec, "target_format")?);
+        validate(
+            "convert.schema.json",
+            &convert_json(pack, format, &bytes, &notes),
+            "the convert result",
+        )
+    } else {
+        validate_def(
+            "build_result.schema.json",
+            "build_facts",
+            &build_json(&bytes, &notes),
+            "the build result",
+        )
+    }
+    .map_err(|e| e.to_string())?;
     Ok(op)
 }
 

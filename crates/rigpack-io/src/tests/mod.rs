@@ -13,6 +13,7 @@ mod driver;
 mod fake;
 mod hex;
 mod packet_stream;
+mod report;
 mod serial;
 mod transcript;
 #[cfg(feature = "usb")]

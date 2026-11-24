@@ -9,9 +9,11 @@ use std::fs;
 
 use serde_json::Value;
 
+use rigpack_io::report::{error_json, report_json};
 use rigpack_io::{Clock, Delivery, Driver, DriverOptions, FakeOpener, Report, Transcript};
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_proto::{GatePath, Millis};
+use rigpack_spec::schema::validate_def;
 
 use super::root;
 
@@ -123,6 +125,23 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 Err(e) => e.code(),
             };
             assert_eq!(got, expect, "{what}: {result:?}");
+            // the JSON form of the result follows machine_results.schema.json
+            let json = match &result {
+                Ok(report) => report_json(report),
+                Err(e) => error_json(e),
+            };
+            let def = if result.is_ok() {
+                "report"
+            } else {
+                "driver_error"
+            };
+            validate_def("machine_results.schema.json", def, &json, &what)
+                .unwrap_or_else(|e| panic!("{e}"));
+            match &result {
+                Ok(Report::Written(_)) => assert_eq!(json["kind"], "written", "{what}"),
+                Ok(Report::Unchanged(_)) => assert_eq!(json["kind"], "unchanged", "{what}"),
+                _ => assert_eq!(json["code"], expect, "{what}"),
+            }
             // every scripted line was opened, and every recorded frame was sent on the path of its session
             assert_eq!(opener.attempts(), files.len(), "{what}");
             let live: Vec<&Value> = files
@@ -148,4 +167,24 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
             fs::remove_dir_all(&dir).unwrap();
         }
     }
+}
+
+/// A dry run (the default: no live flag, no backup directory) opens nothing, and its report follows the schema.
+#[test]
+fn a_dry_run_report_follows_the_schema() {
+    let all = scenarios();
+    let first = &all["success"][0].1["driver"];
+    let image = fs::read(root().join(first["image"].as_str().unwrap())).unwrap();
+    let mut opener = FakeOpener::new(Vec::new());
+    let driver = Driver::<TcGate>::new(DriverOptions::default());
+    let report = driver
+        .write(image, &mut opener, &mut Counted(0))
+        .expect("a dry run succeeds");
+    assert!(matches!(report, Report::DryRun(_)), "{report:?}");
+    assert_eq!(opener.attempts(), 0);
+    let json = report_json(&report);
+    validate_def("machine_results.schema.json", "report", &json, "dry run")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(json["kind"], "dry-run");
+    assert_eq!(json["missing"].as_array().unwrap().len(), 2);
 }

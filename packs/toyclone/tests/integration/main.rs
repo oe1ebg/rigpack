@@ -46,6 +46,15 @@ fn the_shared_runner_passes_over_every_toyclone_fixture() {
     assert!(s.manifest > 100, "{} manifest entries", s.manifest);
 }
 
+/// The results of every toyclone fixture (detect, info, regions, dump, diff) follow their kit schemas, through the
+/// shared results runner.
+#[test]
+fn the_results_of_every_toyclone_fixture_follow_their_schemas() {
+    let s = rigpack_conformance::results::run(&KIT, &root());
+    assert!(s.fixtures >= 5 && s.dumps >= s.fixtures, "{s:?}");
+    assert!(s.same_diffs == s.fixtures && s.differing_diffs > 0, "{s:?}");
+}
+
 /// The gate corpus `conformance/toyclone/gate/corpus.json` against the toyclone gate: exact cases, refined cases and
 /// refinements that narrow a twin admit (SPEC R9, ADR 0012).
 #[test]

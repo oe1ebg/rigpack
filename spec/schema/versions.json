@@ -1,6 +1,14 @@
 {
   "comment": "Version and sha256 of every kit schema. tools/spec_check.py compares them with the files: a schema change needs a version bump here and in the schema (SPEC R3).",
   "schemas": {
+    "binding_api.schema.json": {
+      "version": "0.1.0",
+      "sha256": "d46f09df1b1603f5957b87d63805d2232e1325befba4b130a5d7ab026da6640d"
+    },
+    "build_result.schema.json": {
+      "version": "0.1.0",
+      "sha256": "c9606e01fdd45b0c925ff35c46edffc96c2558254fdb67e6db5c497bc66c739d"
+    },
     "check.schema.json": {
       "version": "0.1.0",
       "sha256": "91865d96c8efa2f68e2e05172c7770935658d4ad55253d223d7a71c3a533b383"
@@ -17,13 +25,25 @@
       "version": "0.1.0",
       "sha256": "ae4a5ec5bdb2240890a7b9bed2b6ad269c0a67ca2e127992f8a26a1fbe447558"
     },
+    "convert.schema.json": {
+      "version": "0.1.0",
+      "sha256": "e1f48caadfe78e9b025958cd24993b4d7d7c7addbb09f963ae4b9e5ac193f5e7"
+    },
     "detect.schema.json": {
       "version": "0.1.0",
       "sha256": "45fc6228c0127290788e6e777dd08f5ead29a593b1819e142df6e2516bcd779b"
     },
+    "diff.schema.json": {
+      "version": "0.1.0",
+      "sha256": "f5be4bc06a543190aadaaf9427f9d1c39d696ec9e7edbc5ded643766641da58a"
+    },
     "document.schema.json": {
       "version": "0.1.1",
       "sha256": "9f7d88dc0d446eb31f206cf38410edadbe281feeaa89bfe274f44ddc29efbbbf"
+    },
+    "dump.schema.json": {
+      "version": "0.1.0",
+      "sha256": "1a03b5b97611e92c33ed651512813e1bf921e1b968bad3d2fbcb1e04840d7ae5"
     },
     "edit_case.schema.json": {
       "version": "0.1.0",
@@ -40,6 +60,18 @@
     "findings.schema.json": {
       "version": "0.1.0",
       "sha256": "fd19007f15edbd8fc796346266a2c320d1a549fd59364d809c80e46eea3b0102"
+    },
+    "info.schema.json": {
+      "version": "0.1.0",
+      "sha256": "8d40a7964103f29dd9b56bb182c2cd5a6cc084d12745ca3b86056fad58e22332"
+    },
+    "machine_results.schema.json": {
+      "version": "0.1.0",
+      "sha256": "e9276469c173170b6ca0e81171e59619bb8ba88ba4296ebd1ebff0f999f37106"
+    },
+    "mcp_results.schema.json": {
+      "version": "0.1.0",
+      "sha256": "726d3b6be2d350ba1636999da59baa596ee14d99973a7221a59e1f1d054c3cbc"
     },
     "normalisation.schema.json": {
       "version": "0.1.0",
