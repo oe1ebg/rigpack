@@ -359,3 +359,81 @@ fn the_serial_opener_reports_a_missing_path_as_an_io_error() {
         Ok(_) => panic!("a missing path opened"),
     }
 }
+
+mod listing {
+    use crate::serial::{list_ports, port_names};
+
+    fn info(name: &str) -> serialport::SerialPortInfo {
+        serialport::SerialPortInfo {
+            port_name: name.to_string(),
+            port_type: serialport::SerialPortType::Unknown,
+        }
+    }
+
+    #[test]
+    fn the_names_are_listed_sorted_and_nothing_else() {
+        let names = port_names(Ok(vec![info("/dev/b"), info("/dev/a")])).unwrap();
+        assert_eq!(names, ["/dev/a", "/dev/b"]);
+        assert_eq!(port_names(Ok(vec![])).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_enumeration_error_is_an_io_error() {
+        let e = port_names(Err(serialport::Error::new(
+            serialport::ErrorKind::Unknown,
+            "no list",
+        )))
+        .unwrap_err();
+        assert!(e.to_string().contains("list ports"), "{e}");
+        let gone = port_names(Err(serialport::Error::new(
+            serialport::ErrorKind::NoDevice,
+            "gone",
+        )))
+        .unwrap_err();
+        assert!(matches!(gone, crate::IoError::Disconnected));
+    }
+
+    #[test]
+    fn the_system_listing_returns_names_or_an_error_without_opening_anything() {
+        let _ = list_ports();
+    }
+}
+
+mod dyn_wrappers {
+    use crate::{
+        Control, DynPacket, DynStream, Event, PacketTransport, StreamTransport, Transcript,
+    };
+
+    #[test]
+    fn a_dyn_stream_forwards_every_operation() {
+        let t = Transcript::new(
+            crate::Kind::Stream,
+            vec![Event::Recv {
+                at: 5,
+                bytes: vec![1, 2],
+            }],
+        );
+        let mut s = DynStream(Box::new(t.stream_fake()));
+        assert_eq!(s.recv(10).unwrap(), [1, 2]);
+        assert_eq!(s.now(), 5);
+        s.apply(Control::Timeout(20)).unwrap();
+        assert!(s.vendor_requests(&Control::Timeout(1)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_dyn_packet_forwards_every_operation() {
+        let t = Transcript::new(
+            crate::Kind::Packet,
+            vec![Event::Recv {
+                at: 5,
+                bytes: vec![3],
+            }],
+        );
+        let mut p = DynPacket(Box::new(t.packet_fake()));
+        assert_eq!(p.recv(10, 8).unwrap(), [3]);
+        assert_eq!(p.now(), 5);
+        p.apply(Control::Timeout(20)).unwrap();
+        p.reset().unwrap();
+        assert!(p.vendor_requests(&Control::Reset).unwrap().is_empty());
+    }
+}

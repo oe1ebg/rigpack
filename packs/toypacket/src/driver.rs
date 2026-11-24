@@ -63,6 +63,16 @@ pub fn identity(image: &[u8]) -> Option<Identity> {
     })
 }
 
+/// The identity a read expects of a radio of the model code `model`: the model, no firmware (a read reports the
+/// firmware, it does not compare it) and the size of the plan's image. A code the spec does not list has none.
+pub fn expected_identity(model: &str) -> Option<Identity> {
+    (tp_spec().model_status(model) != ModelStatus::Unknown).then(|| Identity {
+        model: model.to_string(),
+        firmware: String::new(),
+        size: image_size(),
+    })
+}
+
 /// The bound an announce frame announces: (`transfer_length`, the length of the compressed stream it announces).
 /// Every other frame announces nothing. The driver calls it only for frames its write gate admitted.
 pub fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {

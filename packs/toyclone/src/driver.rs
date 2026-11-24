@@ -47,6 +47,21 @@ pub fn identity(image: &[u8]) -> Option<Identity> {
     })
 }
 
+/// The identity a read expects of a radio of the model code `model`: the model, no firmware (a read reports the
+/// firmware, it does not compare it) and the size of the model's layout. A code the spec does not list has none.
+pub fn expected_identity(model: &str) -> Option<Identity> {
+    let layout = toyclone_spec()
+        .format(IMAGE)?
+        .layouts
+        .iter()
+        .find(|l| l.models.iter().any(|m| m == model))?;
+    Some(Identity {
+        model: model.to_string(),
+        firmware: String::new(),
+        size: layout.size,
+    })
+}
+
 /// The regions of every layout of `tc_image`, by layout name, sorted by offset.
 fn layouts() -> &'static BTreeMap<String, Vec<Region>> {
     static R: OnceLock<BTreeMap<String, Vec<Region>>> = OnceLock::new();

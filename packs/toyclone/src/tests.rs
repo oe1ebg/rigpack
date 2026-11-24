@@ -1070,6 +1070,16 @@ mod driver_pack {
     }
 
     #[test]
+    fn the_expected_identity_of_a_model_code_has_its_layout_size_and_no_firmware() {
+        for (model, size) in [("TC1A", 1734), ("TC1B", 3334)] {
+            let i = crate::driver::expected_identity(model).unwrap();
+            assert_eq!((i.model.as_str(), i.size), (model, size));
+            assert_eq!(i.firmware, "");
+        }
+        assert_eq!(crate::driver::expected_identity("TC9Z"), None);
+    }
+
+    #[test]
     fn the_regions_of_layout_a_hold_the_volatile_range_of_the_spare_region() {
         let a = TcGate::regions(&id(&blank(b"TC1A")));
         assert!(a.windows(2).all(|w| w[0].offset < w[1].offset));

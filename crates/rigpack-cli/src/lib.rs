@@ -4,8 +4,12 @@
 //! * The file subcommands `detect`, `check`, `info`, `dump`, `diff`, `export`, `import` and `convert` call the
 //!   operations of `rigpack-codec` on the product's compiled [`Kit`]. Without `--json` they print text. With
 //!   `--json` the output is exactly the kit's result value, as `spec/schema/` defines it.
-//! * The radio subcommands `ports`, `identify`, `read`, `write` and `capture`, and `mcp`, are parsed and return
-//!   [`NOT_IMPLEMENTED`]. This crate has no transport dependency: it cannot send anything.
+//! * The radio subcommands `ports`, `read`, `write` and `capture decode` run through the public driver of
+//!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020). `identify` and `mcp` are parsed and
+//!   return [`NOT_IMPLEMENTED`]: `identify` waits for a driver identity read.
+//! * A radio session is dry-run by default. A live write needs `--live` and `--backup-dir`. The shell builds no
+//!   frame and runs no session loop of its own. Tests reach the transports only through the Rust API
+//!   [`run_with`] and [`RadioIo`]; no option and no environment variable selects a fake.
 //! * A product adds subcommands through [`Extension`], described with rigpack's own [`CommandSpec`] (ADR 0019).
 //!   No `clap` type is public.
 //!
@@ -14,10 +18,14 @@
 
 mod args;
 mod builtin;
+mod capture_cmd;
 mod convert_cmd;
 mod export_cmd;
 mod import_cmd;
 mod inspect;
+mod progress;
+mod radio;
+mod radio_write;
 mod util;
 mod verify;
 
@@ -27,6 +35,7 @@ use std::process::ExitCode;
 use rigpack_codec::Kit;
 
 pub use args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values, REST};
+pub use radio::{PacketMaker, RadioEntry, RadioIo, StreamMaker};
 
 /// Success.
 pub const OK: u8 = 0;
@@ -34,10 +43,9 @@ pub const OK: u8 = 0;
 pub const FAILED: u8 = 1;
 /// A usage error, or a subcommand that does not exist yet.
 pub const NOT_IMPLEMENTED: u8 = 2;
-/// A write whose read-back differs from what was written (reserved for the radio subcommands).
+/// A write whose read-back differs from what was written.
 pub const WRITTEN_DIFFERENT: u8 = 3;
-/// A gate or an identity check refused; nothing outside the read allowlist was sent (reserved for the radio
-/// subcommands).
+/// A gate, an identity check or a missing live precondition refused; nothing outside the read allowlist was sent.
 pub const REFUSED: u8 = 4;
 
 /// What a product adds to the built-in subcommands: a subcommand of its own or of one of its packs.
@@ -76,12 +84,25 @@ pub struct Product {
     pub kit: &'static Kit,
     /// The subcommands of the product and of its packs.
     pub extensions: &'static [&'static dyn Extension],
+    /// The radios of the product, one entry per compiled pack type that has a driver.
+    pub radios: &'static [RadioEntry],
 }
 
-/// Run the command line `args` (the first element is the program name) of `product`: results go to `out`,
-/// diagnostics to `err`. Returns the exit code. Never exits the process.
+/// Run the command line `args` (the first element is the program name) of `product` on the system transports:
+/// results go to `out`, diagnostics to `err`. Returns the exit code. Never exits the process.
 pub fn run(product: &Product, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    builtin::run(product, args, out, err)
+    run_with(product, args, &mut RadioIo::system(), out, err)
+}
+
+/// [`run`] over the transports `io` supplies: the Rust API a test uses to put fake radios behind the shell.
+pub fn run_with(
+    product: &Product,
+    args: &[String],
+    io: &mut RadioIo,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    builtin::run(product, args, io, out, err)
 }
 
 /// Run the process arguments of `product` on the real stdout and stderr.

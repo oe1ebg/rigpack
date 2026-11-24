@@ -83,6 +83,7 @@ static PRODUCT: Product = Product {
     about: "A test product",
     kit: &KIT,
     extensions: &[&HELLO_EXT],
+    radios: &[],
 };
 static P_BUILTIN: Product = Product {
     extensions: &[&CLASH_BUILTIN],
@@ -94,6 +95,7 @@ const PRODUCT_BASE: Product = Product {
     about: "A test product",
     kit: &KIT,
     extensions: &[],
+    radios: &[],
 };
 static P_TWICE: Product = Product {
     extensions: &[&HELLO_EXT, &CLASH_HELLO],
@@ -259,22 +261,12 @@ fn the_description_has_the_kinds_of_argument() {
 }
 
 #[test]
-fn the_radio_subcommands_and_mcp_are_stubs_that_touch_nothing() {
-    let d = Dir::new("stubs");
-    let backup = d.path("backups");
-    std::fs::create_dir(&backup).unwrap();
-    let out = d.path("out.bin");
-    let file = d.put("f.tcimg", &image("TC1A"));
-    let cases: Vec<Vec<&str>> = vec![
-        vec!["ports"],
+fn identify_and_mcp_are_stubs_that_touch_nothing() {
+    for args in [
+        vec!["identify"],
         vec!["identify", "--port", "X"],
-        vec!["read", "--port", "X", "-o", &out],
-        vec!["write", &file, "--live", "--backup-dir", &backup],
-        vec!["write", &file],
-        vec!["capture", "--port", "X"],
         vec!["mcp", "--stdio"],
-    ];
-    for args in cases {
+    ] {
         let o = cli(&args);
         assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
         assert!(o.out.is_empty(), "{args:?}");
@@ -285,8 +277,125 @@ fn the_radio_subcommands_and_mcp_are_stubs_that_touch_nothing() {
             o.err
         );
     }
-    assert!(!d.has("out.bin"));
-    assert_eq!(std::fs::read_dir(&backup).unwrap().count(), 0);
+    assert!(cli(&["identify"]).err.contains("identity read"));
+}
+
+#[test]
+fn the_radio_subcommands_check_their_usage_before_anything_else() {
+    for args in [
+        vec!["read", "--port", "X", "-o", "o"],
+        vec!["read", "--radio", "r", "--model", "m"],
+        vec!["write"],
+        vec!["capture"],
+        vec![
+            "read",
+            "--test-transcript",
+            "x",
+            "--radio",
+            "r",
+            "--model",
+            "m",
+            "-o",
+            "o",
+        ],
+        vec!["read", "--fake"],
+    ] {
+        let o = cli(&args);
+        assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
+        assert!(o.out.is_empty(), "{args:?}");
+    }
+    // a product without radios names none
+    let o = cli(&["read", "--radio", "toyclone", "--model", "TC1A", "-o", "o"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(o.err.contains("unknown radio"), "{}", o.err);
+}
+
+#[test]
+fn every_driver_error_code_has_its_exit_code() {
+    use crate::radio::exit_of_code;
+    let refused = [
+        "gate-refused",
+        "model-mismatch",
+        "firmware-mismatch",
+        "size-mismatch",
+        "policy-refused",
+        "image-size-plan",
+    ];
+    let different = ["readback-mismatch", "live-readback-mismatch"];
+    let other = [
+        "image-unknown",
+        "backup-dir-missing",
+        "machine-failed",
+        "backup-unknown",
+        "backup-exists-different",
+        "backup-digest",
+        "write-disconnected",
+        "send-after-disconnect",
+        "announced-bound",
+        "reconnect-exhausted",
+        "rate-not-found",
+        "probe-configure",
+        "configure-rate",
+        "live-keys",
+        "pack",
+        "io",
+        "backup-io",
+    ];
+    for c in refused {
+        assert_eq!(exit_of_code(c), REFUSED, "{c}");
+    }
+    for c in different {
+        assert_eq!(exit_of_code(c), WRITTEN_DIFFERENT, "{c}");
+    }
+    for c in other {
+        assert_eq!(exit_of_code(c), FAILED, "{c}");
+    }
+}
+
+/// A radio side with a port list and no transport: every opener would be a failure of the test.
+fn dead_io(ports: Result<Vec<String>, String>) -> crate::RadioIo {
+    struct Never;
+    impl rigpack_io::Clock for Never {
+        fn sleep(&mut self, _ms: u64) {}
+    }
+    crate::RadioIo {
+        list_ports: Box::new(move || ports.clone()),
+        stream: Box::new(|_, _| panic!("a unit test opens no serial line")),
+        packet: None,
+        clock: Box::new(Never),
+        progress_out: None,
+        progress_terminal: false,
+    }
+}
+
+#[test]
+fn ports_prints_one_row_per_port_and_reports_a_failing_lister() {
+    let args: Vec<String> = ["toykit", "ports", "--json"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ports = Ok(vec!["a".to_string(), "b".to_string()]);
+    let code = crate::run_with(&PRODUCT, &args, &mut dead_io(ports), &mut out, &mut err);
+    assert_eq!(code, OK);
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    let row: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        row,
+        json!({"port": "a", "class": "unclassified", "reason": "no pack classifies ports yet"})
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = crate::run_with(
+        &PRODUCT,
+        &args,
+        &mut dead_io(Err("denied".into())),
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, FAILED);
+    assert!(out.is_empty());
+    assert!(String::from_utf8(err).unwrap().contains("denied"));
 }
 
 #[test]

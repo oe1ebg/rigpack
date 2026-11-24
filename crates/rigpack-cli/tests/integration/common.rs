@@ -1,14 +1,23 @@
 //! The test product, the runner and the fixture lists.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use rigpack_cli::{Extension, Product};
+use rigpack_cli::{Extension, Product, RadioEntry, RadioIo};
 use rigpack_codec::Kit;
 use rigpack_conformance::fixtures;
+use rigpack_io::{
+    Clock, FakeOpener, FakePacketOpener, IoError, Opener, PacketOpener, PacketTransport,
+    StreamTransport, Transcript,
+};
+use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toyclone::TOYCLONE;
-use rigpack_pack_toypacket::TOYPACKET;
+use rigpack_pack_toypacket::{TpGate, TOYPACKET};
+use rigpack_spec::validate::Schemas;
 
 pub static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
 
@@ -18,7 +27,13 @@ pub static PRODUCT: Product = Product {
     about: "The integration test product",
     kit: &KIT,
     extensions: &[&crate::extension::HELLO as &dyn Extension],
+    radios: &RADIOS,
 };
+
+pub static RADIOS: [RadioEntry; 2] = [
+    RadioEntry::of::<TcGate>(rigpack_pack_toyclone::driver::expected_identity),
+    RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity),
+];
 
 /// The two packs: the directory of their fixtures and the extensions of their byte files.
 pub const PACKS: [(&str, &[&str]); 2] = [
@@ -94,4 +109,158 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Check `value` against `$defs/<def>` of the CLI result schema. The schema file is read from `spec/schema/`.
+pub fn assert_cli(def: &str, value: &Value) {
+    let mut set: HashMap<&'static str, Value> = HashMap::new();
+    let text = include_str!("../../../../spec/schema/cli_results.schema.json");
+    set.insert(
+        "cli_results.schema.json",
+        serde_json::from_str(text).unwrap(),
+    );
+    set.insert(
+        "$probe.schema.json",
+        json!({"$ref": format!("cli_results.schema.json#/$defs/{def}")}),
+    );
+    let errors = Schemas::new(&set).validate("$probe.schema.json", value, 6);
+    assert!(errors.is_empty(), "{def}: {value}: {errors:?}");
+}
+
+/// A virtual clock: nothing waits.
+struct NoClock;
+
+impl Clock for NoClock {
+    fn sleep(&mut self, _ms: u64) {}
+}
+
+/// A fake opener the test keeps a handle on.
+struct SharedStream(Rc<RefCell<FakeOpener>>);
+
+impl Opener for SharedStream {
+    fn open(&mut self) -> Result<Box<dyn StreamTransport>, IoError> {
+        self.0.borrow_mut().open()
+    }
+}
+
+struct SharedPacket(Rc<RefCell<FakePacketOpener>>);
+
+impl PacketOpener for SharedPacket {
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>, IoError> {
+        self.0.borrow_mut().open()
+    }
+}
+
+/// The fake radios behind a run: the transcripts of a scenario for the serial line and for the USB device, and the
+/// serial ports the lister reports. Nothing here opens a real port.
+pub struct Rig {
+    pub stream: Rc<RefCell<FakeOpener>>,
+    pub packet: Rc<RefCell<FakePacketOpener>>,
+    pub ports: Vec<String>,
+    pub usb: bool,
+    /// The serial line paths the shell asked an opener for.
+    pub asked: Rc<RefCell<Vec<String>>>,
+    pub listed: Rc<Cell<usize>>,
+}
+
+impl Rig {
+    pub fn new(stream: Vec<Transcript>, packet: Vec<Transcript>) -> Rig {
+        Rig {
+            stream: Rc::new(RefCell::new(FakeOpener::new(stream))),
+            packet: Rc::new(RefCell::new(FakePacketOpener::new(packet))),
+            ports: Vec::new(),
+            usb: true,
+            asked: Rc::default(),
+            listed: Rc::default(),
+        }
+    }
+
+    pub fn none() -> Rig {
+        Rig::new(Vec::new(), Vec::new())
+    }
+
+    /// Opens of either fake so far.
+    pub fn opens(&self) -> usize {
+        self.stream.borrow().attempts() + self.packet.borrow().attempts()
+    }
+
+    /// The frames the fakes were sent: (stream, packet), over every line they handed out.
+    pub fn sent(&self) -> Vec<(rigpack_proto::GatePath, Vec<u8>)> {
+        let mut all = Vec::new();
+        for l in self.stream.borrow().links() {
+            all.extend(l.borrow().sent().iter().map(|f| (f.path, f.bytes.clone())));
+        }
+        for l in self.packet.borrow().links() {
+            all.extend(l.borrow().sent().iter().map(|f| (f.path, f.bytes.clone())));
+        }
+        all
+    }
+
+    pub fn io(&self) -> RadioIo {
+        let (stream, asked, listed) =
+            (self.stream.clone(), self.asked.clone(), self.listed.clone());
+        let ports = self.ports.clone();
+        let packet = self.packet.clone();
+        let maker: rigpack_cli::PacketMaker = if self.usb {
+            Some(Box::new(move |_| {
+                Box::new(SharedPacket(packet.clone())) as Box<dyn PacketOpener>
+            }))
+        } else {
+            None
+        };
+        RadioIo {
+            list_ports: Box::new(move || {
+                listed.set(listed.get() + 1);
+                Ok(ports.clone())
+            }),
+            stream: Box::new(move |port, _| {
+                asked.borrow_mut().push(port.to_owned());
+                Box::new(SharedStream(stream.clone()))
+            }),
+            packet: maker,
+            clock: Box::new(NoClock),
+            progress_out: None,
+            progress_terminal: false,
+        }
+    }
+
+    pub fn run(&self, args: &[&str]) -> Out {
+        let mut full = vec!["toykit".to_owned()];
+        full.extend(args.iter().map(|s| (*s).to_owned()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = rigpack_cli::run_with(&PRODUCT, &full, &mut self.io(), &mut out, &mut err);
+        Out {
+            code,
+            out: String::from_utf8(out).unwrap(),
+            err: String::from_utf8(err).unwrap(),
+        }
+    }
+}
+
+/// The recorded sessions of `<pack>/driver/<scenario>/`, in file order, as the document and the transcript.
+pub fn scenario(pack: &str, name: &str) -> Vec<(Value, Transcript)> {
+    let dir = root(pack).join("driver").join(name);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|p| {
+            let v: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            let t = Transcript::from_json(&v).unwrap();
+            (v, t)
+        })
+        .collect()
+}
+
+/// The transcripts of a scenario.
+pub fn transcripts(pack: &str, name: &str) -> Vec<Transcript> {
+    scenario(pack, name).into_iter().map(|(_, t)| t).collect()
+}
+
+/// A file of the conformance directory, by its path below `conformance/`.
+pub fn conformance(rel: &str) -> PathBuf {
+    root("toyclone").join("..").join(rel)
 }

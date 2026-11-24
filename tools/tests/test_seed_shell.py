@@ -31,6 +31,18 @@ JAYT_CLI = [
 ]
 
 
+JAYT_RADIO = [
+    'crates/jayt-cli/src/progress.rs',
+    'crates/jayt-cli/src/radio_cmds.rs',
+    'crates/jayt-cli/src/radio_cmds/write.rs',
+    'crates/jayt-cli/src/radio_tests.rs',
+    'crates/jayt-cli/src/write_tests.rs',
+    'crates/jayt-cli/tests/no_test_hook.rs',
+    'crates/jayt-cli/tests/radio.rs',
+    'crates/jayt-cli/tests/write.rs',
+]
+
+
 def seed_text():
     return (DOCS / 'SEED.md').read_text(encoding='utf-8')
 
@@ -65,9 +77,10 @@ def test_the_shell_section_names_the_seed_commit_and_the_method():
     assert 'seed-source input' in body and 'read-only' in body and 'No history was copied' in body
 
 
-def test_the_mapping_lists_exactly_the_nine_schema_paths_and_the_five_cli_paths():
+def test_the_mapping_lists_exactly_the_schema_paths_and_the_cli_paths_of_parts_2_and_3():
     jayt = [p for row in shell_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(JAYT + JAYT_CLI)
+    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO)
+    assert len(JAYT_RADIO) == 8
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
@@ -80,14 +93,21 @@ def test_every_rigpack_path_in_the_mapping_exists():
 
 def test_the_cli_rows_map_to_the_rigpack_cli_crate():
     for jayt, rigpack in shell_rows():
-        if jayt[0] in JAYT_CLI:
+        if jayt[0] in JAYT_CLI + JAYT_RADIO:
             assert rigpack and all(p.startswith('crates/rigpack-cli/') for p in rigpack), jayt
 
 
 def test_the_left_out_list_names_the_deferred_cli_parts():
     body = section(shell_section_with_subsections(), 'Left out', 3)
-    for word in ('no_test_hook.rs', 'rt_notes_surfaces.rs', 'radio subcommands', 'MCP'):
-        assert word in body, word
+    for word in (
+        'rt_notes_surfaces.rs', 'MCP', '`identify`', 'Driver::identify', '--baud', '--plan', '--ex', '--cat',
+        '--opt-in', '--confirm', 'port classes', 'operator hints', 'container words',
+        'live-write radio allowlist', 'script backends',
+    ):
+        assert word in body or word.capitalize() in body, word
+    # the lines of the radio stubs and the missing test hook are gone
+    assert 'no test hook exists' not in body
+    assert 'bodies of the radio subcommands' not in body
 
 
 def test_the_shell_section_lists_what_was_left_out():

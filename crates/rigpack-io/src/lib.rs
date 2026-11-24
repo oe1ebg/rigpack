@@ -51,9 +51,61 @@ pub use fake::{
 };
 pub use hex::HexError;
 pub use packet_stream::PacketStream;
-pub use serial::{SerialOpener, SerialTransport};
+pub use serial::{list_ports, SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
+
+/// An owned stream transport of any kind, as a transport itself: what an [`Opener`] hands out, ready to be wrapped
+/// (a [`Tap`] around it, say). It forwards every operation; it adds no way to send around the gate.
+pub struct DynStream(pub Box<dyn StreamTransport>);
+
+impl StreamTransport for DynStream {
+    fn send(&mut self, frame: rigpack_proto::GatedFrame) -> Result<()> {
+        self.0.send(frame)
+    }
+    fn recv(&mut self, deadline: rigpack_proto::Millis) -> Result<Vec<u8>> {
+        self.0.recv(deadline)
+    }
+    fn now(&self) -> rigpack_proto::Millis {
+        self.0.now()
+    }
+    fn apply(&mut self, control: Control) -> Result<()> {
+        self.0.apply(control)
+    }
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<rigpack_proto::VendorRequest>> {
+        self.0.vendor_requests(control)
+    }
+    fn vendor(&mut self, request: rigpack_proto::GatedVendorRequest) -> Result<Vec<u8>> {
+        self.0.vendor(request)
+    }
+}
+
+/// An owned packet transport of any kind, as a transport itself (see [`DynStream`]).
+pub struct DynPacket(pub Box<dyn PacketTransport>);
+
+impl PacketTransport for DynPacket {
+    fn send(&mut self, frame: rigpack_proto::GatedFrame) -> Result<()> {
+        self.0.send(frame)
+    }
+    fn recv(&mut self, timeout: rigpack_proto::Millis, max_len: usize) -> Result<Vec<u8>> {
+        self.0.recv(timeout, max_len)
+    }
+    fn now(&self) -> rigpack_proto::Millis {
+        self.0.now()
+    }
+    fn apply(&mut self, control: Control) -> Result<()> {
+        self.0.apply(control)
+    }
+    fn reset(&mut self) -> Result<()> {
+        self.0.reset()
+    }
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<rigpack_proto::VendorRequest>> {
+        self.0.vendor_requests(control)
+    }
+    fn vendor(&mut self, request: rigpack_proto::GatedVendorRequest) -> Result<Vec<u8>> {
+        self.0.vendor(request)
+    }
+}
 
 #[cfg(test)]
 mod tests;

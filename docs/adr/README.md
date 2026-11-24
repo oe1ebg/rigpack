@@ -24,3 +24,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0017](0017-live-get-and-set-through-the-driver.md) | Live get and live set through the driver | accepted | 2026-11-24 |
 | [0018](0018-conversion-with-notes-and-build-from-defaults.md) | Conversion with notes, and build from defaults or a template | accepted | 2026-11-24 |
 | [0019](0019-cli-product-entry-and-subcommand-extension-point.md) | CLI product entry and a subcommand extension point | proposed | 2026-11-24 |
+| [0020](0020-cli-radio-entries-and-test-transport-injection.md) | CLI radio entries and test transport injection | proposed | 2026-11-24 |
