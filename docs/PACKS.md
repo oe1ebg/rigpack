@@ -742,6 +742,49 @@ error that names it; the machines of a `packet` sequence are the pack's.
   recorded sequences over `rigpack-io`'s `PacketFake` as `GatedFrame` values, the four refusals with zero sends on the
   transport, the corpus replay).
 
+## 12. Table edits: references, derived values and `Kit::edit`
+
+A pack that wants edits (add, delete, move an entry of a table) describes them in `fields.json` (schema 0.1.5, ADR 0016).
+Code carries no second copy; `Spec::new` checks every rule once and refuses a bad one with the key of the entry.
+
+```json
+"tables": [{"key": "tp.channels", "path": "channels", "record": "tp.channel", "identity": "position", "min_live": 1,
+            "evidence": "E", "source": ["capture"]}],
+"references": [{"key": "tp.list_members", "field": "tp.list.members", "path": "lists.*.members",
+                "table": "tp.channels", "base": 1, "none": [0], "on_delete": "drop", "evidence": "E",
+                "source": ["capture"]}],
+"derived": [{"key": "tp.d_list_size", "kind": "count", "field": "tp.list.size", "target": "lists.*.size",
+             "of": "lists.*.members", "evidence": "E", "source": ["capture"]}]
+```
+
+- **Identities.** `position`: a reference holds the index (plus `base`). `slot`: the list holds every slot and a
+  liveness bitmap (`live`, a document path) says which are in use; a delete clears the bit and leaves the record as a
+  stale slot. `id`: a reference holds the value of an integer field (`id_field`); inserts, deletes and moves never
+  change it. An add without an id gets the smallest unused id above every `none` value; a duplicate id is invalid.
+- **References.** A referrer is a scalar, a list of values or a bitmap (the document lists its set bits). `path` may
+  use `*` for the elements of a list. `none` and `keep` values are never renumbered.
+- **Delete policies.** `refuse` (a `dangling-reference` finding per referrer), `clear`, `drop` (counted lists and
+  bitmaps), `gap`, `fallback` (a target that is renumbered like any reference). A table with `min_live` refuses a delete
+  that would go below it (`min-live`). A slot table without a free slot refuses an add (`table-full`).
+- **Moves.** `on_move: follow` (default) renumbers a reference with the entry, `stay` keeps its value. A slot move
+  needs a free target slot. A move in a table with `sort` is an invalid request; an add into it lands at the sorted
+  position, after entries of an equal key.
+- **Derived kinds.** `count` (live entries of a table or elements of a list), `copy`, `member_at`, `compare` (`eq` or
+  `ne`, against a value or a constant), `class_bitmap` (first-match classes by value range, plus an `any` bitmap) and
+  `referenced` (a flag on each target entry while a reference names it). They are recomputed only by an edit, in
+  dictionary order; parse, import and build never touch them.
+- **`Kit::edit(&Parsed, &[Edit])`.** `Edit` is `Add { table, at, entry }`, `Delete { table, index }` or
+  `Move { table, from, to }`. The edits run in order on the lossless document as one atomic step. The result is
+  `EditOutcome::Applied` (document, bytes, notes) or `EditOutcome::Refused` (findings with code, offset and region, no
+  bytes). An invalid request (unknown table, index out of range, an entry that does not encode, a move in a sorted
+  table) is an `Error` that names the table and never holds a value of the file.
+- **Fixtures.** `conformance/<pack>/edits/<case>.json` (`spec/schema/edit_case.schema.json`) names a base fixture, the
+  edits and the outcome: expected bytes next to the case, or the expected findings. The generators
+  (`tools/make_fixtures.py`, `tools/make_fixtures_toypacket.py`) compute them from their own copy of the made-up facts.
+  A pack's integration tier calls `rigpack_conformance::edits::run(&KIT, &root)`; toyclone has a slot table
+  (`conformance/toyclone/edits/`), toypacket positions, ids, sorting, every policy and every derived kind
+  (`conformance/toypacket/edits/`).
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

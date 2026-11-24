@@ -9,6 +9,7 @@
 //!   reference twin) against the Rust gate of any [`rigpack_proto::GatePack`]; [`gate::replay_vendor`] replays a
 //!   vendor corpus (`conformance/<pack>/gate/vendor_corpus.json`) against its vendor decision.
 //!
+//! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
 //! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
 //!   a template, build from defaults and convert (ADR 0018), comparing bytes and notes by case name.
 //!
@@ -16,6 +17,7 @@
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
 
 pub mod convert;
+pub mod edits;
 pub mod files;
 pub mod gate;
 

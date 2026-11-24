@@ -63,7 +63,7 @@ def test_the_manifest_has_a_hash_for_every_other_file(files):
 
 def test_every_fixture_has_its_expectations(files):
     names = [p for p in files if p.startswith('toyclone/files/') and p.endswith(('.tcimg', '.tcx'))]
-    assert len(names) == 7
+    assert len(names) == 8
     for p in names:
         stem = p.rsplit('.', 1)[0]
         for ext in ('plain', 'lossless', 'secrets', 'detect', 'findings'):
@@ -541,6 +541,47 @@ def test_the_vendor_corpus_is_listed_and_covers_every_class_configuration_and_re
 def test_the_vendor_request_generator_is_deterministic():
     assert mf.vendor_requests() == mf.vendor_requests()
     assert mf.vendor_corpus() == mf.vendor_corpus()
+
+
+# ---------------------------------------------------------------------------------------------- table edit cases (R21)
+
+def test_the_edit_models_follow_the_rules_of_the_slot_table():
+    base = mf.fixture_images()['image_a_basic']
+    new = mf.chan(rx=145700000, name='Added 1')
+    added, slot = mf.py_add(base, new)
+    assert slot == 6 and added['used'] == sorted(base['used'] + [6]) and base['used'] != added['used']
+    assert mf.py_add(base, new, at=20)[1] == 20
+    gone = mf.py_delete(base, 1)
+    assert gone['scan'] == [0, 40] and gone['scan_tail'] == bytes([0, 17]) and 1 not in gone['used']
+    assert mf.py_delete(base, 3)['skip'] == [9]
+    moved = mf.py_move(base, 1, 12)
+    assert moved['scan'] == [0, 12, 40] and 12 in moved['used'] and 1 not in moved['used']
+    assert moved['channels'][1] == base['channels'][1], 'the stale record stays'
+    assert mf.py_move(base, 3, 7)['skip'] == [7, 9]
+
+
+def test_every_edit_case_has_its_expected_file_and_follows_the_schema(files):
+    cases = [p for p in files if p.startswith('toyclone/edits/') and p.endswith('.json')]
+    assert len(cases) >= 7
+    covered = set()
+    for p in cases:
+        case = json.loads(files[p])
+        assert case['base'] and case['edits'] and case['schema_version'] == '0.1.0'
+        assert set(case) == {'name', 'description', 'base', 'edits', 'outcome', 'covers', 'schema_version'}
+        assert 'toyclone/' + case['base'] in files
+        covered.update(case['covers'])
+        out = case['outcome']
+        if out['kind'] == 'bytes':
+            assert 'toyclone/edits/' + out['file'] in files
+        else:
+            assert out['findings'][0]['code'] == 'table-full'
+    assert {'add', 'delete', 'move', 'slot', 'drop', 'follow', 'table-full'} <= covered
+
+
+def test_the_full_image_has_every_slot_used():
+    full = mf.fixture_images()['image_a_full']
+    assert len(full['used']) == 100 and len(full['channels']) == 100
+    assert len(mf.image_bytes(full)) == 1734
 
 
 # ---------------------------------------------------------------------------------------- F18, F19 cases (ADR 0018)

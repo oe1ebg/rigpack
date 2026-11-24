@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.2",
+ "schema_version": "0.1.5",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -68,6 +68,14 @@
      },
      "settings": {
       "record": "tp.settings",
+      "array": false
+     },
+     "lists": {
+      "record": "tp.list",
+      "array": true
+     },
+     "index": {
+      "record": "tp.index",
       "array": false
      }
     }
@@ -231,6 +239,26 @@
    "key": "tp.container_header",
    "name": "Container header",
    "size": 16,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list",
+   "name": "List record",
+   "size": 21,
+   "doc": "A named list of channels: a stable id, the member channels (1-based positions) and values an edit derives.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index",
+   "name": "Index",
+   "size": 27,
+   "doc": "One record: fixed channel slots, a home channel and list, and the frequency classes of the channels.",
    "evidence": "E",
    "source": [
     "capture"
@@ -642,6 +670,497 @@
    "type": "u16le",
    "kind": "decoded",
    "doc": "u16 sum of the stored body; derived on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.id",
+   "record": "tp.list",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "id",
+   "doc": "Stable id of the list; references name the list by it.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.name",
+   "record": "tp.list",
+   "offset": 1,
+   "size": 8,
+   "type": "utf16le",
+   "kind": "decoded",
+   "doc_key": "name",
+   "chars": 4,
+   "padding": "U+0020",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.member_count",
+   "record": "tp.list",
+   "offset": 9,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc": "Live members; written from the list on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.members",
+   "record": "tp.list",
+   "offset": 10,
+   "size": 6,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "members",
+   "count": 6,
+   "count_from": "tp.list.member_count",
+   "doc": "1-based channel positions; 0 is none.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.priority",
+   "record": "tp.list",
+   "offset": 16,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "priority",
+   "doc": "1-based channel position of the priority channel; 0 is none.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.size",
+   "record": "tp.list",
+   "offset": 17,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "size",
+   "doc": "Derived: the number of members.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.size_copy",
+   "record": "tp.list",
+   "offset": 18,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "size_copy",
+   "doc": "Derived: a copy of size.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.first_member",
+   "record": "tp.list",
+   "offset": 19,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "first_member",
+   "doc": "Derived: the first member, or 0.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.priority_is_first",
+   "record": "tp.list",
+   "offset": 20,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "doc_key": "priority_is_first",
+   "mask": "0x01",
+   "doc": "Derived: the priority channel is the first member.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list.in_use",
+   "record": "tp.list",
+   "offset": 20,
+   "size": 1,
+   "type": "flag",
+   "kind": "decoded",
+   "doc_key": "in_use",
+   "mask": "0x02",
+   "doc": "Derived: the home list of the index names this list.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.slots",
+   "record": "tp.index",
+   "offset": 0,
+   "size": 8,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "slots",
+   "count": 8,
+   "doc": "1-based channel positions; 0 is none.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.home",
+   "record": "tp.index",
+   "offset": 8,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "home",
+   "doc": "1-based channel position; 255 means the last used channel.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.home_list",
+   "record": "tp.index",
+   "offset": 9,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "home_list",
+   "doc": "Id of a list; 0 is none.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.band_low",
+   "record": "tp.index",
+   "offset": 10,
+   "size": 4,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "band_low",
+   "bit_order": "lsb0",
+   "doc": "Derived: channels below 200 MHz.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.band_mid",
+   "record": "tp.index",
+   "offset": 14,
+   "size": 4,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "band_mid",
+   "bit_order": "lsb0",
+   "doc": "Derived: channels from 200 to 440 MHz.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.band_high",
+   "record": "tp.index",
+   "offset": 18,
+   "size": 4,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "band_high",
+   "bit_order": "lsb0",
+   "doc": "Derived: channels above 440 MHz.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.band_any",
+   "record": "tp.index",
+   "offset": 22,
+   "size": 4,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "band_any",
+   "bit_order": "lsb0",
+   "doc": "Derived: channels in any of the three classes.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index.channel_total",
+   "record": "tp.index",
+   "offset": 26,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "channel_total",
+   "doc": "Derived: the number of channels.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "tables": [
+  {
+   "key": "tp.channels",
+   "path": "channels",
+   "record": "tp.channel",
+   "identity": "position",
+   "min_live": 1,
+   "doc": "Channels, named by position.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.lists",
+   "path": "lists",
+   "record": "tp.list",
+   "identity": "id",
+   "id_field": "tp.list.id",
+   "sort": {
+    "key": "name",
+    "direction": "asc"
+   },
+   "doc": "Lists, sorted by name and named by id.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "references": [
+  {
+   "key": "tp.zone_first",
+   "field": "tp.zone.first",
+   "path": "zones.*.first_channel",
+   "table": "tp.channels",
+   "base": 0,
+   "on_delete": "refuse",
+   "doc": "0-based channel position; a delete of the channel is refused.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list_members",
+   "field": "tp.list.members",
+   "path": "lists.*.members",
+   "table": "tp.channels",
+   "base": 1,
+   "on_delete": "drop",
+   "none": [
+    0
+   ],
+   "on_move": "follow",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.list_priority",
+   "field": "tp.list.priority",
+   "path": "lists.*.priority",
+   "table": "tp.channels",
+   "base": 1,
+   "on_delete": "clear",
+   "none": [
+    0
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index_slots",
+   "field": "tp.index.slots",
+   "path": "index.slots",
+   "table": "tp.channels",
+   "base": 1,
+   "on_delete": "gap",
+   "none": [
+    0
+   ],
+   "on_move": "stay",
+   "doc": "Fixed slots keep their value when a channel moves.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index_home",
+   "field": "tp.index.home",
+   "path": "index.home",
+   "table": "tp.channels",
+   "base": 1,
+   "on_delete": "fallback",
+   "keep": [
+    255
+   ],
+   "fallback": 1,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.index_home_list",
+   "field": "tp.index.home_list",
+   "path": "index.home_list",
+   "table": "tp.lists",
+   "base": 0,
+   "on_delete": "clear",
+   "none": [
+    0
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "derived": [
+  {
+   "key": "tp.d_list_size",
+   "kind": "count",
+   "field": "tp.list.size",
+   "target": "lists.*.size",
+   "of": "lists.*.members",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.d_list_size_copy",
+   "kind": "copy",
+   "field": "tp.list.size_copy",
+   "target": "lists.*.size_copy",
+   "from": "lists.*.size",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.d_list_first",
+   "kind": "member_at",
+   "field": "tp.list.first_member",
+   "target": "lists.*.first_member",
+   "list": "lists.*.members",
+   "at": 0,
+   "none": 0,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.d_list_priority_is_first",
+   "kind": "compare",
+   "field": "tp.list.priority_is_first",
+   "target": "lists.*.priority_is_first",
+   "left": "lists.*.priority",
+   "right": "lists.*.first_member",
+   "op": "eq",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.d_list_in_use",
+   "kind": "referenced",
+   "field": "tp.list.in_use",
+   "target": "lists.*.in_use",
+   "reference": "tp.index_home_list",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.d_channel_total",
+   "kind": "count",
+   "field": "tp.index.channel_total",
+   "target": "index.channel_total",
+   "of_table": "tp.channels",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.d_bands",
+   "kind": "class_bitmap",
+   "field": "tp.index.band_low",
+   "value": "channels.*.freq_khz",
+   "classes": [
+    {
+     "field": "tp.index.band_low",
+     "path": "index.band_low",
+     "min": 0,
+     "max": 200000
+    },
+    {
+     "field": "tp.index.band_mid",
+     "path": "index.band_mid",
+     "min": 200001,
+     "max": 440000
+    },
+    {
+     "field": "tp.index.band_high",
+     "path": "index.band_high",
+     "min": 440001,
+     "max": 999999
+    }
+   ],
+   "any": {
+    "field": "tp.index.band_any",
+    "path": "index.band_any"
+   },
    "evidence": "E",
    "source": [
     "capture"

@@ -1,0 +1,28 @@
+{
+ "base": "files/image_d_min.tpimg",
+ "covers": [
+  "delete",
+  "min_live"
+ ],
+ "description": "The only channel of a table with min_live 1 cannot be deleted.",
+ "edits": [
+  {
+   "index": 0,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_delete_min_live",
+ "outcome": {
+  "findings": [
+   {
+    "code": "min-live",
+    "offset": 72,
+    "region": "tp_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

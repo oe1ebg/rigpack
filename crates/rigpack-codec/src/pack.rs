@@ -13,6 +13,7 @@ use crate::detect::{decide, Detected};
 use crate::diff::{self, DiffOptions, DiffReport};
 use crate::document::{Document, ImportOptions, Parsed};
 use crate::dump::View;
+use crate::edit::{Applied, Edit, EditOutcome, Engine, Locator};
 use crate::field_type::{FieldType, FieldTypes};
 use crate::format::walker::Codec;
 use crate::format::Format;
@@ -366,6 +367,53 @@ impl Kit {
     pub fn views<'a>(&self, parsed: &'a Parsed) -> Result<Vec<View<'a>>> {
         let (_, f) = self.format_of(parsed)?;
         f.views(parsed)
+    }
+
+    /// Apply table edits (SPEC R21, ADR 0016) to a parsed file: the edits run in order on its lossless document as
+    /// one atomic step, references are renumbered, derived values are recomputed, and the bytes are built from the
+    /// edited document with the secrets of the original. The input is not changed. An invalid request is an error
+    /// that names the table; an edit that the spec's rules refuse gives findings and no bytes.
+    pub fn edit(&self, parsed: &Parsed, edits: &[Edit]) -> Result<EditOutcome> {
+        let (p, f) = self.format_of(parsed)?;
+        let spec = p.spec();
+        let doc = parsed.export(crate::document::ExportOptions::default())?;
+        let mut views = self.views(parsed)?;
+        // a format whose regions are known only at run time (a directory) names them itself
+        if let Ok(regions) = f.regions(spec, parsed.bytes()) {
+            for v in views
+                .iter_mut()
+                .filter(|v| v.regions.is_none() && v.format == f.key() && !v.derived && v.base == 0)
+            {
+                v.regions = Some(regions.clone());
+            }
+        }
+        let loc = Locator::new(spec, &views);
+        let mut engine = Engine::new(spec, doc, &loc);
+        for e in edits {
+            engine.apply(e)?;
+            if !engine.findings.is_empty() {
+                return Ok(EditOutcome::Refused(engine.findings));
+            }
+        }
+        let mut notes = Vec::new();
+        if !edits.is_empty() {
+            engine.recompute()?;
+            notes.extend(crate::edit::note_derived(spec));
+        }
+        let table = engine.last_table.clone();
+        let options = ImportOptions {
+            secrets: secrets::SecretsSource::Original(parsed.secrets()),
+            ..ImportOptions::default()
+        };
+        let bytes = self.import(&engine.doc, &options).map_err(|_| {
+            Error::Request(format!("table {table}: the edited document does not build"))
+        })?;
+        notes.insert(0, format!("{} edit(s) applied", edits.len()));
+        Ok(EditOutcome::Applied(Applied {
+            document: engine.doc,
+            bytes,
+            notes,
+        }))
     }
 
     /// Compare two parsed files of one pack (see [`diff::diff`]).

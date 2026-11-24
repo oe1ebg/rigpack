@@ -1,0 +1,87 @@
+{
+ "channels": [
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "One",
+   "power": 1
+  }
+ ],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 16,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  },
+  {
+   "flags": 0,
+   "record_size": 21,
+   "table": "lists"
+  },
+  {
+   "flags": 0,
+   "record_size": 27,
+   "table": "index"
+  }
+ ],
+ "header": {
+  "firmware": "1.10",
+  "magic": "TPKT",
+  "model_code": "TP1B"
+ },
+ "index": {
+  "band_any": [
+   0
+  ],
+  "band_high": [
+   0
+  ],
+  "band_low": [],
+  "band_mid": [],
+  "channel_total": 1,
+  "home": 1,
+  "home_list": 0,
+  "slots": [
+   1,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "layout": "main",
+ "lists": [],
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Edit",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 6
+ },
+ "source": {
+  "file": {
+   "sha256": "df655e143a95ead5c8e640254bd649dbd7d4d7e984ed3e84c980cce22c00001e",
+   "size": 127
+  },
+  "format": "tp_image"
+ },
+ "zones": []
+}

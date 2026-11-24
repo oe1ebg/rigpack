@@ -25,13 +25,17 @@
       "version": "0.1.1",
       "sha256": "9f7d88dc0d446eb31f206cf38410edadbe281feeaa89bfe274f44ddc29efbbbf"
     },
+    "edit_case.schema.json": {
+      "version": "0.1.0",
+      "sha256": "cf442466139239d47282c3c2b8586604eb4e7ed8c6c01b5fd5b3a1874fd1b72d"
+    },
     "enums.schema.json": {
       "version": "0.1.0",
       "sha256": "84c34de9c75633cd531d0e8828b12cf62e272453a5b67817bc118bb28c340f27"
     },
     "fields.schema.json": {
-      "version": "0.1.4",
-      "sha256": "7f37d7cc83cdb1832398e0b341767bccf37e06effe84575d54d09c8901f8f2b7"
+      "version": "0.1.5",
+      "sha256": "5eea37baa9a65e452d60e335267e2382ef5a3a7c9ade712b4479b120c0508daa"
     },
     "findings.schema.json": {
       "version": "0.1.0",

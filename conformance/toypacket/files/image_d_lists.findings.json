@@ -1,0 +1,9 @@
+{
+ "base": "image_d_lists",
+ "case": "image_d_lists",
+ "findings": [],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

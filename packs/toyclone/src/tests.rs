@@ -1561,3 +1561,134 @@ mod build_and_convert {
         assert!(notes.iter().all(|n| n.code == "field-missing"));
     }
 }
+
+// ---------------------------------------------------------------------------------------------- table edits (R21)
+
+use rigpack_codec::edit::{Edit, EditOutcome};
+
+/// A blank layout-a image whose used bitmap names `used` slots, with a name in each so that the file is valid.
+fn image_with_used(used: &[usize]) -> Parsed {
+    let p = KIT.parse(&blank(b"TC1A")).unwrap();
+    let mut doc = export(&p);
+    doc["slots"]["used"] = json!(used);
+    for &i in used {
+        doc["channels"][i]["name"] = json!(format!("S{i}"));
+    }
+    let bytes = KIT
+        .import(
+            &doc,
+            &ImportOptions {
+                secrets: SecretsSource::Original(p.secrets()),
+                ..ImportOptions::default()
+            },
+        )
+        .unwrap();
+    KIT.parse(&bytes).unwrap()
+}
+
+fn entry(p: &Parsed) -> Value {
+    let mut e = export(p)["channels"][0].clone();
+    e["name"] = json!("Added");
+    e
+}
+
+fn add(p: &Parsed, at: Option<usize>) -> Edit {
+    Edit::Add {
+        table: "tc.channels".into(),
+        at,
+        entry: entry(p),
+    }
+}
+
+#[test]
+fn an_add_to_a_table_without_a_free_slot_is_refused_with_table_full() {
+    let p = image_with_used(&(0..100).collect::<Vec<_>>());
+    let EditOutcome::Refused(f) = KIT.edit(&p, &[add(&p, None)]).unwrap() else {
+        panic!("a full table has no free slot");
+    };
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].code, "table-full");
+    assert_eq!(f[0].offset, Some(98));
+    assert_eq!(f[0].region, "tc_image.channels");
+}
+
+#[test]
+fn slot_requests_that_make_no_sense_are_errors_that_name_the_table() {
+    let p = image_with_used(&[0, 1]);
+    for edits in [
+        vec![add(&p, Some(1))],
+        vec![add(&p, Some(100))],
+        vec![Edit::Delete {
+            table: "tc.channels".into(),
+            index: 5,
+        }],
+        vec![Edit::Move {
+            table: "tc.channels".into(),
+            from: 0,
+            to: 1,
+        }],
+        vec![Edit::Move {
+            table: "tc.channels".into(),
+            from: 7,
+            to: 8,
+        }],
+    ] {
+        match KIT.edit(&p, &edits) {
+            Err(rigpack_spec::Error::Request(m)) => assert!(m.contains("tc.channels"), "{m}"),
+            other => panic!("{edits:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_delete_keeps_the_stale_record_and_a_move_carries_the_skip_bit() {
+    let p = image_with_used(&[0, 1, 2]);
+    let mut doc = export(&p);
+    doc["slots"]["skip"] = json!([1]);
+    doc["settings"]["scan_list"] = json!([0, 1, 2]);
+    let bytes = KIT
+        .import(
+            &doc,
+            &ImportOptions {
+                secrets: SecretsSource::Original(p.secrets()),
+                ..ImportOptions::default()
+            },
+        )
+        .unwrap();
+    let p = KIT.parse(&bytes).unwrap();
+    let EditOutcome::Applied(a) = KIT
+        .edit(
+            &p,
+            &[Edit::Move {
+                table: "tc.channels".into(),
+                from: 1,
+                to: 8,
+            }],
+        )
+        .unwrap()
+    else {
+        panic!("applied");
+    };
+    assert_eq!(a.document["slots"]["skip"], json!([8]));
+    assert_eq!(a.document["settings"]["scan_list"], json!([0, 8, 2]));
+    assert_eq!(a.document["slots"]["used"], json!([0, 2, 8]));
+    assert_eq!(
+        a.document["channels"][1]["name"], "S1",
+        "the stale record stays"
+    );
+    let EditOutcome::Applied(d) = KIT
+        .edit(
+            &p,
+            &[Edit::Delete {
+                table: "tc.channels".into(),
+                index: 2,
+            }],
+        )
+        .unwrap()
+    else {
+        panic!("applied");
+    };
+    assert_eq!(d.document["settings"]["scan_list"], json!([0, 1]));
+    assert_eq!(d.document["channels"][2]["name"], "S2");
+    assert_eq!(d.document["slots"]["used"], json!([0, 1]));
+}

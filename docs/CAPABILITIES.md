@@ -23,8 +23,8 @@ hook and a pack implements the mechanism).
 | F10 | Data stored twice, both copies kept equal | codec | R4, R5 | K1 | toyclone copy region | covered |
 | F11 | Deleted (stale) records kept byte for byte | codec | R5 | K1 | toyclone stale slot | covered |
 | F12 | Undecoded bits kept as `unknown_hex`, every byte accounted for | codec | R5 | K1 | all fixtures | covered |
-| F13 | References between tables by index or id, renumbered on add, delete and reorder | codec | R21 | K3 | toypacket table edit | planned |
-| F14 | Derived values recomputed after an edit | codec | R21 | K3 | toyclone derived field | planned |
+| F13 | References between tables by index or id, renumbered on add, delete and reorder | codec | R21 | K3 | toypacket table edit: `the_edit_cases_replay_through_kit_edit` (`pos_add_middle`, `pos_delete_policies`, `pos_move_forward`, `id_add_sorted`), toyclone slot edits | covered |
+| F14 | Derived values recomputed after an edit | codec | R21 | K3 | toypacket derived values: `the_edit_cases_replay_through_kit_edit` (`derived_after_stale`, `pos_add_middle`), `an_add_renumbers_the_reference_and_recomputes_the_derived_count` | covered |
 | F15 | Secret fields: redacted in export, kept in a separate secrets document, merged on import | codec | R20 | K1 | toyclone secret field | covered |
 | F16 | Values that a vendor program cannot represent, normalised to the nearest allowed value | codec | R5 | K1 | toyclone normalisation case | covered |
 | F17 | Strict check: unknown version, structure, unknown bytes, value range, round trip | codec | R6 | K1 | check mutants | covered |

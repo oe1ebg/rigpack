@@ -56,8 +56,9 @@ SCHEMA_VERSION = '0.1.0'
 KEY = bytes.fromhex('5ac3179e2d')
 HEAD = 32
 ENTRY = 8
-TABLE_IDS = {'channels': 1, 'zones': 2, 'settings': 3}
-SPEC_SIZE = {'channels': 16, 'zones': 20, 'settings': 12}
+TABLE_IDS = {'channels': 1, 'zones': 2, 'settings': 3, 'lists': 4, 'index': 5}
+SPEC_SIZE = {'channels': 16, 'zones': 20, 'settings': 12, 'lists': 21, 'index': 27}
+SINGLE = ('settings', 'index')   # tables of exactly one record: the document holds the record, not a list
 MODES = ['FM', 'NFM', 'AM']
 LANGS = ['en', 'de', 'fr']
 MODELS = {'TP1A': 'verified', 'TP1B': 'verified', 'TP1C': 'unverified'}
@@ -151,8 +152,29 @@ def zone(name='', members=0, first=0, locked=False, depth=0, tail=b''):
     return {'name': name, 'members': members, 'first': first, 'locked': locked, 'depth': depth, 'tail': tail}
 
 
+def bitmap4(positions):
+    b = bytearray(4)
+    for n in positions:
+        b[n // 8] |= 1 << (n % 8)
+    return bytes(b)
+
+
+def new_record_bytes(table, item):
+    """The bytes of a record of the two tables of the edit cases (fixed size, no tail)."""
+    if table == 'lists':
+        members = bytes(item['members']).ljust(6, b'\0')
+        flags = int(item['prio_first']) | (int(item['in_use']) << 1)
+        return (bytes([item['id']]) + utf16(item['name'], 8, b'\x20\x00') + bytes([len(item['members'])]) + members
+                + bytes([item['priority'], item['size'], item['size_copy'], item['first'], flags]))
+    return (bytes(item['slots']) + bytes([item['home'], item['home_list']]) + bitmap4(item['low']) + bitmap4(item['mid'])
+            + bitmap4(item['high']) + bitmap4(item['any']) + bytes([item['total']]))
+
+
 def record_bytes(table, item, size):
     """The bytes of one record of `size` bytes: the fields that fit, then the kept tail."""
+    if table in ('lists', 'index'):
+        assert size == SPEC_SIZE[table]
+        return new_record_bytes(table, item)
     if table == 'channels':
         base = struct.pack('<I', item['freq']) + utf16(item['name'], 8, b'\0\0') + bytes([item['mode'], item['power']])
         full = base + struct.pack('<H', item['dwell'])
@@ -193,6 +215,14 @@ def image_bytes(im):
 
 
 def doc_item(table, i, item, size):
+    if table == 'lists':
+        return {'index': i, 'id': item['id'], 'name': item['name'], 'members': list(item['members']),
+                'priority': item['priority'], 'size': item['size'], 'size_copy': item['size_copy'],
+                'first_member': item['first'], 'priority_is_first': item['prio_first'], 'in_use': item['in_use']}
+    if table == 'index':
+        return {'slots': list(item['slots']), 'home': item['home'], 'home_list': item['home_list'],
+                'band_low': list(item['low']), 'band_mid': list(item['mid']), 'band_high': list(item['high']),
+                'band_any': list(item['any']), 'channel_total': item['total']}
     if table == 'channels':
         d = {'index': i, 'freq_khz': item['freq'], 'name': item['name'],
              'mode': MODES[item['mode']] if item['mode'] < len(MODES) else item['mode'], 'power': item['power']}
@@ -210,6 +240,8 @@ def doc_item(table, i, item, size):
 
 def residual(table, item, size):
     """unknown_hex of a record: the bytes that no decoded field covers (the cut field's bytes, the extra bytes)."""
+    if table in ('lists', 'index'):
+        return None
     fits = SPEC_SIZE[table]
     cut = {'channels': 14, 'zones': 19, 'settings': 12}[table]
     tail = item.get('tail', b'')
@@ -239,10 +271,11 @@ def image_doc(im, data, fmt, container=None, stream_hex=None):
         for i, it in enumerate(items):
             r = residual(name, it, size)
             if r:
-                extras[('%s.%d.unknown_hex' % (name, i)) if name != 'settings' else 'settings.unknown_hex'] = r
-        if name == 'settings':
-            doc['settings'] = docs[0]
-            secrets['settings.pin'] = items[0]['pin']
+                extras[('%s.%d.unknown_hex' % (name, i)) if name not in SINGLE else name + '.unknown_hex'] = r
+        if name in SINGLE:
+            doc[name] = docs[0]
+            if name == 'settings':
+                secrets['settings.pin'] = items[0]['pin']
         else:
             doc[name] = docs
     plain = json.loads(json.dumps(doc))
@@ -287,7 +320,236 @@ def fixture_images():
                 'tables': [('channels', 15, nar_ch), ('zones', 19, nar_z),
                            ('settings', 12, [{'pin': 1048, 'volume': 3, 'lang': 0, 'label': 'New'}])]}
     return {'image_a_basic': a_basic, 'image_a_edit': a_edit, 'image_a_empty': a_empty, 'image_b_wide': b_wide,
-            'image_c_narrow': c_narrow}
+            'image_c_narrow': c_narrow, **edit_images()}
+
+
+# ---------------------------------------------------------------------------------------------- table edits (R21)
+# Two more tables of made-up facts. `lists` is a table of stable ids, sorted by name: each list has a counted member
+# list of 1-based channel positions (0 is none, a delete of a channel drops the member), a 1-based priority channel
+# (cleared) and derived values (size, a copy of it, the first member, a flag, a flag for the list the index names).
+# `index` is one record: fixed channel slots (1-based, a delete leaves a gap), a home channel (1-based, falls back to
+# channel 1, 255 is a kept sentinel), the id of a home list (cleared), the frequency class bitmaps of the channels
+# and the number of channels. `zones.first_channel` is a 0-based channel position that refuses a delete.
+
+BANDS = (('low', 0, 200000), ('mid', 200001, 440000), ('high', 440001, 999999))
+
+
+def py_item(**kw):
+    d = {'id': 0, 'name': '', 'members': [], 'priority': 0, 'size': 0, 'size_copy': 0, 'first': 0,
+         'prio_first': False, 'in_use': False}
+    d.update(kw)
+    return d
+
+
+def py_index(**kw):
+    d = {'slots': [0] * 8, 'home': 1, 'home_list': 0, 'low': [], 'mid': [], 'high': [], 'any': [], 'total': 0}
+    d.update(kw)
+    return d
+
+
+def tables_of(im):
+    return {name: (size, items) for name, size, items in im['tables']}
+
+
+def py_derive(im):
+    """The derived values of the dictionary, computed from their definitions in this file."""
+    t = tables_of(im)
+    chans = t['channels'][1]
+    index = t['index'][1][0]
+    for it in t['lists'][1]:
+        it['size'] = len(it['members'])
+        it['size_copy'] = it['size']
+        it['first'] = it['members'][0] if it['members'] else 0
+        it['prio_first'] = it['priority'] == it['first']
+        it['in_use'] = it['id'] == index['home_list']
+    index['total'] = len(chans)
+    for name, lo, hi in BANDS:
+        index[name] = [i for i, c in enumerate(chans) if lo <= c['freq'] <= hi]
+    index['any'] = sorted(set(index['low']) | set(index['mid']) | set(index['high']))
+    return im
+
+
+def d_image(model, chans, zones, lists, index, firmware='1.01', derive=True):
+    im = {'model': model, 'firmware': firmware,
+          'tables': [('channels', 16, chans), ('zones', 20, zones),
+                     ('settings', 12, [{'pin': 1357, 'volume': 6, 'lang': 0, 'label': 'Edit'}]),
+                     ('lists', 21, lists), ('index', 27, [index])]}
+    return py_derive(im) if derive else im
+
+
+def edit_images():
+    chans = [chan(446006, 'Home', 1, 2, 30), chan(145500, 'Rel', 0, 1, 0), chan(433500, 'Tuer', 2, 3, 500),
+             chan(118250, 'Air', 2, 0, 12), chan(462560, 'Mob', 1, 1, 100), chan(170000, 'VHF', 0, 2, 20)]
+    zones = [zone('Local', 3, 0, False, 2), zone('Far', 1, 3, True, 8)]
+    lists = [py_item(id=7, name='Alfa', members=[1, 3, 5], priority=3), py_item(id=2, name='Beta', members=[2, 4]),
+             py_item(id=5, name='Gama', members=[6], priority=6)]
+    index = py_index(slots=[2, 4, 0, 0, 6, 0, 0, 0], home=3, home_list=2)
+    d_lists = d_image('TP1A', chans, zones, lists, index)
+    d_min = d_image('TP1B', [chan(446006, 'One', 1, 1, 0)], [], [], py_index(slots=[1, 0, 0, 0, 0, 0, 0, 0], home=1),
+                    firmware='1.10')
+    stale_lists = [py_item(id=3, name='Old', members=[1, 2], priority=1, size=9, size_copy=4, first=7, prio_first=False,
+                           in_use=True)]
+    stale_index = py_index(slots=[1, 2, 0, 0, 0, 0, 0, 0], home=1, home_list=0, low=[5], mid=[], high=[], any=[],
+                           total=9)
+    d_stale = d_image('TP1A', [chan(446006, 'Home', 1, 2, 30), chan(145500, 'Rel', 0, 1, 0)], [], stale_lists,
+                      stale_index, derive=False)
+    return {'image_d_lists': d_lists, 'image_d_min': d_min, 'image_d_stale': d_stale}
+
+
+def clone(im):
+    return {**im, 'tables': [(n, sz, [dict(it) for it in items]) for n, sz, items in im['tables']]}
+
+
+GONE = None
+
+
+def py_remap(v, base, ev, none=(), keep=(), follow=True):
+    """The new value of a reference to a position of the channel table after an event, or GONE."""
+    if v in none or v in keep:
+        return v
+    k = v - base
+    kind = ev[0]
+    if kind == 'add':
+        return v + 1 if k >= ev[1] else v
+    if kind == 'delete':
+        return GONE if k == ev[1] else (v - 1 if k > ev[1] else v)
+    f, t = ev[1], ev[2]
+    if not follow:
+        return v
+    if k == f:
+        return t + base
+    if f < t and f < k <= t:
+        return v - 1
+    if f > t and t <= k < f:
+        return v + 1
+    return v
+
+
+def py_channel_event(im, ev, chans_after):
+    """Apply an event on the channel positions to every reference; `chans_after` is the channel list afterwards."""
+    t = tables_of(im)
+    for z in t['zones'][1]:
+        v = py_remap(z['first'], 0, ev)
+        assert v is not GONE   # the case never deletes a channel that a zone names
+        z['first'] = v
+    for it in t['lists'][1]:
+        out = []
+        for v in it['members']:
+            n = py_remap(v, 1, ev, none=(0,))
+            if n is not GONE:
+                out.append(n)
+        it['members'] = out
+        n = py_remap(it['priority'], 1, ev, none=(0,))
+        it['priority'] = 0 if n is GONE else n
+    ix = t['index'][1][0]
+    ix['slots'] = [0 if (n := py_remap(v, 1, ev, none=(0,), follow=False)) is GONE else n for v in ix['slots']]
+    n = py_remap(ix['home'], 1, ev, keep=(255,))
+    if n is GONE:
+        n = 1   # the fallback target, renumbered: position 0 of the new list
+    ix['home'] = n
+    return im
+
+
+def edit_cases(images):
+    out = {}
+    base = images['image_d_lists']
+
+    def case(name, text, covers, edits, result, base_name='image_d_lists', findings=None):
+        d = {'name': name, 'description': text, 'base': 'files/%s.tpimg' % base_name, 'edits': edits,
+             'covers': covers, 'schema_version': SCHEMA_VERSION}
+        if findings is None:
+            out['toypacket/edits/%s.tpimg' % name] = image_bytes(result)
+            d['outcome'] = {'kind': 'bytes', 'file': '%s.tpimg' % name}
+        else:
+            d['outcome'] = {'kind': 'refused', 'findings': findings}
+        out['toypacket/edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                  + '\n').encode('utf-8')
+
+    def table_at(im, name):
+        off = HEAD + ENTRY * len(im['tables'])
+        for n, size, items in im['tables']:
+            if n == name:
+                return off
+            off += size * len(items)
+
+    def chan_add(im, at, c):
+        im = clone(im)
+        chans = tables_of(im)['channels'][1]
+        chans.insert(at, c)
+        py_channel_event(im, ('add', at), chans)
+        return py_derive(im)
+
+    def chan_delete(im, at):
+        im = clone(im)
+        chans = tables_of(im)['channels'][1]
+        del chans[at]
+        py_channel_event(im, ('delete', at), chans)
+        return py_derive(im)
+
+    def chan_move(im, f, t):
+        im = clone(im)
+        chans = tables_of(im)['channels'][1]
+        chans.insert(t, chans.pop(f))
+        py_channel_event(im, ('move', f, t), chans)
+        return py_derive(im)
+
+    new = chan(433125, 'New', 1, 2, 40)
+    cdoc = lambda i, c: doc_item('channels', i, c, 16)
+    case('pos_add_middle', 'A channel added at position 2 renumbers the zone, the list members and priorities, the '
+         'slots and the home channel; every derived value is recomputed.',
+         ['add', 'position', 'derived-count', 'derived-copy', 'derived-member_at', 'derived-compare',
+          'derived-class_bitmap', 'derived-referenced', 'derived-count-table'],
+         [{'op': 'add', 'table': 'tp.channels', 'at': 2, 'entry': cdoc(2, new)}], chan_add(base, 2, new))
+    case('pos_add_end', 'A channel added at the end renumbers nothing.', ['add', 'position'],
+         [{'op': 'add', 'table': 'tp.channels', 'entry': cdoc(6, new)}], chan_add(base, 6, new))
+    case('pos_delete_policies', 'Deleting the last channel drops it from the list members (drop), clears the '
+         'priority (clear) and leaves a gap in the fixed slots (gap).', ['delete', 'position', 'drop', 'clear', 'gap'],
+         [{'op': 'delete', 'table': 'tp.channels', 'index': 5}], chan_delete(base, 5))
+    case('pos_delete_fallback', 'Deleting the home channel sets the home channel to its fallback, position 1; '
+         'later positions move down.', ['delete', 'position', 'fallback', 'drop', 'clear'],
+         [{'op': 'delete', 'table': 'tp.channels', 'index': 2}], chan_delete(base, 2))
+    far = table_at(base, 'zones') + 20 + 17
+    case('pos_delete_refused', 'Channel 3 is the first channel of a zone: the delete is refused.',
+         ['delete', 'position', 'refuse'], [{'op': 'delete', 'table': 'tp.channels', 'index': 3}], None,
+         findings=[{'code': 'dangling-reference', 'severity': 'error', 'offset': far, 'region': 'tp_image.zones'}])
+    case('pos_move_forward', 'Moving channel 1 to position 4: the references that follow are renumbered, the fixed '
+         'slots stay.', ['move', 'position', 'follow', 'stay'],
+         [{'op': 'move', 'table': 'tp.channels', 'from': 1, 'to': 4}], chan_move(base, 1, 4))
+    case('pos_move_back', 'Moving channel 4 to position 1.', ['move', 'position', 'follow', 'stay'],
+         [{'op': 'move', 'table': 'tp.channels', 'from': 4, 'to': 1}], chan_move(base, 4, 1))
+    # the id table: sorted by name, references by id do not change
+    newl = py_item(name='Aaa', members=[1, 2], priority=2)
+    im = clone(base)
+    lists = tables_of(im)['lists'][1]
+    newl['id'] = 1   # the smallest unused id above the none value 0
+    lists.insert(0, newl)
+    case('id_add_sorted', 'A list added without an id sorts to the front and gets the smallest unused id; the '
+         'reference by id (the home list) keeps its bytes.', ['add', 'id', 'sort', 'derived-count'],
+         [{'op': 'add', 'table': 'tp.lists', 'entry': {k: v for k, v in doc_item('lists', 0, newl, 21).items()
+                                                          if k != 'id'}}], py_derive(im))
+    im = clone(base)
+    t = tables_of(im)
+    del t['lists'][1][1]       # the list with id 2, which the index names as its home list
+    t['index'][1][0]['home_list'] = 0
+    case('id_delete_clear', 'Deleting the list that the index names as home list clears that id.',
+         ['delete', 'id', 'clear'], [{'op': 'delete', 'table': 'tp.lists', 'index': 1}], py_derive(im))
+    # min_live: the table keeps one channel
+    mini = images['image_d_min']
+    case('pos_delete_min_live', 'The only channel of a table with min_live 1 cannot be deleted.',
+         ['delete', 'min_live'], [{'op': 'delete', 'table': 'tp.channels', 'index': 0}], None, base_name='image_d_min',
+         findings=[{'code': 'min-live', 'severity': 'error', 'offset': table_at(mini, 'channels'),
+                    'region': 'tp_image.channels'}])
+    # derived values are recomputed only by an edit
+    stale = images['image_d_stale']
+    after = clone(stale)
+    ch = tables_of(after)['channels'][1]
+    ch.insert(2, new)
+    py_channel_event(after, ('add', 2), ch)
+    case('derived_after_stale', 'A file with stale derived values keeps them until an edit recomputes them all.',
+         ['add', 'position', 'derived-stale', 'derived-count', 'derived-class_bitmap'],
+         [{'op': 'add', 'table': 'tp.channels', 'at': 2, 'entry': cdoc(2, new)}], py_derive(after),
+         base_name='image_d_stale')
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- documents
@@ -348,6 +610,7 @@ def build_fixtures():
         'container_a': ('image_a_basic', 1, None),
         'container_b': ('image_b_wide', 2, None),
         'container_noncanonical': ('image_c_narrow', 2, 'literal'),
+        'container_d': ('image_d_lists', 1, None),
     }
     cdata = {}
     for name, (img, version, mode) in conts.items():
@@ -419,6 +682,7 @@ def build_fixtures():
            container_bytes(edit(a, 25, b'\x01'), 1),
            'a non-zero byte in the reserved range of the embedded image (offset inside the image)',
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])
+    files.update(edit_cases(images))
     files.update(radio_files())
     files.update(driver_files())
     return files

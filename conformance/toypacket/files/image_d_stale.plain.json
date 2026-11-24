@@ -1,0 +1,109 @@
+{
+ "channels": [
+  {
+   "dwell_ms": 300,
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "Home",
+   "power": 2
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 145500,
+   "index": 1,
+   "mode": "FM",
+   "name": "Rel",
+   "power": 1
+  }
+ ],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 16,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  },
+  {
+   "flags": 0,
+   "record_size": 21,
+   "table": "lists"
+  },
+  {
+   "flags": 0,
+   "record_size": 27,
+   "table": "index"
+  }
+ ],
+ "header": {
+  "firmware": "1.01",
+  "magic": "TPKT",
+  "model_code": "TP1A"
+ },
+ "index": {
+  "band_any": [],
+  "band_high": [],
+  "band_low": [
+   5
+  ],
+  "band_mid": [],
+  "channel_total": 9,
+  "home": 1,
+  "home_list": 0,
+  "slots": [
+   1,
+   2,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "layout": "main",
+ "lists": [
+  {
+   "first_member": 7,
+   "id": 3,
+   "in_use": true,
+   "index": 0,
+   "members": [
+    1,
+    2
+   ],
+   "name": "Old",
+   "priority": 1,
+   "priority_is_first": false,
+   "size": 9,
+   "size_copy": 4
+  }
+ ],
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Edit",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 6
+ },
+ "source": {
+  "file": {
+   "sha256": "d6d8cb51b2e8ee7f82ab6d0e48c4250c35d4fd155f3c5c11c85e274d13c09d7b",
+   "size": 164
+  },
+  "format": "tp_image"
+ },
+ "zones": []
+}

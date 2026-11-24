@@ -1,0 +1,28 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "add",
+  "position"
+ ],
+ "description": "A channel added at the end renumbers nothing.",
+ "edits": [
+  {
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 6,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_add_end",
+ "outcome": {
+  "file": "pos_add_end.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

@@ -1,0 +1,24 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "delete",
+  "position",
+  "drop",
+  "clear",
+  "gap"
+ ],
+ "description": "Deleting the last channel drops it from the list members (drop), clears the priority (clear) and leaves a gap in the fixed slots (gap).",
+ "edits": [
+  {
+   "index": 5,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_delete_policies",
+ "outcome": {
+  "file": "pos_delete_policies.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

@@ -1,0 +1,24 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "move",
+  "position",
+  "follow",
+  "stay"
+ ],
+ "description": "Moving channel 4 to position 1.",
+ "edits": [
+  {
+   "from": 4,
+   "op": "move",
+   "table": "tp.channels",
+   "to": 1
+  }
+ ],
+ "name": "pos_move_back",
+ "outcome": {
+  "file": "pos_move_back.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

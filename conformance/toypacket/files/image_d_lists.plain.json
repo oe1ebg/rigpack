@@ -1,0 +1,202 @@
+{
+ "channels": [
+  {
+   "dwell_ms": 300,
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "Home",
+   "power": 2
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 145500,
+   "index": 1,
+   "mode": "FM",
+   "name": "Rel",
+   "power": 1
+  },
+  {
+   "dwell_ms": 5000,
+   "freq_khz": 433500,
+   "index": 2,
+   "mode": "AM",
+   "name": "Tuer",
+   "power": 3
+  },
+  {
+   "dwell_ms": 120,
+   "freq_khz": 118250,
+   "index": 3,
+   "mode": "AM",
+   "name": "Air",
+   "power": 0
+  },
+  {
+   "dwell_ms": 1000,
+   "freq_khz": 462560,
+   "index": 4,
+   "mode": "NFM",
+   "name": "Mob",
+   "power": 1
+  },
+  {
+   "dwell_ms": 200,
+   "freq_khz": 170000,
+   "index": 5,
+   "mode": "FM",
+   "name": "VHF",
+   "power": 2
+  }
+ ],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 16,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  },
+  {
+   "flags": 0,
+   "record_size": 21,
+   "table": "lists"
+  },
+  {
+   "flags": 0,
+   "record_size": 27,
+   "table": "index"
+  }
+ ],
+ "header": {
+  "firmware": "1.01",
+  "magic": "TPKT",
+  "model_code": "TP1A"
+ },
+ "index": {
+  "band_any": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "band_high": [
+   0,
+   4
+  ],
+  "band_low": [
+   1,
+   3,
+   5
+  ],
+  "band_mid": [
+   2
+  ],
+  "channel_total": 6,
+  "home": 3,
+  "home_list": 2,
+  "slots": [
+   2,
+   4,
+   0,
+   0,
+   6,
+   0,
+   0,
+   0
+  ]
+ },
+ "layout": "main",
+ "lists": [
+  {
+   "first_member": 1,
+   "id": 7,
+   "in_use": false,
+   "index": 0,
+   "members": [
+    1,
+    3,
+    5
+   ],
+   "name": "Alfa",
+   "priority": 3,
+   "priority_is_first": false,
+   "size": 3,
+   "size_copy": 3
+  },
+  {
+   "first_member": 2,
+   "id": 2,
+   "in_use": true,
+   "index": 1,
+   "members": [
+    2,
+    4
+   ],
+   "name": "Beta",
+   "priority": 0,
+   "priority_is_first": false,
+   "size": 2,
+   "size_copy": 2
+  },
+  {
+   "first_member": 6,
+   "id": 5,
+   "in_use": false,
+   "index": 2,
+   "members": [
+    6
+   ],
+   "name": "Gama",
+   "priority": 6,
+   "priority_is_first": true,
+   "size": 1,
+   "size_copy": 1
+  }
+ ],
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Edit",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 6
+ },
+ "source": {
+  "file": {
+   "sha256": "5a0470537ec55038b567a7e63fc44916191a28c194d3d25cf64133337041fe77",
+   "size": 310
+  },
+  "format": "tp_image"
+ },
+ "zones": [
+  {
+   "depth": 2,
+   "first_channel": 0,
+   "index": 0,
+   "locked": false,
+   "members": 3,
+   "name": "Local"
+  },
+  {
+   "depth": 8,
+   "first_channel": 3,
+   "index": 1,
+   "locked": true,
+   "members": 1,
+   "name": "Far"
+  }
+ ]
+}

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/edit_case.schema.json",
+  "title": "conformance/<pack>/edits/<case>.json: one table edit case",
+  "x-schema-version": "0.1.0",
+  "description": "A fixture of the pack, a list of table edits (add, delete, move) and the outcome: the expected bytes of the edited file (a file next to this one) or the findings of a refusal. `Kit::edit` must give exactly this outcome. The expected bytes are made by the generator from its own copy of the made-up facts, never by the code under test.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "description",
+    "base",
+    "edits",
+    "outcome",
+    "covers",
+    "schema_version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "base": {
+      "type": "string",
+      "description": "Path of the base fixture, relative to conformance/<pack>/."
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edit"
+      }
+    },
+    "outcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "file"
+          ],
+          "properties": {
+            "kind": {
+              "const": "bytes"
+            },
+            "file": {
+              "type": "string",
+              "description": "Expected bytes, relative to the directory of the case."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "findings"
+          ],
+          "properties": {
+            "kind": {
+              "const": "refused"
+            },
+            "findings": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "code",
+                  "severity",
+                  "offset",
+                  "region"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "enum": [
+                      "error",
+                      "warning"
+                    ]
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "region": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "covers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "description": "What the case exercises (edit kind, identity, policy, ...); a pack's integration tier asserts that every kind it has is covered."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    }
+  },
+  "$defs": {
+    "edit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "table",
+            "entry"
+          ],
+          "properties": {
+            "op": {
+              "const": "add"
+            },
+            "table": {
+              "type": "string"
+            },
+            "at": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "entry": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "table",
+            "index"
+          ],
+          "properties": {
+            "op": {
+              "const": "delete"
+            },
+            "table": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "table",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "op": {
+              "const": "move"
+            },
+            "table": {
+              "type": "string"
+            },
+            "from": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

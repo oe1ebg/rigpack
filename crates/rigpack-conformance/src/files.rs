@@ -183,6 +183,8 @@ pub struct FilesSummary {
     pub normalisation: usize,
     /// Manifest entries of the pack (equal to the files under `conformance/<pack>/`).
     pub manifest: usize,
+    /// Files of `edits/` (table edit cases and their expected bytes; 0 when the pack has none).
+    pub edit_files: usize,
     /// The findings over every fixture and mutant, by code.
     pub findings: BTreeMap<String, usize>,
 }
@@ -223,6 +225,12 @@ pub fn run(kit: &Kit, root: &Path, exts: &[&str]) -> FilesSummary {
     s.documents = r.documents_checked();
     s.normalisation = r.normalisation();
     s.manifest = r.manifest();
+    let edits = root.join("edits");
+    s.edit_files = if edits.is_dir() {
+        count_files(&edits)
+    } else {
+        0
+    };
     s
 }
 

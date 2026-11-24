@@ -1,0 +1,23 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "covers": [
+  "delete",
+  "slot",
+  "drop",
+  "bitmap"
+ ],
+ "description": "Deleting slot 3 drops it from the skip bitmap.",
+ "edits": [
+  {
+   "index": 3,
+   "op": "delete",
+   "table": "tc.channels"
+  }
+ ],
+ "name": "slot_delete_skip",
+ "outcome": {
+  "file": "slot_delete_skip.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

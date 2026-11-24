@@ -1,0 +1,9 @@
+{
+ "base": "image_d_min",
+ "case": "image_d_min",
+ "findings": [],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

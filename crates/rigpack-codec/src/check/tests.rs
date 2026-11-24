@@ -343,7 +343,7 @@ fn helpers() {
     assert_eq!(hex_bytes("0aff").unwrap(), [10, 255]);
     assert!(hex_bytes("zz").is_err());
     assert_eq!(hx("0aff"), [10, 255]);
-    assert!(codes::ALL.contains(&codes::ROUND_TRIP) && codes::ALL.len() == 8);
+    assert!(codes::ALL.contains(&codes::ROUND_TRIP) && codes::ALL.len() == 11);
 }
 
 fn finding(sev: Severity, offset: Option<usize>, path: Option<&str>) -> Finding {

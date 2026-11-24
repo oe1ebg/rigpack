@@ -1,0 +1,29 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "delete",
+  "position",
+  "refuse"
+ ],
+ "description": "Channel 3 is the first channel of a zone: the delete is refused.",
+ "edits": [
+  {
+   "index": 3,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_delete_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "dangling-reference",
+    "offset": 205,
+    "region": "tp_image.zones",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

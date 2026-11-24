@@ -1,0 +1,237 @@
+//! Unit tests of the table edits against the demo pack of the testkit (data-free): `demo.channels` is a position
+//! table with `min_live` 1, `settings.level` names a channel (255 is none, a delete clears it) and `settings.limit` is
+//! the derived count of the channels.
+
+use serde_json::{json, Value};
+
+use rigpack_spec::Error;
+
+use crate::check::{codes, Severity};
+use crate::edit::{Edit, EditOutcome, Engine, Locator};
+use crate::testkit::{demo_image, DEMO};
+use crate::{ExportMode, ExportOptions, Kit, Parsed};
+
+static KIT: Kit = Kit::new(&[&DEMO]);
+
+/// The demo image with `level` naming a channel and a stale `limit`.
+fn image(level: u8) -> Vec<u8> {
+    let mut b = demo_image();
+    b[18] = level;
+    // the copy of the header at the end is unaffected: level is in the settings
+    b
+}
+
+fn parsed(level: u8) -> Parsed {
+    KIT.parse(&image(level)).unwrap()
+}
+
+fn lossless(p: &Parsed) -> Value {
+    p.export(ExportOptions {
+        mode: ExportMode::Lossless,
+    })
+    .unwrap()
+}
+
+fn channel(p: &Parsed, name: &str) -> Value {
+    let mut e = lossless(p)["channels"][0].clone();
+    e["name"] = json!(name);
+    e.as_object_mut().unwrap().remove("index");
+    e
+}
+
+fn applied(p: &Parsed, edits: &[Edit]) -> crate::Applied {
+    match KIT.edit(p, edits).unwrap() {
+        EditOutcome::Applied(a) => a,
+        EditOutcome::Refused(f) => panic!("refused: {f:?}"),
+    }
+}
+
+fn error(p: &Parsed, edits: &[Edit]) -> String {
+    match KIT.edit(p, edits) {
+        Err(Error::Request(m)) => m,
+        other => panic!("expected a request error, got {other:?}"),
+    }
+}
+
+fn add(table: &str, at: Option<usize>, entry: Value) -> Edit {
+    Edit::Add {
+        table: table.into(),
+        at,
+        entry,
+    }
+}
+
+fn delete(index: usize) -> Edit {
+    Edit::Delete {
+        table: "demo.channels".into(),
+        index,
+    }
+}
+
+#[test]
+fn an_empty_edit_list_gives_the_input_bytes_and_keeps_stale_derived_values() {
+    let p = parsed(1);
+    let a = applied(&p, &[]);
+    assert_eq!(a.bytes, image(1));
+    assert_eq!(lossless(&p)["settings"]["limit"], 50, "limit is stale");
+    assert_eq!(a.document["settings"]["limit"], 50);
+}
+
+/// The engine on a document of three channels, without a build (the demo image has a fixed list of two).
+fn engine_doc(level: i64) -> Value {
+    json!({
+        "channels": [{"index": 0, "name": "A"}, {"index": 1, "name": "B"}, {"index": 2, "name": "C"}],
+        "settings": {"level": level, "limit": 50},
+    })
+}
+
+fn run(doc: Value, edits: &[Edit]) -> Value {
+    let spec = crate::testkit::demo_spec();
+    let loc = Locator::new(spec, &[]);
+    let mut e = Engine::new(spec, doc, &loc);
+    for x in edits {
+        e.apply(x).unwrap();
+        assert!(e.findings.is_empty(), "{:?}", e.findings);
+    }
+    e.recompute().unwrap();
+    e.doc
+}
+
+#[test]
+fn an_add_renumbers_the_reference_and_recomputes_the_derived_count() {
+    let doc = run(
+        engine_doc(1),
+        &[add("demo.channels", Some(0), json!({"name": "N"}))],
+    );
+    assert_eq!(doc["settings"]["level"], 2, "channel 1 is now at 2");
+    assert_eq!(doc["settings"]["limit"], 4);
+    assert_eq!(doc["channels"][0]["index"], 0);
+    assert_eq!(doc["channels"][3]["index"], 3);
+    let doc = run(
+        engine_doc(1),
+        &[add("demo.channels", None, json!({"name": "N"}))],
+    );
+    assert_eq!(
+        doc["settings"]["level"], 1,
+        "an add at the end renumbers nothing"
+    );
+}
+
+#[test]
+fn a_delete_clears_the_reference_to_it_and_a_none_value_survives_every_edit() {
+    let doc = run(engine_doc(1), &[delete(1)]);
+    assert_eq!(doc["settings"]["level"], 255);
+    assert_eq!(doc["settings"]["limit"], 2);
+    assert_eq!(doc["channels"][1]["name"], "C");
+    assert_eq!(doc["channels"][1]["index"], 1);
+    let doc = run(engine_doc(2), &[delete(0)]);
+    assert_eq!(doc["settings"]["level"], 1, "a later channel moves down");
+    let doc = run(
+        engine_doc(255),
+        &[
+            delete(0),
+            add("demo.channels", Some(0), json!({})),
+            Edit::Move {
+                table: "demo.channels".into(),
+                from: 0,
+                to: 2,
+            },
+        ],
+    );
+    assert_eq!(doc["settings"]["level"], 255, "none is never renumbered");
+}
+
+#[test]
+fn a_move_follows_the_reference() {
+    let p = parsed(1);
+    let a = applied(
+        &p,
+        &[Edit::Move {
+            table: "demo.channels".into(),
+            from: 1,
+            to: 0,
+        }],
+    );
+    assert_eq!(a.document["settings"]["level"], 0);
+    assert_eq!(a.document["channels"][0]["index"], 0);
+}
+
+#[test]
+fn a_delete_below_min_live_is_refused_with_a_finding_and_no_bytes() {
+    let p = parsed(255);
+    let before = p.bytes().to_vec();
+    let EditOutcome::Refused(f) = KIT.edit(&p, &[delete(0)]).unwrap() else {
+        panic!("the delete must be refused");
+    };
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].code, codes::MIN_LIVE);
+    assert_eq!(f[0].severity, Severity::Error);
+    assert_eq!(f[0].region, "demo_image.channels");
+    assert_eq!(f[0].offset, Some(28));
+    assert_eq!(p.bytes(), before, "the input is unchanged");
+}
+
+#[test]
+fn invalid_requests_are_errors_that_name_the_table_and_never_hold_a_secret() {
+    let p = parsed(1);
+    let secret = "1234";
+    let bad = [
+        vec![Edit::Delete {
+            table: "nope".into(),
+            index: 0,
+        }],
+        vec![delete(9)],
+        vec![add("demo.channels", Some(9), channel(&p, "X"))],
+        vec![add("demo.channels", None, json!([]))],
+        vec![add("demo.channels", None, json!({"name": "X"}))],
+        vec![Edit::Move {
+            table: "demo.channels".into(),
+            from: 0,
+            to: 5,
+        }],
+    ];
+    for edits in bad {
+        let m = error(&p, &edits);
+        assert!(m.contains(edits[0].table()), "{m}");
+        assert!(!m.contains(secret), "{m}");
+    }
+    // a refused edit as well: no finding holds a secret
+    let EditOutcome::Refused(f) = KIT.edit(&parsed(255), &[delete(0)]).unwrap() else {
+        panic!("refused");
+    };
+    assert!(f.iter().all(|f| !f.message.contains(secret)));
+}
+
+#[test]
+fn a_move_keeps_the_secrets_and_the_bytes_round_trip() {
+    let p = parsed(1);
+    let a = applied(
+        &p,
+        &[Edit::Move {
+            table: "demo.channels".into(),
+            from: 0,
+            to: 1,
+        }],
+    );
+    let again = KIT.parse(&a.bytes).unwrap();
+    assert_eq!(again.secrets().len(), p.secrets().len());
+    assert_eq!(KIT.build(&again).unwrap(), a.bytes);
+    assert_eq!(a.document["settings"]["level"], 0);
+}
+
+#[test]
+fn an_edit_from_json_reads_the_three_kinds_and_refuses_the_rest() {
+    let e = Edit::from_json(&json!({"op": "move", "table": "t", "from": 1, "to": 2})).unwrap();
+    assert_eq!(
+        e,
+        Edit::Move {
+            table: "t".into(),
+            from: 1,
+            to: 2
+        }
+    );
+    assert!(Edit::from_json(&json!({"op": "delete", "table": "t", "index": 3})).is_ok());
+    assert!(Edit::from_json(&json!({"op": "add", "table": "t", "entry": {}})).is_ok());
+    assert!(Edit::from_json(&json!({"op": "swap", "table": "t"})).is_err());
+    assert!(Edit::from_json(&json!({"op": "delete"})).is_err());
+}
