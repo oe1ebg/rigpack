@@ -375,6 +375,16 @@ The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` (made by `tools
 requests under several path and opt-in configurations with the twin's decision; `rigpack_conformance::replay_vendor`
 checks that the Rust gate decides every case exactly the same.
 
+### Partial write (schema 0.3.4)
+
+`protocol.schema.json` 0.3.4 is an additive step of 0.3.3: every 0.3.x dictionary stays valid. `block_plan` gets an
+optional boolean `partial_write` (default false). When it is true, the block-clone write machine sends only the write
+blocks where the approved image differs from the approved backup, in plan order; `Progress` counts those blocks. The
+full backup read, the policy approval, the gate and the full read-back after the write do not change, and a caller can
+force a full write with `DriverOptions::all_blocks`. A pack that does not set the flag writes every block as before.
+If nothing differs, the driver returns `Report::Unchanged` after it has saved the backup. toyclone sets the flag
+(made up, `[?]`); toypacket does not.
+
 ### Rate search and rate change (schema 0.3.2)
 
 `protocol.schema.json` 0.3.2 is an additive step of 0.3.1: 0.3.0 and 0.3.1 dictionaries stay valid. It adds two

@@ -204,9 +204,10 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_3_with_a_usb_object_and_a_vendor_table(tree):
+def test_toyclone_declares_0_3_4_with_a_usb_object_a_vendor_table_and_partial_write(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.3'
+    assert doc['schema_version'] == '0.3.4'
+    assert doc['block_plan']['partial_write'] is True
     assert doc['usb']['in_header_bytes'] > 0 and doc['vendor_control']['requests'] and doc['vendor_control']['deny']
     assert any('opt_in' in e for e in doc['vendor_control']['requests'])
 
@@ -259,7 +260,7 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.3' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.4' in x
                for x in problems_of(tree))
 
 

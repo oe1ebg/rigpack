@@ -1,6 +1,7 @@
 {
- "description": "The radio is gone after the block write at 256: the write ends, nothing is retried. Session 1: backup.",
+ "description": "The radio is gone after the block write at 0: the write ends, nothing is retried. Session 1: backup.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "write-disconnected",
   "image": "toyclone/files/image_a_edit.tcimg",

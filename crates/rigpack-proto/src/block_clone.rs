@@ -3,7 +3,8 @@
 //!
 //! * Read: `ident`, every read block in plan order (a `Progress` after each), `Done(Image)`.
 //! * Write: `ident`, a full backup read that ends in `SaveBackup(image)`, every write block in plan order with an
-//!   answer after each, the end frame when the sequence has an `end` step and the hooks have a frame, `Done`. The
+//!   answer after each (with `partial_write` in the plan, only the blocks where the image differs from the backup,
+//!   see [`BlockPlan::write_blocks`]), the end frame when the sequence has an `end` step and the hooks have a frame, `Done`. The
 //!   image is an [`ApprovedImage`] of the write policy; a backup block that differs from the backup the image was
 //!   approved against ends the run with `unexpected-answer` at that block, before any write frame.
 //!
@@ -76,6 +77,8 @@ pub struct BlockClone<H: BlockHooks> {
     core: Core,
     hooks: H,
     plan: BlockPlan,
+    /// The blocks a write run sends (the plan's write blocks, or only the changed ones: P8).
+    write_blocks: Vec<Block>,
     write_image: Option<ApprovedImage>,
     image: Vec<u8>,
     phase: Phase,
@@ -143,7 +146,9 @@ impl<H: BlockHooks> BlockClone<H> {
                         image_size: 0,
                         read: Vec::new(),
                         write: Vec::new(),
+                        partial_write: false,
                     },
+                    write_blocks: Vec::new(),
                     write_image: None,
                     image: Vec::new(),
                     phase: Phase::Ident,
@@ -167,9 +172,13 @@ impl<H: BlockHooks> BlockClone<H> {
             Some(_) => Some(need("write_block")?),
             None => None,
         };
+        let write_blocks = write_image
+            .as_ref()
+            .map_or_else(Vec::new, |w| plan.write_blocks(w));
         Ok(BlockClone {
             core: Core::new(protocol.clone()),
             image: vec![0; plan.image_size],
+            write_blocks,
             plan,
             write_image,
             phase: Phase::Ident,
@@ -251,7 +260,7 @@ impl<H: BlockHooks> BlockClone<H> {
                     .send(out, now, &self.read, f, (Some(b.address), None));
             }
             Phase::Write(i) => {
-                let Some(b) = self.plan.write.get(i).copied() else {
+                let Some(b) = self.write_blocks.get(i).copied() else {
                     self.enter(Phase::End, now, out);
                     return;
                 };
@@ -295,7 +304,7 @@ impl<H: BlockHooks> BlockClone<H> {
                     }
                 })
             }
-            Phase::Write(i) => self.hooks.check_write_ack(&self.plan.write[i], frame),
+            Phase::Write(i) => self.hooks.check_write_ack(&self.write_blocks[i], frame),
             Phase::End => self.hooks.check_end(frame),
         };
         match verdict {
@@ -358,7 +367,7 @@ impl<H: BlockHooks> Flow for BlockClone<H> {
                 Phase::Backup(i + 1)
             }
             Phase::Write(i) => {
-                Self::progress(out, "write_block", i + 1, self.plan.write.len());
+                Self::progress(out, "write_block", i + 1, self.write_blocks.len());
                 Phase::Write(i + 1)
             }
             Phase::End => {

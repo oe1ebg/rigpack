@@ -1,6 +1,7 @@
 {
  "description": "The radio holds image_a_basic with the model code TC1B: refused after the backup read. Session 1: backup.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "model-mismatch",
   "image": "toyclone/files/image_a_edit.tcimg",

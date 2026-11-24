@@ -179,3 +179,20 @@ fn a_pack_without_an_image_policy_writes_nothing() {
         "image_policy: the pack declares no image policy, so nothing can be written"
     );
 }
+
+#[test]
+fn the_all_blocks_marker_changes_neither_the_approved_bytes_nor_the_backup() {
+    let fresh = policy().approve(&BACKUP, with(5, 0x55)).unwrap();
+    assert!(!fresh.is_all_blocks());
+    let marked = policy()
+        .approve(&BACKUP, with(5, 0x55))
+        .unwrap()
+        .all_blocks();
+    assert!(marked.is_all_blocks());
+    assert_eq!(
+        (marked.image(), marked.backup()),
+        (fresh.image(), fresh.backup())
+    );
+    // marking twice is the same as once
+    assert!(marked.all_blocks().is_all_blocks());
+}

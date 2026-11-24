@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.3",
+ "schema_version": "0.3.4",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -100,11 +100,12 @@
     "length": 1734
    }
   ],
+  "partial_write": true,
   "evidence": "?",
   "source": [
    "capture"
   ],
-  "doc": "Layout a of the toy image (1734 bytes) in blocks of 256 bytes; the last block has 198 bytes."
+  "doc": "Layout a of the toy image (1734 bytes) in blocks of 256 bytes; the last block has 198 bytes. [?] The made-up toy radio accepts a write of only the blocks that changed (partial_write)."
  },
  "items": [
   {

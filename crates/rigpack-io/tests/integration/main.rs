@@ -75,7 +75,7 @@ const MODES: [Mode; 4] = [
 #[test]
 fn every_toyclone_sequence_validates_as_a_transcript() {
     let all = sequences();
-    assert_eq!(all.len(), 12);
+    assert_eq!(all.len(), 13);
     for (name, text) in &all {
         Transcript::from_json_str(text).unwrap_or_else(|e| panic!("{name}: {e}"));
     }

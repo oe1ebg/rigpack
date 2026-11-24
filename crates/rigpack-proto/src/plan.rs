@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::action::{Millis, TransportSettings};
 use crate::error::{ProtoError, Result};
 use crate::usb_settings::UsbSettings;
+use crate::write_policy::ApprovedImage;
 
 /// The kit schema that `protocol.json` follows.
 pub const SCHEMA: &str = "protocol.schema.json";
@@ -148,6 +149,28 @@ pub struct BlockPlan {
     pub read: Vec<Block>,
     /// The blocks of a write, in order.
     pub write: Vec<Block>,
+    /// The pack sends only the changed write blocks (schema 0.3.4, capability P8).
+    pub partial_write: bool,
+}
+
+impl BlockPlan {
+    /// The blocks a write run sends, in plan order. With `partial_write` on and the image not marked all-blocks,
+    /// these are the write blocks whose bytes in the approved image differ from the approved backup; otherwise
+    /// every write block. This is the one place that computes the set.
+    pub fn write_blocks(&self, image: &ApprovedImage) -> Vec<Block> {
+        let partial = self.partial_write && !image.is_all_blocks();
+        self.write
+            .iter()
+            .copied()
+            .filter(|b| {
+                if !partial {
+                    return true;
+                }
+                let r = b.address as usize..b.address as usize + b.length;
+                image.image().get(r.clone()) != image.backup().get(r)
+            })
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -162,6 +185,8 @@ struct PlanDef {
     block_size: usize,
     read: Vec<RangeDef>,
     write: Vec<RangeDef>,
+    #[serde(default)]
+    partial_write: bool,
 }
 
 /// A serial rate search (schema 0.3.2): the candidate rates, tried in order, the probe sequence, the probes per
@@ -385,6 +410,7 @@ impl Protocol {
                 image_size: p.image_size,
                 read: blocks("block_plan.read", &p.read, p.block_size, p.image_size)?,
                 write: blocks("block_plan.write", &p.write, p.block_size, p.image_size)?,
+                partial_write: p.partial_write,
             }),
         };
         let usb = UsbSettings::from_protocol(v)?;

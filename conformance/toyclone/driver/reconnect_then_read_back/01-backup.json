@@ -1,6 +1,7 @@
 {
  "description": "After the write the radio is gone for two reopen attempts, then read back equal. Session 1: backup.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "ok",
   "image": "toyclone/files/image_a_edit.tcimg",

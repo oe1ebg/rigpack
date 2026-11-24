@@ -1154,6 +1154,42 @@ mod driver_pack {
     }
 
     #[test]
+    fn toyclone_declares_a_partial_write_and_the_machine_sends_only_the_changed_block() {
+        assert!(crate::proto::protocol().block_plan().unwrap().partial_write);
+        let base = blank(b"TC1A");
+        let backup = base.clone();
+        let image = edited(&base);
+        let approved = |image: Vec<u8>| {
+            ImagePolicy::<TcGate>::load()
+                .unwrap()
+                .approve(&backup, image)
+                .unwrap()
+        };
+        let sent = |m: &mut dyn Machine| {
+            let mut radio = FakeRadio::new(base.clone());
+            let mut writes = 0;
+            let mut actions = m.start(0);
+            let mut now = 0;
+            while let Some(Action::Send(f)) = actions
+                .iter()
+                .rev()
+                .find(|x| matches!(x, Action::Send(_)))
+                .cloned()
+            {
+                writes += usize::from(f[0] == 0x57);
+                now += 1;
+                let reply = radio.answer(&f).unwrap_or_default();
+                actions = m.feed(&reply, now);
+            }
+            writes
+        };
+        let mut partial = crate::proto::clone_write(approved(image.clone())).unwrap();
+        assert_eq!(sent(&mut partial), 1);
+        let mut all = crate::proto::clone_write(approved(image).all_blocks()).unwrap();
+        assert_eq!(sent(&mut all), 7);
+    }
+
+    #[test]
     fn a_byte_corrupted_after_a_write_shows_in_the_next_read() {
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone()).corrupt_after_write(300);
@@ -1186,7 +1222,10 @@ mod driver_pack {
     fn a_drop_during_the_write_returns_after_the_given_reopen_attempts() {
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone()).drop_at(DropAt::WriteFrame(2), Some(2));
-        let (end, _) = write::<TcGate>(&mut radio, edited(&base));
+        // the plan writes only the changed blocks: change two, so that the second write finds the radio gone
+        let mut image = edited(&base);
+        image[300] = 0x43;
+        let (end, _) = write::<TcGate>(&mut radio, image);
         assert!(
             matches!(end, Action::Failed(f) if f.reason == Reason::Disconnected && f.address == Some(256))
         );

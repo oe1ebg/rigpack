@@ -67,13 +67,16 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
     assert_eq!(
         names,
         [
+            "all_blocks",
             "disconnect_during_write",
             "firmware_mismatch",
             "model_mismatch",
+            "partial_read_back_mismatch",
             "read_back_mismatch",
             "reconnect_then_read_back",
             "size_mismatch",
             "success",
+            "unchanged",
             "volatile_difference"
         ]
     );
@@ -109,11 +112,13 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 backup_dir: Some(dir.clone()),
                 reconnect_attempts: 3,
                 reconnect_delay_ms: 100,
+                all_blocks: first["all_blocks"] == true,
             });
             let mut clock = Counted(0);
             let result = driver.write(image.clone(), &mut opener, &mut clock);
             let got = match &result {
                 Ok(Report::Written(_)) => "ok",
+                Ok(Report::Unchanged(_)) => "unchanged",
                 Ok(other) => panic!("{what}: {other:?}"),
                 Err(e) => e.code(),
             };

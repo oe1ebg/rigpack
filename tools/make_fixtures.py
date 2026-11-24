@@ -551,20 +551,23 @@ def proto_fixtures(images):
     out['clone_read'] = proto_sequence('clone_read', 'Clone read of image_a_basic: ident, then every block in order.',
                                        'clone_read', {}, rec, {'done': {'image': f_basic}})
 
+    # the made-up toy radio accepts a partial write: the success image changes some write blocks, not all
+    changed, total = len(p_changed(basic, edit)), len(p_blocks())
+    assert 0 < changed < total, (changed, total)
+
     rec = Recorder()
-    rec.send(IDENT_REQ)
-    rec.recv(IDENT_ANS)
-    for a, n in p_blocks():
-        rec.send(p_read_req(a, n))
-        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
-    for a, n in p_blocks():
-        rec.send(p_write_req(a, edit[a:a + n]))
-        rec.recv(p_ack(a))
-    rec.send(END_REQ)
-    rec.recv(END_ANS)
+    clone_write_events(rec, basic, edit)
     out['clone_write'] = proto_sequence(
-        'clone_write', 'Clone write of image_a_edit to a radio that holds image_a_basic: ident, backup read, block '
-        'writes, end frame.', 'clone_write', {'image': f_edit, 'radio_holds': f_basic}, rec,
+        'clone_write', 'Clone write of image_a_edit to a radio that holds image_a_basic: ident, backup read, the '
+        'block writes of the changed blocks only, end frame.', 'clone_write',
+        {'image': f_edit, 'radio_holds': f_basic}, rec, {'save_backup': f_basic, 'done': {'completed': True}})
+
+    rec = Recorder()
+    clone_write_events(rec, basic, edit, all_blocks=True)
+    out['clone_write_all_blocks'] = proto_sequence(
+        'clone_write_all_blocks', 'Clone write of image_a_edit to a radio that holds image_a_basic, with the '
+        'all-blocks marker: ident, backup read, a block write of every write block, end frame.', 'clone_write',
+        {'image': f_edit, 'radio_holds': f_basic, 'all_blocks': True}, rec,
         {'save_backup': f_basic, 'done': {'completed': True}})
 
     rec = Recorder()
@@ -647,6 +650,7 @@ def proto_fixtures(images):
 # also names the image the driver writes and the result the scenario ends with ("ok" or an error code).
 DRIVER_LINE = {'kind': 'line', 'rate': 19200, 'data_bits': 8, 'parity': 'even', 'stop_bits': 1}
 DRIVER_CORRUPT_AT = 300            # a byte of the channel records, inverted after the write
+DRIVER_PARTIAL_CORRUPT_AT = 1000   # a byte in a block the partial write does not send, inverted after the write
 DRIVER_VOLATILE_AT = 1706 + 12     # the made-up idle counter of the spare region (layout a)
 
 
@@ -677,10 +681,29 @@ def d_probe(rate, answers):
     return rec
 
 
-def d_write(radio, new, drop_at=None, rate_change=False):
+def p_changed(radio, new, all_blocks=False):
+    """The write blocks a toyclone write sends (schema 0.3.4, partial_write): those where `new` differs from the
+    backup `radio`, or every block with `all_blocks`."""
+    return [(a, n) for a, n in p_blocks() if all_blocks or radio[a:a + n] != new[a:a + n]]
+
+
+def clone_write_events(rec, basic, new, all_blocks=False):
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    for a, n in p_blocks():
+        rec.send(p_read_req(a, n))
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    for a, n in p_changed(basic, new, all_blocks):
+        rec.send(p_write_req(a, new[a:a + n]))
+        rec.recv(p_ack(a))
+    rec.send(END_REQ)
+    rec.recv(END_ANS)
+
+
+def d_write(radio, new, drop_at=None, rate_change=False, all_blocks=False):
     rec = d_session()
     clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
-    for i, (a, n) in enumerate(p_blocks()):
+    for i, (a, n) in enumerate(p_changed(radio, new, all_blocks)):
         rec.send(p_write_req(a, new[a:a + n]))
         if i == drop_at:
             rec.disconnect()
@@ -703,6 +726,7 @@ def driver_fixtures(images):
     edit = image_bytes(images['image_a_edit'])
     b_basic = image_bytes(images['image_b_basic'])
     f_edit, f_b = 'toyclone/files/image_a_edit.tcimg', 'toyclone/files/image_b_basic.tcimg'
+    f_basic_img = 'toyclone/files/image_a_basic.tcimg'
 
     def edited(data, at, value):
         b = bytearray(data)
@@ -710,6 +734,9 @@ def driver_fixtures(images):
         return bytes(b)
 
     corrupt = edited(edit, DRIVER_CORRUPT_AT, bytes([edit[DRIVER_CORRUPT_AT] ^ 0xFF]))
+    partial_corrupt = edited(edit, DRIVER_PARTIAL_CORRUPT_AT, bytes([edit[DRIVER_PARTIAL_CORRUPT_AT] ^ 0xFF]))
+    assert basic[DRIVER_PARTIAL_CORRUPT_AT] == edit[DRIVER_PARTIAL_CORRUPT_AT]
+    assert all(not a <= DRIVER_PARTIAL_CORRUPT_AT < a + n for a, n in p_changed(basic, edit))
     volatile = edited(edit, DRIVER_VOLATILE_AT, bytes([(edit[DRIVER_VOLATILE_AT] + 1) & 0xFF]))
     ok = [('backup', 'read', d_read(basic)), ('write', 'write', d_write(basic, edit))]
     scenarios = [
@@ -721,14 +748,22 @@ def driver_fixtures(images):
          f_edit, 'firmware-mismatch', [('backup', 'read', d_read(edited(basic, 8, ascii_field('1.00', 8, 0x20))))]),
         ('size_mismatch', 'A layout b image for a radio of layout b: the one block plan reads 1734 bytes, the image '
          'has 3334.', f_b, 'size-mismatch', [('backup', 'read', d_read(b_basic))]),
-        ('disconnect_during_write', 'The radio is gone after the block write at 256: the write ends, nothing is '
+        ('disconnect_during_write', 'The radio is gone after the block write at 0: the write ends, nothing is '
          'retried.', f_edit, 'write-disconnected',
-         [ok[0], ('write', 'write', d_write(basic, edit, drop_at=1))]),
+         [ok[0], ('write', 'write', d_write(basic, edit, drop_at=0))]),
         ('reconnect_then_read_back', 'After the write the radio is gone for two reopen attempts, then read back '
          'equal.', f_edit, 'ok',
          ok + [('reopen', 'read', d_gone()), ('reopen', 'read', d_gone()), ('read-back', 'read', d_read(edit))]),
         ('read_back_mismatch', 'After the write the radio holds byte %d inverted: the read-back names it.'
          % DRIVER_CORRUPT_AT, f_edit, 'readback-mismatch', ok + [('read-back', 'read', d_read(corrupt))]),
+        ('partial_read_back_mismatch', 'The write sends only the changed blocks; afterwards the radio holds byte %d '
+         'inverted, in a block that was not written: the read-back names it.' % DRIVER_PARTIAL_CORRUPT_AT, f_edit,
+         'readback-mismatch', ok + [('read-back', 'read', d_read(partial_corrupt))]),
+        ('all_blocks', 'A live write of image_a_edit with all_blocks: every write block is sent, not only the changed '
+         'ones; read back equal.', f_edit, 'ok',
+         [ok[0], ('write', 'write', d_write(basic, edit, all_blocks=True)), ('read-back', 'read', d_read(edit))]),
+        ('unchanged', 'A live write of image_a_basic to a radio that holds it: the backup is read and saved, nothing '
+         'is written.', f_basic_img, 'unchanged', [ok[0]]),
         ('volatile_difference', 'After the write the idle counter of the spare region changed: not a difference.',
          f_edit, 'ok', ok + [('read-back', 'read', d_read(volatile))]),
     ]
@@ -750,7 +785,9 @@ def driver_fixtures(images):
     for name, text, image, expect, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
             driver = {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
-                      'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None}
+                      'corrupt_at': None, 'all_blocks': name == 'all_blocks'}
+            if expect == 'readback-mismatch':
+                driver['corrupt_at'] = DRIVER_PARTIAL_CORRUPT_AT if name.startswith('partial') else DRIVER_CORRUPT_AT
             if name.startswith('rate_search'):
                 driver['rate_found'] = found_at if expect == 'ok' else None
             out['%s/%02d-%s.json' % (name, i, session)] = {

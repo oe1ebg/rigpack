@@ -318,3 +318,84 @@ fn a_probe_runs_the_ident_only_and_emits_no_configure() {
     assert!(matches!(first.first(), Some(Action::Send(_))), "{first:?}");
     assert!(!first.iter().any(|a| matches!(a, Action::Configure(_))));
 }
+
+// ------------------------------------------------------------------ partial write (schema 0.3.4, P8)
+
+mod partial {
+    use serde_json::json;
+
+    use super::with;
+    use crate::testkit::{approved, demo_protocol, demo_protocol_partial};
+
+    const IMG: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+    fn changed(at: &[usize]) -> Vec<u8> {
+        let mut v = IMG.to_vec();
+        for &i in at {
+            v[i] ^= 0x10;
+        }
+        v
+    }
+
+    fn addresses(p: &crate::Protocol, image: &crate::ApprovedImage) -> Vec<u32> {
+        p.block_plan()
+            .unwrap()
+            .write_blocks(image)
+            .iter()
+            .map(|b| b.address)
+            .collect()
+    }
+
+    #[test]
+    fn a_dictionary_without_the_flag_has_none_and_writes_every_block() {
+        let p = demo_protocol();
+        assert!(!p.block_plan().unwrap().partial_write);
+        let same = approved(&IMG, &IMG);
+        assert_eq!(addresses(&p, &same), vec![0, 4, 8]);
+        // an older schema version without the flag still loads
+        assert!(with(|v| v["schema_version"] = json!("0.3.3")).is_ok());
+    }
+
+    #[test]
+    fn a_partial_plan_names_the_blocks_that_differ_in_plan_order() {
+        let p = demo_protocol_partial();
+        assert!(p.block_plan().unwrap().partial_write);
+        assert_eq!(addresses(&p, &approved(&IMG, &changed(&[5]))), vec![4]);
+        assert_eq!(
+            addresses(&p, &approved(&IMG, &changed(&[9, 2]))),
+            vec![0, 8]
+        );
+        assert!(addresses(&p, &approved(&IMG, &IMG)).is_empty());
+    }
+
+    #[test]
+    fn a_difference_in_the_last_byte_of_the_short_final_block_is_found() {
+        let p = demo_protocol_partial();
+        let plan = p.block_plan().unwrap();
+        let image = approved(&IMG, &changed(&[9]));
+        let blocks = plan.write_blocks(&image);
+        assert_eq!((blocks[0].address, blocks[0].length), (8, 2));
+        assert_eq!(blocks.len(), 1);
+    }
+
+    #[test]
+    fn the_all_blocks_marker_or_a_plan_without_the_flag_returns_every_write_block() {
+        let p = demo_protocol_partial();
+        let marked = approved(&IMG, &changed(&[5])).all_blocks();
+        assert!(marked.is_all_blocks());
+        assert_eq!(addresses(&p, &marked), vec![0, 4, 8]);
+        let unchanged = approved(&IMG, &IMG).all_blocks();
+        assert_eq!(addresses(&p, &unchanged), vec![0, 4, 8]);
+        let plain = approved(&IMG, &changed(&[5]));
+        assert!(!plain.is_all_blocks());
+        assert_eq!(addresses(&demo_protocol(), &plain), vec![0, 4, 8]);
+    }
+
+    #[test]
+    fn a_flag_that_is_not_a_boolean_is_refused_naming_the_block_plan() {
+        for bad in [json!("yes"), json!(1), json!(null)] {
+            let e = with(|v| v["block_plan"]["partial_write"] = bad.clone()).unwrap_err();
+            assert!(e.to_string().contains("block_plan"), "{e}");
+        }
+    }
+}

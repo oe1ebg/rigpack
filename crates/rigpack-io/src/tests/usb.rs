@@ -450,6 +450,7 @@ mod through_the_driver {
             backup_dir: Some(dir.clone()),
             reconnect_attempts: 2,
             reconnect_delay_ms: DELAY,
+            ..DriverOptions::default()
         };
         let mut clock = Replug {
             fake: fake.clone(),

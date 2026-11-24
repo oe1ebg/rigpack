@@ -40,7 +40,7 @@ pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
     pack_gate, run_session, save_backup, Clock, Driver, DriverOptions, DryRunPlan, PacketLink,
     PlannedSession, RateFound, ReadImage, Report, SavedBackup, SessionEnd, SessionLink,
-    SessionPath, StreamLink, SystemClock, Written,
+    SessionPath, StreamLink, SystemClock, Unchanged, Written,
 };
 pub use error::{DriverError, IoError, Result};
 pub use fake::{

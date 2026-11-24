@@ -344,6 +344,148 @@ fn a_backup_that_differs_from_the_approved_one_ends_the_run_before_any_write() {
     assert!(!a.iter().any(|x| matches!(x, Action::SaveBackup(_))));
 }
 
+// ------------------------------------------------------------------ partial write (schema 0.3.4, P8)
+
+mod partial {
+    use super::{failed, sends, IMG};
+    use crate::testkit::{approved, demo_protocol_partial, drive, DemoHooks, DemoRadio, Fault};
+    use crate::{Action, BlockClone, Outcome, Reason};
+
+    fn change(at: &[usize]) -> Vec<u8> {
+        let mut v = IMG.to_vec();
+        for &i in at {
+            v[i] ^= 0x10;
+        }
+        v
+    }
+
+    fn run(image: crate::ApprovedImage, fault: Fault) -> (Vec<Action>, DemoRadio) {
+        let mut m =
+            BlockClone::write(&demo_protocol_partial(), "demo_write", DemoHooks, image).unwrap();
+        let mut r = DemoRadio::new(IMG.to_vec(), fault);
+        (drive(&mut m, &mut r, 0), r)
+    }
+
+    fn write_frames(a: &[Action]) -> usize {
+        a.iter()
+            .filter(|x| matches!(x, Action::Send(f) if f[0] == 0x57))
+            .count()
+    }
+
+    fn write_progress(a: &[Action]) -> Vec<(usize, usize)> {
+        a.iter()
+            .filter_map(|x| match x {
+                Action::Progress { step, done, total } if step == "write_block" => {
+                    Some((*done, *total))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_one_block_change_sends_the_ident_every_backup_read_one_write_and_the_end_frame() {
+        let image = change(&[5]);
+        let (a, radio) = run(approved(&IMG, &image), Fault::None);
+        assert_eq!(a.last(), Some(&Action::Done(Outcome::Completed)));
+        assert_eq!(sends(&a), 1 + 3 + 1 + 1);
+        assert_eq!(write_frames(&a), 1);
+        assert_eq!(write_progress(&a), vec![(1, 1)]);
+        assert!(a.contains(&Action::SaveBackup(IMG.to_vec())));
+        assert_eq!(radio.image, image);
+        assert_eq!(radio.seen.last().unwrap(), b"END\n");
+    }
+
+    #[test]
+    fn two_changed_blocks_are_written_in_plan_order_with_their_own_progress() {
+        let (a, radio) = run(approved(&IMG, &change(&[9, 2])), Fault::None);
+        assert_eq!(write_frames(&a), 2);
+        assert_eq!(write_progress(&a), vec![(1, 2), (2, 2)]);
+        let addresses: Vec<u8> = radio
+            .seen
+            .iter()
+            .filter(|f| f[0] == 0x57)
+            .map(|f| f[1])
+            .collect();
+        assert_eq!(addresses, vec![0, 8]);
+    }
+
+    #[test]
+    fn an_image_equal_to_the_backup_goes_from_the_save_straight_to_the_end_frame() {
+        let (a, _) = run(approved(&IMG, &IMG), Fault::None);
+        assert_eq!(write_frames(&a), 0);
+        assert!(write_progress(&a).is_empty());
+        assert_eq!(a.last(), Some(&Action::Done(Outcome::Completed)));
+        assert_eq!(sends(&a), 1 + 3 + 1);
+    }
+
+    #[test]
+    fn a_backup_block_that_differs_from_the_approved_one_ends_the_run_before_any_write() {
+        let mut held = IMG.to_vec();
+        held[5] = 0x55;
+        let mut m = BlockClone::write(
+            &demo_protocol_partial(),
+            "demo_write",
+            DemoHooks,
+            approved(&IMG, &change(&[2])),
+        )
+        .unwrap();
+        let a = drive(&mut m, &mut DemoRadio::new(held, Fault::None), 0);
+        let f = failed(&a);
+        assert_eq!((f.reason, f.address), (Reason::UnexpectedAnswer, Some(4)));
+        assert_eq!(write_frames(&a), 0);
+    }
+
+    #[test]
+    fn a_disconnect_after_the_first_of_two_writes_ends_the_run_at_that_block() {
+        let mut m = BlockClone::write(
+            &demo_protocol_partial(),
+            "demo_write",
+            DemoHooks,
+            approved(&IMG, &change(&[2, 9])),
+        )
+        .unwrap();
+        let mut r = DemoRadio::new(IMG.to_vec(), Fault::None);
+        let mut a = crate::Machine::start(&mut m, 0);
+        let mut now = 0;
+        loop {
+            let sent = a.iter().rev().find_map(|x| match x {
+                Action::Send(f) => Some(f.clone()),
+                _ => None,
+            });
+            let Some(frame) = sent else { break };
+            if frame[0] == 0x57 && r.image != IMG {
+                // the first block write is acked; the second one finds the radio gone
+                a = crate::Machine::disconnected(&mut m);
+                break;
+            }
+            now += 1;
+            let reply = r.reply(&frame);
+            a = crate::Machine::feed(&mut m, &reply, now);
+        }
+        let f = failed(&a);
+        assert_eq!((f.reason, f.address), (Reason::Disconnected, Some(8)));
+    }
+
+    #[test]
+    fn with_the_all_blocks_marker_the_frame_sequence_equals_the_full_write() {
+        let image = change(&[5]);
+        let (partial, _) = run(approved(&IMG, &image), Fault::None);
+        let (marked, _) = run(approved(&IMG, &image).all_blocks(), Fault::None);
+        let mut full = BlockClone::write(
+            &crate::testkit::demo_protocol(),
+            "demo_write",
+            DemoHooks,
+            approved(&IMG, &image),
+        )
+        .unwrap();
+        let full = drive(&mut full, &mut DemoRadio::new(IMG.to_vec(), Fault::None), 0);
+        assert_eq!(marked, full);
+        assert_eq!(write_frames(&marked), 3);
+        assert_eq!(write_frames(&partial), 1);
+    }
+}
+
 // ------------------------------------------------------------------ rate change and probe (schema 0.3.2)
 
 mod rate {

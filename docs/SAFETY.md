@@ -182,7 +182,24 @@ the same batch included, is gated with it, so a data frame that ends beyond the 
 - It is scoped to one write session. The backup, the read-back and any later run use the pack's static session.
 - It changes no gate rule and no gate semantics: the static session is the pack's, compiled in.
 
-Not built yet: live sets through the driver, partial writes (P8).
+### Partial write (P8)
+
+A pack may set `block_plan.partial_write` (schema 0.3.4). The block-clone write machine then sends only the write
+blocks whose bytes in the approved image differ from the approved backup; one function, `BlockPlan::write_blocks`,
+picks them. Nothing else changes:
+
+- The full backup is still read first and compared block by block with the approved backup; a difference ends the run
+  before any write frame. The image policy, the gate, `deny` and the rule order are the same, and every frame of a
+  partial write passes the write-path gate in the one session loop.
+- After a partial write the driver reconnects and reads the whole image back and compares it with the whole approved
+  image (without the volatile spans), so a byte that differs in a block that was not written is found.
+- `DriverOptions::all_blocks` marks the approved image (`ApprovedImage::all_blocks`) so that every write block is sent.
+  The marker never changes the approved bytes or the backup.
+- In partial mode an image that equals the backup ends after the backup is read, checked, saved and approved: the
+  driver returns `Report::Unchanged` and opens no write session and no read-back line, builds no write-path gate and
+  does not call the pack's write factory.
+
+Not built yet: live sets through the driver.
 
 ## Tiers
 

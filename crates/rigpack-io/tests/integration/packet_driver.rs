@@ -112,6 +112,7 @@ fn replay(
         backup_dir: Some(dir.clone()),
         reconnect_attempts: 3,
         reconnect_delay_ms: 100,
+        ..DriverOptions::default()
     });
     let mut clock = Counted {
         total: 0,
@@ -296,6 +297,7 @@ fn a_frame_beyond_the_announced_length_is_refused_before_anything_of_its_batch_i
         backup_dir: Some(dir.clone()),
         reconnect_attempts: 3,
         reconnect_delay_ms: 100,
+        ..DriverOptions::default()
     })
     .write_packets(
         image,
