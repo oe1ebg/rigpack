@@ -1,6 +1,6 @@
 [package]
 name = "rigpack-cli"
-description = "The command line shell library of rigpack (SPEC R13): a product passes its kit and its subcommand extensions to run(); the file subcommands call the codec. No transport, so it cannot send anything"
+description = "The command line shell library of rigpack (SPEC R13): a product passes its kit, its radios and its subcommand extensions to run(); the file subcommands call the codec, the radio subcommands call the gated driver of rigpack-io"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,15 @@ publish = false
 [features]
 # integration tier (SPEC R16): every file subcommand over the conformance fixtures
 integration = []
+# the USB packet transport of rigpack-io for packet radios (ADR 0013). Off by default: without it a packet radio is
+# refused on the system transports
+usb = ["rigpack-io/usb"]
 
 [dependencies]
 rigpack-spec = { path = "../rigpack-spec" }
 rigpack-codec = { path = "../rigpack-codec" }
+rigpack-proto = { path = "../rigpack-proto" }
+rigpack-io = { path = "../rigpack-io" }
 serde_json.workspace = true
 clap.workspace = true
 

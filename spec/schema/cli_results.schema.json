@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/cli_results.schema.json",
+  "title": "The JSON forms of the radio-side CLI results",
+  "x-schema-version": "0.1.0",
+  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, and the decoded frames of `capture decode` with the pack gate's verdict for each host frame. The driver results are in machine_results.schema.json.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ports"
+    },
+    {
+      "$ref": "#/$defs/capture_decode"
+    }
+  ],
+  "$defs": {
+    "ports": {
+      "description": "One serial port. The class comes from a pack classifier; without one it is `unclassified`. The name is all the system tells: no USB id is shown.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "port",
+        "class",
+        "reason"
+      ],
+      "properties": {
+        "port": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "firmware",
+        "size"
+      ],
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "firmware": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "verdict": {
+      "description": "The gate's decision for one host frame on one path: the entry that admitted it, or the reason it refused.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdict",
+            "entry"
+          ],
+          "properties": {
+            "verdict": {
+              "const": "admitted"
+            },
+            "entry": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdict",
+            "reason"
+          ],
+          "properties": {
+            "verdict": {
+              "const": "refused"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "capture_decode": {
+      "description": "The host frames of a capture or a transcript with the verdicts of the pack gate: always the read path, and the write path when a target identity was given.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "radio",
+        "target",
+        "frames"
+      ],
+      "properties": {
+        "radio": {
+          "type": "string"
+        },
+        "target": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/identity"
+            }
+          ]
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "index",
+              "hex",
+              "read"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hex": {
+                "type": "string"
+              },
+              "read": {
+                "$ref": "#/$defs/verdict"
+              },
+              "write": {
+                "$ref": "#/$defs/verdict"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

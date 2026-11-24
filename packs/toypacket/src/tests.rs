@@ -836,3 +836,12 @@ fn no_error_or_finding_of_an_edit_holds_a_secret() {
     );
     assert!(seen.iter().all(|m| !m.contains(pin)), "{seen:?}");
 }
+
+#[test]
+fn the_expected_identity_of_a_model_code_has_the_plan_size_and_no_firmware() {
+    let i = crate::driver::expected_identity("TP1A").unwrap();
+    assert_eq!(i.model, "TP1A");
+    assert_eq!(i.firmware, "");
+    assert!(i.size > 0);
+    assert_eq!(crate::driver::expected_identity("TP9Z"), None);
+}

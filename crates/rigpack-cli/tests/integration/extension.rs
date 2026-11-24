@@ -34,7 +34,7 @@ fn run_dispatches_to_an_extension_with_its_argument_and_the_json_flag() {
 }
 
 #[test]
-fn the_radio_subcommands_return_2_and_touch_nothing() {
+fn identify_mcp_and_a_serial_write_without_a_port_return_2_and_touch_nothing() {
     let d = Dir::new("stubs");
     let backups = d.path("backups");
     std::fs::create_dir(&backups).unwrap();
@@ -42,7 +42,6 @@ fn the_radio_subcommands_return_2_and_touch_nothing() {
     let out = d.path("read.bin");
     let fixture = s(fixture);
     let cases: Vec<Vec<&str>> = vec![
-        vec!["ports"],
         vec!["identify", "--port", "X"],
         vec!["read", "--port", "X", "-o", &out],
         vec!["write", &fixture, "--live", "--backup-dir", &backups],
@@ -53,7 +52,7 @@ fn the_radio_subcommands_return_2_and_touch_nothing() {
         let o = cli(&args);
         assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
         assert!(o.out.is_empty(), "{args:?}");
-        assert!(o.err.contains("is not implemented yet"), "{}", o.err);
+        assert!(!o.err.is_empty(), "{args:?}");
     }
     assert!(!d.has("read.bin"));
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);

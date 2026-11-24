@@ -1,0 +1,732 @@
+//! The radio side of the shell: the radios a product declares, the transports a run uses, and the `ports` and `read`
+//! subcommands (SPEC R13, ADR 0020).
+//!
+//! * A product lists its radios as [`RadioEntry`] values, each made with [`RadioEntry::of`] for one compiled pack
+//!   type. The entry's id is the pack's `GatePack::ID`; no caller supplies it. The entry holds the driver functions
+//!   of that pack type and nothing else, so the shell sends frames only through the public driver.
+//! * [`RadioIo`] is what a run talks through: the port lister, the stream and packet openers and the clock. The
+//!   system value ([`RadioIo::system`]) uses the serial transport and, with the `usb` feature, the USB transport.
+//!   A test passes its own value to [`crate::run_with`].
+
+use std::cell::RefCell;
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use rigpack_io::capture::Tap;
+use rigpack_io::report::{error_json, read_json};
+use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
+use rigpack_io::{
+    pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, IoError, ReadImage,
+    Report, SerialOpener, SystemClock,
+};
+use rigpack_proto::{DriverPack, GatePath, Identity, Protocol, TransportSettings, UsbSettings};
+use serde_json::Value;
+
+use crate::progress::{Progress, ProgressLine};
+use crate::util::line;
+use crate::{Call, FAILED, NOT_IMPLEMENTED, OK, REFUSED, WRITTEN_DIFFERENT};
+
+type Result<T> = std::result::Result<T, u8>;
+
+type ReadFn = fn(
+    DriverOptions,
+    &Identity,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<ReadImage, DriverError>;
+type ReadPacketsFn = fn(
+    DriverOptions,
+    &Identity,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+) -> std::result::Result<ReadImage, DriverError>;
+type WriteFn = fn(
+    DriverOptions,
+    Vec<u8>,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<Report, DriverError>;
+type WritePacketsFn = fn(
+    DriverOptions,
+    Vec<u8>,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+) -> std::result::Result<Report, DriverError>;
+type VerdictFn = fn(GatePath, &Identity, &[u8]) -> std::result::Result<String, String>;
+
+fn read_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    i: &Identity,
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<ReadImage, DriverError> {
+    Driver::<P>::new(o).read(i, op, c)
+}
+
+fn read_packets_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    i: &Identity,
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+) -> std::result::Result<ReadImage, DriverError> {
+    Driver::<P>::new(o).read_packets(i, op, c)
+}
+
+fn write_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    image: Vec<u8>,
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<Report, DriverError> {
+    Driver::<P>::new(o).write(image, op, c)
+}
+
+fn write_packets_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    image: Vec<u8>,
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+) -> std::result::Result<Report, DriverError> {
+    Driver::<P>::new(o).write_packets(image, op, c)
+}
+
+/// The verdict of the pack gate of `path` for `identity` on `frame`: the admitting entry, or the refusal.
+fn verdict_of<P: DriverPack>(
+    path: GatePath,
+    identity: &Identity,
+    frame: &[u8],
+) -> std::result::Result<String, String> {
+    pack_gate::<P>(path, identity)
+        .map_err(|e| e.to_string())
+        .and_then(|g| g.check(frame).map_err(|r| r.to_string()))
+        .map(|f| f.entry().to_string())
+}
+
+/// A radio of a product: one compiled pack type with its driver functions.
+///
+/// There is no other constructor than [`RadioEntry::of`], so the id of an entry is the id of its pack type and
+/// never a value that a caller or a run supplies.
+pub struct RadioEntry {
+    id: &'static str,
+    expected: fn(&str) -> Option<Identity>,
+    image_identity: fn(&[u8]) -> Option<Identity>,
+    protocol: &'static str,
+    read: ReadFn,
+    read_packets: ReadPacketsFn,
+    write: WriteFn,
+    write_packets: WritePacketsFn,
+    verdict: VerdictFn,
+}
+
+impl RadioEntry {
+    /// The entry of the pack type `P`. `expected` is the pack's function from a model code to the identity a read
+    /// expects (the model and the size, no firmware); it is `None` for a code the pack does not know.
+    pub const fn of<P: DriverPack + 'static>(expected: fn(&str) -> Option<Identity>) -> RadioEntry {
+        RadioEntry {
+            id: P::ID,
+            expected,
+            image_identity: P::identity,
+            protocol: P::PROTOCOL,
+            read: read_of::<P>,
+            read_packets: read_packets_of::<P>,
+            write: write_of::<P>,
+            write_packets: write_packets_of::<P>,
+            verdict: verdict_of::<P>,
+        }
+    }
+
+    /// The id of the entry: the id of its pack type.
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    pub(crate) fn expected(&self, model: &str) -> Option<Identity> {
+        (self.expected)(model)
+    }
+
+    pub(crate) fn image_identity(&self, image: &[u8]) -> Option<Identity> {
+        (self.image_identity)(image)
+    }
+
+    pub(crate) fn verdict(
+        &self,
+        path: GatePath,
+        identity: &Identity,
+        frame: &[u8],
+    ) -> std::result::Result<String, String> {
+        (self.verdict)(path, identity, frame)
+    }
+
+    /// How the radio is reached: a serial line when the pack has a `transport`, else a USB device.
+    pub(crate) fn link(&self) -> std::result::Result<Link, String> {
+        let v: Value = serde_json::from_str(self.protocol).map_err(|e| e.to_string())?;
+        let p = Protocol::from_value(&v).map_err(|e| e.to_string())?;
+        match (p.transport.clone(), p.usb().cloned()) {
+            (Some(t), _) => Ok(Link::Stream(t)),
+            (None, Some(u)) => Ok(Link::Packet(u)),
+            (None, None) => Err(format!("{}: the pack declares no transport", self.id)),
+        }
+    }
+}
+
+/// How a radio is reached.
+pub(crate) enum Link {
+    Stream(TransportSettings),
+    Packet(UsbSettings),
+}
+
+/// The ids of the radios, comma separated.
+fn ids(radios: &[RadioEntry]) -> String {
+    let all: Vec<&str> = radios.iter().map(RadioEntry::id).collect();
+    all.join(", ")
+}
+
+/// The entry for a command. With `radio` it is the entry of that id. Without, it is the single entry whose pack
+/// tells an identity of `image` (when an image is given) or the single entry of the product.
+pub(crate) fn pick<'a>(
+    call: &mut Call,
+    radios: &'a [RadioEntry],
+    radio: Option<&str>,
+    image: Option<&[u8]>,
+) -> Result<&'a RadioEntry> {
+    if let Some(id) = radio {
+        return match radios.iter().find(|r| r.id == id) {
+            Some(r) => Ok(r),
+            None => {
+                line(
+                    call.err,
+                    &format!("unknown radio {id:?}; the radios are: {}", ids(radios)),
+                );
+                Err(NOT_IMPLEMENTED)
+            }
+        };
+    }
+    let found: Vec<&RadioEntry> = radios
+        .iter()
+        .filter(|r| image.is_none_or(|i| r.image_identity(i).is_some()))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(one),
+        _ => {
+            line(
+                call.err,
+                &format!(
+                    "{} radios match; name one with --radio (the radios are: {})",
+                    found.len(),
+                    ids(radios)
+                ),
+            );
+            Err(NOT_IMPLEMENTED)
+        }
+    }
+}
+
+/// Makes the opener of a serial line from its port name and the pack's line settings.
+pub type StreamMaker = Box<dyn FnMut(&str, &TransportSettings) -> Box<dyn Opener>>;
+
+/// Makes the opener of a USB device from the pack's USB settings, when this build has a USB transport.
+pub type PacketMaker = Option<Box<dyn FnMut(&UsbSettings) -> Box<dyn PacketOpener>>>;
+
+/// What a run talks through. [`RadioIo::system`] is the real one; a test supplies its own.
+pub struct RadioIo {
+    /// The names of the serial ports.
+    pub list_ports: Box<dyn FnMut() -> std::result::Result<Vec<String>, String>>,
+    /// The opener of the serial line `port` with the pack's line settings.
+    pub stream: StreamMaker,
+    /// The opener of the USB device with the pack's USB settings. `None` when this build has no USB transport: a
+    /// packet radio is then refused before anything is opened.
+    pub packet: PacketMaker,
+    /// What the driver waits on.
+    pub clock: Box<dyn Clock>,
+    /// Where `--progress` is drawn live. When `None` the progress is shown on the diagnostics stream at the end.
+    pub progress_out: Option<Box<dyn Write>>,
+    /// Is the progress stream a terminal?
+    pub progress_terminal: bool,
+}
+
+impl RadioIo {
+    /// The system transports: the serial ports of the machine and, with the `usb` feature, USB.
+    pub fn system() -> RadioIo {
+        RadioIo {
+            list_ports: Box::new(|| rigpack_io::list_ports().map_err(|e| e.to_string())),
+            stream: Box::new(|port, settings| {
+                Box::new(SerialOpener::new(port, settings.clone())) as Box<dyn Opener>
+            }),
+            packet: system_packet(),
+            clock: Box::new(SystemClock),
+            progress_out: Some(Box::new(std::io::stderr())),
+            progress_terminal: std::io::stderr().is_terminal(),
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+fn system_packet() -> PacketMaker {
+    Some(Box::new(|settings: &UsbSettings| {
+        Box::new(rigpack_io::usb::UsbOpener::system(
+            settings.clone(),
+            Box::new(SystemClock),
+        )) as Box<dyn PacketOpener>
+    }))
+}
+
+#[cfg(not(feature = "usb"))]
+fn system_packet() -> PacketMaker {
+    None
+}
+
+/// The exit code of a driver error: 3 for a read-back that differs, 4 for a refusal, else 1.
+pub(crate) fn exit_of(e: &DriverError) -> u8 {
+    exit_of_code(e.code())
+}
+
+/// The exit code of a driver error code: the one table of the crate.
+pub(crate) fn exit_of_code(code: &str) -> u8 {
+    match code {
+        "readback-mismatch" | "live-readback-mismatch" => WRITTEN_DIFFERENT,
+        "gate-refused" | "model-mismatch" | "firmware-mismatch" | "size-mismatch"
+        | "policy-refused" | "image-size-plan" => REFUSED,
+        _ => FAILED,
+    }
+}
+
+/// Report a driver error: `error_json` on stdout with `--json`, the message on stderr otherwise.
+pub(crate) fn driver_failed(call: &mut Call, e: &DriverError) -> u8 {
+    if call.json {
+        line(call.out, &error_json(e).to_string());
+    } else {
+        line(call.err, &e.to_string());
+    }
+    exit_of(e)
+}
+
+/// The address-free names of the system's ports, `unclassified` until a pack classifies them.
+pub(crate) fn ports(call: &mut Call, io: &mut RadioIo) -> u8 {
+    let names = match (io.list_ports)() {
+        Ok(n) => n,
+        Err(e) => {
+            line(call.err, &format!("ports: {e}"));
+            return FAILED;
+        }
+    };
+    for name in names {
+        let reason = "no pack classifies ports yet";
+        if call.json {
+            let v = serde_json::json!({"port": name, "class": "unclassified", "reason": reason});
+            line(call.out, &v.to_string());
+        } else {
+            line(call.out, &format!("{name}\tunclassified\t{reason}"));
+        }
+    }
+    OK
+}
+
+// --- what a session is watched with ---------------------------------------------------------------------------
+
+/// A buffer two owners write to and read from.
+#[derive(Clone, Default)]
+pub(crate) struct SharedBuf(Rc<RefCell<Vec<u8>>>);
+
+impl Write for SharedBuf {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SharedBuf {
+    fn take(&self) -> Vec<u8> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+}
+
+/// Counts what a session moves and draws the progress.
+struct Meter {
+    phases: &'static [&'static str],
+    total: usize,
+    opens: usize,
+    sent: usize,
+    received: usize,
+    started: Instant,
+    line: ProgressLine,
+    out: Box<dyn Write>,
+}
+
+impl Meter {
+    fn phase(&self) -> &'static str {
+        let i = self.opens.saturating_sub(1).min(self.phases.len() - 1);
+        self.phases[i]
+    }
+
+    fn opened(&mut self) {
+        self.opens += 1;
+        self.sent = 0;
+        self.received = 0;
+    }
+
+    /// One line of the debug capture: `<ms> send <hex> ...` or `<ms> recv <hex>`.
+    fn event(&mut self, text: &str) {
+        let mut words = text.split(' ');
+        let (kind, hex) = (words.nth(1), words.next().unwrap_or_default());
+        match kind {
+            Some("send") => self.sent += hex.len() / 2,
+            Some("recv") => self.received += hex.len() / 2,
+            _ => return,
+        }
+        let phase = self.phase();
+        let moved = if phase == "write" {
+            self.sent
+        } else {
+            self.received
+        };
+        let p = Progress {
+            phase,
+            unit: "bytes",
+            done: moved.min(self.total),
+            total: self.total,
+        };
+        self.line.update(&mut self.out, &p, self.started.elapsed());
+    }
+}
+
+/// What the capture writer of a session feeds: the capture text, kept when `--capture` asks, and the meter.
+#[derive(Default)]
+struct SinkState {
+    pending: Vec<u8>,
+    kept: Option<Vec<u8>>,
+    meter: Option<Meter>,
+}
+
+/// The writer of the debug capture of every transport of a run. It tees the lines to the capture buffer and to the
+/// progress meter.
+#[derive(Clone, Default)]
+struct Sink(Rc<RefCell<SinkState>>);
+
+impl Write for Sink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let mut st = self.0.borrow_mut();
+        if let Some(kept) = st.kept.as_mut() {
+            kept.extend_from_slice(b);
+        }
+        for &byte in b {
+            if byte != b'\n' {
+                st.pending.push(byte);
+                continue;
+            }
+            let text = String::from_utf8_lossy(&std::mem::take(&mut st.pending)).into_owned();
+            if let Some(m) = st.meter.as_mut() {
+                m.event(&text);
+            }
+        }
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Sink {
+    fn opened(&self) {
+        if let Some(m) = self.0.borrow_mut().meter.as_mut() {
+            m.opened();
+        }
+    }
+}
+
+/// An opener that hands out the transports of another opener, each with a capture tap on it: the tap feeds the
+/// capture file and the progress.
+struct Watched<O> {
+    inner: O,
+    sink: Sink,
+}
+
+impl Opener for Watched<Box<dyn Opener>> {
+    fn open(&mut self) -> std::result::Result<Box<dyn StreamTransport>, IoError> {
+        let t = self.inner.open()?;
+        self.sink.opened();
+        Ok(Box::new(Tap::capture(DynStream(t), self.sink.clone())))
+    }
+}
+
+impl PacketOpener for Watched<Box<dyn PacketOpener>> {
+    fn open(&mut self) -> std::result::Result<Box<dyn PacketTransport>, IoError> {
+        let t = self.inner.open()?;
+        self.sink.opened();
+        Ok(Box::new(Tap::capture(DynPacket(t), self.sink.clone())))
+    }
+}
+
+/// An opener that refuses to open: what a dry run passes, which opens nothing.
+pub(crate) struct NoOpener;
+
+impl Opener for NoOpener {
+    fn open(&mut self) -> std::result::Result<Box<dyn StreamTransport>, IoError> {
+        Err(IoError::Unsupported("a dry run opens nothing".into()))
+    }
+}
+
+impl PacketOpener for NoOpener {
+    fn open(&mut self) -> std::result::Result<Box<dyn PacketTransport>, IoError> {
+        Err(IoError::Unsupported("a dry run opens nothing".into()))
+    }
+}
+
+/// What `--capture` and `--progress` ask for, and the state they leave.
+pub(crate) struct Watch {
+    capture_to: Option<String>,
+    sink: Sink,
+    /// The progress, when no live stream takes it.
+    buffered: Option<SharedBuf>,
+}
+
+impl Watch {
+    /// `capture` is the file to record into. `progress` is `Some((phases, total))` for `--progress`.
+    pub(crate) fn new(
+        io: &mut RadioIo,
+        capture: Option<&str>,
+        progress: Option<(&'static [&'static str], usize)>,
+    ) -> Watch {
+        let mut buffered = None;
+        let meter = progress.map(|(phases, total)| {
+            let out: Box<dyn Write> = match io.progress_out.take() {
+                Some(live) => live,
+                None => {
+                    let b = SharedBuf::default();
+                    buffered = Some(b.clone());
+                    Box::new(b)
+                }
+            };
+            Meter {
+                phases,
+                total,
+                opens: 0,
+                sent: 0,
+                received: 0,
+                started: Instant::now(),
+                line: ProgressLine::new(io.progress_terminal),
+                out,
+            }
+        });
+        let sink = Sink::default();
+        *sink.0.borrow_mut() = SinkState {
+            pending: Vec::new(),
+            kept: capture.map(|_| Vec::new()),
+            meter,
+        };
+        Watch {
+            capture_to: capture.map(str::to_owned),
+            sink,
+            buffered,
+        }
+    }
+
+    pub(crate) fn stream(&self, inner: Box<dyn Opener>) -> Box<dyn Opener> {
+        Box::new(Watched {
+            inner,
+            sink: self.sink.clone(),
+        })
+    }
+
+    pub(crate) fn packet(&self, inner: Box<dyn PacketOpener>) -> Box<dyn PacketOpener> {
+        Box::new(Watched {
+            inner,
+            sink: self.sink.clone(),
+        })
+    }
+
+    /// The session ended: clear the progress, show buffered progress on `err` and write the capture file. Returns
+    /// false when the capture file could not be written.
+    pub(crate) fn finish(&self, err: &mut dyn Write) -> bool {
+        let mut st = self.sink.0.borrow_mut();
+        if let Some(Meter { line, out, .. }) = st.meter.as_mut() {
+            line.finish(out);
+        }
+        if let Some(b) = &self.buffered {
+            let _ = err.write_all(&b.take());
+        }
+        let (Some(path), Some(kept)) = (&self.capture_to, st.kept.take()) else {
+            return true;
+        };
+        match std::fs::write(path, kept) {
+            Ok(()) => true,
+            Err(e) => {
+                line(err, &format!("{path}: {e}"));
+                false
+            }
+        }
+    }
+}
+
+/// The opener of the radio for a run.
+pub(crate) enum Opened {
+    Stream(Box<dyn Opener>),
+    Packet(Box<dyn PacketOpener>),
+}
+
+impl Opened {
+    /// Read over the transport kind of the radio.
+    fn read(
+        &mut self,
+        entry: &RadioEntry,
+        options: DriverOptions,
+        expected: &Identity,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<ReadImage, DriverError> {
+        match self {
+            Opened::Stream(o) => (entry.read)(options, expected, &mut **o, clock),
+            Opened::Packet(o) => (entry.read_packets)(options, expected, &mut **o, clock),
+        }
+    }
+
+    /// Write (or plan) over the transport kind of the radio.
+    pub(crate) fn write(
+        &mut self,
+        entry: &RadioEntry,
+        options: DriverOptions,
+        image: Vec<u8>,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<Report, DriverError> {
+        match self {
+            Opened::Stream(o) => (entry.write)(options, image, &mut **o, clock),
+            Opened::Packet(o) => (entry.write_packets)(options, image, &mut **o, clock),
+        }
+    }
+}
+
+fn refuse(call: &mut Call, entry: &RadioEntry, message: &str) -> u8 {
+    line(call.err, &format!("{}: {message}", entry.id));
+    NOT_IMPLEMENTED
+}
+
+/// The opener of the radio of `entry`: the system's, watched. A packet radio on a build without the USB transport
+/// is `Err(2)`, and so is a serial radio without a port (unless `dry`, which opens nothing). Nothing is opened here.
+pub(crate) fn openers(
+    call: &mut Call,
+    io: &mut RadioIo,
+    entry: &RadioEntry,
+    port: Option<&str>,
+    watch: &Watch,
+    dry: bool,
+) -> Result<Opened> {
+    let link = entry.link().map_err(|m| refuse(call, entry, &m))?;
+    match (link, io.packet.as_mut(), port) {
+        (Link::Packet(_), None, _) => Err(refuse(
+            call,
+            entry,
+            "this pack reaches its radio over USB, and this build has no USB transport (the `usb` feature)",
+        )),
+        (Link::Packet(u), Some(make), _) => {
+            let inner: Box<dyn PacketOpener> = if dry { Box::new(NoOpener) } else { make(&u) };
+            Ok(Opened::Packet(watch.packet(inner)))
+        }
+        (Link::Stream(_), _, None) if !dry => {
+            Err(refuse(call, entry, "a serial radio needs --port"))
+        }
+        (Link::Stream(s), _, port) => {
+            let inner: Box<dyn Opener> = match (dry, port) {
+                (false, Some(p)) => (io.stream)(p, &s),
+                _ => Box::new(NoOpener),
+            };
+            Ok(Opened::Stream(watch.stream(inner)))
+        }
+    }
+}
+
+/// A directory for a backup when `--backup-dir` is not given: a fresh one under the system temp directory.
+pub(crate) fn fresh_backup_dir() -> std::io::Result<PathBuf> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-backup-{}-{stamp}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// A path that exists may be overwritten only with the force flag: a message and `Err(1)` otherwise.
+pub(crate) fn overwrite_ok(call: &mut Call, path: &str, force: bool, flag: &str) -> Result<()> {
+    if Path::new(path).exists() && !force {
+        line(call.err, &format!("{path} exists; {flag} overwrites it"));
+        return Err(FAILED);
+    }
+    Ok(())
+}
+
+const READ_PHASES: &[&str] = &["read"];
+
+/// `read`.
+pub(crate) fn read(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> u8 {
+    match read_run(call, io, radios) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn read_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8> {
+    let v = call.values;
+    let entry = pick(call, radios, v.one("radio"), None)?;
+    let model = v.one("model").unwrap_or_default();
+    let Some(expected) = entry.expected(model) else {
+        line(
+            call.err,
+            &format!("{}: unknown model code {model:?}", entry.id),
+        );
+        return Err(NOT_IMPLEMENTED);
+    };
+    let out_path = v.one("out").unwrap_or_default();
+    overwrite_ok(call, out_path, v.flag("force"), "--force")?;
+    if let Some(c) = v.one("capture") {
+        overwrite_ok(call, c, v.flag("force"), "--force")?;
+    }
+    let watch = Watch::new(
+        io,
+        v.one("capture"),
+        v.flag("progress").then_some((READ_PHASES, expected.size)),
+    );
+    let mut opened = openers(call, io, entry, v.one("port"), &watch, false)?;
+    let dir = match v.one("backup-dir") {
+        Some(d) => PathBuf::from(d),
+        None => fresh_backup_dir().map_err(|e| {
+            line(call.err, &format!("backup directory: {e}"));
+            FAILED
+        })?,
+    };
+    let options = DriverOptions {
+        backup_dir: Some(dir),
+        ..DriverOptions::default()
+    };
+    let result = opened.read(entry, options, &expected, &mut *io.clock);
+    let saved = watch.finish(call.err);
+    let image = match result {
+        Ok(i) => i,
+        Err(e) => return Ok(driver_failed(call, &e)),
+    };
+    if let Err(e) = std::fs::write(out_path, &image.image) {
+        line(call.err, &format!("{out_path}: {e}"));
+        return Ok(FAILED);
+    }
+    if call.json {
+        line(call.out, &read_json(&image).to_string());
+    } else {
+        line(
+            call.out,
+            &format!(
+                "read {} bytes of model {} firmware {} into {out_path}; backup {}",
+                image.image.len(),
+                image.identity.model,
+                image.identity.firmware,
+                image.backup.display()
+            ),
+        );
+    }
+    Ok(if saved { OK } else { FAILED })
+}

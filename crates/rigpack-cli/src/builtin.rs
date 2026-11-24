@@ -6,9 +6,11 @@ use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, Command};
 
 use crate::args::{check_spec, command, values, ArgSpec, CommandSpec, ValueType};
+use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
-    convert_cmd, export_cmd, import_cmd, inspect, Call, Extension, Product, NOT_IMPLEMENTED,
+    capture_cmd, convert_cmd, export_cmd, import_cmd, inspect, radio, radio_write, Call, Extension,
+    Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -148,14 +150,83 @@ const fn stub(name: &'static str, help: &'static str) -> CommandSpec {
     }
 }
 
-static PORTS: CommandSpec = stub("ports", "List the serial ports (not implemented yet)");
+static PORTS: CommandSpec = CommandSpec {
+    name: "ports",
+    help: "List the serial ports",
+    args: &[ArgSpec::flag(
+        "all",
+        "Also list the ports no pack classifies as a radio",
+    )],
+    rest: false,
+};
 static IDENTIFY: CommandSpec = stub(
     "identify",
     "Identify the radio on a port (not implemented yet)",
 );
-static READ: CommandSpec = stub("read", "Read the radio into a file (not implemented yet)");
-static WRITE: CommandSpec = stub("write", "Write a file to the radio (not implemented yet)");
-static CAPTURE: CommandSpec = stub("capture", "Capture a debug session (not implemented yet)");
+
+static READ: CommandSpec = CommandSpec {
+    name: "read",
+    help: "Read the radio into a file",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::option("out", FILE, "Write the image here")
+            .short('o')
+            .required(),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "Save the image here (default: a new temporary directory)",
+        ),
+        ArgSpec::flag("force", "Overwrite an existing image or capture file"),
+        ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::flag("progress", "Show the progress on stderr"),
+    ],
+    rest: false,
+};
+
+static WRITE: CommandSpec = CommandSpec {
+    name: "write",
+    help: "Write a file to the radio (a dry run unless --live)",
+    args: &[
+        ArgSpec::positional("file", FILE, "The image to write"),
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
+        ArgSpec::flag("live", "Write to the radio (needs --backup-dir)"),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "Save the radio's backup here (needs --live)",
+        ),
+        ArgSpec::flag("all-blocks", "Write every block, not only the changed ones"),
+        ArgSpec::flag("progress", "Show the progress on stderr"),
+        ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::flag("force-capture", "Overwrite an existing capture file"),
+    ],
+    rest: false,
+};
+
+static CAPTURE: CommandSpec = CommandSpec {
+    name: "capture",
+    help: "Work with a debug capture: `capture decode FILE`",
+    args: &[
+        ArgSpec::positional("action", ValueType::Text, "decode"),
+        ArgSpec::positional("file", FILE, "A debug capture file or a recorded session"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
+        ArgSpec::option(
+            "target",
+            FILE,
+            "An image: also show the write-path verdicts for its identity",
+        ),
+    ],
+    rest: false,
+};
 static MCP: CommandSpec = stub("mcp", "Serve the MCP shell (not implemented yet)");
 
 /// The built-in subcommands, in the order of `--help`.
@@ -164,7 +235,7 @@ static BUILTINS: [&CommandSpec; 14] = [
     &WRITE, &CAPTURE, &MCP,
 ];
 
-const STUBS: [&str; 6] = ["ports", "identify", "read", "write", "capture", "mcp"];
+const STUBS: [&str; 2] = ["identify", "mcp"];
 
 /// The reason the product's extensions cannot be used, if so.
 fn refuse(product: &Product) -> Option<String> {
@@ -211,6 +282,7 @@ fn parser(product: &Product) -> Command {
 pub(crate) fn run(
     product: &Product,
     args: &[String],
+    io: &mut RadioIo,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -239,7 +311,12 @@ pub(crate) fn run(
         return NOT_IMPLEMENTED;
     };
     if STUBS.contains(&name) {
-        line(err, &format!("{name} is not implemented yet"));
+        let why = if name == "identify" {
+            "it waits for a driver identity read"
+        } else {
+            "the MCP shell comes later"
+        };
+        line(err, &format!("{name} is not implemented yet: {why}"));
         return NOT_IMPLEMENTED;
     }
     let ext: Option<&dyn Extension> = product
@@ -274,6 +351,10 @@ pub(crate) fn run(
         "diff" => inspect::diff(&mut call),
         "export" => export_cmd::export(&mut call),
         "import" => import_cmd::import(&mut call),
+        "ports" => radio::ports(&mut call, io),
+        "read" => radio::read(&mut call, io, product.radios),
+        "write" => radio_write::write(&mut call, io, product.radios),
+        "capture" => capture_cmd::capture(&mut call, product.radios),
         _ => convert_cmd::convert(&mut call),
     }
 }

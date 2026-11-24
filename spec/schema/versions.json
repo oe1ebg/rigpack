@@ -17,6 +17,10 @@
       "version": "0.1.0",
       "sha256": "a5642a64d2b54e3f996d29e5efa1165187fa5eff56e930ba691afebddaef865a"
     },
+    "cli_results.schema.json": {
+      "version": "0.1.0",
+      "sha256": "5c45bd603efbfa8aac55df3bf1546c2797ab60aa446623068bbf907b2e4f7296"
+    },
     "common.schema.json": {
       "version": "0.1.1",
       "sha256": "d793f5ebf3cc7b82d97c0c710a4e5a372f3885c989839256ca2c3ac51c8871ea"

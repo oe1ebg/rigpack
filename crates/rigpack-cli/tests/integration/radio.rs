@@ -1,0 +1,863 @@
+//! The radio subcommands over the fake radios of `conformance/` (SPEC R13, R16): `ports`, `read`, `write` and
+//! `capture decode` through the library entry point `rigpack_cli::run_with`, with the recorded sessions behind the
+//! shell's openers. Every `--json` value is validated against its schema. No test opens a real port.
+
+use std::fs;
+
+use serde_json::Value;
+
+use rigpack_io::{parse_capture, Kind};
+use rigpack_pack_toyclone::driver::identity as tc_identity;
+use rigpack_pack_toypacket::driver::identity as tp_identity;
+use rigpack_proto::GatePath;
+use rigpack_spec::schema::validate_def;
+
+use crate::common::{assert_cli, conformance, scenario, transcripts, Dir, Out, Rig, RADIOS};
+
+const TC_RADIO: &str = "toyclone/files/image_a_basic.tcimg";
+const TP_RADIO: &str = "toypacket/proto/radio_normal.tpimg";
+
+fn bytes(rel: &str) -> Vec<u8> {
+    fs::read(conformance(rel)).unwrap()
+}
+
+fn path(rel: &str) -> String {
+    conformance(rel).to_string_lossy().into_owned()
+}
+
+fn machine_schema(def: &str, v: &Value) {
+    validate_def("machine_results.schema.json", def, v, def).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn one_json(o: &Out) -> Value {
+    let lines = o.json_lines();
+    assert_eq!(lines.len(), 1, "{}", o.out);
+    lines.into_iter().next().unwrap()
+}
+
+#[test]
+fn the_entries_carry_the_pack_ids() {
+    let ids: Vec<&str> = RADIOS.iter().map(|r| r.id()).collect();
+    assert_eq!(ids, ["toyclone", "toypacket"]);
+}
+
+// --- ports and identify ---------------------------------------------------------------------------------------
+
+#[test]
+fn ports_lists_every_port_unclassified_and_opens_nothing() {
+    let mut rig = Rig::none();
+    rig.ports = vec!["/dev/a".into(), "/dev/b".into(), "/dev/c".into()];
+    for args in [&["ports", "--json"][..], &["ports", "--json", "--all"][..]] {
+        let o = rig.run(args);
+        assert_eq!(o.code, 0, "{}", o.err);
+        let rows = o.json_lines();
+        assert_eq!(rows.len(), 3);
+        for (row, name) in rows.iter().zip(["/dev/a", "/dev/b", "/dev/c"]) {
+            assert_cli("ports", row);
+            assert_eq!(row["port"], name);
+            assert_eq!(row["class"], "unclassified");
+        }
+    }
+    let o = rig.run(&["ports"]);
+    assert_eq!(o.out.lines().count(), 3);
+    assert!(o.out.contains("/dev/a\tunclassified"), "{}", o.out);
+    assert_eq!(rig.opens(), 0);
+    assert!(rig.asked.borrow().is_empty());
+}
+
+#[test]
+fn identify_is_a_stub_that_opens_nothing() {
+    let rig = Rig::none();
+    for args in [&["identify"][..], &["identify", "--port", "/dev/a"][..]] {
+        let o = rig.run(args);
+        assert_eq!(o.code, 2);
+        assert!(o.out.is_empty());
+        assert!(o.err.contains("identity read"), "{}", o.err);
+    }
+    assert_eq!(rig.opens(), 0);
+    assert!(rig.asked.borrow().is_empty());
+}
+
+// --- read -----------------------------------------------------------------------------------------------------
+
+fn read_args(radio: &str, model: &str, out: &str, dir: &str) -> Vec<String> {
+    [
+        "read",
+        "--json",
+        "--port",
+        "/dev/fake",
+        "--radio",
+        radio,
+        "--model",
+        model,
+        "-o",
+        out,
+        "--backup-dir",
+        dir,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Run owned arguments.
+fn go(rig: &Rig, args: &[String]) -> Out {
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    rig.run(&refs)
+}
+
+#[test]
+fn a_toyclone_read_writes_the_transcript_image_and_a_valid_result() {
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let d = Dir::new("read-tc");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let o = go(
+        &rig,
+        &read_args("toyclone", "TC1A", &d.path("img"), &d.path("bk")),
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(d.get("img"), bytes(TC_RADIO));
+    let j = one_json(&o);
+    machine_schema("read", &j);
+    assert_eq!(j["kind"], "read");
+    assert_eq!(rig.asked.borrow().as_slice(), ["/dev/fake"]);
+    assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+}
+
+#[test]
+fn a_toypacket_read_goes_over_the_packet_opener() {
+    let rig = Rig::new(vec![], transcripts("toypacket", "success")[..1].to_vec());
+    let d = Dir::new("read-tp");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let model = tp_identity(&bytes(TP_RADIO)).unwrap().model;
+    let o = rig.run(&[
+        "read",
+        "--json",
+        "--radio",
+        "toypacket",
+        "--model",
+        &model,
+        "-o",
+        &d.path("img"),
+        "--backup-dir",
+        &d.path("bk"),
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(d.get("img"), bytes(TP_RADIO));
+    machine_schema("read", &one_json(&o));
+    assert!(
+        rig.asked.borrow().is_empty(),
+        "no serial line was asked for"
+    );
+    assert_eq!(rig.packet.borrow().attempts(), 1);
+}
+
+#[test]
+fn a_read_without_a_backup_dir_uses_a_fresh_temporary_directory() {
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let d = Dir::new("read-tmp");
+    let o = rig.run(&[
+        "read",
+        "--json",
+        "--port",
+        "p",
+        "--radio",
+        "toyclone",
+        "--model",
+        "TC1A",
+        "-o",
+        &d.path("img"),
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let backup = one_json(&o)["backup"].as_str().unwrap().to_owned();
+    assert!(std::path::Path::new(&backup).exists());
+    let _ = fs::remove_dir_all(std::path::Path::new(&backup).parent().unwrap());
+}
+
+#[test]
+fn a_read_text_result_names_the_model_and_the_backup() {
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let d = Dir::new("read-text");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let mut args = read_args("toyclone", "TC1A", &d.path("img"), &d.path("bk"));
+    args.retain(|a| a != "--json");
+    let o = go(&rig, &args);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("model TC1A"), "{}", o.out);
+}
+
+#[test]
+fn a_read_refuses_before_any_open() {
+    let d = Dir::new("read-refuse");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    fs::write(d.0.join("exists"), b"keep").unwrap();
+    let bk = d.path("bk");
+    // an unknown model code, an unknown radio, a missing port, an existing output
+    let cases: Vec<(Vec<String>, u8)> = vec![
+        (read_args("toyclone", "NOPE", &d.path("img"), &bk), 2),
+        (read_args("nope", "TC1A", &d.path("img"), &bk), 2),
+        (read_args("toyclone", "TC1A", &d.path("exists"), &bk), 1),
+    ];
+    for (args, want) in cases {
+        let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+        let o = go(&rig, &args);
+        assert_eq!(o.code, want, "{args:?}: {}", o.err);
+        assert_eq!(rig.opens(), 0, "{args:?}");
+    }
+    assert_eq!(d.get("exists"), b"keep");
+    let rig = Rig::none();
+    let o = rig.run(&[
+        "read",
+        "--radio",
+        "toyclone",
+        "--model",
+        "TC1A",
+        "-o",
+        &d.path("img"),
+    ]);
+    assert_eq!((o.code, rig.opens()), (2, 0), "{}", o.err);
+    assert!(!d.has("img"));
+}
+
+#[test]
+fn read_force_overwrites_and_the_missing_backup_dir_is_a_driver_error() {
+    let d = Dir::new("read-force");
+    fs::write(d.0.join("exists"), b"old").unwrap();
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let mut args = read_args("toyclone", "TC1A", &d.path("exists"), &d.path("bk"));
+    args.push("--force".into());
+    assert_eq!(go(&rig, &args).code, 0);
+    assert_eq!(d.get("exists"), bytes(TC_RADIO));
+    let rig = Rig::none();
+    let o = go(
+        &rig,
+        &read_args("toyclone", "TC1A", &d.path("x"), &d.path("missing")),
+    );
+    assert_eq!(o.code, 1);
+    assert!(
+        o.json_lines()[0]["code"] == "backup-dir-missing",
+        "{}",
+        o.out
+    );
+}
+
+#[test]
+fn a_read_of_the_wrong_model_or_size_is_refused_with_exit_4() {
+    for (scenario_name, code) in [
+        ("model_mismatch", "model-mismatch"),
+        ("size_mismatch", "size-mismatch"),
+    ] {
+        let rig = Rig::new(transcripts("toyclone", scenario_name)[..1].to_vec(), vec![]);
+        let d = Dir::new(&format!("read-{scenario_name}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        // the expected model is the one of the scenario's image
+        let model = if scenario_name == "size_mismatch" {
+            "TC1B"
+        } else {
+            "TC1A"
+        };
+        let o = go(
+            &rig,
+            &read_args("toyclone", model, &d.path("img"), &d.path("bk")),
+        );
+        assert_eq!(o.code, 4, "{scenario_name}: {}", o.err);
+        let j = one_json(&o);
+        machine_schema("driver_error", &j);
+        assert_eq!(j["code"], code);
+        assert!(!d.has("img"));
+    }
+}
+
+#[test]
+fn a_read_of_a_radio_whose_identity_cannot_be_told_is_exit_1() {
+    let rig = Rig::new(
+        vec![],
+        transcripts("toypacket", "maintenance_identity")[..1].to_vec(),
+    );
+    let d = Dir::new("read-maint");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let model = tp_identity(&bytes(TP_RADIO)).unwrap().model;
+    let o = rig.run(&[
+        "read",
+        "--radio",
+        "toypacket",
+        "--model",
+        &model,
+        "-o",
+        &d.path("img"),
+        "--backup-dir",
+        &d.path("bk"),
+    ]);
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(o.err.contains("machine-failed"), "{}", o.err);
+}
+
+#[test]
+fn a_packet_radio_on_a_build_without_usb_is_refused_before_any_open() {
+    let mut rig = Rig::new(vec![], transcripts("toypacket", "success"));
+    rig.usb = false;
+    let d = Dir::new("no-usb");
+    let model = tp_identity(&bytes(TP_RADIO)).unwrap().model;
+    let o = rig.run(&[
+        "read",
+        "--radio",
+        "toypacket",
+        "--model",
+        &model,
+        "-o",
+        &d.path("img"),
+    ]);
+    assert_eq!((o.code, rig.opens()), (2, 0), "{}", o.err);
+    assert!(o.err.contains("usb"), "{}", o.err);
+    let o = rig.run(&["write", &path(TP_RADIO)]);
+    assert_eq!((o.code, rig.opens()), (2, 0), "{}", o.err);
+}
+
+// --- write ----------------------------------------------------------------------------------------------------
+
+fn image_of(pack: &str, name: &str) -> String {
+    let doc = &scenario(pack, name)[0].0;
+    path(doc["driver"]["image"].as_str().unwrap())
+}
+
+#[test]
+fn a_dry_run_prints_the_plan_and_sends_nothing() {
+    for (pack, name) in [("toyclone", "success"), ("toypacket", "success")] {
+        let rig = Rig::new(
+            transcripts("toyclone", "success"),
+            transcripts("toypacket", "success"),
+        );
+        let image = image_of(pack, name);
+        let o = rig.run(&["write", "--json", &image]);
+        assert_eq!(o.code, 0, "{pack}: {}", o.err);
+        let j = one_json(&o);
+        machine_schema("report", &j);
+        assert_eq!(j["kind"], "dry-run");
+        assert_eq!(rig.opens(), 0);
+        assert!(rig.sent().is_empty());
+        let t = rig.run(&["write", &image, "--radio", pack]);
+        assert_eq!(t.code, 0);
+        assert!(t.out.contains("dry run"), "{}", t.out);
+    }
+}
+
+#[test]
+fn a_live_write_needs_the_flag_and_the_backup_dir_together() {
+    let d = Dir::new("live-need");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let image = image_of("toyclone", "success");
+    for args in [
+        vec!["write", &image, "--port", "p", "--live"],
+        vec![
+            "write",
+            &image,
+            "--port",
+            "p",
+            "--backup-dir",
+            &d.path("bk"),
+        ],
+    ] {
+        let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 4, "{args:?}: {}", o.err);
+        assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    }
+}
+
+#[test]
+fn a_write_picks_its_radio_by_the_image_or_refuses() {
+    let rig = Rig::none();
+    let d = Dir::new("pick");
+    fs::write(d.0.join("junk"), b"not an image").unwrap();
+    let o = rig.run(&["write", &d.path("junk")]);
+    assert_eq!(o.code, 2, "{}", o.err);
+    let o = rig.run(&["write", &d.path("junk"), "--radio", "nope"]);
+    assert_eq!(o.code, 2);
+    // the radio is named, the image is not one of its pack
+    let o = rig.run(&["write", &d.path("junk"), "--radio", "toyclone"]);
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(o.err.contains("image-unknown"), "{}", o.err);
+    assert_eq!(rig.opens(), 0);
+    let o = rig.run(&["write", &d.path("missing-file")]);
+    assert_eq!(o.code, 1);
+}
+
+#[test]
+fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
+    for name in [
+        "success",
+        "all_blocks",
+        "unchanged",
+        "volatile_difference",
+        "reconnect_then_read_back",
+        "read_back_mismatch",
+        "partial_read_back_mismatch",
+        "model_mismatch",
+        "firmware_mismatch",
+        "size_mismatch",
+        "disconnect_during_write",
+    ] {
+        let sessions = scenario("toyclone", name);
+        let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
+        let want = match expect {
+            "ok" | "unchanged" => 0,
+            "readback-mismatch" => 3,
+            "model-mismatch" | "firmware-mismatch" | "size-mismatch" => 4,
+            _ => 1,
+        };
+        let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+        let d = Dir::new(&format!("live-tc-{name}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let mut args = vec!["write", "--json", "--live", "--port", "p", "--backup-dir"];
+        let bk = d.path("bk");
+        args.push(&bk);
+        if sessions[0].0["driver"]["all_blocks"] == true {
+            args.push("--all-blocks");
+        }
+        let image = image_of("toyclone", name);
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, want, "{name}: {} {}", o.out, o.err);
+        let j = one_json(&o);
+        match o.code {
+            0 => {
+                machine_schema("report", &j);
+                let kind = if expect == "unchanged" {
+                    "unchanged"
+                } else {
+                    "written"
+                };
+                assert_eq!(j["kind"], kind, "{name}");
+            }
+            _ => {
+                machine_schema("driver_error", &j);
+                assert_eq!(j["code"], expect, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
+    for name in [
+        "success",
+        "reconnect_then_read_back",
+        "read_back_mismatch",
+        "firmware_mismatch",
+        "disconnect_during_write",
+    ] {
+        let sessions = scenario("toypacket", name);
+        let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
+        let want = match expect {
+            "ok" => 0,
+            "readback-mismatch" => 3,
+            "firmware-mismatch" => 4,
+            _ => 1,
+        };
+        let rig = Rig::new(vec![], sessions.iter().map(|(_, t)| t.clone()).collect());
+        let d = Dir::new(&format!("live-tp-{name}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let image = image_of("toypacket", name);
+        let o = rig.run(&[
+            "write",
+            "--json",
+            "--live",
+            "--backup-dir",
+            &d.path("bk"),
+            &image,
+        ]);
+        assert_eq!(o.code, want, "{name}: {} {}", o.out, o.err);
+        let j = one_json(&o);
+        if want == 0 {
+            machine_schema("report", &j);
+            assert_eq!(j["kind"], "written");
+        } else {
+            machine_schema("driver_error", &j);
+        }
+    }
+}
+
+#[test]
+fn an_exhausted_reconnect_and_a_text_report_are_exit_1_and_0() {
+    let sessions = scenario("toyclone", "success");
+    let two: Vec<_> = sessions.iter().take(2).map(|(_, t)| t.clone()).collect();
+    let rig = Rig::new(two, vec![]);
+    let d = Dir::new("exhausted");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let image = image_of("toyclone", "success");
+    let args = [
+        "write",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("bk"),
+        &image,
+    ];
+    let o = rig.run(&args);
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(o.err.contains("reconnect-exhausted"), "{}", o.err);
+    let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+    let o = rig.run(&args);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("written and read back equal"), "{}", o.out);
+    let un = scenario("toyclone", "unchanged");
+    let rig = Rig::new(un.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+    let image = image_of("toyclone", "unchanged");
+    let o = rig.run(&[
+        "write",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("bk"),
+        &image,
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("unchanged"), "{}", o.out);
+}
+
+#[test]
+fn a_live_serial_write_needs_a_port() {
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let d = Dir::new("noport");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&["write", "--live", "--backup-dir", &d.path("bk"), &image]);
+    assert_eq!((o.code, rig.opens()), (2, 0), "{}", o.err);
+}
+
+// --- a pack whose write machine leaves its write set ------------------------------------------------------------
+
+mod rogue {
+    use rigpack_cli::{Product, RadioEntry};
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::{
+        Action, ApprovedImage, DriverPack, GatePack, Identity, Machine, Millis, ProtoError,
+        Refinement, Resolver, Session,
+    };
+    use rigpack_spec::Region;
+
+    use crate::common::KIT;
+
+    /// The toyclone pack whose write machine sends a frame that is in no allowlist.
+    pub struct Rogue;
+
+    impl GatePack for Rogue {
+        const ID: &'static str = TcGate::ID;
+        const PROTOCOL: &'static str = TcGate::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
+    }
+
+    struct Stray;
+
+    impl Machine for Stray {
+        fn start(&mut self, _now: Millis) -> Vec<Action> {
+            vec![Action::Send(vec![0xde, 0xad, 0xbe, 0xef])]
+        }
+        fn feed(&mut self, _b: &[u8], _now: Millis) -> Vec<Action> {
+            Vec::new()
+        }
+        fn tick(&mut self, _now: Millis) -> Vec<Action> {
+            Vec::new()
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            Vec::new()
+        }
+    }
+
+    impl DriverPack for Rogue {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::read_machine(i)
+        }
+        fn write_machine(
+            _i: &Identity,
+            _image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            Ok(Box::new(Stray))
+        }
+        fn session(i: &Identity) -> Session<'_> {
+            TcGate::session(i)
+        }
+        fn regions(i: &Identity) -> &'static [Region] {
+            TcGate::regions(i)
+        }
+    }
+
+    pub static RADIOS: [RadioEntry; 1] = [RadioEntry::of::<Rogue>(
+        rigpack_pack_toyclone::driver::expected_identity,
+    )];
+
+    pub static PRODUCT: Product = Product {
+        name: "rogue",
+        version: "0",
+        about: "A product whose pack misbehaves",
+        kit: &KIT,
+        extensions: &[],
+        radios: &RADIOS,
+    };
+}
+
+#[test]
+fn a_write_machine_outside_the_write_set_is_refused_by_the_gate() {
+    let sessions = scenario("toyclone", "success");
+    let backup_only: Vec<_> = sessions.iter().take(2).map(|(_, t)| t.clone()).collect();
+    let rig = Rig::new(backup_only, vec![]);
+    let d = Dir::new("rogue");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let image = image_of("toyclone", "success");
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let args: Vec<String> = [
+        "rogue",
+        "write",
+        "--json",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("bk"),
+        &image,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let code = rigpack_cli::run_with(&rogue::PRODUCT, &args, &mut rig.io(), &mut out, &mut err);
+    assert_eq!(code, 4, "{}", String::from_utf8_lossy(&err));
+    let j: Value = serde_json::from_slice(&out).unwrap();
+    machine_schema("driver_error", &j);
+    assert_eq!(j["code"], "gate-refused");
+    // only read-path frames of the backup reached the fake; nothing of the write session
+    assert!(rig
+        .sent()
+        .iter()
+        .all(|(p, f)| *p == GatePath::Read && f != &[0xde, 0xad, 0xbe, 0xef]));
+}
+
+// --- capture and progress ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_read_capture_parses_back_and_holds_the_frames() {
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let d = Dir::new("cap-read");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let mut args = read_args("toyclone", "TC1A", &d.path("img"), &d.path("bk"));
+    args.extend(["--capture".to_string(), d.path("cap")]);
+    let o = go(&rig, &args);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let t = parse_capture(&String::from_utf8(d.get("cap")).unwrap(), Kind::Stream).unwrap();
+    let frames: Vec<Vec<u8>> = t
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            rigpack_io::Event::Send(b) => Some(b.clone()),
+            _ => None,
+        })
+        .collect();
+    let sent: Vec<Vec<u8>> = rig.sent().into_iter().map(|(_, f)| f).collect();
+    assert!(!frames.is_empty());
+    assert_eq!(frames, sent);
+    // an existing capture is refused with exit 1, before any open, and stays as it is
+    let again = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let before = d.get("cap");
+    let o = go(&again, &args);
+    assert_eq!((o.code, again.opens()), (1, 0), "{}", o.err);
+    assert_eq!(d.get("cap"), before);
+}
+
+#[test]
+fn a_dry_run_capture_is_written_and_an_existing_one_needs_force_capture() {
+    let rig = Rig::none();
+    let d = Dir::new("cap-dry");
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&["write", &image, "--capture", &d.path("cap")]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(parse_capture(&String::from_utf8(d.get("cap")).unwrap(), Kind::Stream).is_ok());
+    let o = rig.run(&["write", &image, "--capture", &d.path("cap")]);
+    assert_eq!(o.code, 1);
+    let o = rig.run(&[
+        "write",
+        &image,
+        "--capture",
+        &d.path("cap"),
+        "--force-capture",
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let o = rig.run(&["write", &image, "--capture", "/no/such/dir/cap"]);
+    assert_eq!(o.code, 1, "an unwritable capture is exit 1: {}", o.err);
+}
+
+#[test]
+fn progress_goes_to_stderr_with_a_line_per_phase_and_at_most_eleven_percent_lines() {
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let d = Dir::new("progress");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let mut args = read_args("toyclone", "TC1A", &d.path("img"), &d.path("bk"));
+    args.push("--progress".into());
+    let o = go(&rig, &args);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let lines: Vec<&str> = o.err.lines().filter(|l| l.starts_with("read:")).collect();
+    assert!(!lines.is_empty() && lines.len() <= 11, "{lines:?}");
+    assert!(o.err.contains("(100%)"), "{}", o.err);
+    machine_schema("read", &one_json(&o));
+    assert!(!o.out.contains("read:"), "stdout holds only the result");
+    // a live write shows its three phases
+    let sessions = scenario("toyclone", "success");
+    let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&[
+        "write",
+        "--live",
+        "--progress",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("bk"),
+        &image,
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    for phase in ["backup:", "write:", "read-back:"] {
+        assert!(o.err.contains(phase), "{phase}: {}", o.err);
+    }
+}
+
+// --- capture decode -----------------------------------------------------------------------------------------------
+
+#[test]
+fn decoding_a_write_transcript_admits_every_frame_on_the_write_path() {
+    let rig = Rig::none();
+    let transcript = path("toyclone/driver/success/02-write.json");
+    let target = image_of("toyclone", "success");
+    let o = rig.run(&[
+        "capture",
+        "decode",
+        "--json",
+        &transcript,
+        "--target",
+        &target,
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let j = one_json(&o);
+    assert_cli("capture_decode", &j);
+    let frames = j["frames"].as_array().unwrap();
+    assert!(!frames.is_empty());
+    for f in frames {
+        assert_eq!(f["write"]["verdict"], "admitted", "{f}");
+        assert!(f["read"]["verdict"].is_string());
+    }
+    assert_eq!(
+        j["target"]["model"],
+        tc_identity(&bytes("toyclone/files/image_a_edit.tcimg"))
+            .unwrap()
+            .model
+    );
+    assert_eq!(rig.opens(), 0);
+    let t = rig.run(&[
+        "capture",
+        "decode",
+        &transcript,
+        "--radio",
+        "toyclone",
+        "--target",
+        &target,
+    ]);
+    assert_eq!(t.code, 0, "{}", t.err);
+    assert!(t.out.contains("write admitted by"), "{}", t.out);
+}
+
+#[test]
+fn a_frame_outside_the_allowlist_is_marked_refused_with_the_reason() {
+    let rig = Rig::none();
+    let d = Dir::new("decode-bad");
+    let text = "0 send deadbeef\n5 recv 00\n";
+    fs::write(d.0.join("cap"), text).unwrap();
+    let o = rig.run(&[
+        "capture",
+        "decode",
+        "--json",
+        "--radio",
+        "toyclone",
+        &d.path("cap"),
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let j = one_json(&o);
+    assert_cli("capture_decode", &j);
+    assert_eq!(j["target"], Value::Null);
+    let f = &j["frames"][0];
+    assert_eq!(f["read"]["verdict"], "refused");
+    assert!(
+        f["read"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not admitted"),
+        "{f}"
+    );
+    assert!(f.get("write").is_none());
+    let t = rig.run(&["capture", "decode", "--radio", "toyclone", &d.path("cap")]);
+    assert!(t.out.contains("read refused:"), "{}", t.out);
+}
+
+#[test]
+fn capture_decode_refuses_what_it_cannot_decode() {
+    let rig = Rig::none();
+    let d = Dir::new("decode-refuse");
+    fs::write(d.0.join("bad"), "not a capture").unwrap();
+    fs::write(d.0.join("junk"), b"junk").unwrap();
+    let cases: Vec<(Vec<String>, u8)> = vec![
+        (vec!["capture".into(), "list".into(), d.path("bad")], 2),
+        (
+            vec![
+                "capture".into(),
+                "decode".into(),
+                d.path("bad"),
+                "--radio".into(),
+                "toyclone".into(),
+            ],
+            1,
+        ),
+        (vec!["capture".into(), "decode".into(), d.path("bad")], 2),
+        (
+            vec![
+                "capture".into(),
+                "decode".into(),
+                d.path("missing"),
+                "--radio".into(),
+                "toyclone".into(),
+            ],
+            1,
+        ),
+        (
+            vec![
+                "capture".into(),
+                "decode".into(),
+                d.path("bad"),
+                "--target".into(),
+                d.path("missing"),
+            ],
+            1,
+        ),
+        (
+            vec![
+                "capture".into(),
+                "decode".into(),
+                d.path("bad"),
+                "--radio".into(),
+                "toyclone".into(),
+                "--target".into(),
+                d.path("junk"),
+            ],
+            1,
+        ),
+    ];
+    for (args, want) in cases {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = rig.run(&refs);
+        assert_eq!(o.code, want, "{args:?}: {}", o.err);
+    }
+    assert_eq!(rig.opens(), 0);
+}

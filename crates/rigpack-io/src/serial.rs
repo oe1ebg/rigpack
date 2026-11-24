@@ -170,3 +170,22 @@ impl Opener for SerialOpener {
         Ok(Box::new(t))
     }
 }
+
+/// The names of the serial ports of the system, sorted. Nothing is opened. The names are all this lists: no vendor
+/// or product id, no description.
+pub fn list_ports() -> Result<Vec<String>> {
+    port_names(serialport::available_ports())
+}
+
+/// The sorted names of an enumeration result.
+pub(crate) fn port_names(
+    found: serialport::Result<Vec<serialport::SerialPortInfo>>,
+) -> Result<Vec<String>> {
+    let mut names: Vec<String> = found
+        .map_err(|e| os_error("list ports", e))?
+        .into_iter()
+        .map(|p| p.port_name)
+        .collect();
+    names.sort();
+    Ok(names)
+}

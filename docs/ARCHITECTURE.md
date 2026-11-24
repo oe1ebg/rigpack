@@ -11,7 +11,7 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | `crates/rigpack-proto` | machines, framers, block-clone and live-memory kinds, the gate, the image-level write policy and the driver pack trait | K2 |
 | `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | K2 |
 | `crates/rigpack-conformance` | dev-only (`publish = false`, only a dev-dependency): the shared conformance file runner and the gate-corpus replay that every pack's integration tier calls | K2 |
-| `crates/rigpack-cli` | the CLI shell library (`publish = false`, no binary): the file subcommands detect, check, info, dump, diff, export, import and convert, and an extension point described in rigpack's own argument description (ADR 0019). The radio subcommands and the MCP server are parsed and return exit code 2 until a later K3 part builds them. It has no transport dependency | K3 |
+| `crates/rigpack-cli` | the CLI shell library (`publish = false`, no binary): the file subcommands detect, check, info, dump, diff, export, import and convert, and an extension point described in rigpack's own argument description (ADR 0019). The radio subcommands `ports`, `read`, `write` and `capture decode` run the gated driver of `rigpack-io` on the radios a product declares as `RadioEntry` values (ADR 0020), over transports that a `RadioIo` supplies. `identify` and the MCP server are parsed and return exit code 2 until a later part builds them | K3 |
 | crates `rigpack-py`, `rigpack-wasm` (planned) | binding helpers | K3 |
 | `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | K3, K4 |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
