@@ -1,0 +1,31 @@
+[package]
+name = "rigpack-cli"
+description = "The command line shell library of rigpack (SPEC R13): a product passes its kit and its subcommand extensions to run(); the file subcommands call the codec. No transport, so it cannot send anything"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# integration tier (SPEC R16): every file subcommand over the conformance fixtures
+integration = []
+
+[dependencies]
+rigpack-spec = { path = "../rigpack-spec" }
+rigpack-codec = { path = "../rigpack-codec" }
+serde_json.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+# the integration tier: the shared conformance helpers and the two synthetic packs in one kit (dev-only)
+rigpack-conformance = { path = "../rigpack-conformance" }
+rigpack-pack-toyclone = { path = "../../packs/toyclone" }
+rigpack-pack-toypacket = { path = "../../packs/toypacket" }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+required-features = ["integration"]
+
+[lints]
+workspace = true
