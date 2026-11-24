@@ -1,0 +1,794 @@
+//! The MCP shell over full stdio sessions (SPEC R14, R16, G3): `rigpack_cli::mcp_with` on in-process pipes with the
+//! fake radios of `conformance/` behind the one `RadioIo`. Every successful result is validated against
+//! `spec/schema/mcp_results.schema.json`. No test opens a real port.
+
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use rigpack_cli::RadioIo;
+use rigpack_conformance::assert_result;
+use rigpack_pack_toypacket::driver::identity as tp_identity;
+
+use crate::common::{cli, conformance, files, s, scenario, transcripts, Dir, Rig, PACKS, PRODUCT};
+
+const MCP_SCHEMA: &str = "mcp_results.schema.json";
+
+const READ_ONLY: [&str; 10] = [
+    "file_detect",
+    "file_check",
+    "file_info",
+    "file_export",
+    "file_import",
+    "file_diff",
+    "file_dump",
+    "convert",
+    "radio_list_ports",
+    "radio_read",
+];
+
+// ---- the session driver ------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Shared {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ChanRead {
+    rx: Receiver<Vec<u8>>,
+    cur: Vec<u8>,
+    pos: usize,
+}
+
+impl Read for ChanRead {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.pos < self.cur.len() {
+                let n = buf.len().min(self.cur.len() - self.pos);
+                buf[..n].copy_from_slice(&self.cur[self.pos..self.pos + n]);
+                self.pos += n;
+                return Ok(n);
+            }
+            match self.rx.recv() {
+                Ok(v) => {
+                    self.cur = v;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+    }
+}
+
+struct Client {
+    tx: Sender<Vec<u8>>,
+    out: Shared,
+    seen: usize,
+    id: u64,
+    opens: Arc<AtomicUsize>,
+}
+
+impl Client {
+    fn send(&mut self, v: &Value) {
+        let mut b = v.to_string().into_bytes();
+        b.push(b'\n');
+        self.tx.send(b).unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let id = self.id;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let text = String::from_utf8(self.out.0.lock().unwrap().clone()).unwrap();
+            for l in text.lines().skip(self.seen) {
+                self.seen += 1;
+                let v: Value = serde_json::from_str(l).unwrap();
+                if v["id"] == id {
+                    return v;
+                }
+            }
+            assert!(Instant::now() < end, "no answer to {method}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The raw `result` of a tool call.
+    fn raw(&mut self, name: &str, args: Value) -> Value {
+        let r = self.request("tools/call", json!({"name": name, "arguments": args}));
+        assert!(r["error"].is_null(), "{name}: {r}");
+        r["result"].clone()
+    }
+
+    /// A tool call that must succeed: the JSON of its one text content.
+    fn ok(&mut self, name: &str, args: Value) -> Value {
+        let r = self.raw(name, args);
+        assert_eq!(r["isError"], false, "{name}: {r}");
+        let text = r["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{name}: {text}: {e}"))
+    }
+
+    /// A tool call that must fail: its text, after the error shape is validated.
+    fn err(&mut self, name: &str, args: Value) -> String {
+        let r = self.raw(name, args);
+        assert_result(MCP_SCHEMA, Some("error_result"), &r, name);
+        r["content"][0]["text"].as_str().unwrap().to_owned()
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        let r = self.request("tools/list", json!({}));
+        r["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn opened(&self) -> usize {
+        self.opens.load(Ordering::SeqCst)
+    }
+}
+
+/// The rig's `RadioIo` with a counter of every opener it hands out.
+fn counted(rig: &Rig) -> (RadioIo, Arc<AtomicUsize>) {
+    let n = Arc::new(AtomicUsize::new(0));
+    let mut io = rig.io();
+    let mut stream = std::mem::replace(&mut io.stream, Box::new(|_, _| unreachable!()));
+    let k = n.clone();
+    io.stream = Box::new(move |p, set| {
+        k.fetch_add(1, Ordering::SeqCst);
+        stream(p, set)
+    });
+    if let Some(mut packet) = io.packet.take() {
+        let k = n.clone();
+        io.packet = Some(Box::new(move |set| {
+            k.fetch_add(1, Ordering::SeqCst);
+            packet(set)
+        }));
+    }
+    (io, n)
+}
+
+/// What a session ended with.
+struct Ended<T> {
+    code: u8,
+    err: String,
+    value: T,
+}
+
+/// Serve `mcp` with `flags` on the calling thread, with the rig behind it, while `script` drives the client.
+fn session<T: Send + 'static>(
+    rig: &Rig,
+    flags: &[&str],
+    script: impl FnOnce(&mut Client) -> T + Send + 'static,
+) -> Ended<T> {
+    let (tx, rx) = channel();
+    let out = Shared::default();
+    let (mut io, opens) = counted(rig);
+    let mut client = Client {
+        tx,
+        out: out.clone(),
+        seen: 0,
+        id: 0,
+        opens,
+    };
+    let thread = std::thread::spawn(move || {
+        let init = client.request(
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "t", "version": "0"}}),
+        );
+        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        assert_eq!(init["result"]["serverInfo"]["name"], "toykit", "{init}");
+        script(&mut client)
+    });
+    let mut argv = vec!["toykit".to_owned(), "mcp".to_owned()];
+    argv.extend(flags.iter().map(|x| (*x).to_owned()));
+    let mut err = Vec::new();
+    let code = rigpack_cli::mcp_with(
+        &PRODUCT,
+        &argv,
+        &mut io,
+        Box::new(ChanRead {
+            rx,
+            cur: Vec::new(),
+            pos: 0,
+        }),
+        Box::new(out),
+        &mut err,
+    );
+    let value = thread.join().unwrap();
+    Ended {
+        code,
+        err: String::from_utf8(err).unwrap(),
+        value,
+    }
+}
+
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn image_of(pack: &str, name: &str) -> String {
+    let doc = &scenario(pack, name)[0].0;
+    s(&conformance(doc["driver"]["image"].as_str().unwrap()))
+}
+
+fn dir_len(d: &Dir, name: &str) -> usize {
+    std::fs::read_dir(d.0.join(name)).unwrap().count()
+}
+
+/// The shape of a CLI result without the keys a tool adds.
+fn without(v: &Value, keys: &[&str]) -> Value {
+    let mut v = v.clone();
+    for k in keys {
+        v.as_object_mut().unwrap().remove(*k);
+    }
+    v
+}
+
+// ---- the tool tables ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn lists_the_tools_per_flag_set() {
+    let backup = Dir::new("mcp-list");
+    let b = backup.path("");
+    for flags in [vec![], vec!["--read-only"]] {
+        let rig = Rig::none();
+        let e = session(&rig, &flags, |c| {
+            let before = c.names();
+            c.err("file_detect", json!({"path": "/nonexistent/f"}));
+            let again = c.names();
+            assert_eq!(before, again);
+            before
+        });
+        assert_eq!(e.code, 0, "{}", e.err);
+        let mut want: Vec<String> = READ_ONLY.iter().map(|n| (*n).to_owned()).collect();
+        let mut got = e.value;
+        want.sort();
+        got.sort();
+        assert_eq!(got, want, "{flags:?}");
+    }
+    let rig = Rig::none();
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], |c| c.names());
+    assert_eq!(e.code, 0, "{}", e.err);
+    let mut want: Vec<String> = READ_ONLY.iter().map(|n| (*n).to_owned()).collect();
+    want.extend(["radio_write_plan".to_owned(), "radio_write".to_owned()]);
+    let mut got = e.value;
+    want.sort();
+    got.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn the_unregistered_tools_are_unknown_in_both_tiers() {
+    let backup = Dir::new("mcp-unknown");
+    let b = backup.path("");
+    for flags in [vec![], vec!["--allow-write", "--backup-dir", &b]] {
+        let rig = Rig::none();
+        let e = session(&rig, &flags, |c| {
+            for name in [
+                "spec_version",
+                "dict_lookup",
+                "channels_get",
+                "settings_set",
+                "radio_identify",
+                "radio_get_setting",
+                "radio_set_setting",
+            ] {
+                let r = c.request("tools/call", json!({"name": name, "arguments": {}}));
+                assert!(r["error"].is_object(), "{name}: {r}");
+            }
+            c.opened()
+        });
+        assert_eq!((e.code, e.value), (0, 0), "{}", e.err);
+    }
+}
+
+#[test]
+fn the_server_names_the_product_and_the_tier() {
+    let rig = Rig::none();
+    let e = session(&rig, &[], |c| {
+        c.request(
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "t", "version": "0"}}),
+        )["result"]
+            .clone()
+    });
+    let info = e.value;
+    assert_eq!(info["serverInfo"]["name"], "toykit");
+    assert_eq!(info["serverInfo"]["version"], "0.0.1");
+    let text = info["instructions"].as_str().unwrap();
+    assert!(text.contains("read-only") && !text.to_lowercase().contains("yaesu"));
+}
+
+// ---- the file tools ----------------------------------------------------------------------------------------------------
+
+fn region_keys(path: &str) -> Vec<String> {
+    let o = cli(&["dump", path, "no_such_region"]);
+    let list = o.err.split("are: ").nth(1).expect("the keys are listed");
+    list.trim().split(", ").map(str::to_owned).collect()
+}
+
+#[test]
+fn every_file_tool_equals_its_command_on_every_fixture() {
+    let mut fixtures: Vec<(String, String)> = Vec::new();
+    for (pack, exts) in PACKS {
+        for (name, path) in files(pack, exts) {
+            fixtures.push((format!("{pack}/{name}"), s(&path)));
+        }
+    }
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let work = Dir::new("mcp-files");
+        for (name, p) in &fixtures {
+            let o = cli(&["detect", "--json", p]);
+            let v = c.ok("file_detect", json!({"path": p}));
+            assert_result(MCP_SCHEMA, Some("file_detect"), &v, name);
+            assert_eq!(v, o.json_lines()[0], "{name}");
+
+            let o = cli(&["info", "--json", p]);
+            let v = c.ok("file_info", json!({"path": p}));
+            assert_result(MCP_SCHEMA, Some("file_info"), &v, name);
+            assert_eq!(v, o.json_lines()[0], "{name}");
+
+            let o = cli(&["check", "--json", p]);
+            let v = c.ok("file_check", json!({"path": p}));
+            assert_result(MCP_SCHEMA, Some("file_check"), &v, name);
+            assert_eq!(
+                without(&v, &["ok", "file"]),
+                without(&o.json_lines()[0], &["ok"]),
+                "{name}"
+            );
+            assert_eq!(v["ok"], o.code == 0, "{name}");
+            let v = c.ok("file_check", json!({"path": p, "strict": true}));
+            assert_result(MCP_SCHEMA, Some("file_check"), &v, name);
+
+            let v = c.ok("file_diff", json!({"old": p, "new": p}));
+            assert_result(MCP_SCHEMA, Some("file_diff"), &v, name);
+            assert_eq!(v["differs"], false);
+
+            for key in region_keys(p) {
+                let o = cli(&["dump", "--json", p, &key]);
+                let v = c.ok("file_dump", json!({"path": p, "region": key}));
+                assert_result(MCP_SCHEMA, Some("file_dump"), &v, &format!("{name} {key}"));
+                assert_eq!(v, o.json_lines()[0], "{name} {key}");
+                let d = cli(&["dump", "--decoded", "--json", p, &key]);
+                if d.code == 0 {
+                    let v = c.ok(
+                        "file_dump",
+                        json!({"path": p, "region": key, "decoded": true}),
+                    );
+                    assert_eq!(v, d.json_lines()[0], "{name} {key} decoded");
+                } else {
+                    c.err(
+                        "file_dump",
+                        json!({"path": p, "region": key, "decoded": true}),
+                    );
+                }
+            }
+
+            // export: text without an output, a new file with one; both formats
+            let v = c.ok("file_export", json!({"path": p}));
+            assert_result(MCP_SCHEMA, Some("file_export"), &v, name);
+            assert_eq!(v["format"], "yaml");
+            let tag = name.replace('/', "-");
+            let (doc, secrets) = (
+                work.path(&format!("{tag}.json")),
+                work.path(&format!("{tag}.sec")),
+            );
+            let v = c.ok(
+                "file_export",
+                json!({"path": p, "output": doc, "lossless": true, "secrets": secrets}),
+            );
+            assert_result(MCP_SCHEMA, Some("file_export"), &v, name);
+            let want = cli(&[
+                "export",
+                p,
+                "--lossless",
+                "-o",
+                &work.path(&format!("{tag}.cli.json")),
+            ]);
+            assert_eq!(want.code, 0);
+            assert_eq!(v["bytes"], work.get(&format!("{tag}.json")).len());
+            let yml = work.path(&format!("{tag}.yaml"));
+            let v = c.ok(
+                "file_export",
+                json!({"path": p, "output": yml, "format": "yaml"}),
+            );
+            assert_result(MCP_SCHEMA, Some("file_export"), &v, name);
+
+            // import of the lossless export gives the fixture bytes
+            let built = work.path(&format!("{tag}.bin"));
+            let mut a = json!({"document": doc, "output": built});
+            if work.has(&format!("{tag}.sec")) {
+                a["secrets"] = json!(secrets);
+            }
+            let v = c.ok("file_import", a);
+            assert_result(MCP_SCHEMA, Some("file_import"), &v, name);
+            assert_eq!(
+                work.get(&format!("{tag}.bin")),
+                std::fs::read(p).unwrap(),
+                "{name}"
+            );
+            assert_eq!(v["output"], built);
+        }
+        // convert: a recorded case
+        let case = conformance("toyclone/convert/container_to_image_defaults");
+        let out = work.path("converted.bin");
+        let v = c.ok(
+            "convert",
+            json!({"input": s(&case.join("source.tcx")), "to_pack": "toyclone", "to": "tc_image",
+                   "model": "TC1A", "param": ["model=TC1A"], "output": out}),
+        );
+        assert_result(MCP_SCHEMA, Some("convert"), &v, "convert");
+        assert_eq!(
+            work.get("converted.bin"),
+            std::fs::read(case.join("expected.bin")).unwrap()
+        );
+        fixtures.len()
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(e.value >= 10);
+}
+
+#[test]
+fn a_file_that_is_not_recognised_gives_the_commands_diagnostic() {
+    let d = Dir::new("mcp-unrecognised");
+    std::fs::write(d.0.join("junk"), b"not a radio file").unwrap();
+    let junk = d.path("junk");
+    let diag = cli(&["detect", "--json", &junk]).err.trim().to_owned();
+    assert!(!diag.is_empty());
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let t = c.err("file_detect", json!({"path": junk}));
+        assert_eq!(t, diag);
+        // a value that starts with a dash is a value, not an option
+        let t = c.err("file_detect", json!({"path": "--live"}));
+        assert!(
+            t.contains("--live") && !t.contains("unexpected argument"),
+            "{t}"
+        );
+        // a bad argument runs nothing
+        for bad in [
+            json!({"path": 1}),
+            json!({}),
+            json!({"path": "p", "extra": true}),
+        ] {
+            let r = c.raw("file_detect", bad);
+            assert_eq!(r["isError"], true);
+        }
+    });
+    assert_eq!(e.code, 0);
+}
+
+#[test]
+fn a_tool_that_writes_a_document_refuses_an_existing_output_without_force() {
+    let d = Dir::new("mcp-force");
+    let src = s(&files("toyclone", &["tcimg"])[0].1);
+    std::fs::write(d.0.join("out.json"), b"keep").unwrap();
+    std::fs::create_dir(d.0.join("dir")).unwrap();
+    let (out, dir) = (d.path("out.json"), d.path("dir"));
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let t = c.err("file_export", json!({"path": src, "output": out}));
+        assert!(t.contains("exists already"), "{t}");
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep");
+        let t = c.err(
+            "file_export",
+            json!({"path": src, "output": dir, "force": true}),
+        );
+        assert!(t.contains("is a directory"), "{t}");
+        let v = c.ok(
+            "file_export",
+            json!({"path": src, "output": out, "force": true}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_export"), &v, "export");
+        assert_ne!(std::fs::read(&out).unwrap(), b"keep");
+        let t = c.err("file_import", json!({"document": out, "output": out}));
+        assert!(t.contains("exists already"), "{t}");
+        let t = c.err(
+            "convert",
+            json!({"input": src, "to_pack": "toyclone", "to": "tc_image", "output": out}),
+        );
+        assert!(t.contains("exists already"), "{t}");
+    });
+    assert_eq!(e.code, 0);
+}
+
+// ---- the radio tools ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn radio_list_ports_and_radio_read_go_through_the_cli_on_the_fakes() {
+    let d = Dir::new("mcp-read");
+    let mut rig = Rig::new(
+        transcripts("toyclone", "success")[..1].to_vec(),
+        transcripts("toypacket", "success")[..1].to_vec(),
+    );
+    rig.ports = vec!["/dev/fake".to_owned()];
+    let tp_model =
+        tp_identity(&std::fs::read(conformance("toypacket/proto/radio_normal.tpimg")).unwrap())
+            .unwrap()
+            .model;
+    let (tc_out, tp_out) = (d.path("tc.img"), d.path("tp.img"));
+    let e = session(&rig, &[], move |c| {
+        let ports = c.ok("radio_list_ports", json!({}));
+        assert_result(MCP_SCHEMA, Some("radio_list_ports"), &ports, "ports");
+        assert_eq!(ports["ports"][0]["name"], "/dev/fake");
+        let none = c.err(
+            "radio_read",
+            json!({"radio": "nope", "model": "m", "output": "/nonexistent/out"}),
+        );
+        assert!(!none.is_empty());
+        assert_eq!(c.opened(), 0);
+        let v = c.ok(
+            "radio_read",
+            json!({"radio": "toyclone", "model": "TC1A", "port": "/dev/fake", "output": tc_out}),
+        );
+        assert_result(MCP_SCHEMA, Some("radio_read"), &v, "read tc");
+        let v = c.ok(
+            "radio_read",
+            json!({"radio": "toypacket", "model": tp_model, "output": tp_out}),
+        );
+        assert_result(MCP_SCHEMA, Some("radio_read"), &v, "read tp");
+        // the output is new: a second read to the same path is refused
+        let t = c.err(
+            "radio_read",
+            json!({"radio": "toypacket", "model": tp_model, "output": tp_out}),
+        );
+        assert!(t.contains("exists already"));
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(
+        d.get("tc.img"),
+        std::fs::read(conformance("toyclone/files/image_a_basic.tcimg")).unwrap()
+    );
+    assert_eq!(
+        d.get("tp.img"),
+        std::fs::read(conformance("toypacket/proto/radio_normal.tpimg")).unwrap()
+    );
+    assert!(rig
+        .sent()
+        .iter()
+        .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+}
+
+// ---- the write tier ----------------------------------------------------------------------------------------------------
+
+fn write_session(pack: &str, rig: &Rig, backup: &Dir) -> Ended<()> {
+    let image = image_of(pack, "success");
+    let bytes = std::fs::read(&image).unwrap();
+    let want_sha = sha(&bytes);
+    let b = backup.path("bk");
+    let port = if pack == "toyclone" {
+        Some("/dev/fake")
+    } else {
+        None
+    };
+    let dir = backup.0.join("bk");
+    session(rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let mut plan_args = json!({"file": image});
+        if let Some(p) = port {
+            plan_args["port"] = json!(p);
+        }
+        let plan = c.ok("radio_write_plan", plan_args);
+        assert_result(MCP_SCHEMA, Some("radio_write_plan"), &plan, "plan");
+        assert_eq!(plan["token_valid_seconds"], 600);
+        assert_eq!(plan["file_sha256"], want_sha);
+        assert_eq!(c.opened(), 0, "a plan opens nothing");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        assert!(token.len() >= 32 && token.chars().all(|ch| ch.is_ascii_hexdigit()));
+        let done = c.ok("radio_write", json!({"token": token}));
+        assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+        assert_eq!(done["kind"], "written");
+        let opened = c.opened();
+        assert!(opened > 0);
+        assert!(
+            std::fs::read_dir(&dir).unwrap().count() > 0,
+            "a backup was kept"
+        );
+        // the token is single use: a second try opens nothing
+        let again = c.err("radio_write", json!({"token": token}));
+        assert!(again.contains("unknown plan token"), "{again}");
+        assert_eq!(c.opened(), opened);
+    })
+}
+
+#[test]
+fn a_toyclone_plan_then_write_succeeds_on_the_fake_radio() {
+    let backup = Dir::new("mcp-write-tc");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let e = write_session("toyclone", &rig, &backup);
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(!rig.sent().is_empty());
+    assert!(!e.err.contains("token"));
+}
+
+#[test]
+fn a_toypacket_plan_then_write_succeeds_on_the_fake_packet_radio() {
+    let backup = Dir::new("mcp-write-tp");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let rig = Rig::new(vec![], transcripts("toypacket", "success"));
+    let e = write_session("toypacket", &rig, &backup);
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(!rig.sent().is_empty());
+}
+
+#[test]
+fn every_write_tool_is_refused_before_any_frame_reaches_the_transport() {
+    let backup = Dir::new("mcp-refuse");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let work = Dir::new("mcp-refuse-work");
+    let image = image_of("toyclone", "success");
+    let copy = work.path("img.bin");
+    std::fs::copy(&image, &copy).unwrap();
+    let junk = work.path("junk");
+    std::fs::write(&junk, b"not an image").unwrap();
+    let rig = Rig::new(
+        transcripts("toyclone", "success"),
+        transcripts("toypacket", "success"),
+    );
+    let bk = backup.0.join("bk");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        // no plan: an unknown token
+        let t = c.err(
+            "radio_write",
+            json!({"token": "0123456789abcdef0123456789abcdef"}),
+        );
+        assert!(t.contains("unknown plan token"));
+        // a plan the dry run refuses issues no token
+        for bad in [
+            json!({"file": junk, "radio": "toyclone"}),
+            json!({"file": junk}),
+            json!({"file": "/nonexistent/img"}),
+            json!({"file": image, "radio": "nope"}),
+            json!({"file": image, "port": ""}),
+        ] {
+            let t = c.err("radio_write_plan", bad);
+            assert!(t.contains("Nothing was opened or sent"), "{t}");
+        }
+        // a used token, and a token whose file changed
+        let plan = c.ok(
+            "radio_write_plan",
+            json!({"file": copy, "port": "/dev/fake"}),
+        );
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        let mut bytes = std::fs::read(&copy).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        std::fs::write(&copy, &bytes).unwrap();
+        let t = c.err("radio_write", json!({"token": token}));
+        assert!(t.contains("has changed since the plan"), "{t}");
+        let t = c.err("radio_write", json!({"token": token}));
+        assert!(t.contains("unknown plan token"), "{t}");
+        assert_eq!(c.opened(), 0, "no opener was called");
+        assert_eq!(
+            std::fs::read_dir(&bk).unwrap().count(),
+            0,
+            "no backup was made"
+        );
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(rig.opens(), 0);
+    assert!(rig.sent().is_empty());
+}
+
+#[test]
+fn on_a_read_only_server_the_write_tools_are_unknown_and_nothing_opens() {
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let image = image_of("toyclone", "success");
+    let e = session(&rig, &[], move |c| {
+        for (name, a) in [
+            ("radio_write_plan", json!({"file": image})),
+            ("radio_write", json!({"token": "x"})),
+        ] {
+            let r = c.request("tools/call", json!({"name": name, "arguments": a}));
+            assert!(r["error"].is_object(), "{name}: {r}");
+        }
+    });
+    assert_eq!(e.code, 0);
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+}
+
+#[test]
+fn a_driver_refusal_in_the_live_write_is_a_tool_error_and_the_token_is_gone() {
+    let backup = Dir::new("mcp-driver-refusal");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let rig = Rig::new(
+        scenario("toyclone", "model_mismatch")
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect(),
+        vec![],
+    );
+    let image = image_of("toyclone", "model_mismatch");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let plan = c.ok(
+            "radio_write_plan",
+            json!({"file": image, "port": "/dev/fake"}),
+        );
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        let t = c.err("radio_write", json!({"token": token}));
+        assert!(t.contains("exit code 4"), "{t}");
+        let again = c.err("radio_write", json!({"token": token}));
+        assert!(again.contains("unknown plan token"));
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn at_most_16_plans_wait_and_the_17th_is_refused() {
+    let backup = Dir::new("mcp-plans");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let image = image_of("toypacket", "success");
+    let rig = Rig::new(vec![], transcripts("toypacket", "success"));
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let mut tokens = Vec::new();
+        for _ in 0..16 {
+            let p = c.ok("radio_write_plan", json!({"file": image}));
+            tokens.push(p["plan_token"].as_str().unwrap().to_owned());
+        }
+        let distinct: std::collections::BTreeSet<_> = tokens.iter().collect();
+        assert_eq!(distinct.len(), 16);
+        let t = c.err("radio_write_plan", json!({"file": image}));
+        assert!(t.contains("16 plans wait"), "{t}");
+        assert_eq!(c.opened(), 0);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(dir_len(&backup, "bk"), 0);
+}
+
+#[test]
+fn the_flag_checks_refuse_with_2_and_open_nothing() {
+    let d = Dir::new("mcp-flags");
+    let file = d.path("a-file");
+    std::fs::write(&file, b"x").unwrap();
+    let dir = d.0.display().to_string();
+    for flags in [
+        vec!["--allow-write"],
+        vec!["--backup-dir", &dir],
+        vec!["--read-only", "--allow-write", "--backup-dir", &dir],
+        vec!["--allow-write", "--backup-dir", &file],
+        vec!["--allow-operate"],
+    ] {
+        let rig = Rig::none();
+        let mut argv = vec!["toykit".to_owned(), "mcp".to_owned()];
+        argv.extend(flags.iter().map(|x| (*x).to_owned()));
+        let mut err = Vec::new();
+        let code = rigpack_cli::mcp_with(
+            &PRODUCT,
+            &argv,
+            &mut rig.io(),
+            Box::new(std::io::empty()),
+            Box::new(Shared::default()),
+            &mut err,
+        );
+        assert_eq!(code, 2, "{flags:?}");
+        assert!(!err.is_empty());
+        assert_eq!(rig.opens(), 0);
+    }
+}

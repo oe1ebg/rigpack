@@ -32,5 +32,10 @@ nusb = { version = "=0.2.9", default-features = false }
 # argument description of the extension point is rigpack-cli's own: no clap type is public
 clap = { version = "=4.6.7", features = ["derive"] }
 
+# the MCP server of rigpack-cli (owner-approved as jayt-approved crates, ADR 0021). Used by rigpack-cli only; no rmcp
+# or tokio type is public
+rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"

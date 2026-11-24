@@ -217,12 +217,12 @@ shell-layer seed (R12, channels and settings get/set).
 
 The result and binding-API schemas of jayt, generalised (SPEC R3, R12), and the structure of its command line (SPEC
 R13). Part 1 of K3 is the schemas and the binding API dictionary; part 2 is the CLI library `rigpack-cli` with the file
-subcommands; part 3 is its radio subcommands `ports`, `read`, `write` and `capture decode`. The bindings, `identify`, the
-MCP server and the UI follow.
+subcommands; part 3 is its radio subcommands `ports`, `read`, `write` and `capture decode`; part 4 is its MCP server (five
+files). The bindings, `identify` and the UI follow.
 
 - **Source:** jayt at commit `a781aa1`.
 - **Method:** the factory's seed-source input, read-only: read-only copies of the jayt files at that commit (nine
-  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2, eight files of `crates/jayt-cli` in part 3). No history was copied and no jayt
+  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2, eight files of `crates/jayt-cli` in part 3, five files of `crates/jayt-cli` in part 4). No history was copied and no jayt
   tree was written. Only the shape of each file was kept. The schemas were rewritten around
   the kit's own results (`rigpack-codec`, `rigpack-io`); each has `x-schema-version` 0.1.0 and a row in
   `spec/schema/versions.json`.
@@ -243,7 +243,7 @@ MCP server and the UI follow.
 | `crates/jayt-cli/Cargo.toml` | `crates/rigpack-cli/Cargo.toml` | A library crate (no binary, `publish = false`) with an `integration` feature. It depends on `rigpack-spec`, `rigpack-codec`, `serde_json` and `clap`, and on no transport crate. |
 | `crates/jayt-cli/src/main.rs` | `crates/rigpack-cli/src/lib.rs`, `crates/rigpack-cli/src/builtin.rs`, `crates/rigpack-cli/src/args.rs`, `crates/rigpack-cli/src/inspect.rs`, `crates/rigpack-cli/src/export_cmd.rs`, `crates/rigpack-cli/src/import_cmd.rs`, `crates/rigpack-cli/src/convert_cmd.rs`, `crates/rigpack-cli/src/verify.rs`, `crates/rigpack-cli/src/util.rs` | Only the shape was kept: `run(args, out, err) -> u8`, the subcommand set, the exit codes and the split between text and `--json` output. The file is rewritten around a static `Product` and the compiled `Kit`, with an extension point described in rigpack's own argument description (ADR 0019). Every file subcommand calls the kit's operations and prints exactly the kit result with `--json`; import and convert check before they write. |
 | `crates/jayt-cli/src/yaml_tests.rs` | `crates/rigpack-cli/src/tests.rs`, `crates/rigpack-cli/tests/integration/docs.rs` | The idea of testing the YAML form through the commands. The tests are new: unit tests make their inputs in memory from the synthetic packs; the integration tests compare the exports with the conformance sidecars. |
-| `crates/jayt-cli/tests/cli.rs` | `crates/rigpack-cli/tests/integration/read.rs`, `crates/rigpack-cli/tests/integration/extension.rs`, `crates/rigpack-cli/tests/integration/common.rs`, `crates/rigpack-cli/tests/integration/main.rs` | The shape of a test that runs the command line in process and checks the exit code and the streams. The tests run the library entry point over the synthetic fixtures; `identify` and `mcp` are checked as stubs. |
+| `crates/jayt-cli/tests/cli.rs` | `crates/rigpack-cli/tests/integration/read.rs`, `crates/rigpack-cli/tests/integration/extension.rs`, `crates/rigpack-cli/tests/integration/common.rs`, `crates/rigpack-cli/tests/integration/main.rs` | The shape of a test that runs the command line in process and checks the exit code and the streams. The tests run the library entry point over the synthetic fixtures; `identify` is checked as a stub and `mcp` by its flag checks. |
 | `crates/jayt-cli/tests/file_commands.rs` | `crates/rigpack-cli/tests/integration/convert.rs` | The idea of running the file subcommands over fixtures. The convert cases of `conformance/toyclone/convert/` replace the radio files. |
 | `crates/jayt-cli/src/radio_cmds.rs` | `crates/rigpack-cli/src/radio.rs`, `crates/rigpack-cli/src/capture_cmd.rs` | Only the shape: the commands `ports`, `read` and `capture decode`, the exit-code table of the driver errors and the opener for a run. A radio is a `RadioEntry` that a product declares for one compiled pack type, so the id and the driver functions come from the pack. The transports are a `RadioIo` value that a test passes through `run_with`. Port classes, hints and the per-radio options are left out. |
 | `crates/jayt-cli/src/radio_cmds/write.rs` | `crates/rigpack-cli/src/radio_write.rs` | The shape of the write command: a dry run by default, the refusal before any open, the report. A live write needs `--live` and `--backup-dir`; there is no typed confirmation and no radio allowlist. Every rule of the write is the driver's. |
@@ -253,10 +253,22 @@ MCP server and the UI follow.
 | `crates/jayt-cli/tests/radio.rs` | `crates/rigpack-cli/tests/integration/common.rs`, `crates/rigpack-cli/tests/integration/radio.rs` | The shape of a run that puts a fake radio behind the shell, here only through the Rust API `run_with` and `RadioIo`. |
 | `crates/jayt-cli/tests/write.rs` | `crates/rigpack-cli/tests/integration/radio.rs` | The shape of the live-write cases; the refusals come from the driver and the fake radios. |
 | `crates/jayt-cli/tests/no_test_hook.rs` | `crates/rigpack-cli/tests/no_test_hook.rs` | The idea of a test that shows the real command line has no test transport. It checks the built-in help and the source of the crate for what could open one. |
+| `crates/jayt-cli/src/mcp.rs` | `crates/rigpack-cli/src/mcp.rs` | The shape of the server: a hand-written tool table with closed input schemas and tier-prefixed descriptions, tools that run the command line in process with `--json`, and the output-file rule (a new file unless `force`). The tools are the file tools, `radio_list_ports` and `radio_read`; the product's own tools come through `Extension::mcp_tier`. The protocol runs on its own thread and the tools on the calling thread, on the one `RadioIo` that `mcp_with` lends. The server name, version and instructions come from the `Product`. |
+| `crates/jayt-cli/src/mcp_write.rs` | `crates/rigpack-cli/src/mcp_write.rs` | The write tier: `radio_write_plan` is a dry run that returns a single-use plan token, `radio_write` spends it. The plan table is rigpack's own (256-bit tokens from the standard library, 600 seconds, at most 16, bound to port, radio, sha256 and options). The live write runs the `write` command with the server's backup directory; the token is the confirmation. Write-tier extension tools use the same flow. |
+| `crates/jayt-cli/src/mcp_tests.rs` | `crates/rigpack-cli/src/mcp_tests.rs` | The idea of unit tests for the flags, the tool tables, the schemas and the argument checks. The tests are new and use no fixture. |
+| `crates/jayt-cli/src/mcp_write_tests.rs` | `crates/rigpack-cli/src/mcp_write_tests.rs` | The idea of unit tests for the plan table and the order of the checks of `radio_write`. The tests are new; a counting `RadioIo` shows that no refusal opens anything. |
+| `crates/jayt-cli/tests/mcp.rs` | `crates/rigpack-cli/tests/integration/mcp.rs` | The shape of a full stdio session. The sessions run in process through `mcp_with` over the synthetic fixtures and the fake radios of `conformance/`; every result is validated against the MCP result schema. |
 
 ### Left out
 
-- The MCP server (part 5c): `mcp` is parsed and returns exit code 2.
+- The lookup, channels and settings tools of the MCP server (`dict_lookup`, `dict_search`, `command_describe`,
+  `channels_get`, `settings_get`, `channels_set`, `channels_delete`, `settings_set`, `spec_version`): they are planned
+  with the document edit operations.
+- `radio_identify`: it waits for `Driver::identify`, like the `identify` subcommand.
+- `radio_get_setting`, `radio_get_channel` and `radio_set_setting`: they need per-radio reads and narrow writes that
+  rigpack does not have.
+- The seed's radio names, its live-write radio list, its model confirmation text and its menu-item tools.
+- `--allow-operate` of the seed's `mcp`: the server has two tiers only.
 - `identify`: it stays a stub that returns exit code 2 and opens nothing. It waits for a driver identity read
   (`Driver::identify` with a pack identify machine), which is a later order on the safety paths.
 - The radio-specific options of the seed's CLI (`--baud`, `--plan`, `--ex`, `--cat`, `--opt-in`) and the per-radio

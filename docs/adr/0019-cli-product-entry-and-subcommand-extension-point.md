@@ -1,6 +1,6 @@
 # 0019. CLI product entry and a subcommand extension point
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-24
 
 ## Context

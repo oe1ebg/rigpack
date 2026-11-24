@@ -1,0 +1,460 @@
+//! The write tier of `mcp` (SPEC R14, G3, ADR 0021, docs/SAFETY.md "Tiers"): `radio_write_plan` and `radio_write`. The
+//! tools exist only when the server was started with `--allow-write --backup-dir DIR`.
+//!
+//! How a write goes, in the order the code checks things:
+//!
+//! 1. **Plan.** `radio_write_plan` (or a write-tier extension tool) runs the dry run of the command line: for an image,
+//!    `write` on a private copy **without `--live`**. No port is opened and nothing is sent. A refusal is a tool error
+//!    and issues no token. A plan that passes gets a **plan token**: an opaque random value of 256 bits that the
+//!    server keeps in memory only. It is single use, valid for 600 seconds, at most 16 are open, and it is bound to
+//!    the port, the radio, the sha256 of the planned bytes and every write option.
+//! 2. **Write.** `radio_write {token}` checks in this order: the write tier is enabled; no other write runs (before the
+//!    token is taken, so a busy server does not burn a token); the token is taken out of the table, so it is gone
+//!    whether it is used, refused or expired; the planned file still has the sha256 of the plan. Then it runs the
+//!    live command on a private copy of the bytes it just hashed, with the server's own backup directory. **The token
+//!    is the confirmation.** The write's own rules (backup read, identity, size, firmware, gate, read-back) are the
+//!    driver's: this module runs the command line and adds no frame.
+//!
+//! A tool takes no backup directory and no confirmation: the schemas are closed, and the command line the tools build
+//! passes every value as `--option=value` and the file after `--`, so no value can become another option.
+
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasher, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, TryLockError};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::mcp::{
+    bo, ext_argv, failure, flag, opt_s, parse_out, path_hashes, props, req_s, st, Args, Ctx, Run,
+    Scratch, ToolDef,
+};
+use crate::OK;
+
+/// Tier text of the write tools.
+const WRITE: &str = "write, radio";
+/// How long a plan token stays valid.
+pub(crate) const TOKEN_LIFETIME: Duration = Duration::from_secs(600);
+/// At most this many plans wait for their write at the same time.
+pub(crate) const MAX_OPEN_PLANS: usize = 16;
+
+const NOTHING: &str = "Nothing was opened or sent.";
+
+/// The lowercase hex sha256 of `bytes`.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The names of the write tools, whether or not the tier is enabled (an extension may not use them).
+pub(crate) fn all_builtin_names() -> Vec<String> {
+    vec!["radio_write_plan".to_owned(), "radio_write".to_owned()]
+}
+
+/// Everything a write is bound to besides the port, the radio and the image.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct WriteOptions {
+    pub all_blocks: bool,
+}
+
+/// What a plan stands for.
+#[derive(Debug, Clone)]
+pub(crate) enum PlanKind {
+    /// A write of an image file.
+    Image {
+        port: Option<String>,
+        radio: String,
+        file: String,
+        sha256: String,
+        options: WriteOptions,
+    },
+    /// A write-tier extension tool: its name, its canonical arguments and the sha256 of each existing input file.
+    Ext {
+        tool: String,
+        argv: Vec<String>,
+        hashes: Vec<(String, String)>,
+    },
+}
+
+/// A plan that passed its dry run and waits for `radio_write`.
+#[derive(Debug, Clone)]
+pub(crate) struct Plan {
+    pub kind: PlanKind,
+    pub expires: Instant,
+}
+
+/// Why a token was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TokenError {
+    Unknown,
+    Expired,
+}
+
+/// The state of the write tier of a server: the backup directory, the open plans and the lock that lets one write run
+/// at a time. It lives in the server process only; nothing is stored.
+pub(crate) struct WriteTier {
+    pub backup_dir: PathBuf,
+    pub lifetime: Duration,
+    plans: Mutex<HashMap<String, Plan>>,
+    pub running: Mutex<()>,
+    counter: AtomicU64,
+}
+
+impl WriteTier {
+    pub(crate) fn new(backup_dir: PathBuf) -> WriteTier {
+        WriteTier::with_lifetime(backup_dir, TOKEN_LIFETIME)
+    }
+
+    pub(crate) fn with_lifetime(backup_dir: PathBuf, lifetime: Duration) -> WriteTier {
+        WriteTier {
+            backup_dir,
+            lifetime,
+            plans: Mutex::new(HashMap::new()),
+            running: Mutex::new(()),
+            counter: AtomicU64::new(0),
+        }
+    }
+
+    /// A new opaque token: sha256 over the hashes of two OS-seeded `RandomState`s, a counter, the time and the process.
+    pub(crate) fn token(&self) -> String {
+        let mut h = Sha256::new();
+        for _ in 0..4 {
+            let seeded = std::collections::hash_map::RandomState::new();
+            h.update(seeded.build_hasher().finish().to_le_bytes());
+        }
+        h.update(self.counter.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        h.update(now.to_le_bytes());
+        h.update(std::process::id().to_le_bytes());
+        hex(&h.finalize())
+    }
+
+    /// Keep a plan and return its token. Expired plans are dropped first.
+    pub(crate) fn issue(&self, kind: PlanKind) -> Result<String, String> {
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        plans.retain(|_, p| p.expires > now);
+        if plans.len() >= MAX_OPEN_PLANS {
+            return Err(format!(
+                "{MAX_OPEN_PLANS} plans wait for their write already; use or let expire one first (a plan token lives {} seconds). {NOTHING}",
+                self.lifetime.as_secs()
+            ));
+        }
+        let token = self.token();
+        plans.insert(
+            token.clone(),
+            Plan {
+                kind,
+                expires: now + self.lifetime,
+            },
+        );
+        Ok(token)
+    }
+
+    /// Take a plan out of the table: the token is single use, also when the plan then turns out to be expired.
+    pub(crate) fn take(&self, token: &str) -> Result<Plan, TokenError> {
+        let plan = self
+            .plans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(token)
+            .ok_or(TokenError::Unknown)?;
+        if plan.expires <= Instant::now() {
+            return Err(TokenError::Expired);
+        }
+        Ok(plan)
+    }
+
+    /// The number of plans that wait and have not expired.
+    #[cfg(test)]
+    pub(crate) fn open_plans(&self) -> usize {
+        let now = Instant::now();
+        self.plans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|p| p.expires > now)
+            .count()
+    }
+
+    /// The words of a refused token.
+    pub(crate) fn refusal(&self, e: &TokenError) -> String {
+        match e {
+            TokenError::Expired => format!(
+                "the plan token has expired (it lives {} seconds) and is now void; plan again. {NOTHING}",
+                self.lifetime.as_secs()
+            ),
+            TokenError::Unknown => format!(
+                "unknown plan token: a token is single use, so one that was used or refused before is gone; plan again. {NOTHING}"
+            ),
+        }
+    }
+}
+
+// ---- the tool table --------------------------------------------------------------------------------------------------
+
+pub(crate) fn tools() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: "radio_write_plan".to_owned(),
+            tier: WRITE,
+            about: "Plan a write of a radio image file: the dry run of the `write` command (the image must be of a radio of the product; every planned frame goes through the write-path gate). Opens no port and sends nothing. Returns the plan and a single-use plan token (valid 10 minutes, bound to the port, the radio, the sha256 of the file and every option), which radio_write needs.".to_owned(),
+            schema: props(
+                vec![
+                    ("port", st("Serial port of the radio (a packet radio needs none; radio_list_ports lists the ports).")),
+                    ("file", st("Path of the radio image to write (the raw image as radio_read saves it; found by content).")),
+                    ("radio", st("The radio id of the product (default: the one radio whose image this is).")),
+                    ("all_blocks", bo("Write every planned block, also those the backup says the radio already holds.")),
+                ],
+                &["file"],
+            ),
+            run: Run::Builtin(radio_write_plan),
+        },
+        ToolDef {
+            name: "radio_write".to_owned(),
+            tier: WRITE,
+            about: "Write the radio with the plan of a plan token from radio_write_plan or a write-tier tool; the token is the confirmation. Refused without a valid token (unknown, used, expired), when another write runs and when the file changed since the plan. Then the live flow of the `write` command: a full backup read into the server's backup directory, the identity and size checks, the write, the read-back and the comparison.".to_owned(),
+            schema: props(vec![("token", st("The plan token."))], &["token"]),
+            run: Run::Builtin(radio_write),
+        },
+    ]
+}
+
+// ---- helpers ---------------------------------------------------------------------------------------------------------
+
+fn tier<'a>(c: &Ctx<'a>) -> Result<&'a WriteTier, String> {
+    c.write
+        .ok_or_else(|| format!("the write tier is not enabled on this server. {NOTHING}"))
+}
+
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The radio of an image: the one named, or the only radio of the product that holds this image.
+fn resolve_radio(c: &Ctx, bytes: &[u8], given: Option<&str>) -> Result<String, String> {
+    let radios = c.product.radios;
+    if let Some(id) = given {
+        return if radios.iter().any(|r| r.id() == id) {
+            Ok(id.to_owned())
+        } else {
+            Err(format!("unknown radio {id:?}. {NOTHING}"))
+        };
+    }
+    let found: BTreeSet<&str> = radios
+        .iter()
+        .filter(|r| r.image_identity(bytes).is_some())
+        .map(|r| r.id())
+        .collect();
+    let mut it = found.into_iter();
+    match (it.next(), it.next()) {
+        (Some(one), None) => Ok(one.to_owned()),
+        _ => Err(format!(
+            "the file is not an image of exactly one radio of the product; name the radio. {NOTHING}"
+        )),
+    }
+}
+
+/// The command line of `write` for a plan. Every value goes in as `--option=value` and the file after `--`. With
+/// `live` it is the live write on the server's backup directory.
+pub(crate) fn write_argv(
+    port: Option<&str>,
+    radio: &str,
+    options: &WriteOptions,
+    live: Option<&Path>,
+    target: &str,
+) -> Vec<String> {
+    let mut v = vec!["write".to_owned()];
+    if let Some(p) = port {
+        v.push(format!("--port={p}"));
+    }
+    v.push(format!("--radio={radio}"));
+    if let Some(dir) = live {
+        v.push("--live".into());
+        v.push(format!("--backup-dir={}", dir.display()));
+    }
+    if options.all_blocks {
+        v.push("--all-blocks".into());
+    }
+    v.push("--".into());
+    v.push(target.to_owned());
+    v
+}
+
+/// A copy of the image in a private directory, for the command to read: the bytes that were hashed are the bytes used.
+fn private_copy(bytes: &[u8]) -> Result<(Scratch, String), String> {
+    let scratch = Scratch::new()?;
+    let path = scratch.file("target.bin");
+    std::fs::write(&path, bytes).map_err(|e| format!("{path}: {e}"))?;
+    Ok((scratch, path))
+}
+
+fn with_token(mut v: Value, token: String, lifetime: Duration) -> Value {
+    if !v.is_object() {
+        v = json!({ "result": v });
+    }
+    if let Some(m) = v.as_object_mut() {
+        m.insert("plan_token".into(), token.into());
+        m.insert("token_valid_seconds".into(), lifetime.as_secs().into());
+    }
+    v
+}
+
+// ---- plan ------------------------------------------------------------------------------------------------------------
+
+fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let tier = tier(c)?;
+    let file = req_s(a, "file")?;
+    let port = opt_s(a, "port").map(str::to_owned);
+    if port.as_deref().is_some_and(|p| p.trim().is_empty()) {
+        return Err(format!(
+            "`port` is empty: name the serial port (radio_list_ports lists them). {NOTHING}"
+        ));
+    }
+    let bytes = read_file(file).map_err(|e| format!("{e}. {NOTHING}"))?;
+    let sha256 = sha256_hex(&bytes);
+    let radio = resolve_radio(c, &bytes, opt_s(a, "radio"))?;
+    let options = WriteOptions {
+        all_blocks: flag(a, "all_blocks"),
+    };
+    let (_scratch, copy) = private_copy(&bytes)?;
+    let ran = c.cli(&write_argv(port.as_deref(), &radio, &options, None, &copy));
+    if ran.code != OK {
+        return Err(format!(
+            "{}. {NOTHING}",
+            failure(&ran).replace(&copy, file).trim_end_matches('.')
+        ));
+    }
+    let plan = parse_out(&ran.out);
+    if plan.get("kind").and_then(Value::as_str) != Some("dry-run") {
+        return Err(format!(
+            "the dry run did not complete, so there is no plan to write: {}. {NOTHING}",
+            ran.out.trim()
+        ));
+    }
+    let token = tier.issue(PlanKind::Image {
+        port,
+        radio,
+        file: file.to_owned(),
+        sha256: sha256.clone(),
+        options,
+    })?;
+    let mut v = with_token(plan, token, tier.lifetime);
+    if let Some(m) = v.as_object_mut() {
+        m.insert("file_sha256".into(), sha256.into());
+    }
+    Ok(v)
+}
+
+/// A call of a write-tier extension tool: its dry run, and when that passes, a plan token.
+pub(crate) fn ext_plan(c: &mut Ctx, index: usize, a: &Args) -> Result<Value, String> {
+    let tier = tier(c)?;
+    let e = c.product.extensions[index];
+    let spec = e.command();
+    let argv = ext_argv(spec, a);
+    let hashes = path_hashes(spec, a).map_err(|e| format!("{e}. {NOTHING}"))?;
+    let mut line = vec![spec.name.to_owned()];
+    line.extend(argv.iter().cloned());
+    let ran = c.cli(&line);
+    if ran.code != OK {
+        return Err(format!(
+            "{}. {NOTHING}",
+            failure(&ran).trim_end_matches('.')
+        ));
+    }
+    let token = tier.issue(PlanKind::Ext {
+        tool: spec.name.to_owned(),
+        argv,
+        hashes,
+    })?;
+    Ok(with_token(parse_out(&ran.out), token, tier.lifetime))
+}
+
+// ---- write -----------------------------------------------------------------------------------------------------------
+
+fn radio_write(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    // (1) the write tier is enabled
+    let tier = tier(c)?;
+    let token = req_s(a, "token")?;
+    // (2) one write at a time on this server; checked before the token is taken, so a busy server does not burn a token
+    let _running = match tier.running.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            return Err(format!(
+                "another write is running on this server; wait for it to end. {NOTHING}"
+            ))
+        }
+    };
+    // (3) from here the token is gone, whatever happens next
+    let plan = tier.take(token).map_err(|e| tier.refusal(&e))?;
+    match plan.kind {
+        PlanKind::Image {
+            port,
+            radio,
+            file,
+            sha256,
+            options,
+        } => {
+            // (4) the file is the planned one
+            let bytes =
+                read_file(&file).map_err(|e| format!("{e}; the plan token is void. {NOTHING}"))?;
+            if sha256_hex(&bytes) != sha256 {
+                return Err(format!(
+                    "{file} has changed since the plan (its sha256 is not the planned one); the plan token is void, plan again. {NOTHING}"
+                ));
+            }
+            // (5) the live write, on a copy of the bytes just hashed
+            let (_scratch, copy) = private_copy(&bytes)?;
+            let ran = c.cli(&write_argv(
+                port.as_deref(),
+                &radio,
+                &options,
+                Some(&tier.backup_dir),
+                &copy,
+            ));
+            if ran.code != OK {
+                return Err(format!(
+                    "{} (exit code {})",
+                    failure(&ran).replace(&copy, &file),
+                    ran.code
+                ));
+            }
+            Ok(parse_out(&ran.out))
+        }
+        PlanKind::Ext { tool, argv, hashes } => {
+            for (path, planned) in &hashes {
+                let now = read_file(path)
+                    .map_err(|e| format!("{e}; the plan token is void. {NOTHING}"))?;
+                if &sha256_hex(&now) != planned {
+                    return Err(format!(
+                        "{path} has changed since the plan (its sha256 is not the planned one); the plan token is void, plan again. {NOTHING}"
+                    ));
+                }
+            }
+            let mut line = vec![
+                tool,
+                "--live".to_owned(),
+                format!("--backup-dir={}", tier.backup_dir.display()),
+            ];
+            line.extend(argv);
+            let ran = c.cli(&line);
+            if ran.code != OK {
+                return Err(format!("{} (exit code {})", failure(&ran), ran.code));
+            }
+            Ok(parse_out(&ran.out))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "mcp_write_tests.rs"]
+mod tests;

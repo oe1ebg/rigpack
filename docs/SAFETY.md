@@ -250,6 +250,8 @@ they do.
 
 The MCP server is `--read-only` by default. A write tool refuses before any frame reaches the transport when a precondition is missing.
 
+**MCP tiers (ADR 0021).** The read-only tier has the file tools, `radio_list_ports` and `radio_read`; every tool runs the CLI in process, so it passes the same gates. The write tier (`--allow-write --backup-dir DIR`, both needed) adds `radio_write_plan` and `radio_write`. A plan is a dry run: no port is opened and nothing is sent. A plan that passes gets a plan token: an opaque random value of at least 128 bits, kept in server memory only, never written to a file or a log, single use, valid for 600 seconds, at most 16 open at a time, and bound to the port, the radio, the sha256 of the planned bytes and every write option. `radio_write` checks in this order: the write tier is enabled; no other write is running (before the token is taken, so a busy server does not burn a token); the token is taken out of the table, so it is gone whether it is used, refused or expired; the planned file still has the sha256 of the plan. Only then does it run the live `write` on a private copy of the hashed bytes, with the server's own backup directory. The tools take no backup directory and no confirmation: the token is the confirmation. No environment variable, tool argument or client message adds a tool, changes a tier or selects a transport.
+
 ## Live sessions
 
 Log every session against a real radio here: date, radio, what was sent, outcome. rigpack itself has no live session yet.

@@ -5,8 +5,10 @@
 //!   operations of `rigpack-codec` on the product's compiled [`Kit`]. Without `--json` they print text. With
 //!   `--json` the output is exactly the kit's result value, as `spec/schema/` defines it.
 //! * The radio subcommands `ports`, `read`, `write` and `capture decode` run through the public driver of
-//!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020). `identify` and `mcp` are parsed and
-//!   return [`NOT_IMPLEMENTED`]: `identify` waits for a driver identity read.
+//!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020). `identify` is parsed and returns
+//!   [`NOT_IMPLEMENTED`]: it waits for a driver identity read.
+//! * `mcp` serves MCP on stdin and stdout (R14): read-only by default, with `--allow-write --backup-dir DIR` also the
+//!   write tier with plan tokens. [`mcp_with`] serves on byte streams the caller gives.
 //! * A radio session is dry-run by default. A live write needs `--live` and `--backup-dir`. The shell builds no
 //!   frame and runs no session loop of its own. Tests reach the transports only through the Rust API
 //!   [`run_with`] and [`RadioIo`]; no option and no environment variable selects a fake.
@@ -23,6 +25,8 @@ mod convert_cmd;
 mod export_cmd;
 mod import_cmd;
 mod inspect;
+mod mcp;
+mod mcp_write;
 mod progress;
 mod radio;
 mod radio_write;
@@ -35,6 +39,7 @@ use std::process::ExitCode;
 use rigpack_codec::Kit;
 
 pub use args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values, REST};
+pub use mcp::McpTier;
 pub use radio::{PacketMaker, RadioEntry, RadioIo, StreamMaker};
 
 /// Success.
@@ -58,6 +63,13 @@ pub trait Extension: Sync {
     fn command(&self) -> &CommandSpec;
     /// Run the subcommand and return its exit code.
     fn run(&self, call: &mut Call) -> u8;
+    /// The tier of the subcommand as an MCP tool, or `None` (the default) when it is not offered over MCP. The tool's
+    /// name is the command name and its closed input schema is generated from the [`CommandSpec`]. A
+    /// [`McpTier::Write`] tool must declare the flag `live` and the option `backup-dir`; a [`McpTier::ReadOnly`] tool
+    /// must declare neither (ADR 0021).
+    fn mcp_tier(&self) -> Option<McpTier> {
+        None
+    }
 }
 
 /// What an extension gets: the kit, the global `--json` flag, its parsed values and the two output streams.
@@ -102,7 +114,29 @@ pub fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    builtin::run(product, args, io, out, err)
+    builtin::run(product, args, io, out, err, None)
+}
+
+/// Serve the `mcp` subcommand of `args` (the first element is the program name, then `mcp` and its flags) on the byte
+/// streams `input` and `output`, with the tools running on `io` on the calling thread (ADR 0021). Returns when the
+/// input closes: [`OK`], or the exit code of the refusal (a usage error is [`NOT_IMPLEMENTED`], before anything is read).
+/// A test drives a full session in process and puts fake radios behind it; no option selects a transport.
+pub fn mcp_with(
+    product: &Product,
+    args: &[String],
+    io: &mut RadioIo,
+    input: Box<dyn std::io::Read + Send>,
+    output: Box<dyn std::io::Write + Send>,
+    err: &mut dyn Write,
+) -> u8 {
+    builtin::run(
+        product,
+        args,
+        io,
+        &mut std::io::sink(),
+        err,
+        Some((input, output)),
+    )
 }
 
 /// Run the process arguments of `product` on the real stdout and stderr.
