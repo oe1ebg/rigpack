@@ -8,7 +8,7 @@
   "requirement_pattern": "[RGK][0-9]+[a-z]?",
   "required_tools": ["just", "uv", "cargo", "pnpm"],
   "checks": [
-    {"id": "unit", "argv": ["tools/ci.sh"], "timeout_seconds": 3600},
+    {"id": "unit", "argv": ["tools/ci.sh"], "timeout_seconds": 1200},
     {"id": "coverage", "argv": ["tools/ci.sh", "--integration", "--coverage"], "timeout_seconds": 3600}
   ],
   "qa_allowed_executables": ["python3", "uv", "cargo", "pnpm", "just"],
