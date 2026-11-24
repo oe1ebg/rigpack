@@ -161,11 +161,39 @@ pub struct Rig {
     /// The serial line paths the shell asked an opener for.
     pub asked: Rc<RefCell<Vec<String>>>,
     pub listed: Rc<Cell<usize>>,
+    /// The data base the run reports (ADR 0022): a folder of the rig's own, or an error a test sets.
+    pub data_base: Rc<RefCell<Result<PathBuf, String>>>,
+    base_dir: Rc<Dir>,
 }
 
 impl Rig {
+    /// The folder the product's default backups go to under the rig's data base: `<base>/toykit/backups`.
+    pub fn default_backups(&self) -> PathBuf {
+        self.base().join("toykit").join("backups")
+    }
+
+    /// The rig's data base.
+    pub fn base(&self) -> PathBuf {
+        self.base_dir.0.join("base")
+    }
+
+    /// The run finds no data folder: it reports this error.
+    pub fn no_data_base(&self, message: &str) {
+        *self.data_base.borrow_mut() = Err(message.to_owned());
+    }
+
+    /// The run's data base is `path`.
+    pub fn set_data_base(&self, path: PathBuf) {
+        *self.data_base.borrow_mut() = Ok(path);
+    }
+
     pub fn new(stream: Vec<Transcript>, packet: Vec<Transcript>) -> Rig {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base_dir = Rc::new(Dir::new(&format!("rig-base-{n}")));
         Rig {
+            data_base: Rc::new(RefCell::new(Ok(base_dir.0.join("base")))),
+            base_dir,
             stream: Rc::new(RefCell::new(FakeOpener::new(stream))),
             packet: Rc::new(RefCell::new(FakePacketOpener::new(packet))),
             ports: Vec::new(),
@@ -201,6 +229,7 @@ impl Rig {
             (self.stream.clone(), self.asked.clone(), self.listed.clone());
         let ports = self.ports.clone();
         let packet = self.packet.clone();
+        let data_base = self.data_base.clone();
         let maker: rigpack_cli::PacketMaker = if self.usb {
             Some(Box::new(move |_| {
                 Box::new(SharedPacket(packet.clone())) as Box<dyn PacketOpener>
@@ -221,6 +250,7 @@ impl Rig {
             clock: Box::new(NoClock),
             progress_out: None,
             progress_terminal: false,
+            data_base: Box::new(move || data_base.borrow().clone()),
         }
     }
 

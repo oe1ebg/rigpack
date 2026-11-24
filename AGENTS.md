@@ -59,7 +59,7 @@ docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 - A frame reaches a transport only as a value that the gate created. The read path admits only the pack's `read_allowlist`. The write path admits its `write_set` plus the read path. `deny` wins.
 - Every radio session runs on the one public loop `rigpack_io::run_session`. There is no second loop.
 - A pack's id comes only from `GatePack::ID`, never from a caller.
-- Dry run is the default. A live write needs an explicit flag and a backup directory. A full backup is read before every write. The write is refused on a model, image-size or firmware mismatch. The driver reads back and compares after every write.
+- Dry run is the default. A live write needs an explicit live flag. A full backup is read before every write and stored in the folder the user names or in the product's default backup folder, which must accept files (otherwise the write is refused). The write is refused on a model, image-size or firmware mismatch. The driver reads back and compares after every write.
 - Nothing at run time may widen a gate. Widening a rule is a change in the product's spec and needs the owner's approval in that repository. Changing an invariant or the gate semantics needs the owner's approval here.
 - CI never talks to a radio. It uses the fake radios in `conformance/`. A live session against a real radio needs the owner's go in that session.
 

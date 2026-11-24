@@ -12,7 +12,6 @@ use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use rigpack_io::capture::Tap;
@@ -25,6 +24,7 @@ use rigpack_io::{
 use rigpack_proto::{DriverPack, GatePath, Identity, Protocol, TransportSettings, UsbSettings};
 use serde_json::Value;
 
+use crate::backup_dir;
 use crate::progress::{Progress, ProgressLine};
 use crate::util::line;
 use crate::{Call, FAILED, NOT_IMPLEMENTED, OK, REFUSED, WRITTEN_DIFFERENT};
@@ -245,6 +245,9 @@ pub struct RadioIo {
     pub progress_out: Option<Box<dyn Write>>,
     /// Is the progress stream a terminal?
     pub progress_terminal: bool,
+    /// The data base of the user, under which the product's default backup folder lies (ADR 0022). A test supplies
+    /// a folder of its own or an error here; no option and no environment variable does.
+    pub data_base: Box<dyn FnMut() -> std::result::Result<PathBuf, String>>,
 }
 
 impl RadioIo {
@@ -259,6 +262,7 @@ impl RadioIo {
             clock: Box::new(SystemClock),
             progress_out: Some(Box::new(std::io::stderr())),
             progress_terminal: std::io::stderr().is_terminal(),
+            data_base: Box::new(crate::backup_dir::system_data_base),
         }
     }
 }
@@ -638,21 +642,6 @@ pub(crate) fn openers(
     }
 }
 
-/// A directory for a backup when `--backup-dir` is not given: a fresh one under the system temp directory.
-pub(crate) fn fresh_backup_dir() -> std::io::Result<PathBuf> {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "rigpack-backup-{}-{stamp}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
 /// A path that exists may be overwritten only with the force flag: a message and `Err(1)` otherwise.
 pub(crate) fn overwrite_ok(call: &mut Call, path: &str, force: bool, flag: &str) -> Result<()> {
     if Path::new(path).exists() && !force {
@@ -665,13 +654,13 @@ pub(crate) fn overwrite_ok(call: &mut Call, path: &str, force: bool, flag: &str)
 const READ_PHASES: &[&str] = &["read"];
 
 /// `read`.
-pub(crate) fn read(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> u8 {
-    match read_run(call, io, radios) {
+pub(crate) fn read(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]) -> u8 {
+    match read_run(call, io, name, radios) {
         Ok(code) | Err(code) => code,
     }
 }
 
-fn read_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8> {
+fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]) -> Result<u8> {
     let v = call.values;
     let entry = pick(call, radios, v.one("radio"), None)?;
     let model = v.one("model").unwrap_or_default();
@@ -687,19 +676,16 @@ fn read_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force"), "--force")?;
     }
+    let dir = backup_dir::prepare(io, name, v.one("backup-dir")).map_err(|m| {
+        line(call.err, &format!("refused: {m}"));
+        REFUSED
+    })?;
     let watch = Watch::new(
         io,
         v.one("capture"),
         v.flag("progress").then_some((READ_PHASES, expected.size)),
     );
     let mut opened = openers(call, io, entry, v.one("port"), &watch, false)?;
-    let dir = match v.one("backup-dir") {
-        Some(d) => PathBuf::from(d),
-        None => fresh_backup_dir().map_err(|e| {
-            line(call.err, &format!("backup directory: {e}"));
-            FAILED
-        })?,
-    };
     let options = DriverOptions {
         backup_dir: Some(dir),
         ..DriverOptions::default()

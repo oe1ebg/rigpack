@@ -232,15 +232,18 @@ def test_adr_0015_is_accepted_and_0013_is_marked_superseded_in_part():
 
 def _check_adr_accepted_2026_11_24(name, title):
     adr = read('docs/adr/' + name)
-    assert adr.startswith('# %s\n\n**Status:** accepted (owner, 2026-11-24)\n**Date:** 2026-11-24\n' % title)
+    lines = adr.split('\n')
+    assert lines[0] == '# ' + title and lines[1] == ''
+    # a later ADR may add a 'superseded in part' note to the status line (ADR 0022 does for 0017)
+    assert lines[2].startswith('**Status:** accepted (owner, 2026-11-24)') and lines[3] == '**Date:** 2026-11-24'
     for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
         assert '\n%s\n' % heading in adr, heading
     row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [%s]' % name[:4]))
-    assert row.endswith('| accepted | 2026-11-24 |') and name in row
+    assert re.search(r'\| accepted(, [^|]*)? \| 2026-11-24 \|$', row) and name in row
     out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + name], cwd=ROOT,
                          capture_output=True, text=True, encoding='utf-8')
     removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
-    assert all(line.startswith('-**Status:** proposed') for line in removed), removed
+    assert all(line.startswith(('-**Status:** proposed', '-**Status:** accepted')) for line in removed), removed
     return adr
 
 
@@ -272,3 +275,63 @@ def test_adr_0017_is_accepted_and_0014_is_marked_superseded_in_part():
                          capture_output=True, text=True, encoding='utf-8')
     removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
     assert all(line.startswith('-**Status:** accepted') for line in removed), removed
+
+
+def _status(text):
+    return next(line for line in text.splitlines() if line.startswith('**Status:**'))
+
+
+def test_adr_0022_is_accepted_and_the_backup_directory_wording_of_the_others_is_superseded_in_part():
+    name22 = '0022-default-backup-folder-for-live-writes-and-reads.md'
+    adr22 = _check_adr_accepted_2026_11_24(name22, '0022. Default backup folder for live writes and reads')
+    for option in ('**A. A kit default per-user data folder**', '**B. A folder the product supplies.**',
+                   '**C. Confirm on first use', '**D. The same default for MCP', '**Keep the required flag.**'):
+        assert option in adr22, option
+    assert 'Rejected: a prompt breaks scripts and MCP' in adr22
+    assert 'invariant 8 is not touched' in norm(adr22).lower()
+    index = read('docs/adr/README.md').splitlines()
+    for number, name in (('0006', '0006-safety-mechanism-in-kit-rules-in-packs.md'),
+                         ('0014', '0014-driver-pack-trait-and-rule-order.md'),
+                         ('0017', '0017-live-get-and-set-through-the-driver.md'),
+                         ('0020', '0020-cli-radio-entries-and-test-transport-injection.md')):
+        text = read('docs/adr/' + name)
+        status = _status(text)
+        assert 'superseded in part by' in status and name22 in status, name
+        assert status.startswith('**Status:** accepted'), name
+        row = next(line for line in index if line.startswith('| [%s]' % number))
+        assert 'superseded in part by 0022' in row, name
+        out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + name], cwd=ROOT,
+                             capture_output=True, text=True, encoding='utf-8')
+        removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
+        assert all(line.startswith('-**Status:** accepted') for line in removed), (name, removed)
+    # 0021 is still proposed: its text says the write tier needs only --allow-write, and it carries no note
+    name21 = '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'
+    adr21 = read('docs/adr/' + name21)
+    assert _status(adr21) == '**Status:** proposed'
+    assert '--allow-write [--backup-dir DIR]' in adr21
+    row21 = next(line for line in index if line.startswith('| [0021]'))
+    assert 'superseded' not in row21 and row21.endswith('| proposed | 2026-11-24 |')
+    # 0012 and 0018 require no explicit folder and carry no note
+    for name in ('0012-gate-matcher-model-and-image-write-policy.md', '0018-conversion-with-notes-and-build-from-defaults.md'):
+        assert 'superseded in part by [ADR 0022]' not in read('docs/adr/' + name)
+
+
+def test_safety_agents_and_spec_agree_on_the_default_backup_folder():
+    safety = read('docs/SAFETY.md')
+    inv4 = next(line for line in safety.splitlines() if line.startswith('4. '))
+    for needle in ('default backup folder', 'accept files', 'temporary directory'):
+        assert needle in inv4, needle
+    assert 'content-addressed' in safety and 'never deleted by the kit' in safety
+    tiers = next(line for line in safety.splitlines() if line.startswith('| write |'))
+    assert 'optional' in tiers and 'both needed' not in safety
+    agents = norm(read('AGENTS.md'))
+    assert 'default backup folder' in agents
+    assert 'A live write needs an explicit flag and a backup directory' not in agents
+    spec = read('SPEC.md')
+    r10 = next(line for line in spec.splitlines() if line.startswith('| R10 |'))
+    r14 = next(line for line in spec.splitlines() if line.startswith('| R14 |'))
+    assert 'default backup folder' in r10 and 'a live write needs an explicit flag and a backup directory' not in r10
+    assert 'A live write without a backup directory is refused' not in r10
+    assert '`--allow-write`, `--backup-dir` and a plan token' not in r14 and 'optional override' in r14
+    notes = [line for line in read('SPEC.notes.md').splitlines() if line.startswith('2026-11-24') and 'ADR 0022' in line]
+    assert len(notes) == 1

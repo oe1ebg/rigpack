@@ -1,12 +1,12 @@
-//! The `write` subcommand (SPEC R13, R10, G3): a dry run by default; a live write needs `--live` and `--backup-dir`.
+//! The `write` subcommand (SPEC R13, R10, G3): a dry run by default; a live write needs `--live`.
+//! Its backup goes into `--backup-dir` or, without one, the product's default backup folder (ADR 0022).
 //! Every rule of the write (the backup, the identity checks, the image policy, the gate, the read-back) is the
 //! driver's; this module only parses, refuses what is missing before anything is opened, and prints the report.
-
-use std::path::PathBuf;
 
 use rigpack_io::report::report_json;
 use rigpack_io::{DriverOptions, Report};
 
+use crate::backup_dir;
 use crate::radio::{driver_failed, openers, overwrite_ok, pick, RadioEntry, RadioIo, Watch};
 use crate::util::{line, read};
 use crate::{Call, FAILED, OK, REFUSED};
@@ -14,25 +14,40 @@ use crate::{Call, FAILED, OK, REFUSED};
 const WRITE_PHASES: &[&str] = &["backup", "write", "read-back"];
 
 /// `write`.
-pub(crate) fn write(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> u8 {
-    match write_run(call, io, radios) {
+pub(crate) fn write(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]) -> u8 {
+    match write_run(call, io, name, radios) {
         Ok(code) | Err(code) => code,
     }
 }
 
-fn write_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8, u8> {
+fn write_run(
+    call: &mut Call,
+    io: &mut RadioIo,
+    name: &str,
+    radios: &[RadioEntry],
+) -> Result<u8, u8> {
     let v = call.values;
     let file = v.one("file").unwrap_or_default();
     let image = read(call, file).ok_or(FAILED)?;
     let entry = pick(call, radios, v.one("radio"), Some(&image))?;
     let (live, dir) = (v.flag("live"), v.one("backup-dir"));
-    if live != dir.is_some() {
+    if dir.is_some() && !live {
         line(
             call.err,
-            "refused: a live write needs both --live and --backup-dir, and neither alone is accepted",
+            "refused: --backup-dir only applies to a live write; add --live",
         );
         return Err(REFUSED);
     }
+    // a live write needs a folder that accepts files, before anything is opened; a dry run only names it
+    let folder = if live {
+        let d = backup_dir::prepare(io, name, dir).map_err(|m| {
+            line(call.err, &format!("refused: {m}"));
+            REFUSED
+        })?;
+        Ok(d)
+    } else {
+        backup_dir::resolve(io, name, dir)
+    };
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force-capture"), "--force-capture")?;
     }
@@ -45,7 +60,7 @@ fn write_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result
     let mut opened = openers(call, io, entry, v.one("port"), &watch, !live)?;
     let options = DriverOptions {
         live,
-        backup_dir: dir.map(PathBuf::from),
+        backup_dir: folder.as_ref().ok().cloned(),
         all_blocks: v.flag("all-blocks"),
         ..DriverOptions::default()
     };
@@ -58,12 +73,12 @@ fn write_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result
     if call.json {
         line(call.out, &report_json(&report).to_string());
     } else {
-        print_report(call, &report);
+        print_report(call, &report, &folder);
     }
     Ok(if saved { OK } else { FAILED })
 }
 
-fn print_report(call: &mut Call, report: &Report) {
+fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::PathBuf, String>) {
     match report {
         Report::DryRun(p) => {
             line(
@@ -82,9 +97,23 @@ fn print_report(call: &mut Call, report: &Report) {
                     ),
                 );
             }
+            match folder {
+                Ok(d) => line(
+                    call.out,
+                    &format!("  a live write would store the backup in {}", d.display()),
+                ),
+                Err(m) => line(call.out, &format!("  no backup folder: {m}")),
+            }
+            // the default folder is created by a live write, so it is not a missing precondition
+            let missing: Vec<&str> = p
+                .missing
+                .iter()
+                .copied()
+                .filter(|m| folder.is_err() || *m != "backup directory")
+                .collect();
             line(
                 call.out,
-                &format!("  a live write also needs: {}", p.missing.join(", ")),
+                &format!("  a live write also needs: {}", missing.join(", ")),
             );
         }
         Report::Written(w) => line(

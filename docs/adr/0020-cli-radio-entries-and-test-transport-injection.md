@@ -1,6 +1,6 @@
 # 0020. CLI radio entries and test transport injection
 
-**Status:** accepted
+**Status:** accepted; the explicit backup-directory wording, the temporary-directory fallback of a read and the rule that the source holds no `env::var` are superseded in part by [ADR 0022](0022-default-backup-folder-for-live-writes-and-reads.md)
 **Date:** 2026-11-24
 
 ## Context

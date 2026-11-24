@@ -153,9 +153,9 @@ fn a_toypacket_read_goes_over_the_packet_opener() {
 }
 
 #[test]
-fn a_read_without_a_backup_dir_uses_a_fresh_temporary_directory() {
+fn a_read_without_a_backup_dir_stores_the_backup_in_the_default_folder() {
     let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
-    let d = Dir::new("read-tmp");
+    let d = Dir::new("read-default");
     let o = rig.run(&[
         "read",
         "--json",
@@ -170,8 +170,68 @@ fn a_read_without_a_backup_dir_uses_a_fresh_temporary_directory() {
     ]);
     assert_eq!(o.code, 0, "{}", o.err);
     let backup = one_json(&o)["backup"].as_str().unwrap().to_owned();
-    assert!(std::path::Path::new(&backup).exists());
-    let _ = fs::remove_dir_all(std::path::Path::new(&backup).parent().unwrap());
+    let backup = std::path::Path::new(&backup);
+    assert!(backup.exists());
+    assert_eq!(backup.parent().unwrap(), rig.default_backups());
+}
+
+#[test]
+fn a_read_with_a_backup_dir_stores_there_and_creates_it() {
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    let d = Dir::new("read-named");
+    let o = go(
+        &rig,
+        &read_args("toyclone", "TC1A", &d.path("img"), &d.path("new/bk")),
+    );
+    assert_eq!(o.code, 0, "{}", o.err);
+    let backup = one_json(&o)["backup"].as_str().unwrap().to_owned();
+    assert!(std::path::Path::new(&backup).starts_with(d.0.join("new/bk")));
+    assert!(!rig.default_backups().exists());
+}
+
+#[test]
+fn a_read_whose_backup_folder_is_unusable_exits_4_before_any_open() {
+    let d = Dir::new("read-blocked");
+    // the data base is a regular file: the default folder cannot be created
+    fs::write(d.0.join("file"), b"x").unwrap();
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    rig.set_data_base(d.0.join("file"));
+    let o = rig.run(&[
+        "read",
+        "--port",
+        "p",
+        "--radio",
+        "toyclone",
+        "--model",
+        "TC1A",
+        "-o",
+        &d.path("img"),
+    ]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(
+        o.err.contains("--backup-dir") && o.err.contains("toykit"),
+        "{}",
+        o.err
+    );
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    assert!(!d.has("img"));
+
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    rig.no_data_base("no data folder; name a folder with --backup-dir");
+    let o = rig.run(&[
+        "read",
+        "--port",
+        "p",
+        "--radio",
+        "toyclone",
+        "--model",
+        "TC1A",
+        "-o",
+        &d.path("img"),
+    ]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(o.err.contains("--backup-dir"), "{}", o.err);
+    assert_eq!(rig.opens(), 0);
 }
 
 #[test]
@@ -220,7 +280,7 @@ fn a_read_refuses_before_any_open() {
 }
 
 #[test]
-fn read_force_overwrites_and_the_missing_backup_dir_is_a_driver_error() {
+fn read_force_overwrites_an_existing_image() {
     let d = Dir::new("read-force");
     fs::write(d.0.join("exists"), b"old").unwrap();
     std::fs::create_dir(d.0.join("bk")).unwrap();
@@ -229,17 +289,6 @@ fn read_force_overwrites_and_the_missing_backup_dir_is_a_driver_error() {
     args.push("--force".into());
     assert_eq!(go(&rig, &args).code, 0);
     assert_eq!(d.get("exists"), bytes(TC_RADIO));
-    let rig = Rig::none();
-    let o = go(
-        &rig,
-        &read_args("toyclone", "TC1A", &d.path("x"), &d.path("missing")),
-    );
-    assert_eq!(o.code, 1);
-    assert!(
-        o.json_lines()[0]["code"] == "backup-dir-missing",
-        "{}",
-        o.out
-    );
 }
 
 #[test]
@@ -343,26 +392,140 @@ fn a_dry_run_prints_the_plan_and_sends_nothing() {
 }
 
 #[test]
-fn a_live_write_needs_the_flag_and_the_backup_dir_together() {
+fn a_backup_dir_without_the_live_flag_is_refused_naming_live() {
     let d = Dir::new("live-need");
     std::fs::create_dir(d.0.join("bk")).unwrap();
     let image = image_of("toyclone", "success");
-    for args in [
-        vec!["write", &image, "--port", "p", "--live"],
-        vec![
-            "write",
-            &image,
-            "--port",
-            "p",
-            "--backup-dir",
-            &d.path("bk"),
-        ],
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let o = rig.run(&[
+        "write",
+        &image,
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("bk"),
+    ]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(o.err.contains("--live"), "{}", o.err);
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+}
+
+#[test]
+fn a_live_write_without_a_backup_dir_uses_the_default_folder() {
+    for (pack, rig) in [
+        (
+            "toyclone",
+            Rig::new(transcripts("toyclone", "success"), vec![]),
+        ),
+        (
+            "toypacket",
+            Rig::new(vec![], transcripts("toypacket", "success")),
+        ),
     ] {
-        let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
-        let o = rig.run(&args);
-        assert_eq!(o.code, 4, "{args:?}: {}", o.err);
-        assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+        let image = image_of(pack, "success");
+        let o = rig.run(&["write", "--json", "--live", "--port", "p", &image]);
+        assert_eq!(o.code, 0, "{pack}: {} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("report", &j);
+        assert_eq!(j["kind"], "written");
+        let backup = std::path::PathBuf::from(j["backup"].as_str().unwrap());
+        assert_eq!(backup.parent().unwrap(), rig.default_backups(), "{pack}");
+        assert!(
+            !backup.starts_with(std::env::temp_dir())
+                || rig.base().starts_with(std::env::temp_dir())
+        );
+        assert!(backup.exists());
     }
+}
+
+#[test]
+fn a_live_write_with_a_backup_dir_overrides_the_default_folder() {
+    let d = Dir::new("live-override");
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&[
+        "write",
+        "--json",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("named/bk"),
+        &image,
+    ]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let backup = one_json(&o)["backup"].as_str().unwrap().to_owned();
+    assert!(std::path::Path::new(&backup).starts_with(d.0.join("named/bk")));
+    assert!(!rig.default_backups().exists());
+}
+
+#[test]
+fn a_live_write_whose_backup_folder_is_unusable_exits_4_before_any_open() {
+    let d = Dir::new("live-blocked");
+    fs::write(d.0.join("file"), b"x").unwrap();
+    let image = image_of("toyclone", "success");
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    rig.set_data_base(d.0.join("file"));
+    let o = rig.run(&["write", "--live", "--port", "p", &image]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(
+        o.err.contains("--backup-dir") && o.err.contains("toykit"),
+        "{}",
+        o.err
+    );
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    // a named folder that is a file
+    let o = rig.run(&[
+        "write",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("file"),
+        &image,
+    ]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(o.err.contains(&d.path("file")), "{}", o.err);
+    // no data folder at all
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    rig.no_data_base("no data folder; name a folder with --backup-dir");
+    let o = rig.run(&["write", "--live", "--port", "p", &image]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(o.err.contains("--backup-dir"), "{}", o.err);
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+}
+
+#[test]
+fn a_dry_run_names_the_backup_folder_and_creates_nothing() {
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&["write", &image, "--radio", "toyclone"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let folder = rig.default_backups();
+    assert!(o.out.contains(&folder.display().to_string()), "{}", o.out);
+    assert!(!folder.exists());
+    assert!(!rig.base().exists());
+    // the JSON report is unchanged and valid
+    let o = rig.run(&["write", "--json", &image, "--radio", "toyclone"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    machine_schema("report", &one_json(&o));
+    assert!(!rig.base().exists());
+    assert_eq!(rig.opens(), 0);
+}
+
+#[test]
+fn a_dry_run_without_a_data_folder_succeeds_and_names_backup_dir() {
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    rig.no_data_base("no data folder; name a folder with --backup-dir");
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&["write", &image, "--radio", "toyclone"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("--backup-dir"), "{}", o.out);
+    assert!(o.out.contains("backup directory"), "{}", o.out);
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    let o = rig.run(&["write", "--json", &image, "--radio", "toyclone"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    machine_schema("report", &one_json(&o));
 }
 
 #[test]

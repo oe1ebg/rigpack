@@ -98,9 +98,48 @@ fn the_source_has_no_environment_session_loop_frame_or_fake() {
     sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
     assert!(all.len() >= 10, "{} files", all.len());
     for (file, text) in &all {
-        for word in ["env::var", "run_session(", "GatedFrame", "FakeOpener"] {
+        // the one file that locates the user's folder may read the environment (ADR 0022); see the next test
+        let words: &[&str] = if file.ends_with("backup_dir.rs") {
+            &["run_session(", "GatedFrame", "FakeOpener"]
+        } else {
+            &["env::var", "run_session(", "GatedFrame", "FakeOpener"]
+        };
+        for word in words {
             assert!(!text.contains(word), "{file} holds {word}");
         }
+    }
+}
+
+fn src(name: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name)).unwrap()
+}
+
+#[test]
+fn only_backup_dir_reads_the_environment_and_only_the_three_standard_variables() {
+    let text = src("backup_dir.rs");
+    // exactly one read of the process environment, of a name that the function limits to the three
+    assert_eq!(text.matches("env::").count(), 1, "one use of std::env");
+    assert_eq!(text.matches("std::env::var_os(name)").count(), 1);
+    let mut names: Vec<&str> = text
+        .split("var(\"")
+        .skip(1)
+        .filter_map(|t| t.split('"').next())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names, ["APPDATA", "HOME", "XDG_DATA_HOME"]);
+    assert!(text.contains("matches!(name, \"HOME\" | \"XDG_DATA_HOME\" | \"APPDATA\")"));
+}
+
+#[test]
+fn the_backup_paths_never_name_the_temp_directory() {
+    for file in [
+        "radio.rs",
+        "radio_write.rs",
+        "mcp_write.rs",
+        "backup_dir.rs",
+    ] {
+        assert!(!src(file).contains("temp_dir"), "{file} holds temp_dir");
     }
 }
 

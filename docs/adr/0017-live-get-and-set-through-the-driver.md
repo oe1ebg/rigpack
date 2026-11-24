@@ -1,6 +1,6 @@
 # 0017. Live get and live set through the driver
 
-**Status:** accepted (owner, 2026-11-24)
+**Status:** accepted (owner, 2026-11-24); the explicit backup-directory wording is superseded in part by [ADR 0022](0022-default-backup-folder-for-live-writes-and-reads.md)
 **Date:** 2026-11-24
 
 Supersedes in part: [ADR 0014](0014-driver-pack-trait-and-rule-order.md) (only its `DriverPack` trait list: two

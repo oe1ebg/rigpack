@@ -1,5 +1,6 @@
 //! The write tier of `mcp` (SPEC R14, G3, ADR 0021, docs/SAFETY.md "Tiers"): `radio_write_plan` and `radio_write`. The
-//! tools exist only when the server was started with `--allow-write --backup-dir DIR`.
+//! tools exist only when the server was started with `--allow-write`. Its backups go into the
+//! server's backup folder: the product's default one, or `--backup-dir DIR` when given (ADR 0022).
 //!
 //! How a write goes, in the order the code checks things:
 //!
@@ -264,7 +265,7 @@ fn resolve_radio(c: &Ctx, bytes: &[u8], given: Option<&str>) -> Result<String, S
 }
 
 /// The command line of `write` for a plan. Every value goes in as `--option=value` and the file after `--`. With
-/// `live` it is the live write on the server's backup directory.
+/// `live` it is the live write on the server's backup folder.
 pub(crate) fn write_argv(
     port: Option<&str>,
     radio: &str,

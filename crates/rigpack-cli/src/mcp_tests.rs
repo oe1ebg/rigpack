@@ -198,6 +198,9 @@ impl Counted {
             clock: Box::new(NoClock),
             progress_out: None,
             progress_terminal: false,
+            data_base: Box::new(|| {
+                Err("no data folder in this test; name a folder with --backup-dir".to_owned())
+            }),
         };
         (c, io)
     }
@@ -274,24 +277,14 @@ fn bad_flag_sets_return_2_with_the_reason_and_serve_nothing() {
     let dir = Tmp::new("flags");
     let file = dir.path("a-file");
     std::fs::write(&file, b"x").unwrap();
-    let missing = dir.path("missing");
     let d = dir.0.display().to_string();
     let cases: Vec<(Vec<&str>, &str)> = vec![
-        (vec!["--allow-write"], "--allow-write needs --backup-dir"),
         (vec!["--backup-dir", &d], "--backup-dir needs --allow-write"),
         (
             vec!["--read-only", "--allow-write", "--backup-dir", &d],
             "conflicts",
         ),
         (vec!["--read-only", "--backup-dir", &d], "conflicts"),
-        (
-            vec!["--allow-write", "--backup-dir", &missing],
-            "not an existing directory",
-        ),
-        (
-            vec!["--allow-write", "--backup-dir", &file],
-            "not an existing directory",
-        ),
         (vec!["--allow-operate"], "--allow-operate"),
     ];
     for (flags, why) in cases {
@@ -300,6 +293,28 @@ fn bad_flag_sets_return_2_with_the_reason_and_serve_nothing() {
         assert!(err.contains(why), "{flags:?}: {err}");
         assert_eq!(touched, 0, "{flags:?}");
     }
+}
+
+#[test]
+fn a_write_tier_folder_that_cannot_be_used_exits_4_and_serves_nothing() {
+    let dir = Tmp::new("folders");
+    let file = dir.path("a-file");
+    std::fs::write(&file, b"x").unwrap();
+    // no data folder is known to this io, so the default folder fails; a file is no folder
+    for flags in [
+        vec!["--allow-write"],
+        vec!["--allow-write", "--backup-dir", &file],
+    ] {
+        let (code, err, touched) = mcp(&PLAIN, &flags);
+        assert_eq!(code, 4, "{flags:?}");
+        assert!(err.contains("--backup-dir"), "{flags:?}: {err}");
+        assert_eq!(touched, 0, "{flags:?}");
+    }
+    // a named folder that does not exist yet is created
+    let new = dir.path("new");
+    let (code, err, _) = mcp(&PLAIN, &["--allow-write", "--backup-dir", &new]);
+    assert_eq!(code, 0, "{err}");
+    assert!(std::path::Path::new(&new).is_dir());
 }
 
 #[test]

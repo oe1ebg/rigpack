@@ -6,7 +6,8 @@
 ## Context
 
 SPEC R14 asks for an MCP server in the CLI shell, with a read-only tier by default and a write tier that needs an
-explicit flag, a backup directory and a plan token (G3). Several things are hard to change once products depend on
+explicit flag and a plan token (G3); its backups go into the default backup folder or the folder the user names
+(ADR 0022). Several things are hard to change once products depend on
 them: how the server is entered and how a test drives it without a test transport option (ADR 0020), what a plan token
 is and what it is bound to, how a product or pack adds tools without a way for a client to add one, and which
 dependencies carry the protocol. The MCP library and the async runtime are the first async dependencies of rigpack.
@@ -32,8 +33,11 @@ dependencies carry the protocol. The MCP library and the async runtime are the f
 
 ## Decision
 
-- `mcp [--read-only | --allow-write --backup-dir DIR]` serves MCP on stdin and stdout. The flags are checked before
-  anything is opened; a bad set returns exit code 2. There is no other flag.
+- `mcp [--read-only | --allow-write [--backup-dir DIR]]` serves MCP on stdin and stdout. The flags are checked before
+  anything is opened; a bad set returns exit code 2. There is no other flag. The write tier needs only `--allow-write`:
+  its backups go into the product's default backup folder, and `--backup-dir DIR` is an optional override. The folder
+  is made ready once at start-up (created, probed for accepting a file); a failure exits 4 before anything is served
+  (ADR 0022).
 - `mcp_with(product, args, &mut RadioIo, input, output, err)` serves on byte streams the caller gives. The protocol
   runs on a tokio current-thread runtime on its own thread; every tool runs on the calling thread, one at a time, on the
   lent `RadioIo` through `run_with`. `RadioIo`, `RadioEntry`, `run`, `run_with` and `Product` are unchanged.
@@ -45,7 +49,7 @@ dependencies carry the protocol. The MCP library and the async runtime are the f
   the planned bytes and every write option.
 - `radio_write` checks in this order: the write tier is enabled; no other write runs (before the token is taken, so a
   busy server does not burn a token); the token is taken out of the table; the planned file still has the planned
-  sha256. Then it runs the live `write` on a private copy of the hashed bytes with the server's backup directory. The
+  sha256. Then it runs the live `write` on a private copy of the hashed bytes with the server's backup folder. The
   token is the confirmation.
 - `Extension::mcp_tier()` (default `None`) offers a subcommand as a tool of the read-only or the write tier. The tool's
   schema is generated from its `CommandSpec`. A write-tier extension must declare the flag `live` and the option
@@ -59,6 +63,7 @@ dependencies carry the protocol. The MCP library and the async runtime are the f
 
 - A tool and its command cannot drift apart: both run the same code.
 - A test drives a full session in process with fake radios and no hidden option.
+- The write tier starts with one flag; the safety stays with the plan token and the full backup before every write.
 - A client cannot add a tool, change a tier or widen a gate; the table is fixed when the server starts.
 - A token that leaks from memory is useless after its first use, after 600 seconds or after the file changes.
 - The plan token randomness is the standard library's. A dedicated crate would be a follow-up.
