@@ -189,6 +189,11 @@ the driver in part 4.
 
 ### Catch-up and freeze
 
-The comms layer is not frozen in jayt yet. The catch-up with jayt's changes since `ab883f2` and the freeze (ADR 0010)
-are still open.
+The catch-up from the seed `ab883f2` is recorded on 2026-11-24, read-only: jayt's origin/main is `46dd161`. `git rev-list ab883f2..46dd161` lists 2
+commits: `9179b2a` (a chore(factory) commit) and the merge `46dd161`. `git diff --name-only ab883f2 46dd161` lists
+only `.archon/radio-cps-factory.json`. None of the 15 seeded comms paths changed, so there is no change to port, plan
+or mark not radio-neutral.
+
+The freeze list is in [SWITCHOVER.md](SWITCHOVER.md#comms-layer-k2). The freeze itself (ADR 0010) is a jayt-side
+change and waits for the owner's go in jayt.
 
