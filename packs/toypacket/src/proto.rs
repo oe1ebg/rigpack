@@ -1,7 +1,7 @@
 //! The made-up packet protocol of the TP-1 (`spec/protocol.json` is its single definition): the machines of a
 //! programming session over USB packets. The spec holds the framing of the answers, the steps with their timeouts,
 //! the sequences, the block plan, the gate rules and the image policy; this module holds the hooks in code: the frame
-//! builders, the answer checks and the three machines. Every byte value, text and number is invented.
+//! builders, the answer checks and the machines. Every byte value, text and number is invented.
 //!
 //! A frame is one packet: `A5 len(2, be) payload chk`, where `len` is the payload length and `chk` the sum of all
 //! bytes before it, modulo 256. The payload of a request is `cmd(2, be) selector mode address(2) length(2) data`
@@ -19,6 +19,9 @@
 //!   the compressed stream in blocks (an address and a length of a write block address the stream, not the image)
 //!   and leaves; the radio installs the image when it leaves.
 //!
+//! * [`identify`]: enter, ident and leave only; the outcome is `Identity` with the model code and the firmware of the
+//!   ident answer and the size of the read plan.
+//!
 //! A radio that answers the ident with the maintenance identity ends every run with `unexpected-answer` at the ident
 //! step; nothing but the enter and the ident frame has been sent.
 
@@ -29,9 +32,11 @@ use serde_json::Value;
 use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
 use rigpack_proto::{
-    Action, AnswerError, ApprovedImage, Block, Millis, Outcome, ProtoError, Protocol, Reason,
+    Action, AnswerError, ApprovedImage, Block, Identity, Millis, Outcome, ProtoError, Protocol,
+    Reason,
 };
 
+use crate::driver::ident_identity;
 use crate::seal::compress;
 use crate::tp_spec;
 
@@ -173,6 +178,7 @@ enum Job {
     Read,
     Entries(Vec<(u8, u16)>),
     Write(ApprovedImage),
+    Identify,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -196,6 +202,7 @@ pub struct TpMachine {
     stream: Vec<Block>,
     compressed: Vec<u8>,
     values: Vec<(String, Value)>,
+    identity: Option<Identity>,
     enter: Resolved,
     ident: Resolved,
     read: Option<Resolved>,
@@ -223,7 +230,7 @@ impl TpMachine {
             })
         };
         let plan = p.block_plan()?;
-        let blocks = if matches!(job, Job::Entries(_)) {
+        let blocks = if matches!(job, Job::Entries(_) | Job::Identify) {
             Vec::new()
         } else {
             plan.read.clone()
@@ -235,7 +242,7 @@ impl TpMachine {
             enter: need("enter")?,
             ident: need("ident")?,
             leave: need("leave")?,
-            read: if matches!(job, Job::Entries(_)) {
+            read: if matches!(job, Job::Entries(_) | Job::Identify) {
                 None
             } else {
                 Some(need("read_block")?)
@@ -260,6 +267,7 @@ impl TpMachine {
             stream: Vec::new(),
             compressed: Vec::new(),
             values: Vec::new(),
+            identity: None,
         })
     }
 
@@ -370,6 +378,10 @@ impl TpMachine {
             Phase::Ident => {
                 let body = check_answer(cmd::IDENT, frame)?;
                 if body.len() == 13 && body[0] == CLASS_NORMAL {
+                    if matches!(self.job, Job::Identify) {
+                        self.identity =
+                            Some(ident_identity(&body[1..]).ok_or(AnswerError::Unexpected)?);
+                    }
                     Ok(())
                 } else {
                     Err(AnswerError::Unexpected)
@@ -456,6 +468,7 @@ impl Flow for TpMachine {
         let next = match self.phase {
             Phase::Enter => Phase::Ident,
             Phase::Ident if matches!(self.job, Job::Entries(_)) => Phase::Entry(0),
+            Phase::Ident if matches!(self.job, Job::Identify) => Phase::Leave,
             Phase::Ident => Phase::Read(0),
             Phase::Read(i) => {
                 Self::progress(out, "read_block", i + 1, self.blocks.len());
@@ -472,6 +485,10 @@ impl Flow for TpMachine {
                     Job::Read => Outcome::Image(std::mem::take(&mut self.image)),
                     Job::Entries(_) => Outcome::Values(std::mem::take(&mut self.values)),
                     Job::Write(_) => Outcome::Completed,
+                    Job::Identify => match self.identity.take() {
+                        Some(identity) => Outcome::Identity(identity),
+                        None => Outcome::Completed,
+                    },
                 };
                 self.core.finish(out, outcome);
                 return;
@@ -497,4 +514,11 @@ pub fn read_entries(entries: &[(u8, u16)]) -> Result<TpMachine, ProtoError> {
 /// ([`crate::driver::approve`]).
 pub fn write_image(image: ApprovedImage) -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_write_image", Job::Write(image))
+}
+
+/// A machine that asks the radio who it is (sequence `tp_identify`: enter, ident, leave). The outcome is `Identity`,
+/// with the model code and the firmware of the ident answer and the size of the pack's read plan. A radio with the
+/// maintenance identity fails the machine at the ident step.
+pub fn identify() -> Result<TpMachine, ProtoError> {
+    TpMachine::build("tp_identify", Job::Identify)
 }

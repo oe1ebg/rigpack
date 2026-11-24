@@ -3040,3 +3040,205 @@ mod bridge {
         assert!(log.performed.is_empty() && log.sent.is_empty());
     }
 }
+
+/// The identity read (G3, R10; ADR 0023) against the toyclone fake radio: one read-path session behind the gate of the
+/// empty session, no backup, no write path.
+mod identify {
+    use super::*;
+    use crate::tests::doubles::{
+        TcIdentBlock, TcIdentCompleted, TcIdentConfigure, TcIdentNoWrite, TcIdentSave, TcIdentWrite,
+    };
+
+    fn identify<P: DriverPack + 'static>(
+        b: &Bench,
+        options: DriverOptions,
+    ) -> Result<Identity, DriverError> {
+        let mut opener = b.clone();
+        Driver::<P>::new(options).identify(&mut opener, &mut b.clock())
+    }
+
+    fn who() -> Identity {
+        Identity {
+            model: "TC1A".into(),
+            firmware: String::new(),
+            size: SIZE_A,
+        }
+    }
+
+    #[test]
+    fn the_identify_reads_the_ident_on_one_line_and_needs_no_backup_folder() {
+        let b = Bench::new(FakeRadio::new(held()));
+        assert_eq!(
+            identify::<TcGate>(&b, DriverOptions::default()).unwrap(),
+            who()
+        );
+        assert_eq!(b.opens().len(), 1);
+        let sent = b.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (sent[0].path, sent[0].entry.as_str()),
+            (GatePath::Read, "rd_ident")
+        );
+        assert_eq!(b.write_frames(), 0);
+        // a live flag and a backup folder that does not exist change nothing
+        let missing = std::env::temp_dir().join("rigpack-identify-missing-dir");
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(missing.clone()),
+            ..DriverOptions::default()
+        };
+        let b = Bench::new(FakeRadio::new(held()));
+        assert_eq!(identify::<TcGate>(&b, options).unwrap(), who());
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn a_pack_without_an_identify_machine_opens_nothing() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = identify::<TcNarrowRead>(&b, DriverOptions::default()).unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert!(e.to_string().contains("identify"), "{e}");
+        untouched(&b);
+        assert!(b.opens().is_empty());
+    }
+
+    #[test]
+    fn a_machine_that_does_not_end_with_an_identity_is_a_pack_error() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = identify::<TcIdentCompleted>(&b, DriverOptions::default()).unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert_eq!(b.opens().len(), 1);
+    }
+
+    #[test]
+    fn a_silent_radio_fails_the_session_named_identify() {
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.silent_opens = vec![1]);
+        let e = identify::<TcGate>(&b, DriverOptions::default()).unwrap_err();
+        assert_eq!(e.code(), "machine-failed");
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "identify", failure } if failure.reason == Reason::Timeout),
+            "{e}"
+        );
+        assert_eq!(b.opens().len(), 1, "nothing is reopened or retried");
+    }
+
+    #[test]
+    fn a_disconnect_ends_the_identify_under_the_read_path_rules() {
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.disconnect_sends = vec![0]);
+        let e = identify::<TcGate>(&b, DriverOptions::default()).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "identify", failure } if failure.reason == Reason::Disconnected),
+            "{e}"
+        );
+        assert_eq!(b.opens().len(), 1);
+    }
+
+    #[test]
+    fn a_frame_the_empty_session_does_not_admit_is_refused_and_sends_nothing() {
+        // a toyclone block read names the session bound image_length, which the empty session lacks
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = identify::<TcIdentBlock>(&b, DriverOptions::default()).unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert!(b.sent().is_empty());
+        // a write_set frame is not on the read path at all
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = identify::<TcIdentWrite>(&b, DriverOptions::default()).unwrap_err();
+        assert_eq!(e.code(), "gate-refused");
+        assert!(b.sent().is_empty());
+        assert_eq!(b.write_frames(), 0);
+    }
+
+    #[test]
+    fn identify_never_asks_for_a_write_machine_or_writes_a_file() {
+        let dir = backup_dir("identify-no-files");
+        let b = Bench::new(FakeRadio::new(held()));
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            ..DriverOptions::default()
+        };
+        assert_eq!(identify::<TcIdentNoWrite>(&b, options).unwrap(), who());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_backup_of_an_identify_machine_ends_it_and_a_configure_is_applied() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let e = identify::<TcIdentSave>(&b, DriverOptions::default()).unwrap_err();
+        assert_eq!(e.code(), "backup-digest");
+        assert!(b.sent().is_empty());
+        let b = Bench::new(FakeRadio::new(held()));
+        assert_eq!(
+            identify::<TcIdentConfigure>(&b, DriverOptions::default()).unwrap(),
+            who()
+        );
+        assert!(b
+            .events
+            .borrow()
+            .iter()
+            .any(|e| matches!(e, Ev::Control(_, Control::Line(_)))));
+    }
+
+    #[test]
+    fn identify_packets_needs_the_usb_settings_of_the_pack() {
+        let mut opener = crate::FakePacketOpener::new(vec![]);
+        let mut pack = Driver::<TcGate>::fns();
+        pack.protocol = super::without_usb();
+        let e = crate::driver::identify::identify_packets(&pack, &mut opener, &mut SystemClock)
+            .unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert!(e.to_string().contains("usb"), "{e}");
+    }
+
+    #[test]
+    fn a_line_that_does_not_open_and_a_gate_that_cannot_be_built_end_the_identify() {
+        let b = Bench::new(FakeRadio::new(held())).knobs(|k| k.fail_opens = vec![1]);
+        let e = identify::<TcGate>(&b, DriverOptions::default()).unwrap_err();
+        assert_eq!(e.code(), "io");
+        assert!(b.sent().is_empty());
+        // the empty-session gate cannot be built: a pack error before anything is opened
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut pack = Driver::<TcGate>::fns();
+        pack.probe_gate = || {
+            Err(rigpack_proto::ProtoError::Spec {
+                step: "gate".to_string(),
+                message: "no gate".to_string(),
+            })
+        };
+        let mut opener = b.clone();
+        let e = crate::driver::identify::identify(
+            &pack,
+            &mut crate::driver::link::Streams(&mut opener),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "pack");
+        untouched(&b);
+    }
+
+    #[test]
+    fn an_invalid_pack_id_opens_nothing() {
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut pack = Driver::<TcGate>::fns();
+        pack.id = "../x";
+        let mut opener = b.clone();
+        let e = crate::driver::identify::identify(
+            &pack,
+            &mut crate::driver::link::Streams(&mut opener),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "pack");
+        untouched(&b);
+    }
+}

@@ -834,3 +834,50 @@ mod live {
         assert!(e.to_string().contains("in order"), "{e}");
     }
 }
+
+/// An identify (ADR 0023) runs only the identify machine behind the empty-session read gate: a table whose write
+/// factory, image policy, live factories, read factory and path gate all panic still identifies the radio, nothing
+/// reaches the write path, and a directory next to it stays empty.
+#[test]
+fn an_identify_calls_no_write_policy_live_or_path_gate_function() {
+    let mut pack = Driver::<TcGate>::fns();
+    pack.write = |_, _| panic!("write factory");
+    pack.approve = |_, _| panic!("image policy");
+    pack.live_get = |_, _| panic!("live get factory");
+    pack.live_set = |_, _| panic!("live set factory");
+    pack.read = |_| panic!("read factory");
+    pack.gate = |_, _, _| panic!("path gate");
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-driver-identify-unit-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let b = bench(None);
+    let mut opener = b.clone();
+    let identity = super::identify::identify(
+        &pack,
+        &mut super::link::Streams(&mut opener),
+        &mut b.clock(),
+    )
+    .unwrap();
+    assert_eq!(identity.model, "TC1A");
+    assert_eq!(identity.firmware, "");
+    assert_eq!(b.opens().len(), 1);
+    assert!(b.sent().iter().all(|s| s.path == GatePath::Read));
+    assert_eq!(b.write_frames(), 0);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A packet identify checks the pack's id first, before its USB settings and before anything is opened.
+#[test]
+fn a_packet_identify_with_an_invalid_pack_id_opens_nothing() {
+    let mut pack = Driver::<TcGate>::fns();
+    pack.id = "../x";
+    let mut opener = crate::FakePacketOpener::new(vec![]);
+    let e =
+        super::identify::identify_packets(&pack, &mut opener, &mut crate::SystemClock).unwrap_err();
+    assert_eq!(e.code(), "pack");
+    assert!(e.to_string().contains("../x"), "{e}");
+}

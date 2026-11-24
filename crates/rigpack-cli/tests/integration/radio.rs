@@ -65,17 +65,173 @@ fn ports_lists_every_port_unclassified_and_opens_nothing() {
     assert!(rig.asked.borrow().is_empty());
 }
 
+/// The identity the transcript of the `identify` scenario of a pack tells.
+fn scenario_identity(pack: &str) -> Value {
+    scenario(pack, "identify")[0].0["driver"]["identity"].clone()
+}
+
 #[test]
-fn identify_is_a_stub_that_opens_nothing() {
+fn a_toyclone_identify_prints_the_identity_and_needs_no_backup_folder() {
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let o = rig.run(&[
+        "identify",
+        "--json",
+        "--radio",
+        "toyclone",
+        "--port",
+        "/dev/fake",
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let j = one_json(&o);
+    machine_schema("identify", &j);
+    assert_eq!(j["kind"], "identify");
+    assert_eq!(j["identity"], scenario_identity("toyclone"));
+    assert_eq!(rig.asked.borrow().as_slice(), ["/dev/fake"]);
+    assert_eq!(rig.opens(), 1);
+    assert_eq!(rig.sent().len(), 1);
+    assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+    assert!(!rig.base().exists(), "no backup folder is made");
+    // the text form names the radio and says unknown for the firmware
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let o = rig.run(&["identify", "--port", "/dev/fake", "--radio", "toyclone"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(
+        o.out
+            .starts_with("toyclone: model TC1A firmware unknown size 1734"),
+        "{}",
+        o.out
+    );
+}
+
+#[test]
+fn a_toypacket_identify_goes_over_the_packet_opener() {
+    let rig = Rig::new(vec![], transcripts("toypacket", "identify"));
+    let o = rig.run(&["identify", "--radio", "toypacket"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let want = tp_identity(&bytes(TP_RADIO)).unwrap();
+    assert_eq!(
+        o.out.trim(),
+        format!(
+            "toypacket: model {} firmware {} size {}",
+            want.model, want.firmware, want.size
+        )
+    );
+    let rig = Rig::new(vec![], transcripts("toypacket", "identify"));
+    let o = rig.run(&["identify", "--json", "--radio", "toypacket"]);
+    let j = one_json(&o);
+    machine_schema("identify", &j);
+    assert_eq!(j["identity"], scenario_identity("toypacket"));
+    assert!(rig.asked.borrow().is_empty());
+    assert!(!rig.base().exists());
+    // a build without a USB transport is refused before anything is opened
+    let mut rig = Rig::new(vec![], transcripts("toypacket", "identify"));
+    rig.usb = false;
+    let o = rig.run(&["identify", "--radio", "toypacket"]);
+    assert_eq!(o.code, 2);
+    assert_eq!(rig.opens(), 0);
+}
+
+#[test]
+fn a_serial_identify_without_a_port_names_the_flag_and_makes_no_opener() {
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let o = rig.run(&["identify", "--radio", "toyclone"]);
+    assert_eq!(o.code, 1);
+    assert!(o.out.is_empty());
+    assert!(o.err.contains("--port"), "{}", o.err);
+    assert!(
+        rig.asked.borrow().is_empty(),
+        "the stream maker is never called"
+    );
+    assert_eq!(rig.opens(), 0);
+}
+
+#[test]
+fn identify_needs_one_radio_and_a_known_one_and_keeps_an_existing_capture() {
     let rig = Rig::none();
-    for args in [&["identify"][..], &["identify", "--port", "/dev/a"][..]] {
+    // two radios and no --radio, and an unknown radio, are usage errors
+    for args in [&["identify"][..], &["identify", "--radio", "nobody"][..]] {
         let o = rig.run(args);
-        assert_eq!(o.code, 2);
+        assert_eq!(o.code, 2, "{args:?}");
         assert!(o.out.is_empty());
-        assert!(o.err.contains("identity read"), "{}", o.err);
     }
+    let d = Dir::new("identify-capture");
+    fs::write(d.path("cap"), b"keep").unwrap();
+    let o = rig.run(&[
+        "identify",
+        "--radio",
+        "toyclone",
+        "--port",
+        "p",
+        "--capture",
+        &d.path("cap"),
+    ]);
+    assert_eq!(o.code, 1);
+    assert!(o.err.contains("--force"), "{}", o.err);
+    assert_eq!(d.get("cap"), b"keep");
     assert_eq!(rig.opens(), 0);
     assert!(rig.asked.borrow().is_empty());
+}
+
+#[test]
+fn an_identify_capture_holds_the_frames_and_force_overwrites_it() {
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let d = Dir::new("identify-capture-ok");
+    let args = [
+        "identify",
+        "--radio",
+        "toyclone",
+        "--port",
+        "p",
+        "--capture",
+        &d.path("cap"),
+    ];
+    let o = rig.run(&args);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let cap = String::from_utf8(d.get("cap")).unwrap();
+    assert!(cap.contains("send"), "{cap}");
+    // a second run overwrites only with --force
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let mut forced = args.to_vec();
+    forced.push("--force");
+    assert_eq!(rig.run(&forced).code, 0);
+}
+
+#[test]
+fn a_failed_identify_exits_like_a_failed_read() {
+    // a radio with no recorded answer: the line cannot be opened
+    let rig = Rig::new(vec![], vec![]);
+    let o = rig.run(&["identify", "--json", "--radio", "toyclone", "--port", "p"]);
+    assert_eq!(o.code, 1);
+    machine_schema("driver_error", &one_json(&o));
+}
+
+#[test]
+fn a_refused_identify_frame_exits_4_and_a_pack_without_identify_exits_1() {
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let args: Vec<String> = ["rogue", "identify", "--json", "--port", "p"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = rigpack_cli::run_with(&rogue::PRODUCT, &args, &mut rig.io(), &mut out, &mut err);
+    assert_eq!(code, 4, "{}", String::from_utf8_lossy(&err));
+    let j: Value = serde_json::from_slice(&out).unwrap();
+    machine_schema("driver_error", &j);
+    assert_eq!(j["code"], "gate-refused");
+    assert!(rig.sent().is_empty(), "the transport received nothing");
+    assert!(!rig.base().exists());
+
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let args: Vec<String> = ["plain", "identify", "--json", "--port", "p"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = rigpack_cli::run_with(&rogue::PLAIN, &args, &mut rig.io(), &mut out, &mut err);
+    assert_eq!(code, 1, "{}", String::from_utf8_lossy(&err));
+    let j: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(j["code"], "pack");
+    assert_eq!(rig.opens(), 0);
 }
 
 // --- read -----------------------------------------------------------------------------------------------------
@@ -750,11 +906,58 @@ mod rogue {
         fn regions(i: &Identity) -> &'static [Region] {
             TcGate::regions(i)
         }
+        fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {
+            Ok(Box::new(Stray))
+        }
+    }
+
+    /// The toyclone pack without an identify machine.
+    pub struct Plain;
+
+    impl GatePack for Plain {
+        const ID: &'static str = TcGate::ID;
+        const PROTOCOL: &'static str = TcGate::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
+    }
+
+    impl DriverPack for Plain {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::read_machine(i)
+        }
+        fn write_machine(
+            i: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::write_machine(i, image)
+        }
+        fn session(i: &Identity) -> Session<'_> {
+            TcGate::session(i)
+        }
+        fn regions(i: &Identity) -> &'static [Region] {
+            TcGate::regions(i)
+        }
     }
 
     pub static RADIOS: [RadioEntry; 1] = [RadioEntry::of::<Rogue>(
         rigpack_pack_toyclone::driver::expected_identity,
     )];
+
+    pub static PLAIN_RADIOS: [RadioEntry; 1] = [RadioEntry::of::<Plain>(
+        rigpack_pack_toyclone::driver::expected_identity,
+    )];
+
+    pub static PLAIN: Product = Product {
+        name: "plain",
+        version: "0",
+        about: "A product whose pack has no identify machine",
+        kit: &KIT,
+        extensions: &[],
+        radios: &PLAIN_RADIOS,
+    };
 
     pub static PRODUCT: Product = Product {
         name: "rogue",

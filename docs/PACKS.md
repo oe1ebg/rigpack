@@ -560,6 +560,11 @@ and one way to approve an image, and the pack itself has no gate builder.
      `pack` error with the step `live`): the machines of `Driver::live_get` and `Driver::live_set` (ADR 0017). They
      are built at compile time from the pack's `live_memory` sequences; a key the pack does not list or a value its
      hooks cannot encode is a `pack` error before anything is opened. Every set frame is gated on the write path.
+   - `identify_machine()` (optional, the default is a `pack` error with the step `identify`): the machine of
+     `Driver::identify` and `Driver::identify_packets` (ADR 0023). It sends only frames of the `read_allowlist` that the
+     read-path gate of the empty session admits (no opt-in, no target, no bounds: an entry that names a session bound
+     is refused), emits no `SaveBackup` and at most one `Configure`, at its start, and ends with
+     `Done(Outcome::Identity(..))`. Its `firmware` is `""` and its `size` is 0 where the exchange does not tell them.
    - `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
      0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted
      answer. `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.

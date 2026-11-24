@@ -113,6 +113,27 @@ build no write-path gate, and never call the write factory or the image policy.
 It returns the identity read, the image, the two file paths and the digest. It opens the link once: it does not
 reconnect, retry or reopen.
 
+### Identify (ADR 0023)
+
+`Driver::identify(opener, clock)` over stream transports and `Driver::identify_packets(opener, clock)` over packet
+transports ask a radio who it is. They run on the read path only, with the read-path gate of the empty session (no
+opt-in, no target, no bounds: the gate of the rate search's probe), need no live flag and no backup folder, build no
+write-path gate, never call the write factory, the image policy, the live factories or `save_backup`, and write no file.
+`DriverOptions` play no part. The caller supplies no session, opt-in, allowlist or target.
+
+| Rule | Error code |
+| --- | --- |
+| The pack id is a lower-case dotted key; `identify_packets` needs the pack's USB settings; the pack's identify machine exists; all before anything is opened | `pack` |
+| One line or device is opened | `io` |
+| One session named `identify` runs on the one session loop, every batch gated as a whole by the empty-session read gate; a frame it does not admit sends nothing (a toyclone block read needs the bound `image_length`, which the empty session lacks) | `gate-refused` |
+| The `Configure` rules, the read-path disconnect rules and the read-path `SaveBackup` rule apply unchanged | `configure-rate`, `machine-failed`, `send-after-disconnect`, `backup-digest` |
+| A failed machine ends the identify naming the session `identify`; an outcome other than `Identity` is a pack error | `machine-failed`, `pack` |
+
+The identity it returns has `firmware` `""` and `size` 0 where the pack cannot tell them from the exchange. Nothing is
+reconnected, retried or reopened. The safety-path files this change touches are
+`crates/rigpack-io/src/driver/mod.rs`, `session.rs`, `identify.rs`, `tests.rs` and
+`crates/rigpack-proto/src/driver_pack.rs`; the rule order of read, write, live and the rate search does not change.
+
 ### Serial rate search
 
 `Driver::search_rate` (`crates/rigpack-io/src/driver/search.rs`, schema 0.3.2) finds the line rate a radio answers at,
@@ -250,7 +271,7 @@ they do.
 
 The MCP server is `--read-only` by default. A write tool refuses before any frame reaches the transport when a precondition is missing.
 
-**MCP tiers (ADR 0021).** The read-only tier has the file tools, `radio_list_ports` and `radio_read`; every tool runs the CLI in process, so it passes the same gates. The write tier (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`. A plan is a dry run: no port is opened and nothing is sent. A plan that passes gets a plan token: an opaque random value of at least 128 bits, kept in server memory only, never written to a file or a log, single use, valid for 600 seconds, at most 16 open at a time, and bound to the port, the radio, the sha256 of the planned bytes and every write option. `radio_write` checks in this order: the write tier is enabled; no other write is running (before the token is taken, so a busy server does not burn a token); the token is taken out of the table, so it is gone whether it is used, refused or expired; the planned file still has the sha256 of the plan. Only then does it run the live `write` on a private copy of the hashed bytes, with the server's own backup folder. The tools take no backup folder and no confirmation: the token is the confirmation. No environment variable, tool argument or client message adds a tool, changes a tier or selects a transport.
+**MCP tiers (ADR 0021).** The read-only tier has the file tools, `radio_list_ports`, `radio_identify` and `radio_read`; every tool runs the CLI in process, so it passes the same gates. The write tier (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`. A plan is a dry run: no port is opened and nothing is sent. A plan that passes gets a plan token: an opaque random value of at least 128 bits, kept in server memory only, never written to a file or a log, single use, valid for 600 seconds, at most 16 open at a time, and bound to the port, the radio, the sha256 of the planned bytes and every write option. `radio_write` checks in this order: the write tier is enabled; no other write is running (before the token is taken, so a busy server does not burn a token); the token is taken out of the table, so it is gone whether it is used, refused or expired; the planned file still has the sha256 of the plan. Only then does it run the live `write` on a private copy of the hashed bytes, with the server's own backup folder. The tools take no backup folder and no confirmation: the token is the confirmation. No environment variable, tool argument or client message adds a tool, changes a tier or selects a transport.
 
 ## Live sessions
 

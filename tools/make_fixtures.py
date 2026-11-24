@@ -684,6 +684,15 @@ def d_probe(rate, answers):
     return rec
 
 
+def d_identify():
+    """The identity read (ADR 0023): one line, the ident only (a block read names the session bound image_length,
+    which the empty session of an identify lacks)."""
+    rec = d_session()
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    return rec
+
+
 def p_changed(radio, new, all_blocks=False):
     """The write blocks a toyclone write sends (schema 0.3.4, partial_write): those where `new` differs from the
     backup `radio`, or every block with `all_blocks`."""
@@ -784,11 +793,16 @@ def driver_fixtures(images):
           ('write', 'write', d_write(basic, edit, rate_change=True)),
           ('read-back', 'read', d_read(edit, rate_change=True))]),
     ]
+    scenarios.append(
+        ('identify', 'An identity read: the ident only, answered with the model code TC1A. The firmware is unknown '
+         '(empty) and the size is that of the model\'s layout.', None, 'ok', [('identify', 'read', d_identify())]))
     out = {}
     for name, text, image, expect, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
             driver = {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
                       'corrupt_at': None, 'all_blocks': name == 'all_blocks'}
+            if name == 'identify':
+                driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':
                 driver['corrupt_at'] = DRIVER_PARTIAL_CORRUPT_AT if name.startswith('partial') else DRIVER_CORRUPT_AT
             if name.startswith('rate_search'):
