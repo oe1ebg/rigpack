@@ -30,6 +30,7 @@
   ],
   "safety_requirements": ["G3"],
   "deny_list_env": ["RIGPACK_DENY_LIST"],
+  "seed_sources": ["jayt"],
   "oracles": [
     {"id": "a", "source_env": "RIGPACK_ORACLE_A", "fixtures": [], "checks": []},
     {"id": "b", "source_env": "RIGPACK_ORACLE_B", "fixtures": [], "checks": []}
