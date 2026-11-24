@@ -1,0 +1,36 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "add",
+  "id",
+  "sort",
+  "derived-count"
+ ],
+ "description": "A list added without an id sorts to the front and gets the smallest unused id; the reference by id (the home list) keeps its bytes.",
+ "edits": [
+  {
+   "entry": {
+    "first_member": 0,
+    "in_use": false,
+    "index": 0,
+    "members": [
+     1,
+     2
+    ],
+    "name": "Aaa",
+    "priority": 2,
+    "priority_is_first": false,
+    "size": 0,
+    "size_copy": 0
+   },
+   "op": "add",
+   "table": "tp.lists"
+  }
+ ],
+ "name": "id_add_sorted",
+ "outcome": {
+  "file": "id_add_sorted.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

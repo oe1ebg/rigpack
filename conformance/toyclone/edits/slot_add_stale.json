@@ -1,0 +1,34 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "covers": [
+  "add",
+  "slot",
+  "stale"
+ ],
+ "description": "An entry added to a stale slot (20) replaces the stale record.",
+ "edits": [
+  {
+   "at": 20,
+   "entry": {
+    "busy_lock": false,
+    "high_power": true,
+    "index": 20,
+    "mode": "FM",
+    "name": "Added 1",
+    "offset_khz": 600,
+    "rx_hz": 145700000,
+    "scramble": false,
+    "tone": "77.0",
+    "tone_mode": "tsql"
+   },
+   "op": "add",
+   "table": "tc.channels"
+  }
+ ],
+ "name": "slot_add_stale",
+ "outcome": {
+  "file": "slot_add_stale.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

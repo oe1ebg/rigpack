@@ -1,0 +1,24 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "move",
+  "position",
+  "follow",
+  "stay"
+ ],
+ "description": "Moving channel 1 to position 4: the references that follow are renumbered, the fixed slots stay.",
+ "edits": [
+  {
+   "from": 1,
+   "op": "move",
+   "table": "tp.channels",
+   "to": 4
+  }
+ ],
+ "name": "pos_move_forward",
+ "outcome": {
+  "file": "pos_move_forward.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

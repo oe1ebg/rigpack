@@ -1,0 +1,951 @@
+//! Table edits (SPEC R21, ADR 0016): add, delete and move an entry of a table that the field dictionary names
+//! (`tables`, `references`, `derived` of `fields.json`). An edit works on the lossless document of a parsed file, as
+//! one atomic step: the edits apply in order, every reference to a table is renumbered or follows its delete
+//! policy, derived values are recomputed, and the bytes are built from the edited document with the secrets of the
+//! original. The result is applied (document, bytes, notes) or refused (findings, no bytes).
+//!
+//! The rules are the dictionary's; this module knows no radio. An invalid request is an [`Error`] that names the
+//! table and the index and never holds a value of the document.
+
+use std::cmp::Ordering;
+
+use serde_json::Value;
+
+use rigpack_spec::{
+    DerivedDef, DerivedKind, Error, Identity, OnDelete, OnMove, RefDef, Result, Spec, TableDef,
+};
+
+use crate::check::{codes, Finding, Severity};
+use crate::document::Document;
+use crate::dump::{resolve_all, View};
+
+/// One edit of a table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// Insert `entry` at `at` (default: the end; a slot table: the lowest free slot; a sorted table: sorted).
+    Add {
+        table: String,
+        at: Option<usize>,
+        entry: Value,
+    },
+    /// Remove the entry at `index`.
+    Delete { table: String, index: usize },
+    /// Move the entry at `from` to `to`.
+    Move {
+        table: String,
+        from: usize,
+        to: usize,
+    },
+}
+
+impl Edit {
+    /// The edit of a conformance case (`edit_case.schema.json`).
+    pub fn from_json(v: &Value) -> Result<Edit> {
+        let bad = || Error::Request("an edit needs op, table and its positions".into());
+        let table = v
+            .get("table")
+            .and_then(Value::as_str)
+            .ok_or_else(bad)?
+            .to_owned();
+        let num = |k: &str| v.get(k).and_then(Value::as_u64).map(|n| n as usize);
+        match v.get("op").and_then(Value::as_str) {
+            Some("add") => Ok(Edit::Add {
+                table,
+                at: num("at"),
+                entry: v.get("entry").cloned().ok_or_else(bad)?,
+            }),
+            Some("delete") => Ok(Edit::Delete {
+                table,
+                index: num("index").ok_or_else(bad)?,
+            }),
+            Some("move") => Ok(Edit::Move {
+                table,
+                from: num("from").ok_or_else(bad)?,
+                to: num("to").ok_or_else(bad)?,
+            }),
+            _ => Err(bad()),
+        }
+    }
+
+    pub fn table(&self) -> &str {
+        match self {
+            Edit::Add { table, .. } | Edit::Delete { table, .. } | Edit::Move { table, .. } => {
+                table
+            }
+        }
+    }
+}
+
+/// An applied edit.
+#[derive(Debug, Clone)]
+pub struct Applied {
+    /// The edited lossless document.
+    pub document: Document,
+    /// The file built from it with the secrets of the original.
+    pub bytes: Vec<u8>,
+    /// What changed besides the edits themselves.
+    pub notes: Vec<String>,
+}
+
+/// The result of [`Kit::edit`](crate::Kit::edit).
+#[derive(Debug, Clone)]
+pub enum EditOutcome {
+    Applied(Applied),
+    /// The edit is refused: findings, no bytes.
+    Refused(Vec<Finding>),
+}
+
+/// Where a record of the file lies: for the offsets of findings.
+pub struct Locator {
+    /// (record, first region offset in the file, count, stride)
+    regions: Vec<(String, String, usize, Option<usize>, usize)>,
+}
+
+impl Locator {
+    pub fn new(spec: &Spec, views: &[View]) -> Locator {
+        let mut regions = Vec::new();
+        for r in resolve_all(spec, views) {
+            let Some(rec) = r.region.record.clone() else {
+                continue;
+            };
+            let base = views[r.view].base;
+            let stride = r.region.count.filter(|&n| n > 0).map(|n| r.region.size / n);
+            regions.push((
+                rec,
+                r.region.key.clone(),
+                base + r.region.offset,
+                r.region.count,
+                stride.unwrap_or(r.region.size),
+            ));
+        }
+        Locator { regions }
+    }
+
+    /// (offset, region key) of a field of `record` in the element `index` of its region.
+    fn field(&self, record: &str, index: usize, field_offset: usize) -> Option<(usize, String)> {
+        let r = self.regions.iter().find(|r| r.0 == record)?;
+        let idx = if r.3.is_some() { index } else { 0 };
+        Some((r.2 + idx * r.4 + field_offset, r.1.clone()))
+    }
+
+    /// (offset, region key) of the start of the region of `record`.
+    fn table(&self, record: &str) -> (usize, String) {
+        self.regions
+            .iter()
+            .find(|r| r.0 == record)
+            .map_or((0, String::new()), |r| (r.2, r.1.clone()))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- paths
+
+type Path = Vec<String>;
+
+fn split(p: &str) -> Path {
+    p.split('.').map(str::to_owned).collect()
+}
+
+fn get<'a>(v: &'a Value, p: &[String]) -> Option<&'a Value> {
+    let mut cur = v;
+    for s in p {
+        cur = match cur {
+            Value::Array(a) => a.get(s.parse::<usize>().ok()?)?,
+            Value::Object(m) => m.get(s)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn get_mut<'a>(v: &'a mut Value, p: &[String]) -> Option<&'a mut Value> {
+    let mut cur = v;
+    for s in p {
+        cur = match cur {
+            Value::Array(a) => a.get_mut(s.parse::<usize>().ok()?)?,
+            Value::Object(m) => m.get_mut(s)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+/// The concrete paths of a pattern: `*` stands for every element of a list.
+fn expand(doc: &Value, pattern: &str) -> Vec<Path> {
+    let mut out: Vec<Path> = vec![Vec::new()];
+    for seg in pattern.split('.') {
+        let mut next = Vec::new();
+        for p in out {
+            if seg == "*" {
+                if let Some(Value::Array(a)) = get(doc, &p) {
+                    for i in 0..a.len() {
+                        let mut q = p.clone();
+                        q.push(i.to_string());
+                        next.push(q);
+                    }
+                }
+            } else {
+                let mut q = p;
+                q.push(seg.to_owned());
+                next.push(q);
+            }
+        }
+        out = next;
+    }
+    out.retain(|p| get(doc, p).is_some());
+    out
+}
+
+/// The indexes a concrete path took at the `*` of its pattern.
+fn bindings(pattern: &str, concrete: &[String]) -> Vec<String> {
+    pattern
+        .split('.')
+        .zip(concrete)
+        .filter(|(p, _)| *p == "*")
+        .map(|(_, c)| c.clone())
+        .collect()
+}
+
+/// Replace the `*` of a pattern, one by one, with the bound indexes.
+fn bind(pattern: &str, idx: &[String]) -> Path {
+    let mut k = 0;
+    pattern
+        .split('.')
+        .map(|s| {
+            if s == "*" {
+                k += 1;
+                idx.get(k - 1).cloned().unwrap_or_else(|| "*".into())
+            } else {
+                s.to_owned()
+            }
+        })
+        .collect()
+}
+
+fn set_at(doc: &mut Value, p: &[String], v: Value) {
+    if let Some(slot) = get_mut(doc, p) {
+        *slot = v;
+    } else if let Some((last, parent)) = p.split_last() {
+        if let Some(Value::Object(m)) = get_mut(doc, parent) {
+            m.insert(last.clone(), v);
+        }
+    }
+}
+
+fn ints(v: &Value) -> Vec<i64> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default()
+}
+
+fn int_list(a: Vec<i64>) -> Value {
+    Value::Array(a.into_iter().map(Value::from).collect())
+}
+
+// ---------------------------------------------------------------------------------------------- the engine
+
+/// What happened to a key of a table.
+enum Remap {
+    Same,
+    To(i64),
+    Gone,
+}
+
+#[derive(Clone, Copy)]
+enum Ev {
+    Add { pos: i64 },
+    Delete { key: i64 },
+    Move { from: i64, to: i64 },
+}
+
+pub struct Engine<'a> {
+    spec: &'a Spec,
+    pub doc: Document,
+    loc: &'a Locator,
+    pub notes: Vec<String>,
+    pub findings: Vec<Finding>,
+    /// The table of the last edit, for the error of a build that fails.
+    pub last_table: String,
+}
+
+fn invalid(table: &str, what: impl std::fmt::Display) -> Error {
+    Error::Request(format!("table {table}: {what}"))
+}
+
+fn cmp_values(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64()?.partial_cmp(&y.as_f64()?),
+        (Value::String(x), Value::String(y)) => Some(x.cmp(y)),
+        (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
+        _ => None,
+    }
+}
+
+impl<'a> Engine<'a> {
+    pub fn new(spec: &'a Spec, doc: Document, loc: &'a Locator) -> Self {
+        Engine {
+            spec,
+            doc,
+            loc,
+            notes: Vec::new(),
+            findings: Vec::new(),
+            last_table: String::new(),
+        }
+    }
+
+    fn table(&self, key: &str) -> Result<&'a TableDef> {
+        self.spec
+            .table(key)
+            .ok_or_else(|| Error::Request(format!("table {key}: the spec has no such table")))
+    }
+
+    fn finding(&self, code: &str, rule: &str, at: (usize, String), message: String) -> Finding {
+        let severity = self
+            .spec
+            .check_rules
+            .iter()
+            .find(|r| r.code == code)
+            .map_or(Severity::Error, |r| {
+                if r.severity == "warning" {
+                    Severity::Warning
+                } else {
+                    Severity::Error
+                }
+            });
+        Finding::new(code, severity, rule, Some(at.0), at.1, message)
+    }
+
+    fn entries(&self, t: &TableDef) -> Result<&Vec<Value>> {
+        get(&self.doc, &split(&t.path))
+            .and_then(Value::as_array)
+            .ok_or_else(|| invalid(&t.key, "the document has no such list"))
+    }
+
+    fn live(&self, t: &TableDef) -> Vec<i64> {
+        t.live
+            .as_deref()
+            .and_then(|p| get(&self.doc, &split(p)))
+            .map(ints)
+            .unwrap_or_default()
+    }
+
+    fn live_count(&self, t: &TableDef) -> usize {
+        if t.identity == Identity::Slot {
+            self.live(t).len()
+        } else {
+            self.entries(t).map_or(0, Vec::len)
+        }
+    }
+
+    fn id_key(&self, t: &TableDef) -> Option<String> {
+        t.id_field
+            .as_deref()
+            .and_then(|k| self.spec.field(k))
+            .and_then(|f| f.doc_key.clone())
+    }
+
+    fn refs_to(&self, t: &TableDef) -> impl Iterator<Item = &'a RefDef> {
+        let key = t.key.clone();
+        let spec: &'a Spec = self.spec;
+        spec.references.iter().filter(move |r| r.table == key)
+    }
+
+    // ------------------------------------------------------------------------------------------ remapping
+
+    fn remap(t: &TableDef, r: &RefDef, ev: Ev, k: i64) -> Remap {
+        match (t.identity, ev) {
+            (Identity::Position, Ev::Add { pos }) => {
+                if k >= pos {
+                    Remap::To(k + 1)
+                } else {
+                    Remap::Same
+                }
+            }
+            (Identity::Position, Ev::Delete { key }) => match k.cmp(&key) {
+                Ordering::Equal => Remap::Gone,
+                Ordering::Greater => Remap::To(k - 1),
+                Ordering::Less => Remap::Same,
+            },
+            (_, Ev::Delete { key }) => {
+                if k == key {
+                    Remap::Gone
+                } else {
+                    Remap::Same
+                }
+            }
+            (Identity::Position, Ev::Move { from, to }) if r.on_move == OnMove::Follow => {
+                if k == from {
+                    Remap::To(to)
+                } else if from < to && k > from && k <= to {
+                    Remap::To(k - 1)
+                } else if from > to && k >= to && k < from {
+                    Remap::To(k + 1)
+                } else {
+                    Remap::Same
+                }
+            }
+            (Identity::Slot, Ev::Move { from, to }) if r.on_move == OnMove::Follow => {
+                if k == from {
+                    Remap::To(to)
+                } else {
+                    Remap::Same
+                }
+            }
+            _ => Remap::Same,
+        }
+    }
+
+    fn base(t: &TableDef, r: &RefDef) -> i64 {
+        if t.identity == Identity::Id {
+            0
+        } else {
+            r.base
+        }
+    }
+
+    /// The fallback target of a delete, renumbered like any reference.
+    fn fallback_value(t: &TableDef, r: &RefDef, key: i64, len_after: i64) -> i64 {
+        let fb = r.fallback.unwrap_or(0);
+        let base = Self::base(t, r);
+        if t.identity != Identity::Position {
+            return fb;
+        }
+        let k = fb - base;
+        let k = match k.cmp(&key) {
+            Ordering::Greater => k - 1,
+            _ => k,
+        };
+        k.min(len_after - 1).max(0) + base
+    }
+
+    /// The referrers that name the entry `key` and whose reference refuses a delete.
+    fn dangling(&self, t: &TableDef, key: i64) -> Vec<(&'a RefDef, Path)> {
+        let mut out = Vec::new();
+        for r in self.refs_to(t).filter(|r| r.on_delete == OnDelete::Refuse) {
+            let base = Self::base(t, r);
+            for p in expand(&self.doc, &r.path) {
+                let Some(v) = get(&self.doc, &p) else {
+                    continue;
+                };
+                let hit = |n: i64| !r.none.contains(&n) && !r.keep.contains(&n) && n - base == key;
+                let named = match v {
+                    Value::Array(a) => a.iter().filter_map(Value::as_i64).any(hit),
+                    other => other.as_i64().is_some_and(hit),
+                };
+                if named {
+                    out.push((r, p));
+                }
+            }
+        }
+        out
+    }
+
+    /// Apply an event to every referrer of the table.
+    fn apply_event(&mut self, t: &TableDef, ev: Ev, len_after: i64) {
+        let refs: Vec<&RefDef> = self.refs_to(t).collect();
+        let spec: &'a Spec = self.spec;
+        for r in refs {
+            let Some(f) = spec.field(&r.field) else {
+                continue;
+            };
+            let is_bitmap = f.ty == "bitmap";
+            let each = f.count.map_or(1, |c| (f.size / c.max(1)).max(1));
+            let base = Self::base(t, r);
+            for p in expand(&self.doc, &r.path) {
+                let Some(node) = get(&self.doc, &p).cloned() else {
+                    continue;
+                };
+                let step = |v: i64| -> Remap {
+                    if r.none.contains(&v) || r.keep.contains(&v) {
+                        return Remap::Same;
+                    }
+                    match Self::remap(t, r, ev, v - base) {
+                        Remap::To(k) => Remap::To(k + base),
+                        o => o,
+                    }
+                };
+                let gone = |ev: Ev| -> Option<i64> {
+                    // the new value of a value that names a deleted entry
+                    let Ev::Delete { key } = ev else {
+                        return None;
+                    };
+                    match r.on_delete {
+                        OnDelete::Clear | OnDelete::Gap => r.none.first().copied(),
+                        OnDelete::Fallback => Some(Self::fallback_value(t, r, key, len_after)),
+                        _ => None,
+                    }
+                };
+                match node {
+                    Value::Array(a) => {
+                        let mut out: Vec<i64> = Vec::new();
+                        let mut removed = 0usize;
+                        for v in a.iter().filter_map(Value::as_i64) {
+                            match step(v) {
+                                Remap::Same => out.push(v),
+                                Remap::To(n) => out.push(n),
+                                Remap::Gone => match gone(ev) {
+                                    Some(n) => out.push(n),
+                                    None => removed += 1,
+                                },
+                            }
+                        }
+                        if is_bitmap {
+                            out.sort_unstable();
+                            out.dedup();
+                        }
+                        set_at(&mut self.doc, &p, int_list(out));
+                        if removed > 0 {
+                            self.grow_tail(
+                                &p,
+                                f.doc_key.as_deref().unwrap_or_default(),
+                                removed * each,
+                            );
+                        }
+                    }
+                    Value::Number(n) => {
+                        if let Some(v) = n.as_i64() {
+                            let new = match step(v) {
+                                Remap::Same => v,
+                                Remap::To(n) => n,
+                                Remap::Gone => gone(ev).unwrap_or(v),
+                            };
+                            set_at(&mut self.doc, &p, Value::from(new));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// A counted list got shorter: the freed elements are zero bytes in front of its stale tail.
+    fn grow_tail(&mut self, list_path: &[String], doc_key: &str, bytes: usize) {
+        let Some((_, parent)) = list_path.split_last() else {
+            return;
+        };
+        let name = format!("{doc_key}_tail_hex");
+        if let Some(Value::Object(m)) = get_mut(&mut self.doc, parent) {
+            if let Some(Value::String(h)) = m.get_mut(&name) {
+                let mut s = "00".repeat(bytes);
+                s.push_str(h);
+                *h = s;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ the edits
+
+    pub fn apply(&mut self, edit: &Edit) -> Result<()> {
+        self.last_table = edit.table().to_owned();
+        match edit {
+            Edit::Add { table, at, entry } => self.add(table, *at, entry),
+            Edit::Delete { table, index } => self.delete(table, *index),
+            Edit::Move { table, from, to } => self.mv(table, *from, *to),
+        }
+    }
+
+    fn reindex(&mut self, t: &TableDef) {
+        if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+            for (i, e) in a.iter_mut().enumerate() {
+                if let Value::Object(m) = e {
+                    if m.contains_key("index") {
+                        m.insert("index".into(), i.into());
+                    }
+                }
+            }
+        }
+    }
+
+    fn sorted_position(&self, t: &TableDef, entry: &Value) -> Result<usize> {
+        let s = t.sort.as_ref().expect("sorted");
+        let new = entry
+            .get(&s.key)
+            .ok_or_else(|| invalid(&t.key, format!("the entry has no sort key {}", s.key)))?;
+        let desc = s.direction == "desc";
+        for (i, e) in self.entries(t)?.iter().enumerate() {
+            let Some(cur) = e.get(&s.key) else { continue };
+            let o = cmp_values(cur, new)
+                .ok_or_else(|| invalid(&t.key, "the sort keys cannot be compared"))?;
+            if (!desc && o == Ordering::Greater) || (desc && o == Ordering::Less) {
+                return Ok(i);
+            }
+        }
+        Ok(self.entries(t)?.len())
+    }
+
+    fn next_id(&self, t: &TableDef) -> i64 {
+        let used: Vec<i64> = match (self.id_key(t), self.entries(t)) {
+            (Some(k), Ok(a)) => a.iter().filter_map(|e| e.get(&k)?.as_i64()).collect(),
+            _ => Vec::new(),
+        };
+        let mut n = self
+            .refs_to(t)
+            .flat_map(|r| r.none.iter().copied())
+            .max()
+            .map_or(0, |m| m + 1);
+        while used.contains(&n) {
+            n += 1;
+        }
+        n
+    }
+
+    fn add(&mut self, tkey: &str, at: Option<usize>, entry: &Value) -> Result<()> {
+        let t = self.table(tkey)?;
+        let mut entry = entry.clone();
+        if !entry.is_object() {
+            return Err(invalid(tkey, "the entry is not an object"));
+        }
+        let len = self.entries(t)?.len();
+        let has_index = entry.get("index").is_some()
+            || self
+                .entries(t)?
+                .first()
+                .is_some_and(|e| e.get("index").is_some());
+        if t.identity == Identity::Slot {
+            let live = self.live(t);
+            let slot = match at {
+                Some(a) if a >= len => {
+                    return Err(invalid(
+                        tkey,
+                        format!("slot {a} is out of range (0..{len})"),
+                    ))
+                }
+                Some(a) if live.contains(&(a as i64)) => {
+                    return Err(invalid(tkey, format!("slot {a} is in use")))
+                }
+                Some(a) => a,
+                None => match (0..len).find(|i| !live.contains(&(*i as i64))) {
+                    Some(i) => i,
+                    None => {
+                        let f = self.finding(
+                            codes::TABLE_FULL,
+                            tkey,
+                            self.loc.table(&t.record),
+                            format!("table {tkey} has no free slot"),
+                        );
+                        self.findings.push(f);
+                        return Ok(());
+                    }
+                },
+            };
+            if has_index {
+                entry["index"] = slot.into();
+            }
+            let live_path = split(t.live.as_deref().unwrap_or_default());
+            if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+                a[slot] = entry;
+            }
+            let mut l = live;
+            l.push(slot as i64);
+            l.sort_unstable();
+            set_at(&mut self.doc, &live_path, int_list(l));
+            return Ok(());
+        }
+        if let Some(idk) = self.id_key(t).filter(|_| t.identity == Identity::Id) {
+            match entry.get(&idk).and_then(Value::as_i64) {
+                Some(id) => {
+                    let dup = self
+                        .entries(t)?
+                        .iter()
+                        .any(|e| e.get(&idk).and_then(Value::as_i64) == Some(id));
+                    if dup {
+                        return Err(invalid(tkey, format!("the id {id} is already in use")));
+                    }
+                }
+                None => {
+                    entry[&idk] = self.next_id(t).into();
+                }
+            }
+        }
+        let pos = if t.sort.is_some() {
+            self.sorted_position(t, &entry)?
+        } else {
+            match at {
+                Some(a) if a > len => {
+                    return Err(invalid(
+                        tkey,
+                        format!("position {a} is out of range (0..={len})"),
+                    ))
+                }
+                Some(a) => a,
+                None => len,
+            }
+        };
+        if has_index {
+            entry["index"] = pos.into();
+        }
+        if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+            a.insert(pos, entry);
+        }
+        self.reindex(t);
+        self.apply_event(t, Ev::Add { pos: pos as i64 }, (len + 1) as i64);
+        Ok(())
+    }
+
+    fn delete(&mut self, tkey: &str, index: usize) -> Result<()> {
+        let t = self.table(tkey)?;
+        let len = self.entries(t)?.len();
+        if index >= len {
+            return Err(invalid(
+                tkey,
+                format!("index {index} is out of range (0..{len})"),
+            ));
+        }
+        if t.identity == Identity::Slot && !self.live(t).contains(&(index as i64)) {
+            return Err(invalid(tkey, format!("slot {index} is not in use")));
+        }
+        // the key that references name
+        let key = if t.identity == Identity::Id {
+            let idk = self.id_key(t).unwrap_or_default();
+            self.entries(t)?[index]
+                .get(&idk)
+                .and_then(Value::as_i64)
+                .ok_or_else(|| invalid(tkey, format!("the entry at {index} has no id")))?
+        } else {
+            index as i64
+        };
+        if let Some(min) = t.min_live {
+            if self.live_count(t) - 1 < min {
+                let f = self.finding(
+                    codes::MIN_LIVE,
+                    tkey,
+                    self.loc.table(&t.record),
+                    format!("table {tkey} must keep {min} live entries"),
+                );
+                self.findings.push(f);
+                return Ok(());
+            }
+        }
+        let dangling = self.dangling(t, key);
+        if !dangling.is_empty() {
+            for (r, p) in dangling {
+                let f = self.field_finding(codes::DANGLING_REFERENCE, r, &p, tkey, index);
+                self.findings.push(f);
+            }
+            return Ok(());
+        }
+        if t.identity == Identity::Slot {
+            let live: Vec<i64> = self
+                .live(t)
+                .into_iter()
+                .filter(|&s| s != index as i64)
+                .collect();
+            set_at(
+                &mut self.doc,
+                &split(t.live.as_deref().unwrap_or_default()),
+                int_list(live),
+            );
+        } else if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+            a.remove(index);
+        }
+        self.reindex(t);
+        let after = if t.identity == Identity::Slot {
+            len
+        } else {
+            len - 1
+        };
+        self.apply_event(t, Ev::Delete { key }, after as i64);
+        Ok(())
+    }
+
+    fn field_finding(
+        &self,
+        code: &str,
+        r: &RefDef,
+        p: &[String],
+        tkey: &str,
+        index: usize,
+    ) -> Finding {
+        let f = self.spec.field(&r.field);
+        let rec = f.map(|f| f.record.as_str()).unwrap_or_default();
+        let el = p.iter().find_map(|s| s.parse::<usize>().ok()).unwrap_or(0);
+        let at = self
+            .loc
+            .field(rec, el, f.map_or(0, |f| f.offset))
+            .unwrap_or((0, String::new()));
+        let mut fi = self.finding(
+            code,
+            &r.key,
+            at,
+            format!("{} names entry {index} of table {tkey}", p.join(".")),
+        );
+        fi.path = Some(p.join("."));
+        fi
+    }
+
+    fn mv(&mut self, tkey: &str, from: usize, to: usize) -> Result<()> {
+        let t = self.table(tkey)?;
+        if t.sort.is_some() {
+            return Err(invalid(
+                tkey,
+                "a sorted table cannot be reordered by a move",
+            ));
+        }
+        let len = self.entries(t)?.len();
+        if from >= len || to >= len {
+            return Err(invalid(
+                tkey,
+                format!("move {from} to {to} is out of range (0..{len})"),
+            ));
+        }
+        if t.identity == Identity::Slot {
+            let live = self.live(t);
+            if !live.contains(&(from as i64)) {
+                return Err(invalid(tkey, format!("slot {from} is not in use")));
+            }
+            if live.contains(&(to as i64)) {
+                return Err(invalid(tkey, format!("slot {to} is in use")));
+            }
+            let mut moved = self.entries(t)?[from].clone();
+            if moved.get("index").is_some() {
+                moved["index"] = to.into();
+            }
+            if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+                a[to] = moved;
+            }
+            let mut l: Vec<i64> = live.into_iter().filter(|&s| s != from as i64).collect();
+            l.push(to as i64);
+            l.sort_unstable();
+            set_at(
+                &mut self.doc,
+                &split(t.live.as_deref().unwrap_or_default()),
+                int_list(l),
+            );
+        } else if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+            let e = a.remove(from);
+            a.insert(to, e);
+            self.reindex(t);
+        }
+        self.apply_event(
+            t,
+            Ev::Move {
+                from: from as i64,
+                to: to as i64,
+            },
+            len as i64,
+        );
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------------ derived values
+
+    /// Recompute every derived value, in dictionary order.
+    pub fn recompute(&mut self) -> Result<()> {
+        for d in &self.spec.derived {
+            match d.kind {
+                DerivedKind::ClassBitmap => self.class_bitmap(d),
+                _ => {
+                    let target = d.target.as_deref().unwrap_or_default();
+                    let paths = if target.contains('*') {
+                        // the targets may not exist yet: enumerate the list before the first `*`
+                        let head = target.split(".*").next().unwrap_or_default();
+                        let n = get(&self.doc, &split(head))
+                            .and_then(Value::as_array)
+                            .map_or(0, Vec::len);
+                        (0..n).map(|i| bind(target, &[i.to_string()])).collect()
+                    } else {
+                        vec![split(target)]
+                    };
+                    for p in paths {
+                        let idx: Vec<String> = bindings(target, &p);
+                        if let Some(v) = self.derive_one(d, &idx) {
+                            set_at(&mut self.doc, &p, v);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn value_at(&self, pat: &Option<String>, idx: &[String]) -> Option<&Value> {
+        get(&self.doc, &bind(pat.as_deref()?, idx))
+    }
+
+    fn derive_one(&self, d: &DerivedDef, idx: &[String]) -> Option<Value> {
+        let at = |pat: &Option<String>| -> Option<&Value> { self.value_at(pat, idx) };
+        match d.kind {
+            DerivedKind::Count => match &d.of_table {
+                Some(t) => Some(self.live_count(self.spec.table(t)?).into()),
+                None => Some(at(&d.of)?.as_array()?.len().into()),
+            },
+            DerivedKind::Copy => at(&d.from).cloned(),
+            DerivedKind::MemberAt => {
+                let list = at(&d.list)?.as_array()?;
+                let v = list.get(d.at?).cloned();
+                Some(v.unwrap_or_else(|| Value::from(d.none.unwrap_or(0))))
+            }
+            DerivedKind::Compare => {
+                let l = at(&d.left)?;
+                let r = match (&d.right, &d.constant) {
+                    (Some(_), _) => at(&d.right)?,
+                    (None, Some(c)) => c,
+                    _ => return None,
+                };
+                Some(((l == r) == (d.op.as_deref() == Some("eq"))).into())
+            }
+            DerivedKind::Referenced => {
+                let r = self.spec.reference(d.reference.as_deref()?)?;
+                let t = self.spec.table(&r.table)?;
+                let i: usize = idx.first()?.parse().ok()?;
+                let entries = self.entries(t).ok()?;
+                if t.identity == Identity::Slot && !self.live(t).contains(&(i as i64)) {
+                    return Some(false.into());
+                }
+                let key = match t.identity {
+                    Identity::Id => entries.get(i)?.get(self.id_key(t)?)?.as_i64()?,
+                    _ => i as i64 + r.base,
+                };
+                let named = expand(&self.doc, &r.path)
+                    .iter()
+                    .any(|p| match get(&self.doc, p) {
+                        Some(Value::Array(a)) => ints(&Value::Array(a.clone())).contains(&key),
+                        Some(v) => v.as_i64() == Some(key),
+                        None => false,
+                    });
+                Some(named.into())
+            }
+            DerivedKind::ClassBitmap => None,
+        }
+    }
+
+    fn class_bitmap(&mut self, d: &DerivedDef) {
+        let Some(pattern) = d.value.as_deref() else {
+            return;
+        };
+        let mut sets: Vec<Vec<i64>> = vec![Vec::new(); d.classes.len()];
+        let mut any = Vec::new();
+        for (i, p) in expand(&self.doc, pattern).iter().enumerate() {
+            let Some(v) = get(&self.doc, p).and_then(Value::as_i64) else {
+                continue;
+            };
+            if let Some(c) = d.classes.iter().position(|c| c.min <= v && v <= c.max) {
+                sets[c].push(i as i64);
+                any.push(i as i64);
+            }
+        }
+        for (c, set) in d.classes.iter().zip(sets) {
+            set_at(&mut self.doc, &split(&c.path), int_list(set));
+        }
+        if let Some(a) = &d.any {
+            set_at(&mut self.doc, &split(&a.path), int_list(any));
+        }
+    }
+}
+
+/// A note for a document that holds derived values the dictionary names (used by the result of an edit).
+pub(crate) fn note_derived(spec: &Spec) -> Option<String> {
+    (!spec.derived.is_empty()).then(|| {
+        format!(
+            "derived values recomputed: {}",
+            spec.derived
+                .iter()
+                .map(|d| d.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+#[cfg(test)]
+#[path = "edit_tests.rs"]
+mod tests;

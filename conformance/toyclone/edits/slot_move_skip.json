@@ -1,0 +1,24 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "covers": [
+  "move",
+  "slot",
+  "follow",
+  "bitmap"
+ ],
+ "description": "Moving slot 3 to the free slot 7 carries its skip bit.",
+ "edits": [
+  {
+   "from": 3,
+   "op": "move",
+   "table": "tc.channels",
+   "to": 7
+  }
+ ],
+ "name": "slot_move_skip",
+ "outcome": {
+  "file": "slot_move_skip.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

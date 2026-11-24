@@ -20,3 +20,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0013](0013-usb-transport.md) | USB transport | accepted, the part on control transfers superseded in part by 0015 | 2026-11-22 |
 | [0014](0014-driver-pack-trait-and-rule-order.md) | Driver pack trait and rule order of the driver | accepted | 2026-11-22 |
 | [0015](0015-vendor-control-requests-and-packet-stream-adapter.md) | Gated USB vendor control requests and a packet-to-stream adapter | accepted | 2026-11-23 |
+| [0016](0016-table-edits-references-and-derived-values.md) | Table edits, references and derived values | proposed | 2026-11-24 |

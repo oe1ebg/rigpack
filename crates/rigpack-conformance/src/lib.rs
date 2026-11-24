@@ -9,9 +9,12 @@
 //!   reference twin) against the Rust gate of any [`rigpack_proto::GatePack`]; [`gate::replay_vendor`] replays a
 //!   vendor corpus (`conformance/<pack>/gate/vendor_corpus.json`) against its vendor decision.
 //!
+//! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
+//!
 //! The helpers a pack's own tests need (the fixture list, sidecars, document comparison with the path of the first
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
 
+pub mod edits;
 pub mod files;
 pub mod gate;
 

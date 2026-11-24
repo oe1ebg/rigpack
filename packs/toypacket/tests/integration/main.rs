@@ -40,6 +40,7 @@ const EXTS: &[&str] = &["tpimg", "tpc"];
 #[test]
 fn the_shared_runner_passes_over_every_toypacket_fixture() {
     let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.edit_files >= 10, "{} edit files", s.edit_files);
     assert!(s.files >= 5 && s.mutants > 0 && s.documents > 0, "{s:?}");
     assert_eq!(s.normalisation, 0);
     assert!(s.manifest > 100, "{} manifest entries", s.manifest);
@@ -242,4 +243,57 @@ fn the_regions_of_every_image_fixture_tile_the_file() {
         }
         assert_eq!(at, image.len(), "{name}");
     }
+}
+
+/// The table edit cases `conformance/toypacket/edits/` (positions, ids, sorting, every delete policy, both move
+/// modes, `min_live` and every derived kind) through the shared edit runner.
+#[test]
+fn the_edit_cases_replay_through_kit_edit() {
+    let s = rigpack_conformance::edits::run(&KIT, &root());
+    assert!(s.applied >= 8 && s.refused >= 2, "{s:?}");
+    for kind in [
+        "add",
+        "delete",
+        "move",
+        "position",
+        "id",
+        "sort",
+        "refuse",
+        "clear",
+        "drop",
+        "gap",
+        "fallback",
+        "follow",
+        "stay",
+        "min_live",
+        "derived-count",
+        "derived-copy",
+        "derived-member_at",
+        "derived-compare",
+        "derived-class_bitmap",
+        "derived-referenced",
+        "derived-stale",
+    ] {
+        assert!(
+            s.covers.get(kind).copied().unwrap_or(0) > 0,
+            "{kind}: {s:?}"
+        );
+    }
+}
+
+/// An empty edit list gives the bytes of the input back, for every fixture of the pack (derived values are
+/// recomputed only by an edit).
+#[test]
+fn an_empty_edit_list_gives_every_fixture_back() {
+    let mut n = 0;
+    for (name, path) in fixtures(&root().join("files"), EXTS) {
+        let bytes = fs::read(&path).unwrap();
+        let parsed = KIT.parse(&bytes).unwrap();
+        match KIT.edit(&parsed, &[]).unwrap() {
+            rigpack_codec::EditOutcome::Applied(a) => assert_eq!(a.bytes, bytes, "{name}"),
+            other => panic!("{name}: {other:?}"),
+        }
+        n += 1;
+    }
+    assert!(n >= 5, "{n} fixtures");
 }

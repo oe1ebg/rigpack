@@ -1,0 +1,32 @@
+{
+ "base": "files/image_d_stale.tpimg",
+ "covers": [
+  "add",
+  "position",
+  "derived-stale",
+  "derived-count",
+  "derived-class_bitmap"
+ ],
+ "description": "A file with stale derived values keeps them until an edit recomputes them all.",
+ "edits": [
+  {
+   "at": 2,
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 2,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "derived_after_stale",
+ "outcome": {
+  "file": "derived_after_stale.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

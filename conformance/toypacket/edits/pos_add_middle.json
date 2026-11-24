@@ -1,0 +1,36 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "add",
+  "position",
+  "derived-count",
+  "derived-copy",
+  "derived-member_at",
+  "derived-compare",
+  "derived-class_bitmap",
+  "derived-referenced",
+  "derived-count-table"
+ ],
+ "description": "A channel added at position 2 renumbers the zone, the list members and priorities, the slots and the home channel; every derived value is recomputed.",
+ "edits": [
+  {
+   "at": 2,
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 2,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_add_middle",
+ "outcome": {
+  "file": "pos_add_middle.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

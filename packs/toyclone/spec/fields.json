@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.2",
+ "schema_version": "0.1.4",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -1003,6 +1003,50 @@
    "kind": "decoded",
    "doc_key": "tool_version",
    "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "tables": [
+  {
+   "key": "tc.channels",
+   "path": "channels",
+   "record": "tc.channel_a",
+   "identity": "slot",
+   "live": "slots.used",
+   "doc": "The 100 channel slots; the used bitmap says which are live. A delete leaves the record as a stale slot.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "references": [
+  {
+   "key": "tc.scan_list",
+   "field": "tc.settings.scan_list",
+   "path": "settings.scan_list",
+   "table": "tc.channels",
+   "base": 0,
+   "on_delete": "drop",
+   "on_move": "follow",
+   "doc": "Slots of the scan list.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.skip",
+   "field": "tc.bitmaps.skip",
+   "path": "slots.skip",
+   "table": "tc.channels",
+   "base": 0,
+   "on_delete": "drop",
+   "on_move": "follow",
+   "doc": "Slots the scan skips.",
    "evidence": "E",
    "source": [
     "capture"

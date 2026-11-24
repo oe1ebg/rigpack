@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.0",
+ "schema_version": "0.1.4",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -843,6 +843,51 @@
    "type": "u32be",
    "kind": "decoded",
    "doc_key": "value",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "tables": [
+  {
+   "key": "demo.channels",
+   "path": "channels",
+   "record": "demo.channel",
+   "identity": "position",
+   "min_live": 2,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "references": [
+  {
+   "key": "demo.level",
+   "field": "demo.settings.level",
+   "path": "settings.level",
+   "table": "demo.channels",
+   "base": 0,
+   "none": [
+    255
+   ],
+   "on_delete": "clear",
+   "doc": "A made-up reference: the level names a channel.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "derived": [
+  {
+   "key": "demo.limit",
+   "kind": "count",
+   "field": "demo.settings.limit",
+   "target": "settings.limit",
+   "of_table": "demo.channels",
+   "doc": "The limit is the number of channels.",
    "evidence": "E",
    "source": [
     "capture"

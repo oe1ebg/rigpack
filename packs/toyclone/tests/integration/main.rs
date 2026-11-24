@@ -34,6 +34,7 @@ const EXTS: &[&str] = &["tcimg", "tcx"];
 #[test]
 fn the_shared_runner_passes_over_every_toyclone_fixture() {
     let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.edit_files >= 10, "{} edit files", s.edit_files);
     assert!(s.files >= 5 && s.mutants > 0 && s.documents > 0, "{s:?}");
     assert!(
         s.normalisation >= 4,
@@ -509,4 +510,43 @@ mod fake_radio {
             }
         }
     }
+}
+
+/// The table edit cases `conformance/toyclone/edits/` (add, delete and move on the slot table, with the scan list
+/// and the skip bitmap following) through the shared edit runner.
+#[test]
+fn the_edit_cases_replay_through_kit_edit() {
+    let s = rigpack_conformance::edits::run(&KIT, &root());
+    assert!(s.applied >= 6 && s.refused >= 1, "{s:?}");
+    for kind in [
+        "add",
+        "delete",
+        "move",
+        "slot",
+        "drop",
+        "follow",
+        "table-full",
+    ] {
+        assert!(
+            s.covers.get(kind).copied().unwrap_or(0) > 0,
+            "{kind}: {s:?}"
+        );
+    }
+}
+
+/// An empty edit list gives the bytes of the input back, for every fixture of the pack (derived values are
+/// recomputed only by an edit).
+#[test]
+fn an_empty_edit_list_gives_every_fixture_back() {
+    let mut n = 0;
+    for (name, path) in fixtures(&root().join("files"), EXTS) {
+        let bytes = fs::read(&path).unwrap();
+        let parsed = KIT.parse(&bytes).unwrap();
+        match KIT.edit(&parsed, &[]).unwrap() {
+            rigpack_codec::EditOutcome::Applied(a) => assert_eq!(a.bytes, bytes, "{name}"),
+            other => panic!("{name}: {other:?}"),
+        }
+        n += 1;
+    }
+    assert!(n >= 5, "{n} fixtures");
 }

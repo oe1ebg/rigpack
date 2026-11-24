@@ -11,6 +11,7 @@
 pub mod error;
 pub mod schema;
 pub mod spec;
+pub mod tables;
 pub mod validate;
 
 pub use error::{Error, Location, Result};
@@ -18,6 +19,11 @@ pub use spec::{
     mask_of, CheckCode, CheckRule, Enum, EnumValue, Field, FormatDef, Layout, ModelInfo,
     ModelStatus, Record, Region, Spec, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile,
     VolatileRange,
+};
+
+pub use tables::{
+    ClassDef, DerivedDef, DerivedKind, FieldPath, Identity, OnDelete, OnMove, RefDef, SortDef,
+    TableDef,
 };
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::schema;
+use crate::tables::{DerivedDef, RefDef, TableDef};
 
 // ---------------------------------------------------------------------------------------------- fields.json
 
@@ -230,6 +231,12 @@ struct FieldsFile {
     regions: Vec<Region>,
     records: Vec<Record>,
     fields: Vec<Field>,
+    #[serde(default)]
+    tables: Vec<TableDef>,
+    #[serde(default)]
+    references: Vec<RefDef>,
+    #[serde(default)]
+    derived: Vec<DerivedDef>,
 }
 
 // ---------------------------------------------------------------------------------------------- enums.json
@@ -370,6 +377,12 @@ pub struct Spec {
     pub regions: Vec<Region>,
     pub records: Vec<Record>,
     pub fields: Vec<Field>,
+    /// Tables an edit may change (schema 0.1.4).
+    pub tables: Vec<TableDef>,
+    /// Values that name an entry of a table.
+    pub references: Vec<RefDef>,
+    /// Values an edit recomputes.
+    pub derived: Vec<DerivedDef>,
     pub enums: Vec<Enum>,
     pub undecoded: Vec<UndecodedRange>,
     pub check_codes: Vec<CheckCode>,
@@ -590,6 +603,9 @@ impl Spec {
             regions: f.regions,
             records: f.records,
             fields: f.fields,
+            tables: f.tables,
+            references: f.references,
+            derived: f.derived,
             enums: e.enums,
             undecoded: u.ranges,
             check_codes: c.codes,
@@ -607,6 +623,7 @@ impl Spec {
         spec.check_references()?;
         spec.build_plans()?;
         spec.check_tiling()?;
+        spec.check_edit_rules()?;
         Ok(spec)
     }
 

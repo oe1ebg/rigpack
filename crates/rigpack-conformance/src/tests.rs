@@ -109,3 +109,69 @@ fn a_rust_decision_takes_the_form_of_the_corpus() {
         assert_eq!(decision(Err(refusal)), want);
     }
 }
+
+fn toy_kit() -> rigpack_codec::Kit {
+    static KIT: rigpack_codec::Kit = rigpack_codec::Kit::new(&[&rigpack_pack_toyclone::TOYCLONE]);
+    KIT
+}
+
+/// A scratch pack directory with one edit case on a made-up fixture (the toyclone blank image is written here).
+fn edit_scratch(tag: &str, corrupt: bool) -> std::path::PathBuf {
+    use rigpack_codec::Pack;
+    use rigpack_pack_toyclone::TOYCLONE;
+    let root = std::env::temp_dir().join(format!("rigpack-edits-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("files")).unwrap();
+    fs::create_dir_all(root.join("edits")).unwrap();
+    let spec = TOYCLONE.spec();
+    let size = spec.format("tc_image").unwrap().layout("a").unwrap().size;
+    let mut img = vec![0u8; size];
+    img[..4].copy_from_slice(b"TCIM");
+    img[4..8].copy_from_slice(b"TC1A");
+    img[8..16].copy_from_slice(b"1.00    ");
+    fs::write(root.join("files/base.tcimg"), &img).unwrap();
+    // the edit: delete nothing live is invalid, so add an entry to slot 0 and expect the result
+    let kit = toy_kit();
+    let parsed = kit.parse(&img).unwrap();
+    let mut entry = parsed
+        .export(rigpack_codec::ExportOptions::default())
+        .unwrap()["channels"][0]
+        .clone();
+    entry["name"] = json!("Zed");
+    let edits = vec![json!({"op": "add", "table": "tc.channels", "at": 0, "entry": entry})];
+    let out = match kit
+        .edit(
+            &parsed,
+            &[rigpack_codec::Edit::from_json(&edits[0]).unwrap()],
+        )
+        .unwrap()
+    {
+        rigpack_codec::EditOutcome::Applied(a) => a.bytes,
+        _ => panic!("applied"),
+    };
+    let mut expected = out;
+    if corrupt {
+        expected[100] ^= 0xFF;
+    }
+    fs::write(root.join("edits/zed.tcimg"), expected).unwrap();
+    let case = json!({"name": "zed", "description": "d", "base": "files/base.tcimg", "edits": edits,
+        "outcome": {"kind": "bytes", "file": "zed.tcimg"}, "covers": ["add"], "schema_version": "0.1.0"});
+    fs::write(root.join("edits/zed.json"), case.to_string()).unwrap();
+    root
+}
+
+#[test]
+fn the_edit_runner_replays_a_case_and_counts_it() {
+    let root = edit_scratch("ok", false);
+    let s = crate::edits::run(&toy_kit(), &root);
+    assert_eq!((s.cases, s.applied, s.refused), (1, 1, 0));
+    assert_eq!(s.covers["add"], 1);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[should_panic(expected = "edit case zed: the edited bytes differ")]
+fn a_corrupted_expected_file_fails_the_edit_runner_and_names_the_case() {
+    let root = edit_scratch("bad", true);
+    crate::edits::run(&toy_kit(), &root);
+}

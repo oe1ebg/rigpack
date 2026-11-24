@@ -1,0 +1,22 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "covers": [
+  "delete",
+  "slot",
+  "drop"
+ ],
+ "description": "Deleting slot 1 clears its used bit, drops it from the scan list and keeps the stale record.",
+ "edits": [
+  {
+   "index": 1,
+   "op": "delete",
+   "table": "tc.channels"
+  }
+ ],
+ "name": "slot_delete_drop",
+ "outcome": {
+  "file": "slot_delete_drop.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

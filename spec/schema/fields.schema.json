@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.3",
+  "x-schema-version": "0.1.4",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -49,6 +49,27 @@
       "type": "string",
       "pattern": "^\\d+\\.\\d+\\.\\d+$",
       "description": "Version of the kit schema this file follows (ADR 0005). Same major; before 1.0 the same minor."
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/table"
+      },
+      "description": "Tables whose entries an edit may add, delete or move (ADR 0016)."
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reference"
+      },
+      "description": "Values of the document that name an entry of a table."
+    },
+    "derived": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/derived"
+      },
+      "description": "Values an edit recomputes."
     }
   },
   "$defs": {
@@ -598,6 +619,299 @@
         "evidence": true,
         "source": true,
         "doc": true
+      }
+    },
+    "table": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "path",
+        "record",
+        "identity"
+      ],
+      "properties": {
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "record": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "identity": {
+          "enum": [
+            "position",
+            "slot",
+            "id"
+          ],
+          "description": "How a reference names an entry: its position in the list, its slot (the list holds every slot, a liveness bitmap says which are live) or a stable id."
+        },
+        "id_field": {
+          "allOf": [
+            {
+              "$ref": "common.schema.json#/$defs/key"
+            }
+          ],
+          "description": "Field key of the integer id (identity id)."
+        },
+        "live": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path of the liveness bitmap (slot identity)."
+        },
+        "sort": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "direction"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "doc_key of a field of the record."
+            },
+            "direction": {
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          }
+        },
+        "min_live": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "reference": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "field",
+        "path",
+        "table",
+        "on_delete"
+      ],
+      "properties": {
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "field": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "table": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "base": {
+          "enum": [
+            0,
+            1
+          ],
+          "default": 0
+        },
+        "none": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "keep": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "on_delete": {
+          "enum": [
+            "refuse",
+            "clear",
+            "drop",
+            "gap",
+            "fallback"
+          ]
+        },
+        "fallback": {
+          "type": "integer"
+        },
+        "on_move": {
+          "enum": [
+            "follow",
+            "stay"
+          ],
+          "default": "follow"
+        }
+      }
+    },
+    "derived": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "field"
+      ],
+      "properties": {
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "field": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "kind": {
+          "enum": [
+            "count",
+            "copy",
+            "member_at",
+            "compare",
+            "class_bitmap",
+            "referenced"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "of_table": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "of": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "list": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "none": {
+          "type": "integer"
+        },
+        "left": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "right": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "constant": {
+          "type": [
+            "integer",
+            "string",
+            "boolean"
+          ]
+        },
+        "op": {
+          "enum": [
+            "eq",
+            "ne"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dotted path in the radio document; `*` stands for any element of a list."
+        },
+        "classes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "field",
+              "path",
+              "min",
+              "max"
+            ],
+            "properties": {
+              "field": {
+                "$ref": "common.schema.json#/$defs/key"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Dotted path in the radio document; `*` stands for any element of a list."
+              },
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "any": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "path"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Dotted path in the radio document; `*` stands for any element of a list."
+            }
+          }
+        },
+        "reference": {
+          "$ref": "common.schema.json#/$defs/key"
+        }
       }
     }
   }

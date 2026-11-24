@@ -23,7 +23,7 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/'))
+                                                      'toypacket/driver/', 'toypacket/edits/'))
                          for p in files)
 
 
@@ -358,3 +358,53 @@ def test_the_corrupt_byte_is_in_a_channel_record(files):
 
 def test_the_driver_fixtures_are_deterministic():
     assert tp.driver_files() == tp.driver_files()
+
+
+# ---------------------------------------------------------------------------------------------- table edit cases (R21)
+
+def test_the_new_records_have_the_size_of_the_dictionary():
+    im = tp.fixture_images()['image_d_lists']
+    t = tp.tables_of(im)
+    assert len(tp.new_record_bytes('lists', t['lists'][1][0])) == 21
+    assert len(tp.new_record_bytes('index', t['index'][1][0])) == 27
+    assert len(tp.image_bytes(im)) == 32 + 5 * 8 + 6 * 16 + 2 * 20 + 12 + 3 * 21 + 27
+
+
+def test_derived_values_are_recomputed_from_their_definitions():
+    im = tp.fixture_images()['image_d_lists']
+    lists = {it['id']: it for it in tp.tables_of(im)['lists'][1]}
+    assert (lists[7]['size'], lists[7]['first'], lists[7]['prio_first']) == (3, 1, False)
+    assert lists[5]['prio_first'] is True and lists[2]['in_use'] is True
+    index = tp.tables_of(im)['index'][1][0]
+    assert index['total'] == 6 and index['low'] == [1, 3, 5] and index['mid'] == [2] and index['high'] == [0, 4]
+    assert index['any'] == [0, 1, 2, 3, 4, 5]
+    stale = tp.fixture_images()['image_d_stale']
+    assert tp.tables_of(stale)['lists'][1][0]['size'] == 9, 'a deliberately stale value is kept by the fixture'
+    assert tp.tables_of(tp.py_derive(tp.clone(stale)))['lists'][1][0]['size'] == 2
+
+
+def test_references_are_renumbered_by_the_rules_of_the_dictionary():
+    remap = tp.py_remap
+    assert remap(3, 1, ('add', 2), none=(0,)) == 4 and remap(1, 1, ('add', 2), none=(0,)) == 1
+    assert remap(0, 1, ('add', 0), none=(0,)) == 0 and remap(255, 1, ('add', 0), keep=(255,)) == 255
+    assert remap(3, 1, ('delete', 2), none=(0,)) is tp.GONE and remap(4, 1, ('delete', 2), none=(0,)) == 3
+    assert remap(2, 1, ('move', 1, 4)) == 5 and remap(3, 1, ('move', 1, 4)) == 2
+    assert remap(5, 1, ("move", 4, 1)) == 2 and remap(2, 1, ('move', 4, 1)) == 3
+    assert remap(2, 1, ('move', 1, 4), follow=False) == 2
+
+
+def test_every_toypacket_edit_case_is_listed_with_its_outcome():
+    files = tp.build_fixtures()
+    cases = {p: json.loads(files[p]) for p in files if p.startswith('toypacket/edits/') and p.endswith('.json')}
+    covers = set()
+    for p, c in cases.items():
+        covers.update(c['covers'])
+        out = c['outcome']
+        if out['kind'] == 'bytes':
+            assert 'toypacket/edits/' + out['file'] in files
+    assert {'add', 'delete', 'move', 'position', 'id', 'sort', 'refuse', 'clear', 'drop', 'gap', 'fallback', 'follow',
+            'stay', 'min_live', 'derived-count', 'derived-copy', 'derived-member_at', 'derived-compare',
+            'derived-class_bitmap', 'derived-referenced', 'derived-stale'} <= covers
+    refused = cases['toypacket/edits/pos_delete_refused.json']['outcome']['findings']
+    assert refused == [{'code': 'dangling-reference', 'severity': 'error', 'offset': 72 + 6 * 16 + 20 + 17,
+                        'region': 'tp_image.zones'}]

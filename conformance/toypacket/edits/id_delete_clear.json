@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "delete",
+  "id",
+  "clear"
+ ],
+ "description": "Deleting the list that the index names as home list clears that id.",
+ "edits": [
+  {
+   "index": 1,
+   "op": "delete",
+   "table": "tp.lists"
+  }
+ ],
+ "name": "id_delete_clear",
+ "outcome": {
+  "file": "id_delete_clear.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

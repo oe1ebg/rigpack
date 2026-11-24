@@ -39,6 +39,12 @@ pub mod codes {
     pub const UNVERIFIED_MODEL: &str = "unverified-model";
     /// The model code is not in the pack's model list.
     pub const UNKNOWN_MODEL: &str = "unknown-model";
+    /// A table edit would leave a value that names an entry that is gone (default severity: error).
+    pub const DANGLING_REFERENCE: &str = "dangling-reference";
+    /// A table edit needs a free slot and the table has none (default severity: error).
+    pub const TABLE_FULL: &str = "table-full";
+    /// A table edit would leave fewer live entries than the table's `min_live` (default severity: error).
+    pub const MIN_LIVE: &str = "min-live";
     /// All generic codes.
     pub const ALL: &[&str] = &[
         STRUCTURE,
@@ -49,6 +55,9 @@ pub mod codes {
         ROUND_TRIP,
         UNVERIFIED_MODEL,
         UNKNOWN_MODEL,
+        DANGLING_REFERENCE,
+        TABLE_FULL,
+        MIN_LIVE,
     ];
 }
 

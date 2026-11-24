@@ -43,6 +43,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/fields.schema.json"),
     ),
     (
+        "edit_case.schema.json",
+        include_str!("../../../spec/schema/edit_case.schema.json"),
+    ),
+    (
         "findings.schema.json",
         include_str!("../../../spec/schema/findings.schema.json"),
     ),

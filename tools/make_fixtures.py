@@ -420,8 +420,11 @@ def fixture_images():
                     scan=[0, 1, 2, 5], timeout_s=30, title='Mobile 2', spare=bytes(16), vendor=bytes(12))
     b_unver = image('b', 'TC1C', {0: chan(rx=446006250, mode=1, name='New one', label='N')}, {0}, firmware='1.10',
                     serial=5, build=9, lock=9999, step_hz=6250, scan=[0], title='Newer')
+    full_channels = {i: chan(rx=430000000 + 12500 * i, mode=i % 4, name='Full %d' % i) for i in range(SLOTS)}
+    a_full = image('a', 'TC1A', full_channels, set(range(SLOTS)), skip={0}, firmware='1.01', serial=77, build=3,
+                   lock=1111, squelch=2, step_hz=12500, scan=[0, 1], timeout_s=60, title='All slots')
     return {'image_a_basic': a_basic, 'image_a_empty': a_empty, 'image_a_edit': a_edit,
-            'image_b_basic': b_basic, 'image_b_unverified': b_unver}
+            'image_b_basic': b_basic, 'image_b_unverified': b_unver, 'image_a_full': a_full}
 
 
 def blob_pattern(n):
@@ -950,6 +953,79 @@ def vendor_corpus():
     }
 
 
+# ---------------------------------------------------------------------------------------------- table edit cases (R21)
+# The expected bytes are made here, on the description of the image, from the rules of the made-up dictionary:
+# `channels` is a slot table (liveness: the used bitmap); the scan list and the skip bitmap name slots. A delete
+# drops the slot from both and leaves the record as a stale slot; a move carries both to the new slot.
+
+def py_add(im, c, at=None):
+    im = dict(im, channels=dict(im['channels']), used=list(im['used']))
+    slot = at if at is not None else min(i for i in range(SLOTS) if i not in im['used'])
+    im['channels'][slot] = c
+    im['used'] = sorted(im['used'] + [slot])
+    return im, slot
+
+
+def py_delete(im, slot):
+    im = dict(im, used=[u for u in im['used'] if u != slot], skip=[k for k in im['skip'] if k != slot])
+    gone = sum(1 for x in im['scan'] if x == slot)
+    im['scan'] = [x for x in im['scan'] if x != slot]
+    if gone:
+        im['scan_tail'] = bytes(gone) + im['scan_tail']
+    return im
+
+
+def py_move(im, f, t):
+    im = dict(im, channels=dict(im['channels']))
+    im['channels'][t] = im['channels'].get(f, chan())
+    im['used'] = sorted([u for u in im['used'] if u != f] + [t])
+    im['skip'] = sorted(t if k == f else k for k in im['skip'])
+    im['scan'] = [t if x == f else x for x in im['scan']]
+    return im
+
+
+def edit_cases(images):
+    """-> {relative path: bytes} of conformance/toyclone/edits/."""
+    out = {}
+    base = images['image_a_basic']
+    new = chan(rx=145700000, offset_khz=600, mode=0, high_power=True, tone_mode=2, tone=4, name='Added 1')
+
+    def case(name, text, covers, edits, result, im=None, base_name='image_a_basic', findings=None):
+        d = {'name': name, 'description': text, 'base': 'files/%s.tcimg' % base_name, 'edits': edits,
+             'covers': covers, 'schema_version': SCHEMA_VERSION}
+        if findings is None:
+            out['toyclone/edits/%s.tcimg' % name] = image_bytes(result)
+            d['outcome'] = {'kind': 'bytes', 'file': '%s.tcimg' % name}
+        else:
+            d['outcome'] = {'kind': 'refused', 'findings': findings}
+        out['toyclone/edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                 + '\n').encode('utf-8')
+
+    im, slot = py_add(base, new)
+    case('slot_add_lowest', 'An entry added to the lowest free slot (6) sets its used bit.', ['add', 'slot'],
+         [{'op': 'add', 'table': 'tc.channels', 'entry': channel_doc('a', slot, new)}], im)
+    im, slot = py_add(base, new, at=20)
+    case('slot_add_stale', 'An entry added to a stale slot (20) replaces the stale record.', ['add', 'slot', 'stale'],
+         [{'op': 'add', 'table': 'tc.channels', 'at': 20, 'entry': channel_doc('a', 20, new)}], im)
+    case('slot_delete_drop', 'Deleting slot 1 clears its used bit, drops it from the scan list and keeps the stale '
+         'record.', ['delete', 'slot', 'drop'], [{'op': 'delete', 'table': 'tc.channels', 'index': 1}],
+         py_delete(base, 1))
+    case('slot_delete_skip', 'Deleting slot 3 drops it from the skip bitmap.', ['delete', 'slot', 'drop', 'bitmap'],
+         [{'op': 'delete', 'table': 'tc.channels', 'index': 3}], py_delete(base, 3))
+    case('slot_move_scan', 'Moving slot 1 to the free slot 12 carries its scan list entry; the old record stays '
+         'as a stale slot.', ['move', 'slot', 'follow'], [{'op': 'move', 'table': 'tc.channels', 'from': 1, 'to': 12}],
+         py_move(base, 1, 12))
+    case('slot_move_skip', 'Moving slot 3 to the free slot 7 carries its skip bit.', ['move', 'slot', 'follow', 'bitmap'],
+         [{'op': 'move', 'table': 'tc.channels', 'from': 3, 'to': 7}], py_move(base, 3, 7))
+    full = images['image_a_full']
+    fz = len(image_bytes(full))
+    case('slot_add_full', 'A table whose 100 slots are all used has no free slot.', ['add', 'slot', 'table-full'],
+         [{'op': 'add', 'table': 'tc.channels', 'entry': channel_doc('a', 0, new)}], None, base_name='image_a_full',
+         findings=[{'code': 'table-full', 'severity': 'error', 'offset': OFF_CH, 'region': 'tc_image.channels'}])
+    assert fz == layout_geometry('a')['size']
+    return out
+
+
 def build_fixtures():
     """-> {relative path: bytes} of every conformance file of toyclone."""
     files = {}
@@ -1067,6 +1143,7 @@ def build_fixtures():
     put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
+    files.update(edit_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
     return files
 

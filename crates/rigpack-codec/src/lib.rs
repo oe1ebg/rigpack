@@ -6,6 +6,7 @@
 //! * [`field_type`]: the extra field types a pack registers.
 //! * [`detect`]: the detection result.
 //! * [`document`]: the radio document, export and import options, parsed files.
+//! * [`edit`]: table edits with renumbering of references and derived values (R21).
 //! * [`secrets`]: secret fields (R20).
 //! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
 //! * [`volatile`]: volatile byte ranges as file spans (F23).
@@ -17,6 +18,7 @@ pub mod detect;
 pub mod diff;
 pub mod document;
 pub mod dump;
+pub mod edit;
 pub mod field_type;
 pub mod format;
 pub mod normalise;
@@ -31,6 +33,7 @@ pub mod testkit;
 pub use check::{CheckInput, CheckRule, Ctx, Finding, Report, Severity};
 pub use detect::Detected;
 pub use document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
+pub use edit::{Applied, Edit, EditOutcome};
 pub use field_type::{FieldType, FieldTypes};
 pub use format::walker::{Codec, EncodeOptions, Missing};
 pub use format::Format;

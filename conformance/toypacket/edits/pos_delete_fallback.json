@@ -1,0 +1,24 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "delete",
+  "position",
+  "fallback",
+  "drop",
+  "clear"
+ ],
+ "description": "Deleting the home channel sets the home channel to its fallback, position 1; later positions move down.",
+ "edits": [
+  {
+   "index": 2,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_delete_fallback",
+ "outcome": {
+  "file": "pos_delete_fallback.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

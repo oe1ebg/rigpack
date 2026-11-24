@@ -670,3 +670,169 @@ fn a_diff_of_two_images_lists_the_edit() {
     assert_eq!(r.named.len(), 1, "{:?}", r.named);
     assert!(r.ranges.is_empty());
 }
+
+// ---------------------------------------------------------------------------------------------- table edits (R21)
+
+use rigpack_codec::edit::{Edit, EditOutcome};
+
+/// An image with the two edit tables: three channels, a zone on channel 2, two lists and the index.
+fn edit_image() -> Parsed {
+    let list = |id: u8, name: &str| {
+        json!({"id": id, "name": name, "members": [1, 3], "priority": 3, "size": 2, "size_copy": 2,
+               "first_member": 1, "priority_is_first": false, "in_use": id == 9})
+    };
+    let mut doc = doc_with(16, 20, 3);
+    doc["zones"][0]["first_channel"] = json!(2);
+    doc["directory"] = json!([
+        {"table": "channels", "flags": 0, "record_size": 16},
+        {"table": "zones", "flags": 0, "record_size": 20},
+        {"table": "settings", "flags": 0, "record_size": 12},
+        {"table": "lists", "flags": 0, "record_size": 21},
+        {"table": "index", "flags": 0, "record_size": 27}]);
+    doc["lists"] = json!([list(4, "Bb"), list(9, "Dd")]);
+    doc["index"] = json!({"slots": [1, 2, 3, 0, 0, 0, 0, 0], "home": 255, "home_list": 9, "band_low": [],
+        "band_mid": [], "band_high": [0, 1, 2], "band_any": [0, 1, 2], "channel_total": 3});
+    for (i, e) in doc["channels"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        e["index"] = json!(i);
+    }
+    for (i, e) in doc["lists"].as_array_mut().unwrap().iter_mut().enumerate() {
+        e["index"] = json!(i);
+    }
+    doc["zones"][0]["index"] = json!(0);
+    let bytes = image::encode(&tp_codec(), &doc).unwrap();
+    KIT.parse(&bytes).unwrap()
+}
+
+fn refused(p: &Parsed, edits: &[Edit]) -> Vec<rigpack_codec::Finding> {
+    match KIT.edit(p, edits).unwrap() {
+        EditOutcome::Refused(f) => f,
+        EditOutcome::Applied(_) => panic!("the edit was applied"),
+    }
+}
+
+fn request_error(p: &Parsed, edits: &[Edit]) -> String {
+    match KIT.edit(p, edits) {
+        Err(rigpack_spec::Error::Request(m)) => m,
+        other => panic!("{edits:?}: {other:?}"),
+    }
+}
+
+fn delete_channel(index: usize) -> Edit {
+    Edit::Delete {
+        table: "tp.channels".into(),
+        index,
+    }
+}
+
+#[test]
+fn an_empty_edit_list_gives_the_input_and_a_refused_edit_changes_nothing() {
+    let p = edit_image();
+    let before = p.bytes().to_vec();
+    let EditOutcome::Applied(a) = KIT.edit(&p, &[]).unwrap() else {
+        panic!("applied");
+    };
+    assert_eq!(a.bytes, before);
+    refused(&p, &[delete_channel(2)]);
+    assert_eq!(p.bytes(), before);
+}
+
+#[test]
+fn a_delete_of_a_channel_a_zone_names_is_refused_at_the_zone_field() {
+    let f = refused(&edit_image(), &[delete_channel(2)]);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].code, "dangling-reference");
+    assert_eq!(
+        (f[0].offset, f[0].region.as_str()),
+        (Some(32 + 5 * 8 + 3 * 16 + 17), "tp_image.zones")
+    );
+    assert_eq!(f[0].path.as_deref(), Some("zones.0.first_channel"));
+}
+
+#[test]
+fn a_delete_below_min_live_is_refused_at_the_table() {
+    let p = edit_image();
+    let f = refused(
+        &p,
+        &[delete_channel(0), delete_channel(0), delete_channel(0)],
+    );
+    assert_eq!(f[0].code, "min-live");
+    assert_eq!(
+        (f[0].offset, f[0].region.as_str()),
+        (Some(32 + 5 * 8), "tp_image.channels")
+    );
+}
+
+#[test]
+fn an_id_table_gives_the_smallest_unused_id_and_refuses_a_duplicate_and_a_move() {
+    let p = edit_image();
+    let mut e = lossless(&p)["lists"][0].clone();
+    e.as_object_mut().unwrap().remove("id");
+    e["name"] = json!("Aa");
+    let EditOutcome::Applied(a) = KIT
+        .edit(
+            &p,
+            &[Edit::Add {
+                table: "tp.lists".into(),
+                at: None,
+                entry: e.clone(),
+            }],
+        )
+        .unwrap()
+    else {
+        panic!("applied");
+    };
+    assert_eq!(
+        a.document["lists"][0]["id"], 1,
+        "above the none value 0, unused"
+    );
+    assert_eq!(a.document["lists"][0]["name"], "Aa", "sorted by name");
+    assert_eq!(a.document["index"]["home_list"], 9, "ids do not change");
+    e["id"] = json!(4);
+    let m = request_error(
+        &p,
+        &[Edit::Add {
+            table: "tp.lists".into(),
+            at: None,
+            entry: e,
+        }],
+    );
+    assert!(
+        m.contains("tp.lists") && m.contains("already in use"),
+        "{m}"
+    );
+    let m = request_error(
+        &p,
+        &[Edit::Move {
+            table: "tp.lists".into(),
+            from: 0,
+            to: 1,
+        }],
+    );
+    assert!(m.contains("tp.lists") && m.contains("sorted"), "{m}");
+}
+
+#[test]
+fn no_error_or_finding_of_an_edit_holds_a_secret() {
+    let p = edit_image();
+    let pin = "7316";
+    let mut seen = vec![request_error(&p, &[delete_channel(9)])];
+    seen.push(request_error(
+        &p,
+        &[Edit::Add {
+            table: "tp.channels".into(),
+            at: None,
+            entry: json!({"freq_khz": 1}),
+        }],
+    ));
+    seen.extend(
+        refused(&p, &[delete_channel(2)])
+            .into_iter()
+            .map(|f| f.message),
+    );
+    assert!(seen.iter().all(|m| !m.contains(pin)), "{seen:?}");
+}

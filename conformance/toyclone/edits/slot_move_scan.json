@@ -1,0 +1,23 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "covers": [
+  "move",
+  "slot",
+  "follow"
+ ],
+ "description": "Moving slot 1 to the free slot 12 carries its scan list entry; the old record stays as a stale slot.",
+ "edits": [
+  {
+   "from": 1,
+   "op": "move",
+   "table": "tc.channels",
+   "to": 12
+  }
+ ],
+ "name": "slot_move_scan",
+ "outcome": {
+  "file": "slot_move_scan.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

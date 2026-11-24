@@ -120,7 +120,7 @@ the owner prefers the crate, the licence list needs MIT-0.
 
 ## Not done yet
 
-- Table edits (R21), conversion (F18), templates (F19) and the protocol layers are K2 and K3.
+- Conversion (F18), templates (F19) and the protocol layers are K2 and K3. Table edits (R21) are built (see "Table edits (R21)").
 - Check findings for a counted field with `count_from` do not look inside the list (enum and range checks skip such
   fields).
 
@@ -192,3 +192,10 @@ the driver in part 4.
 The comms layer is not frozen in jayt yet. The catch-up with jayt's changes since `ab883f2` and the freeze (ADR 0010)
 are still open.
 
+## Table edits (R21)
+
+The table edit module (`crates/rigpack-codec/src/edit.rs`, with the loader rules in
+`crates/rigpack-spec/src/tables.rs`) was written new from SPEC R21 and ADR 0016. Nothing in it was copied from jayt.
+Whether jayt holds radio-neutral table-edit code that should be seeded has **not been checked yet**: the read-only
+`git show` / `git ls-tree` inspection of jayt `origin/main` that the specification asks for is open, and this section
+is to be completed with the jayt SHA, the files inspected and a mapping or a reason for each.

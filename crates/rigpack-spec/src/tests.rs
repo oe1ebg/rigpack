@@ -881,3 +881,232 @@ fn layout_models_must_be_listed_when_the_pack_lists_models() {
         "{e}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------- tables, references,
+// derived values (schema 0.1.4)
+
+/// The demo spec with a table, a reference and a derived value (`items` of record `demo.item`).
+fn with_rules() -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!("0.1.4");
+        f["tables"] = json!([marks(json!({
+            "key": "demo.items", "path": "items", "record": "demo.item", "identity": "position", "min_live": 1,
+            "sort": {"key": "v", "direction": "asc"}
+        }))]);
+        f["references"] = json!([marks(json!({
+            "key": "demo.r_count", "field": "demo.head.count", "path": "head.count", "table": "demo.items",
+            "none": [255], "on_delete": "clear"
+        }))]);
+        f["derived"] = json!([marks(json!({
+            "key": "demo.d_mode", "kind": "count", "field": "demo.head.mode", "target": "head.mode",
+            "of_table": "demo.items"
+        }))]);
+    })
+}
+
+fn rules_err(f: impl FnOnce(&mut Value)) -> String {
+    err(build(with(with_rules(), "fields.json", f)))
+}
+
+#[test]
+fn tables_references_and_derived_values_load_into_typed_values() {
+    let s = build(with_rules()).expect("loads");
+    assert_eq!(s.tables.len() + s.references.len() + s.derived.len(), 3);
+    let t = s.table("demo.items").unwrap();
+    assert_eq!(t.identity, crate::Identity::Position);
+    assert_eq!(t.min_live, Some(1));
+    let r = s.reference("demo.r_count").unwrap();
+    assert_eq!(
+        (r.on_delete, r.on_move),
+        (crate::OnDelete::Clear, crate::OnMove::Follow)
+    );
+    assert_eq!(s.derived[0].kind, crate::DerivedKind::Count);
+    assert!(s.table("nope").is_none() && s.reference("nope").is_none());
+    // a spec without the sections loads as before
+    let plain = build(demo()).unwrap();
+    assert!(plain.tables.is_empty() && plain.references.is_empty() && plain.derived.is_empty());
+}
+
+#[test]
+fn a_slot_table_an_id_table_and_every_policy_load() {
+    let s = build(with(with_rules(), "fields.json", |f| {
+        f["tables"][0].as_object_mut().unwrap().remove("sort");
+        f["tables"][0]["identity"] = json!("id");
+        f["tables"][0]["id_field"] = json!("demo.item.v");
+        f["references"][0]["on_delete"] = json!("fallback");
+        f["references"][0]["fallback"] = json!(0);
+    }))
+    .expect("an id table with a fallback loads");
+    assert_eq!(
+        s.table("demo.items").unwrap().id_field.as_deref(),
+        Some("demo.item.v")
+    );
+}
+
+#[test]
+fn every_rule_of_the_edit_sections_is_checked_and_the_refusal_names_the_key() {
+    type Mutation = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, Mutation, &str)> = vec![
+        (
+            "demo.items",
+            Box::new(|f| f["references"][0]["key"] = json!("demo.items")),
+            "defined twice",
+        ),
+        (
+            "demo.items",
+            Box::new(|f| f["tables"][0]["record"] = json!("demo.nope")),
+            "unknown record",
+        ),
+        (
+            "demo.items",
+            Box::new(|f| f["tables"][0]["identity"] = json!("id")),
+            "needs id_field",
+        ),
+        (
+            "demo.items",
+            Box::new(|f| {
+                f["tables"][0]["identity"] = json!("id");
+                f["tables"][0]["id_field"] = json!("demo.head.magic");
+            }),
+            "not an integer field of the record",
+        ),
+        (
+            "demo.items",
+            Box::new(|f| f["tables"][0]["identity"] = json!("slot")),
+            "needs a live bitmap path",
+        ),
+        (
+            "demo.items",
+            Box::new(|f| f["tables"][0]["live"] = json!("a.b")),
+            "only for identity slot",
+        ),
+        (
+            "demo.items",
+            Box::new(|f| f["tables"][0]["sort"]["key"] = json!("nope")),
+            "sort key nope",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["field"] = json!("demo.nope")),
+            "unknown field",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["path"] = json!("head.other")),
+            "last segment of path",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["table"] = json!("demo.nope")),
+            "unknown table",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["none"] = json!([300])),
+            "does not fit the field",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["keep"] = json!([-1])),
+            "does not fit the field",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["on_delete"] = json!("drop")),
+            "drop needs a counted list or a bitmap",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["on_delete"] = json!("gap")),
+            "gap needs a list and a none value",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["none"] = json!([])),
+            "clear needs a none value",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["on_delete"] = json!("fallback")),
+            "fallback needs a fallback target",
+        ),
+        (
+            "demo.r_count",
+            Box::new(|f| f["references"][0]["fallback"] = json!(1)),
+            "only for on_delete fallback",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["field"] = json!("demo.head.count")),
+            "also a reference field",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["field"] = json!("demo.nope")),
+            "unknown field",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["target"] = json!("head.other")),
+            "last segment of target",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["of_table"] = json!("demo.nope")),
+            "unknown table",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["of"] = json!("a.b")),
+            "exactly one of of_table and of",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| {
+                f["derived"][0]["kind"] = json!("compare");
+                f["derived"][0]["left"] = json!("a");
+            }),
+            "exactly one of right and constant",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["kind"] = json!("copy")),
+            "from is missing",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["kind"] = json!("member_at")),
+            "list is missing",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| f["derived"][0]["kind"] = json!("referenced")),
+            "needs a reference",
+        ),
+        (
+            "demo.d_mode",
+            Box::new(|f| {
+                f["derived"][0]["kind"] = json!("class_bitmap");
+                f["derived"][0]["value"] = json!("items.*.v");
+                f["derived"][0]["classes"] =
+                    json!([{"field": "demo.head.mode", "path": "a", "min": 5, "max": 1}]);
+            }),
+            "min is above max",
+        ),
+    ];
+    for (key, mutate, what) in cases {
+        let m = rules_err(|f| mutate(f));
+        assert!(m.contains(key), "{key}: {m}");
+        assert!(m.contains(what), "{what}: {m}");
+    }
+}
+
+#[test]
+fn an_unknown_policy_or_kind_fails_the_schema_and_names_the_path() {
+    let m = rules_err(|f| f["references"][0]["on_delete"] = json!("explode"));
+    assert!(m.contains("on_delete"), "{m}");
+    let m = rules_err(|f| f["derived"][0]["kind"] = json!("magic"));
+    assert!(m.contains("kind"), "{m}");
+    let m = rules_err(|f| f["tables"][0]["identity"] = json!("name"));
+    assert!(m.contains("identity"), "{m}");
+}
