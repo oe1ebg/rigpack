@@ -219,3 +219,618 @@ fn a_probe_gate_that_cannot_be_built_ends_the_rate_search_before_the_line_is_set
         .iter()
         .any(|e| matches!(e, crate::tests::bench::Ev::Control(..))));
 }
+
+/// Live get and live set through the driver (ADR 0017): the rule order of `super::live`, against the toyclone fake
+/// radio on the bench.
+mod live {
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use rigpack_codec::format::walker::sha256_hex;
+    use rigpack_pack_toyclone::fake_radio::{DropAt, FakeRadio};
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_pack_toypacket::gate::TpGate;
+    use rigpack_proto::{DriverPack, GatePack, GatePath, Identity, ProtoError};
+    use serde_json::{json, Value};
+
+    use super::super::live::{self, LiveReport, LiveSet};
+    use super::super::{GateFn, PackFns};
+    use crate::tests::bench::{held, image, Bench, Cut, SIZE_B};
+    use crate::{Driver, DriverError, DriverOptions};
+
+    const BIG_DELAY: u64 = 1_000_000;
+
+    fn tc1a() -> Identity {
+        TcGate::identity(&held()).unwrap()
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "rigpack-driver-live-unit-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn files(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn live_options(d: &Path) -> DriverOptions {
+        DriverOptions {
+            live: true,
+            backup_dir: Some(d.to_path_buf()),
+            reconnect_delay_ms: BIG_DELAY,
+            ..DriverOptions::default()
+        }
+    }
+
+    fn set_on(
+        bench: &Bench,
+        options: DriverOptions,
+        pairs: &[(&str, Value)],
+    ) -> Result<LiveReport, DriverError> {
+        let mut opener = bench.clone();
+        Driver::<TcGate>::new(options).live_set(&tc1a(), pairs, &mut opener, &mut bench.clock())
+    }
+
+    fn set_with(
+        pack: &PackFns,
+        bench: &Bench,
+        options: &DriverOptions,
+        pairs: &[(&str, Value)],
+    ) -> Result<LiveReport, DriverError> {
+        let mut opener = bench.clone();
+        live::set(
+            pack,
+            options,
+            &tc1a(),
+            pairs,
+            &mut opener,
+            &mut bench.clock(),
+        )
+    }
+
+    fn get_with(
+        pack: &PackFns,
+        bench: &Bench,
+        keys: &[&str],
+    ) -> Result<live::LiveValues, DriverError> {
+        let mut opener = bench.clone();
+        live::get(pack, &tc1a(), keys, &mut opener, &mut bench.clock())
+    }
+
+    fn radio() -> Bench {
+        Bench::new(FakeRadio::new(held()))
+    }
+
+    fn values(bench: &Bench) -> [String; 3] {
+        let r = bench.radio.borrow();
+        ["volume", "squelch", "backlight"].map(|k| r.live_value(k).unwrap().to_string())
+    }
+
+    fn done(report: LiveReport) -> LiveSet {
+        match report {
+            LiveReport::Set(s) => s,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    thread_local! {
+        static READ_GATES: Cell<usize> = const { Cell::new(0) };
+        static WRITE_GATES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The toyclone gate, counting the builds per path.
+    fn counting_gate(
+        path: GatePath,
+        identity: &Identity,
+        narrowed: &[(&'static str, u64)],
+    ) -> Result<GateFn, ProtoError> {
+        let counter = match path {
+            GatePath::Read => &READ_GATES,
+            GatePath::Write => &WRITE_GATES,
+        };
+        counter.with(|c| c.set(c.get() + 1));
+        (Driver::<TcGate>::fns().gate)(path, identity, narrowed)
+    }
+
+    fn gate_builds() -> (usize, usize) {
+        (READ_GATES.with(Cell::get), WRITE_GATES.with(Cell::get))
+    }
+
+    fn counting() -> PackFns {
+        READ_GATES.with(|c| c.set(0));
+        WRITE_GATES.with(|c| c.set(0));
+        let mut pack = Driver::<TcGate>::fns();
+        pack.gate = counting_gate;
+        pack
+    }
+
+    #[test]
+    fn a_live_get_reads_the_values_in_request_order_on_one_read_path_line() {
+        let b = radio();
+        let pack = counting();
+        let got = get_with(&pack, &b, &["volume", "backlight"]).unwrap();
+        assert_eq!(got.identity, tc1a());
+        assert_eq!(
+            got.values,
+            vec![
+                ("volume".to_string(), json!(5)),
+                ("backlight".to_string(), json!("low")),
+            ]
+        );
+        assert_eq!(b.opens().len(), 1);
+        assert_eq!(b.received(), vec![(1, GatePath::Read), (1, GatePath::Read)]);
+        assert_eq!(gate_builds(), (1, 0), "no write-path gate is built");
+        // the public entry, with the default options (no live flag, no backup directory)
+        let b = radio();
+        let mut opener = b.clone();
+        let got = Driver::<TcGate>::new(DriverOptions::default())
+            .live_get(&tc1a(), &["squelch"], &mut opener, &mut b.clock())
+            .unwrap();
+        assert_eq!(got.values, vec![("squelch".to_string(), json!(2))]);
+    }
+
+    #[test]
+    fn a_disconnect_during_a_live_get_ends_on_the_read_path_without_a_reopen() {
+        let b = radio().cut(Cut::Recv { open: 1, send: 1 });
+        let e = get_with(&Driver::<TcGate>::fns(), &b, &["volume", "squelch"]).unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::MachineFailed {
+                    session: "live-get",
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+        assert_eq!(b.opens().len(), 1);
+        b.nothing_after_cut();
+    }
+
+    #[test]
+    fn a_live_get_that_the_radio_refuses_is_machine_failed_naming_the_item() {
+        let b = Bench::new(FakeRadio::new(held()).nak_get("squelch"));
+        let e = get_with(&Driver::<TcGate>::fns(), &b, &["volume", "squelch"]).unwrap_err();
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "live-get", failure } if failure.key.as_deref() == Some("squelch")),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_or_repeated_request_is_live_keys_before_anything_is_opened() {
+        let b = radio();
+        let d = dir("keys");
+        let pack = Driver::<TcGate>::fns();
+        let e = get_with(&pack, &b, &[]).unwrap_err();
+        assert_eq!(e.code(), "live-keys", "{e}");
+        let e = get_with(&pack, &b, &["volume", "volume"]).unwrap_err();
+        assert_eq!(e.code(), "live-keys", "{e}");
+        let e = set_on(&b, live_options(&d), &[]).unwrap_err();
+        assert_eq!(e.code(), "live-keys", "{e}");
+        let e = set_on(
+            &b,
+            live_options(&d),
+            &[("volume", json!(7)), ("volume", json!(8))],
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "live-keys");
+        assert!(e.to_string().contains("volume"), "{e}");
+        assert!(b.opens().is_empty());
+        assert!(files(&d).is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_pack_id_is_checked_before_the_keys() {
+        let b = radio();
+        let mut pack = Driver::<TcGate>::fns();
+        pack.id = "Not.A.Key";
+        let e = get_with(&pack, &b, &[]).unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        let e = set_with(&pack, &b, &DriverOptions::default(), &[]).unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(b.opens().is_empty());
+    }
+
+    #[test]
+    fn a_pack_without_live_items_is_a_pack_error_before_anything_is_opened() {
+        assert_eq!(TpGate::ID, Driver::<TpGate>::fns().id);
+        let b = radio();
+        let d = dir("no-live");
+        let mut opener = b.clone();
+        let e = Driver::<TpGate>::new(DriverOptions::default())
+            .live_get(&tc1a(), &["volume"], &mut opener, &mut b.clock())
+            .unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        let e = Driver::<TpGate>::new(live_options(&d))
+            .live_set(
+                &tc1a(),
+                &[("volume", json!(7))],
+                &mut opener,
+                &mut b.clock(),
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(e.to_string().contains("no live items"), "{e}");
+        assert!(b.opens().is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_key_or_a_value_the_hooks_cannot_encode_is_a_pack_error_before_anything_is_opened()
+    {
+        let b = radio();
+        let d = dir("encode");
+        for pairs in [
+            vec![("tone", json!(1))],
+            vec![("volume", json!("loud"))],
+            vec![("backlight", json!("blinding"))],
+        ] {
+            let e = set_on(&b, live_options(&d), &pairs).unwrap_err();
+            assert_eq!(e.code(), "pack", "{e}");
+        }
+        let e = get_with(&Driver::<TcGate>::fns(), &b, &["tone"]).unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(b.opens().is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_live_set_is_a_dry_run_by_default() {
+        let b = radio();
+        let pairs = [("volume", json!(7)), ("squelch", json!(3))];
+        let plan = match set_on(&b, DriverOptions::default(), &pairs).unwrap() {
+            LiveReport::DryRun(p) => p,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(plan.identity, tc1a());
+        assert_eq!(
+            plan.pairs,
+            vec![
+                ("volume".to_string(), json!(7)),
+                ("squelch".to_string(), json!(3)),
+            ]
+        );
+        let sessions: Vec<(&str, GatePath)> =
+            plan.sessions.iter().map(|s| (s.name, s.path)).collect();
+        assert_eq!(
+            sessions,
+            [
+                ("backup", GatePath::Read),
+                ("live-get", GatePath::Read),
+                ("live-set", GatePath::Write),
+                ("live-read-back", GatePath::Read),
+            ]
+        );
+        assert!(plan.sessions[0].read_blocks > 0);
+        assert_eq!(plan.missing, ["live flag", "backup directory"]);
+        let d = dir("dry");
+        let options = DriverOptions {
+            backup_dir: Some(d.clone()),
+            ..DriverOptions::default()
+        };
+        match set_on(&b, options, &pairs).unwrap() {
+            LiveReport::DryRun(p) => assert_eq!(p.missing, ["live flag"]),
+            other => panic!("{other:?}"),
+        }
+        assert!(b.opens().is_empty());
+        assert!(files(&d).is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_live_set_needs_an_existing_backup_directory() {
+        let b = radio();
+        let d = dir("missing");
+        let file = d.join("a-file");
+        fs::write(&file, b"x").unwrap();
+        for backup_dir in [None, Some(d.join("nowhere")), Some(file)] {
+            let options = DriverOptions {
+                live: true,
+                backup_dir,
+                ..DriverOptions::default()
+            };
+            let e = set_on(&b, options, &[("volume", json!(7))]).unwrap_err();
+            assert_eq!(e.code(), "backup-dir-missing", "{e}");
+        }
+        assert!(b.opens().is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_pre_flight_gate_refuses_a_set_before_any_line_opens() {
+        let b = radio();
+        let d = dir("preflight");
+        let e = set_on(
+            &b,
+            live_options(&d),
+            &[("squelch", json!(3)), ("volume", json!(40))],
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::GateRefused {
+                    path: GatePath::Write,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+        assert!(b.opens().is_empty());
+        assert!(files(&d).is_empty());
+        assert_eq!(values(&b), ["5", "2", "1"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_live_set_backs_up_records_sets_and_reads_back() {
+        let b = radio();
+        let d = dir("ok");
+        let pack = counting();
+        let pairs = [("volume", json!(7)), ("squelch", json!(3))];
+        let s = done(set_with(&pack, &b, &live_options(&d), &pairs).unwrap());
+        assert_eq!(
+            gate_builds(),
+            (3, 2),
+            "read: backup, get, read-back; write: pre-flight, set"
+        );
+        assert_eq!(s.identity, tc1a());
+        assert_eq!(
+            s.old,
+            vec![
+                ("volume".to_string(), json!(5)),
+                ("squelch".to_string(), json!(2))
+            ]
+        );
+        assert_eq!(
+            s.read_back,
+            vec![
+                ("volume".to_string(), json!(7)),
+                ("squelch".to_string(), json!(3))
+            ]
+        );
+        assert_eq!(values(&b), ["7", "3", "1"]);
+        assert_eq!(b.opens().len(), 4);
+        assert!(b.clock().0.get() < BIG_DELAY, "no reconnect delay");
+        // every set frame came on the third line and was admitted by a live write entry
+        let sent = b.sent();
+        let writes: Vec<&str> = sent
+            .iter()
+            .filter(|f| f.path == GatePath::Write)
+            .map(|f| f.entry.as_str())
+            .collect();
+        assert_eq!(writes, ["wr_volume", "wr_squelch"]);
+        assert!(b
+            .received()
+            .iter()
+            .all(|&(line, path)| (path == GatePath::Write) == (line == 3)));
+        // the backup and its sidecar, and the live record
+        assert_eq!(s.sha256, sha256_hex(&held()));
+        assert_eq!(fs::read(&s.backup).unwrap(), held());
+        assert!(s.sidecar.is_file());
+        let name = s.record.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(&format!("{}-live-", TcGate::ID)), "{name}");
+        let text = fs::read_to_string(&s.record).unwrap();
+        assert!(name.contains(&sha256_hex(text.as_bytes())));
+        let record: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(record["pack"], json!(TcGate::ID));
+        assert_eq!(record["model"], json!(tc1a().model));
+        assert_eq!(record["firmware"], json!(tc1a().firmware));
+        assert_eq!(record["backup_sha256"], json!(s.sha256));
+        assert_eq!(record["old"], json!([["volume", 5], ["squelch", 2]]));
+        assert_eq!(record["new"], json!([["volume", 7], ["squelch", 3]]));
+        assert_eq!(files(&d).len(), 3);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_equal_live_sets_keep_one_record() {
+        let d = dir("twice");
+        let pairs = [("backlight", json!("high"))];
+        let first = done(set_on(&radio(), live_options(&d), &pairs).unwrap());
+        let second = done(set_on(&radio(), live_options(&d), &pairs).unwrap());
+        assert_eq!(first.record, second.record);
+        assert_eq!(files(&d).len(), 3);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_backup_of_another_radio_ends_the_set_before_any_live_session() {
+        let d = dir("identity");
+        let cases = [
+            (
+                FakeRadio::new(held()).with_model("TC1B"),
+                tc1a(),
+                "model-mismatch",
+            ),
+            (
+                FakeRadio::new(held()).with_firmware("1.00"),
+                tc1a(),
+                "firmware-mismatch",
+            ),
+            (
+                FakeRadio::new(held()).with_model("TC9Z"),
+                tc1a(),
+                "backup-unknown",
+            ),
+            (
+                FakeRadio::new(image("TC1B", "1.10", SIZE_B)),
+                TcGate::identity(&image("TC1B", "1.10", SIZE_B)).unwrap(),
+                "size-mismatch",
+            ),
+        ];
+        for (radio, want, code) in cases {
+            let b = Bench::new(radio);
+            let mut opener = b.clone();
+            let e = Driver::<TcGate>::new(live_options(&d))
+                .live_set(&want, &[("volume", json!(7))], &mut opener, &mut b.clock())
+                .unwrap_err();
+            assert_eq!(e.code(), code, "{e}");
+            assert_eq!(b.opens().len(), 1, "{code}");
+            assert_eq!(b.write_frames(), 0);
+            assert_eq!(b.radio.borrow().live_value("volume"), Some("5"));
+        }
+        assert!(files(&d).is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_different_backup_file_of_the_same_name_ends_the_set_before_any_set_frame() {
+        let d = dir("exists");
+        let stem = format!("{}-{}", TcGate::ID, sha256_hex(&held()));
+        fs::write(d.join(format!("{stem}.img")), b"other").unwrap();
+        let b = radio();
+        let e = set_on(&b, live_options(&d), &[("volume", json!(7))]).unwrap_err();
+        assert_eq!(e.code(), "backup-exists-different", "{e}");
+        assert_eq!(b.opens().len(), 1);
+        assert_eq!(b.write_frames(), 0);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_old_values_get_ends_the_set_before_the_record_and_any_set_frame() {
+        let d = dir("old-nak");
+        let b = Bench::new(FakeRadio::new(held()).nak_get("volume"));
+        let e = set_on(&b, live_options(&d), &[("volume", json!(7))]).unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                DriverError::MachineFailed {
+                    session: "live-get",
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+        assert_eq!(b.opens().len(), 2);
+        assert_eq!(b.write_frames(), 0);
+        assert!(!files(&d).iter().any(|f| f.contains("-live-")));
+        assert_eq!(files(&d).len(), 2);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_disconnect_in_the_set_session_ends_it_without_a_reopen() {
+        let d = dir("drop");
+        let b = Bench::new(FakeRadio::new(held()).drop_at(DropAt::LiveSet(2), None));
+        let pairs = [
+            ("volume", json!(7)),
+            ("squelch", json!(3)),
+            ("backlight", json!("high")),
+        ];
+        let e = set_on(&b, live_options(&d), &pairs).unwrap_err();
+        assert_eq!(e.code(), "write-disconnected", "{e}");
+        assert_eq!(b.opens().len(), 3);
+        let sent = b.sent();
+        assert_eq!(sent.last().map(|f| f.entry.as_str()), Some("wr_squelch"));
+        assert_eq!(b.write_frames(), 2);
+        assert_eq!(b.radio.borrow().live_value("volume"), Some("7"));
+        assert!(files(&d).iter().any(|f| f.contains("-live-")));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_refused_set_answer_is_machine_failed_naming_the_item() {
+        let d = dir("set-nak");
+        let b = Bench::new(FakeRadio::new(held()).nak_set("squelch"));
+        let e = set_on(
+            &b,
+            live_options(&d),
+            &[("volume", json!(7)), ("squelch", json!(3))],
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&e, DriverError::MachineFailed { session: "live-set", failure } if failure.key.as_deref() == Some("squelch")),
+            "{e:?}"
+        );
+        assert_eq!(b.opens().len(), 3);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_set_the_radio_did_not_apply_is_a_read_back_mismatch() {
+        let d = dir("unapplied");
+        let b = Bench::new(FakeRadio::new(held()).ack_set_without_apply("squelch"));
+        let e = set_on(
+            &b,
+            live_options(&d),
+            &[("volume", json!(7)), ("squelch", json!(3))],
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "live-readback-mismatch");
+        assert!(
+            matches!(&e, DriverError::LiveReadbackMismatch { key, expected, read } if key == "squelch" && *expected == json!(3) && *read == json!(2)),
+            "{e:?}"
+        );
+        assert_eq!(b.opens().len(), 4);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_different_live_record_of_the_same_name_is_never_overwritten() {
+        let pairs = [("volume", json!(9))];
+        let first = dir("record-a");
+        let name = done(set_on(&radio(), live_options(&first), &pairs).unwrap())
+            .record
+            .file_name()
+            .unwrap()
+            .to_owned();
+        let d = dir("record-b");
+        fs::write(d.join(&name), b"other").unwrap();
+        let b = radio();
+        let e = set_on(&b, live_options(&d), &pairs).unwrap_err();
+        assert_eq!(e.code(), "backup-exists-different", "{e}");
+        assert_eq!(fs::read(d.join(&name)).unwrap(), b"other");
+        assert_eq!(b.opens().len(), 2, "no set line is opened");
+        assert_eq!(b.write_frames(), 0);
+        assert_eq!(values(&b), ["5", "2", "1"]);
+        fs::remove_dir_all(&first).unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_read_back_line_that_does_not_open_ends_the_set_without_another_attempt() {
+        let d = dir("read-back-open");
+        let b = radio().knobs(|k| k.fail_opens = vec![4]);
+        let e = set_on(&b, live_options(&d), &[("volume", json!(7))]).unwrap_err();
+        assert_eq!(e.code(), "io", "{e}");
+        assert_eq!(b.opens().len(), 4);
+        assert_eq!(b.radio.borrow().live_value("volume"), Some("7"));
+        let e = get_with(
+            &Driver::<TcGate>::fns(),
+            &radio().knobs(|k| k.fail_opens = vec![1]),
+            &["volume"],
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "io", "{e}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_get_outcome_of_other_keys_or_kind_is_a_pack_error() {
+        fn image_reader(
+            identity: &Identity,
+            _: &[&str],
+        ) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError> {
+            TcGate::read_machine(identity)
+        }
+        let mut pack = Driver::<TcGate>::fns();
+        pack.live_get = image_reader;
+        let e = get_with(&pack, &radio(), &["volume"]).unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(e.to_string().contains("in order"), "{e}");
+    }
+}

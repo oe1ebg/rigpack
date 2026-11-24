@@ -220,7 +220,7 @@ pub(crate) fn declared_rates(protocol: &str) -> Result<Vec<u32>, DriverError> {
 }
 
 /// A machine failure of a session `name` as a driver error.
-fn failed(name: &'static str) -> impl Fn(SessionEnd) -> Result<Outcome, DriverError> {
+pub(crate) fn failed(name: &'static str) -> impl Fn(SessionEnd) -> Result<Outcome, DriverError> {
     move |end| {
         end.outcome.map_err(|failure| DriverError::MachineFailed {
             session: name,

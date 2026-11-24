@@ -12,10 +12,18 @@
 //! acknowledges at the old rate and then switches to the declared rate; a reopened line puts it back to its base rate.
 //! Without the opt-in it ignores line rates.
 //!
-//! Injections: a different model code or firmware in the header, a byte changed before a given ident, a byte
+//! Live items: the radio holds a made-up value per item of the protocol (volume 5, squelch 2, backlight 1), as the
+//! decimal text the item hooks encode. A get is answered with the item's answer prefix and the value, a set with its
+//! set answer (the command itself for `echo`) after it applied the value. Live frames end with CR.
+//!
+//! Injections: a set that is acknowledged but not applied ([`FakeRadio::ack_set_without_apply`]), a refusal (`ERR`) of
+//! the get or the set of an item ([`FakeRadio::nak_get`], [`FakeRadio::nak_set`]), a drop at the n-th live set frame
+//! ([`DropAt::LiveSet`]), a different model code or firmware in the header, a byte changed before a given ident, a byte
 //! corrupted after a write, a volatile byte altered after a write, a drop (at a block write, after the end frame or
 //! after a rate-change acknowledgement) that ends after a given number of reopen attempts, or never, and a rate
 //! change that is acknowledged without a switch.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use rigpack_proto::{Block, BlockHooks};
 
@@ -32,6 +40,8 @@ pub enum DropAt {
     AfterWrite,
     /// Right after it acknowledged the n-th rate-change request (1 for the first).
     RateChange(usize),
+    /// On receiving the n-th live set frame (1 for the first), which it neither applies nor answers.
+    LiveSet(usize),
 }
 
 /// The line rates of a radio with the opt-in: its base rate and its rate now.
@@ -57,6 +67,11 @@ pub struct FakeRadio {
     heard: Option<u32>,
     rate_changes: usize,
     no_switch: bool,
+    live: BTreeMap<String, String>,
+    live_sets: usize,
+    unapplied: BTreeSet<String>,
+    nak_gets: BTreeSet<String>,
+    nak_sets: BTreeSet<String>,
 }
 
 const ANSWER: u8 = 0x41;
@@ -97,6 +112,14 @@ impl FakeRadio {
             heard: None,
             rate_changes: 0,
             no_switch: false,
+            live: [("volume", "5"), ("squelch", "2"), ("backlight", "1")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            live_sets: 0,
+            unapplied: BTreeSet::new(),
+            nak_gets: BTreeSet::new(),
+            nak_sets: BTreeSet::new(),
         }
     }
 
@@ -123,6 +146,35 @@ impl FakeRadio {
     /// The rate the radio listens at now (`None` without the opt-in).
     pub fn line_rate(&self) -> Option<u32> {
         self.line.map(|l| l.current)
+    }
+
+    /// The radio holds the live item `key` with the encoded (decimal) value `value`.
+    pub fn with_live_value(mut self, key: &str, value: &str) -> FakeRadio {
+        self.live.insert(key.to_string(), value.to_string());
+        self
+    }
+
+    /// The encoded value the radio holds for the live item `key`.
+    pub fn live_value(&self, key: &str) -> Option<&str> {
+        self.live.get(key).map(String::as_str)
+    }
+
+    /// The radio acknowledges a set of the live item `key` but keeps the old value.
+    pub fn ack_set_without_apply(mut self, key: &str) -> FakeRadio {
+        self.unapplied.insert(key.to_string());
+        self
+    }
+
+    /// The radio answers the get of the live item `key` with the refusal of the protocol.
+    pub fn nak_get(mut self, key: &str) -> FakeRadio {
+        self.nak_gets.insert(key.to_string());
+        self
+    }
+
+    /// The radio answers the set of the live item `key` with the refusal of the protocol.
+    pub fn nak_set(mut self, key: &str) -> FakeRadio {
+        self.nak_sets.insert(key.to_string());
+        self
     }
 
     /// The image the radio holds now.
@@ -237,6 +289,9 @@ impl FakeRadio {
             self.after_write();
             return Some(b"TCDONE\r\n".to_vec());
         }
+        if let Some(answer) = self.live_answer(frame) {
+            return answer;
+        }
         let head = frame.get(..5)?;
         let block = Block {
             address: be16(&head[1..3]) as u32,
@@ -261,6 +316,54 @@ impl FakeRadio {
         }
         self.image[a..a + n].copy_from_slice(payload);
         Some(sealed(vec![ACK, head[1], head[2], 0, 0]))
+    }
+
+    /// The answer to a live frame: `None` when the frame is not a live frame, `Some(None)` when the radio does not
+    /// answer it, `Some(Some(answer))` otherwise. A frame counts only when it equals the one the pack's items build.
+    fn live_answer(&mut self, frame: &[u8]) -> Option<Option<Vec<u8>>> {
+        const CR: &[u8] = b"\r";
+        let text = std::str::from_utf8(frame.strip_suffix(CR)?).ok()?;
+        let nak = b"ERR\r".to_vec();
+        let keys: Vec<String> = self.live.keys().cloned().collect();
+        for item in keys.iter().filter_map(|k| protocol().item(k)) {
+            if text == item.get {
+                if self.nak_gets.contains(&item.key) {
+                    return Some(Some(nak));
+                }
+                let value = self.live.get(&item.key)?;
+                return Some(Some(
+                    format!("{}{value}\r", item.answer_prefix).into_bytes(),
+                ));
+            }
+            let Some((head, tail)) = item.set.split_once("{value}") else {
+                continue;
+            };
+            let Some(value) = text
+                .strip_prefix(head)
+                .and_then(|t| t.strip_suffix(tail))
+                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            else {
+                continue;
+            };
+            self.live_sets += 1;
+            self.go_away(DropAt::LiveSet(self.live_sets));
+            if !self.connected {
+                return Some(None);
+            }
+            if self.nak_sets.contains(&item.key) {
+                return Some(Some(nak));
+            }
+            if !self.unapplied.contains(&item.key) {
+                self.live.insert(item.key.clone(), value.to_string());
+            }
+            let set_answer = if item.set_answer == "echo" {
+                text.to_string()
+            } else {
+                item.set_answer.clone()
+            };
+            return Some(Some(format!("{set_answer}\r").into_bytes()));
+        }
+        None
     }
 
     fn after_write(&mut self) {

@@ -45,8 +45,16 @@
 //! [`Driver::write`] runs the sessions over stream transports, [`Driver::write_packets`] over packet transports. Both
 //! share one rule order and one session loop, the public [`run_session`] over a [`SessionLink`] ([`StreamLink`],
 //! [`PacketLink`]); a packet receive takes at most the `in_buffer_size` of the pack's declared USB settings, and a
-//! pack without them cannot run a packet session (`pack`, before anything is opened). Live sets through the driver
-//! are not built yet.
+//! pack without them cannot run a packet session (`pack`, before anything is opened).
+//!
+//! [`Driver::live_get`] and [`Driver::live_set`] run the live items of the pack's protocol over stream transports
+//! ([`live`], ADR 0017). A live get is a read-path entry: one line, one read-path session with the pack's
+//! [`DriverPack::live_get_machine`], no live flag, no backup directory, no write-path gate, nothing saved. A live set
+//! is a dry run by default ([`LiveReport::DryRun`]). A live one needs the live flag and an existing backup directory;
+//! every set frame passes a pre-flight write-path gate before any line opens (`gate-refused`), then the full backup is
+//! read, checked (identity with firmware) and saved, the old values are read and kept in a live record, the set runs
+//! on one write-path session and a fresh read-path get compares every value (`live-readback-mismatch`). An empty
+//! request or a key twice is `live-keys`. A live set does not reconnect.
 //!
 //! [`Driver::read`] and [`Driver::read_packets`] read the whole image of a radio of an expected identity over a
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
@@ -72,6 +80,7 @@
 
 mod backup;
 pub(crate) mod link;
+pub mod live;
 mod readback;
 mod search;
 pub(crate) mod session;
@@ -93,6 +102,7 @@ use crate::transport::{Opener, PacketOpener};
 pub use backup::SavedBackup;
 use link::{LinkOpener, Packets, Streams};
 pub use link::{PacketLink, SessionLink, StreamLink};
+pub use live::{LivePlan, LiveReport, LiveSet, LiveValues};
 pub use search::RateFound;
 pub use session::{run_session, SessionEnd, SessionPath};
 
@@ -263,6 +273,10 @@ pub(crate) struct PackFns {
     pub(crate) announced: fn(&[u8]) -> Option<(&'static str, u64)>,
     pub(crate) approve: fn(&[u8], Vec<u8>) -> Result<ApprovedImage, DriverError>,
     pub(crate) protocol: &'static str,
+    /// The live-get machine of an identity for keys.
+    pub(crate) live_get: fn(&Identity, &[&str]) -> MachineResult,
+    /// The live-set machine of an identity for key and value pairs.
+    pub(crate) live_set: fn(&Identity, &[(&str, serde_json::Value)]) -> MachineResult,
     /// The probe machine of the rate search.
     pub(crate) probe: fn() -> MachineResult,
     /// The read-path gate of the empty session (no opt-in, no target, no bounds): the gate of every probe.
@@ -389,6 +403,8 @@ impl<P: DriverPack + 'static> Driver<P> {
             announced: P::announced,
             approve: approve_of::<P>,
             protocol: P::PROTOCOL,
+            live_get: P::live_get_machine,
+            live_set: P::live_set_machine,
             probe: P::probe_machine,
             probe_gate: probe_gate_of::<P>,
         }
@@ -464,6 +480,39 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         read_packets(&Self::fns(), &self.options, identity, opener, clock)
+    }
+
+    /// Read the live items `keys` of a radio of `identity` over stream transports, on one read-path session with the
+    /// pack's live-get machine (ADR 0017). Needs no live flag and no backup directory, builds no write-path gate and
+    /// saves nothing. Returns the values in the order of `keys`. An empty request or a key twice is `live-keys`.
+    pub fn live_get(
+        &self,
+        identity: &Identity,
+        keys: &[&str],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<LiveValues, DriverError> {
+        live::get(&Self::fns(), identity, keys, &mut Streams(opener), clock)
+    }
+
+    /// Set the live items of `pairs` on a radio of `identity` (or plan it, without the live flag) over stream
+    /// transports, in the rule order of [`live`] (ADR 0017): a pre-flight gate of every set frame, a full backup,
+    /// the identity check, the live record of the old values, the gated set and a read-back by a fresh get.
+    pub fn live_set(
+        &self,
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<LiveReport, DriverError> {
+        live::set(
+            &Self::fns(),
+            &self.options,
+            identity,
+            pairs,
+            &mut Streams(opener),
+            clock,
+        )
     }
 }
 

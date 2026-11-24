@@ -991,6 +991,7 @@ mod driver_pack {
         Action, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Outcome, Reason,
         Refusal, Session,
     };
+    use serde_json::json;
 
     use super::blank;
     use crate::driver::{identity, regions_of_model};
@@ -1274,7 +1275,7 @@ mod driver_pack {
     fn frames_the_radio_does_not_know_are_not_answered() {
         let mut radio = FakeRadio::new(blank(b"TC1A"));
         for f in [
-            &b"VOL?\r"[..],
+            &b"VOL x\r"[..],
             &[0x52, 0x00][..],
             &[0x52, 0x00, 0x00, 0x01, 0x00, 0x00][..],
             &[0x52, 0x10, 0x00, 0x01, 0x00, 0x63][..],
@@ -1364,5 +1365,107 @@ mod driver_pack {
             run(&mut *probe, &mut radio).0,
             Action::Done(Outcome::Completed)
         );
+    }
+
+    fn live_id() -> Identity {
+        id(&blank(b"TC1A"))
+    }
+
+    fn get(radio: &mut FakeRadio, keys: &[&str]) -> Action {
+        let mut m = TcGate::live_get_machine(&live_id(), keys).unwrap();
+        run(&mut *m, radio).0
+    }
+
+    fn set(radio: &mut FakeRadio, pairs: &[(&str, serde_json::Value)]) -> Action {
+        let mut m = TcGate::live_set_machine(&live_id(), pairs).unwrap();
+        run(&mut *m, radio).0
+    }
+
+    #[test]
+    fn the_live_factories_build_the_sequences_and_refuse_a_wrong_request() {
+        assert!(TcGate::live_get_machine(&live_id(), &["volume"]).is_ok());
+        assert!(TcGate::live_get_machine(&live_id(), &["nope"]).is_err());
+        assert!(TcGate::live_set_machine(&live_id(), &[("volume", json!(7))]).is_ok());
+        assert!(TcGate::live_set_machine(&live_id(), &[("nope", json!(7))]).is_err());
+        assert!(TcGate::live_set_machine(&live_id(), &[("volume", json!("x"))]).is_err());
+    }
+
+    #[test]
+    fn the_fake_answers_a_get_and_applies_a_set_of_each_item() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"));
+        assert_eq!(
+            get(&mut radio, &["backlight", "volume", "squelch"]),
+            Action::Done(Outcome::Values(vec![
+                ("backlight".into(), json!("low")),
+                ("volume".into(), json!(5)),
+                ("squelch".into(), json!(2)),
+            ]))
+        );
+        let pairs = [
+            ("volume", json!(7)),
+            ("squelch", json!(3)),
+            ("backlight", json!("off")),
+        ];
+        assert_eq!(set(&mut radio, &pairs), Action::Done(Outcome::Completed));
+        assert_eq!(radio.live_value("volume"), Some("7"));
+        assert_eq!(radio.live_value("squelch"), Some("3"));
+        assert_eq!(radio.live_value("backlight"), Some("0"));
+        assert_eq!(radio.live_value("nope"), None);
+        let mut radio = radio.with_live_value("volume", "9");
+        assert_eq!(
+            get(&mut radio, &["volume"]),
+            Action::Done(Outcome::Values(vec![("volume".into(), json!(9))]))
+        );
+    }
+
+    #[test]
+    fn the_fake_does_not_answer_a_live_frame_it_does_not_know() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"));
+        assert_eq!(radio.answer(b"VOL x\r"), None);
+        assert_eq!(radio.answer(b"NOPE?\r"), None);
+    }
+
+    #[test]
+    fn a_set_acknowledged_without_apply_keeps_the_old_value() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).ack_set_without_apply("squelch");
+        assert_eq!(
+            set(&mut radio, &[("squelch", json!(3))]),
+            Action::Done(Outcome::Completed)
+        );
+        assert_eq!(radio.live_value("squelch"), Some("2"));
+    }
+
+    #[test]
+    fn a_nak_on_a_get_or_a_set_fails_the_machine_naming_the_item() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).nak_get("volume");
+        let end = get(&mut radio, &["volume"]);
+        assert!(
+            matches!(&end, Action::Failed(f) if f.reason == Reason::Nak && f.key.as_deref() == Some("volume")),
+            "{end:?}"
+        );
+        let mut radio = FakeRadio::new(blank(b"TC1A")).nak_set("volume");
+        let end = set(&mut radio, &[("volume", json!(7))]);
+        assert!(
+            matches!(&end, Action::Failed(f) if f.reason == Reason::Nak && f.key.as_deref() == Some("volume")),
+            "{end:?}"
+        );
+        assert_eq!(radio.live_value("volume"), Some("5"));
+    }
+
+    #[test]
+    fn a_drop_at_the_nth_live_set_frame_ends_the_set_there() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).drop_at(DropAt::LiveSet(2), None);
+        let end = set(
+            &mut radio,
+            &[
+                ("volume", json!(7)),
+                ("squelch", json!(3)),
+                ("backlight", json!(1)),
+            ],
+        );
+        assert!(matches!(end, Action::Failed(_)), "{end:?}");
+        assert!(!radio.connected());
+        assert_eq!(radio.live_value("volume"), Some("7"));
+        assert_eq!(radio.live_value("squelch"), Some("2"));
     }
 }

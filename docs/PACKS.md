@@ -529,6 +529,10 @@ and one way to approve an image, and the pack itself has no gate builder.
      with the bound set to the smaller of the bound in force and the announced value. A larger value, or a bound the
      pack's `session` lacks, ends the write session before the announcing frame is sent (`announced-bound`). Read the
      value from the frame's own bytes; return `None` for every other frame.
+   - `live_get_machine(&Identity, keys)` and `live_set_machine(&Identity, pairs)` (optional, the defaults are a
+     `pack` error with the step `live`): the machines of `Driver::live_get` and `Driver::live_set` (ADR 0017). They
+     are built at compile time from the pack's `live_memory` sequences; a key the pack does not list or a value its
+     hooks cannot encode is a `pack` error before anything is opened. Every set frame is gated on the write path.
    - `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
      0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted
      answer. `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.
