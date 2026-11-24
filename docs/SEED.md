@@ -196,6 +196,14 @@ are still open.
 
 The table edit module (`crates/rigpack-codec/src/edit.rs`, with the loader rules in
 `crates/rigpack-spec/src/tables.rs`) was written new from SPEC R21 and ADR 0016. Nothing in it was copied from jayt.
-Whether jayt holds radio-neutral table-edit code that should be seeded has **not been checked yet**: the read-only
-`git show` / `git ls-tree` inspection of jayt `origin/main` that the specification asks for is open, and this section
-is to be completed with the jayt SHA, the files inspected and a mapping or a reason for each.
+
+Check: jayt `origin/main` at commit `46dd161` on 2026-11-24, read-only with git inspection. No jayt file was copied or
+written. The one file of interest is `crates/jayt-core/src/edit.rs`. It holds document edits for the binding API
+(`channels_get`, `channels_set`, `channels_delete`, `settings_get`, `settings_set`). Entries are addressed by slot,
+index or position through the radio-schema annotation `x-entry-address`, and a value must keep its JSON kind.
+
+It has no add, no reorder, no reference renumbering and no generic derived-value rules. Its derived-value recompute is
+radio-specific.
+
+Result: nothing was seeded for R21. The table edits were built new. jayt's `edit.rs` is a candidate for the K3
+shell-layer seed (R12, channels and settings get/set).
