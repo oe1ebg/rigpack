@@ -57,6 +57,107 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
+VERDICT_CLAIM = ('capability rows F1-F23 and P1-P20 covered; '
+                 '23 rows added by the K2 oracle check are planned')
+
+
+def test_verdict_pins_the_capability_row_claim():
+    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    assert VERDICT_CLAIM in verdict
+    assert 'every capability row covered' not in verdict
+
+
+def _table_rows(text, section):
+    body = text.split('## ' + section, 1)[1].split('\n## ', 1)[0]
+    rows = []
+    for line in body.splitlines():
+        if line.startswith('|') and not line.startswith('| #') and not line.startswith('| ---'):
+            rows.append([cell.strip() for cell in line.strip().strip('|').split(' | ')])
+    return rows
+
+
+def _capability_shape_errors(caps, spec):
+    """Return the R19 shape problems of the capability tables as a list of strings."""
+    errors = []
+    requirements = set(re.findall(r'^\| (R[0-9]+) \|', spec, re.M))
+    milestones = {'K0', 'K1', 'K1 catch-up', 'K2', 'K3', 'K4', 'S1', 'S2', 'S3', '1.0'}
+    planned = 0
+    covered = {'F': 0, 'P': 0}
+    for prefix, section in (('F', 'Files and documents'), ('P', 'Radio protocols')):
+        rows = _table_rows(caps, section)
+        ids = [row[0] for row in rows]
+        if ids != [prefix + str(n) for n in range(1, len(rows) + 1)]:
+            errors.append(('ids', prefix, ids))
+        for row in rows:
+            if len(row) != 7:
+                errors.append(('cells', row[0], len(row)))
+                continue
+            ident, _, _, req, mile, test, status = row
+            rnums = re.findall(r'R[0-9]+', req)
+            if not rnums or any(r not in requirements for r in rnums):
+                errors.append(('requirement', ident, req))
+            parts = [re.sub(r'\s*\(.*\)$', '', p.strip()) for p in mile.split(',')]
+            if not mile.strip() or any(p not in milestones for p in parts):
+                errors.append(('milestone', ident, mile))
+            if not test.strip():
+                errors.append(('toy test', ident))
+            if status not in ('covered', 'planned', 'pack'):
+                errors.append(('status', ident, status))
+            if status == 'planned':
+                planned += 1
+            if status == 'covered':
+                covered[prefix] += 1
+    if planned != 23:
+        errors.append(('planned count', planned))
+    return errors
+
+
+def test_capability_rows_have_the_r19_shape():
+    caps, spec = read('docs/CAPABILITIES.md'), read('SPEC.md')
+    assert _capability_shape_errors(caps, spec) == []
+    for ident in ('F1', 'F23', 'P1', 'P20'):
+        row = next(line for line in caps.splitlines() if line.startswith('| %s |' % ident))
+        assert row.rstrip().endswith('| covered |'), ident
+
+
+def test_capability_shape_check_catches_damage():
+    caps, spec = read('docs/CAPABILITIES.md'), read('SPEC.md')
+    lines = caps.splitlines()
+    p5 = next(i for i, line in enumerate(lines) if line.startswith('| P5 |'))
+    p6 = p5 + 1
+    f2 = next(i for i, line in enumerate(lines) if line.startswith('| F2 |'))
+    f3 = f2 + 1
+
+    def mutate(edit):
+        copy = list(lines)
+        edit(copy)
+        return '\n'.join(copy)
+
+    def swap(copy):
+        copy[p5], copy[p6] = copy[p6], copy[p5]
+
+    def drop(copy):
+        del copy[p5]
+
+    def empty_milestone(copy):
+        cells = copy[f3].split(' | ')
+        cells[4] = ''
+        copy[f3] = ' | '.join(cells)
+
+    def unknown_milestone(copy):
+        cells = copy[f3].split(' | ')
+        cells[4] = 'K9'
+        copy[f3] = ' | '.join(cells)
+
+    def bad_requirement(copy):
+        cells = copy[f3].split(' | ')
+        cells[3] = 'R99'
+        copy[f3] = ' | '.join(cells)
+
+    for edit in (swap, drop, empty_milestone, unknown_milestone, bad_requirement):
+        assert _capability_shape_errors(mutate(edit), spec), edit.__name__
+
+
 STALE = ['still to come', 'is the next change', 'follows with the gate change', 'Later (K2)', 'until the gate change',
          'deferred to the gate change', 'after the gate is seeded', 'come with toypacket',
          "the driver's packet session follows"]

@@ -1,7 +1,7 @@
 # rigpack
 
 **Status:** draft · **Owner:** the repository owner · **Updated:** 2026-11-24
-**Verdict:** K0 done, K1 done, K2 done in rigpack (comms seed, gate, driver, partial write, live set; catch-up recorded, no drift up to jayt 46dd161), the comms freeze in jayt waits (ADR 0010); K3 codec parts done (table edits R21, conversion and build from defaults F18, F19); every capability row covered; next: K3 shells (bindings, CLI, MCP, test product, releases)
+**Verdict:** K0 done, K1 done, K2 done in rigpack (comms seed, gate, driver, partial write, live set; catch-up recorded, no drift up to jayt 46dd161), the comms freeze in jayt waits (ADR 0010); K3 codec parts done (table edits R21, conversion and build from defaults F18, F19); capability rows F1-F23 and P1-P20 covered; 23 rows added by the K2 oracle check are planned; next: K3 shells (bindings, CLI, MCP, test product, releases)
 
 ## Summary
 
