@@ -1,6 +1,6 @@
 # 0018. Conversion with notes and build from defaults or a template
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-24)
 **Date:** 2026-11-24
 
 ## Context

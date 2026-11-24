@@ -1,6 +1,6 @@
 # 0014. Driver pack trait and rule order of the driver
 
-**Status:** accepted (owner, 2026-11-23)
+**Status:** accepted; the DriverPack trait list is superseded in part by [ADR 0017](0017-live-get-and-set-through-the-driver.md)
 **Date:** 2026-11-22
 
 ## Context
@@ -32,6 +32,8 @@ disconnect during the write must never be retried.
    mix file formats with radio sessions.
 
 ## Decision
+
+*(The `DriverPack` trait list in the next paragraph is superseded in part by [ADR 0017](0017-live-get-and-set-through-the-driver.md): it adds `live_get_machine` and `live_set_machine`, and ADR 0017 adds a rule order for the live set. The rule order for the image write below stands.)*
 
 Option 1. `rigpack_proto::DriverPack` (`crates/rigpack-proto/src/driver_pack.rs`) has exactly these items:
 `identity(image) -> Option<Identity { model, firmware, size }>` (the size of the pack's read plan for the model),

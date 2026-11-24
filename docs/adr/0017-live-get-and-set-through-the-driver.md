@@ -1,6 +1,6 @@
 # 0017. Live get and live set through the driver
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-24)
 **Date:** 2026-11-24
 
 Supersedes in part: [ADR 0014](0014-driver-pack-trait-and-rule-order.md) (only its `DriverPack` trait list: two
