@@ -9,6 +9,8 @@
 //!   (the image size of the block plan).
 //! * The regions are those of the identity's layout of `tc_image` (the spare region of layout `a` has a volatile
 //!   range).
+//! * The live machines are the `live_get` and `live_set` sequences ([`crate::proto::live_get`], [`crate::proto::live_set`],
+//!   ADR 0017).
 //! * The probe machine of the rate search is [`crate::proto::probe`] (the ident of the `probe` sequence).
 
 use std::collections::BTreeMap;
@@ -18,7 +20,7 @@ use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Se
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
-use crate::proto::{clone_read, clone_write, probe, protocol, IMAGE_LENGTH};
+use crate::proto::{clone_read, clone_write, live_get, live_set, probe, protocol, IMAGE_LENGTH};
 use crate::{layout_of, toyclone_spec, IMAGE};
 
 /// The text of a header field of the image, if the bytes hold it.
@@ -116,6 +118,20 @@ impl DriverPack for TcGate {
 
     fn regions(identity: &Identity) -> &'static [Region] {
         regions_of_model(&identity.model)
+    }
+
+    fn live_get_machine(
+        _identity: &Identity,
+        keys: &[&str],
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        live_get(keys).map(|m| Box::new(m) as _)
+    }
+
+    fn live_set_machine(
+        _identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        live_set(pairs).map(|m| Box::new(m) as _)
     }
 
     fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {

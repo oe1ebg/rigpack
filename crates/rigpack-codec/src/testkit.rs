@@ -530,3 +530,262 @@ pub fn hx(s: &str) -> Vec<u8> {
 pub fn error_finding(rule: &str, offset: usize) -> Finding {
     Finding::new("structure", Severity::Error, rule, Some(offset), "r", "m")
 }
+
+// ------------------------------------------------------------------------------------------------ the mini pack
+
+/// A tiny pack for the tests of templates, defaults and conversion (ADR 0018). Its spec is built from JSON that a
+/// test may change before the pack is made (the spec and the pack are leaked: tests only).
+///
+/// The image `mini_image` is 30 bytes: a 10-byte header (magic, model code, level, mode, name, secret pin), four
+/// 4-byte rows (frequency, mode, tag) and a 4-byte unused tail that is filled with 0x5A. The document has the
+/// sections `header` and `rows`, and a lossless `unknown_hex` for the tail.
+pub mod mini {
+    use super::*;
+    use crate::format::walker::{apply_unknown_hex, unknown_entry};
+    use crate::secrets::Secrets;
+    use rigpack_spec::Spec;
+
+    fn m(mut v: Value) -> Value {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    }
+
+    fn field(
+        key: &str,
+        rec: &str,
+        off: usize,
+        size: usize,
+        ty: &str,
+        doc_key: &str,
+        extra: Value,
+    ) -> Value {
+        let mut v = json!({"key": key, "record": rec, "offset": off, "size": size, "type": ty, "kind": "decoded", "doc_key": doc_key});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        m(v)
+    }
+
+    /// The dictionaries of the mini pack as JSON values.
+    pub fn files() -> Vec<(&'static str, Value)> {
+        let fields = json!({
+            "schema_version": "0.1.4", "spec_version": "1.0.0",
+            "formats": [m(json!({"key": "mini_image", "name": "Mini image", "radio": "MN-1", "build_from_defaults": true,
+                "layouts": [{"name": "main", "size": 30, "models": ["M1", "M2"]}],
+                "detect": m(json!({"rules": [
+                    m(json!({"key": "magic", "kind": "bytes_at", "offset": 0, "hex": "4d4e"})),
+                    m(json!({"key": "model", "kind": "model_code", "offset": 2, "size": 2})),
+                    m(json!({"key": "size", "kind": "layout_size"}))]}))}))],
+            "regions": [
+                m(json!({"key": "mini_image.header", "format": "mini_image", "layouts": ["main"], "offset": 0, "size": 10,
+                    "kind": "structure", "name": "Header", "record": "mini.header"})),
+                m(json!({"key": "mini_image.rows", "format": "mini_image", "layouts": ["main"], "offset": 10, "size": 16,
+                    "kind": "decoded", "name": "Rows", "record": "mini.row", "count": 4})),
+                m(json!({"key": "mini_image.tail", "format": "mini_image", "layouts": ["main"], "offset": 26, "size": 4,
+                    "kind": "unused", "name": "Tail", "fill": "0x5A"})),
+            ],
+            "records": [m(json!({"key": "mini.header", "name": "Header", "size": 10})),
+                        m(json!({"key": "mini.row", "name": "Row", "size": 4}))],
+            "fields": [
+                field("mini.header.magic", "mini.header", 0, 2, "ascii", "magic", json!({"default": "MN"})),
+                field("mini.header.model", "mini.header", 2, 2, "ascii", "model_code", json!({"default_param": "model"})),
+                field("mini.header.level", "mini.header", 4, 1, "u8", "level", json!({"default": 5, "range": {"min": 0, "max": 9}})),
+                field("mini.header.mode", "mini.header", 5, 1, "u8", "mode", json!({"default": "a", "enum": "mini.mode"})),
+                field("mini.header.name", "mini.header", 6, 2, "ascii", "name", json!({"default": "xy", "padding": "0x20"})),
+                field("mini.header.pin", "mini.header", 8, 1, "u8", "pin", json!({"default": 7, "secret": true, "range": {"min": 0, "max": 9}})),
+                field("mini.row.freq", "mini.row", 0, 2, "u16be", "freq", json!({"default": 1000, "range": {"min": 0, "max": 60000}})),
+                field("mini.row.mode", "mini.row", 2, 1, "u8", "mode", json!({"default": "a", "enum": "mini.mode"})),
+                field("mini.row.tag", "mini.row", 3, 1, "ascii", "tag", json!({"default": "."})),
+            ],
+        });
+        let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [m(json!({
+            "key": "mini.mode", "name": "Mode", "values": [{"value": 0, "name": "a"}, {"value": 1, "name": "b"}, {"value": 2, "name": "c"}]}))]});
+        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["MN-1"],
+            "models": [{"code": "M1", "verified": true}, {"code": "M2", "verified": true}]});
+        let map =
+            |from: &str, to: &str, path: &str| json!({"from": from, "to": to, "to_path": path});
+        let mut fields_rule = vec![
+            map("header.level", "mini.header.level", "header.level"),
+            json!({"from": "header.mode", "to": "mini.header.mode", "to_path": "header.mode", "enum_map": {"c": "b"}}),
+            json!({"from": "header.name", "to": "mini.header.name", "to_path": "header.name", "replacement": "?"}),
+            map("header.pin", "mini.header.pin", "header.pin"),
+            map("rows[].freq", "mini.row.freq", "rows[].freq"),
+            map("rows[].tag", "mini.row.tag", "rows[].tag"),
+        ];
+        let rule = |key: &str, pack: &str| {
+            json!({"key": key, "source": {"pack": pack, "format": "mini_image"}, "target": "mini_image",
+                "fields": fields_rule.clone(), "filters": [{"path": "rows[].mode", "equals": "c"}],
+                "ignore": ["header.magic", "header.model_code", "rows[].mode"]})
+        };
+        let rules = vec![rule("copy", "mini"), rule("from_mini2", "mini2")];
+        fields_rule.clear();
+        let conversion =
+            json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "rules": rules});
+        vec![
+            ("fields.json", fields),
+            ("enums.json", enums),
+            ("version.json", version),
+            ("conversion.json", conversion),
+        ]
+    }
+
+    /// A spec built from files (leaked).
+    pub fn spec(files: Vec<(&'static str, Value)>) -> Result<&'static Spec> {
+        let v: Vec<(&'static str, &'static str)> = files
+            .into_iter()
+            .map(|(n, v)| (n, &*Box::leak(v.to_string().into_boxed_str())))
+            .collect();
+        Spec::new(Box::leak(v.into_boxed_slice())).map(|s| &*Box::leak(Box::new(s)))
+    }
+
+    /// The format of the mini pack.
+    pub struct MiniFormat {
+        spec: &'static Spec,
+        pack: &'static str,
+    }
+
+    impl MiniFormat {
+        fn codec(&self) -> Codec<'static> {
+            Codec::new(self.spec, FieldTypes::new(&[]))
+        }
+    }
+
+    impl Format for MiniFormat {
+        fn key(&self) -> &'static str {
+            "mini_image"
+        }
+
+        fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+            if bytes.len() != 30 || !bytes.starts_with(b"MN") {
+                return None;
+            }
+            let model = std::str::from_utf8(&bytes[2..4]).ok()?;
+            Some(Detected::new("mini_image", "main", "MN-1", 30).with_model(self.spec, model, 2))
+        }
+
+        fn parse(&self, detected: Detected, bytes: &[u8]) -> Result<Parsed> {
+            let c = self.codec();
+            let mut doc = Map::new();
+            let mut header = Map::new();
+            c.decode_record(
+                "mini.header",
+                &bytes[0..10],
+                At::new(0, "mini_image.header"),
+                &mut header,
+            )?;
+            doc.insert("header".into(), Value::Object(header));
+            let mut rows = Vec::new();
+            for i in 0..4 {
+                let mut row = Map::new();
+                let at = 10 + 4 * i;
+                c.decode_record(
+                    "mini.row",
+                    &bytes[at..at + 4],
+                    At::new(at, "mini_image.rows"),
+                    &mut row,
+                )?;
+                row.insert("index".into(), i.into());
+                rows.push(Value::Object(row));
+            }
+            doc.insert("rows".into(), Value::Array(rows));
+            let tail = &bytes[26..30];
+            let entry = unknown_entry("tail", 26, tail, tail.iter().all(|&b| b == 0));
+            Ok(decoded_parse(
+                detected,
+                bytes,
+                self.pack,
+                doc,
+                vec![("unknown_hex".into(), json!([entry]))],
+                Secrets::new(),
+            ))
+        }
+
+        fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+            let c = self.codec();
+            let mut buf = vec![0u8; 30];
+            let header = doc
+                .get("header")
+                .ok_or_else(|| Error::Document("the document has no header".into()))?;
+            c.encode_record("mini.header", header, &mut buf, 0, EncodeOptions::STRICT)?;
+            let rows = doc
+                .get("rows")
+                .and_then(Value::as_array)
+                .filter(|a| a.len() == 4)
+                .ok_or_else(|| Error::Document("rows: expected a list of 4 entries".into()))?;
+            for (i, r) in rows.iter().enumerate() {
+                c.encode_record("mini.row", r, &mut buf, 10 + 4 * i, EncodeOptions::STRICT)?;
+            }
+            apply_unknown_hex(&mut buf, doc.get("unknown_hex"), 0)?;
+            Ok(buf)
+        }
+    }
+
+    /// The mini pack.
+    pub struct MiniPack {
+        id: &'static str,
+        spec: &'static Spec,
+        formats: &'static [&'static dyn Format],
+    }
+
+    impl Pack for MiniPack {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> &'static str {
+            "Mini (test)"
+        }
+        fn spec(&self) -> &'static Spec {
+            self.spec
+        }
+        fn formats(&self) -> &'static [&'static dyn Format] {
+            self.formats
+        }
+    }
+
+    /// A mini pack of id `id` over the spec of `files`.
+    pub fn pack(id: &'static str, files: Vec<(&'static str, Value)>) -> &'static MiniPack {
+        let spec = spec(files).expect("the mini spec is valid");
+        let format: &'static MiniFormat = Box::leak(Box::new(MiniFormat { spec, pack: id }));
+        let formats: &'static [&'static dyn Format] = Box::leak(Box::new([format as &dyn Format]));
+        Box::leak(Box::new(MiniPack { id, spec, formats }))
+    }
+
+    /// The bytes of a mini image of `model`: header (level 5, mode a, name "xy", pin 7), rows (freq, mode, tag) and a
+    /// tail.
+    pub fn image(model: &str, rows: [(u16, u8, u8); 4], tail: [u8; 4]) -> Vec<u8> {
+        let mut b = b"MN".to_vec();
+        b.extend_from_slice(model.as_bytes());
+        b.extend_from_slice(&[5, 0]);
+        b.extend_from_slice(b"xy");
+        b.extend_from_slice(&[7, 0]);
+        for (f, m, t) in rows {
+            b.extend_from_slice(&f.to_be_bytes());
+            b.extend_from_slice(&[m, t]);
+        }
+        b.extend_from_slice(&tail);
+        b
+    }
+
+    /// A kit of mini packs (leaked).
+    pub fn kit(packs: Vec<&'static MiniPack>) -> crate::pack::Kit {
+        let list: Vec<&'static dyn Pack> = packs.into_iter().map(|p| p as &dyn Pack).collect();
+        crate::pack::Kit::new(Box::leak(list.into_boxed_slice()))
+    }
+
+    /// The mini pack with its own files, in a kit of one.
+    pub fn default_kit() -> (crate::pack::Kit, &'static MiniPack) {
+        let p = pack("mini", files());
+        (kit(vec![p]), p)
+    }
+
+    /// Change one dictionary of the mini files.
+    pub fn edit(
+        mut files: Vec<(&'static str, Value)>,
+        name: &str,
+        f: impl FnOnce(&mut Value),
+    ) -> Vec<(&'static str, Value)> {
+        f(&mut files.iter_mut().find(|(n, _)| *n == name).unwrap().1);
+        files
+    }
+}

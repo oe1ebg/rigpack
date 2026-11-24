@@ -399,6 +399,14 @@ pub fn demo_protocol() -> Protocol {
     Protocol::from_value(&demo_json()).expect("the demo protocol is valid")
 }
 
+/// The demo protocol with `block_plan.partial_write` on (schema 0.3.4): a write sends only the changed blocks.
+pub fn demo_protocol_partial() -> Protocol {
+    let mut v = demo_json();
+    v["schema_version"] = Value::from("0.3.4");
+    v["block_plan"]["partial_write"] = Value::from(true);
+    Protocol::from_value(&v).expect("the partial demo protocol is valid")
+}
+
 /// The sum of the bytes, modulo 256.
 pub fn sum(b: &[u8]) -> u8 {
     b.iter().fold(0u8, |a, &x| a.wrapping_add(x))

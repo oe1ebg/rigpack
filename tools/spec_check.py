@@ -36,6 +36,7 @@ DICTIONARY_SCHEMAS = {
     'protocol.json': 'protocol.schema.json',
     'undecoded.json': 'undecoded.schema.json',
     'check.json': 'check.schema.json',
+    'conversion.json': 'conversion.schema.json',
     'normalisation.json': 'normalisation.schema.json',
     'version.json': 'version.schema.json',
 }

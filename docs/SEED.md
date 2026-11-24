@@ -176,7 +176,7 @@ the driver in part 4.
 | `crates/jayt-serial/src/backup.rs` | `crates/rigpack-io/src/driver/backup.rs` | Part 4. The backup file named by pack id and SHA-256, with a JSON sidecar, flushed before the write; never overwritten with other content. |
 | `crates/jayt-serial/src/identity.rs` | `crates/rigpack-proto/src/driver_pack.rs`, `crates/rigpack-io/src/driver/mod.rs` | Part 4. The identity (model, firmware, size) comes from the pack (`DriverPack::identity`); the kit compares it in a fixed order with one error code per value. |
 | `crates/jayt-serial/src/plans.rs` | `crates/rigpack-io/src/driver/mod.rs` | Part 4. The dry-run plan: identity, image size, the three sessions with their block counts from the pack's block plan, the missing live preconditions. |
-| `crates/jayt-serial/src/live.rs` | planned | The live session through the driver (live set) is not built yet. |
+| `crates/jayt-serial/src/live.rs` | `crates/rigpack-io/src/driver/live.rs` | The live get and the live set through the driver (ADR 0017): stream transports, the pack's live machines (`DriverPack::live_get_machine`, `live_set_machine`), one run of the session loop per session. The live set keeps the backup, the identity check, the pre-flight gate and the read-back. The packet variants are a follow-up. |
 | (new, no jayt source) | `crates/rigpack-io/src/driver/readback.rs`, `packs/toyclone/src/driver.rs`, `packs/toyclone/src/fake_radio.rs`, `crates/rigpack-io/src/tests/driver.rs`, `crates/rigpack-io/tests/integration/driver.rs` | Part 4. New files. The read-back compare without the volatile spans; the toyclone driver pack and its stateful fake radio; the unit and integration tests of the driver. |
 
 ### Not seeded
@@ -184,11 +184,16 @@ the driver in part 4.
 - The per-radio session modules (one per radio family). They are radio-specific; the generic parts are in the machine kinds above.
 - `protocol/gate.rs` and the image-level write policy: not seeded. The gate and the write policy were built new in K2 (SPEC R9, ADR 0012), with no jayt source.
 - The operator hints of the sequences (capability P17) are ported (the `hints` of a sequence); the rate search and the rate change in a session (P6) were built in K2 part 7, with no jayt source (schema 0.3.2, `Driver::search_rate`).
-- `live.rs` of jayt-serial (the live session): planned, with the live set through the driver. `driver.rs`, `backup.rs`, `identity.rs` and `plans.rs` are mapped above (part 4, `crates/rigpack-io/src/driver`, a safety path).
+- Nothing of the comms layer is planned any more: `driver.rs`, `backup.rs`, `identity.rs`, `plans.rs` and `live.rs` are mapped above (`crates/rigpack-io/src/driver`, a safety path).
 - All jayt tests that use a real-radio spec or fixture.
 
 ### Catch-up and freeze
 
-The comms layer is not frozen in jayt yet. The catch-up with jayt's changes since `ab883f2` and the freeze (ADR 0010)
-are still open.
+The catch-up from the seed `ab883f2` is recorded on 2026-11-24, read-only: jayt's origin/main is `46dd161`. `git rev-list ab883f2..46dd161` lists 2
+commits: `9179b2a` (a chore(factory) commit) and the merge `46dd161`. `git diff --name-only ab883f2 46dd161` lists
+only `.archon/radio-cps-factory.json`. None of the 15 seeded comms paths changed, so there is no change to port, plan
+or mark not radio-neutral.
+
+The freeze list is in [SWITCHOVER.md](SWITCHOVER.md#comms-layer-k2). The freeze itself (ADR 0010) is a jayt-side
+change and waits for the owner's go in jayt.
 

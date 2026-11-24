@@ -21,6 +21,8 @@ serde_json.workspace = true
 rigpack-conformance = { path = "../../crates/rigpack-conformance" }
 # the gated machines run through the kit's one session loop (rigpack_io::run_session) and its gate (pack_gate)
 rigpack-io = { path = "../../crates/rigpack-io" }
+# the cross-pack conversion (a toypacket image into a toyclone image) needs both packs in one kit
+rigpack-pack-toypacket = { path = "../toypacket" }
 
 [lints]
 workspace = true

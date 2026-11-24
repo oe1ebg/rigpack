@@ -99,8 +99,14 @@ regions of every fixed layout tile it without a gap.
 - **Records and fields.** A field has an offset, a size, a type and a `doc_key`, the dotted path in the document.
   Built-in types: integers of 8 to 64 bits in both byte orders, `bits`, `flag`, `bytes`, `bitmap` (`lsb0` or `msb0`),
   `bcd_le`, `bcd_be`, `ascii`, `utf8`, `utf16le`, `utf16be`, `record`, `union`. Options: `mask`, `scale`, `bias`, `enum`,
-  `range`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`.
+  `range`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`, `default`, `default_param`.
   A record can contain another record: the layout-b channel record is the layout-a record plus new fields.
+- **Defaults, fill and conversion (ADR 0018, F18, F19).** A field may have a `default` (the document value, in the form
+  the field decodes to) or a `default_param` (the name of a caller parameter, for example the model code); never both.
+  A region may have a `fill` (`0xNN`): the value of every byte of it that no field sets, undecoded ranges included. A
+  format with `build_from_defaults: true` can be built without a template. `conversion.json` (optional, in the target
+  pack) holds the rules that turn the document of another format into one of this pack.
+
 - **Enums** map a stored number to a name. A code that is neither listed nor in `raw_values` is a `value` finding.
 - **Undecoded ranges** list what no field decodes, with `values_seen`. Bytes in such a range are kept as `unknown_hex`
   in a lossless export (F12).
@@ -118,6 +124,27 @@ Keep the dictionaries valid with `uv run --group dev tools/spec_check.py` (`just
 schema changed without a version bump. It checks nothing else: keys, references, tiling, field types, check rules and
 protocol and gate rules are checked once, by the Rust loaders (`Spec::new`, `Kit::validate`, `Protocol::from_value`)
 when a pack's tests build its spec (`cargo test`).
+
+### Conversion, defaults and notes (ADR 0018)
+
+Three calls of `rigpack-codec` build a file without reading a radio. They never run on a write path (docs/SAFETY.md).
+
+- `Kit::merge_into_template(template, doc)`: the document's values win over the template's bytes; a key it lacks keeps
+  the template's; an `unknown_hex` entry replaces the template entries it overlaps. The format's `import` recomputes
+  structure bytes and checksums. A document of another model, image size or layout variant is refused.
+- `Kit::build_from_defaults(pack, format, model, params, doc)`: a template made from `fill`, the detect constants
+  (`bytes_at`, the model code) and the `default` / `default_param` of every field, then the same merge. Refused, with the
+  cause named, when the format lacks `build_from_defaults`, the model has no layout, a parameter is missing, a field
+  has no default and the document does not supply it, or an unused or unknown region has no `fill`.
+- `Kit::convert(source, target_pack, target_format, base)`: the rule of the target pack for the source's pack and
+  format maps the plain export of the source (`from` path to target field key and `to_path`, with `enum_map`,
+  `replacement`, `multiply`, `filters` and `ignore`), and the result is built over `ConvertBase::Defaults` or
+  `ConvertBase::Template`. A `refuse` entry (a note code, optionally at a path) ends the conversion.
+
+Every call returns notes: `{code, path, from, to, text}` with the codes `out-of-range`, `enum-unmapped`,
+`text-charset`, `text-truncated`, `field-missing`, `entry-dropped` and `defaulted`. Notes never block; a secret field has
+no value in its note. The toyclone cases are in `conformance/toyclone/template/` and `conformance/toyclone/convert/` (made by
+`tools/make_fixtures.py`) and run by `rigpack_conformance::convert::run` from the pack's integration tests.
 
 ## 3. A format
 
@@ -375,6 +402,16 @@ The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` (made by `tools
 requests under several path and opt-in configurations with the twin's decision; `rigpack_conformance::replay_vendor`
 checks that the Rust gate decides every case exactly the same.
 
+### Partial write (schema 0.3.4)
+
+`protocol.schema.json` 0.3.4 is an additive step of 0.3.3: every 0.3.x dictionary stays valid. `block_plan` gets an
+optional boolean `partial_write` (default false). When it is true, the block-clone write machine sends only the write
+blocks where the approved image differs from the approved backup, in plan order; `Progress` counts those blocks. The
+full backup read, the policy approval, the gate and the full read-back after the write do not change, and a caller can
+force a full write with `DriverOptions::all_blocks`. A pack that does not set the flag writes every block as before.
+If nothing differs, the driver returns `Report::Unchanged` after it has saved the backup. toyclone sets the flag
+(made up, `[?]`); toypacket does not.
+
 ### Rate search and rate change (schema 0.3.2)
 
 `protocol.schema.json` 0.3.2 is an additive step of 0.3.1: 0.3.0 and 0.3.1 dictionaries stay valid. It adds two
@@ -519,6 +556,10 @@ and one way to approve an image, and the pack itself has no gate builder.
      with the bound set to the smaller of the bound in force and the announced value. A larger value, or a bound the
      pack's `session` lacks, ends the write session before the announcing frame is sent (`announced-bound`). Read the
      value from the frame's own bytes; return `None` for every other frame.
+   - `live_get_machine(&Identity, keys)` and `live_set_machine(&Identity, pairs)` (optional, the defaults are a
+     `pack` error with the step `live`): the machines of `Driver::live_get` and `Driver::live_set` (ADR 0017). They
+     are built at compile time from the pack's `live_memory` sequences; a key the pack does not list or a value its
+     hooks cannot encode is a `pack` error before anything is opened. Every set frame is gated on the write path.
    - `probe_machine()` (optional, the default is a `pack` error): the probe machine of the pack's rate search (schema
      0.3.2). It sends the ident of the probe sequence, emits no `Configure` and ends with `Done` on an accepted
      answer. `Driver::search_rate` runs it on each candidate line behind the read-path gate of the empty session.

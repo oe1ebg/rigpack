@@ -211,7 +211,8 @@ def proto_docs(files):
 
 def test_the_recorded_protocol_sequences_are_all_there(files):
     docs = proto_docs(files)
-    assert sorted(docs) == ['clone_read', 'clone_read_rate_change', 'clone_write', 'error_checksum',
+    assert sorted(docs) == ['clone_read', 'clone_read_rate_change', 'clone_write', 'clone_write_all_blocks',
+                            'error_checksum',
                             'error_disconnect', 'error_nak', 'error_rate_change_no_answer', 'error_short_answer',
                             'error_timeout', 'live_get', 'live_set', 'probe']
     for name, d in docs.items():
@@ -250,10 +251,16 @@ def test_the_clone_sequences_hold_the_fixture_images(files):
         stripped += got[pos + 5:pos + 5 + n]
         pos += n + 6
     assert stripped == basic and len(basic) == len(edit) == 1734
-    # a write frame carries the edited bytes
-    writes = [bytes.fromhex(e['send']) for e in docs['clone_write']['events'] if 'send' in e and e['send'].startswith('57')]
-    assert b''.join(w[5:-1] for w in writes) == edit
-    assert all(w[-1] == sum(w[:-1]) % 256 for w in writes)
+    # a write frame carries the edited bytes: only the changed blocks, or every block with the all-blocks marker
+    blocks = mf.p_blocks()
+    changed = [(a, n) for a, n in blocks if basic[a:a + n] != edit[a:a + n]]
+    assert 0 < len(changed) < len(blocks)
+    for name, want in (('clone_write', changed), ('clone_write_all_blocks', blocks)):
+        writes = [bytes.fromhex(e['send']) for e in docs[name]['events'] if 'send' in e and e['send'].startswith('57')]
+        assert b''.join(w[5:-1] for w in writes) == b''.join(edit[a:a + n] for a, n in want)
+        assert all(w[-1] == sum(w[:-1]) % 256 for w in writes)
+    assert docs['clone_write_all_blocks']['inputs']['all_blocks'] is True
+    assert 'all_blocks' not in docs['clone_write']['inputs']
 
 
 def test_the_live_sequences_use_the_cr_terminated_commands(files):
@@ -266,7 +273,7 @@ def test_the_live_sequences_use_the_cr_terminated_commands(files):
 def test_the_manifest_lists_every_protocol_file(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(PROTO)}
-    assert listed == {p for p in files if p.startswith(PROTO)} and len(listed) == 12
+    assert listed == {p for p in files if p.startswith(PROTO)} and len(listed) == 13
 
 
 GATE = 'toyclone/gate/corpus.json'
@@ -322,6 +329,9 @@ DRIVER_EXPECT = {
     'reconnect_then_read_back': ('ok', ['backup', 'write', 'reopen', 'reopen', 'read-back']),
     'read_back_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'volatile_difference': ('ok', ['backup', 'write', 'read-back']),
+    'partial_read_back_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
+    'all_blocks': ('ok', ['backup', 'write', 'read-back']),
+    'unchanged': ('unchanged', ['backup']),
     'rate_search_found': ('ok', ['probe', 'probe', 'probe']),
     'rate_search_none': ('rate-not-found', ['probe', 'probe', 'probe']),
     'rate_change': ('ok', ['backup', 'write', 'read-back']),
@@ -397,7 +407,20 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
     assert blocks_of(success['03-read-back.json']['events']) == edit
     writes = [bytes.fromhex(e['send']) for e in success['02-write.json']['events']
               if 'send' in e and e['send'].startswith('57')]
-    assert b''.join(w[5:-1] for w in writes) == edit
+    changed = [(a, n) for a, n in mf.p_blocks() if basic[a:a + n] != edit[a:a + n]]
+    assert 0 < len(changed) < len(mf.p_blocks())
+    assert b''.join(w[5:-1] for w in writes) == b''.join(edit[a:a + n] for a, n in changed)
+    every = [bytes.fromhex(e['send']) for e in dict(docs['all_blocks'])['02-write.json']['events']
+             if 'send' in e and e['send'].startswith('57')]
+    assert b''.join(w[5:-1] for w in every) == edit
+    assert dict(docs['all_blocks'])['01-backup.json']['driver']['all_blocks'] is True
+    assert success['01-backup.json']['driver']['all_blocks'] is False
+    # unchanged: the backup read only, nothing else
+    assert [n for n, _ in docs['unchanged']] == ['01-backup.json']
+    # the partial read-back mismatch: one inverted byte in a block the write did not send
+    pbad = blocks_of(dict(docs['partial_read_back_mismatch'])['03-read-back.json']['events'])
+    assert [i for i in range(len(edit)) if pbad[i] != edit[i]] == [mf.DRIVER_PARTIAL_CORRUPT_AT]
+    assert not any(a <= mf.DRIVER_PARTIAL_CORRUPT_AT < a + n for a, n in changed)
     assert dict(docs['size_mismatch'])['01-backup.json']['events'] and \
         blocks_of(dict(docs['size_mismatch'])['01-backup.json']['events']) == b_basic[:1734]
     model = blocks_of(dict(docs['model_mismatch'])['01-backup.json']['events'])
@@ -409,16 +432,16 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
     assert [i for i in range(len(edit)) if bad[i] != edit[i]] == [mf.DRIVER_CORRUPT_AT]
     vol = blocks_of(dict(docs['volatile_difference'])['03-read-back.json']['events'])
     assert [i for i in range(len(edit)) if vol[i] != edit[i]] == [mf.DRIVER_VOLATILE_AT]
-    # the write that is cut off: two block writes, then the disconnect
+    # the write that is cut off: one block write (the only changed block), then the disconnect
     cut = dict(docs['disconnect_during_write'])['02-write.json']['events']
     assert cut[-1] == {'disconnect': True}
-    assert sum(1 for e in cut if 'send' in e and e['send'].startswith('57')) == 2
+    assert sum(1 for e in cut if 'send' in e and e['send'].startswith('57')) == 1
 
 
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 28
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 35
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
@@ -518,3 +541,46 @@ def test_the_vendor_corpus_is_listed_and_covers_every_class_configuration_and_re
 def test_the_vendor_request_generator_is_deterministic():
     assert mf.vendor_requests() == mf.vendor_requests()
     assert mf.vendor_corpus() == mf.vendor_corpus()
+
+
+# ---------------------------------------------------------------------------------------- F18, F19 cases (ADR 0018)
+
+def case_dirs(files):
+    cases = {}
+    for rel in files:
+        parts = rel.split('/')
+        if len(parts) == 4 and parts[0] == 'toyclone' and parts[1] in ('convert', 'template'):
+            cases.setdefault('/'.join(parts[:3]), []).append(parts[3])
+    return cases
+
+
+def test_every_convert_and_template_case_holds_inputs_expected_bytes_and_expected_notes(files):
+    cases = case_dirs(files)
+    assert len(cases) >= 15
+    for d, names in cases.items():
+        spec = json.loads(files[d + '/case.json'])
+        assert spec['op'] in ('merge', 'defaults', 'convert'), d
+        if 'refused' in spec:
+            assert 'expected.bin' not in names and spec['refused'], d
+            continue
+        assert {'expected.bin', 'expected.notes.json'} <= set(names), d
+        notes = json.loads(files[d + '/expected.notes.json'])
+        for n in notes:
+            assert sorted(n) == ['code', 'from', 'path', 'text', 'to'], d
+    assert 'MANIFEST.json' in files
+    listed = json.loads(files['MANIFEST.json'])['files']
+    assert all(rel in listed for rel in files if rel != 'MANIFEST.json')
+
+
+def test_the_cross_pack_case_has_a_note_of_every_code(files):
+    notes = json.loads(files['toyclone/convert/toypacket_image_to_image_defaults/expected.notes.json'])
+    assert {n['code'] for n in notes} == {'out-of-range', 'enum-unmapped', 'text-charset', 'text-truncated',
+                                          'field-missing', 'entry-dropped', 'defaulted'}
+
+
+def test_the_defaulted_notes_are_sorted_and_secret_notes_hold_no_value(files):
+    notes = json.loads(files['toyclone/template/defaults_image_a_empty/expected.notes.json'])
+    paths = [n['path'] for n in notes]
+    assert paths == sorted(paths)
+    lock = next(n for n in notes if n['path'] == 'tc.settings.lock_code')
+    assert lock['from'] is None and lock['to'] is None

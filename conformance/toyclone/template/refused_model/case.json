@@ -1,0 +1,10 @@
+{
+ "document": "document.json",
+ "op": "merge",
+ "refused": [
+  "model",
+  "TC1B",
+  "TC1A"
+ ],
+ "template": "template.tcimg"
+}

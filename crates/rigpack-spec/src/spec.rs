@@ -33,6 +33,13 @@ pub struct Layout {
     pub models: Vec<String>,
 }
 
+/// A present key is a value, also `null` (a `default` of null is a default).
+fn some_value<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
 fn yes() -> bool {
     true
 }
@@ -55,6 +62,9 @@ pub struct FormatDef {
     /// Free-form facts of the pack's code for this format.
     #[serde(default)]
     pub params: Value,
+    /// True when a file of the format can be built from the defaults of the spec (no template).
+    #[serde(default)]
+    pub build_from_defaults: bool,
 }
 
 impl FormatDef {
@@ -220,6 +230,12 @@ pub struct Field {
     /// Name of the field in other programs, kept raw.
     #[serde(default)]
     pub vendor_names: Value,
+    /// Build from defaults: the document value that a file built without a template gets.
+    #[serde(default, deserialize_with = "some_value")]
+    pub default: Option<Value>,
+    /// Build from defaults: the name of the caller parameter that supplies the document value.
+    #[serde(default)]
+    pub default_param: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +246,67 @@ struct FieldsFile {
     regions: Vec<Region>,
     records: Vec<Record>,
     fields: Vec<Field>,
+}
+
+// ---------------------------------------------------------------------------------------------- conversion.json
+
+/// The source of a conversion rule: a pack and one of its formats.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionSource {
+    pub pack: String,
+    pub format: String,
+}
+
+/// One field mapping of a conversion rule.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionMap {
+    /// Path in the plain document of the source (`[]` = every entry of a list).
+    pub from: String,
+    /// Key of the target field that types the value.
+    pub to: String,
+    /// Path in the target document.
+    pub to_path: String,
+    #[serde(default)]
+    pub enum_map: BTreeMap<String, String>,
+    #[serde(default)]
+    pub replacement: Option<String>,
+    #[serde(default)]
+    pub multiply: Option<i64>,
+}
+
+/// A source list entry filter: the entries whose field equals `equals` are left out.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionFilter {
+    pub path: String,
+    pub equals: Value,
+}
+
+/// A note code (and optionally a path) that ends the conversion.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionRefuse {
+    pub code: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// A conversion rule of a target pack (`conversion.json`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionRule {
+    pub key: String,
+    pub source: ConversionSource,
+    pub target: String,
+    pub fields: Vec<ConversionMap>,
+    #[serde(default)]
+    pub filters: Vec<ConversionFilter>,
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    #[serde(default)]
+    pub refuse: Vec<ConversionRefuse>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConversionFile {
+    rules: Vec<ConversionRule>,
 }
 
 // ---------------------------------------------------------------------------------------------- enums.json
@@ -374,6 +451,11 @@ pub struct Spec {
     pub undecoded: Vec<UndecodedRange>,
     pub check_codes: Vec<CheckCode>,
     pub check_rules: Vec<CheckRule>,
+    /// The rules of `conversion.json` (empty when the pack has none).
+    pub conversions: Vec<ConversionRule>,
+    /// The `fill` of the regions that have one (region key -> the `0xNN` text), for a build from defaults. It is kept
+    /// beside the regions so that a pack that builds its own `Region` values need not know it.
+    fills: HashMap<String, String>,
     /// `normalisation.json`, raw (`Null` when the pack has none).
     pub normalisation: Value,
     raw: BTreeMap<&'static str, Value>,
@@ -551,6 +633,22 @@ impl Spec {
                 rules: Vec::new(),
             },
         };
+        let fills: HashMap<String, String> = need("fields.json")?
+            .get("regions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                Some((
+                    r.get("key")?.as_str()?.to_owned(),
+                    r.get("fill")?.as_str()?.to_owned(),
+                ))
+            })
+            .collect();
+        let conv: ConversionFile = match raw.get("conversion.json") {
+            Some(v) => parse_file("conversion.json", v)?,
+            None => ConversionFile { rules: Vec::new() },
+        };
         let normalisation = raw
             .get("normalisation.json")
             .cloned()
@@ -594,6 +692,8 @@ impl Spec {
             undecoded: u.ranges,
             check_codes: c.codes,
             check_rules: c.rules,
+            conversions: conv.rules,
+            fills,
             normalisation,
             raw,
             plan_ix: HashMap::new(),
@@ -604,7 +704,9 @@ impl Spec {
         index(&spec.undecoded, |x| &x.key, "undecoded range")?;
         index(&spec.check_codes, |x| &x.key, "check code")?;
         index(&spec.info.models, |x| &x.code, "version.json: model")?;
+        index(&spec.conversions, |x| &x.key, "conversion rule")?;
         spec.check_references()?;
+        spec.check_conversions()?;
         spec.build_plans()?;
         spec.check_tiling()?;
         Ok(spec)
@@ -792,6 +894,30 @@ impl Spec {
         Ok(())
     }
 
+    /// The target format and the target field keys of every conversion rule exist; the last key of `to_path` is the
+    /// `doc_key` of the target field; a refuse entry names a note code.
+    fn check_conversions(&self) -> Result<()> {
+        for r in &self.conversions {
+            let bad = |m: String| Err(Error::Spec(format!("conversion.json: rule {}: {m}", r.key)));
+            if self.format(&r.target).is_none() {
+                return bad(format!("unknown target format {}", r.target));
+            }
+            for m in &r.fields {
+                let Some(f) = self.field(&m.to) else {
+                    return bad(format!("unknown target field {}", m.to));
+                };
+                let last = m.to_path.rsplit('.').next().unwrap_or_default();
+                if f.doc_key.as_deref().is_none_or(|k| k != last) {
+                    return bad(format!(
+                        "target path {} does not end in the doc_key of field {}",
+                        m.to_path, m.to
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn build_plans(&mut self) -> Result<()> {
         let mut plan: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, f) in self.fields.iter().enumerate().filter(|(_, f)| !f.derived) {
@@ -910,6 +1036,17 @@ impl Spec {
 
     pub fn enumeration(&self, key: &str) -> Option<&Enum> {
         self.enum_ix.get(key).map(|&i| &self.enums[i])
+    }
+
+    /// The `fill` byte of a region and its `0xNN` text (`None` for a region without one), for a build from defaults.
+    pub fn region_fill(&self, key: &str) -> Option<(u8, &str)> {
+        let text = self.fills.get(key)?;
+        let byte = u8::from_str_radix(text.trim_start_matches("0x"), 16).ok()?;
+        Some((byte, text.as_str()))
+    }
+
+    pub fn conversion(&self, key: &str) -> Option<&ConversionRule> {
+        self.conversions.iter().find(|r| r.key == key)
     }
 
     pub fn check_rule(&self, key: &str) -> Option<&CheckRule> {

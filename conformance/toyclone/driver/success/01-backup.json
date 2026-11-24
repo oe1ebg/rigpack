@@ -1,6 +1,7 @@
 {
  "description": "A live write of image_a_edit to a radio that holds image_a_basic, read back equal. Session 1: backup.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "ok",
   "image": "toyclone/files/image_a_edit.tcimg",

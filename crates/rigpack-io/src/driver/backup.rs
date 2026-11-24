@@ -95,7 +95,7 @@ pub(crate) fn save(
 }
 
 /// Write `bytes` to a new file at `path` and flush it to disk; keep an existing equal file; refuse a different one.
-fn store(path: &Path, bytes: &[u8]) -> Result<(), DriverError> {
+pub(crate) fn store(path: &Path, bytes: &[u8]) -> Result<(), DriverError> {
     match fs::read(path) {
         Ok(existing) if existing == bytes => Ok(()),
         Ok(_) => Err(DriverError::BackupExistsDifferent {

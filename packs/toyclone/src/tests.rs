@@ -991,6 +991,7 @@ mod driver_pack {
         Action, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Outcome, Reason,
         Refusal, Session,
     };
+    use serde_json::json;
 
     use super::blank;
     use crate::driver::{identity, regions_of_model};
@@ -1154,6 +1155,42 @@ mod driver_pack {
     }
 
     #[test]
+    fn toyclone_declares_a_partial_write_and_the_machine_sends_only_the_changed_block() {
+        assert!(crate::proto::protocol().block_plan().unwrap().partial_write);
+        let base = blank(b"TC1A");
+        let backup = base.clone();
+        let image = edited(&base);
+        let approved = |image: Vec<u8>| {
+            ImagePolicy::<TcGate>::load()
+                .unwrap()
+                .approve(&backup, image)
+                .unwrap()
+        };
+        let sent = |m: &mut dyn Machine| {
+            let mut radio = FakeRadio::new(base.clone());
+            let mut writes = 0;
+            let mut actions = m.start(0);
+            let mut now = 0;
+            while let Some(Action::Send(f)) = actions
+                .iter()
+                .rev()
+                .find(|x| matches!(x, Action::Send(_)))
+                .cloned()
+            {
+                writes += usize::from(f[0] == 0x57);
+                now += 1;
+                let reply = radio.answer(&f).unwrap_or_default();
+                actions = m.feed(&reply, now);
+            }
+            writes
+        };
+        let mut partial = crate::proto::clone_write(approved(image.clone())).unwrap();
+        assert_eq!(sent(&mut partial), 1);
+        let mut all = crate::proto::clone_write(approved(image).all_blocks()).unwrap();
+        assert_eq!(sent(&mut all), 7);
+    }
+
+    #[test]
     fn a_byte_corrupted_after_a_write_shows_in_the_next_read() {
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone()).corrupt_after_write(300);
@@ -1186,7 +1223,10 @@ mod driver_pack {
     fn a_drop_during_the_write_returns_after_the_given_reopen_attempts() {
         let base = blank(b"TC1A");
         let mut radio = FakeRadio::new(base.clone()).drop_at(DropAt::WriteFrame(2), Some(2));
-        let (end, _) = write::<TcGate>(&mut radio, edited(&base));
+        // the plan writes only the changed blocks: change two, so that the second write finds the radio gone
+        let mut image = edited(&base);
+        image[300] = 0x43;
+        let (end, _) = write::<TcGate>(&mut radio, image);
         assert!(
             matches!(end, Action::Failed(f) if f.reason == Reason::Disconnected && f.address == Some(256))
         );
@@ -1235,7 +1275,7 @@ mod driver_pack {
     fn frames_the_radio_does_not_know_are_not_answered() {
         let mut radio = FakeRadio::new(blank(b"TC1A"));
         for f in [
-            &b"VOL?\r"[..],
+            &b"VOL x\r"[..],
             &[0x52, 0x00][..],
             &[0x52, 0x00, 0x00, 0x01, 0x00, 0x00][..],
             &[0x52, 0x10, 0x00, 0x01, 0x00, 0x63][..],
@@ -1325,5 +1365,199 @@ mod driver_pack {
             run(&mut *probe, &mut radio).0,
             Action::Done(Outcome::Completed)
         );
+    }
+
+    fn live_id() -> Identity {
+        id(&blank(b"TC1A"))
+    }
+
+    fn get(radio: &mut FakeRadio, keys: &[&str]) -> Action {
+        let mut m = TcGate::live_get_machine(&live_id(), keys).unwrap();
+        run(&mut *m, radio).0
+    }
+
+    fn set(radio: &mut FakeRadio, pairs: &[(&str, serde_json::Value)]) -> Action {
+        let mut m = TcGate::live_set_machine(&live_id(), pairs).unwrap();
+        run(&mut *m, radio).0
+    }
+
+    #[test]
+    fn the_live_factories_build_the_sequences_and_refuse_a_wrong_request() {
+        assert!(TcGate::live_get_machine(&live_id(), &["volume"]).is_ok());
+        assert!(TcGate::live_get_machine(&live_id(), &["nope"]).is_err());
+        assert!(TcGate::live_set_machine(&live_id(), &[("volume", json!(7))]).is_ok());
+        assert!(TcGate::live_set_machine(&live_id(), &[("nope", json!(7))]).is_err());
+        assert!(TcGate::live_set_machine(&live_id(), &[("volume", json!("x"))]).is_err());
+    }
+
+    #[test]
+    fn the_fake_answers_a_get_and_applies_a_set_of_each_item() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"));
+        assert_eq!(
+            get(&mut radio, &["backlight", "volume", "squelch"]),
+            Action::Done(Outcome::Values(vec![
+                ("backlight".into(), json!("low")),
+                ("volume".into(), json!(5)),
+                ("squelch".into(), json!(2)),
+            ]))
+        );
+        let pairs = [
+            ("volume", json!(7)),
+            ("squelch", json!(3)),
+            ("backlight", json!("off")),
+        ];
+        assert_eq!(set(&mut radio, &pairs), Action::Done(Outcome::Completed));
+        assert_eq!(radio.live_value("volume"), Some("7"));
+        assert_eq!(radio.live_value("squelch"), Some("3"));
+        assert_eq!(radio.live_value("backlight"), Some("0"));
+        assert_eq!(radio.live_value("nope"), None);
+        let mut radio = radio.with_live_value("volume", "9");
+        assert_eq!(
+            get(&mut radio, &["volume"]),
+            Action::Done(Outcome::Values(vec![("volume".into(), json!(9))]))
+        );
+    }
+
+    #[test]
+    fn the_fake_does_not_answer_a_live_frame_it_does_not_know() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"));
+        assert_eq!(radio.answer(b"VOL x\r"), None);
+        assert_eq!(radio.answer(b"NOPE?\r"), None);
+    }
+
+    #[test]
+    fn a_set_acknowledged_without_apply_keeps_the_old_value() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).ack_set_without_apply("squelch");
+        assert_eq!(
+            set(&mut radio, &[("squelch", json!(3))]),
+            Action::Done(Outcome::Completed)
+        );
+        assert_eq!(radio.live_value("squelch"), Some("2"));
+    }
+
+    #[test]
+    fn a_nak_on_a_get_or_a_set_fails_the_machine_naming_the_item() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).nak_get("volume");
+        let end = get(&mut radio, &["volume"]);
+        assert!(
+            matches!(&end, Action::Failed(f) if f.reason == Reason::Nak && f.key.as_deref() == Some("volume")),
+            "{end:?}"
+        );
+        let mut radio = FakeRadio::new(blank(b"TC1A")).nak_set("volume");
+        let end = set(&mut radio, &[("volume", json!(7))]);
+        assert!(
+            matches!(&end, Action::Failed(f) if f.reason == Reason::Nak && f.key.as_deref() == Some("volume")),
+            "{end:?}"
+        );
+        assert_eq!(radio.live_value("volume"), Some("5"));
+    }
+
+    #[test]
+    fn a_drop_at_the_nth_live_set_frame_ends_the_set_there() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).drop_at(DropAt::LiveSet(2), None);
+        let end = set(
+            &mut radio,
+            &[
+                ("volume", json!(7)),
+                ("squelch", json!(3)),
+                ("backlight", json!(1)),
+            ],
+        );
+        assert!(matches!(end, Action::Failed(_)), "{end:?}");
+        assert!(!radio.connected());
+        assert_eq!(radio.live_value("volume"), Some("7"));
+        assert_eq!(radio.live_value("squelch"), Some("2"));
+    }
+}
+
+// ------------------------------------------------------------------------------------ F18, F19: defaults, templates
+
+mod build_and_convert {
+    use serde_json::json;
+
+    use rigpack_codec::defaults::Params;
+    use rigpack_codec::{ConvertBase, Kit};
+    use rigpack_pack_toypacket::TOYPACKET;
+
+    use crate::{CONTAINER, IMAGE, TOYCLONE};
+
+    static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+
+    fn model(m: &str) -> Params {
+        Params::from([("model".to_owned(), json!(m))])
+    }
+
+    #[test]
+    fn the_kit_of_both_synthetic_packs_is_valid_and_toyclone_declares_its_conversions() {
+        KIT.validate().unwrap();
+        let spec = crate::toyclone_spec();
+        assert_eq!(spec.conversions.len(), 3);
+        assert!(spec.format(IMAGE).unwrap().build_from_defaults);
+        assert!(spec.format(CONTAINER).unwrap().build_from_defaults);
+        assert_eq!(spec.region_fill("tc_container.blob"), Some((0, "0x00")));
+    }
+
+    #[test]
+    fn a_default_image_parses_in_every_layout_and_builds_the_same_bytes_again() {
+        for (fmt, m) in [
+            (IMAGE, "TC1A"),
+            (IMAGE, "TC1B"),
+            (IMAGE, "TC1C"),
+            (CONTAINER, "TC1A"),
+            (CONTAINER, "TC1B"),
+        ] {
+            let (bytes, notes) = KIT
+                .build_from_defaults("toyclone", fmt, m, &model(m), &json!({}))
+                .unwrap();
+            let parsed = KIT.parse(&bytes).unwrap();
+            assert_eq!(parsed.detected().model.as_deref(), Some(m));
+            assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{fmt} {m}");
+            assert!(notes.iter().all(|n| n.code == "defaulted"));
+        }
+    }
+
+    #[test]
+    fn toypacket_declares_no_build_from_defaults_and_is_refused_by_format() {
+        let e = KIT
+            .build_from_defaults("toypacket", "tp_image", "TP1A", &Params::new(), &json!({}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("tp_image") && e.contains("build_from_defaults"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_container_converts_to_an_image_and_back_over_a_template() {
+        let (cbytes, _) = KIT
+            .build_from_defaults(
+                "toyclone",
+                CONTAINER,
+                "TC1A",
+                &model("TC1A"),
+                &json!({"settings": {"squelch": 8}}),
+            )
+            .unwrap();
+        let container = KIT.parse(&cbytes).unwrap();
+        let p = model("TC1A");
+        let base = ConvertBase::Defaults {
+            model: "TC1A",
+            params: &p,
+        };
+        let (image, _) = KIT.convert(&container, "toyclone", IMAGE, &base).unwrap();
+        let img = KIT.parse(&image).unwrap();
+        let doc = img.export(Default::default()).unwrap();
+        assert_eq!(doc["settings"]["squelch"], 8);
+        let (back, notes) = KIT
+            .convert(
+                &img,
+                "toyclone",
+                CONTAINER,
+                &ConvertBase::Template(&container),
+            )
+            .unwrap();
+        assert_eq!(back, cbytes);
+        assert!(notes.iter().all(|n| n.code == "field-missing"));
     }
 }

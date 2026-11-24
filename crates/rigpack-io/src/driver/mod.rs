@@ -12,8 +12,13 @@
 //!    (each names both values), `backup-unknown`.
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
-//! 7. The pack's image policy approves the image against the backup (`policy-refused`).
-//! 8. The write session runs the write machine of the [`rigpack_proto::ApprovedImage`] on the write path. Its
+//! 7. The pack's image policy approves the image against the backup (`policy-refused`). With
+//!    [`DriverOptions::all_blocks`] the approved image is marked to be written whole. When the pack's plan has
+//!    `partial_write` (schema 0.3.4, capability P8), the image is not marked, no write block changed and the image
+//!    equals the backup, the run stops here with [`Report::Unchanged`]: no further line is opened, no write-path gate
+//!    is built, the write factory is not called and nothing is read back.
+//! 8. The write session runs the write machine of the [`rigpack_proto::ApprovedImage`] on the write path; it sends
+//!    the blocks of [`rigpack_proto::BlockPlan::write_blocks`] (with `partial_write`, only the changed ones). Its
 //!    `SaveBackup` must have the saved digest (`backup-digest`). A frame that announces a session bound (the pack's
 //!    [`DriverPack::announced`]) narrows that bound for the rest of the write session; a larger value, or a bound
 //!    the static session lacks, ends it before that frame is sent (`announced-bound`). The driver ends the write on any disconnect
@@ -21,7 +26,8 @@
 //!    path a machine that answers a disconnect with frames ends the session with `send-after-disconnect`.
 //! 9. The driver reconnects through the [`Opener`] (or the [`PacketOpener`]), a bounded number of attempts spaced
 //!    on the injected [`Clock`] (`reconnect-exhausted`). This is the only reopen of a run.
-//! 10. A fresh read-path session reads the image back; it is compared with the approved image, leaving out the
+//! 10. A fresh read-path session reads the whole image back, after a partial write too; it is compared with the
+//!     whole approved image, leaving out the
 //!     volatile ranges of the layout's regions (`readback-mismatch` names the offset, the region, the expected and
 //!     the read byte).
 //!
@@ -39,8 +45,16 @@
 //! [`Driver::write`] runs the sessions over stream transports, [`Driver::write_packets`] over packet transports. Both
 //! share one rule order and one session loop, the public [`run_session`] over a [`SessionLink`] ([`StreamLink`],
 //! [`PacketLink`]); a packet receive takes at most the `in_buffer_size` of the pack's declared USB settings, and a
-//! pack without them cannot run a packet session (`pack`, before anything is opened). Live sets through the driver
-//! are not built yet.
+//! pack without them cannot run a packet session (`pack`, before anything is opened).
+//!
+//! [`Driver::live_get`] and [`Driver::live_set`] run the live items of the pack's protocol over stream transports
+//! ([`live`], ADR 0017). A live get is a read-path entry: one line, one read-path session with the pack's
+//! [`DriverPack::live_get_machine`], no live flag, no backup directory, no write-path gate, nothing saved. A live set
+//! is a dry run by default ([`LiveReport::DryRun`]). A live one needs the live flag and an existing backup directory;
+//! every set frame passes a pre-flight write-path gate before any line opens (`gate-refused`), then the full backup is
+//! read, checked (identity with firmware) and saved, the old values are read and kept in a live record, the set runs
+//! on one write-path session and a fresh read-path get compares every value (`live-readback-mismatch`). An empty
+//! request or a key twice is `live-keys`. A live set does not reconnect.
 //!
 //! [`Driver::read`] and [`Driver::read_packets`] read the whole image of a radio of an expected identity over a
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
@@ -66,6 +80,7 @@
 
 mod backup;
 pub(crate) mod link;
+pub mod live;
 mod readback;
 mod search;
 pub(crate) mod session;
@@ -77,8 +92,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rigpack_proto::{
-    ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis, ProtoError,
-    Protocol, Session,
+    ApprovedImage, BlockPlan, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis,
+    ProtoError, Protocol, Session,
 };
 use rigpack_spec::Region;
 
@@ -87,6 +102,7 @@ use crate::transport::{Opener, PacketOpener};
 pub use backup::SavedBackup;
 use link::{LinkOpener, Packets, Streams};
 pub use link::{PacketLink, SessionLink, StreamLink};
+pub use live::{LivePlan, LiveReport, LiveSet, LiveValues};
 pub use search::RateFound;
 pub use session::{run_session, SessionEnd, SessionPath};
 
@@ -125,6 +141,9 @@ pub struct DriverOptions {
     pub reconnect_attempts: u32,
     /// The pause before each reconnect attempt, in milliseconds.
     pub reconnect_delay_ms: Millis,
+    /// Write every write block of the plan, even when the pack's plan has `partial_write`. Without it such a pack
+    /// writes only the changed blocks.
+    pub all_blocks: bool,
 }
 
 impl Default for DriverOptions {
@@ -134,6 +153,7 @@ impl Default for DriverOptions {
             backup_dir: None,
             reconnect_attempts: DEFAULT_RECONNECT_ATTEMPTS,
             reconnect_delay_ms: DEFAULT_RECONNECT_DELAY_MS,
+            all_blocks: false,
         }
     }
 }
@@ -162,6 +182,9 @@ pub struct DryRunPlan {
     pub sessions: Vec<PlannedSession>,
     /// The live preconditions that are not met (`live flag`, `backup directory`).
     pub missing: Vec<&'static str>,
+    /// A live write would send only the changed blocks (the pack's plan has `partial_write` and
+    /// [`DriverOptions::all_blocks`] is not set). The write session's `write_blocks` is then the most it may send.
+    pub partial_write: bool,
 }
 
 /// The result of a live write that was read back and compared.
@@ -177,6 +200,22 @@ pub struct Written {
     pub sha256: String,
     /// The reconnect attempt that succeeded before the read-back (1 for the first).
     pub reconnect_attempts: u32,
+    /// The number of blocks the write session wrote.
+    pub blocks_written: usize,
+}
+
+/// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
+/// and approved, and nothing was written or read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unchanged {
+    /// The identity of the image (and of the radio).
+    pub identity: Identity,
+    /// The saved backup.
+    pub backup: PathBuf,
+    /// Its JSON sidecar.
+    pub sidecar: PathBuf,
+    /// The SHA-256 of the backup, hex.
+    pub sha256: String,
 }
 
 /// The result of a read: the identity read, the image, and its saved backup.
@@ -201,6 +240,8 @@ pub enum Report {
     DryRun(DryRunPlan),
     /// A live write.
     Written(Written),
+    /// A live write in partial mode with nothing to write.
+    Unchanged(Unchanged),
 }
 
 /// The driver of the pack type `P`.
@@ -232,6 +273,10 @@ pub(crate) struct PackFns {
     pub(crate) announced: fn(&[u8]) -> Option<(&'static str, u64)>,
     pub(crate) approve: fn(&[u8], Vec<u8>) -> Result<ApprovedImage, DriverError>,
     pub(crate) protocol: &'static str,
+    /// The live-get machine of an identity for keys.
+    pub(crate) live_get: fn(&Identity, &[&str]) -> MachineResult,
+    /// The live-set machine of an identity for key and value pairs.
+    pub(crate) live_set: fn(&Identity, &[(&str, serde_json::Value)]) -> MachineResult,
     /// The probe machine of the rate search.
     pub(crate) probe: fn() -> MachineResult,
     /// The read-path gate of the empty session (no opt-in, no target, no bounds): the gate of every probe.
@@ -358,6 +403,8 @@ impl<P: DriverPack + 'static> Driver<P> {
             announced: P::announced,
             approve: approve_of::<P>,
             protocol: P::PROTOCOL,
+            live_get: P::live_get_machine,
+            live_set: P::live_set_machine,
             probe: P::probe_machine,
             probe_gate: probe_gate_of::<P>,
         }
@@ -433,6 +480,39 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         read_packets(&Self::fns(), &self.options, identity, opener, clock)
+    }
+
+    /// Read the live items `keys` of a radio of `identity` over stream transports, on one read-path session with the
+    /// pack's live-get machine (ADR 0017). Needs no live flag and no backup directory, builds no write-path gate and
+    /// saves nothing. Returns the values in the order of `keys`. An empty request or a key twice is `live-keys`.
+    pub fn live_get(
+        &self,
+        identity: &Identity,
+        keys: &[&str],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<LiveValues, DriverError> {
+        live::get(&Self::fns(), identity, keys, &mut Streams(opener), clock)
+    }
+
+    /// Set the live items of `pairs` on a radio of `identity` (or plan it, without the live flag) over stream
+    /// transports, in the rule order of [`live`] (ADR 0017): a pre-flight gate of every set frame, a full backup,
+    /// the identity check, the live record of the old values, the gated set and a read-back by a fresh get.
+    pub fn live_set(
+        &self,
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<LiveReport, DriverError> {
+        live::set(
+            &Self::fns(),
+            &self.options,
+            identity,
+            pairs,
+            &mut Streams(opener),
+            clock,
+        )
     }
 }
 
@@ -523,15 +603,26 @@ pub(crate) fn run(
     .into_iter()
     .flatten()
     .collect();
+    let block_plan = block_plan_of(pack.protocol)?;
     match (options.live, dir) {
-        (false, _) => plan(pack.protocol, identity, image.len(), missing).map(Report::DryRun),
+        (false, _) => Ok(Report::DryRun(plan(
+            &block_plan,
+            identity,
+            image.len(),
+            missing,
+            options.all_blocks,
+        ))),
         (true, None) => Err(DriverError::BackupDirMissing {
             path: options.backup_dir.clone(),
         }),
         (true, Some(dir)) => {
-            let live = Live { pack, options, dir };
+            let live = Live {
+                pack,
+                options,
+                dir,
+                block_plan: &block_plan,
+            };
             live.write(identity, image, opener, clock)
-                .map(Report::Written)
         }
     }
 }
@@ -546,23 +637,30 @@ pub(crate) fn protocol_of(text: &str) -> Result<Protocol, ProtoError> {
         .and_then(|v| Protocol::from_value(&v))
 }
 
-/// The dry-run plan: the block counts come from the pack's protocol.
+/// The block plan of the pack's `protocol.json`.
+pub(crate) fn block_plan_of(protocol: &str) -> Result<BlockPlan, DriverError> {
+    protocol_of(protocol)
+        .and_then(|p| p.block_plan().cloned())
+        .map_err(DriverError::Pack)
+}
+
+/// The dry-run plan: the block counts come from the pack's plan. The backup is unknown, so the write session counts
+/// every write block, the most a partial write may send.
 pub(crate) fn plan(
-    protocol: &str,
+    block_plan: &BlockPlan,
     identity: Identity,
     image_size: usize,
     missing: Vec<&'static str>,
-) -> Result<DryRunPlan, DriverError> {
-    let (read, write) = protocol_of(protocol)
-        .and_then(|p| p.block_plan().map(|b| (b.read.len(), b.write.len())))
-        .map_err(DriverError::Pack)?;
+    all_blocks: bool,
+) -> DryRunPlan {
+    let (read, write) = (block_plan.read.len(), block_plan.write.len());
     let session = |name, path, write_blocks| PlannedSession {
         name,
         path,
         read_blocks: read,
         write_blocks,
     };
-    Ok(DryRunPlan {
+    DryRunPlan {
         identity,
         image_size,
         sessions: vec![
@@ -571,7 +669,8 @@ pub(crate) fn plan(
             session("read-back", GatePath::Read, 0),
         ],
         missing,
-    })
+        partial_write: block_plan.partial_write & !all_blocks,
+    }
 }
 
 /// Step 5: the backup's identity against the image's.
@@ -619,6 +718,8 @@ struct Live<'a> {
     pack: &'a PackFns,
     options: &'a DriverOptions,
     dir: &'a Path,
+    /// The pack's block plan: it picks the blocks the write sends.
+    block_plan: &'a BlockPlan,
 }
 
 impl Live<'_> {
@@ -629,13 +730,29 @@ impl Live<'_> {
         image: Vec<u8>,
         opener: &mut dyn LinkOpener,
         clock: &mut dyn Clock,
-    ) -> Result<Written, DriverError> {
+    ) -> Result<Report, DriverError> {
         let pack = self.pack;
         let mut link = opener.open_link().map_err(DriverError::Io)?;
         let backup = session::read(pack, &identity, &mut *link, clock, "backup")?;
         check_identity(&identity, (pack.identity)(&backup), backup.len())?;
         let saved = backup::save(self.dir, pack.id, &identity, &backup)?;
         let approved = (pack.approve)(&backup, image)?;
+        let approved = match self.options.all_blocks {
+            true => approved.all_blocks(),
+            false => approved,
+        };
+        let blocks = self.block_plan.write_blocks(&approved).len();
+        // partial mode with nothing to write: stop after the approval, before any further line or the write factory
+        let partial = self.block_plan.partial_write & !approved.is_all_blocks();
+        if partial & (blocks == 0) & (approved.image() == approved.backup()) {
+            let (backup, sidecar, sha256) = saved.into_parts();
+            return Ok(Report::Unchanged(Unchanged {
+                identity,
+                backup,
+                sidecar,
+                sha256,
+            }));
+        }
         let expected = approved.image().to_vec();
         let mut link = opener.open_link().map_err(DriverError::Io)?;
         session::write(pack, &identity, approved, &mut *link, clock, &saved)?;
@@ -648,12 +765,13 @@ impl Live<'_> {
         let read = session::read(pack, &identity, &mut *link, clock, "read-back")?;
         readback::compare(&expected, &read, (pack.regions)(&identity))?;
         let (backup, sidecar, sha256) = saved.into_parts();
-        Ok(Written {
+        Ok(Report::Written(Written {
             identity,
             backup,
             sidecar,
             sha256,
             reconnect_attempts: attempts,
-        })
+            blocks_written: blocks,
+        }))
     }
 }

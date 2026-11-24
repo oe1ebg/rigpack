@@ -724,3 +724,81 @@ fn a_document_check_without_document_rules_says_so() {
     let report = KIT.check(&text).unwrap();
     assert!(report.notes.is_empty(), "{:?}", report.notes);
 }
+
+// ------------------------------------------------------------------------------------ defaults and conversion rules
+
+mod defaults_and_rules {
+    use serde_json::json;
+
+    use crate::testkit::mini;
+
+    fn kit_with(name: &str, f: impl FnOnce(&mut serde_json::Value)) -> crate::pack::Kit {
+        mini::kit(vec![mini::pack("mini", mini::edit(mini::files(), name, f))])
+    }
+
+    #[test]
+    fn a_valid_default_of_each_kind_passes() {
+        let (kit, _) = mini::default_kit();
+        kit.validate().unwrap();
+    }
+
+    #[test]
+    fn a_default_that_does_not_fit_is_refused_naming_pack_and_field() {
+        for (field, value, word) in [
+            (2, json!(12), "outside the range"),
+            (3, json!("zzz"), "does not encode"),
+            (8, json!("toolong"), "does not encode"),
+            (0, json!(5), "does not encode"),
+        ] {
+            let kit = kit_with("fields.json", |f| f["fields"][field]["default"] = value);
+            let e = kit.validate().unwrap_err().to_string();
+            let key = [
+                "mini.header.magic",
+                "mini.header.model",
+                "mini.header.level",
+                "mini.header.mode",
+            ]
+            .get(field)
+            .copied()
+            .unwrap_or("mini.row.tag");
+            assert!(
+                e.contains("pack mini") && e.contains(key) && e.contains(word),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_conversion_rule_is_checked_against_the_source_pack_when_it_is_in_the_kit() {
+        let source = mini::pack("mini2", mini::files());
+        let target = mini::pack("mini", mini::files());
+        mini::kit(vec![target, source]).validate().unwrap();
+        // without the source pack there is nothing to check
+        mini::kit(vec![target]).validate().unwrap();
+        let bad_format = mini::pack(
+            "mini",
+            mini::edit(mini::files(), "conversion.json", |c| {
+                c["rules"][1]["source"]["format"] = json!("nope_image")
+            }),
+        );
+        let e = mini::kit(vec![bad_format, source])
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("from_mini2") && e.contains("nope_image"), "{e}");
+        let bad_path = mini::pack(
+            "mini",
+            mini::edit(mini::files(), "conversion.json", |c| {
+                c["rules"][1]["fields"][0]["from"] = json!("header.nonsense")
+            }),
+        );
+        let e = mini::kit(vec![bad_path, source])
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("from_mini2") && e.contains("header.nonsense"),
+            "{e}"
+        );
+    }
+}

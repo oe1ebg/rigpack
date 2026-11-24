@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.3",
-  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
+  "x-schema-version": "0.3.4",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -723,6 +723,11 @@
               }
             }
           }
+        },
+        "partial_write": {
+          "description": "(0.3.4, capability P8) When true, a block-clone write sends only the write blocks whose bytes in the approved image differ from the backup. Default false: every write block is sent. The full backup read and the full read-back are unchanged.",
+          "type": "boolean",
+          "default": false
         },
         "evidence": {
           "$ref": "common.schema.json#/$defs/evidence"

@@ -881,3 +881,114 @@ fn layout_models_must_be_listed_when_the_pack_lists_models() {
         "{e}"
     );
 }
+
+// ------------------------------------------------------------------------------------ defaults, fill, conversion
+
+fn conversion(rule: Value) -> Value {
+    json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "rules": [rule]})
+}
+
+fn rule() -> Value {
+    json!({"key": "from_other", "source": {"pack": "other", "format": "o_image"}, "target": "demo_image",
+        "fields": [{"from": "head.count", "to": "demo.head.count", "to_path": "count"}]})
+}
+
+fn with_conversion(rule: Value) -> Vec<(&'static str, Value)> {
+    let mut files = demo();
+    files.push(("conversion.json", conversion(rule)));
+    files
+}
+
+#[test]
+fn defaults_fill_and_build_from_defaults_load() {
+    let files = with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!("0.1.3");
+        f["formats"][0]["build_from_defaults"] = json!(true);
+        f["regions"][1]["fill"] = json!("0x5a");
+        f["fields"][3]["default"] = json!(4);
+        f["fields"][0]["default"] = json!(null);
+        f["fields"][1]["default_param"] = json!("mode_param");
+    });
+    let spec = build(files).unwrap();
+    assert!(spec.format("demo_image").unwrap().build_from_defaults);
+    assert_eq!(spec.region_fill("demo_image.body"), Some((0x5A, "0x5a")));
+    assert_eq!(spec.region_fill("demo_image.head"), None);
+    assert_eq!(
+        spec.field("demo.head.count").unwrap().default,
+        Some(json!(4))
+    );
+    assert_eq!(
+        spec.field("demo.head.magic").unwrap().default,
+        Some(Value::Null)
+    );
+    assert_eq!(
+        spec.field("demo.head.mode")
+            .unwrap()
+            .default_param
+            .as_deref(),
+        Some("mode_param")
+    );
+    assert!(
+        !build(demo())
+            .unwrap()
+            .format("demo_image")
+            .unwrap()
+            .build_from_defaults
+    );
+}
+
+#[test]
+fn a_field_with_a_default_and_a_default_param_or_a_bad_fill_is_refused() {
+    let both = with(demo(), "fields.json", |f| {
+        f["fields"][3]["default"] = json!(4);
+        f["fields"][3]["default_param"] = json!("p");
+    });
+    assert!(err(build(both)).contains("does not follow fields.schema.json"));
+    for bad in ["5A", "0x5", "0x5AA"] {
+        let files = with(demo(), "fields.json", |f| {
+            f["regions"][1]["fill"] = json!(bad)
+        });
+        assert!(
+            err(build(files)).contains("does not follow fields.schema.json"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_conversion_rule_loads_and_its_lookups_answer() {
+    let spec = build(with_conversion(rule())).unwrap();
+    assert_eq!(spec.conversions.len(), 1);
+    let r = spec.conversion("from_other").unwrap();
+    assert_eq!(
+        (r.source.pack.as_str(), r.target.as_str()),
+        ("other", "demo_image")
+    );
+    assert!(spec.conversion("nope").is_none());
+    assert!(build(demo()).unwrap().conversions.is_empty());
+}
+
+#[test]
+fn a_conversion_rule_that_names_nothing_real_is_refused_by_rule_and_key() {
+    let mut r = rule();
+    r["fields"][0]["to"] = json!("demo.head.nope");
+    let e = err(build(with_conversion(r)));
+    assert!(
+        e.contains("from_other") && e.contains("demo.head.nope"),
+        "{e}"
+    );
+    let mut r = rule();
+    r["target"] = json!("nope_image");
+    let e = err(build(with_conversion(r)));
+    assert!(e.contains("from_other") && e.contains("nope_image"), "{e}");
+    let mut r = rule();
+    r["fields"][0]["to_path"] = json!("head.other");
+    let e = err(build(with_conversion(r)));
+    assert!(e.contains("from_other") && e.contains("doc_key"), "{e}");
+    let mut files = with_conversion(rule());
+    files[3].1["rules"].as_array_mut().unwrap().push(rule());
+    assert!(err(build(files)).contains("from_other"));
+    let mut r = rule();
+    r["fields"][0]["from"] = json!("bad path");
+    assert!(err(build(with_conversion(r))).contains("does not follow conversion.schema.json"));
+}

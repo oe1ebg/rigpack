@@ -1,6 +1,7 @@
 {
  "description": "A live write of image_a_edit with machines that change the line rate to 25000 after the ident, to a radio that switches on command; read back equal. Session 3: read-back.",
  "driver": {
+  "all_blocks": false,
   "corrupt_at": null,
   "expect": "ok",
   "image": "toyclone/files/image_a_edit.tcimg",

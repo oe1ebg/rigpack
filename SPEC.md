@@ -1,7 +1,7 @@
 # rigpack
 
 **Status:** draft · **Owner:** the repository owner · **Updated:** 2026-11-23
-**Verdict:** K0 done, K1 done, K2 code delivered on the open PR stack (comms-layer seed, gate, driver; catch-up and freeze still open, ADR 0010)
+**Verdict:** K0 done, K1 done, K2 code delivered on the open PR stack (comms-layer seed, gate, driver; comms catch-up recorded, no drift up to jayt 46dd161, freeze list ready; the freeze in jayt waits for the owner's go, ADR 0010)
 
 ## Summary
 

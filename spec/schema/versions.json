@@ -13,6 +13,10 @@
       "version": "0.1.1",
       "sha256": "d793f5ebf3cc7b82d97c0c710a4e5a372f3885c989839256ca2c3ac51c8871ea"
     },
+    "conversion.schema.json": {
+      "version": "0.1.0",
+      "sha256": "ae4a5ec5bdb2240890a7b9bed2b6ad269c0a67ca2e127992f8a26a1fbe447558"
+    },
     "detect.schema.json": {
       "version": "0.1.0",
       "sha256": "45fc6228c0127290788e6e777dd08f5ead29a593b1819e142df6e2516bcd779b"
@@ -26,8 +30,8 @@
       "sha256": "84c34de9c75633cd531d0e8828b12cf62e272453a5b67817bc118bb28c340f27"
     },
     "fields.schema.json": {
-      "version": "0.1.3",
-      "sha256": "355a627d87ecd5d6b1c81d2d18e968cef4553b979dca3b686544d1c7e23f218e"
+      "version": "0.1.4",
+      "sha256": "7f37d7cc83cdb1832398e0b341767bccf37e06effe84575d54d09c8901f8f2b7"
     },
     "findings.schema.json": {
       "version": "0.1.0",
@@ -46,8 +50,8 @@
       "sha256": "9ed88c7ffa4cc86ae480b2bf4d343aab67ca9eba79c2cc6f39c2123719865e91"
     },
     "protocol.schema.json": {
-      "version": "0.3.3",
-      "sha256": "765cb363f497c0adff8e82f879737a74d6d937141bd851bad20f269de2f542f7"
+      "version": "0.3.4",
+      "sha256": "8ac8f520d50cef496f590b9aff2882f56c2f8b94d14f741f044f3cf8b7231c45"
     },
     "transcript.schema.json": {
       "version": "0.1.0",

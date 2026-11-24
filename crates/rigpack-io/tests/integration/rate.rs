@@ -42,6 +42,7 @@ fn options(dir: Option<std::path::PathBuf>) -> DriverOptions {
         backup_dir: dir,
         reconnect_attempts: 3,
         reconnect_delay_ms: 100,
+        ..DriverOptions::default()
     }
 }
 

@@ -78,6 +78,7 @@ pub enum PolicyRefusal {
 pub struct ApprovedImage {
     image: Vec<u8>,
     backup: Vec<u8>,
+    all_blocks: bool,
 }
 
 impl ApprovedImage {
@@ -89,6 +90,18 @@ impl ApprovedImage {
     /// The backup the image was approved against. The write run compares its own backup read with it.
     pub fn backup(&self) -> &[u8] {
         &self.backup
+    }
+
+    /// Mark the image to be written whole: every write block of the plan is sent, even with `partial_write` on.
+    /// The marker changes neither the approved bytes nor the backup.
+    pub fn all_blocks(mut self) -> ApprovedImage {
+        self.all_blocks = true;
+        self
+    }
+
+    /// Whether the image is marked to be written whole. A freshly approved image is not.
+    pub fn is_all_blocks(&self) -> bool {
+        self.all_blocks
     }
 }
 
@@ -191,6 +204,7 @@ pub(crate) fn approve(
         None => Ok(ApprovedImage {
             image,
             backup: backup.to_vec(),
+            all_blocks: false,
         }),
     }
 }

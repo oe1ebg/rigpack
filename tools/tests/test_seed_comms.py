@@ -31,7 +31,7 @@ DRIVER = [
     'crates/jayt-serial/src/identity.rs',
     'crates/jayt-serial/src/plans.rs',
 ]
-PLANNED = ['crates/jayt-serial/src/live.rs']
+LIVE = ['crates/jayt-serial/src/live.rs']
 
 
 def seed_text():
@@ -61,7 +61,7 @@ def test_the_comms_section_names_the_seed_commit_date_and_method():
 
 def test_the_mapping_has_the_proto_the_serial_and_the_driver_paths():
     jayt = [p for row in comms_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(SEEDED + SERIAL + DRIVER + PLANNED)
+    assert sorted(jayt) == sorted(SEEDED + SERIAL + DRIVER + LIVE)
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
@@ -76,13 +76,13 @@ def test_the_codec_mapping_is_not_disturbed():
     assert codec and not set(codec) & set(SEEDED)
 
 
-def test_the_driver_files_map_to_the_driver_and_live_is_planned():
+def test_the_driver_files_and_live_map_to_the_driver():
     rows = {p: row[1] for row in comms_rows() for p in row[0]}
-    for p in DRIVER:
+    for p in DRIVER + LIVE:
         assert rows[p] and all(r.startswith(('crates/rigpack-io/src/driver', 'crates/rigpack-proto/src/driver_pack'))
                                for r in rows[p]), p
-    line = next(line for line in comms_section().splitlines() if '`%s`' % PLANNED[0] in line)
-    assert '| planned |' in line and rows[PLANNED[0]] == []
+    assert rows[LIVE[0]] == ['crates/rigpack-io/src/driver/live.rs']
+    assert 'planned' not in next(line for line in comms_section().splitlines() if '`%s`' % LIVE[0] in line)
 
 
 def test_the_unseeded_list_names_the_gate_module():
@@ -101,10 +101,30 @@ def test_the_comms_section_spec_and_this_test_hold_no_deny_listed_word():
     assert scan(sources, patterns()) == []
 
 
-def test_switchover_lists_the_seeded_paths_and_needs_no_trailer():
+def test_the_comms_catch_up_is_recorded_and_not_open():
+    body = section(seed_text(), 'Catch-up and freeze', 3)
+    for word in ('`ab883f2`', '`46dd161`', '`9179b2a`', '`.archon/radio-cps-factory.json`', '2026-11-24'):
+        assert word in body, word
+    assert 'still open' not in body and 'are still open' not in body
+    assert 'None of the 15 seeded comms paths changed' in body
+
+
+def test_switchover_freezes_exactly_the_seeded_serial_driver_and_live_paths():
     text = (DOCS / 'SWITCHOVER.md').read_text(encoding='utf-8')
     body = section(text, 'Comms layer', 2)
-    assert 'seeded' in body and 'part 1' in body and 'ab883f2' in body
-    for p in SEEDED + DRIVER + PLANNED:
-        assert '`%s`' % p in body
-    assert 'Kit-Port:' in body and 'no' in body.lower()
+    assert 'seeded' in body and 'part 1' in body
+    assert '`ab883f2`' in body and '`46dd161`' in body
+    listed = [p for line in body.splitlines() if line.startswith('- `') for p in TICKS.findall(line)]
+    assert sorted(listed) == sorted(SEEDED + SERIAL + DRIVER + LIVE)
+    assert len(listed) == 16 and len(set(listed)) == 16
+    assert LIVE[0] in listed
+    assert 'stays free' not in body and 'not in the list' not in body
+    assert 'not installed' in body
+
+
+def test_switchover_names_the_trailer_the_frozen_file_and_the_owners_go():
+    text = (DOCS / 'SWITCHOVER.md').read_text(encoding='utf-8')
+    body = section(text, 'Comms layer', 2)
+    assert '`Kit-Port:`' in body and '`tools/kit_frozen_paths.json`' in body
+    assert "owner's go" in body
+    assert 'after the gate is seeded' not in text
