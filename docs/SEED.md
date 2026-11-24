@@ -215,12 +215,14 @@ shell-layer seed (R12, channels and settings get/set).
 
 ## Shell layer (K3)
 
-The result and binding-API schemas of jayt, generalised (SPEC R3, R12). This is part 1 of K3: the schemas and the
-binding API dictionary. The bindings, the CLI, the MCP server and the UI follow.
+The result and binding-API schemas of jayt, generalised (SPEC R3, R12), and the structure of its command line (SPEC
+R13). Part 1 of K3 is the schemas and the binding API dictionary; part 2 is the CLI library `rigpack-cli` with the file
+subcommands. The bindings, the radio subcommands, the MCP server and the UI follow.
 
 - **Source:** jayt at commit `a781aa1`.
-- **Method:** the factory's seed-source input, read-only: read-only copies of nine jayt files at that commit. No history
-  was copied and no jayt tree was written. Only the shape of each file was kept. The schemas were rewritten around
+- **Method:** the factory's seed-source input, read-only: read-only copies of the jayt files at that commit (nine
+  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2). No history was copied and no jayt
+  tree was written. Only the shape of each file was kept. The schemas were rewritten around
   the kit's own results (`rigpack-codec`, `rigpack-io`); each has `x-schema-version` 0.1.0 and a row in
   `spec/schema/versions.json`.
 
@@ -237,14 +239,27 @@ binding API dictionary. The bindings, the CLI, the MCP server and the UI follow.
 | `spec/schema/info.schema.json` | `spec/schema/info.schema.json` | An open object with the standard facts of the kit; every per-radio fact is left to the format. |
 | `spec/schema/machine_results.schema.json` | `spec/schema/machine_results.schema.json` | Rewritten for the driver reports of `rigpack-io` (dry run, written, unchanged, read, live get and set, driver error) instead of the machine action records. |
 | `spec/schema/mcp_results.schema.json` | `spec/schema/mcp_results.schema.json` | One definition per tool with a group and a tier; radio-specific values are pack-defined strings or open objects. |
+| `crates/jayt-cli/Cargo.toml` | `crates/rigpack-cli/Cargo.toml` | A library crate (no binary, `publish = false`) with an `integration` feature. It depends on `rigpack-spec`, `rigpack-codec`, `serde_json` and `clap`, and on no transport crate. |
+| `crates/jayt-cli/src/main.rs` | `crates/rigpack-cli/src/lib.rs`, `crates/rigpack-cli/src/builtin.rs`, `crates/rigpack-cli/src/args.rs`, `crates/rigpack-cli/src/inspect.rs`, `crates/rigpack-cli/src/export_cmd.rs`, `crates/rigpack-cli/src/import_cmd.rs`, `crates/rigpack-cli/src/convert_cmd.rs`, `crates/rigpack-cli/src/verify.rs`, `crates/rigpack-cli/src/util.rs` | Only the shape was kept: `run(args, out, err) -> u8`, the subcommand set, the exit codes and the split between text and `--json` output. The file is rewritten around a static `Product` and the compiled `Kit`, with an extension point described in rigpack's own argument description (ADR 0019). Every file subcommand calls the kit's operations and prints exactly the kit result with `--json`; import and convert check before they write. |
+| `crates/jayt-cli/src/yaml_tests.rs` | `crates/rigpack-cli/src/tests.rs`, `crates/rigpack-cli/tests/integration/docs.rs` | The idea of testing the YAML form through the commands. The tests are new: unit tests make their inputs in memory from the synthetic packs; the integration tests compare the exports with the conformance sidecars. |
+| `crates/jayt-cli/tests/cli.rs` | `crates/rigpack-cli/tests/integration/read.rs`, `crates/rigpack-cli/tests/integration/extension.rs`, `crates/rigpack-cli/tests/integration/common.rs`, `crates/rigpack-cli/tests/integration/main.rs` | The shape of a test that runs the command line in process and checks the exit code and the streams. The tests run the library entry point over the synthetic fixtures; the radio subcommands are checked as stubs. |
+| `crates/jayt-cli/tests/file_commands.rs` | `crates/rigpack-cli/tests/integration/convert.rs` | The idea of running the file subcommands over fixtures. The convert cases of `conformance/toyclone/convert/` replace the radio files. |
 
-### Left out because it is radio-specific
+### Left out
+
+- The bodies of the radio subcommands (`ports`, `identify`, `read`, `write`, `capture`) and the test-transport hooks of
+  the seed's CLI (part 5b): the subcommands are parsed and return exit code 2.
+- The MCP server (part 5c): `mcp` is parsed and returns exit code 2.
+- `crates/jayt-cli/tests/no_test_hook.rs`: no test hook exists in rigpack-cli yet.
+- `crates/jayt-cli/tests/rt_notes_surfaces.rs`: it is radio-specific.
+- The per-radio options of the seed's CLI, such as the country and regional defaults and the per-radio format lists.
 
 - Every model name, radio format key, menu, vendor program name, command code and USB id of the seed files.
 - The radio enums and the per-radio variants of the tool results; they are pack-defined strings or `details` objects.
 - The sample inputs and examples of the dictionary, which named formats of real radios.
 - The machine action records and the per-pack machine classes (left to the bindings work, R12).
 - The table-edit binding (R21), which follows with the bindings.
+- The CLI seed files above were not copied: only their shape was used (see the rows for `crates/jayt-cli`).
 
 The shell layer is not frozen in jayt. The freeze list in [SWITCHOVER.md](SWITCHOVER.md#shell-layer-k3) waits for the
 catch-up and for the owner's go in jayt.

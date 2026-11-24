@@ -1,0 +1,884 @@
+//! Unit tests: no fixture of `conformance/` is read. The inputs are made in memory (the build from defaults of the
+//! synthetic packs) and written to a temporary directory.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use rigpack_codec::defaults::Params;
+use rigpack_codec::Kit;
+use rigpack_pack_toyclone::TOYCLONE;
+use rigpack_pack_toypacket::TOYPACKET;
+
+use crate::{
+    run, ArgKind, ArgSpec, Call, CommandSpec, Extension, Product, ValueType, FAILED,
+    NOT_IMPLEMENTED, OK, REFUSED, WRITTEN_DIFFERENT,
+};
+
+static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+
+static HELLO: CommandSpec = CommandSpec {
+    name: "hello",
+    help: "Say hello",
+    args: &[
+        ArgSpec::positional("name", ValueType::Text, "Who"),
+        ArgSpec::option("times", ValueType::Integer, "How often").short('n'),
+        ArgSpec::option("tag", ValueType::Text, "Tags").repeatable(),
+        ArgSpec::flag("loud", "Loud"),
+    ],
+    rest: false,
+};
+
+struct Hello;
+
+impl Extension for Hello {
+    fn command(&self) -> &CommandSpec {
+        &HELLO
+    }
+    fn run(&self, call: &mut Call) -> u8 {
+        let name = call.values.one("name").unwrap_or_default();
+        let times = call.values.one("times").unwrap_or("1");
+        let tags = call.values.many("tag").join("+");
+        let loud = call.values.flag("loud");
+        let _ = writeln!(
+            call.out,
+            "hello {name} times={times} tags={tags} loud={loud} json={}",
+            call.json
+        );
+        7
+    }
+}
+
+struct Clash(&'static CommandSpec);
+
+impl Extension for Clash {
+    fn command(&self) -> &CommandSpec {
+        self.0
+    }
+    fn run(&self, _call: &mut Call) -> u8 {
+        OK
+    }
+}
+
+static HELLO_EXT: Hello = Hello;
+static CHECK_NAMED: CommandSpec = CommandSpec {
+    name: "check",
+    help: "Clashes",
+    args: &[],
+    rest: false,
+};
+static BAD_ARG: CommandSpec = CommandSpec {
+    name: "bad",
+    help: "Reserved argument name",
+    args: &[ArgSpec::flag("json", "no")],
+    rest: false,
+};
+static CLASH_BUILTIN: Clash = Clash(&CHECK_NAMED);
+static CLASH_ARG: Clash = Clash(&BAD_ARG);
+static CLASH_HELLO: Clash = Clash(&HELLO);
+
+static PRODUCT: Product = Product {
+    name: "toykit",
+    version: "9.8.7",
+    about: "A test product",
+    kit: &KIT,
+    extensions: &[&HELLO_EXT],
+};
+static P_BUILTIN: Product = Product {
+    extensions: &[&CLASH_BUILTIN],
+    ..Product { ..PRODUCT_BASE }
+};
+const PRODUCT_BASE: Product = Product {
+    name: "toykit",
+    version: "9.8.7",
+    about: "A test product",
+    kit: &KIT,
+    extensions: &[],
+};
+static P_TWICE: Product = Product {
+    extensions: &[&HELLO_EXT, &CLASH_HELLO],
+    ..PRODUCT_BASE
+};
+static P_ARG: Product = Product {
+    extensions: &[&CLASH_ARG],
+    ..PRODUCT_BASE
+};
+static P_ONE: Product = Product {
+    kit: &ONE_KIT,
+    ..PRODUCT_BASE
+};
+static ONE_KIT: Kit = Kit::new(&[&TOYCLONE]);
+
+struct Out {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+fn go(product: &Product, args: &[&str]) -> Out {
+    let mut full = vec!["toykit".to_owned()];
+    full.extend(args.iter().map(|s| (*s).to_owned()));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run(product, &full, &mut out, &mut err);
+    Out {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+    }
+}
+
+fn cli(args: &[&str]) -> Out {
+    go(&PRODUCT, args)
+}
+
+/// A temporary directory of the test, removed at the end.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let p = std::env::temp_dir().join(format!("rigpack-cli-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Dir(p)
+    }
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_string_lossy().into_owned()
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> String {
+        std::fs::write(self.0.join(name), bytes).unwrap();
+        self.path(name)
+    }
+    fn get(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.0.join(name)).unwrap()
+    }
+    fn has(&self, name: &str) -> bool {
+        Path::new(&self.path(name)).exists()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn image(model: &str) -> Vec<u8> {
+    let params: Params = [("model".to_owned(), json!(model))].into_iter().collect();
+    KIT.build_from_defaults("toyclone", "tc_image", model, &params, &json!({}))
+        .unwrap()
+        .0
+}
+
+fn lines(s: &str) -> Vec<Value> {
+    s.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_exit_codes_are_public_constants() {
+    assert_eq!(
+        [OK, FAILED, NOT_IMPLEMENTED, WRITTEN_DIFFERENT, REFUSED],
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[test]
+fn version_and_help_name_the_product() {
+    let v = cli(&["--version"]);
+    assert_eq!(v.code, OK);
+    assert!(
+        v.out.contains("toykit") && v.out.contains("9.8.7"),
+        "{}",
+        v.out
+    );
+    let h = cli(&["--help"]);
+    assert_eq!(h.code, OK);
+    for name in [
+        "detect", "check", "info", "dump", "diff", "export", "import", "convert", "ports",
+        "identify", "read", "write", "capture", "mcp", "hello",
+    ] {
+        assert!(h.out.contains(name), "--help lacks {name}: {}", h.out);
+    }
+    assert!(
+        h.out.contains("toykit") && !h.out.contains("rigpack "),
+        "{}",
+        h.out
+    );
+    let s = cli(&["detect", "--help"]);
+    assert_eq!(s.code, OK);
+    assert!(s.out.contains("toykit detect"), "{}", s.out);
+}
+
+#[test]
+fn usage_errors_return_2_with_the_message_on_stderr() {
+    for args in [
+        &["nonsense"][..],
+        &["detect", "--nope"],
+        &["detect"],
+        &[],
+        &["hello", "x", "--times", "many"],
+    ] {
+        let o = cli(args);
+        assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
+        assert!(o.out.is_empty() && !o.err.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn an_extension_gets_its_parsed_values_and_the_json_flag() {
+    let o = cli(&[
+        "hello", "ann", "-n", "3", "--tag", "a", "--tag", "b", "--loud", "--json",
+    ]);
+    assert_eq!(o.code, 7);
+    assert_eq!(o.out, "hello ann times=3 tags=a+b loud=true json=true\n");
+    let o = cli(&["hello", "bob"]);
+    assert_eq!(o.out, "hello bob times=1 tags= loud=false json=false\n");
+}
+
+#[test]
+fn a_clashing_extension_is_refused_before_any_argument_is_parsed() {
+    let o = go(&P_BUILTIN, &["--version"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(o.err.contains("check") && o.out.is_empty(), "{}", o.err);
+    let o = go(&P_TWICE, &["--version"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(o.err.contains("hello"), "{}", o.err);
+    let o = go(&P_ARG, &["--version"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(o.err.contains("json"), "{}", o.err);
+}
+
+#[test]
+fn the_description_has_the_kinds_of_argument() {
+    assert_eq!(HELLO.args[0].kind, ArgKind::Positional);
+    assert_eq!(HELLO.args[1].short, Some('n'));
+    assert!(HELLO.args[2].repeatable && !HELLO.args[2].required);
+    assert_eq!(HELLO.args[3].kind, ArgKind::Flag);
+    assert!(HELLO.args[0].required);
+}
+
+#[test]
+fn the_radio_subcommands_and_mcp_are_stubs_that_touch_nothing() {
+    let d = Dir::new("stubs");
+    let backup = d.path("backups");
+    std::fs::create_dir(&backup).unwrap();
+    let out = d.path("out.bin");
+    let file = d.put("f.tcimg", &image("TC1A"));
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["ports"],
+        vec!["identify", "--port", "X"],
+        vec!["read", "--port", "X", "-o", &out],
+        vec!["write", &file, "--live", "--backup-dir", &backup],
+        vec!["write", &file],
+        vec!["capture", "--port", "X"],
+        vec!["mcp", "--stdio"],
+    ];
+    for args in cases {
+        let o = cli(&args);
+        assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
+        assert!(o.out.is_empty(), "{args:?}");
+        assert!(
+            o.err
+                .contains(&format!("{} is not implemented yet", args[0])),
+            "{}",
+            o.err
+        );
+    }
+    assert!(!d.has("out.bin"));
+    assert_eq!(std::fs::read_dir(&backup).unwrap().count(), 0);
+}
+
+#[test]
+fn detect_and_check_print_one_line_per_file_and_null_for_a_failure() {
+    let d = Dir::new("detect");
+    let a = d.put("a.tcimg", &image("TC1A"));
+    let junk = d.put("junk.bin", b"not a radio file");
+    let missing = d.path("missing.bin");
+    let o = cli(&["detect", "--json", &a, &missing, &junk]);
+    assert_eq!(o.code, FAILED);
+    let l = lines(&o.out);
+    assert_eq!(l.len(), 3);
+    assert_eq!(l[0]["format"], "tc_image");
+    assert_eq!((&l[1], &l[2]), (&Value::Null, &Value::Null));
+    assert!(o.err.contains("missing.bin") && o.err.contains("junk.bin"));
+    let o = cli(&["detect", &a]);
+    assert_eq!(o.code, OK);
+    assert!(
+        o.out.starts_with(&a) && o.out.contains("tc_image"),
+        "{}",
+        o.out
+    );
+    let o = cli(&["detect", &missing]);
+    assert_eq!((o.code, o.out.as_str()), (FAILED, ""));
+
+    let o = cli(&["check", "--json", &a, &missing]);
+    assert_eq!(o.code, FAILED);
+    let l = lines(&o.out);
+    assert_eq!(l[0]["ok"], true);
+    assert_eq!(l[1], Value::Null);
+    let o = cli(&["check", &a]);
+    assert_eq!(o.code, OK);
+    assert!(o.out.contains("ok, 0 error(s)"), "{}", o.out);
+}
+
+#[test]
+fn check_fails_on_an_error_finding_and_strict_fails_on_a_warning() {
+    let d = Dir::new("check");
+    let mut bad = image("TC1A");
+    bad.truncate(bad.len() - 3);
+    let bad = d.put("bad.tcimg", &bad);
+    let o = cli(&["check", &bad]);
+    assert_eq!(o.code, FAILED);
+    assert!(
+        o.out.contains("errors") && o.out.contains("Error"),
+        "{}",
+        o.out
+    );
+    // a model the pack has not verified is a warning
+    let mut unknown = image("TC1A");
+    let model = KIT.detect(&unknown).unwrap().2.model_offset.unwrap();
+    unknown[model..model + 4].copy_from_slice(b"TC9Z");
+    let warn = d.put("b.tcimg", &unknown);
+    let plain = cli(&["check", &warn]);
+    let strict = cli(&["check", "--strict", &warn]);
+    assert_eq!(plain.code, OK, "{}", plain.out);
+    assert_eq!(strict.code, FAILED, "{}", strict.out);
+    assert!(plain.out.contains("Warning"), "{}", plain.out);
+}
+
+#[test]
+fn info_dump_and_diff_have_text_and_json_forms() {
+    let d = Dir::new("inspect");
+    let a = d.put("a.tcimg", &image("TC1A"));
+    let b = d.put("b.tcimg", &image("TC1B"));
+    let o = cli(&["info", &a]);
+    assert_eq!(o.code, OK);
+    assert!(o.out.contains(": "), "{}", o.out);
+    let j = cli(&["info", "--json", &a]);
+    assert!(serde_json::from_str::<Value>(&j.out).unwrap().is_object());
+    assert_eq!(cli(&["info", &d.path("none")]).code, FAILED);
+
+    let region = {
+        let h = cli(&["dump", &a, "no_such_region"]);
+        assert_eq!(h.code, FAILED);
+        let keys = h.err.split("are: ").nth(1).expect("the keys are listed");
+        keys.split(", ").next().unwrap().trim().to_owned()
+    };
+    let o = cli(&["dump", &a, &region]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert!(o.out.contains(&region), "{}", o.out);
+    let j = cli(&["dump", "--json", &a, &region]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&j.out).unwrap()["region"],
+        region
+    );
+    let dec = cli(&["dump", "--decoded", &a, &region]);
+    assert!(dec.code == OK || dec.code == FAILED);
+    let dec = cli(&["dump", "--decoded", "--json", &a, &region]);
+    assert!(dec.code == OK || dec.code == FAILED);
+    assert_eq!(
+        cli(&["dump", "--decoded", &a, "no_such_region"]).code,
+        FAILED
+    );
+
+    let same = cli(&["diff", &a, &a]);
+    assert_eq!((same.code, same.out.as_str()), (OK, "no differences\n"));
+    let j = cli(&["diff", "--json", &a, &a]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&j.out).unwrap()["differs"],
+        false
+    );
+    let differs = cli(&["diff", &a, &b]);
+    assert_eq!(differs.code, FAILED);
+    assert!(!differs.out.is_empty() && differs.out != "no differences\n");
+    let j = cli(&["diff", "--json", &a, &b]);
+    assert_eq!(j.code, FAILED);
+    assert_eq!(
+        serde_json::from_str::<Value>(&j.out).unwrap()["differs"],
+        true
+    );
+    assert_eq!(cli(&["diff", &a, &d.path("none")]).code, FAILED);
+}
+
+#[test]
+fn export_and_import_round_trip_and_keep_secrets_out_of_the_streams() {
+    let d = Dir::new("export");
+    let bytes = image("TC1A");
+    let a = d.put("a.tcimg", &bytes);
+    let plain = cli(&["export", &a]);
+    assert_eq!(plain.code, OK);
+    assert!(serde_json::from_str::<Value>(&plain.out)
+        .unwrap()
+        .is_object());
+    let o = cli(&[
+        "export",
+        &a,
+        "--lossless",
+        "-o",
+        &d.path("l.json"),
+        "--secrets",
+        &d.path("s.json"),
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let o = cli(&[
+        "export",
+        &a,
+        "--lossless",
+        "--format",
+        "yaml",
+        "-o",
+        &d.path("l.yaml"),
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert!(d.has("l.yaml"));
+    // import: the lossless document with its secrets gives the bytes back
+    let back = d.path("back.tcimg");
+    let o = cli(&[
+        "import",
+        &d.path("l.json"),
+        "-o",
+        &back,
+        "--secrets",
+        &d.path("s.json"),
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert_eq!(d.get("back.tcimg"), bytes);
+    let o = cli(&[
+        "import",
+        &d.path("l.json"),
+        "-o",
+        &d.path("b2.tcimg"),
+        "--secrets-from",
+        &a,
+        "--json",
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let facts: Value = serde_json::from_str(&o.out).unwrap();
+    assert_eq!(facts["bytes"], bytes.len());
+    assert_eq!(d.get("b2.tcimg"), bytes);
+    // a redacted document without secrets is refused and writes nothing
+    let o = cli(&["import", &d.path("l.json"), "-o", &d.path("b3.tcimg")]);
+    assert_eq!(o.code, FAILED);
+    assert!(!d.has("b3.tcimg"));
+    // the YAML document builds the same bytes
+    let o = cli(&[
+        "import",
+        &d.path("l.yaml"),
+        "-o",
+        &d.path("b4.tcimg"),
+        "--secrets-from",
+        &a,
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert_eq!(d.get("b4.tcimg"), bytes);
+}
+
+#[test]
+fn export_and_import_usage_errors() {
+    let d = Dir::new("export-usage");
+    let a = d.put("a.tcimg", &image("TC1A"));
+    assert_eq!(
+        cli(&["export", &a, "--format", "toml"]).code,
+        NOT_IMPLEMENTED
+    );
+    assert_eq!(
+        cli(&["export", &a, "--secrets", &d.path("s")]).code,
+        NOT_IMPLEMENTED
+    );
+    assert_eq!(cli(&["export", &d.path("none")]).code, FAILED);
+    assert_eq!(cli(&["export", &d.put("junk", b"xx")]).code, FAILED);
+    let doc = d.put("doc.json", b"{}");
+    let out = d.path("o.bin");
+    for args in [
+        vec!["import", &doc, "-o", &out, "--pack", "nope"],
+        vec![
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--template",
+            &a,
+            "--model",
+            "TC1A",
+        ],
+        vec!["import", &doc, "-o", &out, "--param", "novalue"],
+        vec![
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--secrets",
+            &doc,
+            "--secrets-from",
+            &a,
+        ],
+        vec!["import", &doc, "-o", &out, "--model", "TC1A"],
+    ] {
+        assert_eq!(cli(&args).code, NOT_IMPLEMENTED, "{args:?}");
+    }
+    let o = cli(&["import", &doc, "-o", &out, "--pack", "nope"]);
+    assert!(
+        o.err.contains("toyclone") && o.err.contains("toypacket"),
+        "{}",
+        o.err
+    );
+    assert_eq!(cli(&["import", &d.path("none"), "-o", &out]).code, FAILED);
+    assert_eq!(
+        cli(&["import", &d.put("bad.json", b"[1"), "-o", &out]).code,
+        FAILED
+    );
+    assert_eq!(cli(&["import", &doc, "-o", &out]).code, FAILED);
+    assert!(!d.has("o.bin"));
+}
+
+#[test]
+fn import_builds_from_defaults_and_into_a_template() {
+    let d = Dir::new("build");
+    let a = d.put("a.tcimg", &image("TC1A"));
+    let doc = d.put("doc.json", b"{}");
+    let out = d.path("o.tcimg");
+    let o = cli(&[
+        "import",
+        &doc,
+        "-o",
+        &out,
+        "--pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "--model",
+        "TC1A",
+        "--param",
+        "model=TC1A",
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert_eq!(d.get("o.tcimg"), image("TC1A"));
+    // the format from the pack of a one-pack kit, and the missing format
+    let o = go(
+        &P_ONE,
+        &[
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--to",
+            "tc_image",
+            "--model",
+            "TC1A",
+            "--param",
+            "model=\"TC1A\"",
+        ],
+    );
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert_eq!(
+        cli(&["import", &doc, "-o", &out, "--pack", "toyclone", "--model", "TC1A"]).code,
+        NOT_IMPLEMENTED
+    );
+    // into a template
+    let o = cli(&["import", &doc, "-o", &d.path("t.tcimg"), "--template", &a]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert_eq!(d.get("t.tcimg"), image("TC1A"));
+    assert_eq!(
+        cli(&["import", &doc, "-o", &out, "--template", &d.path("none")]).code,
+        FAILED
+    );
+    assert_eq!(
+        cli(&[
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--template",
+            &d.put("junk", b"xx")
+        ])
+        .code,
+        FAILED
+    );
+    assert_eq!(
+        cli(&[
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--secrets",
+            &d.path("none"),
+            "--template",
+            &a
+        ])
+        .code,
+        FAILED
+    );
+    assert_eq!(
+        cli(&[
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--secrets",
+            &d.put("junk2", b"[1"),
+            "--template",
+            &a
+        ])
+        .code,
+        FAILED
+    );
+    assert_eq!(
+        cli(&[
+            "import",
+            &doc,
+            "-o",
+            &out,
+            "--secrets-from",
+            &d.put("junk3", b"xx"),
+            "--template",
+            &a
+        ])
+        .code,
+        FAILED
+    );
+    // a refusal of the build
+    assert_eq!(
+        cli(&[
+            "import", &doc, "-o", &out, "--pack", "toyclone", "--to", "tc_image", "--model", "NOPE"
+        ])
+        .code,
+        FAILED
+    );
+}
+
+/// An image with a non-zero byte in a reserved zero region: parseable, and `check` finds an error.
+fn image_with_error() -> Vec<u8> {
+    let mut bytes = image("TC1A");
+    let parsed = KIT.parse(&bytes).unwrap();
+    let views = KIT.views(&parsed).unwrap();
+    let spec = TOYCLONE_SPEC();
+    let at = rigpack_codec::dump::region_keys(spec, &views)
+        .iter()
+        .map(|k| rigpack_codec::dump::find_region(spec, &views, k).unwrap())
+        .find(|d| d.kind == "zero" && d.size > 0)
+        .expect("a zero region");
+    bytes[at.offset] = 1;
+    bytes
+}
+
+#[allow(non_snake_case)]
+fn TOYCLONE_SPEC() -> &'static rigpack_codec::Spec {
+    use rigpack_codec::Pack;
+    TOYCLONE.spec()
+}
+
+#[test]
+fn a_built_file_with_an_error_finding_is_written_only_with_force() {
+    let d = Dir::new("force");
+    let bad = image_with_error();
+    assert!(KIT.check(&bad).unwrap().errors() > 0);
+    let template = d.put("t.tcimg", &bad);
+    let doc = d.put("d.json", b"{}");
+    let out = d.path("o.tcimg");
+    let o = cli(&["import", &doc, "-o", &out, "--template", &template]);
+    assert_eq!(o.code, FAILED);
+    assert!(!d.has("o.tcimg") && o.err.contains("--force"), "{}", o.err);
+    let o = cli(&[
+        "import",
+        &doc,
+        "-o",
+        &out,
+        "--template",
+        &template,
+        "--force",
+        "--json",
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert_eq!(d.get("o.tcimg"), bad);
+    assert!(o.err.contains("Error"), "{}", o.err);
+    assert!(serde_json::from_str::<Value>(&o.out).unwrap()["sha256"].is_string());
+}
+
+#[test]
+fn convert_checks_its_arguments_and_converts() {
+    let d = Dir::new("convert");
+    let a = d.put("a.tcimg", &image("TC1A"));
+    let out = d.path("o.bin");
+    let o = cli(&[
+        "convert",
+        &a,
+        "--to-pack",
+        "nope",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1A",
+    ]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(
+        o.err.contains("toyclone") && o.err.contains("toypacket"),
+        "{}",
+        o.err
+    );
+    for extra in [
+        &[][..],
+        &["--model", "TC1A", "--template", &a][..],
+        &["--model", "TC1A", "--param", "x"][..],
+    ] {
+        let mut args = vec![
+            "convert",
+            &a,
+            "--to-pack",
+            "toyclone",
+            "--to",
+            "tc_image",
+            "-o",
+            &out,
+        ];
+        args.extend_from_slice(extra);
+        assert_eq!(cli(&args).code, NOT_IMPLEMENTED, "{extra:?}");
+    }
+    // no rule from toyclone to toyclone: refused, nothing written
+    let o = cli(&[
+        "convert",
+        &a,
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1A",
+        "--param",
+        "model=TC1A",
+    ]);
+    assert_eq!(o.code, FAILED);
+    assert!(!d.has("o.bin"));
+    let o = cli(&[
+        "convert",
+        &d.path("none"),
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1A",
+    ]);
+    assert_eq!(o.code, FAILED);
+    let o = cli(&[
+        "convert",
+        &d.put("junk", b"xx"),
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1A",
+    ]);
+    assert_eq!(o.code, FAILED);
+    let o = cli(&[
+        "convert",
+        &a,
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_container",
+        "-o",
+        &out,
+        "--template",
+        &d.path("none"),
+    ]);
+    assert_eq!(o.code, FAILED);
+    let o = cli(&[
+        "convert",
+        &a,
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_container",
+        "-o",
+        &out,
+        "--template",
+        &d.put("junk2", b"xx"),
+    ]);
+    assert_eq!(o.code, FAILED);
+    // a document as the input is built first
+    let doc = cli(&["export", &a, "--lossless", "-o", &d.path("l.json")]);
+    assert_eq!(doc.code, OK);
+    let o = cli(&[
+        "convert",
+        &d.path("l.json"),
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1A",
+    ]);
+    assert_eq!(o.code, FAILED, "a redacted document is refused: {}", o.err);
+    let o = cli(&[
+        "convert",
+        &d.put("bad.json", b"{\"radio\": 1}"),
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1A",
+    ]);
+    assert_eq!(o.code, FAILED);
+}
+
+#[test]
+fn nothing_is_loaded_at_run_time() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let needles = [
+        ["std::env", "::var"].concat(),
+        ["env", "::var_os"].concat(),
+        ["include", "_str!"].concat(),
+    ];
+    for entry in std::fs::read_dir(src).unwrap() {
+        let p = entry.unwrap().path();
+        if !p.is_file() || p.to_string_lossy().ends_with("tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        for n in &needles {
+            assert!(!text.contains(n.as_str()), "{} uses {n}", p.display());
+        }
+    }
+}
+
+#[test]
+fn the_argument_constructors_build_what_they_say_at_run_time_too() {
+    let flag = ArgSpec::flag("f", "help").short('f');
+    assert_eq!(
+        (flag.kind, flag.short, flag.required),
+        (ArgKind::Flag, Some('f'), false)
+    );
+    let opt = ArgSpec::option("o", ValueType::Path, "help")
+        .required()
+        .repeatable();
+    assert_eq!(
+        (opt.kind, opt.value, opt.required, opt.repeatable),
+        (ArgKind::Option, ValueType::Path, true, true)
+    );
+    let pos = ArgSpec::positional("p", ValueType::Integer, "help");
+    assert_eq!(
+        (pos.kind, pos.required, pos.repeatable),
+        (ArgKind::Positional, true, false)
+    );
+}
+
+#[test]
+fn main_runs_the_process_arguments_without_exiting() {
+    // the arguments of the test harness are not a command: a usage error, and the process goes on
+    let _ = crate::main(&PRODUCT);
+}

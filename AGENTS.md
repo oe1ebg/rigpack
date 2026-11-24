@@ -16,9 +16,9 @@ Read it before you start. `SPEC.notes.md` is the decision log: append to it, nev
 ```
 spec/            schemas (spec/schema/) and docs generator
 conformance/     synthetic fixtures and fake-radio transcripts shared by every implementation
-crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rigpack-io,
+crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rigpack-io, rigpack-cli,
                  and rigpack-conformance (dev-only, never published)
-                 planned: rigpack-cli, rigpack-py, rigpack-wasm
+                 planned: rigpack-py, rigpack-wasm
 packages/        planned (K3): pnpm workspace rigpack-js, rigpack-ui
 packs/           synthetic packs: toyclone, toypacket
 products/        planned (K4): testkit, the test product (never released)

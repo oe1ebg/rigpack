@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "crates/rigpack-conformance", "packs/toyclone", "packs/toypacket"]
+members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "crates/rigpack-cli", "crates/rigpack-conformance", "packs/toyclone", "packs/toypacket"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,6 +27,10 @@ serialport = { version = "=4.10.1", default-features = false }
 # the USB packet transport of rigpack-io, behind its off-by-default `usb` feature (ADR 0013): pure Rust, no
 # system library. Licence MIT OR Apache-2.0
 nusb = { version = "=0.2.9", default-features = false }
+
+# the command line parser of rigpack-cli (owner-approved for jayt; the derive feature is on as in jayt's list). The
+# argument description of the extension point is rigpack-cli's own: no clap type is public
+clap = { version = "=4.6.7", features = ["derive"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

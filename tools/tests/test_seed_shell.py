@@ -22,6 +22,15 @@ JAYT = [
 ]
 
 
+JAYT_CLI = [
+    'crates/jayt-cli/Cargo.toml',
+    'crates/jayt-cli/src/main.rs',
+    'crates/jayt-cli/src/yaml_tests.rs',
+    'crates/jayt-cli/tests/cli.rs',
+    'crates/jayt-cli/tests/file_commands.rs',
+]
+
+
 def seed_text():
     return (DOCS / 'SEED.md').read_text(encoding='utf-8')
 
@@ -56,16 +65,29 @@ def test_the_shell_section_names_the_seed_commit_and_the_method():
     assert 'seed-source input' in body and 'read-only' in body and 'No history was copied' in body
 
 
-def test_the_mapping_lists_exactly_the_nine_jayt_paths():
+def test_the_mapping_lists_exactly_the_nine_schema_paths_and_the_five_cli_paths():
     jayt = [p for row in shell_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(JAYT)
+    assert sorted(jayt) == sorted(JAYT + JAYT_CLI)
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
     paths = [p for row in shell_rows() for p in row[1]]
-    assert sorted(paths) == sorted(JAYT)
+    for p in JAYT:
+        assert p in paths, p
     for p in paths:
         assert (ROOT / p).is_file(), p
+
+
+def test_the_cli_rows_map_to_the_rigpack_cli_crate():
+    for jayt, rigpack in shell_rows():
+        if jayt[0] in JAYT_CLI:
+            assert rigpack and all(p.startswith('crates/rigpack-cli/') for p in rigpack), jayt
+
+
+def test_the_left_out_list_names_the_deferred_cli_parts():
+    body = section(shell_section_with_subsections(), 'Left out', 3)
+    for word in ('no_test_hook.rs', 'rt_notes_surfaces.rs', 'radio subcommands', 'MCP'):
+        assert word in body, word
 
 
 def test_the_shell_section_lists_what_was_left_out():

@@ -87,6 +87,16 @@
         "min": 90
       },
       {
+        "name": "rigpack-cli",
+        "include": [
+          "crates/rigpack-cli/src/*.rs"
+        ],
+        "exclude": [
+          "*tests.rs"
+        ],
+        "min": 90
+      },
+      {
         "name": "toypacket",
         "include": [
           "packs/toypacket/src/*.rs"
