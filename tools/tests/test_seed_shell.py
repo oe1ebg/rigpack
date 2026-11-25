@@ -232,7 +232,7 @@ def test_the_left_out_list_names_the_python_parts():
 def test_the_left_out_list_names_the_deferred_cli_parts():
     body = section(shell_section_with_subsections(), 'Left out', 3)
     for word in (
-        'rt_notes_surfaces.rs', 'radio_identify', '`identify`', 'Driver::identify', '--allow-operate',
+        'rt_notes_surfaces.rs', '--allow-operate',
         'radio_set_setting', 'live-write radio', 'channels_get', 'settings_set', '--baud', '--plan', '--ex', '--cat',
         '--opt-in', '--confirm', 'port classes', 'operator hints', 'container words',
         'live-write radio allowlist', 'script backends',

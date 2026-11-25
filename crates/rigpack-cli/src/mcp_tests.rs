@@ -349,7 +349,7 @@ fn product_configurations_that_clash_or_break_the_declaration_are_refused() {
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
 
-const READ_ONLY: [&str; 10] = [
+const READ_ONLY: [&str; 11] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -359,6 +359,7 @@ const READ_ONLY: [&str; 10] = [
     "file_dump",
     "convert",
     "radio_list_ports",
+    "radio_identify",
     "radio_read",
 ];
 
@@ -380,7 +381,6 @@ fn the_tables_hold_exactly_the_tools_of_their_tier() {
         "channels_set",
         "channels_delete",
         "settings_set",
-        "radio_identify",
         "radio_get_setting",
         "radio_get_channel",
         "radio_set_setting",
@@ -750,6 +750,21 @@ fn the_port_list_comes_from_the_lent_io() {
     assert_eq!(ports[0]["name"], "PORT1");
     assert_eq!(ports[0]["kind"], "unclassified");
     assert_eq!(c.listed.get(), 1);
+    assert_eq!(c.opens.get(), 0);
+}
+
+#[test]
+fn radio_identify_with_an_unknown_radio_or_no_radio_is_a_tool_error_and_opens_nothing() {
+    let (c, mut io) = Counted::new();
+    let tools = table(&PLAIN, false).unwrap();
+    let mut ctx = Ctx {
+        product: &PLAIN,
+        io: &mut io,
+        write: None,
+    };
+    for a in [json!({"radio": "nope"}), json!({}), json!({"port": "P"})] {
+        assert!(call(&mut ctx, &tools, "radio_identify", &args(a)).is_err());
+    }
     assert_eq!(c.opens.get(), 0);
 }
 

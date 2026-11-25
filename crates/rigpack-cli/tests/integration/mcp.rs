@@ -19,7 +19,7 @@ use crate::common::{cli, conformance, files, s, scenario, transcripts, Dir, Rig,
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 10] = [
+const READ_ONLY: [&str; 11] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -29,6 +29,7 @@ const READ_ONLY: [&str; 10] = [
     "file_dump",
     "convert",
     "radio_list_ports",
+    "radio_identify",
     "radio_read",
 ];
 
@@ -290,7 +291,6 @@ fn the_unregistered_tools_are_unknown_in_both_tiers() {
                 "dict_lookup",
                 "channels_get",
                 "settings_set",
-                "radio_identify",
                 "radio_get_setting",
                 "radio_set_setting",
             ] {
@@ -570,6 +570,52 @@ fn radio_list_ports_and_radio_read_go_through_the_cli_on_the_fakes() {
         .sent()
         .iter()
         .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+}
+
+#[test]
+fn radio_identify_goes_through_the_cli_on_the_fakes_and_fails_like_it() {
+    let rig = Rig::new(
+        transcripts("toyclone", "identify"),
+        transcripts("toypacket", "identify"),
+    );
+    let e = session(&rig, &[], |c| {
+        // a serial radio without a port is a tool error and nothing is opened
+        let t = c.err("radio_identify", json!({"radio": "toyclone"}));
+        assert!(t.contains("--port"), "{t}");
+        assert_eq!(c.opened(), 0);
+        let v = c.ok(
+            "radio_identify",
+            json!({"radio": "toyclone", "port": "/dev/fake"}),
+        );
+        assert_result(MCP_SCHEMA, Some("radio_identify"), &v, "identify tc");
+        assert_eq!(v["identity"]["model"], "TC1A");
+        assert_eq!(
+            v["details"],
+            json!({"radio": "toyclone", "port": "/dev/fake"})
+        );
+        let v = c.ok("radio_identify", json!({"radio": "toypacket"}));
+        assert_result(MCP_SCHEMA, Some("radio_identify"), &v, "identify tp");
+        assert_eq!(v["details"], json!({"radio": "toypacket"}));
+        // two radios and none named is a tool error
+        assert!(!c.err("radio_identify", json!({})).is_empty());
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(rig
+        .sent()
+        .iter()
+        .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+}
+
+#[test]
+fn radio_identify_is_listed_in_both_tiers() {
+    let backup = Dir::new("mcp-identify-tiers");
+    let b = backup.path("");
+    for flags in [vec![], vec!["--allow-write", "--backup-dir", &b]] {
+        let rig = Rig::none();
+        let e = session(&rig, &flags, |c| c.names());
+        assert_eq!(e.code, 0, "{}", e.err);
+        assert!(e.value.iter().any(|n| n == "radio_identify"), "{flags:?}");
+    }
 }
 
 // ---- the write tier ----------------------------------------------------------------------------------------------------

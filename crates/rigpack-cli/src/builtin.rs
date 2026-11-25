@@ -141,15 +141,6 @@ static CONVERT: CommandSpec = CommandSpec {
     rest: false,
 };
 
-const fn stub(name: &'static str, help: &'static str) -> CommandSpec {
-    CommandSpec {
-        name,
-        help,
-        args: &[],
-        rest: true,
-    }
-}
-
 static PORTS: CommandSpec = CommandSpec {
     name: "ports",
     help: "List the serial ports",
@@ -159,10 +150,17 @@ static PORTS: CommandSpec = CommandSpec {
     )],
     rest: false,
 };
-static IDENTIFY: CommandSpec = stub(
-    "identify",
-    "Identify the radio on a port (not implemented yet)",
-);
+static IDENTIFY: CommandSpec = CommandSpec {
+    name: "identify",
+    help: "Ask the radio who it is (read-only: no backup, no write)",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
+        ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::flag("force", "Overwrite an existing capture file"),
+    ],
+    rest: false,
+};
 
 static READ: CommandSpec = CommandSpec {
     name: "read",
@@ -322,13 +320,6 @@ pub(crate) fn run(
         line(err, "no subcommand");
         return NOT_IMPLEMENTED;
     };
-    if name == "identify" {
-        line(
-            err,
-            "identify is not implemented yet: it waits for a driver identity read",
-        );
-        return NOT_IMPLEMENTED;
-    }
     if name == "mcp" {
         let vals = values(&MCP, sub);
         return mcp::command(product, &vals, io, streams, err);
@@ -366,6 +357,7 @@ pub(crate) fn run(
         "export" => export_cmd::export(&mut call),
         "import" => import_cmd::import(&mut call),
         "ports" => radio::ports(&mut call, io),
+        "identify" => radio::identify(&mut call, io, product.radios),
         "read" => radio::read(&mut call, io, product.name, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),

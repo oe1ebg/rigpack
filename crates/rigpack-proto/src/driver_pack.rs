@@ -17,6 +17,11 @@
 //! A pack whose protocol declares a serial rate search (schema 0.3.2) supplies the probe machine of its search through
 //! [`DriverPack::probe_machine`]. The driver runs it on a line it has set to each candidate rate, behind the read-path
 //! gate built with the empty session: the identity of the radio is not known before the probe answers.
+//!
+//! A pack that can tell who a radio is without reading its image supplies the identify machine through
+//! [`DriverPack::identify_machine`] (ADR 0023). It runs behind the same empty-session read-path gate, ends with
+//! `Done(Outcome::Identity(..))`, and leaves `firmware` at `""` and `size` at 0 where the exchange does not tell
+//! them. The default is a pack error.
 
 use rigpack_spec::Region;
 
@@ -32,7 +37,9 @@ fn no_live_items() -> ProtoError {
     }
 }
 
-/// The identity of an image or of a radio's backup, as the pack reads it from the bytes.
+/// The identity of an image or of a radio's backup, as the pack reads it from the bytes, or of a radio as an identify
+/// machine reads it from the exchange (`Outcome::Identity`): there `firmware` is `""` and `size` is 0 where the pack
+/// cannot tell them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
     /// The model (a code of the pack's spec).
@@ -90,6 +97,18 @@ pub trait DriverPack: GatePack {
         Err(ProtoError::Spec {
             step: "rate_search".to_string(),
             message: "the pack has no probe machine".to_string(),
+        })
+    }
+
+    /// The identify machine of the pack (ADR 0023): it asks the radio who it is and ends with
+    /// `Done(Outcome::Identity(..))`. The driver runs it behind the read-path gate of the empty session (no opt-in, no
+    /// target, no bounds), so it sends only frames of the pack's `read_allowlist` that this session admits, emits no
+    /// `SaveBackup` and at most one `Configure`, at its start. The `firmware` of its identity is `""` and its `size` is
+    /// 0 where the exchange does not tell them. The default is a pack error: the pack has no identify machine.
+    fn identify_machine() -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "identify".to_string(),
+            message: "the pack has no identify machine".to_string(),
         })
     }
 }

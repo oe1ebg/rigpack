@@ -13,6 +13,8 @@
 //!   rebuilds its write gate with the smaller bound; a bound only narrows. The pack has no gate builder of its own:
 //!   the kit builds the gate from [`DriverPack::session`] (`rigpack_io::pack_gate`), and a test that needs another
 //!   session (an opt-in, no target) calls `Gate::<TpGate>::new(path, &Session { .. })`.
+//! * The identify machine is [`crate::proto::identify`] (enter, ident, leave, ADR 0023): its identity is read from the
+//!   ident answer, which holds the header bytes 4 to 16 (the model code and the firmware).
 //! * The regions are those the spec lists for `tp_image` (the regions of an image that has run-time tables are
 //!   found from its directory, see `TpImage`).
 
@@ -23,7 +25,7 @@ use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, protocol, read_image, write_image, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
+    cmd, identify, protocol, read_image, write_image, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -56,6 +58,23 @@ pub fn identity(image: &[u8]) -> Option<Identity> {
         return None;
     }
     let firmware = header_text(image, "tp.header.firmware")?;
+    Some(Identity {
+        model: model.to_string(),
+        firmware: firmware.trim_end().to_string(),
+        size: image_size(),
+    })
+}
+
+/// The identity an ident answer tells: `body` holds the image header bytes 4 to 16 (the model code and the firmware).
+/// The size is the size of the plan's image. A model code the spec does not list has none.
+pub(crate) fn ident_identity(body: &[u8]) -> Option<Identity> {
+    let mut header = vec![0u8; 4];
+    header.extend_from_slice(body);
+    let model = header_text(&header, "tp.header.model_code")?;
+    if tp_spec().model_status(model) == ModelStatus::Unknown {
+        return None;
+    }
+    let firmware = header_text(&header, "tp.header.firmware")?;
     Some(Identity {
         model: model.to_string(),
         firmware: firmware.trim_end().to_string(),
@@ -139,5 +158,9 @@ impl DriverPack for TpGate {
 
     fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
         announced(frame)
+    }
+
+    fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {
+        identify().map(|m| Box::new(m) as _)
     }
 }

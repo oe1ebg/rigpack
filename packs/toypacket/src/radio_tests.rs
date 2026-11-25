@@ -600,6 +600,38 @@ fn a_maintenance_identity_ends_every_machine_at_the_ident_step() {
 }
 
 #[test]
+fn the_identify_machine_enters_reads_the_ident_and_leaves_with_the_identity_of_the_image() {
+    let mut m = proto::identify().unwrap();
+    let mut r = FakeRadio::new(base(), Who::Normal);
+    let out = run(&mut m, &mut r);
+    assert_eq!(
+        out.end(),
+        &Action::Done(Outcome::Identity(identity(&base()).unwrap()))
+    );
+    assert_eq!(out.sent().len(), 3, "enter, ident, leave");
+    assert!(!r.entered(), "the radio left programming mode");
+    let mut m = TpGate::identify_machine().unwrap();
+    let out = run(&mut *m, &mut FakeRadio::new(base(), Who::Normal));
+    assert!(matches!(out.end(), Action::Done(Outcome::Identity(_))));
+}
+
+#[test]
+fn the_identify_machine_of_a_maintenance_radio_stops_after_the_ident() {
+    let maintenance = with_model(&base(), b"TPMT");
+    let mut m = proto::identify().unwrap();
+    let mut r = FakeRadio::new(maintenance.clone(), Who::Maintenance);
+    let out = run_as::<TpGate>(&mut m, &mut r, GatePath::Read, &maintenance, 0);
+    assert_eq!(out.end(), &failed(Reason::UnexpectedAnswer, "ident", None));
+    assert_eq!(out.sent().len(), 2, "enter and ident only");
+    // a normal class with a model code the spec does not list is refused the same way
+    let unknown = with_model(&base(), b"ZZZZ");
+    let mut m = proto::identify().unwrap();
+    let mut r = FakeRadio::new(unknown.clone(), Who::Normal);
+    let out = run_as::<TpGate>(&mut m, &mut r, GatePath::Read, &unknown, 0);
+    assert_eq!(out.end(), &failed(Reason::UnexpectedAnswer, "ident", None));
+}
+
+#[test]
 fn a_wrong_password_ends_in_a_refusal_at_the_enter_step() {
     let mut m = read_image().unwrap();
     let mut r = FakeRadio::with_password(base(), Who::Normal, b"other");

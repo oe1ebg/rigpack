@@ -189,6 +189,10 @@
    "sha256": "fbce386b7a306fef14d08e1a59dd824855047306e99c57034b89dd965eb6a08c",
    "size": 5164
   },
+  "toyclone/driver/identify/01-identify.json": {
+   "sha256": "245fc8b26469a904e5fc6c21463650167e4b0154f75a1290de80c054968a4027",
+   "size": 693
+  },
   "toyclone/driver/model_mismatch/01-backup.json": {
    "sha256": "5c257287c9f626aea723a1e6f2fe16f4e46023733d5ad33599c9915d4ddb3afc",
    "size": 5160
@@ -964,6 +968,10 @@
   "toypacket/driver/firmware_mismatch/01-backup.json": {
    "sha256": "52220ce02c204987d2882b99f5600ad0a5931693eed6d16dddfc1f46fb94aab5",
    "size": 1362
+  },
+  "toypacket/driver/identify/01-identify.json": {
+   "sha256": "7a8d3f7a28b31224f34d6ca50254aee85d15942c87d405b9eeda29369eda4f59",
+   "size": 718
   },
   "toypacket/driver/maintenance_identity/01-backup.json": {
    "sha256": "de268df345bacf29a6a13fad6e6b74a42c006ef77d1c9aee0d95d912a592cd8b",

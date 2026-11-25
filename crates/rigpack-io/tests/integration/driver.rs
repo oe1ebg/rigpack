@@ -27,10 +27,10 @@ impl Clock for Counted {
 }
 
 /// The scenarios named by the manifest: scenario -> its transcripts in file order (name, document). Without the
-/// scenarios of the rate search and the rate change, which [`all_scenarios`] includes.
+/// scenarios of the rate search, the rate change and the identity read, which [`all_scenarios`] includes.
 fn scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
     let mut all = all_scenarios();
-    all.retain(|name, _| !name.starts_with("rate_"));
+    all.retain(|name, _| !name.starts_with("rate_") && name != "identify");
     all
 }
 

@@ -176,4 +176,25 @@ mod driver_pack_defaults {
             Err(ProtoError::Spec { step, .. }) if step == "live"
         ));
     }
+
+    #[test]
+    fn the_identify_factory_defaults_to_a_pack_error() {
+        assert!(matches!(
+            Bare::identify_machine(),
+            Err(ProtoError::Spec { step, message }) if step == "identify" && message.contains("no identify machine")
+        ));
+    }
+
+    #[test]
+    fn an_identity_outcome_carries_the_identity() {
+        let id = Identity {
+            model: "m".into(),
+            firmware: String::new(),
+            size: 0,
+        };
+        assert_eq!(
+            crate::Outcome::Identity(id.clone()),
+            crate::Outcome::Identity(id)
+        );
+    }
 }

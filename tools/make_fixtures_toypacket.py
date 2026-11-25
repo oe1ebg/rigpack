@@ -1078,6 +1078,15 @@ def d_write(radio, new, drop_at=None):
     return rec
 
 
+def d_identify(image):
+    """The identity read (ADR 0023): enter, ident, leave; no block is read."""
+    rec = Recorder()
+    head_events(rec, image)
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
 def d_gone():
     rec = Recorder()
     rec.disconnect()
@@ -1108,14 +1117,21 @@ def driver_fixtures():
         ('read_back_mismatch', 'After the write the radio holds byte %d inverted: the read-back names it.'
          % DRIVER_CORRUPT_AT, 'readback-mismatch', ok + [('read-back', 'read', d_read(corrupt))]),
     ]
+    scenarios.append(
+        ('identify', 'An identity read of radio_normal: enter, ident and leave; no block is read.', 'ok',
+         [('identify', 'read', d_identify(normal))]))
     out = {}
     for name, text, expect, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
+            driver = {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,
+                      'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None}
+            if name == 'identify':
+                driver['image'] = None
+                driver['identity'] = {'model': normal[4:8].decode('ascii'),
+                                      'firmware': normal[8:16].decode('ascii').rstrip(), 'size': len(normal)}
             out['%s/%02d-%s.json' % (name, i, session)] = {
                 'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
-                'events': rec.events,
-                'driver': {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,
-                           'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None},
+                'events': rec.events, 'driver': driver,
             }
     return out
 

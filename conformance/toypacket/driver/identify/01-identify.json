@@ -1,0 +1,40 @@
+{
+ "description": "An identity read of radio_normal: enter, ident and leave; no block is read. Session 1: identify.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "identity": {
+   "firmware": "1.01",
+   "model": "TP1A",
+   "size": 172
+  },
+  "image": null,
+  "path": "read",
+  "scenario": "identify",
+  "session": "identify"
+ },
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a00f4"
+  },
+  {
+   "send": "a5000850037a00000000007a"
+  },
+  {
+   "at": 10,
+   "recv": "a50011d0037a000154503141312e3031202020205a"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 15,
+   "recv": "a50004d0027a00f5"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

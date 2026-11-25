@@ -21,7 +21,9 @@ from support import validate
 fake = _testkit._fake
 SCENARIOS = driver_scenarios()
 NO_SHELL_PATH = {"rate_change", "rate_search_found", "rate_search_none"}
-SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH]
+# an identity read has no image: the shell has no identify call, so it is neither a write nor an image read here
+NO_IMAGE = {"identify"}
+SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE]
 READS = [c for c in SHELL_WRITE if first_session(*c)["image"]]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4}
@@ -38,6 +40,10 @@ def test_every_listed_scenario_is_collected():
     assert {n for _, n in SCENARIOS} >= NO_SHELL_PATH
     for pack, name in SCENARIOS:
         assert sessions(pack, name), (pack, name)
+
+
+def test_only_the_identity_reads_have_no_image():
+    assert {n for p, n in SCENARIOS if not first_session(p, n)["image"]} <= NO_IMAGE | NO_SHELL_PATH
 
 
 @pytest.mark.parametrize("case", SHELL_WRITE, ids=lambda c: f"{c[0]}/{c[1]}")

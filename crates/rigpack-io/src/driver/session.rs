@@ -34,6 +34,9 @@
 //! Nothing else changes, and nothing is retried or reopened. A probe session of the rate search ([`probe`]) runs on a
 //! line the search has set; a probe batch with a `Configure` ends the search before anything of it is performed
 //! (`probe-configure`).
+//!
+//! The identify session ([`identify`], ADR 0023) runs on this loop too, on the read path behind the gate of the empty
+//! session; every rule of a read-path session applies to it unchanged.
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
@@ -287,6 +290,26 @@ pub(crate) fn probe(
             s.drive(&mut *m, "probe")
         })
         .map(|end| end.outcome)
+}
+
+/// The identify session (ADR 0023): the pack's identify `machine` on `link` behind `gate`, the read-path gate of the
+/// empty session, on this session loop. Its identity is empty (no bounds to narrow, nothing to compare), and it has
+/// no saved backup, so any `SaveBackup` ends it (`backup-digest`).
+pub(crate) fn identify(
+    pack: &PackFns,
+    machine: &mut dyn Machine,
+    gate: GateFn,
+    link: &mut dyn SessionLink,
+    clock: &mut dyn Clock,
+    name: &'static str,
+) -> Result<SessionEnd, DriverError> {
+    let identity = Identity {
+        model: String::new(),
+        firmware: String::new(),
+        size: 0,
+    };
+    Session::new(link, clock, (pack, &identity), gate, GatePath::Read, "")
+        .and_then(|s| s.drive(machine, name))
 }
 
 /// The write session of an approved image over the write path. Its `SaveBackup` must have the digest of `saved`. A

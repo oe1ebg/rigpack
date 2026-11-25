@@ -8,7 +8,7 @@
 //! replays every driver scenario of `conformance/toyclone/driver/` (`driver.rs`), the packet driver replays every
 //! scenario of `conformance/toypacket/driver/` (`packet_driver.rs`); a disconnect during a write or before the
 //! read-back is covered by those recorded scenarios, and whatever a machine answers to it by the driver's unit tests.
-//! The rate search and the rate change inside a session replay the
+//! The identity read replays the `identify` scenarios of both packs (`identify.rs`). The rate search and the rate change inside a session replay the
 //! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). The read entry reads every backup
 //! transcript of both driver directories (`read.rs`). The pack doubles of `rate.rs` and `read.rs` are the
 //! unit tier's (`src/tests/doubles.rs`, included through `#[path]`). With the `usb` feature, the USB packet transport and its
@@ -21,6 +21,7 @@
 mod doubles;
 mod driver;
 mod harness;
+mod identify;
 mod packet_driver;
 mod rate;
 mod read;
