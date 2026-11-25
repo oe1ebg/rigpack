@@ -161,7 +161,7 @@ def test_every_python_seed_path_has_exactly_one_row_and_the_rows_point_at_the_py
 
 def test_the_left_out_list_names_the_python_parts():
     body = section(shell_section_with_subsections(), 'Left out', 3)
-    for word in ('machines', 'serial loop', 'pyserial', 'radio-specific functions', 'sdist standalone', 'identify', 'planned'):
+    for word in ('machines', 'serial loop', 'pyserial', 'radio-specific functions', 'sdist standalone', 'planned'):
         assert word in body, word
 
 

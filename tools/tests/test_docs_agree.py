@@ -281,6 +281,27 @@ def _status(text):
     return next(line for line in text.splitlines() if line.startswith('**Status:**'))
 
 
+def test_adr_0023_is_accepted_and_0014_and_0021_carry_a_note():
+    name = '0023-identify-through-the-driver.md'
+    adr = read('docs/adr/' + name)
+    lines = adr.split('\n')
+    assert lines[0] == '# 0023. Identify through the driver'
+    assert lines[2] == '**Status:** accepted (owner, 2026-11-25)' and lines[3] == '**Date:** 2026-11-25'
+    index = read('docs/adr/README.md').splitlines()
+    row = next(line for line in index if line.startswith('| [0023]'))
+    assert row.endswith('| accepted (owner, 2026-11-25) | 2026-11-25 |')
+    for n in (name, '0014-driver-pack-trait-and-rule-order.md',
+              '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'):
+        out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + n], cwd=ROOT,
+                             capture_output=True, text=True, encoding='utf-8')
+        removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
+        assert all(line.startswith('-**Status:**') for line in removed), (n, removed)
+    for n, number in (('0014-driver-pack-trait-and-rule-order.md', '0014'),
+                      ('0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md', '0021')):
+        assert 'superseded in part by [ADR 0023](0023-identify-through-the-driver.md)' in _status(read('docs/adr/' + n))
+        assert 'superseded in part by 0023' in next(line for line in index if line.startswith('| [%s]' % number))
+
+
 def test_adr_0022_is_accepted_and_the_backup_directory_wording_of_the_others_is_superseded_in_part():
     name22 = '0022-default-backup-folder-for-live-writes-and-reads.md'
     adr22 = _check_adr_accepted_2026_11_24(name22, '0022. Default backup folder for live writes and reads')
@@ -304,13 +325,17 @@ def test_adr_0022_is_accepted_and_the_backup_directory_wording_of_the_others_is_
                              capture_output=True, text=True, encoding='utf-8')
         removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
         assert all(line.startswith('-**Status:** accepted') for line in removed), (name, removed)
-    # 0021 is still proposed: its text says the write tier needs only --allow-write, and it carries no note
+    # 0021 is accepted by the owner (2026-11-25) with a note for ADR 0023; its text still says the write tier needs
+    # only --allow-write, and it carries no note for 0022
     name21 = '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'
     adr21 = read('docs/adr/' + name21)
-    assert _status(adr21) == '**Status:** proposed'
+    assert _status(adr21) == ('**Status:** accepted (owner, 2026-11-25); the line that `radio_identify` is not '
+                              'registered is superseded in part by [ADR 0023](0023-identify-through-the-driver.md)')
     assert '--allow-write [--backup-dir DIR]' in adr21
     row21 = next(line for line in index if line.startswith('| [0021]'))
-    assert 'superseded' not in row21 and row21.endswith('| proposed | 2026-11-24 |')
+    assert 'superseded in part by 0022' not in row21
+    assert row21.endswith('| accepted (owner, 2026-11-25), the line that radio_identify is not registered '
+                          'superseded in part by 0023 | 2026-11-24 |')
     # 0012 and 0018 require no explicit folder and carry no note
     for name in ('0012-gate-matcher-model-and-image-write-policy.md', '0018-conversion-with-notes-and-build-from-defaults.md'):
         assert 'superseded in part by [ADR 0022]' not in read('docs/adr/' + name)
