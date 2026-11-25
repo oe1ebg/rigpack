@@ -34,9 +34,25 @@ fn scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
     all
 }
 
-/// Every scenario of toyclone named by the manifest.
+/// Every scenario named by the manifest.
 pub(crate) fn all_scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
-    pack_scenarios("toyclone")
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
+    let mut out: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
+    for key in manifest["files"].as_object().unwrap().keys() {
+        let Some(rest) = key.strip_prefix("toyclone/driver/") else {
+            continue;
+        };
+        let (scenario, file) = rest.split_once('/').unwrap();
+        let doc: Value = serde_json::from_slice(&fs::read(root().join(key)).unwrap()).unwrap();
+        out.entry(scenario.to_string())
+            .or_default()
+            .push((file.to_string(), doc));
+    }
+    for v in out.values_mut() {
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    out
 }
 
 /// Every driver scenario of the pack `pack` named by the manifest: scenario -> its transcripts in file order.
