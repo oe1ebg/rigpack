@@ -12,7 +12,7 @@ the same major version (the same minor version for 0.x) is accepted.
 | rustup | the Rust toolchain pinned in `rust-toolchain.toml` | `brew install rustup` | the rustup installer or `apt install rustup` |
 | uv | every Python tool in `tools/` (never `pip install` into the system Python) | `brew install uv` | the uv installer |
 | just | the runbook (`just` lists the recipes) | `brew install just` | `apt install just` |
-| Node.js | the JavaScript workspace (from K3) | `brew install node` | `apt install nodejs` |
+| Node.js (>= 26.0.0) | the JavaScript workspace (`packages/rigpack-js`) | `brew install node` | `apt install nodejs` |
 | git, pre-commit | commits and the local hooks | `brew install git`. pre-commit runs through `uvx` (`just hooks`) | `apt install git` |
 
 ## Pinned dev tools (`tools/build_deps.json`, `just dev-tools`)
@@ -69,6 +69,30 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
   `write(path, *, ...)`. `model` is a required positional str, passed as `--model=<value>`; take the code from the
   pack's spec.
 - The two binding crates are the only ones with `unsafe_code = "deny"` (the pyo3 macros expand to unsafe code).
+
+## The JavaScript package of the test product
+
+`packages/rigpack-js` is the first package of the pnpm workspace (`pnpm-workspace.yaml`: `packages/*` only). It needs Node
+>= 26.0.0, pnpm 12.15.0 (the pinned tool; `packageManager` in the root `package.json` names the same version), wasm-pack
+and the rustup target `wasm32-unknown-unknown` (`uv run tools/install_dev_tools.py`). The package is private; nothing is
+published and there is no registry configuration (ADR 0025).
+
+- `pnpm install --frozen-lockfile` installs the locked dev tools. The lock file is committed; install scripts of
+  dependencies do not run (`allowBuilds` in `pnpm-workspace.yaml`, every entry false).
+- `pnpm -r build` builds the module (`scripts/build-wasm.mjs <product crate>`; `gen:wasm` passes
+  `products/testkit/wasm`) into `wasm-pkg/`, generates `src/generated/` from `spec/` and runs `tsc`. All three are
+  git-ignored build output.
+- `pnpm -r lint` runs eslint. `pnpm -r test` is the type check and the unit tier (data-free; it reads no `conformance/`
+  file). `pnpm -r test:integration` is the integration tier: the conformance corpus through the built package, imported by
+  its name.
+- `tools/ci.sh` runs the step "javascript" this way (`--integration` adds the integration tier, `--coverage` makes one
+  vitest coverage run into `coverage/js/` and `tools/check_coverage.py --js` applies the floors of the `js` section of
+  `tools/coverage_floors.json`: 90 percent of lines of `packages/rigpack-js/src`, without `src/generated`). The glue of
+  `crates/rigpack-wasm` (`lib.rs`) has no Rust floor; its plain-data core (`api.rs`) has 90 percent, from its native unit
+  tests.
+- wasm-pack downloads the wasm-bindgen CLI that matches `Cargo.lock` into its cache (set `WASM_PACK_CACHE` to a
+  writable folder when the default one is read-only).
+- The two wasm crates and the two Python crates are the only ones with `unsafe_code = "deny"`.
 
 ## What runs where
 

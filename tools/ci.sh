@@ -117,11 +117,21 @@ elif ! command -v pnpm >/dev/null || ! command -v wasm-pack >/dev/null; then
   skip "pnpm or wasm-pack not installed (just dev-tools)"
 else
   pnpm install --frozen-lockfile
-  # build first: the lint of packages/rigpack-ui type-checks the components against the built rigpack-js package
+  # build first: the wasm module and the generated types that the lint, the type check and the tests use
   pnpm -r build
   pnpm -r lint
-  pnpm -r test
-  if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration; fi
+  if [ "$COVERAGE" = 1 ]; then
+    # one vitest run over the selected tiers (unit, plus integration when asked) -> coverage/js/lcov.info. The floors are
+    # in tools/coverage_floors.json (SPEC R16)
+    rm -rf coverage/js
+    pnpm -r typecheck
+    if [ "$INTEGRATION" = 1 ]; then TIERS=(--project unit --project integration); else TIERS=(--project unit); fi
+    pnpm --filter rigpack-js exec vitest run --coverage "${TIERS[@]}"
+    uv run --group dev tools/check_coverage.py --js
+  else
+    pnpm -r test
+    if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration; fi
+  fi
 fi
 
 printf '\nall steps done\n'

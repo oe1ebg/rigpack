@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "crates/rigpack-cli", "crates/rigpack-conformance", "crates/rigpack-py", "packs/toyclone", "packs/toypacket", "products/testkit/py"]
+members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "crates/rigpack-cli", "crates/rigpack-conformance", "crates/rigpack-py", "crates/rigpack-wasm", "packs/toyclone", "packs/toypacket", "products/testkit/py", "products/testkit/wasm"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,6 +40,12 @@ tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
 # the Python binding (rigpack-py, ADR 0024): pyo3 with abi3 wheels for Python 3.9 and later. Owner-approved for jayt and
 # for this change. Its macros expand to unsafe code: only rigpack-py and the testkit crate set `unsafe_code = "deny"`
 pyo3 = { version = "=0.30.1", features = ["abi3-py39"] }
+
+# the WebAssembly binding (rigpack-wasm, ADR 0025): wasm-bindgen at jayt's version, with its two helper crates. Owner-approved
+# for this change. Its macros expand to unsafe code: only rigpack-wasm and the testkit wasm crate set `unsafe_code = "deny"`
+wasm-bindgen = "=0.2.129"
+js-sys = "=0.3.106"
+serde-wasm-bindgen = "0.6.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

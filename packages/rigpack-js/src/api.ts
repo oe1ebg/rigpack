@@ -1,0 +1,214 @@
+// The file functions: bytes in, plain data out. Each one hands its arguments to the WebAssembly module and returns what the
+// core answers; the only logic here is turning the options object into the module's arguments and the thrown errors into
+// `RigpackError`. The functions, their arguments and results are those of the API contract
+// (spec/dictionary/binding_api.json): required arguments are positional, optional ones are properties of the trailing
+// options object, whose property names are checked against the contract's (an unknown one is a `request` error).
+import { RigpackError, guard } from './errors.js';
+import { FUNCTION_OPTIONS } from './generated/contract.js';
+import type {
+  BuildOptions as ContractBuildOptions,
+  BuiltFile,
+  CheckOptions,
+  DumpOptions,
+  ExportDocumentOptions,
+  RegionInfo,
+} from './generated/contract.js';
+import type {
+  BuildResult,
+  CheckReport,
+  ConvertResult,
+  Detected,
+  DiffReport,
+  Info,
+  RegionDump,
+  RigpackDocument,
+} from './types.js';
+import { wasm } from './wasm.js';
+
+export type { CheckOptions, DumpOptions, ExportDocumentOptions };
+export type { ExportDocumentOptions as ExportOptions };
+
+/** Options of `build`: the contract's `force`, and the base the document is built over (ADR 0024). */
+export interface BuildOptions extends ContractBuildOptions {
+  /** A file, or a document of the target format, that supplies what the document lacks. */
+  template?: Uint8Array | RigpackDocument;
+  /** The format key to build; default: the document's own. */
+  to?: string;
+}
+
+/**
+ * Options of `convert` beyond the contract's arguments (ADR 0024: `convert` takes the base it needs, exactly one of
+ * `template` and `model`, and `force` as `build` does).
+ */
+export interface ConvertOptions {
+  /** A file, or a document of the target format, that the target is built over. */
+  template?: Uint8Array | RigpackDocument;
+  /** A model of the target pack whose defaults the target is built over. */
+  model?: string;
+  /** Parameters of the model's defaults. */
+  params?: Record<string, unknown>;
+  /** Build despite errors in the built file. */
+  force?: boolean;
+}
+
+// ADR 0024: the option names that the dictionary does not list as optional arguments but that the binding accepts beside
+// them. The generated table (FUNCTION_OPTIONS) has the dictionary's own names.
+const EXTRA_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  build: ['template', 'to'],
+  convert: ['template', 'model', 'params', 'force'],
+};
+
+function bytesArg(value: unknown, what: string): Uint8Array {
+  if (!(value instanceof Uint8Array)) {
+    throw new RigpackError('request', `${what} must be a Uint8Array (a Buffer is one)`);
+  }
+  return value;
+}
+
+function textArg(value: unknown, what: string): string {
+  if (typeof value !== 'string') throw new RigpackError('request', `${what} must be a string`);
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Uint8Array);
+}
+
+function documentArg(value: unknown, what: string): RigpackDocument {
+  if (!isRecord(value)) throw new RigpackError('request', `${what} must be a document (a plain object)`);
+  return value as unknown as RigpackDocument;
+}
+
+function bytesOrDocument(value: unknown, what: string): Uint8Array | RigpackDocument {
+  return value instanceof Uint8Array ? value : documentArg(value, what);
+}
+
+function flag(value: unknown, what: string): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') throw new RigpackError('request', `${what} must be a boolean`);
+  return value;
+}
+
+function optionalText(value: unknown, what: string): string | undefined {
+  return value === undefined ? undefined : textArg(value, what);
+}
+
+/** The options object of `fn`: a plain object whose properties are among the optional arguments of the contract. */
+function options<T extends object>(fn: string, given: T | undefined): T {
+  if (given === undefined) return {} as T;
+  if (!isRecord(given)) throw new RigpackError('request', `${fn}: the options must be an object`);
+  const known = [...(FUNCTION_OPTIONS[fn] ?? []), ...(EXTRA_OPTIONS[fn] ?? [])];
+  const unknown = Object.keys(given).filter((k) => !known.includes(k));
+  if (unknown.length > 0) {
+    throw new RigpackError(
+      'request',
+      `${fn}: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (${known.join(', ') || 'none'})`,
+    );
+  }
+  return given;
+}
+
+// ---- files ---------------------------------------------------------------------------------------------------------------
+
+/** Identify a file by its content (never by its name). */
+export function detect(bytes: Uint8Array): Detected {
+  return guard(() => wasm.detect(bytesArg(bytes, 'bytes')) as Detected);
+}
+
+/** Check a file against the rules of its pack. With `strict` the report is `ok` only when it has no finding at all. */
+export function check(bytes: Uint8Array, opts?: CheckOptions): CheckReport {
+  return guard(() => {
+    const o = options('check', opts);
+    return wasm.check(bytesArg(bytes, 'bytes'), flag(o.strict, 'strict')) as CheckReport;
+  });
+}
+
+/** The facts of a file (their keys depend on the format). */
+export function info(bytes: Uint8Array): Info {
+  return guard(() => wasm.info(bytesArg(bytes, 'bytes')) as Info);
+}
+
+/** The radio document of a file; with `lossless` it keeps every byte the document can express. */
+export function exportDocument(bytes: Uint8Array, opts?: ExportDocumentOptions): RigpackDocument {
+  return guard(() => {
+    const o = options('exportDocument', opts);
+    return wasm.exportDocument(bytesArg(bytes, 'bytes'), flag(o.lossless, 'lossless')) as RigpackDocument;
+  });
+}
+
+/**
+ * Build the bytes of a file from a document. The built file is checked first and refused (kind `refused`) when the check
+ * finds errors, unless `force`. The result holds the facts of the build and check, and the bytes under `data`.
+ */
+export function build(document: RigpackDocument, opts?: BuildOptions): BuiltFile<BuildResult> {
+  return guard(() => {
+    const o = options('build', opts);
+    const template = o.template === undefined ? undefined : bytesOrDocument(o.template, 'template');
+    return wasm.build(
+      documentArg(document, 'document'),
+      template,
+      optionalText(o.to, 'to'),
+      flag(o.force, 'force'),
+    ) as BuiltFile<BuildResult>;
+  });
+}
+
+/**
+ * Convert a document (or a file) to another pack and format. The target is built over a `template` or over the defaults of
+ * a `model` (exactly one of the two), checked, and refused on errors unless `force`.
+ */
+export function convert(
+  document: RigpackDocument | Uint8Array,
+  toPack: string,
+  to: string,
+  opts?: ConvertOptions,
+): BuiltFile<ConvertResult> {
+  return guard(() => {
+    const o = options('convert', opts);
+    const template = o.template === undefined ? undefined : bytesOrDocument(o.template, 'template');
+    const params = o.params === undefined ? undefined : documentArg(o.params, 'params');
+    return wasm.convert(
+      bytesOrDocument(document, 'document'),
+      textArg(toPack, 'toPack'),
+      textArg(to, 'to'),
+      template,
+      optionalText(o.model, 'model'),
+      params,
+      flag(o.force, 'force'),
+    ) as BuiltFile<ConvertResult>;
+  });
+}
+
+/** Compare two files: the named values that differ and the byte ranges no named value explains. */
+export function diff(oldBytes: Uint8Array, newBytes: Uint8Array): DiffReport {
+  return guard(() => wasm.diff(bytesArg(oldBytes, 'old'), bytesArg(newBytes, 'new')) as DiffReport);
+}
+
+/** One region of a file: its bytes as hex (`RegionDump`), or with `decoded` its decoded values. */
+export function dump(bytes: Uint8Array, region: string, opts?: { decoded?: false }): RegionDump;
+export function dump(bytes: Uint8Array, region: string, opts: { decoded: true }): unknown;
+export function dump(bytes: Uint8Array, region: string, opts?: DumpOptions): RegionDump | unknown {
+  return guard(
+    () =>
+      wasm.dump(bytesArg(bytes, 'bytes'), textArg(region, 'region'), flag(options('dump', opts).decoded, 'decoded')) as
+        | RegionDump
+        | unknown,
+  );
+}
+
+// ---- documents -------------------------------------------------------------------------------------------------------------
+
+/** The regions of a file in the spec's tiling: kind, place, parent (from the spec) and offset space of each. */
+export function regions(bytes: Uint8Array): RegionInfo[] {
+  return guard(() => wasm.regions(bytesArg(bytes, 'bytes')) as RegionInfo[]);
+}
+
+/** The YAML text of a document (stable layout). */
+export function documentToYaml(document: RigpackDocument): string {
+  return guard(() => wasm.documentToYaml(documentArg(document, 'document')));
+}
+
+/** A document from its YAML text (JSON is YAML). */
+export function documentFromYaml(text: string): RigpackDocument {
+  return guard(() => wasm.documentFromYaml(textArg(text, 'text')) as RigpackDocument);
+}

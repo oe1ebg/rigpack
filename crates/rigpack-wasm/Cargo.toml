@@ -1,0 +1,30 @@
+[package]
+name = "rigpack-wasm"
+description = "The WebAssembly binding of rigpack (SPEC R12, ADR 0025): the file functions over a product's static rigpack_codec::Kit. It holds no pack, no spec and no radio fact; a product crate hands it its Kit once"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+rigpack-spec = { path = "../rigpack-spec" }
+rigpack-codec = { path = "../rigpack-codec" }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+serde-wasm-bindgen.workspace = true
+
+[dev-dependencies]
+# the synthetic packs of the unit tests (dev-only)
+rigpack-pack-toyclone = { path = "../../packs/toyclone" }
+rigpack-pack-toypacket = { path = "../../packs/toypacket" }
+
+# wasm-bindgen's macros expand to unsafe code: this crate and the testkit crate are the only ones besides the Python
+# binding that are not under the workspace `forbid` (AGENTS.md conventions). Our own code contains none; `deny` makes each
+# use explicit (one `allow` in src/lib.rs, for the generated glue).
+[lints.rust]
+unsafe_code = "deny"

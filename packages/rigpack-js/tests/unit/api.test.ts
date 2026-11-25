@@ -1,0 +1,158 @@
+// Unit tier: the functions through the built module, on files made up in the tests (data-free).
+import { describe, expect, it } from 'vitest';
+import * as rigpack from '../../src/index.js';
+import { RigpackError } from '../../src/index.js';
+import { blankContainer, blankImage, containerWithAnError, imageWithAFinding } from '../support/synthetic.js';
+
+function kindOf(f: () => unknown): string {
+  try {
+    f();
+  } catch (e) {
+    expect(e).toBeInstanceOf(RigpackError);
+    return (e as RigpackError).kind;
+  }
+  throw new Error('did not throw');
+}
+
+describe('reading a file', () => {
+  it('detects, checks and describes it', () => {
+    const image = blankImage();
+    expect(rigpack.detect(image).pack).toBe('toyclone');
+    expect(rigpack.check(image).ok).toBe(true);
+    expect(Object.keys(rigpack.info(image)).length).toBeGreaterThan(0);
+    expect(rigpack.regions(image).length).toBeGreaterThan(0);
+  });
+
+  it('counts every finding as an error with strict', () => {
+    const f = imageWithAFinding();
+    expect(rigpack.check(f).findings).toHaveLength(1);
+    expect(rigpack.check(f, { strict: true }).ok).toBe(false);
+    expect(rigpack.check(blankImage(), { strict: true }).ok).toBe(true);
+    expect(rigpack.check(blankImage(), {}).ok).toBe(true);
+  });
+
+  it('dumps a region, as hex or decoded', () => {
+    const image = blankImage();
+    const key = rigpack.regions(image)[0]?.key ?? '';
+    expect(rigpack.dump(image, key).region).toBe(key);
+    const decodable = rigpack.regions(image).filter((r) => r.kind === 'decoded');
+    expect(decodable.length).toBeGreaterThan(0);
+    const decoded = rigpack.dump(image, decodable[0]?.key ?? '', { decoded: true });
+    expect(typeof decoded).toBe('object');
+  });
+
+  it('throws request for an unknown region', () => {
+    expect(kindOf(() => rigpack.dump(blankImage(), 'no_such_region'))).toBe('request');
+    expect(kindOf(() => rigpack.dump(blankImage(), 'no_such_region', { decoded: true }))).toBe('request');
+  });
+
+  it('compares two files', () => {
+    const a = blankImage();
+    const b = blankImage();
+    b[30] = 1;
+    expect(rigpack.diff(a, a).differs).toBe(false);
+    expect(rigpack.diff(a, b).differs).toBe(true);
+  });
+});
+
+describe('documents', () => {
+  it('goes through YAML and back', () => {
+    const doc = rigpack.exportDocument(blankImage(), { lossless: true });
+    expect(rigpack.documentFromYaml(rigpack.documentToYaml(doc))).toEqual(doc);
+    expect(typeof rigpack.documentToYaml(doc)).toBe('string');
+  });
+
+  it('exports plain and lossless, and builds them over the file', () => {
+    const image = blankImage();
+    for (const lossless of [false, true]) {
+      const doc = rigpack.exportDocument(image, { lossless });
+      const built = rigpack.build(doc, { template: image });
+      expect(Buffer.from(built.data).equals(Buffer.from(image))).toBe(true);
+      expect(built.errors).toBe(0);
+    }
+  });
+
+  it('needs a file for a secret the document hides, as a template or not', () => {
+    const doc = rigpack.exportDocument(blankImage(), { lossless: true });
+    expect(kindOf(() => rigpack.build(doc))).toBe('document');
+    expect(kindOf(() => rigpack.build(doc, { template: doc }))).toBe('document');
+    expect(kindOf(() => rigpack.build(doc, { to: 'tc_image' }))).toBe('document');
+  });
+
+  it('refuses a built file with errors unless forced', () => {
+    const c = containerWithAnError();
+    const doc = rigpack.exportDocument(c, { lossless: true });
+    expect(kindOf(() => rigpack.build(doc, { template: c }))).toBe('refused');
+    expect(kindOf(() => rigpack.build(doc, { template: c, force: false }))).toBe('refused');
+    const forced = rigpack.build(doc, { template: c, force: true });
+    expect(forced.errors).toBeGreaterThan(0);
+    expect(forced.data.length).toBe(c.length);
+  });
+});
+
+describe('convert', () => {
+  it('builds over the defaults of a model', () => {
+    const got = rigpack.convert(blankContainer(), 'toyclone', 'tc_image', { model: 'TC1A', params: { model: 'TC1A' } });
+    expect(got.data.length).toBe(blankImage().length);
+    expect(got.format).toBe('tc_image');
+  });
+
+  it('builds over a template', () => {
+    const got = rigpack.convert(blankImage(), 'toyclone', 'tc_container', { template: blankContainer() });
+    expect(got.data.length).toBe(blankContainer().length);
+  });
+
+  it('needs exactly one of template and model', () => {
+    const c = blankContainer();
+    expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image'))).toBe('request');
+    expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image', { template: blankImage(), model: 'TC1A' }))).toBe('request');
+    expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image', { model: 'TC1A', params: [] as never }))).toBe('request');
+  });
+
+  it('is refused on errors unless forced', () => {
+    const c = containerWithAnError();
+    const options = { template: c };
+    expect(kindOf(() => rigpack.convert(blankImage(), 'toyclone', 'tc_container', options))).toBe('refused');
+    const forced = rigpack.convert(blankImage(), 'toyclone', 'tc_container', { ...options, force: true });
+    expect(forced.errors).toBeGreaterThan(0);
+  });
+});
+
+describe('arguments', () => {
+  it('rejects what is not bytes', () => {
+    for (const bad of ['text', [1, 2], null, undefined, {}]) {
+      expect(kindOf(() => rigpack.detect(bad as never))).toBe('request');
+    }
+    expect(kindOf(() => rigpack.diff(blankImage(), 'x' as never))).toBe('request');
+  });
+
+  it('accepts a Buffer', () => {
+    expect(rigpack.detect(Buffer.from(blankImage())).pack).toBe('toyclone');
+  });
+
+  it('rejects an unknown option name, and an options value that is not an object', () => {
+    expect(kindOf(() => rigpack.check(blankImage(), { loose: true } as never))).toBe('request');
+    expect(kindOf(() => rigpack.exportDocument(blankImage(), { strict: true } as never))).toBe('request');
+    expect(kindOf(() => rigpack.check(blankImage(), 'strict' as never))).toBe('request');
+    expect(kindOf(() => rigpack.check(blankImage(), [] as never))).toBe('request');
+    expect(kindOf(() => rigpack.dump(blankImage(), 'x', { decoded: 'yes' } as never))).toBe('request');
+  });
+
+  it('rejects an option of the wrong type', () => {
+    expect(kindOf(() => rigpack.check(blankImage(), { strict: 1 } as never))).toBe('request');
+    const doc = rigpack.exportDocument(blankImage());
+    expect(kindOf(() => rigpack.build(doc, { to: 5 } as never))).toBe('request');
+    expect(kindOf(() => rigpack.build(doc, { template: 'x' } as never))).toBe('request');
+  });
+
+  it('rejects text arguments that are not text and documents that are not objects', () => {
+    expect(kindOf(() => rigpack.documentFromYaml(5 as never))).toBe('request');
+    expect(kindOf(() => rigpack.documentToYaml([] as never))).toBe('request');
+    expect(kindOf(() => rigpack.build(null as never))).toBe('request');
+    expect(kindOf(() => rigpack.convert('x' as never, 'toyclone', 'tc_image', { model: 'TC1A' }))).toBe('request');
+    expect(kindOf(() => rigpack.convert(blankContainer(), 5 as never, 'tc_image', { model: 'TC1A' }))).toBe('request');
+    expect(kindOf(() => rigpack.convert(blankContainer(), 'toyclone', 'tc_image', { model: 'TC1A', params: 3 as never }))).toBe(
+      'request',
+    );
+  });
+});

@@ -166,7 +166,7 @@ def sources(root: pathlib.Path):
     return {p: p.read_text(encoding="utf-8") for p in sorted(root.rglob("*.rs"))}
 
 
-def test_only_the_two_binding_crates_deny_unsafe_code():
+def test_only_the_binding_crates_deny_unsafe_code():
     denied = set()
     for manifest in ROOT.rglob("Cargo.toml"):
         parts = set(manifest.relative_to(ROOT).parts)
@@ -175,7 +175,8 @@ def test_only_the_two_binding_crates_deny_unsafe_code():
         text = "\n".join(l for l in manifest.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#"))
         if re.search(r'unsafe_code\s*=\s*"deny"', text):
             denied.add(manifest.parent.relative_to(ROOT).as_posix())
-    assert denied == {"crates/rigpack-py", "products/testkit/py"}
+    # the Python binding and its test product, the WebAssembly binding and its test product (ADR 0024, ADR 0025)
+    assert denied == {"crates/rigpack-py", "products/testkit/py", "crates/rigpack-wasm", "products/testkit/wasm"}
     assert 'unsafe_code = "forbid"' in (ROOT / "Cargo.toml").read_text(encoding="utf-8")
 
 
