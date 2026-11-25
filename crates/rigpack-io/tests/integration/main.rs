@@ -17,6 +17,7 @@
 
 #![cfg(feature = "integration")]
 
+mod core;
 #[path = "../../src/tests/doubles.rs"]
 mod doubles;
 mod driver;
