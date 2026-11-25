@@ -133,6 +133,36 @@ describe('the browser backup target', () => {
     expect(await handleTarget(directory('x')).folder('x')).toBe(true);
   });
 
+  it('treats a structural handle as outside OPFS when resolve rejects, and refuses a native one', async () => {
+    const rejecting = { getDirectory: () => Promise.resolve({ resolve: () => Promise.reject(new TypeError('not a handle')) }) };
+    vi.stubGlobal('navigator', { storage: rejecting });
+    const d = directory('granted-folder');
+    expect(await handleTarget(d).folder('granted-folder')).toBe(true);
+    expect(d.files.size).toBe(0);
+    class NativeLike {}
+    vi.stubGlobal('FileSystemHandle', NativeLike);
+    const native = Object.assign(new NativeLike(), directory('native')) as unknown as DirectoryHandleLike;
+    expect(await handleTarget(native).folder('native')).toBe(false);
+    expect(await handleTarget(directory('structural')).folder('structural')).toBe(true);
+  });
+
+  it('is not usable when the probe write or close fails', async () => {
+    const d = directory('x');
+    const fh = d.getFileHandle.bind(d);
+    d.getFileHandle = async (n, o) => {
+      const h = await fh(n, o);
+      return { ...h, createWritable: () => Promise.reject(new Error('no write')) };
+    };
+    expect(await handleTarget(d).folder('x')).toBe(false);
+    const e = directory('x');
+    const eh = e.getFileHandle.bind(e);
+    e.getFileHandle = async (n, o) => {
+      const h = await eh(n, o);
+      return { ...h, createWritable: () => Promise.resolve({ write: () => Promise.resolve(), close: () => Promise.reject(new Error('close')) }) };
+    };
+    expect(await handleTarget(e).folder('x')).toBe(false);
+  });
+
   it('stores a direct child, keeps an equal file and never overwrites a different one', async () => {
     const d = directory('granted-folder');
     const t = handleTarget(d);

@@ -114,6 +114,26 @@ async function opfsRoot(): Promise<{ resolve(possibleDescendant: unknown): Promi
   }
 }
 
+/** Whether the handle is a native `FileSystemHandle` (a structural stand-in is not). */
+function isNativeHandle(handle: unknown): boolean {
+  const native = (globalThis as { FileSystemHandle?: abstract new () => unknown }).FileSystemHandle;
+  return typeof native === 'function' && handle instanceof native;
+}
+
+/**
+ * Whether the handle is outside the origin-private file system. Guarded on its own: when the OPFS root's `resolve`
+ * rejects, a handle that is not a native `FileSystemHandle` cannot be an OPFS entry; a native one is refused.
+ */
+async function outsideOpfs(handle: DirectoryHandleLike): Promise<boolean> {
+  const root = await opfsRoot();
+  if (root === null) return true;
+  try {
+    return (await root.resolve(handle)) === null;
+  } catch {
+    return !isNativeHandle(handle);
+  }
+}
+
 /** The browser target over a directory the user granted. */
 export function handleTarget(handle: DirectoryHandleLike): BackupTarget {
   return {
@@ -121,10 +141,10 @@ export function handleTarget(handle: DirectoryHandleLike): BackupTarget {
       try {
         if (handle.kind !== 'directory' || handle.queryPermission === undefined) return false;
         if ((await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') return false;
-        const root = await opfsRoot();
-        if (root !== null && (await root.resolve(handle)) !== null) return false;
+        if (!(await outsideOpfs(handle))) return false;
         const probe = await handle.getFileHandle('.rigpack-probe', { create: true });
         const w = await probe.createWritable();
+        await w.write(new Uint8Array(0));
         await w.close();
         await handle.removeEntry('.rigpack-probe');
         return true;
