@@ -7,9 +7,10 @@
 //! * The radio subcommands `ports`, `read`, `write` and `capture decode` run through the public driver of
 //!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020). `identify` is parsed and returns
 //!   [`NOT_IMPLEMENTED`]: it waits for a driver identity read.
-//! * `mcp` serves MCP on stdin and stdout (R14): read-only by default, with `--allow-write --backup-dir DIR` also the
-//!   write tier with plan tokens. [`mcp_with`] serves on byte streams the caller gives.
-//! * A radio session is dry-run by default. A live write needs `--live` and `--backup-dir`. The shell builds no
+//! * `mcp` serves MCP on stdin and stdout (R14): read-only by default, with `--allow-write` also the write tier
+//!   with plan tokens (`--backup-dir DIR` is an optional override of the default backup folder). [`mcp_with`] serves on byte streams the caller gives.
+//! * A radio session is dry-run by default. A live write needs `--live`; its backup goes into
+//!   `--backup-dir` or the product's default backup folder (ADR 0022). The shell builds no
 //!   frame and runs no session loop of its own. Tests reach the transports only through the Rust API
 //!   [`run_with`] and [`RadioIo`]; no option and no environment variable selects a fake.
 //! * A product adds subcommands through [`Extension`], described with rigpack's own [`CommandSpec`] (ADR 0019).
@@ -19,6 +20,7 @@
 //! allowlist or a gate rule. Packs come only from the product's compiled kit.
 
 mod args;
+mod backup_dir;
 mod builtin;
 mod capture_cmd;
 mod convert_cmd;
@@ -65,7 +67,7 @@ pub trait Extension: Sync {
     fn run(&self, call: &mut Call) -> u8;
     /// The tier of the subcommand as an MCP tool, or `None` (the default) when it is not offered over MCP. The tool's
     /// name is the command name and its closed input schema is generated from the [`CommandSpec`]. A
-    /// [`McpTier::Write`] tool must declare the flag `live` and the option `backup-dir`; a [`McpTier::ReadOnly`] tool
+    /// [`McpTier::Write`] tool must declare the flag `live` and the option `backup-dir` (optional for the user); a [`McpTier::ReadOnly`] tool
     /// must declare neither (ADR 0021).
     fn mcp_tier(&self) -> Option<McpTier> {
         None

@@ -182,7 +182,7 @@ static READ: CommandSpec = CommandSpec {
         ArgSpec::option(
             "backup-dir",
             FILE,
-            "Save the image here (default: a new temporary directory)",
+            "Save the radio's backup here (default: the product's backup folder in the user's data folder)",
         ),
         ArgSpec::flag("force", "Overwrite an existing image or capture file"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
@@ -198,11 +198,11 @@ static WRITE: CommandSpec = CommandSpec {
         ArgSpec::positional("file", FILE, "The image to write"),
         ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
         ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
-        ArgSpec::flag("live", "Write to the radio (needs --backup-dir)"),
+        ArgSpec::flag("live", "Write to the radio (the backup goes into the default backup folder unless --backup-dir names one)"),
         ArgSpec::option(
             "backup-dir",
             FILE,
-            "Save the radio's backup here (needs --live)",
+            "Save the radio's backup here instead of the default backup folder (needs --live)",
         ),
         ArgSpec::flag("all-blocks", "Write every block, not only the changed ones"),
         ArgSpec::flag("progress", "Show the progress on stderr"),
@@ -229,14 +229,14 @@ static CAPTURE: CommandSpec = CommandSpec {
 };
 static MCP: CommandSpec = CommandSpec {
     name: "mcp",
-    help: "Serve MCP on stdin and stdout: read-only by default, `--allow-write --backup-dir DIR` adds the write tier",
+    help: "Serve MCP on stdin and stdout: read-only by default, `--allow-write` adds the write tier",
     args: &[
         ArgSpec::flag("read-only", "Serve the read-only tier (the default)"),
-        ArgSpec::flag("allow-write", "Add the write tier (needs --backup-dir)"),
+        ArgSpec::flag("allow-write", "Add the write tier"),
         ArgSpec::option(
             "backup-dir",
             FILE,
-            "The directory of the write tier's backups (needs --allow-write)",
+            "Store the write tier's backups here instead of the default backup folder (needs --allow-write)",
         ),
     ],
     rest: false,
@@ -366,8 +366,8 @@ pub(crate) fn run(
         "export" => export_cmd::export(&mut call),
         "import" => import_cmd::import(&mut call),
         "ports" => radio::ports(&mut call, io),
-        "read" => radio::read(&mut call, io, product.radios),
-        "write" => radio_write::write(&mut call, io, product.radios),
+        "read" => radio::read(&mut call, io, product.name, product.radios),
+        "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),
         _ => convert_cmd::convert(&mut call),
     }

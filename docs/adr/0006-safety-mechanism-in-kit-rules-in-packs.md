@@ -1,6 +1,6 @@
 # 6. The kit enforces the safety invariants, packs supply the rules
 
-**Status:** accepted
+**Status:** accepted; the explicit backup-directory wording is superseded in part by [ADR 0022](0022-default-backup-folder-for-live-writes-and-reads.md)
 **Date:** 2026-11-10
 
 ## Context

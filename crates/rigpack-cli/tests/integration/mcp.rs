@@ -765,14 +765,11 @@ fn at_most_16_plans_wait_and_the_17th_is_refused() {
 #[test]
 fn the_flag_checks_refuse_with_2_and_open_nothing() {
     let d = Dir::new("mcp-flags");
-    let file = d.path("a-file");
-    std::fs::write(&file, b"x").unwrap();
     let dir = d.0.display().to_string();
     for flags in [
-        vec!["--allow-write"],
         vec!["--backup-dir", &dir],
         vec!["--read-only", "--allow-write", "--backup-dir", &dir],
-        vec!["--allow-write", "--backup-dir", &file],
+        vec!["--read-only", "--allow-write"],
         vec!["--allow-operate"],
     ] {
         let rig = Rig::none();
@@ -791,4 +788,92 @@ fn the_flag_checks_refuse_with_2_and_open_nothing() {
         assert!(!err.is_empty());
         assert_eq!(rig.opens(), 0);
     }
+}
+
+/// Serve `mcp` with `flags` and the rig behind it; the exit code and the diagnostics, with nothing asked of the client.
+fn start(rig: &Rig, flags: &[&str]) -> (u8, String) {
+    let mut argv = vec!["toykit".to_owned(), "mcp".to_owned()];
+    argv.extend(flags.iter().map(|x| (*x).to_owned()));
+    let mut err = Vec::new();
+    let code = rigpack_cli::mcp_with(
+        &PRODUCT,
+        &argv,
+        &mut rig.io(),
+        Box::new(std::io::empty()),
+        Box::new(Shared::default()),
+        &mut err,
+    );
+    (code, String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn a_write_tier_whose_backup_folder_is_unusable_exits_4_and_serves_nothing() {
+    let d = Dir::new("mcp-folder");
+    let file = d.path("a-file");
+    std::fs::write(&file, b"x").unwrap();
+    // a named folder that is a file; a data base that is a file; no data base at all
+    let blocked = Rig::none();
+    blocked.set_data_base(d.0.join("a-file"));
+    let none = Rig::none();
+    none.no_data_base("no data folder; name a folder with --backup-dir");
+    let cases: Vec<(&Rig, Vec<&str>)> = vec![
+        (&blocked, vec!["--allow-write", "--backup-dir", &file]),
+        (&blocked, vec!["--allow-write"]),
+        (&none, vec!["--allow-write"]),
+    ];
+    for (rig, flags) in cases {
+        let (code, err) = start(rig, &flags);
+        assert_eq!(code, 4, "{flags:?}: {err}");
+        assert!(err.contains("--backup-dir"), "{flags:?}: {err}");
+        assert_eq!(rig.opens(), 0);
+    }
+}
+
+#[test]
+fn allow_write_alone_lists_the_write_tools_and_backs_up_into_the_default_folder() {
+    for pack in ["toyclone", "toypacket"] {
+        let rig = if pack == "toyclone" {
+            Rig::new(transcripts("toyclone", "success"), vec![])
+        } else {
+            Rig::new(vec![], transcripts("toypacket", "success"))
+        };
+        let image = image_of(pack, "success");
+        let port = (pack == "toyclone").then_some("/dev/fake");
+        let e = session(&rig, &["--allow-write"], move |c| {
+            assert!(c.names().contains(&"radio_write".to_owned()));
+            let mut plan_args = json!({"file": image});
+            if let Some(p) = port {
+                plan_args["port"] = json!(p);
+            }
+            let plan = c.ok("radio_write_plan", plan_args);
+            let token = plan["plan_token"].as_str().unwrap().to_owned();
+            let done = c.ok("radio_write", json!({"token": token}));
+            assert_eq!(done["kind"], "written");
+            done["backup"].as_str().unwrap().to_owned()
+        });
+        assert_eq!(e.code, 0, "{pack}: {}", e.err);
+        let backup = std::path::PathBuf::from(&e.value);
+        assert_eq!(backup.parent().unwrap(), rig.default_backups(), "{pack}");
+        assert!(backup.exists());
+    }
+}
+
+#[test]
+fn a_named_backup_dir_overrides_the_default_folder_of_the_write_tier() {
+    let d = Dir::new("mcp-override");
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let image = image_of("toyclone", "success");
+    let named = d.path("named");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &named], move |c| {
+        let plan = c.ok(
+            "radio_write_plan",
+            json!({"file": image, "port": "/dev/fake"}),
+        );
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        let done = c.ok("radio_write", json!({"token": token}));
+        done["backup"].as_str().unwrap().to_owned()
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(std::path::Path::new(&e.value).starts_with(d.0.join("named")));
+    assert!(!rig.default_backups().exists());
 }

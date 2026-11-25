@@ -46,7 +46,7 @@ fn identify_a_bad_mcp_flag_set_and_a_serial_write_without_a_port_return_2_and_to
         vec!["read", "--port", "X", "-o", &out],
         vec!["write", &fixture, "--live", "--backup-dir", &backups],
         vec!["capture", "--port", "X"],
-        vec!["mcp", "--allow-write"],
+        vec!["mcp", "--backup-dir", &backups],
     ];
     for args in cases {
         let o = cli(&args);

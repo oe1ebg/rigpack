@@ -364,6 +364,9 @@ fn dead_io(ports: Result<Vec<String>, String>) -> crate::RadioIo {
         clock: Box::new(Never),
         progress_out: None,
         progress_terminal: false,
+        data_base: Box::new(|| {
+            Err("no data folder in this test; name a folder with --backup-dir".to_owned())
+        }),
     }
 }
 
@@ -955,6 +958,11 @@ fn nothing_is_loaded_at_run_time() {
     for entry in std::fs::read_dir(src).unwrap() {
         let p = entry.unwrap().path();
         if !p.is_file() || p.to_string_lossy().ends_with("tests.rs") {
+            continue;
+        }
+        // the one file that locates the user's folder reads three standard variables (ADR 0022); tests/no_test_hook.rs
+        // pins its exact variable set
+        if p.ends_with("backup_dir.rs") {
             continue;
         }
         let text = std::fs::read_to_string(&p).unwrap();

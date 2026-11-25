@@ -10,7 +10,7 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0003](0003-packs-linked-at-compile-time.md) | Packs are Rust crates linked at compile time | accepted | 2026-11-10 |
 | [0004](0004-seed-from-jayt-freeze-and-switchover.md) | Seed from jayt, freeze jayt's copies, switch over layer by layer | accepted, seed and freeze superseded by 0010 | 2026-11-10 |
 | [0005](0005-kit-owns-schemas.md) | The kit owns the schemas, products own the radio dictionaries | accepted | 2026-11-10 |
-| [0006](0006-safety-mechanism-in-kit-rules-in-packs.md) | The kit enforces the safety invariants, packs supply the rules | accepted | 2026-11-10 |
+| [0006](0006-safety-mechanism-in-kit-rules-in-packs.md) | The kit enforces the safety invariants, packs supply the rules | accepted, the explicit backup-directory wording superseded in part by 0022 | 2026-11-10 |
 | [0007](0007-crate-and-package-layout.md) | Crate and package layout | accepted | 2026-11-10 |
 | [0008](0008-pack-interface.md) | The pack interface: a Spec value per pack and small traits | accepted, the K2 extension of `Pack` superseded by 0014 | 2026-11-10 |
 | [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted | 2026-11-10 |
@@ -18,11 +18,12 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0011](0011-factory-delivery-and-automation-signing.md) | Changes delivered by the factory, signed with an automation identity | accepted | 2026-11-22 |
 | [0012](0012-gate-matcher-model-and-image-write-policy.md) | Gate matcher model and image-level write policy | accepted | 2026-11-22 |
 | [0013](0013-usb-transport.md) | USB transport | accepted, the part on control transfers superseded in part by 0015 | 2026-11-22 |
-| [0014](0014-driver-pack-trait-and-rule-order.md) | Driver pack trait and rule order of the driver | accepted, the trait list superseded in part by 0017 | 2026-11-22 |
+| [0014](0014-driver-pack-trait-and-rule-order.md) | Driver pack trait and rule order of the driver | accepted, the trait list superseded in part by 0017, the explicit backup-directory wording superseded in part by 0022 | 2026-11-22 |
 | [0015](0015-vendor-control-requests-and-packet-stream-adapter.md) | Gated USB vendor control requests and a packet-to-stream adapter | accepted | 2026-11-23 |
 | [0016](0016-table-edits-references-and-derived-values.md) | Table edits, references and derived values | accepted | 2026-11-24 |
-| [0017](0017-live-get-and-set-through-the-driver.md) | Live get and live set through the driver | accepted | 2026-11-24 |
+| [0017](0017-live-get-and-set-through-the-driver.md) | Live get and live set through the driver | accepted, the explicit backup-directory wording superseded in part by 0022 | 2026-11-24 |
 | [0018](0018-conversion-with-notes-and-build-from-defaults.md) | Conversion with notes, and build from defaults or a template | accepted | 2026-11-24 |
 | [0019](0019-cli-product-entry-and-subcommand-extension-point.md) | CLI product entry and a subcommand extension point | accepted | 2026-11-24 |
-| [0020](0020-cli-radio-entries-and-test-transport-injection.md) | CLI radio entries and test transport injection | accepted | 2026-11-24 |
+| [0020](0020-cli-radio-entries-and-test-transport-injection.md) | CLI radio entries and test transport injection | accepted, the explicit backup-directory wording superseded in part by 0022 | 2026-11-24 |
 | [0021](0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md) | MCP shell: tiers, plan tokens and in-process serving | proposed | 2026-11-24 |
+| [0022](0022-default-backup-folder-for-live-writes-and-reads.md) | Default backup folder for live writes and reads | accepted | 2026-11-24 |

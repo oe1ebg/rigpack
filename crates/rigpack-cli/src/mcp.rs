@@ -2,7 +2,7 @@
 //!
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
 //! refuse to overwrite one unless `force`), `radio_list_ports` and `radio_read`. The write tier
-//! (`--allow-write --backup-dir DIR`) adds `radio_write_plan` and `radio_write`, defined in `mcp_write.rs`. No
+//! (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`, defined in `mcp_write.rs`. No
 //! environment variable, no tool argument and no client message adds a tool or widens a gate.
 //!
 //! Every tool runs the command line in process ([`crate::run_with`] with `--json`) on the one [`RadioIo`] the caller
@@ -33,7 +33,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use crate::args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values};
 use crate::mcp_write::{self, WriteTier};
 use crate::util::line;
-use crate::{Extension, Product, RadioIo, FAILED, NOT_IMPLEMENTED, OK};
+use crate::{Extension, Product, RadioIo, FAILED, NOT_IMPLEMENTED, OK, REFUSED};
 
 pub(crate) type Args = Map<String, Value>;
 type Handler = fn(&mut Ctx, &Args) -> Result<Value, String>;
@@ -1017,8 +1017,9 @@ impl AsyncWrite for StreamWriter {
 
 // ---- the subcommand --------------------------------------------------------------------------------------------------
 
-/// The flags of `mcp`: the backup directory of the write tier, or `None` for the read-only tier.
-fn tier_of(v: &Values) -> Result<Option<PathBuf>, String> {
+/// The flags of `mcp`: `None` for the read-only tier, or `Some(override)` for the write tier, with the optional
+/// `--backup-dir` value that replaces the default backup folder.
+fn tier_of(v: &Values) -> Result<Option<Option<&str>>, String> {
     let (read_only, allow, dir) = (
         v.flag("read-only"),
         v.flag("allow-write"),
@@ -1029,26 +1030,15 @@ fn tier_of(v: &Values) -> Result<Option<PathBuf>, String> {
     }
     match (allow, dir) {
         (false, None) => Ok(None),
-        (true, None) => Err("--allow-write needs --backup-dir".to_owned()),
         (false, Some(_)) => Err("--backup-dir needs --allow-write".to_owned()),
-        (true, Some(d)) => {
-            let path = PathBuf::from(d);
-            if !path.is_dir() {
-                return Err(format!("--backup-dir {d}: not an existing directory"));
-            }
-            let probe = path.join(format!(".rigpack-mcp-probe-{}", std::process::id()));
-            std::fs::write(&probe, b"")
-                .and_then(|()| std::fs::remove_file(&probe))
-                .map_err(|e| format!("--backup-dir {d}: not writable: {e}"))?;
-            Ok(Some(path))
-        }
+        (true, d) => Ok(Some(d)),
     }
 }
 
 fn instructions(product: &Product, write: bool) -> String {
     let tier = if write {
         "This server has the write tier: radio_write_plan is a dry run that returns a single-use plan token, and \
-         radio_write needs that token; a live write takes a full backup read into the server's backup directory first."
+         radio_write needs that token; a live write takes a full backup read into the server's backup folder first."
     } else {
         "This server is read-only: it has file tools, radio_list_ports and radio_read, and no tool that writes to a radio."
     };
@@ -1068,19 +1058,30 @@ pub(crate) fn command(
     streams: Option<Streams>,
     err: &mut dyn Write,
 ) -> u8 {
-    let backup = match tier_of(values) {
+    let tier_flags = match tier_of(values) {
         Ok(b) => b,
         Err(m) => {
             line(err, &format!("mcp: {m}"));
             return NOT_IMPLEMENTED;
         }
     };
-    let tools = match table(product, backup.is_some()) {
+    let tools = match table(product, tier_flags.is_some()) {
         Ok(t) => t,
         Err(m) => {
             line(err, &format!("mcp: {m}"));
             return NOT_IMPLEMENTED;
         }
+    };
+    // the write tier's folder is made ready once, before anything is served
+    let backup = match tier_flags {
+        None => None,
+        Some(over) => match crate::backup_dir::prepare(io, product.name, over) {
+            Ok(d) => Some(d),
+            Err(m) => {
+                line(err, &format!("mcp: refused: {m}"));
+                return REFUSED;
+            }
+        },
     };
     let (input, output) = streams.unwrap_or_else(|| {
         (
