@@ -12,15 +12,22 @@
 //! * The live machines are the `live_get` and `live_set` sequences ([`crate::proto::live_get`], [`crate::proto::live_set`],
 //!   ADR 0017).
 //! * The probe machine of the rate search is [`crate::proto::probe`] (the ident of the `probe` sequence).
+//! * The identify machine (ADR 0023) runs that same ident and nothing else: a block read names the session bound
+//!   `image_length`, which the empty session of an identify lacks, so its gate would refuse it. The ident answer names
+//!   the model only, so the identity has the model, the firmware `""` (unknown) and the size of the model's layout.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Session};
+use rigpack_proto::{
+    Action, ApprovedImage, DriverPack, Identity, Machine, Millis, Outcome, ProtoError, Session,
+};
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
-use crate::proto::{clone_read, clone_write, live_get, live_set, probe, protocol, IMAGE_LENGTH};
+use crate::proto::{
+    clone_read, clone_write, live_get, live_set, probe, protocol, IDENT_MODEL, IMAGE_LENGTH,
+};
 use crate::{layout_of, toyclone_spec, IMAGE};
 
 /// The text of a header field of the image, if the bytes hold it.
@@ -107,6 +114,60 @@ fn write_machine(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
     clone_write(image).map(|m| Box::new(m) as _)
 }
 
+/// The identify machine: the ident exchange of the probe machine, whose end carries the identity.
+struct Identify {
+    inner: Box<dyn Machine>,
+    identity: Identity,
+}
+
+impl Identify {
+    /// The inner machine's actions, with its plain end replaced by the identity.
+    fn mapped(&self, actions: Vec<Action>) -> Vec<Action> {
+        actions
+            .into_iter()
+            .map(|a| match a {
+                Action::Done(_) => Action::Done(Outcome::Identity(self.identity.clone())),
+                other => other,
+            })
+            .collect()
+    }
+}
+
+impl Machine for Identify {
+    fn start(&mut self, now: Millis) -> Vec<Action> {
+        // the line of the spec's serial settings first, as every session of the pack does (the probe leaves it to the
+        // rate search, which has set the line itself)
+        let line = protocol().transport.clone().map(Action::Configure);
+        let actions = line.into_iter().chain(self.inner.start(now)).collect();
+        self.mapped(actions)
+    }
+
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+        let actions = self.inner.feed(bytes, now);
+        self.mapped(actions)
+    }
+
+    fn tick(&mut self, now: Millis) -> Vec<Action> {
+        let actions = self.inner.tick(now);
+        self.mapped(actions)
+    }
+
+    fn disconnected(&mut self) -> Vec<Action> {
+        let actions = self.inner.disconnected();
+        self.mapped(actions)
+    }
+}
+
+/// The identify machine of the TC-1: the ident of the probe sequence, ending with the identity of the ident's model.
+pub fn identify() -> Result<Box<dyn Machine>, ProtoError> {
+    let identity = expected_identity(IDENT_MODEL).ok_or_else(|| ProtoError::Spec {
+        step: "identify".to_string(),
+        message: "the ident model has no layout".to_string(),
+    })?;
+    let inner = probe().map(|m| Box::new(m) as Box<dyn Machine>)?;
+    Ok(Box::new(Identify { inner, identity }))
+}
+
 impl DriverPack for TcGate {
     fn identity(image: &[u8]) -> Option<Identity> {
         identity(image)
@@ -151,5 +212,9 @@ impl DriverPack for TcGate {
 
     fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {
         probe().map(|m| Box::new(m) as _)
+    }
+
+    fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {
+        identify()
     }
 }

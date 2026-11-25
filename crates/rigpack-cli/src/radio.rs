@@ -1,9 +1,10 @@
 //! The radio side of the shell: the radios a product declares, the transports a run uses, and the `ports` and `read`
-//! subcommands (SPEC R13, ADR 0020).
+//! `identify` and `read` subcommands (SPEC R13, ADR 0020, ADR 0023).
 //!
 //! * A product lists its radios as [`RadioEntry`] values, each made with [`RadioEntry::of`] for one compiled pack
 //!   type. The entry's id is the pack's `GatePack::ID`; no caller supplies it. The entry holds the driver functions
 //!   of that pack type and nothing else, so the shell sends frames only through the public driver.
+//! * `identify` asks the radio who it is over the driver's read-only identity read: no backup folder, no write path.
 //! * [`RadioIo`] is what a run talks through: the port lister, the stream and packet openers and the clock. The
 //!   system value ([`RadioIo::system`]) uses the serial transport and, with the `usb` feature, the USB transport.
 //!   A test passes its own value to [`crate::run_with`].
@@ -15,7 +16,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use rigpack_io::capture::Tap;
-use rigpack_io::report::{error_json, read_json};
+use rigpack_io::report::{error_json, identify_json, read_json};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::{
     pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, IoError, ReadImage,
@@ -43,6 +44,9 @@ type ReadPacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError>;
+type IdentifyFn = fn(&mut dyn Opener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
+type IdentifyPacketsFn =
+    fn(&mut dyn PacketOpener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
 type WriteFn = fn(
     DriverOptions,
     Vec<u8>,
@@ -73,6 +77,20 @@ fn read_packets_of<P: DriverPack + 'static>(
     c: &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError> {
     Driver::<P>::new(o).read_packets(i, op, c)
+}
+
+fn identify_of<P: DriverPack + 'static>(
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<Identity, DriverError> {
+    Driver::<P>::new(DriverOptions::default()).identify(op, c)
+}
+
+fn identify_packets_of<P: DriverPack + 'static>(
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+) -> std::result::Result<Identity, DriverError> {
+    Driver::<P>::new(DriverOptions::default()).identify_packets(op, c)
 }
 
 fn write_of<P: DriverPack + 'static>(
@@ -116,6 +134,8 @@ pub struct RadioEntry {
     protocol: &'static str,
     read: ReadFn,
     read_packets: ReadPacketsFn,
+    identify: IdentifyFn,
+    identify_packets: IdentifyPacketsFn,
     write: WriteFn,
     write_packets: WritePacketsFn,
     verdict: VerdictFn,
@@ -132,6 +152,8 @@ impl RadioEntry {
             protocol: P::PROTOCOL,
             read: read_of::<P>,
             read_packets: read_packets_of::<P>,
+            identify: identify_of::<P>,
+            identify_packets: identify_packets_of::<P>,
             write: write_of::<P>,
             write_packets: write_packets_of::<P>,
             verdict: verdict_of::<P>,
@@ -588,6 +610,18 @@ impl Opened {
         }
     }
 
+    /// Ask the radio who it is over the transport kind of the radio.
+    fn identify(
+        &mut self,
+        entry: &RadioEntry,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<Identity, DriverError> {
+        match self {
+            Opened::Stream(o) => (entry.identify)(&mut **o, clock),
+            Opened::Packet(o) => (entry.identify_packets)(&mut **o, clock),
+        }
+    }
+
     /// Write (or plan) over the transport kind of the radio.
     pub(crate) fn write(
         &mut self,
@@ -649,6 +683,62 @@ pub(crate) fn overwrite_ok(call: &mut Call, path: &str, force: bool, flag: &str)
         return Err(FAILED);
     }
     Ok(())
+}
+
+/// `identify`.
+pub(crate) fn identify(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> u8 {
+    match identify_run(call, io, radios) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+/// The identity read: no backup folder, no write path (ADR 0023). A serial radio needs `--port`, because no pack
+/// classifies ports yet, so there is no candidate to open: that is exit 1, and no opener is made.
+fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8> {
+    let v = call.values;
+    let entry = pick(call, radios, v.one("radio"), None)?;
+    if let Some(c) = v.one("capture") {
+        overwrite_ok(call, c, v.flag("force"), "--force")?;
+    }
+    let serial = matches!(entry.link(), Ok(Link::Stream(_)));
+    if serial && v.one("port").is_none() {
+        line(
+            call.err,
+            &format!(
+                "{}: no candidate port: no pack classifies the ports yet, so name the serial port with --port",
+                entry.id
+            ),
+        );
+        return Err(FAILED);
+    }
+    let watch = Watch::new(io, v.one("capture"), None);
+    let mut opened = openers(call, io, entry, v.one("port"), &watch, false)?;
+    let result = opened.identify(entry, &mut *io.clock);
+    let saved = watch.finish(call.err);
+    let identity = match result {
+        Ok(i) => i,
+        Err(e) => return Ok(driver_failed(call, &e)),
+    };
+    if call.json {
+        line(call.out, &identify_json(&identity).to_string());
+    } else {
+        let firmware = match identity.firmware.as_str() {
+            "" => "unknown".to_string(),
+            f => f.to_string(),
+        };
+        let size = match identity.size {
+            0 => "unknown".to_string(),
+            n => n.to_string(),
+        };
+        line(
+            call.out,
+            &format!(
+                "{}: model {} firmware {firmware} size {size}",
+                entry.id, identity.model
+            ),
+        );
+    }
+    Ok(if saved { OK } else { FAILED })
 }
 
 const READ_PHASES: &[&str] = &["read"];

@@ -17,8 +17,8 @@
 use std::cell::Cell;
 
 use rigpack_proto::{
-    Action, ApprovedImage, BlockHooks, DriverPack, GatePack, Identity, Machine, Millis, Parity,
-    ProtoError, Refinement, Resolver, Session, TransportSettings, VendorRequest,
+    Action, ApprovedImage, Block, BlockHooks, DriverPack, GatePack, Identity, Machine, Millis,
+    Parity, ProtoError, Refinement, Resolver, Session, TransportSettings, VendorRequest,
 };
 use rigpack_spec::Region;
 
@@ -255,6 +255,24 @@ pub struct TcProbeWrite;
 /// The TC-1 whose probe emits a `Configure` before its ident.
 pub struct TcProbeConfigure;
 
+/// The TC-1 whose identify machine sends a block read (needs the bound `image_length`) instead of the ident.
+pub struct TcIdentBlock;
+
+/// The TC-1 whose identify machine sends the end frame of a write (a `write_set` frame) instead of the ident.
+pub struct TcIdentWrite;
+
+/// The TC-1 whose identify machine emits a `Configure` before its ident.
+pub struct TcIdentConfigure;
+
+/// The TC-1 whose identify machine is the probe machine: it ends with `Completed`, not with an identity.
+pub struct TcIdentCompleted;
+
+/// The TC-1 whose identify machine emits a `SaveBackup` before its ident.
+pub struct TcIdentSave;
+
+/// The TC-1 with its own identify machine and a write factory that panics.
+pub struct TcIdentNoWrite;
+
 /// The TC-1 whose write factory panics: it shows that the driver never asks for a write machine.
 pub struct TcNoWrite;
 
@@ -358,6 +376,30 @@ fn ident_to_end(actions: Vec<Action>) -> Vec<Action> {
     replace(actions, &TcHooks.ident_request(), end)
 }
 
+/// The ident becomes a block read, which the empty session of an identify cannot admit (it lacks `image_length`).
+fn ident_to_block(actions: Vec<Action>) -> Vec<Action> {
+    let block = Block {
+        address: 0,
+        length: 16,
+    };
+    replace(
+        actions,
+        &TcHooks.ident_request(),
+        TcHooks.read_request(&block),
+    )
+}
+
+/// A batch that sends the ident starts with a `SaveBackup`.
+fn save_backup_first(actions: Vec<Action>) -> Vec<Action> {
+    let ident = Action::Send(TcHooks.ident_request());
+    match actions.contains(&ident) {
+        true => std::iter::once(Action::SaveBackup(vec![1, 2, 3]))
+            .chain(actions)
+            .collect(),
+        false => actions,
+    }
+}
+
 /// A batch that sends the ident starts with a `Configure` of the spec's serial settings.
 fn configure_first(actions: Vec<Action>) -> Vec<Action> {
     let ident = Action::Send(TcHooks.ident_request());
@@ -380,6 +422,20 @@ fn write_rate(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
 /// The identity, the session and the regions of the TC-1; the machines of `$read`, `$write` and `$probe`.
 macro_rules! pack {
     ($t:ty, $read:expr, $write:expr, $probe:expr) => {
+        pack!(
+            $t,
+            $read,
+            $write,
+            $probe,
+            || -> Result<Box<dyn Machine>, ProtoError> {
+                Err(ProtoError::Spec {
+                    step: "identify".to_string(),
+                    message: "the pack has no identify machine".to_string(),
+                })
+            }
+        );
+    };
+    ($t:ty, $read:expr, $write:expr, $probe:expr, $identify:expr) => {
         same_rules!($t);
         impl DriverPack for $t {
             fn identity(image: &[u8]) -> Option<Identity> {
@@ -402,6 +458,9 @@ macro_rules! pack {
             }
             fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {
                 $probe()
+            }
+            fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {
+                $identify()
             }
         }
     };
@@ -444,4 +503,48 @@ pack!(
     TcGate::read_machine,
     TcGate::write_machine,
     || TcGate::probe_machine().map(Twisted::boxed(configure_first))
+);
+pack!(
+    TcIdentNoWrite,
+    TcGate::read_machine,
+    |_: &Identity, _: ApprovedImage| -> Result<Box<dyn Machine>, ProtoError> {
+        panic!("the write factory must not be called")
+    },
+    TcGate::probe_machine,
+    TcGate::identify_machine
+);
+pack!(
+    TcIdentBlock,
+    TcGate::read_machine,
+    TcGate::write_machine,
+    TcGate::probe_machine,
+    || TcGate::identify_machine().map(Twisted::boxed(ident_to_block))
+);
+pack!(
+    TcIdentWrite,
+    TcGate::read_machine,
+    TcGate::write_machine,
+    TcGate::probe_machine,
+    || TcGate::identify_machine().map(Twisted::boxed(ident_to_end))
+);
+pack!(
+    TcIdentConfigure,
+    TcGate::read_machine,
+    TcGate::write_machine,
+    TcGate::probe_machine,
+    || TcGate::identify_machine().map(Twisted::boxed(configure_first))
+);
+pack!(
+    TcIdentCompleted,
+    TcGate::read_machine,
+    TcGate::write_machine,
+    TcGate::probe_machine,
+    TcGate::probe_machine
+);
+pack!(
+    TcIdentSave,
+    TcGate::read_machine,
+    TcGate::write_machine,
+    TcGate::probe_machine,
+    || TcGate::identify_machine().map(Twisted::boxed(save_backup_first))
 );

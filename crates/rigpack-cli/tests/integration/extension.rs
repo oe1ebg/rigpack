@@ -1,4 +1,4 @@
-//! A test extension through the entry point, and the radio stubs.
+//! A test extension through the entry point, and the usage refusals of the radio subcommands.
 
 use rigpack_cli::{ArgSpec, Call, CommandSpec, Extension, ValueType, NOT_IMPLEMENTED};
 
@@ -34,7 +34,7 @@ fn run_dispatches_to_an_extension_with_its_argument_and_the_json_flag() {
 }
 
 #[test]
-fn identify_a_bad_mcp_flag_set_and_a_serial_write_without_a_port_return_2_and_touch_nothing() {
+fn a_bad_mcp_flag_set_and_a_serial_write_without_a_port_return_2_and_touch_nothing() {
     let d = Dir::new("stubs");
     let backups = d.path("backups");
     std::fs::create_dir(&backups).unwrap();
@@ -42,7 +42,6 @@ fn identify_a_bad_mcp_flag_set_and_a_serial_write_without_a_port_return_2_and_to
     let out = d.path("read.bin");
     let fixture = s(fixture);
     let cases: Vec<Vec<&str>> = vec![
-        vec!["identify", "--port", "X"],
         vec!["read", "--port", "X", "-o", &out],
         vec!["write", &fixture, "--live", "--backup-dir", &backups],
         vec!["capture", "--port", "X"],

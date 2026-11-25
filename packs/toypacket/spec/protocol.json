@@ -166,6 +166,23 @@
    ]
   },
   {
+   "key": "tp_identify",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The identity read: enter, ident, leave; no block is read."
+  },
+  {
    "key": "tp_write_image",
    "kind": "packet",
    "steps": [

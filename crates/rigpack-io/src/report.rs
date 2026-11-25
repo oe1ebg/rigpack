@@ -100,6 +100,15 @@ pub fn read_json(r: &ReadImage) -> Value {
     })
 }
 
+/// The JSON form of an identify result (`identify` of the schema). `firmware` is `""` and `size` is 0 where the pack
+/// could not tell them.
+pub fn identify_json(i: &Identity) -> Value {
+    json!({
+        "kind": "identify",
+        "identity": identity(i),
+    })
+}
+
 /// The JSON form of a live get (`live_get` of the schema).
 pub fn live_values_json(v: &LiveValues) -> Value {
     json!({

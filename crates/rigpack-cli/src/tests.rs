@@ -261,7 +261,7 @@ fn the_description_has_the_kinds_of_argument() {
 }
 
 #[test]
-fn identify_is_a_stub_and_mcp_refuses_an_unknown_flag_and_touches_nothing() {
+fn mcp_refuses_an_unknown_flag_and_identify_without_radios_touches_nothing() {
     let o = cli(&["mcp", "--stdio"]);
     assert_eq!(o.code, NOT_IMPLEMENTED);
     assert!(o.out.is_empty());
@@ -269,14 +269,11 @@ fn identify_is_a_stub_and_mcp_refuses_an_unknown_flag_and_touches_nothing() {
         let o = cli(&args);
         assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
         assert!(o.out.is_empty(), "{args:?}");
-        assert!(
-            o.err
-                .contains(&format!("{} is not implemented yet", args[0])),
-            "{}",
-            o.err
-        );
+        assert!(o.err.contains("0 radios match"), "{}", o.err);
     }
-    assert!(cli(&["identify"]).err.contains("identity read"));
+    let o = cli(&["identify", "--radio", "nobody"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(o.err.contains("unknown radio"), "{}", o.err);
 }
 
 #[test]

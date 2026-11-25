@@ -335,6 +335,7 @@ DRIVER_EXPECT = {
     'rate_search_found': ('ok', ['probe', 'probe', 'probe']),
     'rate_search_none': ('rate-not-found', ['probe', 'probe', 'probe']),
     'rate_change': ('ok', ['backup', 'write', 'read-back']),
+    'identify': ('ok', ['identify']),
 }
 
 
@@ -372,6 +373,14 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
             assert d['schema_version'] == mf.SCHEMA_VERSION and d['description']
             assert d['driver']['scenario'] == scenario and d['driver']['expect'] == expect
             assert d['driver']['path'] == ('write' if d['driver']['session'] == 'write' else 'read')
+            if d['driver']['session'] == 'identify':
+                # an identity read writes no image: one line, the ident only
+                assert d['driver']['image'] is None
+                assert d['driver']['identity'] == {'model': 'TC1A', 'firmware': '', 'size': 1734}
+                assert [e.get('send', e.get('recv')) for e in d['events'][1:]] == [mf.IDENT_REQ.hex(),
+                                                                                    mf.IDENT_ANS.hex()]
+                assert d['events'][0] == {'control': mf.DRIVER_LINE}
+                continue
             if d['driver']['session'] == 'probe':
                 # a rate search writes no image; each line is set to its candidate first
                 assert d['driver']['image'] is None
@@ -441,7 +450,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 35
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 36
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)

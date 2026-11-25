@@ -1,7 +1,7 @@
 //! The `mcp` subcommand: the MCP server over stdio (SPEC R14, ADR 0021, docs/SAFETY.md "Tiers").
 //!
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
-//! refuse to overwrite one unless `force`), `radio_list_ports` and `radio_read`. The write tier
+//! refuse to overwrite one unless `force`), `radio_list_ports`, `radio_identify` and `radio_read`. The write tier
 //! (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`, defined in `mcp_write.rs`. No
 //! environment variable, no tool argument and no client message adds a tool or widens a gate.
 //!
@@ -232,6 +232,19 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
             "List the serial ports with their class and why. Opens nothing.",
             props(vec![], &[]),
             radio_list_ports,
+        ),
+        def(
+            "radio_identify",
+            RADIO,
+            "Ask the radio of the product who it is (read allowlist only, no backup, nothing written). The firmware is empty and the size 0 where the pack cannot tell them.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product (optional when the product has one radio).")),
+                    ("port", st("Serial port of the radio (never picked for you; radio_list_ports lists them). Packet radios need none.")),
+                ],
+                &[],
+            ),
+            radio_identify,
         ),
         def(
             "radio_read",
@@ -854,6 +867,31 @@ pub(crate) fn read_argv(a: &Args, output: &str) -> Result<Vec<String>, String> {
     Ok(v)
 }
 
+fn radio_identify(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut args = argv(&["identify"]);
+    if let Some(radio) = opt_s(a, "radio") {
+        args.push(format!("--radio={radio}"));
+    }
+    if let Some(port) = opt_s(a, "port") {
+        args.push(format!("--port={port}"));
+    }
+    let ran = c.cli(&args);
+    if ran.code != OK {
+        return Err(failure(&ran));
+    }
+    let identity = parse_out(&ran.out)["identity"].clone();
+    let radio = match (opt_s(a, "radio"), c.product.radios) {
+        (Some(id), _) => id.to_owned(),
+        (None, [one]) => one.id().to_owned(),
+        (None, _) => String::new(),
+    };
+    let mut details = json!({ "radio": radio });
+    if let (Some(port), Some(m)) = (opt_s(a, "port"), details.as_object_mut()) {
+        m.insert("port".into(), port.into());
+    }
+    Ok(json!({ "identity": identity, "details": details }))
+}
+
 fn radio_read(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     let output = req_s(a, "output")?;
     new_output(output, flag(a, "force"))?;
@@ -1040,7 +1078,7 @@ fn instructions(product: &Product, write: bool) -> String {
         "This server has the write tier: radio_write_plan is a dry run that returns a single-use plan token, and \
          radio_write needs that token; a live write takes a full backup read into the server's backup folder first."
     } else {
-        "This server is read-only: it has file tools, radio_list_ports and radio_read, and no tool that writes to a radio."
+        "This server is read-only: it has file tools, radio_list_ports, radio_identify and radio_read, and no tool that writes to a radio."
     };
     format!(
         "{} {}: files of the product's radios and the radios themselves. {tier} Tools that change a document \
