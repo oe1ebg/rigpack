@@ -266,6 +266,60 @@ def test_switchover_names_the_sha_and_lists_no_frozen_path():
 
 
 @pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def radio_layer_section():
+    text = seed_text()
+    return text[text.index('### Radio layer of the JavaScript package'):]
+
+
+RADIO_LAYER_ROWS = {
+    'packages/jayt-js/src/transport/node-serial.ts': ['packages/rigpack-js/src/radio/node-serial.ts'],
+    'packages/jayt-js/src/transport/webserial.ts': ['packages/rigpack-js/src/radio/webserial.ts'],
+    'packages/jayt-js/tests/unit/node-serial.test.ts': ['packages/rigpack-js/tests/unit/node-serial.test.ts'],
+    'packages/jayt-js/tests/unit/webserial.test.ts': ['packages/rigpack-js/tests/unit/webserial.test.ts'],
+    'packages/jayt-js/tests/support/fakes.ts': ['packages/rigpack-js/tests/support/ports.ts',
+                                                 'packages/rigpack-js/tests/support/radio.ts'],
+    'packages/jayt-js/tests/integration/protocol.test.ts': ['packages/rigpack-js/tests/integration/radio.test.ts'],
+    'packages/jayt-js/tests/browser/protocol.test.ts': ['packages/rigpack-js/tests/browser/radio.test.ts'],
+}
+NOT_SEEDED = ['packages/jayt-js/src/driver.ts', 'packages/jayt-js/tests/unit/driver.test.ts']
+PLANNED = ['packages/jayt-js/src/capture.ts', 'packages/jayt-js/tests/unit/capture.test.ts']
+
+
+def test_the_radio_layer_maps_the_seeded_transports_and_their_tests_to_existing_files():
+    rows = {}
+    for line in radio_layer_section().splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows[TICKS.findall(cells[0])[0]] = (TICKS.findall(cells[1]), cells[1])
+    for jayt, rigpack in RADIO_LAYER_ROWS.items():
+        assert rows[jayt][0] == rigpack, jayt
+        for p in rigpack:
+            assert (ROOT / p).is_file(), p
+    for jayt in NOT_SEEDED:
+        assert 'not seeded' in rows[jayt][1], jayt
+    for jayt in PLANNED:
+        assert 'planned' in rows[jayt][1], jayt
+    assert set(rows) == set(RADIO_LAYER_ROWS) | set(NOT_SEEDED) | set(PLANNED)
+
+
+def test_the_radio_layer_names_the_commit_and_why_the_driver_loop_is_not_seeded():
+    body = ' '.join(radio_layer_section().split())
+    assert '`a781aa1`' in body
+    assert 'ADR 0028 rejects a second session loop in JavaScript' in body
+    assert 'planned for a later order' in body
+
+
+def test_every_seeded_path_of_the_run_is_in_the_seed_record():
+    import json
+    record = pathlib.Path(os.environ.get('RIGPACK_SEED_RECORD', ''))
+    if not record.is_file():
+        pytest.skip('no seed record in this checkout')
+    listed = {f['path'] for f in json.loads(record.read_text(encoding='utf-8'))['files']}
+    for jayt in list(RADIO_LAYER_ROWS) + NOT_SEEDED + PLANNED:
+        assert jayt in listed, jayt
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
 def test_the_shell_section_and_this_test_hold_no_deny_listed_word():
     sys.path.insert(0, str(ROOT / 'tools'))
     from check_deny_list import patterns, scan

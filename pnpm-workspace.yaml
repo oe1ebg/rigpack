@@ -1,6 +1,6 @@
 packages:
   - packages/*
-# Optional peer dependencies are not installed by the workspace (none exist yet; transports come with the radio layer).
+# Optional peer dependencies are not installed by the workspace (rigpack-js declares one, serialport; the tests inject a port).
 autoInstallPeers: false
 # Install scripts that do not run: esbuild's binary check (its platform package ships the binary). An entry is never true.
 allowBuilds:

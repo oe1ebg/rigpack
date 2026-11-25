@@ -8,6 +8,8 @@ export interface RigpackErrorDetails {
   offset?: number | undefined;
   /** Region key of a parse error. */
   region?: string | undefined;
+  /** The stable code of a driver error (`kind` `driver`), as the session core names it. */
+  code?: string | undefined;
 }
 
 /**
@@ -16,12 +18,15 @@ export interface RigpackErrorDetails {
  * `parse` (with `offset` and `region`), `unknown_format`, `spec`, `document`, `field_type`, `unsupported`, `request`
  * (a call that cannot be served as asked: a wrong argument, an unknown name or option), `json`, `refused` (a built file
  * whose own check found errors, not forced) and `internal` (the module failed in a way that is not an error of the core).
- * `transport` and `driver` belong to the radio layer, which this package does not have.
+ * `transport` (a transport could not be used) and `driver` (the session core ended with a driver error, whose stable
+ * code is `code`) belong to the radio layer.
  */
 export class RigpackError extends Error {
   readonly kind: RigpackErrorKind;
   readonly offset: number | undefined;
   readonly region: string | undefined;
+  /** The code of a driver error (for example `backup-dir-missing`), else undefined. */
+  readonly code: string | undefined;
 
   constructor(kind: RigpackErrorKind, message: string, details: RigpackErrorDetails = {}) {
     super(message);
@@ -29,6 +34,7 @@ export class RigpackError extends Error {
     this.kind = kind;
     this.offset = details.offset;
     this.region = details.region;
+    this.code = details.code;
   }
 }
 
@@ -43,6 +49,7 @@ export function toRigpackError(thrown: unknown): RigpackError {
       return new RigpackError(t.kind as RigpackErrorKind, t.message, {
         offset: typeof t.offset === 'number' ? t.offset : undefined,
         region: typeof t.region === 'string' ? t.region : undefined,
+        code: typeof (thrown as { code?: unknown }).code === 'string' ? (thrown as { code: string }).code : undefined,
       });
     }
   }

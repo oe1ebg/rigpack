@@ -1,5 +1,5 @@
-// The generated glue (scripts/build-wasm.mjs): it exposes the eleven functions and wasm-bindgen's init plumbing, nothing
-// else: no class, no machine, no transport. Data-free: it reads the glue. It fails, it does not skip, when the package is
+// The generated glue (scripts/build-wasm.mjs): the eleven file functions, the radio functions of the session core (ADR 0028),
+// wasm-bindgen's init plumbing and the class Session, nothing else: no fake, no write, no function that takes bytes to send. Data-free: it reads the glue. It fails, it does not skip, when the package is
 // not built (`pnpm build` first).
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,11 +18,43 @@ describe('wasm-pkg/', () => {
     expect(existsSync(path.join(root, 'wasm-pkg', '.gitignore'))).toBe(false);
   });
 
-  it('exports the eleven functions and the init plumbing only, and declares no class', () => {
+  // the full export list of the normal build's declaration: an explicit list, so a new export is a decision
+  const EXPECTED_FUNCTIONS = [
+    ...functionsWith('available'),
+    'defaultBackupDir',
+    'identify',
+    'initSync',
+    'radios',
+    'read',
+  ].sort();
+
+  it('exports exactly the expected functions, the init plumbing and the class Session', () => {
     const text = readFileSync(dts, 'utf-8');
     const functions = [...text.matchAll(/^export function (\w+)/gm)].map((m) => m[1]).sort();
-    expect(functions).toEqual([...functionsWith('available'), 'initSync'].sort());
+    expect(functions).toEqual(EXPECTED_FUNCTIONS);
     expect(text).toMatch(/^export default function __wbg_init/m);
-    expect(text).not.toMatch(/\bclass\b/);
+    expect([...text.matchAll(/^export class (\w+)/gm)].map((m) => m[1])).toEqual(['Session']);
+    expect(text).not.toMatch(/\bFakeRadio\b/);
+  });
+
+  it('gives Session only start, step and free', () => {
+    const text = readFileSync(dts, 'utf-8');
+    const body = /export class Session \{([\s\S]*?)^\}/m.exec(text)?.[1] ?? '';
+    const methods = [...body.matchAll(/^\s{2}(?:\[(Symbol\.dispose)\]|(\w+))\(/gm)].map((m) => m[1] ?? m[2]);
+    expect(methods.filter((m) => m !== 'Symbol.dispose').sort()).toEqual(['free', 'start', 'step']);
+    expect(body).not.toMatch(/constructor/);
+  });
+
+  it('exports no function that writes, sets live values, searches a rate, takes a pack, a spec or a rule', () => {
+    const text = readFileSync(dts, 'utf-8');
+    expect(text).not.toMatch(/\b(write|write_packets|live_get|live_set|search_rate|writePackets|liveGet|liveSet|searchRate)\b/);
+    expect(text).not.toMatch(/\b(pack|spec|rule|allowlist)\w*\s*:/i);
+  });
+
+  it('is the normal module: the test module with the fakes is a separate folder', () => {
+    expect(readFileSync(dts, 'utf-8')).not.toMatch(/FakeRadio/);
+    const testDts = path.join(root, 'wasm-pkg-test', 'rigpack_wasm.d.ts');
+    expect(existsSync(testDts), 'wasm-pkg-test/ (run pnpm build)').toBe(true);
+    expect(readFileSync(testDts, 'utf-8')).toMatch(/export class FakeRadio/);
   });
 });

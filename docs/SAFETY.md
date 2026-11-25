@@ -292,6 +292,30 @@ manual restore. Every session runs on `run_session` with the gate of `pack_gate`
 | `live-keys` | A live request has no key or names a key twice; nothing was opened |
 | `live-readback-mismatch` | A fresh read after the set gave another value than the one set; names the key, the value set and the value read |
 
+### The JavaScript pump and the browser backup (ADR 0028, step 2)
+
+The WebAssembly binding and `rigpack-js` reach a radio for **identify and read only**. The session core of rigpack-io stays
+the one place of every rule; the pump in JavaScript (`packages/rigpack-js/src/radio/pump.ts`) answers each step with one event
+and holds no rule: it checks no identity, size, code, gate or folder rule, and every decision comes from the core's end. A
+driver end error is thrown as `RigpackError` of kind `driver` with the driver's code.
+
+- **A transport receives only bytes from a send step of the core.** The bytes of a send step are copied from the `GatedFrame`
+  the core made (a vendor step from a `GatedVendorRequest`, a control step from a `GatedControl`). The pump wraps them in a
+  nominal `SendFrame` (a `#private` field, a constructor token that does not leave the module, a `WeakSet` of what the pump
+  issued). A transport's `send` accepts only that type: a `Uint8Array`, a forged object or a cast value does not compile and is
+  refused at run time before any byte reaches a port. No exported function or method takes bytes to send, and the module
+  exports no `write`, `live_set`, `search_rate` or session constructor.
+- **The fake radios reach JavaScript only in the test module** (`wasm-pkg-test/`, built with the feature `fake-radios`, git-ignored,
+  not in the package's files). A frame reaches a fake as the core's own `GatedFrame`, moved inside wasm; the fake refuses bytes
+  from JavaScript that differ from it and records nothing.
+- **The browser backup rule.** The only usable backup target of a read in a browser is a `FileSystemDirectoryHandle` the user
+  granted with readwrite permission that is not inside the origin-private file system; a stored file must be a direct child of
+  that folder. The origin-private file system, IndexedDB, a cache, a download and no option at all are refused: the pump answers
+  the folder step "not usable", the core ends with `backup-dir-missing` before it opens anything. In Node the folder is
+  `backup.dir` or the default folder of ADR 0022, computed by the one resolver in `rigpack_io::backup_dir` (`HOME`,
+  `XDG_DATA_HOME`, `APPDATA` only); the pump creates a missing folder (mode 0700), proves it accepts a file, stores new files only,
+  keeps an equal file and never overwrites a different one.
+
 ## Writes never use defaults
 
 The write path never builds from defaults, never merges a document into a template and never converts (ADR 0018). A

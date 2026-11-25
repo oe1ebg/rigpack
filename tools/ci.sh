@@ -144,6 +144,15 @@ else
     pnpm -r test
     if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration; fi
   fi
+  # the browser tier (headless Chromium through playwright; ADR 0028): only when its Chromium is installed
+  # (`just browser-tier` installs it), part of the integration tier
+  if [ "$INTEGRATION" = 1 ]; then
+    if pnpm --filter rigpack-js exec node --input-type=module -e "import { chromium } from 'playwright'; import { existsSync } from 'node:fs'; process.exit(existsSync(chromium.executablePath()) ? 0 : 1)" >/dev/null 2>&1; then
+      pnpm --filter rigpack-js run test:browser
+    else
+      skip "browser tier: playwright's Chromium is not installed (just browser-tier)"
+    fi
+  fi
 fi
 
 printf '\nall steps done\n'

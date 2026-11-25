@@ -9,9 +9,16 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# the fake radios of the test module (SPEC R16): only the test product's wasm crate turns this on (ADR 0028)
+fake-radios = []
+
 [dependencies]
 rigpack-spec = { path = "../rigpack-spec" }
 rigpack-codec = { path = "../rigpack-codec" }
+rigpack-proto = { path = "../rigpack-proto" }
+# the session core and the driver; default features off: no serial port, no USB (ADR 0028)
+rigpack-io = { path = "../rigpack-io", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true

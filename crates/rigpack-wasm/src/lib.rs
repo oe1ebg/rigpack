@@ -6,18 +6,26 @@
 //! error class. Every decision (what a file is, what a check finds) is taken in the kit's crates, from the specs the
 //! product compiled in. The plain-data core is [`api`].
 //!
-//! There is no machine, no transport and no function that sends or receives frame bytes here (ADR 0013 stays the rule
-//! for a later radio layer). Nothing is loaded at run time: no function, environment variable, file or JavaScript
-//! argument supplies a pack, a spec, a dictionary or a rule.
+//! Radio access is the session core of rigpack-io for identify and read ([`radio`], ADR 0028): `radios()` lists the
+//! registered radios, `identify` and `read` make a `Session` with `start` and `step`. A send step carries only the
+//! bytes of a gated frame that the core made; no export takes bytes to send, a pack, a spec, a rule or a transport, and
+//! there is no write, live set, rate search or session constructor. Nothing is loaded at run time: no function,
+//! environment variable, file or JavaScript argument supplies a pack, a spec, a dictionary or a rule.
 //!
-//! A product crate (a `cdylib`) calls [`init`] with its static kit from a `#[wasm_bindgen(start)]` function.
+//! A product crate (a `cdylib`) calls [`init`] with its static kit and [`register_radios`] with its product name and its
+//! static radio list from a `#[wasm_bindgen(start)]` function.
 
 // wasm-bindgen's macros expand to unsafe code; none is written by hand
 #![allow(unsafe_code)]
 
 pub mod api;
+#[cfg(feature = "fake-radios")]
+mod fake;
+pub mod radio;
 #[cfg(test)]
 mod tests;
+
+pub use radio::RadioEntry;
 
 use api::{BindError, ConvertOptions, Source};
 use js_sys::{Object, Reflect, Uint8Array};
@@ -29,6 +37,11 @@ use wasm_bindgen::prelude::*;
 /// Give the binding its kit, once. A second, different kit is refused.
 pub fn init(kit: &'static Kit) -> Result<(), String> {
     api::set_kit(kit)
+}
+
+/// Give the binding the product's name and its radios, once (see [`radio::register`]).
+pub fn register_radios(product: &'static str, radios: &'static [RadioEntry]) -> Result<(), String> {
+    radio::register(product, radios)
 }
 
 /// The value a function throws: `{kind, message, offset?, region?}`.
@@ -183,4 +196,100 @@ pub fn document_to_yaml(document: JsValue) -> Result<String, JsValue> {
 #[wasm_bindgen(js_name = documentFromYaml)]
 pub fn document_from_yaml(text: &str) -> Result<JsValue, JsValue> {
     plain(&run(api::from_yaml(text))?)
+}
+
+/// The registered radios: `{product, radios: [{id, link}]}`.
+#[wasm_bindgen]
+pub fn radios() -> Result<JsValue, JsValue> {
+    plain(&run(radio::radios())?)
+}
+
+/// One identify or read session of the session core. The pump calls `start()`, then `step(event)` with the answer to each
+/// step it got, until an end object. The class has no constructor: `identify` and `read` make one.
+#[wasm_bindgen]
+pub struct Session {
+    inner: radio::RadioSession,
+}
+
+/// A step or an end as a plain object, its bytes (when it has some) as a `Uint8Array`.
+fn out_js(out: radio::Out) -> Result<JsValue, JsValue> {
+    let v = plain(&out.value)?;
+    if let Some((key, bytes)) = out.bytes {
+        Reflect::set(
+            &v,
+            &JsValue::from_str(key),
+            &Uint8Array::from(bytes.as_slice()),
+        )
+        .map_err(|_| thrown(BindError::internal("the result is not an object")))?;
+    }
+    Ok(v)
+}
+
+#[wasm_bindgen]
+impl Session {
+    /// The first step, or the end.
+    pub fn start(&mut self) -> Result<JsValue, JsValue> {
+        out_js(self.inner.start())
+    }
+
+    /// The next step, or the end, after `event` answered the last step. A `received` event carries its bytes as a
+    /// `Uint8Array` under `bytes`.
+    pub fn step(&mut self, event: JsValue) -> Result<JsValue, JsValue> {
+        if !event.is_object() {
+            return Err(thrown(BindError::request("event: expected an object")));
+        }
+        let (event, bytes) = split_bytes(&event);
+        let event = value_of(event, "event")?;
+        out_js(run(self.inner.step(&event, bytes))?)
+    }
+}
+
+/// An event object without its `bytes` property, and the bytes when that property is a `Uint8Array`.
+fn split_bytes(event: &JsValue) -> (JsValue, Option<Vec<u8>>) {
+    let key = JsValue::from_str("bytes");
+    let bytes = Reflect::get(event, &key)
+        .ok()
+        .filter(|b| b.is_instance_of::<Uint8Array>())
+        .map(|b| Uint8Array::new(&b).to_vec());
+    let copy = Object::assign(&Object::new(), &Object::from(event.clone()));
+    // (deleting a property of a fresh plain object cannot fail)
+    let _ = Reflect::delete_property(&copy, &key);
+    (copy.into(), bytes)
+}
+
+/// An identify of the registered radio.
+#[wasm_bindgen]
+pub fn identify(radio: &str) -> Result<Session, JsValue> {
+    Ok(Session {
+        inner: run(radio::RadioSession::identify(radio))?,
+    })
+}
+
+/// A read of the registered radio of this model code; `backup_dir` is the folder the pump named.
+#[wasm_bindgen]
+pub fn read(radio: &str, model: &str, backup_dir: Option<String>) -> Result<Session, JsValue> {
+    Ok(Session {
+        inner: run(radio::RadioSession::read(
+            radio,
+            model,
+            backup_dir.as_deref(),
+        ))?,
+    })
+}
+
+/// The default backup folder of the registered product on `platform` (a `process.platform` name), from the values of
+/// `HOME`, `XDG_DATA_HOME` and `APPDATA` the caller read; the rules are rigpack-io's (ADR 0022).
+#[wasm_bindgen(js_name = defaultBackupDir)]
+pub fn default_backup_dir(
+    platform: &str,
+    home: Option<String>,
+    xdg_data_home: Option<String>,
+    app_data: Option<String>,
+) -> Result<String, JsValue> {
+    run(radio::default_backup_dir(
+        platform,
+        home.as_deref(),
+        xdg_data_home.as_deref(),
+        app_data.as_deref(),
+    ))
 }

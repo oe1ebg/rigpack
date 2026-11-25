@@ -21,6 +21,10 @@ fixtures:
 fixtures-check:
     uv run tools/make_fixtures.py --check
 
+# install playwright's Chromium for the browser tier of packages/rigpack-js (ci.sh skips that tier without it)
+browser-tier:
+    pnpm --filter rigpack-js exec playwright install chromium
+
 # install the pinned developer tools (cargo-llvm-cov, cargo-deny, wasm-pack, pnpm; versions in tools/build_deps.json)
 dev-tools:
     uv run tools/install_dev_tools.py

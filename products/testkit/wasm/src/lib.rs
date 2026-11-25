@@ -5,11 +5,19 @@
 //! variable, file or JavaScript argument supplies a pack, a spec or a rule.
 
 use rigpack_codec::Kit;
+use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toyclone::TOYCLONE;
-use rigpack_pack_toypacket::TOYPACKET;
+use rigpack_pack_toypacket::{TpGate, TOYPACKET};
+use rigpack_wasm::RadioEntry;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+
+/// The radios of the product: made only with `RadioEntry::of`, so each id is its pack type's.
+static RADIOS: [RadioEntry; 2] = [
+    RadioEntry::of::<TcGate>(rigpack_pack_toyclone::driver::expected_identity),
+    RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity),
+];
 
 /// Runs when the module is instantiated. wasm-bindgen also exports it to JavaScript; its TypeScript declaration is left out
 /// (it is the module's own hook, not part of the package's API, and calling it again changes nothing).
@@ -17,4 +25,5 @@ static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
 fn start() {
     // (a second, different kit is refused by the binding; this one is the only kit of the module)
     let _ = rigpack_wasm::init(&KIT);
+    let _ = rigpack_wasm::register_radios("rigpack-testkit", &RADIOS);
 }

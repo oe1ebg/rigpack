@@ -1,0 +1,169 @@
+// The radio API of the package (SPEC R12, R10, G3; ADR 0028 step 2): `identify` and `read` over a transport. Each call
+// makes a session of the Rust core and runs the pump over it. There is no write, live set or capture here, and no function
+// takes bytes to send: a transport sends only what the pump takes from a send step of the core.
+import { RigpackError, guard } from '../errors.js';
+import type { MachineResult } from '../generated/machine_results.js';
+import { wasm } from '../wasm.js';
+import { handleTarget, nodeTarget, refusedTarget } from './backup.js';
+import type { BackupTarget, DirectoryHandleLike } from './backup.js';
+import { pump } from './pump.js';
+import type { Progress, SessionLike } from './pump.js';
+import type { RadioInfo, Transport } from './transport.js';
+import { requestUsbDeviceFor } from './webusb.js';
+import type { WebUsbDeviceLike } from './webusb.js';
+
+export type IdentifyResult = Extract<MachineResult, { kind: 'identify' }>;
+export type ReadResult = Extract<MachineResult, { kind: 'read' }> & { image: Uint8Array };
+
+/** The variables that locate the user's data folder (and nothing else): `HOME`, `XDG_DATA_HOME` and `APPDATA`. */
+export interface BackupEnvironment {
+  HOME?: string | undefined;
+  XDG_DATA_HOME?: string | undefined;
+  APPDATA?: string | undefined;
+}
+
+/**
+ * Where a read's full backup goes. In Node: `dir`, or without it the product's default folder (ADR 0022). In a browser:
+ * `handle`, a `FileSystemDirectoryHandle` the user granted with readwrite permission (not in the origin-private file
+ * system). Every other target (`indexedDb`, `cache`, `download`, an OPFS handle, none) is refused: the core ends with
+ * `backup-dir-missing` before anything is opened. `platform` and `env` replace `process.platform` and `process.env` for the
+ * default folder (they select nothing but where the backup goes).
+ */
+export interface BackupOption {
+  dir?: string;
+  handle?: DirectoryHandleLike;
+  indexedDb?: unknown;
+  cache?: unknown;
+  download?: unknown;
+  platform?: string;
+  env?: BackupEnvironment;
+}
+
+export interface IdentifyOptions {
+  /** The id of a radio of the product (see [[radios]]). */
+  radio: string;
+  transport: Transport;
+}
+
+export interface ReadOptions {
+  radio: string;
+  /** The model code whose image to read. */
+  model: string;
+  transport: Transport;
+  backup?: BackupOption;
+  /** Told of the plain progress of the read; it changes nothing that is sent. */
+  onProgress?: (progress: Progress) => void;
+}
+
+const isNode =
+  typeof process !== 'undefined' && typeof process.versions === 'object' && typeof process.versions.node === 'string';
+
+/** What of a WebAssembly module of a product the radio API uses (the normal module, or the test module with fakes). */
+export interface RadioModule {
+  radios(): unknown;
+  identify(radio: string): SessionLike;
+  read(radio: string, model: string, backupDir?: string): SessionLike;
+  defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
+}
+
+export interface RadioApi {
+  radios(): RadioInfo[];
+  identify(options: IdentifyOptions): Promise<IdentifyResult>;
+  read(options: ReadOptions): Promise<ReadResult>;
+  requestUsbDevice(radio: string): Promise<WebUsbDeviceLike>;
+}
+
+/** The folder name for the core, and the target of its folder and store steps. */
+function backupOf(m: RadioModule, option: BackupOption | undefined, node: boolean): { dir: string; target: BackupTarget } {
+  const o = option ?? {};
+  if (o.indexedDb !== undefined || o.cache !== undefined || o.download !== undefined) {
+    return { dir: '', target: refusedTarget };
+  }
+  if (o.handle !== undefined) {
+    return { dir: o.handle.name === '' ? 'backup' : o.handle.name, target: handleTarget(o.handle) };
+  }
+  if (!node) return { dir: '', target: refusedTarget };
+  if (o.dir !== undefined) return { dir: o.dir, target: nodeTarget() };
+  const env: BackupEnvironment = o.env ?? process.env;
+  try {
+    const dir = m.defaultBackupDir(o.platform ?? process.platform, env.HOME, env.XDG_DATA_HOME, env.APPDATA);
+    return { dir, target: nodeTarget() };
+  } catch {
+    // an unresolvable default folder is a folder that is not usable: the core ends with backup-dir-missing
+    return { dir: '', target: refusedTarget };
+  }
+}
+
+/** The radio API over one module. */
+/** `node: false` answers as a browser does (no file system folder); default: whether this is Node. */
+export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): RadioApi {
+  const node = environment.node ?? isNode;
+  const radios = (): RadioInfo[] => guard(() => (m.radios() as { radios: RadioInfo[] }).radios);
+
+  const radioOf = (id: unknown): RadioInfo => {
+    if (typeof id !== 'string') throw new RigpackError('request', 'radio must be a string');
+    const list = radios();
+    const found = list.find((r) => r.id === id);
+    if (found === undefined) {
+      throw new RigpackError('request', `unknown radio ${JSON.stringify(id)}; this product has: ${list.map((r) => r.id).join(', ')}`);
+    }
+    return found;
+  };
+
+  const checkTransport = (radio: RadioInfo, transport: Transport): void => {
+    const kind = typeof transport === 'object' && transport !== null ? transport.kind : undefined;
+    if (kind !== 'stream' && kind !== 'packet') throw new RigpackError('request', 'transport is not a transport');
+    if (kind !== radio.link.kind) {
+      throw new RigpackError(
+        'request',
+        `radio ${radio.id} is reached over a ${radio.link.kind} link; this transport is a ${kind} transport`,
+      );
+    }
+  };
+
+  return {
+    radios,
+
+    async identify(options) {
+      const radio = radioOf(options.radio);
+      checkTransport(radio, options.transport);
+      const session = guard(() => m.identify(radio.id));
+      const end = await pump(session, options.transport, { link: radio.link, backup: refusedTarget });
+      return end.result as unknown as IdentifyResult;
+    },
+
+    async read(options) {
+      const radio = radioOf(options.radio);
+      checkTransport(radio, options.transport);
+      const backup = backupOf(m, options.backup, node);
+      const model = typeof options.model === 'string' ? options.model : '';
+      const session = guard(() => m.read(radio.id, model, backup.dir === '' ? undefined : backup.dir));
+      const end = await pump(session, options.transport, {
+        link: radio.link,
+        backup: backup.target,
+        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+      });
+      const result = end.result as unknown as Extract<MachineResult, { kind: 'read' }>;
+      return { ...result, image: end.image ?? new Uint8Array(0) };
+    },
+
+    requestUsbDevice: (radio) => requestUsbDeviceFor(radioOf(radio).link),
+  };
+}
+
+const api = radioApi(wasm as unknown as RadioModule);
+
+/** The radios of the product, each with how it is reached (from its compiled protocol). */
+export const radios = (): RadioInfo[] => api.radios();
+
+/** Ask the radio who it is. Opens the link once and sends only read-path frames; nothing is stored. */
+export const identify = (options: IdentifyOptions): Promise<IdentifyResult> => api.identify(options);
+
+/**
+ * Read the radio's image. The core asks for the backup folder before it opens anything, checks the identity and the image
+ * size, and stores a full backup and its sidecar. Returns the read result and the image.
+ */
+export const read = (options: ReadOptions): Promise<ReadResult> => api.read(options);
+
+/** `navigator.usb.requestDevice` for the USB match of a radio (a user gesture is needed). */
+export const requestUsbDevice = (radio: string): Promise<WebUsbDeviceLike> => api.requestUsbDevice(radio);

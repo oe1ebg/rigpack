@@ -10,6 +10,7 @@
 //! * [`transcript`]: the transcript format (`spec/schema/transcript.schema.json`), load, save and replay.
 //! * [`capture`]: a recorder and a debug capture, with the gate's verdict for each sent frame (P12).
 //! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
+//! * [`backup_dir`]: the default backup folder rules of ADR 0022, pure and usable from wasm.
 //! * [`hex`]: the hex encoding of both.
 //! * [`report`]: the JSON forms of the driver's results (`spec/schema/machine_results.schema.json`).
 //!
@@ -28,6 +29,7 @@
 // `IoError::from_os` is used by the serial transport only (error.rs stays as it is)
 #![cfg_attr(not(feature = "serial"), allow(dead_code))]
 
+pub mod backup_dir;
 pub mod capture;
 pub mod driver;
 pub mod error;

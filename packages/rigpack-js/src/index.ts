@@ -1,6 +1,8 @@
 // `rigpack-js` (SPEC R12, ADR 0025): the file functions of a product's kit, compiled to WebAssembly behind plain functions.
 // Documents are plain objects typed by the generated types of `spec/schema/`; files are `Uint8Array`; errors are
-// `RigpackError`. There is no machine and no transport: nothing here sends or receives frame bytes.
+// `RigpackError`. The radio functions (`identify`, `read`) run the Rust session core over a transport through an async pump
+// (ADR 0028): a transport sends only the bytes of a send step of the core, as a `SendFrame` only the pump makes. There is no
+// write, no live set and no capture.
 export {
   build,
   check,
@@ -25,3 +27,32 @@ export type {
 export { ERROR_KINDS, RigpackError } from './errors.js';
 export type { RigpackErrorDetails, RigpackErrorKind } from './errors.js';
 export type * from './types.js';
+export { identify, radios, read, requestUsbDevice } from './radio/api.js';
+export type {
+  BackupEnvironment,
+  BackupOption,
+  IdentifyOptions,
+  IdentifyResult,
+  ReadOptions,
+  ReadResult,
+} from './radio/api.js';
+export type { DirectoryHandleLike } from './radio/backup.js';
+export type { Progress } from './radio/pump.js';
+export type { SendFrame, VendorCall } from './radio/frame.js';
+export { TransportFailure } from './radio/transport.js';
+export type {
+  Control,
+  FailureReason,
+  MappedRequest,
+  RadioInfo,
+  RadioLink,
+  SerialLink,
+  Transport,
+  UsbLink,
+} from './radio/transport.js';
+export { nodeSerial } from './radio/node-serial.js';
+export type { NodeSerialOptions, NodeSerialPortConstructor, NodeSerialPortLike } from './radio/node-serial.js';
+export { requestPort, webSerial } from './radio/webserial.js';
+export type { WebSerialPortLike } from './radio/webserial.js';
+export { webUsb } from './radio/webusb.js';
+export type { WebUsbDeviceLike } from './radio/webusb.js';

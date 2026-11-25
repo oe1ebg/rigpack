@@ -103,3 +103,43 @@ export function convertCasesInManifest(): ConvertCase[] {
   }
   return [...found.values()].sort((a, b) => `${a.pack}/${a.name}`.localeCompare(`${b.pack}/${b.name}`));
 }
+
+export interface DriverCase {
+  pack: string;
+  name: string;
+}
+
+/** The driver scenarios (`<pack>/driver/<scenario>/`) on disk. */
+export function driverScenarios(): DriverCase[] {
+  return Object.keys(PACKS).flatMap((pack) => {
+    const dir = path.join(conformanceDir, pack, 'driver');
+    return (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : [])
+      .filter((d) => d.isDirectory())
+      .map((d) => ({ pack, name: d.name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+}
+
+/** The driver scenarios that the manifest lists. */
+export function driverScenariosInManifest(): DriverCase[] {
+  const found = new Map<string, DriverCase>();
+  for (const key of manifest()) {
+    const p = key.split('/');
+    if (p.length === 4 && p[1] === 'driver') found.set(`${p[0]}/${p[2]}`, { pack: p[0] ?? '', name: p[2] ?? '' });
+  }
+  return [...found.values()].sort((a, b) => `${a.pack}/${a.name}`.localeCompare(`${b.pack}/${b.name}`));
+}
+
+/** The recorded sessions of a scenario in file order, as parsed transcripts. */
+export function sessions(pack: string, scenario: string): Record<string, unknown>[] {
+  const dir = path.join(conformanceDir, pack, 'driver', scenario);
+  return readdirSync(dir)
+    .filter((n) => n.endsWith('.json'))
+    .sort()
+    .map((n) => readJson<Record<string, unknown>>(pack, 'driver', scenario, n));
+}
+
+/** The `driver` metadata of the first session of a scenario. */
+export function firstSession(pack: string, scenario: string): { image?: string; expect?: string; identity?: unknown } {
+  return (sessions(pack, scenario)[0]?.['driver'] ?? {}) as { image?: string; expect?: string; identity?: unknown };
+}

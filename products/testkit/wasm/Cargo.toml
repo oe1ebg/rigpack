@@ -15,9 +15,12 @@ doctest = false
 [features]
 # integration tier (SPEC R16); lets `cargo test --workspace --features integration` resolve in every member
 integration = []
+# the test module with the fake radios (SPEC R16); the package build makes it in a separate folder, never the normal module
+fake-radios = ["rigpack-wasm/fake-radios"]
 
 [dependencies]
 rigpack-codec = { path = "../../../crates/rigpack-codec" }
+rigpack-proto = { path = "../../../crates/rigpack-proto" }
 rigpack-wasm = { path = "../../../crates/rigpack-wasm" }
 rigpack-pack-toyclone = { path = "../../../packs/toyclone" }
 rigpack-pack-toypacket = { path = "../../../packs/toypacket" }
