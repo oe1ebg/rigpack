@@ -1,6 +1,7 @@
 # Local hooks only: each calls a tool in tools/, so the hook, tools/ci.sh and CI share one definition.
 # Install once per clone: uvx pre-commit install
-# The deny-list hook needs RIGPACK_DENY_LIST in the environment (from the local brief in .local/). It fails when it is unset.
+# The deny-list hook needs RIGPACK_DENY_LIST in the environment (from the local brief in .local/). It fails when it is unset,
+# except in a factory gate commit (RCF_DIFF_FILTERED=1), whose leak filter already checked the diff.
 repos:
   - repo: local
     hooks:

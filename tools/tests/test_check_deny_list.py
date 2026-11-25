@@ -42,8 +42,27 @@ def test_scan_is_case_insensitive_and_reports_line_numbers_only(monkeypatch):
 
 def test_an_empty_list_is_an_error(monkeypatch, capsys):
     monkeypatch.delenv('RIGPACK_DENY_LIST', raising=False)
+    monkeypatch.delenv('RCF_DIFF_FILTERED', raising=False)
     assert check_deny_list.main([]) == 2
     assert 'RIGPACK_DENY_LIST' in capsys.readouterr().err
+
+
+def test_an_empty_list_passes_only_when_the_factory_filtered_the_diff(monkeypatch, capsys):
+    monkeypatch.delenv('RIGPACK_DENY_LIST', raising=False)
+    monkeypatch.setenv('RCF_DIFF_FILTERED', '1')
+    assert check_deny_list.main(['--diff']) == 0
+    assert 'RCF_DIFF_FILTERED=1' in capsys.readouterr().err
+    for other in ('0', '', 'yes', 'true'):
+        monkeypatch.setenv('RCF_DIFF_FILTERED', other)
+        assert check_deny_list.main(['--diff']) == 2
+
+
+def test_a_set_list_is_used_even_when_the_factory_filtered_the_diff(monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzz-never-in-a-diff')
+    monkeypatch.setenv('RCF_DIFF_FILTERED', '1')
+    monkeypatch.setattr(check_deny_list.subprocess, 'run',
+                        lambda *a, **k: type('R', (), {'stdout': b'+++ b/x\n+zzz-never-in-a-diff\n'})())
+    assert check_deny_list.main(['--diff']) == 1
 
 
 def test_main_over_tracked_files_and_the_staged_diff(tmp_path, monkeypatch, capsys):
