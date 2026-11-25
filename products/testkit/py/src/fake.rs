@@ -1,6 +1,6 @@
 //! The fake radios of the Python tests (feature `fake-radios`, off by default; ADR 0024 decision D6).
 //!
-//! The submodule `_fake` has `ports`, `read` and `write` with the parameters of the real ones plus the recorded
+//! The submodule `_fake` has `ports`, `read`, `write` and `identify` with the parameters of the real ones plus the recorded
 //! sessions to play (`stream` for a serial radio, `packet` for a USB radio) and a `data_base` folder. They run the same
 //! path as the real ones, `rigpack_cli::run_with`, with a `RadioIo` whose openers play the transcripts. They return the
 //! result with the number of opens and the frames the fakes were sent. A failure is raised with the attributes `opens`
@@ -17,7 +17,9 @@ use rigpack_io::{
     Clock, FakeOpener, FakePacketOpener, IoError, Opener, PacketOpener, PacketTransport,
     StreamTransport, Transcript,
 };
-use rigpack_py::radio::{ports_with, read_with, write_with, ReadArgs, WriteArgs};
+use rigpack_py::radio::{
+    identify_with, ports_with, read_with, write_with, IdentifyArgs, ReadArgs, WriteArgs,
+};
 use serde_json::Value;
 
 /// A clock that never waits.
@@ -227,6 +229,23 @@ fn write<'py>(
     rig.finish(py, r)
 }
 
+/// `identify` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (radio=None, *, port=None, stream=None, packet=None, data_base=None))]
+fn identify<'py>(
+    py: Python<'py>,
+    radio: Option<&str>,
+    port: Option<&str>,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let args = IdentifyArgs { radio, port };
+    let r = rigpack_py::guard(py, || identify_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
 /// Add the submodule `_fake`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
@@ -234,6 +253,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(ports, &sub)?)?;
     sub.add_function(wrap_pyfunction!(read, &sub)?)?;
     sub.add_function(wrap_pyfunction!(write, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(identify, &sub)?)?;
     m.add_submodule(&sub)?;
     Ok(())
 }

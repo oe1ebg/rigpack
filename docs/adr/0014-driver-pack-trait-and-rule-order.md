@@ -1,6 +1,6 @@
 # 0014. Driver pack trait and rule order of the driver
 
-**Status:** accepted; the DriverPack trait list is superseded in part by [ADR 0017](0017-live-get-and-set-through-the-driver.md); the explicit backup-directory wording is superseded in part by [ADR 0022](0022-default-backup-folder-for-live-writes-and-reads.md)
+**Status:** accepted; the DriverPack trait list is superseded in part by [ADR 0017](0017-live-get-and-set-through-the-driver.md); the explicit backup-directory wording is superseded in part by [ADR 0022](0022-default-backup-folder-for-live-writes-and-reads.md); the DriverPack trait list is superseded in part by [ADR 0023](0023-identify-through-the-driver.md)
 **Date:** 2026-11-22
 
 ## Context

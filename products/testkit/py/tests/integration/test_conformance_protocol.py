@@ -21,10 +21,11 @@ from support import validate
 fake = _testkit._fake
 SCENARIOS = driver_scenarios()
 NO_SHELL_PATH = {"rate_change", "rate_search_found", "rate_search_none"}
-# an identity read has no image: the shell has no identify call, so it is neither a write nor an image read here
+# an identity read has no image: it is checked by its own test below, not as a write or an image read
 NO_IMAGE = {"identify"}
 SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE]
 READS = [c for c in SHELL_WRITE if first_session(*c)["image"]]
+IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4}
 
@@ -94,6 +95,25 @@ def test_a_read_of_the_first_session(case, tmp_path):
     validate("machine_results.schema.json#/$defs/read", result)
     assert result["kind"] == "read" and (tmp_path / "image").exists()
     assert {p for p, _ in sent} == {"read"}
+
+
+def test_both_packs_have_an_identify_scenario():
+    assert {p for p, _ in IDENTIFY} == set(PACKS)
+
+
+@pytest.mark.parametrize("case", IDENTIFY, ids=lambda c: c[0])
+def test_identify_returns_the_recorded_identity(case, tmp_path):
+    pack, name = case
+    args = feed(pack, name)
+    if pack == "toyclone":
+        args["port"] = "fake-port"
+    result, opens, sent = fake.identify(pack, **args)
+    validate("machine_results.schema.json#/$defs/identify", result)
+    assert result["kind"] == "identify"
+    assert result["identity"] == first_session(pack, name)["identity"]
+    assert opens == 1
+    assert sent and {p for p, _ in sent} == {"read"}
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("name", sorted(NO_SHELL_PATH))

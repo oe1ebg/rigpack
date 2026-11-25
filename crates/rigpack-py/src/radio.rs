@@ -205,6 +205,42 @@ pub fn write_with<'py>(
     one(py, ran)
 }
 
+/// What `identify` needs, as typed values.
+pub struct IdentifyArgs<'a> {
+    pub radio: Option<&'a str>,
+    pub port: Option<&'a str>,
+}
+
+/// Ask the radio who it is: the product's `identify --json`.
+pub fn identify_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &IdentifyArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec!["identify".into(), opt::JSON.into()];
+    if let Some(r) = a.radio {
+        tail.extend([opt::RADIO.into(), r.into()]);
+    }
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// Identify the radio: its model, firmware and image size, read through the driver's read path.
+#[pyfunction]
+#[pyo3(signature = (radio=None, *, port=None))]
+pub fn identify<'py>(
+    py: Python<'py>,
+    radio: Option<&str>,
+    port: Option<&str>,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        identify_with(py, &mut RadioIo::system(), &IdentifyArgs { radio, port })
+    })
+}
+
 /// The serial ports of the machine (the system's transports).
 #[pyfunction]
 #[pyo3(signature = ())]

@@ -1,6 +1,6 @@
 # 0021. MCP shell: tiers, plan tokens and in-process serving
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-25); the line that `radio_identify` is not registered is superseded in part by [ADR 0023](0023-identify-through-the-driver.md)
 **Date:** 2026-11-24
 
 ## Context

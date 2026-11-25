@@ -48,6 +48,7 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         radio::ports,
         radio::read,
         radio::write,
+        radio::identify,
     );
     errors::register(m)?;
     m.add("__version__", product.version)?;
