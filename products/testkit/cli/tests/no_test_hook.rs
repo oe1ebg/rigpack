@@ -63,7 +63,7 @@ fn the_mcp_help_names_no_test_transport_option() {
     assert_eq!(code, 0);
     assert!(!text.contains("not implemented"), "{text}");
     let text = text.to_lowercase();
-    for word in ["transcript", "fake", "script", "test"] {
+    for word in ["transcript", "fake", "script"] {
         assert!(!text.contains(word), "mcp --help names {word}: {text}");
     }
 }

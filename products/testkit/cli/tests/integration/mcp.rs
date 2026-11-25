@@ -1,7 +1,9 @@
 //! The MCP server of the built binary over stdio (SPEC R14, R16): `rigpack-testkit mcp` as a child process.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -23,10 +25,13 @@ const READ_ONLY: [&str; 11] = [
 
 const WRITE: [&str; 2] = ["radio_write_plan", "radio_write"];
 
+/// The read timeout of every response and of the exit (SPEC R16).
+const TIMEOUT: Duration = Duration::from_secs(30);
+
 struct Session {
     child: Child,
     stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    lines: Receiver<String>,
     id: u64,
 }
 
@@ -41,11 +46,19 @@ impl Session {
             .spawn()
             .unwrap();
         let stdin = child.stdin.take();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
         Session {
             child,
             stdin,
-            stdout,
+            lines,
             id: 0,
         }
     }
@@ -60,13 +73,17 @@ impl Session {
         self.id += 1;
         let id = self.id;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let deadline = Instant::now() + TIMEOUT;
         loop {
-            let mut line = String::new();
-            let n = self.stdout.read_line(&mut line).unwrap();
-            assert!(n > 0, "the server ended before it answered {method}");
-            let v: Value = serde_json::from_str(&line).unwrap();
-            if v["id"] == id {
-                return v;
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if v["id"] == id {
+                        return v;
+                    }
+                }
+                Err(_) => self.kill(method),
             }
         }
     }
@@ -97,12 +114,25 @@ impl Session {
         names
     }
 
-    /// Close stdin and wait for the exit: the exit code.
+    /// Close stdin and wait for the exit: the exit code. Kills the child after the timeout.
     fn finish(mut self) -> i32 {
         drop(self.stdin.take());
-        let mut rest = String::new();
-        self.stdout.read_to_string(&mut rest).unwrap();
-        self.child.wait().unwrap().code().unwrap()
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(s) = self.child.try_wait().unwrap() {
+                return s.code().unwrap();
+            }
+            if Instant::now() >= deadline {
+                self.kill("the exit after stdin closed");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn kill(&mut self, pending: &str) -> ! {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        panic!("timeout of {TIMEOUT:?} or end of output while waiting for {pending}");
     }
 }
 
