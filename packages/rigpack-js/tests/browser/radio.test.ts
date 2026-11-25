@@ -78,7 +78,7 @@ function shimSerial(fake: testModule.FakeRadio) {
       // the fake takes as the line control of its transcript, not as another link
       const r = (
         this.opened
-          ? fake.apply({ kind: 'line', rate: o.baudRate, data_bits: o.dataBits, parity: o.parity, stop_bits: o.stopBits })
+          ? fake.apply({ kind: 'line', rate: o.baudRate, dataBits: o.dataBits, parity: o.parity, stopBits: o.stopBits })
           : fake.open()
       ) as Reply;
       this.opened = true;
