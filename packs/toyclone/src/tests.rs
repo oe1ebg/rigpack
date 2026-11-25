@@ -1377,6 +1377,42 @@ mod driver_pack {
         );
     }
 
+    #[test]
+    fn the_identify_machine_sends_only_the_ident_and_ends_with_the_identity_of_its_model() {
+        let mut radio = FakeRadio::new(blank(b"TC1A"));
+        let mut m = TcGate::identify_machine().unwrap();
+        let (end, saved) = run(&mut *m, &mut radio);
+        let want = crate::driver::expected_identity("TC1A").unwrap();
+        assert_eq!((want.model.as_str(), want.firmware.as_str()), ("TC1A", ""));
+        assert_eq!(end, Action::Done(Outcome::Identity(want)));
+        assert_eq!(saved, None);
+        // another answer to the ident ends the machine at the ident step
+        let mut m = TcGate::identify_machine().unwrap();
+        assert!(matches!(
+            m.start(0)[..],
+            [Action::Configure(_), Action::Send(_), Action::Wait(_)]
+        ));
+        let actions = m.feed(b"TCOK TC1B\r\n", 1);
+        assert!(
+            matches!(&actions[..], [Action::Failed(f)] if f.step == "ident" && f.reason == Reason::UnexpectedAnswer),
+            "{actions:?}"
+        );
+        assert!(m.disconnected().is_empty());
+        assert!(m.tick(9).is_empty());
+    }
+
+    #[test]
+    fn the_identify_machine_forwards_a_timeout_and_a_disconnect() {
+        let mut m = TcGate::identify_machine().unwrap();
+        m.start(0);
+        let actions = m.tick(10_000);
+        assert!(matches!(&actions[..], [Action::Failed(f)] if f.reason == Reason::Timeout));
+        let mut m = TcGate::identify_machine().unwrap();
+        m.start(0);
+        let actions = m.disconnected();
+        assert!(matches!(&actions[..], [Action::Failed(f)] if f.reason == Reason::Disconnected));
+    }
+
     fn live_id() -> Identity {
         id(&blank(b"TC1A"))
     }

@@ -288,8 +288,8 @@ def test_the_lcg_and_the_frame_builders_are_stable():
 
 # ---- the driver transcripts
 
-DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'maintenance_identity', 'read_back_mismatch',
-                    'reconnect_then_read_back', 'success']
+DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'identify', 'maintenance_identity',
+                    'read_back_mismatch', 'reconnect_then_read_back', 'success']
 
 
 def driver_scenario(files, name):
@@ -312,6 +312,14 @@ def test_every_driver_scenario_exists(files):
             assert doc['driver']['scenario'] == name
             assert not any('control' in e for e in doc['events'])
             assert doc['driver']['expect'] == docs[0][1]['driver']['expect']
+
+
+def test_the_identify_scenario_is_enter_ident_leave_with_its_identity(files):
+    (file, doc), = driver_scenario(files, 'identify')
+    assert file == '01-identify.json'
+    assert doc['driver']['identity'] == {'model': 'TP1A', 'firmware': '1.01', 'size': tp.IMAGE_SIZE}
+    assert doc['driver']['image'] is None and doc['driver']['path'] == 'read'
+    assert len(sends(doc)) == 3
 
 
 def test_the_driver_files_are_in_the_manifest_with_their_hash(files):

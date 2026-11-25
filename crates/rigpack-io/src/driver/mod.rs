@@ -62,6 +62,13 @@
 //! must be the expected ones (`model-mismatch`, `size-mismatch`); the firmware is reported, not compared. The image
 //! is saved under the backup rules of step 6. Nothing is reconnected, retried or reopened.
 //!
+//! [`Driver::identify`] and [`Driver::identify_packets`] read which radio answers ([`identify`], ADR 0023): the pack's
+//! identify machine on one read-path session named `identify`, behind the read-path gate of the empty session (the
+//! gate of the rate search's probe). The id, the packet receive size, the machine and the gate are checked before
+//! anything is opened; exactly one line or device is opened. It needs no live flag and no backup directory, builds no
+//! write-path gate, never calls the write factory, the image policy or the live factories, and saves nothing. A
+//! `Done` that is not an identity is a `pack` error. Nothing is reconnected, retried or reopened.
+//!
 //! Every `Configure` must set a rate the pack declares (its `transport` rate, its `rate_search` candidates, its
 //! `rate_change` rate); another ends the session before anything of its batch is sent or applied (`configure-rate`).
 //!
@@ -79,6 +86,7 @@
 //! functions.
 
 mod backup;
+pub(crate) mod identify;
 pub(crate) mod link;
 pub mod live;
 mod readback;
@@ -281,6 +289,8 @@ pub(crate) struct PackFns {
     pub(crate) probe: fn() -> MachineResult,
     /// The read-path gate of the empty session (no opt-in, no target, no bounds): the gate of every probe.
     pub(crate) probe_gate: fn() -> Result<GateFn, ProtoError>,
+    /// The identify machine (ADR 0023); it runs behind [`PackFns::probe_gate`].
+    pub(crate) identify: fn() -> MachineResult,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -407,6 +417,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             live_set: P::live_set_machine,
             probe: P::probe_machine,
             probe_gate: probe_gate_of::<P>,
+            identify: P::identify_machine,
         }
     }
 
@@ -421,6 +432,27 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<RateFound, DriverError> {
         search::search(&Self::fns(), &mut Streams(opener), clock)
+    }
+
+    /// Read which radio answers over stream transports: the pack's identify machine on one read-path session behind
+    /// the gate of the empty session (ADR 0023). Opens exactly one line; needs no live flag and no backup directory,
+    /// builds no write-path gate and saves nothing. The [`DriverOptions`] do not affect it.
+    pub fn identify(
+        &self,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<Identity, DriverError> {
+        identify::identify(&Self::fns(), &mut Streams(opener), clock)
+    }
+
+    /// [`Driver::identify`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's USB
+    /// settings, and a pack without them fails with a `pack` error before anything is opened.
+    pub fn identify_packets(
+        &self,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<Identity, DriverError> {
+        identify::identify_packets(&Self::fns(), opener, clock)
     }
 
     /// Write `image` (or plan it, without the live flag) over stream transports. `opener` opens the line for each

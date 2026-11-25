@@ -5,6 +5,8 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::driver_pack::Identity;
+
 /// A point in time or a span, in milliseconds on the caller's monotonic clock. The machines never read a clock.
 pub type Millis = u64;
 
@@ -123,6 +125,9 @@ pub enum Outcome {
     Values(Vec<(String, Value)>),
     /// A clone write or a live set that every answer accepted.
     Completed,
+    /// An identity read: the model, and the firmware and size when the exchange tells them. Where the pack cannot
+    /// tell the firmware, it is `""`; where it cannot tell the size, it is 0.
+    Identity(Identity),
 }
 
 /// One thing the caller has to do. A call into a machine returns these in order.

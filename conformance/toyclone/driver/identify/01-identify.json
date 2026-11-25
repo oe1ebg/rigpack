@@ -1,0 +1,36 @@
+{
+ "description": "An identity read: the ident only, answered with the model code TC1A. The firmware is unknown (empty) and the size is that of the model's layout. Session 1: identify.",
+ "driver": {
+  "all_blocks": false,
+  "corrupt_at": null,
+  "expect": "ok",
+  "identity": {
+   "firmware": "",
+   "model": "TC1A",
+   "size": 1734
+  },
+  "image": null,
+  "path": "read",
+  "scenario": "identify",
+  "session": "identify"
+ },
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "at": 5,
+   "recv": "54434f4b20544331410d0a"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

@@ -2,14 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.0",
-  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
+  "x-schema-version": "0.1.1",
+  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
   "oneOf": [
     {
       "$ref": "#/$defs/report"
     },
     {
       "$ref": "#/$defs/read"
+    },
+    {
+      "$ref": "#/$defs/identify"
     },
     {
       "$ref": "#/$defs/live_get"
@@ -92,6 +95,22 @@
         },
         "value": {
           "description": "Any JSON value."
+        }
+      }
+    },
+    "identify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity"
+      ],
+      "properties": {
+        "kind": {
+          "const": "identify"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
         }
       }
     },

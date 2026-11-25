@@ -47,6 +47,8 @@ fn scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
     for v in out.values_mut() {
         v.sort_by(|a, b| a.0.cmp(&b.0));
     }
+    // the identity read has its own tests (identify.rs)
+    out.remove("identify");
     out
 }
 

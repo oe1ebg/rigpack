@@ -11,7 +11,9 @@ use crate::driver::{
     DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSession, ReadImage, Report,
     Unchanged, Written,
 };
-use crate::report::{error_json, live_report_json, live_values_json, read_json, report_json};
+use crate::report::{
+    error_json, identify_json, live_report_json, live_values_json, read_json, report_json,
+};
 use crate::{DriverError, IoError};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -90,6 +92,18 @@ fn every_kind_follows_its_definition() {
     ok("read", &r);
     assert_eq!(r["bytes"], 64);
     assert!(r.get("image").is_none());
+
+    let i = identify_json(&id());
+    assert_eq!(i["kind"], "identify");
+    assert_eq!(i["identity"]["model"], "TC-1");
+    ok("identify", &i);
+    validate_def("machine_results.schema.json", "identify", &i, "top").unwrap();
+    let mut extra = i.clone();
+    extra["extra"] = json!(1);
+    assert!(validate_def("machine_results.schema.json", "identify", &extra, "x").is_err());
+    let mut other = i;
+    other["kind"] = json!("read");
+    assert!(validate_def("machine_results.schema.json", "identify", &other, "x").is_err());
 
     let g = live_values_json(&LiveValues {
         identity: id(),

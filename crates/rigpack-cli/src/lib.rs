@@ -4,9 +4,9 @@
 //! * The file subcommands `detect`, `check`, `info`, `dump`, `diff`, `export`, `import` and `convert` call the
 //!   operations of `rigpack-codec` on the product's compiled [`Kit`]. Without `--json` they print text. With
 //!   `--json` the output is exactly the kit's result value, as `spec/schema/` defines it.
-//! * The radio subcommands `ports`, `read`, `write` and `capture decode` run through the public driver of
-//!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020). `identify` is parsed and returns
-//!   [`NOT_IMPLEMENTED`]: it waits for a driver identity read.
+//! * The radio subcommands `ports`, `identify`, `read`, `write` and `capture decode` run through the public driver of
+//!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020, ADR 0023). `identify` is the
+//!   read-only identity read: no backup folder and no write path.
 //! * `mcp` serves MCP on stdin and stdout (R14): read-only by default, with `--allow-write` also the write tier
 //!   with plan tokens (`--backup-dir DIR` is an optional override of the default backup folder). [`mcp_with`] serves on byte streams the caller gives.
 //! * A radio session is dry-run by default. A live write needs `--live`; its backup goes into
