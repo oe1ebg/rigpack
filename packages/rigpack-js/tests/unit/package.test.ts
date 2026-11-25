@@ -1,5 +1,5 @@
 // The manifests of the package and of the workspace root, pinned: private, one export, no runtime dependency, no peer,
-// no keywords, and exactly the eight pinned dev tools. Data-free.
+// no keywords, and exactly the nine pinned dev tools. Data-free.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ describe('package.json', () => {
     }
   });
 
-  it('pins exactly the eight dev tools, each to an exact version', () => {
+  it('pins exactly the nine dev tools (vite is the peer vitest requires), each to an exact version', () => {
     const dev = pkg.devDependencies as Record<string, string>;
     expect(Object.keys(dev).sort()).toEqual([
       '@eslint/js',
@@ -38,6 +38,7 @@ describe('package.json', () => {
       'json-schema-to-typescript',
       'typescript',
       'typescript-eslint',
+      'vite',
       'vitest',
     ]);
     for (const [name, version] of Object.entries(dev)) {
@@ -51,11 +52,11 @@ describe('package.json', () => {
 });
 
 describe('workspace root package.json', () => {
-  it('is private, names the pinned pnpm and holds only vite, the peer vitest requires', () => {
+  it('is private, names the pinned pnpm and holds no dependency of its own', () => {
     expect(root.private).toBe(true);
     expect(root.packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/);
     expect((root.engines as Record<string, string>).node).toBe('>=26.0.0');
-    expect(Object.keys(root.devDependencies as object)).toEqual(['vite']);
+    expect(root.devDependencies).toBeUndefined();
     expect(root.dependencies).toBeUndefined();
   });
 });
