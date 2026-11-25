@@ -43,9 +43,9 @@
 //! followed by `Configure`) has the new line settings applied before its next frame; nothing is retried.
 //!
 //! [`Driver::write`] runs the sessions over stream transports, [`Driver::write_packets`] over packet transports. Both
-//! share one rule order and one session loop, the public [`run_session`] over a [`SessionLink`] ([`StreamLink`],
-//! [`PacketLink`]); a packet receive takes at most the `in_buffer_size` of the pack's declared USB settings, and a
-//! pack without them cannot run a packet session (`pack`, before anything is opened).
+//! share one rule order and the one session core ([`step`]), with [`run_session`] as its native pump over a
+//! [`SessionLink`] ([`StreamLink`], [`PacketLink`]); a packet receive takes at most the `in_buffer_size` of the pack's
+//! declared USB settings, and a pack without them cannot run a packet session (`pack`, before anything is opened).
 //!
 //! [`Driver::live_get`] and [`Driver::live_set`] run the live items of the pack's protocol over stream transports
 //! ([`live`], ADR 0017). A live get is a read-path entry: one line, one read-path session with the pack's
@@ -81,17 +81,33 @@
 //! [`ApprovedImage`]. The backup files are named with the pack's [`rigpack_proto::GatePack::ID`]; the driver
 //! refuses an id that is not a lower-case dotted key (`pack`) before anything is opened.
 //!
-//! The generic items ([`Driver`], [`run_session`], [`pack_gate`], [`save_backup`]) hold no branch (llvm-cov counts a
+//! # The session core and its pump
+//!
+//! Every rule above is decided in the sans-IO session core ([`step`], ADR 0028): the step machines of the operations
+//! (`driver/flow.rs`), the session step machine (`driver/exchange.rs`) and the pure rules (`driver/rules.rs`). The
+//! core takes events and emits steps; it uses no file, no thread, no wall clock and no transport, and builds for
+//! wasm32 without the default features. [`Driver`], [`run_session`] and [`save_backup`] are its native pump
+//! (`driver/session.rs`): they carry out each step on an opener, a link, the injected [`Clock`] and the backup
+//! folder, and hold no rule.
+//!
+//! The generic items ([`Driver`], [`run_session`], [`pack_gate`], [`save_backup`], the constructors of [`step`]) hold
+//! no branch (llvm-cov counts a
 //! generic function by its best instantiation); the logic is in non-generic code over a table of the pack's
 //! functions.
 
 mod backup;
+mod exchange;
+mod flow;
 pub(crate) mod identify;
 pub(crate) mod link;
 pub mod live;
 mod readback;
+mod rules;
 mod search;
 pub(crate) mod session;
+pub mod step;
+#[cfg(test)]
+mod step_tests;
 #[cfg(test)]
 mod tests;
 
@@ -100,21 +116,25 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rigpack_proto::{
-    ApprovedImage, BlockPlan, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis,
-    ProtoError, Protocol, Session,
+    ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis, ProtoError,
+    Session,
 };
 use rigpack_spec::Region;
 
 use crate::error::DriverError;
 use crate::transport::{Opener, PacketOpener};
-pub use backup::SavedBackup;
-use link::{LinkOpener, Packets, Streams};
+use link::{LinkOpener, Streams};
 pub use link::{PacketLink, SessionLink, StreamLink};
 pub use live::{LivePlan, LiveReport, LiveSet, LiveValues};
+pub use rules::SavedBackup;
 pub use search::RateFound;
+use session::{pump, pump_files, PacketLines, StreamLines};
 pub use session::{run_session, SessionEnd, SessionPath};
+use step::Core;
 
-pub(crate) use session::GateFn;
+pub(crate) use exchange::GateFn;
+#[cfg(test)]
+pub(crate) use rules::{block_plan_of, check_identity, narrow_bounds, packet_size, plan};
 
 /// The reconnect attempts of the kit default options.
 pub const DEFAULT_RECONNECT_ATTEMPTS: u32 = 10;
@@ -266,6 +286,7 @@ pub(crate) type GateOf =
 type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
 /// The functions of a pack type, so the logic is not generic.
+#[derive(Clone, Copy)]
 pub(crate) struct PackFns {
     /// The pack's id ([`rigpack_proto::GatePack::ID`]): the backup files are named with it.
     pub(crate) id: &'static str,
@@ -298,21 +319,6 @@ fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
     Gate::<P>::new(GatePath::Read, &Session::default()).map(|g| Box::new(g) as GateFn)
 }
 
-/// The static bounds of `session`, each replaced by its narrowed value when `narrowed` names it. A name the static
-/// session lacks is never added.
-pub(crate) fn narrow_bounds<'a>(
-    bounds: &[(&'a str, u64)],
-    narrowed: &[(&'static str, u64)],
-) -> Vec<(&'a str, u64)> {
-    bounds
-        .iter()
-        .map(|&(name, value)| {
-            let v = narrowed.iter().find(|(n, _)| *n == name).map(|&(_, v)| v);
-            (name, v.unwrap_or(value).min(value))
-        })
-        .collect()
-}
-
 /// The gate of `path` for the pack type `P` and a run for `identity`: `Gate::<P>::new(path, &P::session(identity))`.
 /// This is the one way the kit builds a pack's gate; the gate session comes only from [`DriverPack::session`]. A
 /// write session narrows the bounds of the same session ([`DriverPack::announced`]).
@@ -330,7 +336,7 @@ fn narrowed_gate<P: DriverPack>(
     narrowed: &[(&'static str, u64)],
 ) -> Result<Gate<P>, ProtoError> {
     let session = P::session(identity);
-    let bounds = narrow_bounds(session.bounds, narrowed);
+    let bounds = rules::narrow_bounds(session.bounds, narrowed);
     Gate::<P>::new(
         path,
         &Session {
@@ -352,13 +358,14 @@ fn gate_of<P: DriverPack + 'static>(
 /// Save `backup`, the image of a radio of `identity`, in `dir` under the backup rules: `<P::ID>-<sha256>.img` and a
 /// JSON sidecar, both flushed; an equal existing file is kept, a different one is never overwritten
 /// (`backup-exists-different`); an id that is not a lower-case dotted key is refused (`pack`). This is the only way
-/// to a [`SavedBackup`], which a write-path [`run_session`] needs.
+/// to a [`SavedBackup`], which a write-path [`run_session`] needs. The core names and fills the files
+/// ([`flow::save`]); this pump stores them.
 pub fn save_backup<P: DriverPack>(
     dir: &Path,
     identity: &Identity,
     backup: &[u8],
 ) -> Result<SavedBackup, DriverError> {
-    backup::save(dir, P::ID, identity, backup)
+    pump_files(Core::new(flow::save(dir, P::ID, identity, backup)))
 }
 
 /// The static session bounds of the pack type for `identity`.
@@ -368,20 +375,6 @@ fn bounds_of<P: DriverPack>(identity: &Identity) -> Vec<(String, u64)> {
         .iter()
         .map(|&(name, value)| (name.to_string(), value))
         .collect()
-}
-
-/// The receive size of a packet session: the `in_buffer_size` of the USB settings of `protocol`.
-pub(crate) fn packet_size(protocol: &str) -> Result<usize, DriverError> {
-    protocol_of(protocol)
-        .and_then(|p| {
-            p.usb()
-                .map(|u| u.in_buffer_size)
-                .ok_or_else(|| ProtoError::Spec {
-                    step: "usb".to_string(),
-                    message: "a packet session needs the pack's usb settings".to_string(),
-                })
-        })
-        .map_err(DriverError::Pack)
 }
 
 /// The image policy of the pack type, applied.
@@ -473,7 +466,7 @@ impl<P: DriverPack + 'static> Driver<P> {
     }
 
     /// Write `image` (or plan it, without the live flag) over packet transports, with the same rules and the same
-    /// session loop as [`Driver::write`]. `opener` opens the device for each session and finds it again for the
+    /// session core as [`Driver::write`]. `opener` opens the device for each session and finds it again for the
     /// read-back; a receive takes at most the `in_buffer_size` of the pack's USB settings. A pack without USB
     /// settings fails with a `pack` error before anything is opened.
     pub fn write_packets(
@@ -494,13 +487,13 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        read_image(
-            &Self::fns(),
-            &self.options,
-            identity,
-            &mut Streams(opener),
-            clock,
-        )
+        let core = Core::new(flow::read(
+            Self::fns(),
+            self.options.clone(),
+            identity.clone(),
+            None,
+        ));
+        pump(core, &mut StreamLines(&mut Streams(opener)), clock)
     }
 
     /// [`Driver::read`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's USB
@@ -537,9 +530,10 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<LiveReport, DriverError> {
+        let options = &self.options;
         live::set(
             &Self::fns(),
-            &self.options,
+            options,
             identity,
             pairs,
             &mut Streams(opener),
@@ -548,7 +542,7 @@ impl<P: DriverPack + 'static> Driver<P> {
     }
 }
 
-/// The packet read: the receive size from the pack's USB settings, then [`read_image`].
+/// The packet read: the core's packet read over the devices of `opener`.
 pub(crate) fn read_packets(
     pack: &PackFns,
     options: &DriverOptions,
@@ -556,48 +550,12 @@ pub(crate) fn read_packets(
     opener: &mut dyn PacketOpener,
     clock: &mut dyn Clock,
 ) -> Result<ReadImage, DriverError> {
-    let max_len = packet_size(pack.protocol)?;
-    let mut packets = Packets { opener, max_len };
-    read_image(pack, options, identity, &mut packets, clock)
+    let core = Core::new(flow::read_packets(*pack, options.clone(), identity.clone()));
+    pump(core, &mut PacketLines(opener), clock)
 }
 
-/// The read entry: the id, the backup directory, one read-path session, the identity read, the save.
-pub(crate) fn read_image(
-    pack: &PackFns,
-    options: &DriverOptions,
-    identity: &Identity,
-    opener: &mut dyn LinkOpener,
-    clock: &mut dyn Clock,
-) -> Result<ReadImage, DriverError> {
-    backup::check_id(pack.id)?;
-    let dir = backup_dir(options)?;
-    let mut link = opener.open_link().map_err(DriverError::Io)?;
-    let image = session::read(pack, identity, &mut *link, clock, "read")?;
-    let radio = (pack.identity)(&image).ok_or(DriverError::BackupUnknown)?;
-    check_model(identity, &radio)?;
-    check_size(identity, &radio, image.len())?;
-    let (backup, sidecar, sha256) = backup::save(dir, pack.id, &radio, &image)?.into_parts();
-    Ok(ReadImage {
-        identity: radio,
-        image,
-        backup,
-        sidecar,
-        sha256,
-    })
-}
-
-/// The backup directory of the options, when it exists (`backup-dir-missing`).
-fn backup_dir(options: &DriverOptions) -> Result<&Path, DriverError> {
-    options
-        .backup_dir
-        .as_deref()
-        .filter(|d| d.is_dir())
-        .ok_or_else(|| DriverError::BackupDirMissing {
-            path: options.backup_dir.clone(),
-        })
-}
-
-/// The packet entry point: the receive size from the pack's USB settings, then the rule order of [`run`].
+/// The packet write: the core's packet write (the receive size from the pack's USB settings, then the rule order of
+/// [`run`]) over the devices of `opener`.
 pub(crate) fn run_packets(
     pack: &PackFns,
     options: &DriverOptions,
@@ -605,12 +563,11 @@ pub(crate) fn run_packets(
     opener: &mut dyn PacketOpener,
     clock: &mut dyn Clock,
 ) -> Result<Report, DriverError> {
-    let max_len = packet_size(pack.protocol)?;
-    let mut packets = Packets { opener, max_len };
-    run(pack, options, image, &mut packets, clock)
+    let core = Core::new(flow::write_packets(*pack, options.clone(), image));
+    pump(core, &mut PacketLines(opener), clock)
 }
 
-/// Steps 1 to 3, then the live write.
+/// The write: the core's write (steps 1 to 10) over the lines of `opener`.
 pub(crate) fn run(
     pack: &PackFns,
     options: &DriverOptions,
@@ -618,192 +575,6 @@ pub(crate) fn run(
     opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
 ) -> Result<Report, DriverError> {
-    backup::check_id(pack.id)?;
-    let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
-    if image.len() != identity.size {
-        return Err(DriverError::ImageSizePlan {
-            model: identity.model,
-            image: image.len(),
-            plan: identity.size,
-        });
-    }
-    let dir = options.backup_dir.as_deref().filter(|d| d.is_dir());
-    let missing: Vec<&'static str> = [
-        (!options.live).then_some("live flag"),
-        dir.is_none().then_some("backup directory"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let block_plan = block_plan_of(pack.protocol)?;
-    match (options.live, dir) {
-        (false, _) => Ok(Report::DryRun(plan(
-            &block_plan,
-            identity,
-            image.len(),
-            missing,
-            options.all_blocks,
-        ))),
-        (true, None) => Err(DriverError::BackupDirMissing {
-            path: options.backup_dir.clone(),
-        }),
-        (true, Some(dir)) => {
-            let live = Live {
-                pack,
-                options,
-                dir,
-                block_plan: &block_plan,
-            };
-            live.write(identity, image, opener, clock)
-        }
-    }
-}
-
-/// The pack's `protocol.json`, parsed.
-pub(crate) fn protocol_of(text: &str) -> Result<Protocol, ProtoError> {
-    serde_json::from_str(text)
-        .map_err(|e| ProtoError::Spec {
-            step: "protocol.json".to_string(),
-            message: e.to_string(),
-        })
-        .and_then(|v| Protocol::from_value(&v))
-}
-
-/// The block plan of the pack's `protocol.json`.
-pub(crate) fn block_plan_of(protocol: &str) -> Result<BlockPlan, DriverError> {
-    protocol_of(protocol)
-        .and_then(|p| p.block_plan().cloned())
-        .map_err(DriverError::Pack)
-}
-
-/// The dry-run plan: the block counts come from the pack's plan. The backup is unknown, so the write session counts
-/// every write block, the most a partial write may send.
-pub(crate) fn plan(
-    block_plan: &BlockPlan,
-    identity: Identity,
-    image_size: usize,
-    missing: Vec<&'static str>,
-    all_blocks: bool,
-) -> DryRunPlan {
-    let (read, write) = (block_plan.read.len(), block_plan.write.len());
-    let session = |name, path, write_blocks| PlannedSession {
-        name,
-        path,
-        read_blocks: read,
-        write_blocks,
-    };
-    DryRunPlan {
-        identity,
-        image_size,
-        sessions: vec![
-            session("backup", GatePath::Read, 0),
-            session("write", GatePath::Write, write),
-            session("read-back", GatePath::Read, 0),
-        ],
-        missing,
-        partial_write: block_plan.partial_write & !all_blocks,
-    }
-}
-
-/// Step 5: the backup's identity against the image's.
-pub(crate) fn check_identity(
-    image: &Identity,
-    backup: Option<Identity>,
-    backup_len: usize,
-) -> Result<(), DriverError> {
-    let radio = backup.ok_or(DriverError::BackupUnknown)?;
-    check_model(image, &radio)?;
-    if radio.firmware != image.firmware {
-        return Err(DriverError::FirmwareMismatch {
-            radio: radio.firmware,
-            image: image.firmware.clone(),
-        });
-    }
-    check_size(image, &radio, backup_len)
-}
-
-/// The radio's model against the expected one.
-fn check_model(expected: &Identity, radio: &Identity) -> Result<(), DriverError> {
-    if radio.model == expected.model {
-        Ok(())
-    } else {
-        Err(DriverError::ModelMismatch {
-            radio: radio.model.clone(),
-            image: expected.model.clone(),
-        })
-    }
-}
-
-/// The length read and the radio's size against the expected size.
-fn check_size(expected: &Identity, radio: &Identity, len: usize) -> Result<(), DriverError> {
-    match [len, radio.size].into_iter().find(|&s| s != expected.size) {
-        Some(radio) => Err(DriverError::SizeMismatch {
-            radio,
-            image: expected.size,
-        }),
-        None => Ok(()),
-    }
-}
-
-/// A live write whose preconditions hold.
-struct Live<'a> {
-    pack: &'a PackFns,
-    options: &'a DriverOptions,
-    dir: &'a Path,
-    /// The pack's block plan: it picks the blocks the write sends.
-    block_plan: &'a BlockPlan,
-}
-
-impl Live<'_> {
-    /// Steps 4 to 10.
-    fn write(
-        &self,
-        identity: Identity,
-        image: Vec<u8>,
-        opener: &mut dyn LinkOpener,
-        clock: &mut dyn Clock,
-    ) -> Result<Report, DriverError> {
-        let pack = self.pack;
-        let mut link = opener.open_link().map_err(DriverError::Io)?;
-        let backup = session::read(pack, &identity, &mut *link, clock, "backup")?;
-        check_identity(&identity, (pack.identity)(&backup), backup.len())?;
-        let saved = backup::save(self.dir, pack.id, &identity, &backup)?;
-        let approved = (pack.approve)(&backup, image)?;
-        let approved = match self.options.all_blocks {
-            true => approved.all_blocks(),
-            false => approved,
-        };
-        let blocks = self.block_plan.write_blocks(&approved).len();
-        // partial mode with nothing to write: stop after the approval, before any further line or the write factory
-        let partial = self.block_plan.partial_write & !approved.is_all_blocks();
-        if partial & (blocks == 0) & (approved.image() == approved.backup()) {
-            let (backup, sidecar, sha256) = saved.into_parts();
-            return Ok(Report::Unchanged(Unchanged {
-                identity,
-                backup,
-                sidecar,
-                sha256,
-            }));
-        }
-        let expected = approved.image().to_vec();
-        let mut link = opener.open_link().map_err(DriverError::Io)?;
-        session::write(pack, &identity, approved, &mut *link, clock, &saved)?;
-        let (mut link, attempts) = session::reconnect(
-            opener,
-            clock,
-            self.options.reconnect_attempts,
-            self.options.reconnect_delay_ms,
-        )?;
-        let read = session::read(pack, &identity, &mut *link, clock, "read-back")?;
-        readback::compare(&expected, &read, (pack.regions)(&identity))?;
-        let (backup, sidecar, sha256) = saved.into_parts();
-        Ok(Report::Written(Written {
-            identity,
-            backup,
-            sidecar,
-            sha256,
-            reconnect_attempts: attempts,
-            blocks_written: blocks,
-        }))
-    }
+    let core = Core::new(flow::write(*pack, options.clone(), image, None));
+    pump(core, &mut StreamLines(opener), clock)
 }

@@ -1,5 +1,5 @@
-//! The links of a session: [`SessionLink`], what the one session loop ([`super::run_session`]) uses, its two public
-//! adapters [`StreamLink`] and [`PacketLink`], and the openers that hand them out to the driver.
+//! The links of a session: [`SessionLink`], what the pump of the session core ([`super::run_session`]) uses, its two
+//! public adapters [`StreamLink`] and [`PacketLink`], and the openers that hand them out to the driver.
 //!
 //! * A stream receive waits until the machine's deadline on the transport's clock and returns whatever bytes arrived.
 //! * A packet receive asks for one packet, waiting at most the time left to the machine's deadline, into a buffer of

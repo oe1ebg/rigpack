@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# the serial transport (serialport). On by default; the session core and the driver build without it (wasm32)
+default = ["serial"]
+serial = ["dep:serialport"]
 # integration tier (SPEC R16): the toyclone sequences over the fakes, through a test-only harness
 integration = []
 # the USB packet transport (ADR 0013). Off by default: the default build does not depend on nusb
@@ -20,7 +23,7 @@ rigpack-codec = { path = "../rigpack-codec" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-serialport.workspace = true
+serialport = { workspace = true, optional = true }
 nusb = { workspace = true, optional = true }
 
 [dev-dependencies]

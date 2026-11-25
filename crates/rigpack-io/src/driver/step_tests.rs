@@ -1,0 +1,831 @@
+//! The session core driven by hand (SPEC G3, R10; ADR 0028): no transport, no file, no clock. A test-side hand answers
+//! every step from the toyclone fake radio and records the steps in order.
+
+use std::path::{Path, PathBuf};
+
+use rigpack_pack_toyclone::fake_radio::FakeRadio;
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toypacket::gate::TpGate;
+use rigpack_proto::{DriverPack, GatePack, GatePath, Millis};
+
+use super::step::{self, Core, Event, Output, Step};
+use crate::tests::bench::{edited, held};
+use crate::{Control, DriverError, DriverOptions, IoError};
+
+/// The test-side answers: the fake radio, a virtual clock, the folder answer and the steps in order.
+struct Hand {
+    radio: FakeRadio,
+    now: Millis,
+    pending: Option<Vec<u8>>,
+    folder: bool,
+    log: Vec<String>,
+    stored: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl Hand {
+    fn new() -> Hand {
+        Hand {
+            radio: FakeRadio::new(held()),
+            now: 0,
+            pending: None,
+            folder: true,
+            log: Vec::new(),
+            stored: Vec::new(),
+        }
+    }
+
+    fn answer(&mut self, step: Step) -> Event {
+        match step {
+            Step::Folder(_) => {
+                self.log.push("folder".into());
+                Event::Folder {
+                    usable: self.folder,
+                }
+            }
+            Step::Open { .. } => {
+                self.log.push("open".into());
+                Event::Opened
+            }
+            Step::Sleep(ms) => {
+                self.log.push(format!("sleep {ms}"));
+                self.now += ms;
+                Event::Slept
+            }
+            Step::Clock => {
+                self.log.push("clock".into());
+                Event::Tick { now: self.now }
+            }
+            Step::Send { frame, not_before } => {
+                let path = match frame.path() {
+                    GatePath::Read => "read",
+                    GatePath::Write => "write",
+                };
+                self.log.push(format!("send {path} {}", frame.entry()));
+                self.now = self.now.max(not_before);
+                self.pending = self.radio.answer(frame.bytes());
+                Event::Sent { now: self.now }
+            }
+            Step::Receive { deadline } => {
+                self.log.push("receive".into());
+                match self.pending.take() {
+                    Some(bytes) => Event::Received {
+                        bytes,
+                        now: self.now,
+                    },
+                    None => {
+                        self.now = self.now.max(deadline);
+                        Event::Failed(IoError::Timeout)
+                    }
+                }
+            }
+            Step::Map(_) => {
+                self.log.push("map".into());
+                Event::Requests(Vec::new())
+            }
+            Step::Control(control) => {
+                self.log.push("control".into());
+                if let Control::Line(settings) = control.into_control() {
+                    self.radio.set_line_rate(settings.rate);
+                }
+                Event::Applied
+            }
+            Step::Vendor(request) => {
+                self.log.push(format!("vendor {}", request.entry()));
+                Event::Applied
+            }
+            Step::Store { path, bytes } => {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let kind = name.rsplit('.').next().unwrap().to_string();
+                self.log.push(format!("store {kind}"));
+                self.stored.push((path, bytes));
+                Event::Stored
+            }
+            Step::Progress(p) => {
+                self.log.push(format!("progress {}", p.session));
+                Event::Noted
+            }
+        }
+    }
+
+    /// Drive `core` to its end.
+    fn drive<T>(&mut self, core: &mut Core<'_, T>) -> Result<T, DriverError> {
+        let mut output = core.start();
+        loop {
+            match output {
+                Output::End(result) => return result,
+                Output::Step(step) => output = core.step(self.answer(step)),
+            }
+        }
+    }
+}
+
+fn tc1a() -> rigpack_proto::Identity {
+    TcGate::identity(&held()).unwrap()
+}
+
+fn live(dir: &Path) -> DriverOptions {
+    DriverOptions {
+        live: true,
+        backup_dir: Some(dir.to_path_buf()),
+        ..DriverOptions::default()
+    }
+}
+
+/// The labels of a read session of the toyclone image after `open`, with its progress named `name`.
+fn read_session(name: &str) -> Vec<String> {
+    let mut v: Vec<String> = ["clock", "map", "control", "send read rd_ident", "receive"]
+        .map(String::from)
+        .to_vec();
+    for _ in 0..7 {
+        v.extend([
+            "send read rd_block".to_string(),
+            "receive".to_string(),
+            format!("progress {name}"),
+        ]);
+    }
+    v
+}
+
+/// The labels of a live-get or live-set session of one key after `open`.
+fn live_session(send: &str, name: &str) -> Vec<String> {
+    ["clock", "map", "control", send, "receive"]
+        .map(String::from)
+        .into_iter()
+        .chain([format!("progress {name}")])
+        .collect()
+}
+
+fn labels(parts: &[&[String]]) -> Vec<String> {
+    parts.concat()
+}
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+#[test]
+fn an_identify_driven_by_hand_emits_its_steps_in_order() {
+    let mut h = Hand::new();
+    let id = h.drive(&mut step::identify::<TcGate>()).unwrap();
+    assert_eq!(id.model, "TC1A");
+    assert_eq!(
+        h.log,
+        [
+            "open",
+            "clock",
+            "map",
+            "control",
+            "send read rd_ident",
+            "receive"
+        ]
+    );
+    assert!(h.stored.is_empty());
+}
+
+#[test]
+fn a_read_driven_by_hand_emits_its_steps_in_order_and_stores_the_backup_files() {
+    let mut h = Hand::new();
+    let dir = Path::new("/nowhere/at/all");
+    let r = h
+        .drive(&mut step::read::<TcGate>(&live(dir), &tc1a()))
+        .unwrap();
+    assert_eq!(
+        h.log,
+        labels(&[
+            &s(&["folder", "open"]),
+            &read_session("read"),
+            &s(&["store img", "store json"]),
+        ])
+    );
+    let sha = rigpack_codec::format::walker::sha256_hex(&held());
+    assert_eq!(r.image, held());
+    assert_eq!(r.sha256, sha);
+    assert_eq!(r.backup, dir.join(format!("{}-{sha}.img", TcGate::ID)));
+    assert_eq!(h.stored[0], (r.backup.clone(), held()));
+    assert_eq!(h.stored[1].0, r.sidecar);
+    let meta: serde_json::Value = serde_json::from_slice(&h.stored[1].1).unwrap();
+    assert_eq!(meta["sha256"], serde_json::json!(sha));
+    assert_eq!(meta["size"], serde_json::json!(held().len()));
+}
+
+#[test]
+fn a_live_set_driven_by_hand_stores_the_backup_and_the_record_before_any_write_path_frame() {
+    let mut h = Hand::new();
+    let pairs = [("volume", serde_json::json!(7))];
+    let dir = Path::new("/nowhere");
+    let r = h
+        .drive(&mut step::live_set::<TcGate>(&live(dir), &tc1a(), &pairs))
+        .unwrap();
+    assert!(matches!(r, super::LiveReport::Set(_)));
+    assert_eq!(
+        h.log,
+        labels(&[
+            &s(&["folder", "open"]),
+            &read_session("backup"),
+            &s(&["store img", "store json", "open"]),
+            &live_session("send read rd_live_get", "live-get"),
+            &s(&["store json", "open"]),
+            &live_session("send write wr_volume", "live-set"),
+            &s(&["open"]),
+            &live_session("send read rd_live_get", "live-read-back"),
+        ])
+    );
+    assert_eq!(h.radio.live_value("volume"), Some("7"));
+}
+
+#[test]
+fn the_other_entries_run_on_the_core_too() {
+    // a dry run asks for nothing but the folder
+    let mut h = Hand::new();
+    let options = DriverOptions {
+        backup_dir: Some(PathBuf::from("/f")),
+        ..DriverOptions::default()
+    };
+    let r = h
+        .drive(&mut step::write::<TcGate>(&options, held()))
+        .unwrap();
+    assert!(matches!(r, super::Report::DryRun(_)));
+    assert_eq!(h.log, ["folder"]);
+    let mut h = Hand::new();
+    // the packet write takes the receive size first, then checks the image (a toyclone image is unknown here)
+    let e = h
+        .drive(&mut step::write_packets::<TpGate>(&options, held()))
+        .unwrap_err();
+    assert_eq!(e.code(), "image-unknown", "{e}");
+    assert!(h.log.is_empty());
+    // the packet entries of a pack with usb settings: the receive size goes with every open
+    let mut h = Hand::new();
+    assert_eq!(
+        h.drive(&mut step::identify_packets::<TcGate>())
+            .unwrap()
+            .model,
+        "TC1A"
+    );
+    let r = h
+        .drive(&mut step::read_packets::<TcGate>(&options, &tc1a()))
+        .unwrap();
+    assert_eq!(r.image, held());
+    let mut core = step::identify_packets::<TcGate>();
+    assert!(matches!(core.start(), Output::Step(Step::Open { receive: Some(n) }) if n > 0));
+    // a live get and the rate search
+    let mut h = Hand::new();
+    let got = h
+        .drive(&mut step::live_get::<TcGate>(&tc1a(), &["squelch"]))
+        .unwrap();
+    assert_eq!(
+        got.values,
+        vec![("squelch".to_string(), serde_json::json!(2))]
+    );
+    let mut h = Hand::new();
+    let found = h.drive(&mut step::search_rate::<TcGate>()).unwrap();
+    assert_eq!((found.rate, found.candidate, found.attempt), (19200, 1, 1));
+    assert_eq!(h.log[..3], ["open", "map", "control"]);
+}
+
+#[test]
+fn an_event_that_does_not_answer_the_pending_step_ends_the_run_with_io() {
+    // before the first output, and after it
+    let mut core = step::identify::<TcGate>();
+    assert!(matches!(
+        core.step(Event::Opened),
+        Output::End(Err(DriverError::Io(_)))
+    ));
+    let mut core = step::identify::<TcGate>();
+    assert!(matches!(core.start(), Output::Step(Step::Open { .. })));
+    assert!(matches!(core.start(), Output::End(Err(DriverError::Io(_)))));
+    // after its end the core emits nothing more
+    for event in [Event::Opened, Event::Noted] {
+        match core.step(event) {
+            Output::End(Err(e)) => assert_eq!(e.code(), "io"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Drive `core` by hand until `at` matches a step, answer that step with `wrong`, and return the end.
+fn wrong_at<T: std::fmt::Debug>(
+    mut core: Core<'_, T>,
+    hand: &mut Hand,
+    at: fn(&Step) -> bool,
+    wrong: Event,
+) -> DriverError {
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::Step(step) if at(&step) => break,
+            Output::Step(step) => output = core.step(hand.answer(step)),
+            Output::End(end) => panic!("ended before the step: {end:?}"),
+        }
+    }
+    let e = match core.step(wrong) {
+        Output::End(Err(e)) => e,
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(
+        core.step(Event::Noted),
+        Output::End(Err(DriverError::Io(_)))
+    ));
+    e
+}
+
+#[test]
+fn every_step_refuses_an_answer_of_another_step() {
+    let dir = Path::new("/f");
+    let backup = Some(dir.to_path_buf());
+    let all = DriverOptions {
+        live: true,
+        backup_dir: backup,
+        reconnect_attempts: 2,
+        reconnect_delay_ms: 5,
+        all_blocks: true,
+    };
+    let cases: Vec<(&str, DriverError)> = vec![
+        (
+            "folder",
+            wrong_at(
+                step::read::<TcGate>(&all, &tc1a()),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Folder(_)),
+                Event::Opened,
+            ),
+        ),
+        (
+            "open",
+            wrong_at(
+                step::identify::<TcGate>(),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Open { .. }),
+                Event::Slept,
+            ),
+        ),
+        (
+            "clock",
+            wrong_at(
+                step::identify::<TcGate>(),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Clock),
+                Event::Opened,
+            ),
+        ),
+        (
+            "store",
+            wrong_at(
+                step::read::<TcGate>(&all, &tc1a()),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Store { .. }),
+                Event::Applied,
+            ),
+        ),
+        (
+            "map",
+            wrong_at(
+                step::search_rate::<TcGate>(),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Map(_)),
+                Event::Stored,
+            ),
+        ),
+        (
+            "control",
+            wrong_at(
+                step::search_rate::<TcGate>(),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Control(_)),
+                Event::Stored,
+            ),
+        ),
+        (
+            "sleep",
+            wrong_at(
+                step::write::<TcGate>(&all, held()),
+                &mut Hand::new(),
+                |s| matches!(s, Step::Sleep(_)),
+                Event::Opened,
+            ),
+        ),
+    ];
+    for (name, e) in cases {
+        assert_eq!(e.code(), "io", "{name}: {e}");
+        assert!(e.to_string().contains("does not answer"), "{name}: {e}");
+    }
+    // the reconnect attempt: an answer that is neither an open nor a failure
+    let mut h = Hand::new();
+    let mut core = step::write::<TcGate>(&all, held());
+    let mut output = core.start();
+    let mut slept = false;
+    let e = loop {
+        match output {
+            Output::Step(Step::Sleep(ms)) => {
+                slept = true;
+                output = core.step(h.answer(Step::Sleep(ms)));
+            }
+            Output::Step(Step::Open { .. }) if slept => match core.step(Event::Slept) {
+                Output::End(Err(e)) => break e,
+                other => panic!("{other:?}"),
+            },
+            Output::Step(step) => output = core.step(h.answer(step)),
+            Output::End(end) => panic!("{end:?}"),
+        }
+    };
+    assert_eq!(e.code(), "io", "{e}");
+}
+
+#[test]
+fn a_disconnect_event_counts_as_a_failed_link() {
+    let mut core = step::identify::<TcGate>();
+    assert!(matches!(core.start(), Output::Step(Step::Open { .. })));
+    match core.step(Event::Disconnected) {
+        Output::End(Err(DriverError::Io(IoError::Disconnected))) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Drive a live write by hand until its first store; return the core, the hand and the store step.
+fn until_store(options: &DriverOptions, nth: usize) -> (Core<'static, super::Report>, Hand) {
+    let mut h = Hand::new();
+    let mut core = step::write::<TcGate>(options, edited());
+    let mut output = core.start();
+    let mut seen = 0;
+    loop {
+        match output {
+            Output::Step(Step::Store { .. }) if seen == nth => return (core, h),
+            Output::Step(step) => {
+                seen += usize::from(matches!(step, Step::Store { .. }));
+                output = core.step(h.answer(step));
+            }
+            Output::End(end) => panic!("{end:?}"),
+        }
+    }
+}
+
+#[test]
+fn no_write_path_frame_comes_before_both_backup_files_are_confirmed() {
+    let options = live(Path::new("/f"));
+    for nth in [0, 1] {
+        // withheld: up to the pending store, every frame was on the read path
+        let (_, h) = until_store(&options, nth);
+        assert!(h.log.iter().any(|l| l.starts_with("send read")));
+        assert!(
+            !h.log.iter().any(|l| l.starts_with("send write")),
+            "{:?}",
+            h.log
+        );
+        // a store failure instead: the run ends with the backup code, and nothing more is emitted
+        for (failure, code) in [
+            (
+                super::step::StoreFailure::Different,
+                "backup-exists-different",
+            ),
+            (
+                super::step::StoreFailure::Io(std::io::Error::other("full")),
+                "backup-io",
+            ),
+        ] {
+            let (mut core, _) = until_store(&options, nth);
+            match core.step(Event::StoreFailed(failure)) {
+                Output::End(Err(e)) => assert_eq!(e.code(), code, "{e}"),
+                other => panic!("{other:?}"),
+            }
+            assert!(matches!(core.step(Event::Stored), Output::End(Err(_))));
+        }
+    }
+    // confirmed: the write-path frames follow the second store
+    let (mut core, mut h) = until_store(&options, 1);
+    let stores = h.log.len();
+    let mut output = core.step(Event::Stored);
+    let r = loop {
+        match output {
+            Output::Step(step) => output = core.step(h.answer(step)),
+            Output::End(end) => break end,
+        }
+    };
+    assert!(matches!(r, Ok(super::Report::Written(_))), "{r:?}");
+    let first_write = h
+        .log
+        .iter()
+        .position(|l| l.starts_with("send write"))
+        .unwrap();
+    assert!(first_write > stores);
+}
+
+#[test]
+fn an_unusable_backup_folder_ends_the_run_before_any_open() {
+    let options = live(Path::new("/f"));
+    let pairs = [("volume", serde_json::json!(7))];
+    let mut h = Hand::new();
+    h.folder = false;
+    let errors = [
+        h.drive(&mut step::write::<TcGate>(&options, edited()))
+            .unwrap_err(),
+        h.drive(&mut step::read::<TcGate>(&options, &tc1a()))
+            .unwrap_err(),
+        h.drive(&mut step::live_set::<TcGate>(&options, &tc1a(), &pairs))
+            .unwrap_err(),
+    ];
+    for e in errors {
+        assert_eq!(e.code(), "backup-dir-missing", "{e}");
+    }
+    assert_eq!(h.log, ["folder", "folder", "folder"]);
+}
+
+/// A machine that answers with the batches of its script, in order, and a disconnect with `on_disconnect`.
+struct Scripted {
+    batches: std::collections::VecDeque<Vec<rigpack_proto::Action>>,
+    on_disconnect: Vec<rigpack_proto::Action>,
+}
+
+impl Scripted {
+    fn new(
+        batches: Vec<Vec<rigpack_proto::Action>>,
+        on_disconnect: Vec<rigpack_proto::Action>,
+    ) -> Scripted {
+        Scripted {
+            batches: batches.into(),
+            on_disconnect,
+        }
+    }
+
+    fn next(&mut self) -> Vec<rigpack_proto::Action> {
+        self.batches.pop_front().unwrap_or_default()
+    }
+}
+
+impl rigpack_proto::Machine for Scripted {
+    fn start(&mut self, _: Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+    fn feed(&mut self, _: &[u8], _: Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+    fn tick(&mut self, _: Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        self.on_disconnect.clone()
+    }
+}
+
+/// The toyclone line settings at its declared rate, or at `rate`.
+fn line(rate: Option<u32>) -> rigpack_proto::TransportSettings {
+    let declared = super::rules::protocol_of(TcGate::PROTOCOL)
+        .unwrap()
+        .transport
+        .unwrap();
+    rigpack_proto::TransportSettings {
+        rate: rate.unwrap_or(declared.rate),
+        ..declared
+    }
+}
+
+const ASK: &[u8] = b"TC?\r\n";
+
+/// The outputs of a read-path session of `machine`, answered by hand with `answer`, to its end.
+fn session_outputs(
+    machine: &mut Scripted,
+    path: super::SessionPath<'_>,
+    mut answer: impl FnMut(&Step) -> Event,
+) -> (Vec<String>, Result<super::SessionEnd, DriverError>) {
+    let mut core = step::session::<TcGate>("test", path, &tc1a(), machine);
+    let mut log = Vec::new();
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::Step(step) => {
+                log.push(
+                    format!("{step:?}")
+                        .split([' ', '(', '{'])
+                        .next()
+                        .unwrap()
+                        .to_string(),
+                );
+                output = core.step(answer(&step));
+            }
+            Output::End(end) => return (log, end),
+        }
+    }
+}
+
+fn tick(_: &Step) -> Event {
+    Event::Tick { now: 0 }
+}
+
+#[test]
+fn a_refused_frame_vendor_request_or_rate_ends_the_session_before_anything_of_its_batch() {
+    use rigpack_proto::Action::{Configure, Send, Wait};
+    // a refused frame after an admitted one: neither is emitted
+    let mut m = Scripted::new(
+        vec![vec![Send(ASK.to_vec()), Send(b"ZZ\r\n".to_vec()), Wait(5)]],
+        vec![],
+    );
+    let (log, end) = session_outputs(&mut m, super::SessionPath::Read, tick);
+    assert_eq!(end.unwrap_err().code(), "gate-refused");
+    assert_eq!(log, ["Clock"]);
+    // an undeclared rate: nothing of the batch, not even the frame before it
+    let mut m = Scripted::new(
+        vec![vec![
+            Send(ASK.to_vec()),
+            Configure(line(Some(12345))),
+            Wait(5),
+        ]],
+        vec![],
+    );
+    let (log, end) = session_outputs(&mut m, super::SessionPath::Read, tick);
+    assert_eq!(end.unwrap_err().code(), "configure-rate");
+    assert_eq!(log, ["Clock"]);
+    // a vendor request of the line setting that the gate refuses: nothing of the batch is emitted
+    let mut m = Scripted::new(
+        vec![vec![Configure(line(None)), Send(ASK.to_vec()), Wait(5)]],
+        vec![],
+    );
+    let (log, end) = session_outputs(&mut m, super::SessionPath::Read, |step| match step {
+        Step::Map(_) => {
+            Event::Requests(vec![rigpack_proto::VendorRequest::out(0xee, 1, 2, vec![3])])
+        }
+        _ => Event::Tick { now: 0 },
+    });
+    assert_eq!(end.unwrap_err().code(), "gate-refused");
+    assert_eq!(log, ["Clock", "Map"]);
+}
+
+#[test]
+fn after_a_disconnect_no_frame_follows_and_the_codes_stay() {
+    use rigpack_proto::Action::{Send, Wait};
+    let failure = rigpack_proto::Failure {
+        reason: rigpack_proto::Reason::Disconnected,
+        step: "s".into(),
+        address: None,
+        key: None,
+    };
+    let batch = || {
+        vec![
+            vec![Send(ASK.to_vec()), Wait(5)],
+            vec![Send(ASK.to_vec()), Wait(9)],
+        ]
+    };
+    let on_send = |step: &Step| match step {
+        Step::Clock => Event::Tick { now: 0 },
+        _ => Event::Disconnected,
+    };
+    // the read path: a machine that answers with its failure, and one that answers with frames
+    let mut m = Scripted::new(
+        batch(),
+        vec![rigpack_proto::Action::Failed(failure.clone())],
+    );
+    let (log, end) = session_outputs(&mut m, super::SessionPath::Read, on_send);
+    assert_eq!(end.unwrap_err().code(), "machine-failed");
+    assert_eq!(log, ["Clock", "Send"]);
+    let mut m = Scripted::new(batch(), vec![Send(ASK.to_vec()), Wait(1)]);
+    let (log, end) = session_outputs(&mut m, super::SessionPath::Read, on_send);
+    assert_eq!(end.unwrap_err().code(), "send-after-disconnect");
+    assert_eq!(log, ["Clock", "Send"]);
+    // the write path, with a backup the core saved (answered by hand, no file)
+    let mut h = Hand::new();
+    let saved = h
+        .drive(&mut Core::new(super::flow::save(
+            Path::new("/f"),
+            TcGate::ID,
+            &tc1a(),
+            &held(),
+        )))
+        .unwrap();
+    assert_eq!(h.log, ["store img", "store json"]);
+    let mut m = Scripted::new(batch(), vec![Send(ASK.to_vec()), Wait(1)]);
+    let (log, end) = session_outputs(
+        &mut m,
+        super::SessionPath::Write(&saved),
+        |step| match step {
+            Step::Receive { .. } => Event::Disconnected,
+            Step::Send { .. } => Event::Sent { now: 1 },
+            _ => Event::Tick { now: 0 },
+        },
+    );
+    assert_eq!(end.unwrap_err().code(), "write-disconnected");
+    assert_eq!(log, ["Clock", "Send", "Receive"]);
+}
+
+#[test]
+fn the_core_files_use_no_file_thread_wall_clock_or_transport() {
+    let core = [
+        ("step.rs", include_str!("step.rs")),
+        ("flow.rs", include_str!("flow.rs")),
+        ("exchange.rs", include_str!("exchange.rs")),
+        ("rules.rs", include_str!("rules.rs")),
+        ("readback.rs", include_str!("readback.rs")),
+    ];
+    let words = [
+        "std::fs",
+        "std::thread",
+        "std::time",
+        "StreamTransport",
+        "PacketTransport",
+        "Opener",
+        "SessionLink",
+    ];
+    for (file, text) in core {
+        for word in words {
+            assert!(!text.contains(word), "{file} names {word}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_mapping_of_a_candidate_line_ends_the_rate_search_with_io() {
+    let mut h = Hand::new();
+    let mut core = step::search_rate::<TcGate>();
+    let mut output = core.start();
+    let e = loop {
+        match output {
+            Output::Step(Step::Map(_)) => {
+                match core.step(Event::Failed(IoError::Unsupported("map".into()))) {
+                    Output::End(Err(e)) => break e,
+                    other => panic!("{other:?}"),
+                }
+            }
+            Output::Step(step) => output = core.step(h.answer(step)),
+            Output::End(end) => panic!("{end:?}"),
+        }
+    };
+    assert_eq!(e.code(), "io", "{e}");
+    assert_eq!(h.log, ["open"]);
+}
+
+#[test]
+fn the_reconnect_pump_hands_back_the_link_it_opened() {
+    let bench = crate::tests::bench::Bench::new(FakeRadio::new(held()));
+    let mut opener = bench.clone();
+    let mut clock = bench.clock();
+    let (link, attempt) = super::session::reconnect(&mut opener, &mut clock, 3, 100).unwrap();
+    assert_eq!(attempt, 1);
+    assert_eq!(bench.opens().len(), 1);
+    drop(link);
+}
+
+/// A gate that hands every action back unchanged, as `Other`; its vendor decisions are the toyclone gate's.
+struct AsOther(super::GateFn);
+
+impl super::exchange::PathGate for AsOther {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        Ok(actions
+            .into_iter()
+            .map(rigpack_proto::GatedAction::Other)
+            .collect())
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.vendor(request)
+    }
+}
+
+#[test]
+fn an_action_that_is_not_a_gated_frame_is_never_sent() {
+    use rigpack_proto::Action::{Done, Send, Wait};
+    let pack = super::Driver::<TcGate>::fns();
+    let real = (pack.gate)(GatePath::Read, &tc1a(), &[]).unwrap();
+    let request = rigpack_proto::VendorRequest::out(0xee, 1, 2, vec![3]);
+    let gate = AsOther(real);
+    assert!(super::exchange::PathGate::vendor(&gate, &request).is_err());
+    let mut m = Scripted::new(
+        vec![
+            vec![Send(ASK.to_vec()), Wait(5)],
+            vec![Done(rigpack_proto::Outcome::Completed)],
+        ],
+        vec![],
+    );
+    let exchange = super::exchange::Exchange::new(super::exchange::Setup {
+        pack,
+        name: "test",
+        path: GatePath::Read,
+        digest: String::new(),
+        identity: tc1a(),
+        machine: super::exchange::Held::Lent(&mut m),
+        gate: Box::new(gate),
+        rates: Vec::new(),
+        probe: false,
+    });
+    let mut core = Core::new(Box::new(exchange));
+    let mut log = Vec::new();
+    let mut output = core.start();
+    let end = loop {
+        match output {
+            Output::Step(step) => {
+                log.push(format!("{step:?}"));
+                output = core.step(match step {
+                    Step::Clock => Event::Tick { now: 0 },
+                    _ => Event::Received {
+                        bytes: vec![1],
+                        now: 1,
+                    },
+                });
+            }
+            Output::End(end) => break end.unwrap(),
+        }
+    };
+    assert_eq!(log, ["Clock", "Receive { deadline: 5 }"]);
+    assert_eq!(end.frames, 0);
+}

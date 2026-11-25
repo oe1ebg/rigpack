@@ -1,0 +1,395 @@
+//! The session core of rigpack-io (SPEC G3, R10; ADR 0028): every radio session of the driver as a sans-IO step
+//! machine.
+//!
+//! A [`Core`] runs one driver operation (identify, read, write with backup, live get, live set, the rate search, or
+//! one session of [`super::run_session`]). It never blocks and performs nothing itself: [`Core::start`] and
+//! [`Core::step`] hand back one [`Output`] at a time, either a [`Step`] for the pump to carry out or the operation's
+//! end. The pump answers each step with exactly one [`Event`]:
+//!
+//! | step                         | answer                                                                    |
+//! |------------------------------|---------------------------------------------------------------------------|
+//! | [`Step::Folder`]             | [`Event::Folder`]: is the backup folder usable                            |
+//! | [`Step::Open`]               | [`Event::Opened`], or [`Event::Failed`]: open or reopen the link          |
+//! | [`Step::Sleep`]              | [`Event::Slept`]: wait on the pump's clock                                |
+//! | [`Step::Clock`]              | [`Event::Tick`]: the link's clock now                                     |
+//! | [`Step::Send`]               | [`Event::Sent`], [`Event::Disconnected`] or [`Event::Failed`]             |
+//! | [`Step::Receive`]            | [`Event::Received`], [`Event::Disconnected`] or [`Event::Failed`]         |
+//! | [`Step::Map`]                | [`Event::Requests`] or [`Event::Failed`]: the link's vendor requests      |
+//! | [`Step::Control`], [`Step::Vendor`] | [`Event::Applied`], [`Event::Disconnected`] or [`Event::Failed`]   |
+//! | [`Step::Store`]              | [`Event::Stored`] or [`Event::StoreFailed`]                               |
+//! | [`Step::Progress`]           | [`Event::Noted`]                                                          |
+//!
+//! An event that does not answer the pending step ends the run with `io`; after its end a core emits nothing more.
+//!
+//! The rules live here, in this order and with these codes, never in a pump: the pack id, the image checks, the dry
+//! run, the backup folder (asked before anything is opened), the gate of every action batch (built with
+//! [`super::pack_gate`] on the session's own path, narrowed only by announced bounds), the declared rates, the
+//! disconnect rules, the backup digest, the identity checks, the image policy, the reconnect (its attempts, its delay)
+//! and the compares. A frame leaves the core only as a [`GatedFrame`] that the gate created, a vendor request only as a
+//! [`GatedVendorRequest`], and a line setting only as a [`GatedControl`] whose rate the pack declares. The whole batch
+//! is gated before any of it is emitted. The core computes the backup files (name, image, sidecar) and emits no
+//! write-path frame before the pump confirmed both stored ([`Event::Stored`]).
+//!
+//! The core uses no file, no thread, no wall clock and no transport. [`super::run_session`] and [`super::Driver`] are
+//! its native pump.
+//!
+//! No step carries bytes to send other than a gated frame:
+//!
+//! ```compile_fail,E0308
+//! use rigpack_io::driver::step::Step;
+//! let _ = Step::Send { frame: vec![1u8], not_before: 0 };
+//! ```
+//!
+//! and a gated control is made only by the core:
+//!
+//! ```compile_fail,E0451
+//! use rigpack_io::driver::step::GatedControl;
+//! use rigpack_io::Control;
+//! let _ = GatedControl { control: Control::Reset };
+//! ```
+
+use std::path::PathBuf;
+
+use rigpack_proto::{
+    DriverPack, GatedFrame, GatedVendorRequest, Identity, Machine, Millis, VendorRequest,
+};
+use serde_json::Value;
+
+use super::exchange::Held;
+use super::{
+    flow, Driver, DriverOptions, LiveReport, LiveValues, RateFound, ReadImage, Report, SessionEnd,
+    SessionPath,
+};
+use crate::error::{DriverError, IoError};
+use crate::transport::Control;
+
+/// A line setting the core admitted: its rate is one the pack declares. Only the core makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatedControl {
+    control: Control,
+}
+
+impl GatedControl {
+    /// A control the core admitted.
+    pub(crate) fn new(control: Control) -> GatedControl {
+        GatedControl { control }
+    }
+
+    /// The control, for the link that applies it.
+    pub fn into_control(self) -> Control {
+        self.control
+    }
+}
+
+/// How far a session is: a machine's `Progress`, with the session's name. It changes nothing that is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    /// The session.
+    pub session: &'static str,
+    /// The machine's step.
+    pub step: String,
+    /// Done so far.
+    pub done: usize,
+    /// In total.
+    pub total: usize,
+}
+
+/// What the core asks the pump to do. Each step is answered by one [`Event`].
+#[derive(Debug)]
+pub enum Step {
+    /// Tell whether this backup folder is usable (an existing directory).
+    Folder(PathBuf),
+    /// Open the link, or open it again. A packet link receives at most `receive` bytes at a time.
+    Open {
+        /// The receive size of a packet link (none for a stream link, or when the opener knows it).
+        receive: Option<usize>,
+    },
+    /// Wait this many milliseconds on the pump's clock.
+    Sleep(Millis),
+    /// Tell the link's clock.
+    Clock,
+    /// Send this frame on the link, not before the link's clock reads `not_before`.
+    Send {
+        /// The frame the gate admitted.
+        frame: GatedFrame,
+        /// Wait on the pump's clock until the link's clock reads this, then send.
+        not_before: Millis,
+    },
+    /// Receive what arrives on the link by `deadline` (on the link's clock).
+    Receive {
+        /// The deadline.
+        deadline: Millis,
+    },
+    /// Tell the inert vendor requests that carry out this control on the link (none when the link applies it
+    /// itself). Nothing is applied.
+    Map(Control),
+    /// Apply this line setting on the link.
+    Control(GatedControl),
+    /// Perform this vendor request on the link.
+    Vendor(GatedVendorRequest),
+    /// Store a backup file or a live record: create it new and flush it; keep an existing equal file; never
+    /// overwrite a different one.
+    Store {
+        /// The file.
+        path: PathBuf,
+        /// Its content.
+        bytes: Vec<u8>,
+    },
+    /// Show how far the session is.
+    Progress(Progress),
+}
+
+/// Why the pump could not store a file.
+#[derive(Debug)]
+pub enum StoreFailure {
+    /// A file of that name exists with other content; it was kept.
+    Different,
+    /// The file could not be written or flushed.
+    Io(std::io::Error),
+}
+
+/// The pump's answer to a [`Step`].
+#[derive(Debug)]
+pub enum Event {
+    /// The backup folder is usable, or not.
+    Folder {
+        /// It is an existing directory.
+        usable: bool,
+    },
+    /// The link is open.
+    Opened,
+    /// The wait is over.
+    Slept,
+    /// The link's clock reads `now`.
+    Tick {
+        /// The link's clock.
+        now: Millis,
+    },
+    /// The frame was sent; the link's clock reads `now`.
+    Sent {
+        /// The link's clock after the send.
+        now: Millis,
+    },
+    /// These bytes arrived; the link's clock reads `now`.
+    Received {
+        /// What arrived.
+        bytes: Vec<u8>,
+        /// The link's clock after the receive.
+        now: Millis,
+    },
+    /// The link's vendor requests for the control, in order.
+    Requests(Vec<VendorRequest>),
+    /// The control or the vendor request was applied.
+    Applied,
+    /// The file was stored and flushed, or an equal one was kept.
+    Stored,
+    /// The file was not stored.
+    StoreFailed(StoreFailure),
+    /// The progress was shown.
+    Noted,
+    /// The link is gone (as [`Event::Failed`] with [`IoError::Disconnected`]).
+    Disconnected,
+    /// The link, the opener or the transport failed (a timeout, a disconnect, a fault).
+    Failed(IoError),
+}
+
+/// What the core hands back: a step for the pump, or the end of the operation.
+#[derive(Debug)]
+pub enum Output<T> {
+    /// Carry this out and answer it.
+    Step(Step),
+    /// The operation ended: its result, or the error of the rule that ended it.
+    End(Result<T, DriverError>),
+}
+
+/// A flow's answer: a step to emit, or its result.
+pub(crate) enum Poll<T> {
+    Emit(Step),
+    Ready(Result<T, DriverError>),
+}
+
+/// A step machine: called first without an event, then with the answer to each step it emitted.
+pub(crate) trait Flow<T> {
+    fn resume(&mut self, event: Option<Event>) -> Poll<T>;
+}
+
+/// A boxed flow.
+pub(crate) type BoxFlow<'a, T> = Box<dyn Flow<T> + 'a>;
+
+/// The error of an event that does not answer the pending step (`io`).
+pub(crate) fn unexpected(event: Option<Event>) -> DriverError {
+    DriverError::Io(IoError::Unsupported(format!(
+        "the event {event:?} does not answer the pending step of the session core"
+    )))
+}
+
+/// The session core of one driver operation, with the result type `T`.
+pub struct Core<'a, T> {
+    flow: Option<BoxFlow<'a, T>>,
+    pending: bool,
+}
+
+impl<'a, T> Core<'a, T> {
+    pub(crate) fn new(flow: BoxFlow<'a, T>) -> Core<'a, T> {
+        Core {
+            flow: Some(flow),
+            pending: false,
+        }
+    }
+
+    /// The first output.
+    pub fn start(&mut self) -> Output<T> {
+        self.resume(None)
+    }
+
+    /// The next output, after `event` answered the last step.
+    pub fn step(&mut self, event: Event) -> Output<T> {
+        self.resume(Some(event))
+    }
+
+    fn resume(&mut self, event: Option<Event>) -> Output<T> {
+        let Some(flow) = self.flow.as_mut() else {
+            return Output::End(Err(DriverError::Io(IoError::Unsupported(
+                "the session core has ended".to_string(),
+            ))));
+        };
+        let poll = if self.pending == event.is_some() {
+            flow.resume(event.map(|e| match e {
+                Event::Disconnected => Event::Failed(IoError::Disconnected),
+                e => e,
+            }))
+        } else {
+            Poll::Ready(Err(unexpected(event)))
+        };
+        match poll {
+            Poll::Emit(step) => {
+                self.pending = true;
+                Output::Step(step)
+            }
+            Poll::Ready(result) => {
+                self.flow = None;
+                Output::End(result)
+            }
+        }
+    }
+}
+
+/// A write of `image` (or its dry run) over stream links, in the rule order of [`super::Driver::write`].
+pub fn write<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    Core::new(flow::write(
+        Driver::<P>::fns(),
+        options.clone(),
+        image,
+        None,
+    ))
+}
+
+/// [`write`] over packet links: the receive size comes from the pack's USB settings.
+pub fn write_packets<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    Core::new(flow::write_packets(
+        Driver::<P>::fns(),
+        options.clone(),
+        image,
+    ))
+}
+
+/// A read of a radio of `identity` over stream links ([`super::Driver::read`]).
+pub fn read<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+) -> Core<'static, ReadImage> {
+    Core::new(flow::read(
+        Driver::<P>::fns(),
+        options.clone(),
+        identity.clone(),
+        None,
+    ))
+}
+
+/// [`read`] over packet links.
+pub fn read_packets<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+) -> Core<'static, ReadImage> {
+    Core::new(flow::read_packets(
+        Driver::<P>::fns(),
+        options.clone(),
+        identity.clone(),
+    ))
+}
+
+/// An identify over a stream link ([`super::Driver::identify`]).
+pub fn identify<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    Core::new(flow::identify(Driver::<P>::fns(), None))
+}
+
+/// [`identify`] over a packet link.
+pub fn identify_packets<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    Core::new(flow::identify_packets(Driver::<P>::fns()))
+}
+
+/// A live get of `keys` ([`super::Driver::live_get`]).
+pub fn live_get<P: DriverPack + 'static>(
+    identity: &Identity,
+    keys: &[&str],
+) -> Core<'static, LiveValues> {
+    Core::new(flow::live_get(
+        Driver::<P>::fns(),
+        identity.clone(),
+        owned_keys(keys),
+    ))
+}
+
+/// A live set of `pairs` (or its dry run) ([`super::Driver::live_set`]).
+pub fn live_set<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    pairs: &[(&str, Value)],
+) -> Core<'static, LiveReport> {
+    Core::new(flow::live_set(
+        Driver::<P>::fns(),
+        options.clone(),
+        identity.clone(),
+        owned_pairs(pairs),
+    ))
+}
+
+/// The serial rate search ([`super::Driver::search_rate`]).
+pub fn search_rate<P: DriverPack + 'static>() -> Core<'static, RateFound> {
+    Core::new(flow::search(Driver::<P>::fns()))
+}
+
+/// One session of `machine` on `path` for `identity`, on a link that is already open ([`super::run_session`]).
+pub fn session<'a, P: DriverPack + 'static>(
+    name: &'static str,
+    path: SessionPath<'_>,
+    identity: &Identity,
+    machine: &'a mut dyn Machine,
+) -> Core<'a, SessionEnd> {
+    Core::new(flow::session(
+        &Driver::<P>::fns(),
+        name,
+        path,
+        identity,
+        Held::Lent(machine),
+    ))
+}
+
+/// The keys, owned.
+pub(crate) fn owned_keys(keys: &[&str]) -> Vec<String> {
+    keys.iter().map(|k| k.to_string()).collect()
+}
+
+/// The pairs, owned.
+pub(crate) fn owned_pairs(pairs: &[(&str, Value)]) -> Vec<(String, Value)> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
+}

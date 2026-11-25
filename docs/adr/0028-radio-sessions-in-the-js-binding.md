@@ -1,6 +1,6 @@
 # 0028. Radio sessions in the JS binding
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-25)
 **Date:** 2026-11-25
 
 ## Context

@@ -49,7 +49,7 @@ only; the pack id comes from the pack type (`GatePack::ID`), never from the call
 | 9 | A bounded reconnect through the transport's opener (`Opener` or `PacketOpener`), the attempts spaced on the injected clock; the only reopen of a run | `reconnect-exhausted` |
 | 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions (names the offset, the region, the expected and the read byte) | `readback-mismatch` |
 
-Every session runs on one loop, the public `rigpack_io::run_session::<P>` (`crates/rigpack-io/src/driver/session.rs`):
+Every session runs on the one session core, with `run_session` as its native pump (the public `rigpack_io::run_session::<P>`, `crates/rigpack-io/src/driver/session.rs`):
 the backup, write and read-back sessions of `write` and `write_packets`, the read entry and every probe of the rate
 search. There is no second loop. It runs one machine on one gate path for one `Identity` over a `SessionLink` (the
 adapters `StreamLink` over a `StreamTransport` and `PacketLink` over a `PacketTransport` with a receive size), and

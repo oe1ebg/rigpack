@@ -16,12 +16,11 @@
 //! used up, the search ends with `rate-not-found`. At most `rates.len()` lines are opened and at most
 //! `rates.len() * attempts` probes are sent.
 
-use rigpack_proto::{GatePath, ProtoError, TransportSettings};
-
 use super::link::LinkOpener;
-use super::{protocol_of, session, Clock, PackFns};
+use super::session::{pump, StreamLines};
+use super::step::Core;
+use super::{flow, Clock, PackFns};
 use crate::error::DriverError;
-use crate::transport::Control;
 
 /// The rate a probe answered at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,46 +33,15 @@ pub struct RateFound {
     pub attempt: u32,
 }
 
-/// The search over the lines of `opener`.
+/// The search over the lines of `opener`: the core's rate search ([`flow::search`]).
 pub(crate) fn search(
     pack: &PackFns,
     opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
 ) -> Result<RateFound, DriverError> {
-    let (search, line) = protocol_of(pack.protocol)
-        .and_then(|p| match (p.rate_search, p.transport) {
-            (Some(search), Some(line)) => Ok((search, line)),
-            _ => Err(ProtoError::Spec {
-                step: "rate_search".to_string(),
-                message: "a rate search needs the pack's rate_search and a serial transport"
-                    .to_string(),
-            }),
-        })
-        .map_err(DriverError::Pack)?;
-    for (index, &rate) in search.rates.iter().enumerate() {
-        let mut link = opener.open_link().map_err(DriverError::Io)?;
-        let control = Control::Line(TransportSettings {
-            rate,
-            ..line.clone()
-        });
-        let gate = (pack.probe_gate)().map_err(DriverError::Pack)?;
-        let gated = session::gate_control(&*link, &*gate, GatePath::Read, &control)?;
-        session::apply_control(&mut *link, control, gated)?;
-        for attempt in 1..=search.attempts {
-            if attempt > 1 {
-                clock.sleep(search.pause_ms);
-            }
-            if session::probe(pack, &mut *link, clock)?.is_ok() {
-                return Ok(RateFound {
-                    rate,
-                    candidate: index + 1,
-                    attempt,
-                });
-            }
-        }
-    }
-    Err(DriverError::RateNotFound {
-        rates: search.rates,
-        attempts: search.attempts,
-    })
+    pump(
+        Core::new(flow::search(*pack)),
+        &mut StreamLines(opener),
+        clock,
+    )
 }

@@ -1,0 +1,410 @@
+//! The rules of the session core that need no step: the pack id, the identity checks, the plan, the bounds, the
+//! declared rates, the backup names and the live checks (SPEC G3, R10). Every function here is pure: no file, no
+//! clock, no transport. The session core ([`super::step`]) and its step machines ([`super::flow`],
+//! [`super::exchange`]) call them; the pump never does.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use rigpack_codec::format::walker::sha256_hex;
+use rigpack_proto::{BlockPlan, GatePath, Identity, Outcome, ProtoError, Protocol, VendorRequest};
+use serde_json::{json, Value};
+
+use super::{DryRunPlan, PlannedSession};
+use crate::error::DriverError;
+
+/// A backup the kit saved: its two files and its SHA-256. Only the kit's backup save creates one (the session core,
+/// after the pump confirmed that both files were stored and flushed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedBackup {
+    image: PathBuf,
+    sidecar: PathBuf,
+    sha256: String,
+}
+
+impl SavedBackup {
+    /// The image file.
+    pub fn image(&self) -> &Path {
+        &self.image
+    }
+
+    /// The JSON sidecar.
+    pub fn sidecar(&self) -> &Path {
+        &self.sidecar
+    }
+
+    /// The SHA-256 of the backup, hex.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// The parts, for the driver's results.
+    pub(crate) fn into_parts(self) -> (PathBuf, PathBuf, String) {
+        (self.image, self.sidecar, self.sha256)
+    }
+}
+
+/// The two files of a backup save, named and filled: what the core asks the pump to store, in this order.
+pub(crate) struct BackupFiles {
+    pub(crate) image: PathBuf,
+    pub(crate) image_bytes: Vec<u8>,
+    pub(crate) sidecar: PathBuf,
+    pub(crate) sidecar_bytes: Vec<u8>,
+    pub(crate) sha256: String,
+}
+
+/// The saved backup, once the pump stored both files of a [`BackupFiles`].
+pub(crate) fn saved_backup(image: PathBuf, sidecar: PathBuf, sha256: String) -> SavedBackup {
+    SavedBackup {
+        image,
+        sidecar,
+        sha256,
+    }
+}
+
+/// Refuse a pack id that is not a lower-case dotted key: `[a-z0-9]+(\.[a-z0-9]+)*`.
+pub(crate) fn check_id(id: &str) -> Result<(), DriverError> {
+    let key = id.split('.').all(|part| {
+        !part.is_empty() && part.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9'))
+    });
+    if key {
+        Ok(())
+    } else {
+        Err(DriverError::Pack(ProtoError::Spec {
+            step: "id".to_string(),
+            message: format!("the pack id {id:?} is not a lower-case dotted key"),
+        }))
+    }
+}
+
+/// The backup files of `backup`, a radio of `identity`, in `dir`, named with the pack id `pack_id`:
+/// `<pack id>-<sha256>.img` and its JSON sidecar `<pack id>-<sha256>.json` (pack id, model, firmware, size, sha256,
+/// rigpack version). An id that is not a lower-case dotted key is refused (`pack`).
+pub(crate) fn backup_files(
+    dir: &Path,
+    pack_id: &str,
+    identity: &Identity,
+    backup: &[u8],
+) -> Result<BackupFiles, DriverError> {
+    check_id(pack_id)?;
+    let sha256 = sha256_hex(backup);
+    let stem = format!("{pack_id}-{sha256}");
+    let meta = json!({
+        "pack": pack_id,
+        "model": identity.model,
+        "firmware": identity.firmware,
+        "size": backup.len(),
+        "sha256": sha256,
+        "rigpack_version": env!("CARGO_PKG_VERSION"),
+    });
+    Ok(BackupFiles {
+        image: dir.join(format!("{stem}.img")),
+        image_bytes: backup.to_vec(),
+        sidecar: dir.join(format!("{stem}.json")),
+        sidecar_bytes: format!("{meta:#}\n").into_bytes(),
+        sha256,
+    })
+}
+
+/// The live record of a live set: `<id>-live-<sha256 of the record>.json` in `dir` and its text.
+pub(crate) fn live_record(
+    dir: &Path,
+    pack_id: &str,
+    identity: &Identity,
+    backup_sha256: &str,
+    old: &[(String, Value)],
+    new: &[(String, Value)],
+) -> (PathBuf, Vec<u8>) {
+    let record = json!({
+        "pack": pack_id,
+        "model": identity.model,
+        "firmware": identity.firmware,
+        "backup_sha256": backup_sha256,
+        "old": pairs_json(old),
+        "new": pairs_json(new),
+        "rigpack_version": env!("CARGO_PKG_VERSION"),
+    });
+    let text = format!("{record:#}\n");
+    let path = dir.join(format!(
+        "{pack_id}-live-{}.json",
+        sha256_hex(text.as_bytes())
+    ));
+    (path, text.into_bytes())
+}
+
+/// The key and value pairs as JSON, in order.
+fn pairs_json(pairs: &[(String, Value)]) -> Value {
+    Value::Array(pairs.iter().map(|(k, v)| json!([k, v])).collect())
+}
+
+/// The pack's `protocol.json`, parsed.
+pub(crate) fn protocol_of(text: &str) -> Result<Protocol, ProtoError> {
+    serde_json::from_str(text)
+        .map_err(|e| ProtoError::Spec {
+            step: "protocol.json".to_string(),
+            message: e.to_string(),
+        })
+        .and_then(|v| Protocol::from_value(&v))
+}
+
+/// The block plan of the pack's `protocol.json`.
+pub(crate) fn block_plan_of(protocol: &str) -> Result<BlockPlan, DriverError> {
+    protocol_of(protocol)
+        .and_then(|p| p.block_plan().cloned())
+        .map_err(DriverError::Pack)
+}
+
+/// The receive size of a packet session: the `in_buffer_size` of the USB settings of `protocol`.
+pub(crate) fn packet_size(protocol: &str) -> Result<usize, DriverError> {
+    protocol_of(protocol)
+        .and_then(|p| {
+            p.usb()
+                .map(|u| u.in_buffer_size)
+                .ok_or_else(|| ProtoError::Spec {
+                    step: "usb".to_string(),
+                    message: "a packet session needs the pack's usb settings".to_string(),
+                })
+        })
+        .map_err(DriverError::Pack)
+}
+
+/// The rates a `Configure` may set: the pack's `transport` rate, its `rate_search` candidates and its `rate_change`
+/// rate, sorted.
+pub(crate) fn declared_rates(protocol: &str) -> Result<Vec<u32>, DriverError> {
+    protocol_of(protocol).map_err(DriverError::Pack).map(|p| {
+        let mut rates: Vec<u32> = p
+            .transport
+            .map(|t| t.rate)
+            .into_iter()
+            .chain(p.rate_search.into_iter().flat_map(|s| s.rates))
+            .chain(p.rate_change.map(|c| c.rate))
+            .collect();
+        rates.sort_unstable();
+        rates.dedup();
+        rates
+    })
+}
+
+/// The dry-run plan: the block counts come from the pack's plan. The backup is unknown, so the write session counts
+/// every write block, the most a partial write may send.
+pub(crate) fn plan(
+    block_plan: &BlockPlan,
+    identity: Identity,
+    image_size: usize,
+    missing: Vec<&'static str>,
+    all_blocks: bool,
+) -> DryRunPlan {
+    let (read, write) = (block_plan.read.len(), block_plan.write.len());
+    let session = |name, path, write_blocks| PlannedSession {
+        name,
+        path,
+        read_blocks: read,
+        write_blocks,
+    };
+    DryRunPlan {
+        identity,
+        image_size,
+        sessions: vec![
+            session("backup", GatePath::Read, 0),
+            session("write", GatePath::Write, write),
+            session("read-back", GatePath::Read, 0),
+        ],
+        missing,
+        partial_write: block_plan.partial_write & !all_blocks,
+    }
+}
+
+/// Step 5: the backup's identity against the image's.
+pub(crate) fn check_identity(
+    image: &Identity,
+    backup: Option<Identity>,
+    backup_len: usize,
+) -> Result<(), DriverError> {
+    let radio = backup.ok_or(DriverError::BackupUnknown)?;
+    check_model(image, &radio)?;
+    if radio.firmware != image.firmware {
+        return Err(DriverError::FirmwareMismatch {
+            radio: radio.firmware,
+            image: image.firmware.clone(),
+        });
+    }
+    check_size(image, &radio, backup_len)
+}
+
+/// The radio's model against the expected one.
+pub(crate) fn check_model(expected: &Identity, radio: &Identity) -> Result<(), DriverError> {
+    if radio.model == expected.model {
+        Ok(())
+    } else {
+        Err(DriverError::ModelMismatch {
+            radio: radio.model.clone(),
+            image: expected.model.clone(),
+        })
+    }
+}
+
+/// The length read and the radio's size against the expected size.
+pub(crate) fn check_size(
+    expected: &Identity,
+    radio: &Identity,
+    len: usize,
+) -> Result<(), DriverError> {
+    match [len, radio.size].into_iter().find(|&s| s != expected.size) {
+        Some(radio) => Err(DriverError::SizeMismatch {
+            radio,
+            image: expected.size,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The static bounds of `session`, each replaced by its narrowed value when `narrowed` names it. A name the static
+/// session lacks is never added.
+pub(crate) fn narrow_bounds<'a>(
+    bounds: &[(&'a str, u64)],
+    narrowed: &[(&'static str, u64)],
+) -> Vec<(&'a str, u64)> {
+    bounds
+        .iter()
+        .map(|&(name, value)| {
+            let v = narrowed.iter().find(|(n, _)| *n == name).map(|&(_, v)| v);
+            (name, v.unwrap_or(value).min(value))
+        })
+        .collect()
+}
+
+/// The write machine's backup against the saved one.
+pub(crate) fn check_digest(saved: &str, backup: &[u8]) -> Result<(), DriverError> {
+    let got = sha256_hex(backup);
+    if got == saved {
+        Ok(())
+    } else {
+        Err(DriverError::BackupDigest {
+            saved: saved.to_string(),
+            got,
+        })
+    }
+}
+
+/// The image of a read's outcome; another outcome has none.
+pub(crate) fn image_of(outcome: Outcome) -> Vec<u8> {
+    match outcome {
+        Outcome::Image(image) => image,
+        _ => Vec::new(),
+    }
+}
+
+/// The identity of an identify's outcome; another outcome is a `pack` error.
+pub(crate) fn identity_of(outcome: Outcome, name: &str) -> Result<Identity, DriverError> {
+    match outcome {
+        Outcome::Identity(identity) => Ok(identity),
+        _ => Err(DriverError::Pack(ProtoError::Spec {
+            step: name.to_string(),
+            message: "the identify machine did not end with an identity".to_string(),
+        })),
+    }
+}
+
+/// Refuse an empty request and a key that appears twice (`live-keys`).
+pub(crate) fn check_keys<'a>(
+    keys: impl ExactSizeIterator<Item = &'a str>,
+) -> Result<(), DriverError> {
+    if keys.len() == 0 {
+        return Err(DriverError::LiveKeys(
+            "the request names no key".to_string(),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    match keys.into_iter().find(|k| !seen.insert(*k)) {
+        Some(key) => Err(DriverError::LiveKeys(format!(
+            "the key {key:?} appears twice"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The values of a live-get outcome, when they are those of exactly `keys` in order; another outcome is `pack`.
+pub(crate) fn values_of(
+    outcome: Outcome,
+    keys: &[String],
+) -> Result<Vec<(String, Value)>, DriverError> {
+    let values = match outcome {
+        Outcome::Values(values) => values,
+        _ => Vec::new(),
+    };
+    let same =
+        values.len() == keys.len() && values.iter().zip(keys).all(|((k, _), want)| k == want);
+    if same {
+        Ok(values)
+    } else {
+        Err(DriverError::Pack(ProtoError::Spec {
+            step: "live".to_string(),
+            message: format!("the live get did not return the values of {keys:?} in order"),
+        }))
+    }
+}
+
+/// The first value read back that is not the one set (`live-readback-mismatch`).
+pub(crate) fn compare_live(
+    new: &[(String, Value)],
+    read: &[(String, Value)],
+) -> Result<(), DriverError> {
+    match new
+        .iter()
+        .zip(read)
+        .find(|((_, want), (_, got))| want != got)
+    {
+        Some(((key, expected), (_, read))) => Err(DriverError::LiveReadbackMismatch {
+            key: key.clone(),
+            expected: expected.clone(),
+            read: read.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The planned sessions of a live set. The backup reads the blocks of the pack's plan (none when it has no plan).
+pub(crate) fn live_sessions(protocol: &str) -> Vec<PlannedSession> {
+    let read = block_plan_of(protocol).map_or(0, |p| p.read.len());
+    [
+        ("backup", GatePath::Read, read),
+        ("live-get", GatePath::Read, 0),
+        ("live-set", GatePath::Write, 0),
+        ("live-read-back", GatePath::Read, 0),
+    ]
+    .into_iter()
+    .map(|(name, path, read_blocks)| PlannedSession {
+        name,
+        path,
+        read_blocks,
+        write_blocks: 0,
+    })
+    .collect()
+}
+
+/// The live preconditions that are not met: the live flag, and a backup directory that is usable.
+pub(crate) fn missing(live: bool, usable: bool) -> Vec<&'static str> {
+    [
+        (!live).then_some("live flag"),
+        (!usable).then_some("backup directory"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The vendor requests of a control, each admitted by `gate` on `path`, every one before any is performed: the gated
+/// requests in order, or the refusal of the first one (`gate-refused`).
+pub(crate) fn gate_requests(
+    gate: &dyn super::exchange::PathGate,
+    path: GatePath,
+    requests: &[VendorRequest],
+) -> Result<Vec<rigpack_proto::GatedVendorRequest>, DriverError> {
+    requests
+        .iter()
+        .map(|r| {
+            gate.vendor(r)
+                .map_err(|refusal| DriverError::GateRefused { path, refusal })
+        })
+        .collect()
+}
