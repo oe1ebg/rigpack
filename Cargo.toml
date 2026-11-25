@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "crates/rigpack-cli", "crates/rigpack-conformance", "crates/rigpack-py", "crates/rigpack-wasm", "packs/toyclone", "packs/toypacket", "products/testkit/py", "products/testkit/wasm"]
+members = ["crates/rigpack-spec", "crates/rigpack-codec", "crates/rigpack-proto", "crates/rigpack-io", "crates/rigpack-cli", "crates/rigpack-conformance", "crates/rigpack-py", "crates/rigpack-wasm", "packs/toyclone", "packs/toypacket", "products/testkit/py", "products/testkit/wasm", "products/testkit/cli"]
 
 [workspace.package]
 version = "0.1.0"

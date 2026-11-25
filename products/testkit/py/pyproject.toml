@@ -25,9 +25,11 @@ bindings = "pyo3"
 # `uv run --project products/testkit/py maturin develop` builds the extension into the project environment; uv does not
 # build the project itself on every run
 package = false
+# the wheel supports Python 3.9+ (abi3), the dev tests resolve and run on 3.10+ only
+environments = ["python_version >= '3.10'"]
 
 [dependency-groups]
-dev = ["maturin==1.15.0", "pytest>=8", "coverage[toml]>=7.10", "jsonschema>=4.23"]
+dev = ["maturin==1.15.0", "pytest>=9.0.3", "coverage[toml]>=7.10", "jsonschema>=4.23"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

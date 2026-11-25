@@ -14,7 +14,7 @@ PY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
-RADIO = {"ports", "read", "write"}
+RADIO = {"ports", "read", "write", "identify"}
 
 
 def available():
@@ -74,7 +74,7 @@ def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
 
 
 def test_there_is_no_machine_and_no_function_that_takes_frames():
-    forbidden = {"start", "feed", "tick", "disconnected", "identify"}
+    forbidden = {"start", "feed", "tick", "disconnected"}
     for name in dir(_testkit):
         low = name.lower()
         assert "machine" not in low and "frame" not in low, name
@@ -131,6 +131,11 @@ def test_read_and_write_have_the_listed_parameters():
     assert [p[0] for p in native_signature(pkg.read)] == ["radio", "model", "port", "out", "backup_dir", "force"]
     assert [p[0] for p in native_signature(pkg.write)] == ["path", "radio", "port", "live", "backup_dir", "all_blocks"]
     assert [p[0] for p in native_signature(pkg.ports)] == []
+    assert [p[0] for p in native_signature(pkg.identify)] == ["radio", "port"]
+    assert native_signature(pkg.identify) == [
+        ("radio", "POSITIONAL_OR_KEYWORD", None),
+        ("port", "KEYWORD_ONLY", None),
+    ]
 
 
 def test_the_dictionary_arguments_are_the_arguments_of_the_functions():
@@ -204,7 +209,7 @@ def test_radio_calls_go_only_through_run_with():
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
     assert set(options) == {"--json", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--live", "--all-blocks"}
-    assert set(re.findall(r'"(ports|read|write)"\.into\(\)', radio)) == {"ports", "read", "write"}
+    assert set(re.findall(r'"(ports|read|write|identify)"\.into\(\)', radio)) == {"ports", "read", "write", "identify"}
 
 
 def test_every_fake_item_is_behind_the_feature_and_no_feature_is_on_by_default():

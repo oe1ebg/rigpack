@@ -225,7 +225,7 @@ def test_the_shell_section_names_part_6a():
 
 def test_the_left_out_list_names_the_python_parts():
     body = section(shell_section_with_subsections(), 'Left out', 3)
-    for word in ('machines', 'serial loop', 'pyserial', 'radio-specific functions', 'sdist standalone', 'identify', 'planned'):
+    for word in ('machines', 'serial loop', 'pyserial', 'radio-specific functions', 'sdist standalone', 'planned'):
         assert word in body, word
 
 

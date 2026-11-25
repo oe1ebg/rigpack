@@ -22,7 +22,7 @@ def image(tmp_path):
 
 
 def test_the_fake_module_is_built_for_the_tests():
-    assert {n for n in dir(fake) if not n.startswith("_")} == {"ports", "read", "write"}
+    assert {n for n in dir(fake) if not n.startswith("_")} == {"ports", "read", "write", "identify"}
 
 
 def test_fake_ports_lists_names_unclassified_and_opens_nothing():
@@ -130,6 +130,33 @@ def test_a_read_without_a_port_for_a_serial_radio_is_a_request_error(tmp_path):
 def test_a_bad_transcript_path_is_a_request_error(image):
     with pytest.raises(rk.RequestError):
         fake.write(str(image), live=True, port="p", stream=["/no/such/transcript.json"])
+
+
+def test_identify_without_a_port_for_a_serial_radio_is_a_transport_error():
+    with pytest.raises(rk.TransportError) as e:
+        fake.identify("toyclone")
+    assert e.value.exit_code == 1
+    assert e.value.opens == 0
+    assert e.value.sent == []
+
+
+def test_identify_needs_one_radio_and_a_known_one():
+    with pytest.raises(rk.RequestError) as e:
+        fake.identify()
+    assert e.value.opens == 0
+    with pytest.raises(rk.RequestError) as e:
+        fake.identify("no-such-radio")
+    assert e.value.opens == 0
+    with pytest.raises(rk.RequestError):
+        rk.identify("no-such-radio")
+
+
+def test_the_identify_signature_is_radio_then_keyword_port():
+    params = list(inspect.signature(rk.identify).parameters.values())
+    assert [(p.name, p.kind, p.default) for p in params] == [
+        ("radio", inspect.Parameter.POSITIONAL_OR_KEYWORD, None),
+        ("port", inspect.Parameter.KEYWORD_ONLY, None),
+    ]
 
 
 def test_a_path_must_be_text_or_pathlike():

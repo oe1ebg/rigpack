@@ -5,6 +5,8 @@ Everything a developer machine needs to build, test and check this repository. T
 `tools/build_deps.json` and that `just dev-tools` installs. A version already installed with
 the same major version (the same minor version for 0.x) is accepted.
 
+Development and the dev tests need Python 3.10 or newer, while the test product's wheel supports Python 3.9 or newer (abi3).
+
 ## System tools
 
 | Tool | Why | macOS (Homebrew) | Debian/Ubuntu |
@@ -94,6 +96,22 @@ published and there is no registry configuration (ADR 0025).
 - wasm-pack downloads the wasm-bindgen CLI that matches `Cargo.lock` into its cache (set `WASM_PACK_CACHE` to a
   writable folder when the default one is read-only).
 - The two wasm crates and the two Python crates are the only ones with `unsafe_code = "deny"`.
+
+## The command line and MCP binary of the test product
+
+`products/testkit/cli` (package `rigpack-testkit-cli`) builds the binary `rigpack-testkit`: toyclone and toypacket behind
+`rigpack-cli`, with their serial and USB radios. It has no fake transport. It is never released: no release or publish
+configuration exists for it.
+
+- `cargo build -p rigpack-testkit-cli` builds it (`target/debug/rigpack-testkit`).
+- `cargo run -p rigpack-testkit-cli -- --help` lists the subcommands.
+- `cargo run -p rigpack-testkit-cli -- mcp` serves MCP over stdio, read-only. `cargo run -p rigpack-testkit-cli -- mcp
+  --allow-write` adds the two write tools; the backups go to `--backup-dir` or to the product's default backup folder
+  (ADR 0022).
+- `cargo test -p rigpack-testkit-cli` is the unit tier (the product declaration and `tests/no_test_hook.rs`).
+  `cargo test -p rigpack-testkit-cli --features integration` adds the integration tier: the built binary as a child
+  process over the conformance fixtures, with `HOME`, `XDG_DATA_HOME` and `APPDATA` pointing at a temporary folder.
+  Radio tests use no port.
 
 ## What runs where
 

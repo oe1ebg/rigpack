@@ -884,6 +884,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rigpack-testkit-cli"
+version = "0.1.0"
+dependencies = [
+ "rigpack-cli",
+ "rigpack-codec",
+ "rigpack-conformance",
+ "rigpack-pack-toyclone",
+ "rigpack-pack-toypacket",
+ "serde_json",
+]
+
+[[package]]
 name = "rigpack-testkit-py"
 version = "0.1.0"
 dependencies = [

@@ -266,7 +266,7 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 | `crates/jayt-py/python/jayt/errors.py` | `crates/rigpack-py/src/errors.rs` | One base class and one subclass per `error_kinds` entry, made at module init in Rust with a `kind` attribute; `offset` and `region` on parse errors, `code` and `exit_code` on driver and transport errors. |
 | `crates/jayt-py/python/jayt/serial.py` | left out | See the list below. |
 | `crates/jayt-py/python/jayt/py.typed` | `products/testkit/py/python/rigpack_testkit/py.typed` | An empty marker file. |
-| `crates/jayt-py/src/api.rs` | `crates/rigpack-py/src/api.rs`, `crates/rigpack-py/src/radio.rs` | The file functions run the codec of the kit that the product compiled and convert plain data; the planned functions and the radio-specific ones are left out. `ports`, `read` and `write` are new: they run as the own commands of the product through `rigpack_cli::run_with` and return their JSON results. |
+| `crates/jayt-py/src/api.rs` | `crates/rigpack-py/src/api.rs`, `crates/rigpack-py/src/radio.rs` | The file functions run the codec of the kit that the product compiled and convert plain data; the planned functions and the radio-specific ones are left out. `ports`, `read`, `write` and `identify` are new: they run as the own commands of the product through `rigpack_cli::run_with` and return their JSON results. |
 | `crates/jayt-py/src/convert.rs` | `crates/rigpack-py/src/convert.rs` | Plain Python data to and from JSON values; adds the bytes-like argument rule (`bytes`, `bytearray`, `memoryview`). |
 | `crates/jayt-py/src/error.rs` | `crates/rigpack-py/src/errors.rs` | The mapping of the codec errors to the exception classes. |
 | `crates/jayt-py/src/lib.rs` | `crates/rigpack-py/src/lib.rs`, `products/testkit/py/src/lib.rs`, `products/testkit/py/src/fake.rs` | `init(module, product)` in the library, and the `#[pymodule]` with one static product in the testkit crate. The fake radios of the tests come only from the module `fake`, compiled with the feature `fake-radios`. |
@@ -335,7 +335,6 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
   outside its folder (sdist standalone).
 - `tests/integration/test_settings_enum.py`: the settings functions are planned.
 - `README.md` of the seed's binding: the test product has no readme.
-- `identify` in Python: it follows after the identify change (`Driver::identify`) has merged.
 - The lookup, channels and settings tools of the MCP server (`dict_lookup`, `dict_search`, `command_describe`,
   `channels_get`, `settings_get`, `channels_set`, `channels_delete`, `settings_set`, `spec_version`): they are planned
   with the document edit operations.

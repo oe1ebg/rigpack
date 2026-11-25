@@ -17,7 +17,7 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | `packages/rigpack-js` | the JavaScript package (private, ESM, strict TypeScript): the file functions in camelCase over the module that wasm-pack builds from a product crate, one `RigpackError`, types generated from `spec/`. Transports and machines are planned (5e2, ADR 0013) | K3 |
 | `packages/rigpack-ui` | Svelte UI shell (planned) | K4 |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
-| `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released. `products/testkit/py` is present: the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`, built with maturin); `products/testkit/wasm` is present: the `cdylib` that wasm-pack builds into `packages/rigpack-js`; the CLI and MCP parts are planned | K3 |
+| `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released. `products/testkit/py` is present: the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`, built with maturin); `products/testkit/wasm` is present: the `cdylib` that wasm-pack builds into `packages/rigpack-js`; `products/testkit/cli` is present: the binary `rigpack-testkit`, CLI and MCP server | K3 |
 | `conformance/` | synthetic fixtures, fake-radio transcripts, `MANIFEST.json` | K1 |
 | `tools/` | ci, spec check, docs generator, fixtures, release, hooks | K0 on |
 

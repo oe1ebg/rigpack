@@ -147,7 +147,7 @@ pub fn main(product: &Product) -> ExitCode {
     let code = run(
         product,
         &args,
-        &mut std::io::stdout().lock(),
+        &mut std::io::stdout(),
         &mut std::io::stderr().lock(),
     );
     ExitCode::from(code)

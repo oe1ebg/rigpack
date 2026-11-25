@@ -795,4 +795,4 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;
 K2 part 1 adds its protocol and machines (section 8), K2 part 2 its gate rules and image policy (section 9), K2 part 4
 its driver pack and fake radio (section 10). `toypacket` covers the table directory and a sealed container and, over
-USB packets, programming mode, a transformed write and a maintenance identity (section 11). Between them they cover the capability matrix (`docs/CAPABILITIES.md`).
+USB packets, programming mode, a transformed write and a maintenance identity (section 11). Between them they cover the rows of the capability matrix (`docs/CAPABILITIES.md`) that are marked `covered`; every row marked `planned` names its planned pack feature there.

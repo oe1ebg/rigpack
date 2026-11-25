@@ -21,7 +21,8 @@ crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rig
                  the radio subcommands ports, identify, read, write and capture decode, and the mcp subcommand (the MCP server)
 packages/        pnpm workspace: rigpack-js (the file API); planned (K4): rigpack-ui
 packs/           synthetic packs: toyclone, toypacket
-products/        testkit/py: the test product's Python wheel; testkit/wasm: its WebAssembly crate (never released); the rest of testkit is planned (K4)
+products/        testkit/py: the test product's Python wheel; testkit/wasm: its WebAssembly crate (never released);
+                 testkit/cli: its CLI and MCP binary rigpack-testkit (never released); the npm part of testkit is planned (K4)
 tools/           repo-internal scripts and their tests
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```

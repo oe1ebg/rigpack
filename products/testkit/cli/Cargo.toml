@@ -1,0 +1,34 @@
+[package]
+name = "rigpack-testkit-cli"
+description = "The test product's command line and MCP binary rigpack-testkit: toyclone and toypacket behind rigpack-cli. Never released"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "rigpack-testkit"
+path = "src/main.rs"
+
+[features]
+# integration tier (SPEC R16): the built binary over the conformance fixtures; lets
+# `cargo test --workspace --features integration` resolve in every member
+integration = []
+
+[dependencies]
+rigpack-codec = { path = "../../../crates/rigpack-codec" }
+rigpack-cli = { path = "../../../crates/rigpack-cli", features = ["usb"] }
+rigpack-pack-toyclone = { path = "../../../packs/toyclone" }
+rigpack-pack-toypacket = { path = "../../../packs/toypacket" }
+
+[dev-dependencies]
+rigpack-conformance = { path = "../../../crates/rigpack-conformance" }
+serde_json.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+required-features = ["integration"]
+
+[lints]
+workspace = true
