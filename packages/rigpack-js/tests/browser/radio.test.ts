@@ -83,17 +83,51 @@ function shimSerial(fake: testModule.FakeRadio) {
       ) as Reply;
       this.opened = true;
       if (!r.ok) return Promise.reject(new Error(r.message));
+      // Like a serial port: the fake is asked for bytes only when an answer can be due (after a write, or right after a
+      // chunk came), a timeout keeps the stream open until the next write, and only a disconnect ends it.
+      let due = false;
+      let ended = false;
+      let wake: (() => void) | null = null;
+      const settle = () => {
+        const w = wake;
+        wake = null;
+        w?.();
+      };
       this.readable = new ReadableStream<Uint8Array>({
-        pull(controller) {
-          const got = fake.recv(BIG, undefined) as Reply;
-          if (got.ok && got.bytes) controller.enqueue(got.bytes);
-          else controller.close();
+        async pull(controller) {
+          for (;;) {
+            while (!due && !ended) await new Promise<void>((res) => (wake = res));
+            if (ended) return;
+            const got = fake.recv(BIG, undefined) as Reply;
+            if (got.ok && got.bytes) {
+              controller.enqueue(got.bytes);
+              return;
+            }
+            if (got.reason === 'timeout') {
+              due = false;
+              continue;
+            }
+            ended = true;
+            if (got.reason === 'disconnected') controller.close();
+            else controller.error(new Error(got.message));
+            return;
+          }
+        },
+        cancel() {
+          ended = true;
+          settle();
         },
       });
       this.writable = new WritableStream<Uint8Array>({
         write(chunk) {
           const s = fake.send(chunk) as Reply;
           if (!s.ok) throw new Error(s.message);
+          due = true;
+          settle();
+        },
+        close() {
+          ended = true;
+          settle();
         },
       });
       return Promise.resolve();
