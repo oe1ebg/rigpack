@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import type * as FsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { handleTarget, nodeTarget, refusedTarget } from '../../src/radio/backup.js';
@@ -59,7 +60,7 @@ describe('the Node backup target', () => {
     const calls: string[] = [];
     const fs = {
       mkdir: () => Promise.reject(new Error('no')),
-    } as unknown as typeof import('node:fs/promises');
+    } as unknown as typeof FsPromises;
     expect(await nodeTarget(fs).folder('rel')).toBe(false);
     expect(calls).toEqual([]);
   });

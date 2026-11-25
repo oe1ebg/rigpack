@@ -9,10 +9,24 @@ type Schema = Record<string, unknown>;
 
 const file = JSON.parse(readFileSync(path.join(conformanceDir, '..', 'spec', 'schema', 'machine_results.schema.json'), 'utf-8')) as Schema;
 
+const others = new Map<string, Schema>();
+
+function schemaFile(name: string): Schema {
+  let found = others.get(name);
+  if (found === undefined) {
+    found = JSON.parse(readFileSync(path.join(conformanceDir, '..', 'spec', 'schema', name), 'utf-8')) as Schema;
+    others.set(name, found);
+  }
+  return found;
+}
+
 function resolve(ref: string): Schema {
-  const prefix = '#/$defs/';
-  if (!ref.startsWith(prefix)) throw new Error(`unsupported $ref ${ref}`);
-  const found = ((file['$defs'] ?? {}) as Record<string, Schema>)[ref.slice(prefix.length)];
+  const hash = ref.indexOf('#');
+  const prefix = '/$defs/';
+  const rest = ref.slice(hash + 1);
+  if (hash < 0 || !rest.startsWith(prefix)) throw new Error(`unsupported $ref ${ref}`);
+  const owner = hash === 0 ? file : schemaFile(ref.slice(0, hash));
+  const found = ((owner['$defs'] ?? {}) as Record<string, Schema>)[rest.slice(prefix.length)];
   if (found === undefined) throw new Error(`no definition ${ref}`);
   return found;
 }

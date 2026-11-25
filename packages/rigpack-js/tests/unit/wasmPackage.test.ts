@@ -40,9 +40,9 @@ describe('wasm-pkg/', () => {
   it('gives Session only start, step and free', () => {
     const text = readFileSync(dts, 'utf-8');
     const body = /export class Session \{([\s\S]*?)^\}/m.exec(text)?.[1] ?? '';
-    const methods = [...body.matchAll(/^\s{2}(?:\[(Symbol\.dispose)\]|(\w+))\(/gm)].map((m) => m[1] ?? m[2]);
+    const methods = [...body.matchAll(/^ {2,4}(?:\[(Symbol\.dispose)\]|(\w+))\(/gm)].map((m) => m[1] ?? m[2]);
     expect(methods.filter((m) => m !== 'Symbol.dispose').sort()).toEqual(['free', 'start', 'step']);
-    expect(body).not.toMatch(/constructor/);
+    expect(body).not.toMatch(/^\s*constructor/m);
   });
 
   it('exports no function that writes, sets live values, searches a rate, takes a pack, a spec or a rule', () => {

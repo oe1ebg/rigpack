@@ -157,7 +157,15 @@ describe('the fake confirms every frame against the core', () => {
     // answer until the first send step
     for (let i = 0; step.kind !== 'send' && i < 20; i += 1) {
       if (step.kind === 'open') fake.open();
-      step = session.step(step.kind === 'open' ? { kind: 'opened' } : step.kind === 'clock' ? { kind: 'tick', now: 0 } : { kind: 'slept' }) as typeof step;
+      const answers: Record<string, object> = {
+        open: { kind: 'opened' },
+        clock: { kind: 'tick', now: 0 },
+        sleep: { kind: 'slept' },
+        map: { kind: 'requests', requests: [] },
+        control: { kind: 'applied' },
+        progress: { kind: 'noted' },
+      };
+      step = session.step(answers[step.kind] ?? { kind: 'slept' }) as typeof step;
     }
     expect(step.kind).toBe('send');
     const forged = Uint8Array.from(step.bytes ?? [], (b) => b ^ 0xff);

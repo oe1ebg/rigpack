@@ -10,12 +10,12 @@ import type { Control, MappedRequest, RadioLink, Transport } from '../../src/rad
 import { takeFrame, takeVendor } from '../../src/radio/frame.js';
 import type { SendFrame, VendorCall, VendorRequestData } from '../../src/radio/frame.js';
 
-export const streamLink: RadioLink = {
+export const streamLink: Extract<RadioLink, { kind: 'stream' }> = {
   kind: 'stream',
   serial: { rate: 9600, dataBits: 8, parity: 'even', stopBits: 2, interFrameMs: 0 },
 };
 
-export const packetLink: RadioLink = {
+export const packetLink: Extract<RadioLink, { kind: 'packet' }> = {
   kind: 'packet',
   usb: {
     match: { vendorId: 4660, productId: 22136 },

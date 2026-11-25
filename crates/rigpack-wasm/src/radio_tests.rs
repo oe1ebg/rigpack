@@ -268,6 +268,10 @@ fn malformed_events_are_request_errors() {
         None,
     );
     bad(
+        json!({"kind": "requests", "requests": [{"direction": "x", "request": 1, "value": 1, "index": 1}]}),
+        None,
+    );
+    bad(
         json!({"kind": "requests", "requests": [{"direction": "in", "request": 1, "value": 1, "index": 1}]}),
         None,
     );
@@ -341,4 +345,82 @@ fn step_kinds_are_listed_once() {
     k.sort_unstable();
     k.dedup();
     assert_eq!(k.len(), 11);
+}
+
+/// An entry of the first radio with another protocol text (a field copy; the fields are private to the module).
+fn with_protocol(protocol: &'static str) -> &'static [RadioEntry] {
+    let e = &RADIOS[0];
+    Box::leak(Box::new([RadioEntry {
+        id: e.id,
+        expected: e.expected,
+        protocol,
+        identify: e.identify,
+        identify_packets: e.identify_packets,
+        read: e.read,
+        read_packets: e.read_packets,
+    }]))
+}
+
+#[test]
+fn an_entry_with_a_broken_protocol_is_an_internal_error() {
+    for text in ["not json", "[]", "{}"] {
+        let cell = OnceLock::new();
+        register_in(&cell, "unit-product", with_protocol(text)).unwrap();
+        assert!(radios_in(&cell).is_err(), "{text}");
+        assert!(
+            RadioSession::identify_in(&cell, TcGate::ID).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn entries_made_at_run_time_start_their_sessions() {
+    let entry = RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity);
+    assert_eq!(entry.id(), TpGate::ID);
+    let cell = OnceLock::new();
+    register_in(&cell, "unit-product", Box::leak(Box::new([entry]))).unwrap();
+    let dir = base().join("neutral-backups");
+    let mut s = RadioSession::read_in(&cell, TpGate::ID, "TP1A", dir.to_str()).unwrap();
+    assert_eq!(kind(&s.start().value), "folder");
+    let mut s = RadioSession::identify_in(&cell, TpGate::ID).unwrap();
+    assert!(STEP_KINDS.contains(&kind(&s.start().value)));
+}
+
+#[test]
+fn the_global_functions_fail_while_nothing_is_registered() {
+    // the unit tier never registers the global cell: these report the missing registration
+    assert!(radios().is_err());
+    assert!(default_backup_dir("linux", Some("x"), None, None).is_err());
+    assert!(RadioSession::identify("a").is_err());
+    assert!(RadioSession::read("a", "b", None).is_err());
+}
+
+#[test]
+fn plain_steps_have_their_plain_form() {
+    let v = |s: Step| step_out(s);
+    let out = v(Step::Sleep(5));
+    assert_eq!(out.value, json!({"kind": "sleep", "ms": 5}));
+    assert_eq!(v(Step::Clock).value, json!({"kind": "clock"}));
+    assert_eq!(
+        v(Step::Receive { deadline: 9 }).value,
+        json!({"kind": "receive", "deadline": 9})
+    );
+    let m = v(Step::Map(Control::Reset));
+    assert_eq!(m.value["control"]["kind"], "reset");
+    let path = base().join("neutral-file");
+    let st = v(Step::Store {
+        path: path.clone(),
+        bytes: vec![1, 2],
+    });
+    assert_eq!(st.value["kind"], "store");
+    assert_eq!(st.bytes, Some(("bytes", vec![1, 2])));
+    let p = v(Step::Progress(rigpack_io::driver::step::Progress {
+        session: "read",
+        step: "block".into(),
+        done: 1,
+        total: 2,
+    }));
+    assert_eq!(p.value["total"], 2);
+    assert_eq!(p.value["session"], "read");
 }

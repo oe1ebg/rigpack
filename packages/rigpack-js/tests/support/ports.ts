@@ -82,7 +82,7 @@ export class FakeWebSerialPort implements WebSerialPortLike {
   #push: ((c: Uint8Array) => void) | null = null;
   #end: (() => void) | null = null;
 
-  setSignals?: WebSerialPortLike['setSignals'];
+  setSignals?: NonNullable<WebSerialPortLike['setSignals']>;
 
   constructor() {
     this.#fresh();

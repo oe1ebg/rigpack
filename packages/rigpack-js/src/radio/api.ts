@@ -147,7 +147,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       return { ...result, image: end.image ?? new Uint8Array(0) };
     },
 
-    requestUsbDevice: (radio) => requestUsbDeviceFor(radioOf(radio).link),
+    requestUsbDevice: async (radio) => requestUsbDeviceFor(radioOf(radio).link),
   };
 }
 
