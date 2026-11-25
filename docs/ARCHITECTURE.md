@@ -16,7 +16,7 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | crate `rigpack-wasm` (planned) | binding helper | K3 |
 | `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | K3, K4 |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
-| `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released. `products/testkit/py` is present: the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`, built with maturin); the CLI, MCP and npm parts are planned | K3 |
+| `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released. `products/testkit/py` is present: the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`, built with maturin); `products/testkit/cli` is present: the binary `rigpack-testkit`, CLI and MCP server; the npm part is planned | K3 |
 | `conformance/` | synthetic fixtures, fake-radio transcripts, `MANIFEST.json` | K1 |
 | `tools/` | ci, spec check, docs generator, fixtures, release, hooks | K0 on |
 

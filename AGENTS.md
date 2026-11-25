@@ -22,7 +22,8 @@ crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rig
                  planned: rigpack-wasm
 packages/        planned (K3): pnpm workspace rigpack-js, rigpack-ui
 packs/           synthetic packs: toyclone, toypacket
-products/        testkit/py: the test product's Python wheel (never released); the rest of testkit is planned (K4)
+products/        testkit/py: the test product's Python wheel; testkit/cli: its CLI and MCP binary rigpack-testkit (never
+                 released); the npm part of testkit is planned (K4)
 tools/           repo-internal scripts and their tests
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```

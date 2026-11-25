@@ -70,6 +70,22 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
   pack's spec.
 - The two binding crates are the only ones with `unsafe_code = "deny"` (the pyo3 macros expand to unsafe code).
 
+## The command line and MCP binary of the test product
+
+`products/testkit/cli` (package `rigpack-testkit-cli`) builds the binary `rigpack-testkit`: toyclone and toypacket behind
+`rigpack-cli`, with their serial and USB radios. It has no fake transport. It is never released: no release or publish
+configuration exists for it.
+
+- `cargo build -p rigpack-testkit-cli` builds it (`target/debug/rigpack-testkit`).
+- `cargo run -p rigpack-testkit-cli -- --help` lists the subcommands.
+- `cargo run -p rigpack-testkit-cli -- mcp` serves MCP over stdio, read-only. `cargo run -p rigpack-testkit-cli -- mcp
+  --allow-write` adds the two write tools; the backups go to `--backup-dir` or to the product's default backup folder
+  (ADR 0022).
+- `cargo test -p rigpack-testkit-cli` is the unit tier (the product declaration and `tests/no_test_hook.rs`).
+  `cargo test -p rigpack-testkit-cli --features integration` adds the integration tier: the built binary as a child
+  process over the conformance fixtures, with `HOME`, `XDG_DATA_HOME` and `APPDATA` pointing at a temporary folder.
+  Radio tests use no port.
+
 ## What runs where
 
 - GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.
