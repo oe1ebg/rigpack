@@ -230,6 +230,7 @@ describe('the transports run in the browser', () => {
   it('reads into a granted directory handle: the backup and its sidecar are direct children', async () => {
     const dir = memoryDirectory('granted-folder');
     let done = false;
+    const outcomes: string[] = [];
     for (const name of scenarioNames('toyclone').filter((n) => n !== 'identify' && !n.startsWith('rate_'))) {
       const fake = testModule.FakeRadio.stream(scenario('toyclone', name));
       const r = await api
@@ -242,7 +243,10 @@ describe('the transports run in the browser', () => {
         done = true;
         break;
       }
+      const e = r as { code?: unknown; kind?: unknown; message?: unknown };
+      outcomes.push(`${name}: ${String(e?.kind)} ${String(e?.code)} ${String(e?.message)}`);
     }
-    expect(done).toBe(true);
+    // the outcomes name why no scenario read, when none did
+    expect(done, ['no scenario ended in a read', ...outcomes, `files ${[...dir.files.keys()].join(',')}`].join(String.fromCharCode(10))).toBe(true);
   });
 });
