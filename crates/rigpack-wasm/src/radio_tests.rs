@@ -1,0 +1,344 @@
+//! Unit tier of the radio part of the binding's plain-data core (data-free, native). Backup folders are built at run
+//! time from the platform's temp directory, or are relative placeholders.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use rigpack_io::{Control, DriverError, IoError};
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toypacket::gate::TpGate;
+use rigpack_proto::{GatePack, Parity, TransportSettings};
+use serde_json::{json, Value};
+
+use super::*;
+
+static RADIOS: [RadioEntry; 2] = [
+    RadioEntry::of::<TcGate>(rigpack_pack_toyclone::driver::expected_identity),
+    RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity),
+];
+static ONE: [RadioEntry; 1] = [RadioEntry::of::<TcGate>(
+    rigpack_pack_toyclone::driver::expected_identity,
+)];
+
+fn base() -> PathBuf {
+    std::env::temp_dir()
+}
+
+fn registered() -> OnceLock<Registry> {
+    let cell = OnceLock::new();
+    register_in(&cell, "unit-product", &RADIOS).unwrap();
+    cell
+}
+
+fn kind(v: &Value) -> &str {
+    v["kind"].as_str().unwrap()
+}
+
+#[test]
+fn registration_is_once_and_idempotent() {
+    let cell = OnceLock::new();
+    assert!(radios_in(&cell).is_err());
+    register_in(&cell, "unit-product", &RADIOS).unwrap();
+    register_in(&cell, "unit-product", &RADIOS).unwrap();
+    assert!(register_in(&cell, "other-product", &RADIOS).is_err());
+    assert!(register_in(&cell, "unit-product", &ONE).is_err());
+    let r = radios_in(&cell).unwrap();
+    assert_eq!(r["product"], "unit-product");
+    assert_eq!(r["radios"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn entries_carry_the_pack_id_and_the_link_of_the_protocol() {
+    let r = radios_in(&registered()).unwrap();
+    let list = r["radios"].as_array().unwrap();
+    assert_eq!(list[0]["id"], RADIOS[0].id());
+    assert_eq!(list[0]["id"], TcGate::ID);
+    assert_eq!(list[1]["id"], TpGate::ID);
+    assert_eq!(list[0]["link"]["kind"], "stream");
+    assert!(list[0]["link"]["serial"]["rate"].as_u64().unwrap() > 0);
+    assert!(list[0]["link"]["serial"]["parity"].is_string());
+    assert_eq!(list[1]["link"]["kind"], "packet");
+    let usb = &list[1]["link"]["usb"];
+    assert!(usb["match"]["vendorId"].is_u64());
+    assert!(usb["endpointIn"].is_u64());
+    assert!(usb["resetOnStart"].is_boolean());
+}
+
+#[test]
+fn the_default_folder_comes_from_the_shared_resolver() {
+    let cell = registered();
+    let home = base().join("home-a");
+    let home = home.to_str().unwrap();
+    let got = default_backup_dir_in(&cell, "linux", Some(home), None, None).unwrap();
+    assert_eq!(
+        PathBuf::from(got),
+        PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("unit-product")
+            .join("backups")
+    );
+    let xdg = base().join("xdg-a");
+    let xdg = xdg.to_str().unwrap();
+    let got = default_backup_dir_in(&cell, "linux", Some(home), Some(xdg), None).unwrap();
+    assert!(got.ends_with("backups") && got.starts_with(xdg), "{got}");
+    let got = default_backup_dir_in(&cell, "darwin", Some(home), None, None).unwrap();
+    assert!(got.contains("Application Support"), "{got}");
+    // a Windows platform name judges the value as a Windows path, whatever the host is
+    let unc = format!("{0}{0}host{0}share", '\\');
+    let got = default_backup_dir_in(&cell, "win32", None, None, Some(&unc)).unwrap();
+    assert_eq!(got, format!("{unc}\\unit-product\\backups"));
+    assert!(default_backup_dir_in(&cell, "linux", None, None, None).is_err());
+    assert!(default_backup_dir_in(&OnceLock::new(), "linux", Some(home), None, None).is_err());
+}
+
+#[test]
+fn an_unknown_radio_or_model_is_a_request_error() {
+    let cell = registered();
+    assert!(RadioSession::identify_in(&cell, "no-such-radio").is_err());
+    assert!(RadioSession::read_in(&cell, "no-such-radio", "m", None).is_err());
+    assert!(RadioSession::read_in(&cell, TcGate::ID, "no-such-model", None).is_err());
+    assert!(RadioSession::identify_in(&OnceLock::new(), TcGate::ID).is_err());
+}
+
+#[test]
+fn an_identify_starts_with_a_plain_step() {
+    let cell = registered();
+    for id in [TcGate::ID, TpGate::ID] {
+        let mut s = RadioSession::identify_in(&cell, id).unwrap();
+        let first = s.start();
+        assert!(first.value.is_object());
+        assert!(STEP_KINDS.contains(&kind(&first.value)), "{}", first.value);
+    }
+}
+
+#[test]
+fn a_read_without_a_folder_ends_with_a_core_error() {
+    let cell = registered();
+    let mut s = RadioSession::read_in(&cell, TcGate::ID, "TC1A", None).unwrap();
+    let first = s.start();
+    assert_eq!(kind(&first.value), "end");
+    assert_eq!(first.value["ok"], false);
+    assert_eq!(first.value["error"]["code"], "backup-dir-missing");
+}
+
+#[test]
+fn a_read_with_a_folder_asks_for_it_first() {
+    let cell = registered();
+    let dir = base().join("neutral-backups");
+    let mut s = RadioSession::read_in(&cell, TcGate::ID, "TC1A", dir.to_str()).unwrap();
+    let first = s.start();
+    assert_eq!(kind(&first.value), "folder");
+    assert_eq!(first.value["path"], dir.display().to_string());
+    // an unusable folder ends the session before any open
+    let end = s
+        .step(&json!({"kind": "folder", "usable": false}), None)
+        .unwrap();
+    assert_eq!(end.value["ok"], false);
+    assert_eq!(end.value["error"]["code"], "backup-dir-missing");
+}
+
+#[test]
+fn an_empty_folder_name_is_no_folder() {
+    let cell = registered();
+    let mut s = RadioSession::read_in(&cell, TcGate::ID, "TC1A", Some("")).unwrap();
+    assert_eq!(s.start().value["error"]["code"], "backup-dir-missing");
+}
+
+#[test]
+fn a_wrong_event_ends_with_io_and_the_session_stays_ended() {
+    let cell = registered();
+    let mut s = RadioSession::identify_in(&cell, TcGate::ID).unwrap();
+    let first = s.start();
+    assert_ne!(kind(&first.value), "end");
+    let end = s.step(&json!({"kind": "applied"}), None).unwrap();
+    assert_eq!(kind(&end.value), "end");
+    assert_eq!(end.value["ok"], false);
+    assert_eq!(end.value["error"]["code"], "io");
+    // after the end, a further step returns an end with an error
+    let again = s.step(&json!({"kind": "opened"}), None).unwrap();
+    assert_eq!(again.value["ok"], false);
+    assert_eq!(again.value["error"]["code"], "io");
+    assert_eq!(s.start().value["ok"], false);
+}
+
+#[test]
+fn a_malformed_event_is_a_request_error() {
+    let cell = registered();
+    let mut s = RadioSession::identify_in(&cell, TcGate::ID).unwrap();
+    s.start();
+    assert!(s.step(&json!({"nokind": 1}), None).is_err());
+    assert!(s.step(&json!({"kind": "tick"}), None).is_err());
+}
+
+#[test]
+fn events_of_every_kind_convert() {
+    let ok = |v: Value, b: Option<Vec<u8>>| event_of(&v, b).unwrap();
+    assert!(matches!(
+        ok(json!({"kind": "folder", "usable": true}), None),
+        Event::Folder { usable: true }
+    ));
+    assert!(matches!(ok(json!({"kind": "opened"}), None), Event::Opened));
+    assert!(matches!(ok(json!({"kind": "slept"}), None), Event::Slept));
+    assert!(matches!(
+        ok(json!({"kind": "tick", "now": 5}), None),
+        Event::Tick { now: 5 }
+    ));
+    assert!(matches!(
+        ok(json!({"kind": "sent", "now": 6}), None),
+        Event::Sent { now: 6 }
+    ));
+    match ok(json!({"kind": "received", "now": 7}), Some(vec![1, 2])) {
+        Event::Received { bytes, now } => assert_eq!((bytes, now), (vec![1, 2], 7)),
+        _ => panic!("received"),
+    }
+    match ok(
+        json!({"kind": "requests", "requests": [
+            {"direction": "in", "request": 1, "value": 2, "index": 3, "length": 4},
+            {"direction": "out", "request": 1, "value": 2, "index": 3, "data": [9, 8]}]}),
+        None,
+    ) {
+        Event::Requests(r) => assert_eq!(r.len(), 2),
+        _ => panic!("requests"),
+    }
+    assert!(matches!(
+        ok(json!({"kind": "applied"}), None),
+        Event::Applied
+    ));
+    assert!(matches!(ok(json!({"kind": "stored"}), None), Event::Stored));
+    assert!(matches!(
+        ok(json!({"kind": "storeFailed", "reason": "different"}), None),
+        Event::StoreFailed(StoreFailure::Different)
+    ));
+    assert!(matches!(
+        ok(
+            json!({"kind": "storeFailed", "reason": "io", "message": "m"}),
+            None
+        ),
+        Event::StoreFailed(StoreFailure::Io(_))
+    ));
+    assert!(matches!(
+        ok(json!({"kind": "storeFailed", "reason": "io"}), None),
+        Event::StoreFailed(StoreFailure::Io(_))
+    ));
+    assert!(matches!(ok(json!({"kind": "noted"}), None), Event::Noted));
+    assert!(matches!(
+        ok(json!({"kind": "disconnected"}), None),
+        Event::Disconnected
+    ));
+    for (reason, check) in [
+        ("timeout", 0),
+        ("disconnected", 1),
+        ("unsupported", 2),
+        ("other", 3),
+    ] {
+        let e = match ok(
+            json!({"kind": "failed", "reason": reason, "message": "m"}),
+            None,
+        ) {
+            Event::Failed(e) => e,
+            _ => panic!("failed"),
+        };
+        let hit = matches!(
+            (check, &e),
+            (0, IoError::Timeout)
+                | (1, IoError::Disconnected)
+                | (2, IoError::Unsupported(_))
+                | (3, IoError::Io { .. })
+        );
+        assert!(hit, "{reason}: {e:?}");
+    }
+    assert!(matches!(
+        ok(json!({"kind": "failed"}), None),
+        Event::Failed(IoError::Io { .. })
+    ));
+}
+
+#[test]
+fn malformed_events_are_request_errors() {
+    let bad = |v: Value, b: Option<Vec<u8>>| assert!(event_of(&v, b).is_err(), "{v}");
+    bad(json!({}), None);
+    bad(json!({"kind": "nope"}), None);
+    bad(json!({"kind": "folder"}), None);
+    bad(json!({"kind": "sent"}), None);
+    bad(json!({"kind": "received", "now": 1}), None);
+    bad(json!({"kind": "requests"}), None);
+    bad(
+        json!({"kind": "requests", "requests": [{"direction": "x"}]}),
+        None,
+    );
+    bad(
+        json!({"kind": "requests", "requests": [{"direction": "in", "request": 1, "value": 1, "index": 1}]}),
+        None,
+    );
+    bad(
+        json!({"kind": "requests", "requests": [{"direction": "out", "request": 1, "value": 1, "index": 1}]}),
+        None,
+    );
+    bad(
+        json!({"kind": "requests", "requests": [{"direction": "out", "request": 1, "value": 1, "index": 1, "data": [300]}]}),
+        None,
+    );
+    bad(json!({"kind": "storeFailed", "reason": "weird"}), None);
+}
+
+#[test]
+fn controls_round_trip() {
+    let line = Control::Line(TransportSettings {
+        rate: 9600,
+        data_bits: 8,
+        parity: Parity::Even,
+        stop_bits: 1,
+        inter_frame_ms: 0,
+    });
+    for c in [
+        line,
+        Control::Line(TransportSettings {
+            rate: 1,
+            data_bits: 7,
+            parity: Parity::Odd,
+            stop_bits: 2,
+            inter_frame_ms: 0,
+        }),
+        Control::Line(TransportSettings {
+            rate: 1,
+            data_bits: 7,
+            parity: Parity::None,
+            stop_bits: 2,
+            inter_frame_ms: 0,
+        }),
+        Control::ModemLines {
+            dtr: true,
+            rts: false,
+        },
+        Control::Timeout(40),
+        Control::Reset,
+    ] {
+        let j = control_json(&c);
+        assert_eq!(control_json(&control_of(&j).unwrap()), j);
+    }
+    assert!(control_of(&json!({"kind": "x"})).is_err());
+    assert!(control_of(&json!({"kind": "timeout"})).is_err());
+    assert!(control_of(
+        &json!({"kind": "line", "rate": 1, "dataBits": 8, "parity": "x", "stopBits": 1})
+    )
+    .is_err());
+}
+
+#[test]
+fn every_driver_error_has_a_plain_end() {
+    let e = end_error(&DriverError::Io(IoError::Timeout));
+    assert_eq!(e.value["kind"], "end");
+    assert_eq!(e.value["ok"], false);
+    assert_eq!(e.value["error"]["code"], "io");
+    assert!(e.value["error"]["message"].is_string());
+    assert!(e.bytes.is_none());
+}
+
+#[test]
+fn step_kinds_are_listed_once() {
+    let mut k = STEP_KINDS.to_vec();
+    k.sort_unstable();
+    k.dedup();
+    assert_eq!(k.len(), 11);
+}
