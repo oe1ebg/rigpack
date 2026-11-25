@@ -30,20 +30,19 @@ describe('package.json', () => {
 
   it('pins exactly the nine dev tools (vite is the peer vitest requires), each to an exact version', () => {
     const dev = pkg.devDependencies as Record<string, string>;
-    expect(Object.keys(dev).sort()).toEqual([
-      '@eslint/js',
-      '@types/node',
-      '@vitest/coverage-v8',
-      'eslint',
-      'json-schema-to-typescript',
-      'typescript',
-      'typescript-eslint',
-      'vite',
-      'vitest',
-    ]);
-    for (const [name, version] of Object.entries(dev)) {
-      expect(version, name).toMatch(/^\d+\.\d+\.\d+$/);
-    }
+    expect(dev).toEqual({
+      '@eslint/js': '10.0.1',
+      '@types/node': '26.6.6',
+      '@vitest/coverage-v8': '5.1.0',
+      eslint: '10.14.0',
+      'json-schema-to-typescript': '16.0.0',
+      typescript: '6.0.3',
+      'typescript-eslint': '8.72.2',
+      vite: '8.3.7',
+      vitest: '5.1.0',
+    });
+    expect(dev).not.toHaveProperty('playwright');
+    expect(dev).not.toHaveProperty('@vitest/browser-playwright');
   });
 
   it('requires Node 26 or newer', () => {

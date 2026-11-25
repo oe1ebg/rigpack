@@ -70,11 +70,11 @@ product's package.
   the sources. ADR 0013 stays the rule for 5e2.
 - **No wasm-opt step.** The crate's manifest turns wasm-pack's own optimiser off; the build script runs no other.
 - **Dependencies.** Rust: `wasm-bindgen =0.2.129`, `js-sys =0.3.106`, `serde-wasm-bindgen 0.6.5` (owner-approved, at jayt's
-  versions). JavaScript dev tools at jayt's versions: typescript, vitest with its v8 coverage, eslint with
+  versions). JavaScript dev tools at jayt's versions: typescript, vitest with its v8 coverage and vite, eslint with
   typescript-eslint, `@types/node`, json-schema-to-typescript, and pnpm 12.15.0 (already pinned in
-  `tools/build_deps.json`). The workspace root also holds `vite` 8.3.8 as its one dev dependency: it is a required peer of
-  vitest, and the workspace does not install peers by itself (`autoInstallPeers: false`). This one is not in the owner's
-  list and needs the owner's approval. wasm-pack downloads the wasm-bindgen CLI that matches `Cargo.lock`.
+  `tools/build_deps.json`). `vite` 8.3.7 is a devDependency of `packages/rigpack-js`: it is the peer that vitest requires, and
+  the workspace does not install peers by itself (`autoInstallPeers: false`). The owner approved it on 2026-11-25.
+  wasm-pack downloads the wasm-bindgen CLI that matches `Cargo.lock`.
 - **Unsafe.** `rigpack-wasm` and `rigpack-testkit-wasm` set `unsafe_code = "deny"` (the macros of wasm-bindgen expand to
   unsafe code) and rigpack-wasm allows it once, in `lib.rs`, for the generated glue. No unsafe code is written by hand. The
   workspace keeps `forbid`.
