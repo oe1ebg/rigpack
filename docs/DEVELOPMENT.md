@@ -77,7 +77,8 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
 and the rustup target `wasm32-unknown-unknown` (`uv run tools/install_dev_tools.py`). The package is private; nothing is
 published and there is no registry configuration (ADR 0025).
 
-- `pnpm install --frozen-lockfile` installs the locked dev tools. The lock file is committed; install scripts of
+- `pnpm install --frozen-lockfile` installs the locked dev tools. The lock file `pnpm-lock.yaml` is committed. In factory runs the gate's lockfile step
+  (`pnpm install --lockfile-only`) writes it; locally `pnpm install` writes it. Install scripts of
   dependencies do not run (`allowBuilds` in `pnpm-workspace.yaml`, every entry false).
 - `pnpm -r build` builds the module (`scripts/build-wasm.mjs <product crate>`; `gen:wasm` passes
   `products/testkit/wasm`) into `wasm-pkg/`, generates `src/generated/` from `spec/` and runs `tsc`. All three are
