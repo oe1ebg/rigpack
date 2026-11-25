@@ -1,6 +1,6 @@
 # 0021. MCP shell: tiers, plan tokens and in-process serving
 
-**Status:** accepted (owner, 2026-11-25)
+**Status:** proposed
 **Date:** 2026-11-24
 
 ## Context

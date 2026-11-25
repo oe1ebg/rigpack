@@ -25,7 +25,7 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0018](0018-conversion-with-notes-and-build-from-defaults.md) | Conversion with notes, and build from defaults or a template | accepted | 2026-11-24 |
 | [0019](0019-cli-product-entry-and-subcommand-extension-point.md) | CLI product entry and a subcommand extension point | accepted | 2026-11-24 |
 | [0020](0020-cli-radio-entries-and-test-transport-injection.md) | CLI radio entries and test transport injection | accepted, the explicit backup-directory wording superseded in part by 0022 | 2026-11-24 |
-| [0021](0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md) | MCP shell: tiers, plan tokens and in-process serving | accepted | 2026-11-24 |
+| [0021](0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md) | MCP shell: tiers, plan tokens and in-process serving | proposed | 2026-11-24 |
 | [0022](0022-default-backup-folder-for-live-writes-and-reads.md) | Default backup folder for live writes and reads | accepted | 2026-11-24 |
 | [0023](0023-identify-through-the-driver.md) | Identify through the driver | proposed | 2026-11-25 |
 | [0024](0024-python-binding-product-wheel-and-radio-access.md) | Python binding: a library over a product, the test product's wheel and radio access | proposed | 2026-11-25 |

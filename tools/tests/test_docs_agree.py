@@ -304,19 +304,13 @@ def test_adr_0022_is_accepted_and_the_backup_directory_wording_of_the_others_is_
                              capture_output=True, text=True, encoding='utf-8')
         removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
         assert all(line.startswith('-**Status:** accepted') for line in removed), (name, removed)
-    # 0021 is accepted (owner, 2026-11-25): its decision text is unchanged, only its Status line differs from HEAD
+    # 0021 is still proposed: its text says the write tier needs only --allow-write, and it carries no note
     name21 = '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'
     adr21 = read('docs/adr/' + name21)
-    assert _status(adr21) == '**Status:** accepted (owner, 2026-11-25)'
+    assert _status(adr21) == '**Status:** proposed'
     assert '--allow-write [--backup-dir DIR]' in adr21
     row21 = next(line for line in index if line.startswith('| [0021]'))
-    assert 'superseded' not in row21 and row21.endswith('| accepted | 2026-11-24 |')
-    out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + name21], cwd=ROOT,
-                         capture_output=True, text=True, encoding='utf-8')
-    removed = [line for line in out.stdout.splitlines() if line.startswith('-') and not line.startswith('---')]
-    added = [line for line in out.stdout.splitlines() if line.startswith('+') and not line.startswith('+++')]
-    assert removed in ([], ['-**Status:** proposed']), removed
-    assert added in ([], ['+**Status:** accepted (owner, 2026-11-25)']), added
+    assert 'superseded' not in row21 and row21.endswith('| proposed | 2026-11-24 |')
     # 0012 and 0018 require no explicit folder and carry no note
     for name in ('0012-gate-matcher-model-and-image-write-policy.md', '0018-conversion-with-notes-and-build-from-defaults.md'):
         assert 'superseded in part by [ADR 0022]' not in read('docs/adr/' + name)
