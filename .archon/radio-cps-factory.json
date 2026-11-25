@@ -31,6 +31,10 @@
   "safety_requirements": ["G3"],
   "deny_list_env": ["RIGPACK_DENY_LIST"],
   "seed_sources": ["jayt"],
+  "generate": [
+    {"id": "lockfile", "argv": ["pnpm", "install", "--lockfile-only"], "timeout_seconds": 300,
+     "outputs": ["pnpm-lock.yaml"], "when_changed": ["**/package.json", "pnpm-workspace.yaml"]}
+  ],
   "oracles": [
     {"id": "a", "source_env": "RIGPACK_ORACLE_A", "fixtures": [], "checks": []},
     {"id": "b", "source_env": "RIGPACK_ORACLE_B", "fixtures": [], "checks": []}
