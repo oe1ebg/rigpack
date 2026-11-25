@@ -1,0 +1,875 @@
+//! The step machines of the driver operations on the session core (SPEC G3, R10): identify, read, write with backup,
+//! live get, live set, the rate search, the reconnect and the backup save, each in the rule order of its entry in
+//! [`super`] and with the same error codes.
+//!
+//! A flow is built from a few leaves, each one [`Step`] and its answer, sequenced with [`FlowExt::then`]: an error
+//! ends the flow where it happens, and nothing after it is emitted. The sessions are [`Exchange`]s.
+
+use std::path::{Path, PathBuf};
+
+use rigpack_proto::{
+    ApprovedImage, BlockPlan, GatePath, Identity, Millis, ProtoError, RateSearch,
+    TransportSettings, VendorRequest,
+};
+use serde_json::Value;
+
+use super::exchange::{Exchange, GateFn, Held, Setup};
+use super::live::{LivePlan, LiveReport, LiveSet, LiveValues};
+use super::readback;
+use super::rules::{
+    backup_files, block_plan_of, check_id, check_identity, check_keys, check_model, check_size,
+    compare_live, declared_rates, gate_requests, identity_of, image_of, live_record, live_sessions,
+    missing, packet_size, plan, protocol_of, saved_backup, values_of, BackupFiles, SavedBackup,
+};
+use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
+use super::{
+    DriverOptions, PackFns, RateFound, ReadImage, Report, SessionEnd, SessionPath, Unchanged,
+    Written,
+};
+use crate::error::DriverError;
+use crate::transport::Control;
+
+/// The session name of an identify.
+const IDENTIFY: &str = "identify";
+
+/// A result, as a flow.
+struct Done<T>(Option<Result<T, DriverError>>);
+
+impl<T> Flow<T> for Done<T> {
+    fn resume(&mut self, _: Option<Event>) -> Poll<T> {
+        Poll::Ready(self.0.take().expect("a result is taken once"))
+    }
+}
+
+/// `result` as a flow that emits nothing.
+pub(crate) fn done<'a, T: 'a>(result: Result<T, DriverError>) -> BoxFlow<'a, T> {
+    Box::new(Done(Some(result)))
+}
+
+/// How an answer is read: `Err` hands back an event that does not answer the step.
+type Decode<'a, T> = Box<dyn FnOnce(Event) -> Result<Result<T, DriverError>, Event> + 'a>;
+
+/// One step and its answer.
+struct Ask<'a, T> {
+    step: Option<Step>,
+    decode: Option<Decode<'a, T>>,
+}
+
+impl<T> Flow<T> for Ask<'_, T> {
+    fn resume(&mut self, event: Option<Event>) -> Poll<T> {
+        match event {
+            None => Poll::Emit(self.step.take().expect("a step is asked once")),
+            Some(event) => {
+                let decode = self.decode.take().expect("a step is answered once");
+                Poll::Ready(decode(event).unwrap_or_else(|event| Err(unexpected(Some(event)))))
+            }
+        }
+    }
+}
+
+fn ask<'a, T: 'a>(
+    step: Step,
+    decode: impl FnOnce(Event) -> Result<Result<T, DriverError>, Event> + 'a,
+) -> BoxFlow<'a, T> {
+    Box::new(Ask {
+        step: Some(step),
+        decode: Some(Box::new(decode)),
+    })
+}
+
+/// A flow, then the flow its result builds.
+struct Then<'a, A, B> {
+    first: BoxFlow<'a, A>,
+    next: Option<Box<dyn FnOnce(A) -> BoxFlow<'a, B> + 'a>>,
+    second: Option<BoxFlow<'a, B>>,
+}
+
+impl<A, B> Flow<B> for Then<'_, A, B> {
+    fn resume(&mut self, event: Option<Event>) -> Poll<B> {
+        if let Some(second) = self.second.as_mut() {
+            return second.resume(event);
+        }
+        match self.first.resume(event) {
+            Poll::Emit(step) => Poll::Emit(step),
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Ready(Ok(a)) => {
+                let next = self.next.take().expect("a flow goes on once");
+                self.second.insert(next(a)).resume(None)
+            }
+        }
+    }
+}
+
+/// Sequencing of flows.
+pub(crate) trait FlowExt<'a, A: 'a> {
+    /// This flow, then the flow that its result builds; an error ends both.
+    fn then<B: 'a>(self, next: impl FnOnce(A) -> BoxFlow<'a, B> + 'a) -> BoxFlow<'a, B>;
+}
+
+impl<'a, A: 'a> FlowExt<'a, A> for BoxFlow<'a, A> {
+    fn then<B: 'a>(self, next: impl FnOnce(A) -> BoxFlow<'a, B> + 'a) -> BoxFlow<'a, B> {
+        Box::new(Then {
+            first: self,
+            next: Some(Box::new(next)),
+            second: None,
+        })
+    }
+}
+
+/// The flow `next` builds from a rule's result; an error ends it.
+fn and<'a, A, B: 'a>(
+    result: Result<A, DriverError>,
+    next: impl FnOnce(A) -> BoxFlow<'a, B>,
+) -> BoxFlow<'a, B> {
+    match result {
+        Ok(a) => next(a),
+        Err(e) => done(Err(e)),
+    }
+}
+
+// ------------------------------------------------------------------ the leaves
+
+/// Is the backup folder usable.
+fn folder<'a>(path: PathBuf) -> BoxFlow<'a, bool> {
+    ask(Step::Folder(path), |event| match event {
+        Event::Folder { usable } => Ok(Ok(usable)),
+        event => Err(event),
+    })
+}
+
+/// Open the link; a failure is `io`.
+fn open<'a>(receive: Option<usize>) -> BoxFlow<'a, ()> {
+    ask(Step::Open { receive }, |event| match event {
+        Event::Opened => Ok(Ok(())),
+        Event::Failed(error) => Ok(Err(DriverError::Io(error))),
+        event => Err(event),
+    })
+}
+
+/// One reconnect attempt: did the link open.
+fn attempt<'a>(receive: Option<usize>) -> BoxFlow<'a, bool> {
+    ask(Step::Open { receive }, |event| match event {
+        Event::Opened => Ok(Ok(true)),
+        Event::Failed(_) => Ok(Ok(false)),
+        event => Err(event),
+    })
+}
+
+/// Wait on the pump's clock.
+fn sleep<'a>(ms: Millis) -> BoxFlow<'a, ()> {
+    ask(Step::Sleep(ms), |event| match event {
+        Event::Slept => Ok(Ok(())),
+        event => Err(event),
+    })
+}
+
+/// Store a file under the store rules: a different existing file is `backup-exists-different`, a write or flush
+/// failure `backup-io`.
+fn store<'a>(path: PathBuf, bytes: Vec<u8>) -> BoxFlow<'a, ()> {
+    let named = path.clone();
+    ask(Step::Store { path, bytes }, move |event| match event {
+        Event::Stored => Ok(Ok(())),
+        Event::StoreFailed(StoreFailure::Different) => {
+            Ok(Err(DriverError::BackupExistsDifferent { path: named }))
+        }
+        Event::StoreFailed(StoreFailure::Io(source)) => Ok(Err(DriverError::BackupIo {
+            path: named,
+            source,
+        })),
+        event => Err(event),
+    })
+}
+
+/// The link's vendor requests of a control.
+fn map_control<'a>(control: Control) -> BoxFlow<'a, Vec<VendorRequest>> {
+    ask(Step::Map(control), |event| match event {
+        Event::Requests(requests) => Ok(Ok(requests)),
+        Event::Failed(error) => Ok(Err(DriverError::Io(error))),
+        event => Err(event),
+    })
+}
+
+/// Apply a gated control or perform a gated vendor request.
+fn apply<'a>(step: Step) -> BoxFlow<'a, ()> {
+    ask(step, |event| match event {
+        Event::Applied => Ok(Ok(())),
+        Event::Failed(error) => Ok(Err(DriverError::Io(error))),
+        event => Err(event),
+    })
+}
+
+// ------------------------------------------------------------------ sessions
+
+/// A machine failure of a session `name` as a driver error.
+fn failed(name: &'static str, end: SessionEnd) -> Result<rigpack_proto::Outcome, DriverError> {
+    end.outcome.map_err(|failure| DriverError::MachineFailed {
+        session: name,
+        failure,
+    })
+}
+
+/// The empty identity of a session that has none (identify, probe).
+fn nobody() -> Identity {
+    Identity {
+        model: String::new(),
+        firmware: String::new(),
+        size: 0,
+    }
+}
+
+/// A session behind `gate`, with the declared rates of the pack.
+#[allow(clippy::too_many_arguments)]
+fn exchange<'a>(
+    pack: PackFns,
+    name: &'static str,
+    path: GatePath,
+    digest: String,
+    identity: Identity,
+    machine: Held<'a>,
+    gate: GateFn,
+    probe: bool,
+) -> BoxFlow<'a, SessionEnd> {
+    and(declared_rates(pack.protocol), move |rates| {
+        Box::new(Exchange::new(Setup {
+            pack,
+            name,
+            path,
+            digest,
+            identity,
+            machine,
+            gate,
+            rates,
+            probe,
+        })) as BoxFlow<'a, SessionEnd>
+    })
+}
+
+/// A session on the gate of its path ([`super::pack_gate`]); the write path has the saved backup's digest.
+fn session_on<'a>(
+    pack: PackFns,
+    name: &'static str,
+    digest: Option<String>,
+    identity: Identity,
+    machine: Held<'a>,
+) -> BoxFlow<'a, SessionEnd> {
+    let (path, digest) = match digest {
+        None => (GatePath::Read, String::new()),
+        Some(digest) => (GatePath::Write, digest),
+    };
+    and(
+        (pack.gate)(path, &identity, &[]).map_err(DriverError::Pack),
+        move |gate| exchange(pack, name, path, digest, identity, machine, gate, false),
+    )
+}
+
+/// The session of [`super::run_session`].
+pub(crate) fn session<'a>(
+    pack: &PackFns,
+    name: &'static str,
+    path: SessionPath<'_>,
+    identity: &Identity,
+    machine: Held<'a>,
+) -> BoxFlow<'a, SessionEnd> {
+    let digest = match path {
+        SessionPath::Read => None,
+        SessionPath::Write(saved) => Some(saved.sha256().to_string()),
+    };
+    session_on(*pack, name, digest, identity.clone(), machine)
+}
+
+/// A read session on the open link: the image the read machine of `identity` reads over the read path.
+fn read_session<'a>(pack: PackFns, identity: Identity, name: &'static str) -> BoxFlow<'a, Vec<u8>> {
+    and(
+        (pack.read)(&identity).map_err(DriverError::Pack),
+        move |m| {
+            session_on(pack, name, None, identity, Held::Owned(m))
+                .then(move |end| done(failed(name, end).map(image_of)))
+        },
+    )
+}
+
+/// The write session of an approved image on the open link, with the saved backup's digest.
+fn write_session<'a>(
+    pack: PackFns,
+    identity: Identity,
+    image: ApprovedImage,
+    digest: String,
+) -> BoxFlow<'a, ()> {
+    and(
+        (pack.write)(&identity, image).map_err(DriverError::Pack),
+        move |m| {
+            session_on(pack, "write", Some(digest), identity, Held::Owned(m))
+                .then(|end| done(failed("write", end).map(drop)))
+        },
+    )
+}
+
+// ------------------------------------------------------------------ the backup
+
+/// The backup folder of the options, when it is usable.
+fn usable_dir<'a>(dir: Option<PathBuf>) -> BoxFlow<'a, Option<PathBuf>> {
+    match dir {
+        None => done(Ok(None)),
+        Some(path) => folder(path.clone()).then(move |usable| done(Ok(usable.then_some(path)))),
+    }
+}
+
+/// The backup folder of the options, which must be usable (`backup-dir-missing`).
+fn backup_dir<'a>(options: &DriverOptions) -> BoxFlow<'a, PathBuf> {
+    let path = options.backup_dir.clone();
+    usable_dir(options.backup_dir.clone())
+        .then(move |dir| done(dir.ok_or(DriverError::BackupDirMissing { path })))
+}
+
+/// Save `backup` of a radio of `identity` in `dir`: both files stored and flushed, then the [`SavedBackup`].
+pub(crate) fn save<'a>(
+    dir: &Path,
+    pack_id: &str,
+    identity: &Identity,
+    backup: &[u8],
+) -> BoxFlow<'a, SavedBackup> {
+    and(backup_files(dir, pack_id, identity, backup), |files| {
+        let BackupFiles {
+            image,
+            image_bytes,
+            sidecar,
+            sidecar_bytes,
+            sha256,
+        } = files;
+        let named = (image.clone(), sidecar.clone());
+        store(image, image_bytes)
+            .then(move |()| store(sidecar, sidecar_bytes))
+            .then(move |()| done(Ok(saved_backup(named.0, named.1, sha256))))
+    })
+}
+
+/// Open the link again: at most `attempts` times, each after `delay` milliseconds. The attempt that opened it (1 for
+/// the first), or `reconnect-exhausted`.
+pub(crate) fn reconnect<'a>(
+    attempts: u32,
+    delay: Millis,
+    receive: Option<usize>,
+) -> BoxFlow<'a, u32> {
+    retry(1, attempts, delay, receive)
+}
+
+fn retry<'a>(n: u32, attempts: u32, delay: Millis, receive: Option<usize>) -> BoxFlow<'a, u32> {
+    if n > attempts {
+        return done(Err(DriverError::ReconnectExhausted { attempts }));
+    }
+    sleep(delay)
+        .then(move |()| attempt(receive))
+        .then(move |opened| match opened {
+            true => done(Ok(n)),
+            false => retry(n + 1, attempts, delay, receive),
+        })
+}
+
+// ------------------------------------------------------------------ write
+
+/// The packet write: the receive size from the pack's USB settings, then [`write`].
+pub(crate) fn write_packets<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    image: Vec<u8>,
+) -> BoxFlow<'a, Report> {
+    and(packet_size(pack.protocol), move |n| {
+        write(pack, options, image, Some(n))
+    })
+}
+
+/// Steps 1 to 3, then the live write (steps 4 to 10).
+pub(crate) fn write<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    image: Vec<u8>,
+    receive: Option<usize>,
+) -> BoxFlow<'a, Report> {
+    let checked = check_id(pack.id).and_then(|()| {
+        let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
+        if image.len() != identity.size {
+            return Err(DriverError::ImageSizePlan {
+                model: identity.model,
+                image: image.len(),
+                plan: identity.size,
+            });
+        }
+        Ok(identity)
+    });
+    and(checked, move |identity| {
+        usable_dir(options.backup_dir.clone()).then(move |dir| {
+            let missing = missing(options.live, dir.is_some());
+            and(block_plan_of(pack.protocol), move |block_plan| {
+                match (options.live, dir) {
+                    (false, _) => done(Ok(Report::DryRun(plan(
+                        &block_plan,
+                        identity,
+                        image.len(),
+                        missing,
+                        options.all_blocks,
+                    )))),
+                    (true, None) => done(Err(DriverError::BackupDirMissing {
+                        path: options.backup_dir.clone(),
+                    })),
+                    (true, Some(dir)) => {
+                        let live = Live {
+                            pack,
+                            options,
+                            dir,
+                            block_plan,
+                            receive,
+                        };
+                        live.write(identity, image)
+                    }
+                }
+            })
+        })
+    })
+}
+
+/// A live write whose preconditions hold.
+struct Live {
+    pack: PackFns,
+    options: DriverOptions,
+    dir: PathBuf,
+    /// The pack's block plan: it picks the blocks the write sends.
+    block_plan: BlockPlan,
+    receive: Option<usize>,
+}
+
+impl Live {
+    /// Steps 4 to 7: the backup read, checked, saved, and the image approved.
+    fn write<'a>(self, identity: Identity, image: Vec<u8>) -> BoxFlow<'a, Report> {
+        let pack = self.pack;
+        let id = identity.clone();
+        open(self.receive)
+            .then(move |()| read_session(pack, id, "backup"))
+            .then(move |backup| {
+                let checked = check_identity(&identity, (pack.identity)(&backup), backup.len());
+                and(checked, move |()| {
+                    save(&self.dir, pack.id, &identity, &backup).then(move |saved| {
+                        and((pack.approve)(&backup, image), move |approved| {
+                            self.approved(identity, saved, approved)
+                        })
+                    })
+                })
+            })
+    }
+
+    /// Steps 7 to 10: the unchanged stop, or the write, the reconnect, the read-back and the compare.
+    fn approved<'a>(
+        self,
+        identity: Identity,
+        saved: SavedBackup,
+        approved: ApprovedImage,
+    ) -> BoxFlow<'a, Report> {
+        let Live {
+            pack,
+            options,
+            block_plan,
+            receive,
+            ..
+        } = self;
+        let approved = match options.all_blocks {
+            true => approved.all_blocks(),
+            false => approved,
+        };
+        let blocks = block_plan.write_blocks(&approved).len();
+        // partial mode with nothing to write: stop after the approval, before any further line or the write factory
+        let partial = block_plan.partial_write & !approved.is_all_blocks();
+        if partial & (blocks == 0) & (approved.image() == approved.backup()) {
+            let (backup, sidecar, sha256) = saved.into_parts();
+            return done(Ok(Report::Unchanged(Unchanged {
+                identity,
+                backup,
+                sidecar,
+                sha256,
+            })));
+        }
+        let expected = approved.image().to_vec();
+        let digest = saved.sha256().to_string();
+        let (id, id2) = (identity.clone(), identity.clone());
+        open(receive)
+            .then(move |()| write_session(pack, id, approved, digest))
+            .then(move |()| {
+                reconnect(
+                    options.reconnect_attempts,
+                    options.reconnect_delay_ms,
+                    receive,
+                )
+            })
+            .then(move |attempts| {
+                read_session(pack, id2, "read-back").then(move |read| {
+                    let compared = readback::compare(&expected, &read, (pack.regions)(&identity));
+                    and(compared, move |()| {
+                        let (backup, sidecar, sha256) = saved.into_parts();
+                        done(Ok(Report::Written(Written {
+                            identity,
+                            backup,
+                            sidecar,
+                            sha256,
+                            reconnect_attempts: attempts,
+                            blocks_written: blocks,
+                        })))
+                    })
+                })
+            })
+    }
+}
+
+// ------------------------------------------------------------------ read
+
+/// The packet read: the receive size from the pack's USB settings, then [`read`].
+pub(crate) fn read_packets<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+) -> BoxFlow<'a, ReadImage> {
+    and(packet_size(pack.protocol), move |n| {
+        read(pack, options, identity, Some(n))
+    })
+}
+
+/// The read entry: the id, the backup directory, one read-path session, the identity read, the save.
+pub(crate) fn read<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+    receive: Option<usize>,
+) -> BoxFlow<'a, ReadImage> {
+    and(check_id(pack.id), move |()| {
+        backup_dir(&options).then(move |dir| {
+            let id = identity.clone();
+            open(receive)
+                .then(move |()| read_session(pack, id, "read"))
+                .then(move |image| {
+                    let radio = (pack.identity)(&image)
+                        .ok_or(DriverError::BackupUnknown)
+                        .and_then(|radio| {
+                            check_model(&identity, &radio)?;
+                            check_size(&identity, &radio, image.len())?;
+                            Ok(radio)
+                        });
+                    and(radio, move |radio| {
+                        save(&dir, pack.id, &radio, &image).then(move |saved| {
+                            let (backup, sidecar, sha256) = saved.into_parts();
+                            done(Ok(ReadImage {
+                                identity: radio,
+                                image,
+                                backup,
+                                sidecar,
+                                sha256,
+                            }))
+                        })
+                    })
+                })
+        })
+    })
+}
+
+// ------------------------------------------------------------------ identify
+
+/// The packet identify: the id, the receive size from the pack's USB settings, then [`identify`].
+pub(crate) fn identify_packets<'a>(pack: PackFns) -> BoxFlow<'a, Identity> {
+    and(
+        check_id(pack.id).and_then(|()| packet_size(pack.protocol)),
+        move |n| identify(pack, Some(n)),
+    )
+}
+
+/// The identify entry: the id, the machine and the gate, one link, one read-path session behind the gate of the
+/// empty session, the identity of its outcome.
+pub(crate) fn identify<'a>(pack: PackFns, receive: Option<usize>) -> BoxFlow<'a, Identity> {
+    let built = check_id(pack.id)
+        .and_then(|()| (pack.identify)().map_err(DriverError::Pack))
+        .and_then(|m| {
+            (pack.probe_gate)()
+                .map(|g| (m, g))
+                .map_err(DriverError::Pack)
+        });
+    and(built, move |(machine, gate)| {
+        open(receive)
+            .then(move |()| {
+                let (path, machine) = (GatePath::Read, Held::Owned(machine));
+                exchange(
+                    pack,
+                    IDENTIFY,
+                    path,
+                    String::new(),
+                    nobody(),
+                    machine,
+                    gate,
+                    false,
+                )
+            })
+            .then(|end| done(failed(IDENTIFY, end).and_then(|o| identity_of(o, IDENTIFY))))
+    })
+}
+
+// ------------------------------------------------------------------ the rate search
+
+/// The search: the pack's `rate_search` and serial `transport` (`pack`), then each candidate in order.
+pub(crate) fn search<'a>(pack: PackFns) -> BoxFlow<'a, RateFound> {
+    let settings = protocol_of(pack.protocol)
+        .and_then(|p| match (p.rate_search, p.transport) {
+            (Some(search), Some(line)) => Ok((search, line)),
+            _ => Err(ProtoError::Spec {
+                step: "rate_search".to_string(),
+                message: "a rate search needs the pack's rate_search and a serial transport"
+                    .to_string(),
+            }),
+        })
+        .map_err(DriverError::Pack);
+    and(settings, move |(search, line)| {
+        candidate(pack, search, line, 0)
+    })
+}
+
+/// The candidate `index`: one line set to its rate behind the read-path gate of the empty session, then its probes;
+/// when every candidate is used up, `rate-not-found`.
+fn candidate<'a>(
+    pack: PackFns,
+    search: RateSearch,
+    line: TransportSettings,
+    index: usize,
+) -> BoxFlow<'a, RateFound> {
+    let Some(&rate) = search.rates.get(index) else {
+        return done(Err(DriverError::RateNotFound {
+            rates: search.rates,
+            attempts: search.attempts,
+        }));
+    };
+    let control = Control::Line(TransportSettings {
+        rate,
+        ..line.clone()
+    });
+    open(None)
+        .then(move |()| {
+            and(
+                (pack.probe_gate)().map_err(DriverError::Pack),
+                move |gate| {
+                    map_control(control.clone()).then(move |requests| {
+                        let gated = gate_requests(&*gate, GatePath::Read, &requests);
+                        and(gated, move |gated| set_line(control, gated))
+                    })
+                },
+            )
+        })
+        .then(move |()| probes(pack, search, line, index, rate, 1))
+}
+
+/// Carry out a line setting: its gated vendor requests in order, or (none) the control itself.
+fn set_line<'a>(
+    control: Control,
+    gated: Vec<rigpack_proto::GatedVendorRequest>,
+) -> BoxFlow<'a, ()> {
+    if gated.is_empty() {
+        return apply(Step::Control(GatedControl::new(control)));
+    }
+    gated.into_iter().fold(done(Ok(())), |flow, request| {
+        flow.then(move |()| apply(Step::Vendor(request)))
+    })
+}
+
+/// The probe `attempt` of a candidate, after the pause when it is not the first.
+fn probes<'a>(
+    pack: PackFns,
+    search: RateSearch,
+    line: TransportSettings,
+    index: usize,
+    rate: u32,
+    attempt: u32,
+) -> BoxFlow<'a, RateFound> {
+    if attempt > search.attempts {
+        return candidate(pack, search, line, index + 1);
+    }
+    let pause = match attempt {
+        1 => done(Ok(())),
+        _ => sleep(search.pause_ms),
+    };
+    pause
+        .then(move |()| probe(pack))
+        .then(move |answered| match answered {
+            true => done(Ok(RateFound {
+                rate,
+                candidate: index + 1,
+                attempt,
+            })),
+            false => probes(pack, search, line, index, rate, attempt + 1),
+        })
+}
+
+/// One probe on the set line: the pack's probe machine behind the read-path gate of the empty session. `true`: the
+/// radio answered; `false`: the probe failed. An error ends the search.
+fn probe<'a>(pack: PackFns) -> BoxFlow<'a, bool> {
+    let built = (pack.probe)()
+        .and_then(|m| (pack.probe_gate)().map(|g| (m, g)))
+        .map_err(DriverError::Pack);
+    and(built, move |(machine, gate)| {
+        let machine = Held::Owned(machine);
+        exchange(
+            pack,
+            "probe",
+            GatePath::Read,
+            String::new(),
+            nobody(),
+            machine,
+            gate,
+            true,
+        )
+        .then(|end| done(Ok(end.outcome.is_ok())))
+    })
+}
+
+// ------------------------------------------------------------------ live get and live set
+
+/// The keys as the factories take them.
+fn key_refs(keys: &[String]) -> Vec<&str> {
+    keys.iter().map(String::as_str).collect()
+}
+
+/// The pairs as the factories take them.
+fn pair_refs(pairs: &[(String, Value)]) -> Vec<(&str, Value)> {
+    pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect()
+}
+
+/// The live get entry: the id, the keys, the factory, one line, one read-path session.
+pub(crate) fn live_get<'a>(
+    pack: PackFns,
+    identity: Identity,
+    keys: Vec<String>,
+) -> BoxFlow<'a, LiveValues> {
+    let checked = check_id(pack.id).and_then(|()| check_keys(keys.iter().map(String::as_str)));
+    and(checked, move |()| {
+        get_session(pack, identity.clone(), keys, "live-get")
+            .then(move |values| done(Ok(LiveValues { identity, values })))
+    })
+}
+
+/// One read-path live-get session `name` of `keys` on a freshly opened line, with a fresh machine of the pack. The
+/// machine is built before the line is opened.
+fn get_session<'a>(
+    pack: PackFns,
+    identity: Identity,
+    keys: Vec<String>,
+    name: &'static str,
+) -> BoxFlow<'a, Vec<(String, Value)>> {
+    let machine = (pack.live_get)(&identity, &key_refs(&keys)).map_err(DriverError::Pack);
+    and(machine, move |m| {
+        open(None)
+            .then(move |()| session_on(pack, name, None, identity, Held::Owned(m)))
+            .then(move |end| done(failed(name, end).and_then(|o| values_of(o, &keys))))
+    })
+}
+
+/// The live set entry, in the rule order of [`super::live`].
+pub(crate) fn live_set<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+    pairs: Vec<(String, Value)>,
+) -> BoxFlow<'a, LiveReport> {
+    let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
+    let checked = check_id(pack.id)
+        .and_then(|()| check_keys(keys.iter().map(String::as_str)))
+        .and_then(|()| {
+            (pack.live_set)(&identity, &pair_refs(&pairs))
+                .and_then(|_| (pack.live_get)(&identity, &key_refs(&keys)))
+                .map_err(DriverError::Pack)
+        });
+    and(checked, move |_| match options.live {
+        false => usable_dir(options.backup_dir.clone()).then(move |dir| {
+            done(Ok(LiveReport::DryRun(LivePlan {
+                identity,
+                pairs,
+                sessions: live_sessions(pack.protocol),
+                missing: missing(false, dir.is_some()),
+            })))
+        }),
+        true => backup_dir(&options).then(move |dir| {
+            and(preflight(pack, &identity, &pairs), move |()| {
+                live_run(pack, dir, identity, keys, pairs)
+            })
+        }),
+    })
+}
+
+/// Step 5: every pair on its own, its set machine started and its first batch gated on the write path. The gated
+/// frames are dropped here.
+fn preflight(
+    pack: PackFns,
+    identity: &Identity,
+    pairs: &[(String, Value)],
+) -> Result<(), DriverError> {
+    (pack.gate)(GatePath::Write, identity, &[])
+        .map_err(DriverError::Pack)
+        .and_then(|gate| {
+            pair_refs(pairs).into_iter().try_for_each(|pair| {
+                (pack.live_set)(identity, std::slice::from_ref(&pair))
+                    .map_err(DriverError::Pack)
+                    .and_then(|mut machine| {
+                        gate.actions(machine.start(0)).map(drop).map_err(|refusal| {
+                            DriverError::GateRefused {
+                                path: GatePath::Write,
+                                refusal,
+                            }
+                        })
+                    })
+            })
+        })
+}
+
+/// Steps 6 to 11 of a live set.
+fn live_run<'a>(
+    pack: PackFns,
+    dir: PathBuf,
+    identity: Identity,
+    keys: Vec<String>,
+    pairs: Vec<(String, Value)>,
+) -> BoxFlow<'a, LiveReport> {
+    let id = identity.clone();
+    let backup = open(None)
+        .then(move |()| read_session(pack, id, "backup"))
+        .then({
+            let (dir, identity) = (dir.clone(), identity.clone());
+            move |image| {
+                let checked = check_identity(&identity, (pack.identity)(&image), image.len());
+                and(checked, move |()| save(&dir, pack.id, &identity, &image))
+            }
+        });
+    backup.then(move |saved| {
+        get_session(pack, identity.clone(), keys.clone(), "live-get").then(move |old| {
+            let (record, text) =
+                live_record(&dir, pack.id, &identity, saved.sha256(), &old, &pairs);
+            let (id, id2) = (identity.clone(), identity.clone());
+            let digest = saved.sha256().to_string();
+            let set = pairs.clone();
+            store(record.clone(), text)
+                .then(move |()| {
+                    let machine = (pack.live_set)(&id, &pair_refs(&set)).map_err(DriverError::Pack);
+                    and(machine, move |m| {
+                        open(None)
+                            .then(move |()| {
+                                session_on(pack, "live-set", Some(digest), id, Held::Owned(m))
+                            })
+                            .then(|end| done(failed("live-set", end).map(drop)))
+                    })
+                })
+                .then(move |()| get_session(pack, id2, keys, "live-read-back"))
+                .then(move |read_back| {
+                    and(compare_live(&pairs, &read_back), move |()| {
+                        let (backup, sidecar, sha256) = saved.into_parts();
+                        done(Ok(LiveReport::Set(LiveSet {
+                            identity,
+                            backup,
+                            sidecar,
+                            sha256,
+                            record,
+                            old,
+                            read_back,
+                        })))
+                    })
+                })
+        })
+    })
+}

@@ -55,6 +55,28 @@ pub(crate) fn all_scenarios() -> BTreeMap<String, Vec<(String, Value)>> {
     out
 }
 
+/// Every driver scenario of the pack `pack` named by the manifest: scenario -> its transcripts in file order.
+pub(crate) fn pack_scenarios(pack: &str) -> BTreeMap<String, Vec<(String, Value)>> {
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
+    let prefix = format!("{pack}/driver/");
+    let mut out: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
+    for key in manifest["files"].as_object().unwrap().keys() {
+        let Some(rest) = key.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
+        let (scenario, file) = rest.split_once('/').unwrap();
+        let doc: Value = serde_json::from_slice(&fs::read(root().join(key)).unwrap()).unwrap();
+        out.entry(scenario.to_string())
+            .or_default()
+            .push((file.to_string(), doc));
+    }
+    for v in out.values_mut() {
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    out
+}
+
 pub(crate) fn path_of(doc: &Value) -> GatePath {
     match doc["driver"]["path"].as_str() {
         Some("write") => GatePath::Write,

@@ -431,3 +431,20 @@ def test_capability_rows_p26_and_p34_link_their_adrs_and_stay_planned():
 def test_spec_notes_last_line_records_the_adr_proposals():
     last = read('SPEC.notes.md').rstrip('\n').splitlines()[-1]
     assert last.startswith('2026-11-25') and 'ADR 0026' in last and 'ADR 0027' in last
+
+
+def test_adr_0028_is_accepted_in_file_and_index():
+    adr = read('docs/adr/0028-radio-sessions-in-the-js-binding.md').splitlines()
+    assert adr[2] == '**Status:** accepted (owner, 2026-11-25)'
+    assert adr[3] == '**Date:** 2026-11-25'
+    index = read('docs/adr/README.md').splitlines()
+    row = '| [0028](0028-radio-sessions-in-the-js-binding.md) | Radio sessions in the JS binding | accepted (owner, 2026-11-25) | 2026-11-25 |'
+    assert row in index
+
+
+def test_one_session_core_with_run_session_as_native_pump():
+    for rel in ('AGENTS.md', 'docs/SAFETY.md'):
+        text = norm(read(rel))
+        assert 'the one session core' in text, rel
+        assert 'run_session' in text and 'native pump' in text, rel
+        assert 'no second loop' in text, rel

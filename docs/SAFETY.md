@@ -49,7 +49,7 @@ only; the pack id comes from the pack type (`GatePack::ID`), never from the call
 | 9 | A bounded reconnect through the transport's opener (`Opener` or `PacketOpener`), the attempts spaced on the injected clock; the only reopen of a run | `reconnect-exhausted` |
 | 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions (names the offset, the region, the expected and the read byte) | `readback-mismatch` |
 
-Every session runs on one loop, the public `rigpack_io::run_session::<P>` (`crates/rigpack-io/src/driver/session.rs`):
+Every session runs on the one session core, with `run_session` as its native pump (the public `rigpack_io::run_session::<P>`, `crates/rigpack-io/src/driver/session.rs`):
 the backup, write and read-back sessions of `write` and `write_packets`, the read entry and every probe of the rate
 search. There is no second loop. It runs one machine on one gate path for one `Identity` over a `SessionLink` (the
 adapters `StreamLink` over a `StreamTransport` and `PacketLink` over a `PacketTransport` with a receive size), and
@@ -94,6 +94,46 @@ and the number of frames, none of them sent). The reconnect before the read-back
 
 The session loop applies a declared `Configure` as a typed line `Control` before the first send of each session and
 keeps `inter_frame_ms` between two sends.
+
+### The session core and its pump (ADR 0028)
+
+Every rule of this document is decided in the sans-IO session core, `rigpack_io::driver::step`
+(`crates/rigpack-io/src/driver/step.rs`), through the step machines of `crates/rigpack-io/src/driver/flow.rs` and
+`crates/rigpack-io/src/driver/exchange.rs` and the pure rules of `crates/rigpack-io/src/driver/rules.rs`. A `Core` runs
+one operation (identify, read, write with backup, live get, live set, the rate search, or one session of
+`run_session`). It never blocks and uses no file, thread, wall clock or transport. `Core::start` and `Core::step` give
+back one `Output` at a time: a `Step` for the pump to carry out, or `End` with the operation's result or its
+`DriverError`. The pump answers each step with exactly one `Event`:
+
+| `Step` (core to pump) | `Event` (pump to core) |
+| --- | --- |
+| `Folder` (is the backup folder usable) | `Folder { usable }` |
+| `Open` (open or reopen the link) | `Opened`, or `Failed` |
+| `Sleep` (wait on the pump's clock) | `Slept` |
+| `Clock` (the link's clock) | `Tick` |
+| `Send` (a `GatedFrame`, not before a time) | `Sent`, `Disconnected` or `Failed` |
+| `Receive` (until a deadline) | `Received`, `Disconnected` or `Failed` |
+| `Map` (the link's inert vendor requests for a control) | `Requests`, or `Failed` |
+| `Control` (a `GatedControl`) and `Vendor` (a `GatedVendorRequest`) | `Applied`, `Disconnected` or `Failed` |
+| `Store` (a backup file or a live record) | `Stored`, or `StoreFailed` |
+| `Progress` | `Noted` |
+
+- **Gated values only.** A frame reaches a transport only as the `GatedFrame` that the core's call of `pack_gate::<P>`
+  created, a vendor request only as a `GatedVendorRequest`, a line setting only as a `GatedControl` whose rate the pack
+  declares. No `Step` or `Event` takes raw bytes or raw control fields to send. The whole batch is gated before any of
+  it is emitted, and after a disconnect no frame is emitted.
+- **Confirm stored, then write.** Before it emits any `Open`, the core asks `Folder`; a no ends the run with
+  `backup-dir-missing`. The core computes the backup files (name from `P::ID` and the SHA-256, image, sidecar) and emits
+  them as `Store` steps. It emits no write-path frame until the pump answered `Stored` for each of them; a
+  `StoreFailed` ends the run with `backup-exists-different` or `backup-io`, and no write-path frame follows. A
+  `SavedBackup` is still made only by the backup save.
+- **A wrong answer ends the run.** An event that does not answer the pending step ends the run with `io`; after its
+  end the core emits nothing more. The reconnect (its attempts, the `reconnect_delay` before each, the inter-frame
+  spacing) is decided by the core as `Sleep`, `Open` and `Send` steps.
+- **The pump holds no rule.** The native pump (`run_session`, `Driver`, `save_backup`;
+  `crates/rigpack-io/src/driver/session.rs`) only carries out the steps: it opens the link through an opener, sends,
+  receives, applies, sleeps on the injected clock and stores files (create new, keep an equal file, never overwrite a
+  different one, flush). It has no branch of any invariant. Another pump must do the same and may not add a rule.
 
 ### Read entry
 

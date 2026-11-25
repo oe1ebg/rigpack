@@ -48,6 +48,14 @@ a machine takes events (`start`, `feed`, `tick`, `disconnected`, with the time p
 `Wait`, `Progress`, `SaveBackup`, `Done`, `Failed`, `Configure`). A `Send` carries plain frame bytes. The gate, which
 alone may turn them into transport values, is built new in `rigpack-proto` (K2, ADR 0012).
 
+## Cargo features of rigpack-io
+
+`rigpack-io` has a `serial` feature, on by default: it brings `serialport` and the `serial` module (`list_ports`,
+`SerialOpener`, `SerialTransport`). `usb` stays off by default (below). With `--no-default-features` the session core
+and the driver depend on neither, and build for wasm32; `tools/ci.sh` builds `rigpack-io` for
+`wasm32-unknown-unknown` without default features and fails when that dependency tree contains `serialport`. It skips
+the build with a message when the target is missing (`just dev-tools`).
+
 ## USB packet transport
 
 `rigpack-io` has a `usb` cargo feature, off by default; without it the crate does not depend on `nusb` (`tools/ci.sh`
@@ -90,7 +98,7 @@ order when the pack declares its rate (`configure-rate` otherwise, `docs/SAFETY.
 
 ## The driver and the session loop
 
-`rigpack-io` has one session loop, the public `run_session::<P>` (`driver/session.rs`): one machine, one gate path,
+`rigpack-io` has one session core, with `run_session::<P>` (`driver/session.rs`) as its native pump: one machine, one gate path,
 one `Identity`, over a `SessionLink` (`StreamLink`, `PacketLink`), with the gate of `pack_gate::<P>`
 (`Gate::<P>::new(path, &P::session(identity))`). A write-path session needs a `SavedBackup`, which only `save_backup`
 creates. The driver is built with `Driver::<P>::new(options)` and names its backup files with `GatePack::ID`. Its

@@ -71,6 +71,18 @@ if [ -f Cargo.toml ]; then
     echo "error: the default-feature dependency tree of rigpack-io contains nusb (it belongs behind the usb feature)" >&2
     exit 1
   fi
+  # the session core and the driver build without the serial and usb features, and for wasm32 (ADR 0028)
+  cargo clippy -p rigpack-io --no-default-features -- -D warnings
+  BARE_TREE=$(cargo tree -p rigpack-io -e normal --no-default-features --prefix none)
+  if grep -Eq '^(serialport|nusb) ' <<<"$BARE_TREE"; then
+    echo "error: the dependency tree of rigpack-io without default features contains serialport or nusb" >&2
+    exit 1
+  fi
+  if command -v rustup >/dev/null && rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
+    cargo build -p rigpack-io --no-default-features --target wasm32-unknown-unknown
+  else
+    skip "wasm32-unknown-unknown target not installed, no wasm build of rigpack-io (just dev-tools)"
+  fi
   if [ "$COVERAGE" = 1 ]; then
     # one measured run over the selected tiers (unit, plus integration when asked) -> one lcov. Floors: tools/coverage_floors.json
     mkdir -p coverage; rm -f coverage/rust.lcov

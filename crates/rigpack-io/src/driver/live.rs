@@ -1,5 +1,5 @@
 //! Live get and live set through the driver (SPEC G3, R10, ADR 0017): the single items of a pack's protocol, on the
-//! one session loop, behind the gate of [`super::pack_gate`].
+//! session core ([`super::step`]), behind the gate of [`super::pack_gate`].
 //!
 //! [`get`] reads live items on the read path: the pack id, the keys, the pack's live-get machine, one line, one
 //! read-path session. It needs no live flag and no backup directory, builds no write-path gate and saves nothing.
@@ -29,19 +29,15 @@
 //! Each session opens its line once through the opener; nothing is retried, reconnected, reopened or sent again. A set
 //! that fails after its first item leaves the earlier items set; the live record holds their old values.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use rigpack_codec::format::walker::sha256_hex;
-use rigpack_proto::{GatePath, Identity, Outcome, ProtoError};
-use serde_json::{json, Value};
+use rigpack_proto::Identity;
+use serde_json::Value;
 
-use super::backup::{self, SavedBackup};
 use super::link::LinkOpener;
-use super::session::{self, SessionPath};
-use super::{
-    backup_dir, block_plan_of, check_identity, Clock, DriverOptions, PackFns, PlannedSession,
-};
+use super::session::{pump, StreamLines};
+use super::step::{owned_keys, owned_pairs, Core};
+use super::{flow, Clock, DriverOptions, PackFns, PlannedSession};
 use crate::error::DriverError;
 
 /// The values of a live get, in request order, with the identity they were read for.
@@ -94,68 +90,7 @@ pub enum LiveReport {
     Set(LiveSet),
 }
 
-/// Refuse an empty request and a key that appears twice (`live-keys`).
-pub(crate) fn check_keys<'a>(
-    keys: impl ExactSizeIterator<Item = &'a str>,
-) -> Result<(), DriverError> {
-    if keys.len() == 0 {
-        return Err(DriverError::LiveKeys(
-            "the request names no key".to_string(),
-        ));
-    }
-    let mut seen = BTreeSet::new();
-    match keys.into_iter().find(|k| !seen.insert(*k)) {
-        Some(key) => Err(DriverError::LiveKeys(format!(
-            "the key {key:?} appears twice"
-        ))),
-        None => Ok(()),
-    }
-}
-
-/// The values of a live-get outcome, when they are those of exactly `keys` in order; another outcome is `pack`.
-fn values_of(outcome: Outcome, keys: &[&str]) -> Result<Vec<(String, Value)>, DriverError> {
-    let values = match outcome {
-        Outcome::Values(values) => values,
-        _ => Vec::new(),
-    };
-    let same =
-        values.len() == keys.len() && values.iter().zip(keys).all(|((k, _), want)| k == want);
-    if same {
-        Ok(values)
-    } else {
-        Err(DriverError::Pack(ProtoError::Spec {
-            step: "live".to_string(),
-            message: format!("the live get did not return the values of {keys:?} in order"),
-        }))
-    }
-}
-
-/// One read-path live-get session `name` of `keys` on a freshly opened line, with a fresh machine of the pack. The
-/// machine is built before the line is opened.
-fn get_session(
-    pack: &PackFns,
-    identity: &Identity,
-    keys: &[&str],
-    (opener, clock): (&mut dyn LinkOpener, &mut dyn Clock),
-    name: &'static str,
-) -> Result<Vec<(String, Value)>, DriverError> {
-    (pack.live_get)(identity, keys)
-        .map_err(DriverError::Pack)
-        .and_then(|machine| {
-            opener
-                .open_link()
-                .map_err(DriverError::Io)
-                .map(|link| (machine, link))
-        })
-        .and_then(|(mut machine, mut link)| {
-            let path = SessionPath::Read;
-            session::run(pack, name, path, identity, &mut *machine, &mut *link, clock)
-        })
-        .and_then(session::failed(name))
-        .and_then(|outcome| values_of(outcome, keys))
-}
-
-/// The live get entry: the id, the keys, the factory, one line, one read-path session.
+/// The live get entry: the core's live get over the lines of `opener`.
 pub(crate) fn get(
     pack: &PackFns,
     identity: &Identity,
@@ -163,156 +98,11 @@ pub(crate) fn get(
     opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
 ) -> Result<LiveValues, DriverError> {
-    backup::check_id(pack.id)?;
-    check_keys(keys.iter().copied())?;
-    get_session(pack, identity, keys, (opener, clock), "live-get").map(|values| LiveValues {
-        identity: identity.clone(),
-        values,
-    })
+    let core = Core::new(flow::live_get(*pack, identity.clone(), owned_keys(keys)));
+    pump(core, &mut StreamLines(opener), clock)
 }
 
-/// The planned sessions of a live set. The backup reads the blocks of the pack's plan (none when it has no plan).
-fn sessions(pack: &PackFns) -> Vec<PlannedSession> {
-    let read = block_plan_of(pack.protocol).map_or(0, |p| p.read.len());
-    [
-        ("backup", GatePath::Read, read),
-        ("live-get", GatePath::Read, 0),
-        ("live-set", GatePath::Write, 0),
-        ("live-read-back", GatePath::Read, 0),
-    ]
-    .into_iter()
-    .map(|(name, path, read_blocks)| PlannedSession {
-        name,
-        path,
-        read_blocks,
-        write_blocks: 0,
-    })
-    .collect()
-}
-
-/// Step 5: every pair on its own, its set machine started and its first batch gated on the write path. The gated
-/// frames are dropped here.
-fn preflight(
-    pack: &PackFns,
-    identity: &Identity,
-    pairs: &[(&str, Value)],
-) -> Result<(), DriverError> {
-    (pack.gate)(GatePath::Write, identity, &[])
-        .map_err(DriverError::Pack)
-        .and_then(|gate| {
-            pairs.iter().try_for_each(|pair| {
-                (pack.live_set)(identity, std::slice::from_ref(pair))
-                    .map_err(DriverError::Pack)
-                    .and_then(|mut machine| {
-                        gate.actions(machine.start(0)).map(drop).map_err(|refusal| {
-                            DriverError::GateRefused {
-                                path: GatePath::Write,
-                                refusal,
-                            }
-                        })
-                    })
-            })
-        })
-}
-
-/// The key and value pairs as JSON, in order.
-fn pairs_json(pairs: &[(String, Value)]) -> Value {
-    Value::Array(pairs.iter().map(|(k, v)| json!([k, v])).collect())
-}
-
-/// Step 9: the live record, named with its own SHA-256, written and flushed under the store rules.
-fn save_record(
-    dir: &Path,
-    pack_id: &str,
-    identity: &Identity,
-    saved: &SavedBackup,
-    old: &[(String, Value)],
-    new: &[(String, Value)],
-) -> Result<PathBuf, DriverError> {
-    let record = json!({
-        "pack": pack_id,
-        "model": identity.model,
-        "firmware": identity.firmware,
-        "backup_sha256": saved.sha256(),
-        "old": pairs_json(old),
-        "new": pairs_json(new),
-        "rigpack_version": env!("CARGO_PKG_VERSION"),
-    });
-    let text = format!("{record:#}\n");
-    let path = dir.join(format!(
-        "{pack_id}-live-{}.json",
-        sha256_hex(text.as_bytes())
-    ));
-    backup::store(&path, text.as_bytes()).map(|()| path)
-}
-
-/// The first value read back that is not the one set (`live-readback-mismatch`).
-fn compare(new: &[(String, Value)], read: &[(String, Value)]) -> Result<(), DriverError> {
-    match new
-        .iter()
-        .zip(read)
-        .find(|((_, want), (_, got))| want != got)
-    {
-        Some(((key, expected), (_, read))) => Err(DriverError::LiveReadbackMismatch {
-            key: key.clone(),
-            expected: expected.clone(),
-            read: read.clone(),
-        }),
-        None => Ok(()),
-    }
-}
-
-/// Steps 6 and 7: the full backup on a freshly opened read-path line, its identity checked, then saved.
-fn backup_session(
-    pack: &PackFns,
-    identity: &Identity,
-    dir: &Path,
-    (opener, clock): (&mut dyn LinkOpener, &mut dyn Clock),
-) -> Result<SavedBackup, DriverError> {
-    opener
-        .open_link()
-        .map_err(DriverError::Io)
-        .and_then(|mut link| session::read(pack, identity, &mut *link, clock, "backup"))
-        .and_then(|image| {
-            check_identity(identity, (pack.identity)(&image), image.len())
-                .and_then(|()| backup::save(dir, pack.id, identity, &image))
-        })
-}
-
-/// Step 10: the set on one write-path session with the saved backup, on a freshly opened line. The machine is built
-/// before the line is opened.
-fn set_session(
-    pack: &PackFns,
-    identity: &Identity,
-    pairs: &[(&str, Value)],
-    saved: &SavedBackup,
-    (opener, clock): (&mut dyn LinkOpener, &mut dyn Clock),
-) -> Result<(), DriverError> {
-    (pack.live_set)(identity, pairs)
-        .map_err(DriverError::Pack)
-        .and_then(|machine| {
-            opener
-                .open_link()
-                .map_err(DriverError::Io)
-                .map(|link| (machine, link))
-        })
-        .and_then(|(mut machine, mut link)| {
-            let path = SessionPath::Write(saved);
-            session::run(
-                pack,
-                "live-set",
-                path,
-                identity,
-                &mut *machine,
-                &mut *link,
-                clock,
-            )
-        })
-        .and_then(session::failed("live-set"))
-        .map(drop)
-}
-
-/// The live set entry, in the rule order of the module.
+/// The live set entry: the core's live set over the lines of `opener`, in the rule order of the module.
 pub(crate) fn set(
     pack: &PackFns,
     options: &DriverOptions,
@@ -321,51 +111,11 @@ pub(crate) fn set(
     opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
 ) -> Result<LiveReport, DriverError> {
-    backup::check_id(pack.id)?;
-    check_keys(pairs.iter().map(|(k, _)| *k))?;
-    let keys: Vec<&str> = pairs.iter().map(|(k, _)| *k).collect();
-    (pack.live_set)(identity, pairs)
-        .and_then(|_| (pack.live_get)(identity, &keys))
-        .map_err(DriverError::Pack)?;
-    let new: Vec<(String, Value)> = pairs
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect();
-    if !options.live {
-        let dir = options.backup_dir.as_deref().filter(|d| d.is_dir());
-        let missing = ["live flag"]
-            .into_iter()
-            .chain(dir.is_none().then_some("backup directory"))
-            .collect();
-        return Ok(LiveReport::DryRun(LivePlan {
-            identity: identity.clone(),
-            pairs: new,
-            sessions: sessions(pack),
-            missing,
-        }));
-    }
-    let dir = backup_dir(options)?;
-    preflight(pack, identity, pairs)?;
-    let saved = backup_session(pack, identity, dir, (&mut *opener, &mut *clock))?;
-    let old = get_session(
-        pack,
-        identity,
-        &keys,
-        (&mut *opener, &mut *clock),
-        "live-get",
-    )?;
-    let record = save_record(dir, pack.id, identity, &saved, &old, &new)?;
-    set_session(pack, identity, pairs, &saved, (&mut *opener, &mut *clock))?;
-    let read_back = get_session(pack, identity, &keys, (opener, clock), "live-read-back")?;
-    compare(&new, &read_back)?;
-    let (backup, sidecar, sha256) = saved.into_parts();
-    Ok(LiveReport::Set(LiveSet {
-        identity: identity.clone(),
-        backup,
-        sidecar,
-        sha256,
-        record,
-        old,
-        read_back,
-    }))
+    let core = Core::new(flow::live_set(
+        *pack,
+        options.clone(),
+        identity.clone(),
+        owned_pairs(pairs),
+    ));
+    pump(core, &mut StreamLines(opener), clock)
 }

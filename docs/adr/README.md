@@ -32,3 +32,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0025](0025-wasm-binding-kit-library-and-test-product-package.md) | WebAssembly binding: a library over a kit, the test product's package and no radio access in 5e1 | proposed | 2026-11-25 |
 | [0026](0026-request-driven-write.md) | Request-driven write | proposed | 2026-11-25 |
 | [0027](0027-soft-model-mismatch.md) | Soft model mismatch | proposed | 2026-11-25 |
+| [0028](0028-radio-sessions-in-the-js-binding.md) | Radio sessions in the JS binding | accepted (owner, 2026-11-25) | 2026-11-25 |
