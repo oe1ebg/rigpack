@@ -42,8 +42,9 @@ folder (ADR 0022).
   result holds a file the bytes are under `data`. Functions marked `planned` and the dictionary's `machines` are absent.
 - **Errors.** One base class `RigpackError` and one subclass per `error_kinds` entry, each with a `kind`. A parse error
   has `offset` and `region`. A driver or transport error has `code` and `exit_code`. A panic becomes `InternalError`.
-- **Radio access.** `ports()`, `read(radio, *, model, ...)` and `write(path, *, ...)` build their argument vector only
-  from typed parameters and a fixed list of option names. A nonzero exit raises: 2 `RequestError`; 3 and 4
+- **Radio access.** `ports()`, `read(radio, model, *, ...)` and `write(path, *, ...)` build their argument vector only
+  from typed parameters and a fixed list of option names. `model` is a required positional str, passed as the one
+  argument `--model=<value>`; each pack's `RadioEntry` maps it to the expected identity (owner decision of 5b). A nonzero exit raises: 2 `RequestError`; 3 and 4
   `DriverError`; 1 `TransportError` when nothing was opened, an I/O error occurred or the end carries no driver code,
   else `DriverError`. `read` needs the model code, which the shell's `read` requires, and an `out` file. `identify`
   follows after the identify change merged.

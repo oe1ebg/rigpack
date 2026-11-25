@@ -149,8 +149,7 @@ pub fn read_with<'py>(
         opt::JSON.into(),
         opt::RADIO.into(),
         a.radio.into(),
-        opt::MODEL.into(),
-        a.model.into(),
+        format!("{}={}", opt::MODEL, a.model),
         opt::OUT.into(),
         text(py, out, "out")?.into(),
     ];
@@ -216,7 +215,7 @@ pub fn ports(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 /// Read the radio `radio` (model `model`) into the file `out`; its backup goes to `backup_dir` or the product's
 /// default folder.
 #[pyfunction]
-#[pyo3(signature = (radio, *, model, port=None, out=None, backup_dir=None, force=false))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false))]
 pub fn read<'py>(
     py: Python<'py>,
     radio: &str,

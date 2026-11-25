@@ -171,7 +171,7 @@ fn ports(py: Python<'_>, names: Option<Vec<String>>) -> PyResult<Bound<'_, PyAny
 
 /// `read` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio, *, model, port=None, out=None, backup_dir=None, force=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn read<'py>(
     py: Python<'py>,

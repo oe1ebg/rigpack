@@ -3,6 +3,8 @@
 The fake radios (`_testkit._fake`, built with the feature `fake-radios`) play recorded sessions; the unit tier gives
 them none, so every call here must end before a transport is opened.
 """
+import inspect
+
 import pytest
 
 import rigpack_testkit as rk
@@ -88,6 +90,18 @@ def test_a_read_of_an_unknown_radio_or_model_is_a_request_error(tmp_path):
     with pytest.raises(rk.RequestError):
         fake.read("toyclone", model="TC1A", port="p")
     assert not out.exists()
+
+
+def test_read_needs_the_model_as_its_second_positional_argument():
+    with pytest.raises(TypeError):
+        rk.read("toyclone")
+    with pytest.raises(TypeError):
+        fake.read("toyclone")
+    for fn in (rk.read, fake.read):
+        params = list(inspect.signature(fn).parameters.values())
+        assert params[1].name == "model"
+        assert params[1].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+        assert params[1].default is inspect.Parameter.empty
 
 
 def test_the_real_read_of_an_unknown_radio_opens_nothing(tmp_path):

@@ -65,6 +65,9 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
 - `tools/ci.sh` runs the step "python" this way (`--integration` adds the integration tier, `--coverage` measures the
   package `rigpack_testkit` into `coverage/`; the floor is in `tools/coverage_floors.json`). The Rust code of
   `crates/rigpack-py` and of the testkit crate has no Rust test target and no Rust floor: the Python tiers test it.
+- The radio calls are `ports()`, `read(radio, model, *, port=None, out=None, backup_dir=None, force=False)` and
+  `write(path, *, ...)`. `model` is a required positional str, passed as `--model=<value>`; take the code from the
+  pack's spec.
 - The two binding crates are the only ones with `unsafe_code = "deny"` (the pyo3 macros expand to unsafe code).
 
 ## What runs where

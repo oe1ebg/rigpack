@@ -63,8 +63,8 @@ def document_from_yaml(text: str) -> Document: ...
 def ports() -> List[Dict[str, Any]]: ...
 def read(
     radio: str,
-    *,
     model: str,
+    *,
     port: Optional[str] = None,
     out: Optional[PathLike] = None,
     backup_dir: Optional[PathLike] = None,
