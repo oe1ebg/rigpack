@@ -360,3 +360,75 @@ def test_safety_agents_and_spec_agree_on_the_default_backup_folder():
     assert '`--allow-write`, `--backup-dir` and a plan token' not in r14 and 'optional override' in r14
     notes = [line for line in read('SPEC.notes.md').splitlines() if line.startswith('2026-11-24') and 'ADR 0022' in line]
     assert len(notes) == 1
+
+
+def _adr_sections(text):
+    return [line for line in text.splitlines() if line.startswith('## ')]
+
+
+def test_packs_doc_does_not_claim_the_whole_capability_matrix():
+    packs = norm(read('docs/PACKS.md'))
+    assert 'Between them they cover the capability matrix' not in packs
+    start = packs.index('The reference packs')
+    section = packs[start:]
+    assert 'docs/CAPABILITIES.md' in section and '`covered`' in section and '`planned`' in section
+    assert 'names its planned pack feature' in section
+
+
+def test_adr_0026_and_0027_are_proposed_and_shaped():
+    for name, title in (('0026-request-driven-write.md', '# 0026. Request-driven write'),
+                        ('0027-soft-model-mismatch.md', '# 0027. Soft model mismatch')):
+        adr = read('docs/adr/' + name)
+        lines = adr.split('\n')
+        assert lines[0] == title and lines[2] == '**Status:** proposed' and lines[3] == '**Date:** 2026-11-25'
+        for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
+            assert _adr_sections(adr).count(heading) == 1, (name, heading)
+    index = read('docs/adr/README.md').splitlines()
+    for number, name, title in (('0026', '0026-request-driven-write.md', 'Request-driven write'),
+                                ('0027', '0027-soft-model-mismatch.md', 'Soft model mismatch')):
+        assert '| [%s](%s) | %s | proposed | 2026-11-25 |' % (number, name, title) in index
+    assert not any('0025-' in line for line in index)
+
+
+def test_adr_0026_names_both_options_and_the_invariants():
+    adr = read('docs/adr/0026-request-driven-write.md')
+    low = norm(adr).lower()
+    for term in ('run_session', 'ApprovedImage', 'GatedFrame', 'read back', 'invariant 8'):
+        assert term.lower() in low, term
+    assert 'A gate matcher that checks each write-path data frame' in adr
+    assert 'A pack write machine that serves the requested slices' in adr
+    decision = adr.split('## Decision\n', 1)[1].split('\n## ', 1)[0]
+    assert decision.lstrip().startswith('Option 2')
+    assert "Needs the owner's approval" in norm(adr) or "needs the owner's approval" in norm(adr)
+
+
+def test_adr_0027_names_three_options_and_quotes_invariant_6():
+    adr = read('docs/adr/0027-soft-model-mismatch.md')
+    norm_adr = norm(adr)
+    options = adr.split('## Considered options\n', 1)[1].split('\n## ', 1)[0]
+    assert '1. **Keep the hard refusal' in options
+    assert '2. **A variant set that the pack declares at compile time' in options
+    assert '3. **A soft level only in the dry run' in options
+    decision = adr.split('## Decision\n', 1)[1].split('\n## ', 1)[0]
+    assert decision.lstrip().startswith('Option 2')
+    inv6 = next(line for line in read('docs/SAFETY.md').splitlines() if line.startswith('6. '))
+    sentence = 'The driver refuses to write on a model, image-size or firmware mismatch with the file.'
+    assert sentence in inv6 and sentence in norm_adr
+    for code in ('model-mismatch', 'firmware-mismatch', 'size-mismatch', 'backup-unknown'):
+        assert code in adr, code
+    assert 'step 5' in norm_adr.lower()
+    assert 'needs the owner\'s approval' in norm_adr
+    assert 'stay hard refusals' in norm_adr and 'compile-time pack data only' in norm_adr
+
+
+def test_capability_rows_p26_and_p34_link_their_adrs_and_stay_planned():
+    caps = read('docs/CAPABILITIES.md').splitlines()
+    for row_id, name in (('P26', 'adr/0026-request-driven-write.md'), ('P34', 'adr/0027-soft-model-mismatch.md')):
+        row = next(line for line in caps if line.startswith('| %s |' % row_id))
+        assert name in row and row.endswith('| planned |') and 'needs an ADR' not in row
+        assert (ROOT / 'docs' / name).is_file()
+
+
+def test_spec_notes_last_line_records_the_adr_proposals():
+    last = read('SPEC.notes.md').rstrip('\n').splitlines()[-1]
+    assert last.startswith('2026-11-25') and 'ADR 0026' in last and 'ADR 0027' in last
