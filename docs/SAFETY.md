@@ -292,9 +292,9 @@ manual restore. Every session runs on `run_session` with the gate of `pack_gate`
 | `live-keys` | A live request has no key or names a key twice; nothing was opened |
 | `live-readback-mismatch` | A fresh read after the set gave another value than the one set; names the key, the value set and the value read |
 
-### The JavaScript pump and the browser backup (ADR 0028, step 2)
+### The JavaScript pump and the browser backup (ADR 0028, steps 2 and 3)
 
-The WebAssembly binding and `rigpack-js` reach a radio for **identify and read only**. The session core of rigpack-io stays
+The WebAssembly binding and `rigpack-js` reach a radio for **identify, read and write** (no live get or set). The session core of rigpack-io stays
 the one place of every rule; the pump in JavaScript (`packages/rigpack-js/src/radio/pump.ts`) answers each step with one event
 and holds no rule: it checks no identity, size, code, gate or folder rule, and every decision comes from the core's end. A
 driver end error is thrown as `RigpackError` of kind `driver` with the driver's code.
@@ -304,7 +304,7 @@ driver end error is thrown as `RigpackError` of kind `driver` with the driver's 
   nominal `SendFrame` (a `#private` field, a constructor token that does not leave the module, a `WeakSet` of what the pump
   issued). A transport's `send` accepts only that type: a `Uint8Array`, a forged object or a cast value does not compile and is
   refused at run time before any byte reaches a port. No exported function or method takes bytes to send, and the module
-  exports no `write`, `live_set`, `search_rate` or session constructor.
+  exports no `live_set`, `search_rate` or session constructor; its one `write` takes the image as the core's input file, never bytes to send.
 - **The fake radios reach JavaScript only in the test module** (`wasm-pkg-test/`, built with the feature `fake-radios`, git-ignored,
   not in the package's files). A frame reaches a fake as the core's own `GatedFrame`, moved inside wasm; the fake refuses bytes
   from JavaScript that differ from it and records nothing.
@@ -315,6 +315,27 @@ driver end error is thrown as `RigpackError` of kind `driver` with the driver's 
   `backup.dir` or the default folder of ADR 0022, computed by the one resolver in `rigpack_io::backup_dir` (`HOME`,
   `XDG_DATA_HOME`, `APPDATA` only); the pump creates a missing folder (mode 0700), proves it accepts a file, stores new files only,
   keeps an equal file and never overwrites a different one.
+
+### The live write from JavaScript (ADR 0028, step 3)
+
+`write` in the module wraps the `write` and `write_packets` cores of `rigpack_io::driver::step`; the pack id still comes only
+from `GatePack::ID` of the registered entry. No rule moved to JavaScript, no driver, gate or write-policy source changed.
+
+- **The explicit live flag.** A live write needs the boolean `true`. `live` and `allBlocks` reach the core as `true` only for
+  that literal value; `undefined`, `false`, `1`, `'true'`, `{}` and `null` give a dry run, which opens nothing and asks for no folder.
+- **The core's order of rules**, unchanged: pack id, image checks, dry run, the folder step, the backup read, `Store` of the
+  backup before any write frame, identity, size and firmware checks, the image policy, the gated write, the reconnect and the
+  read-back that is compared with the image. The pump answers each step with one event and decides nothing.
+- **Store before any write frame.** The core sends no write-path frame before the pump answered `stored` for the backup and its
+  sidecar. A `storeFailed` answer ends the run with `backup-exists-different` or `backup-io`, and no write-path frame follows.
+- **The browser rule.** A live write in a browser has one usable target: a granted directory handle that is not in the
+  origin-private file system. The origin-private file system, IndexedDB, a cache, a download and no target are answered
+  "not usable", and the core ends with `backup-dir-missing` before it opens the transport.
+- **The read-back** is the core's: a difference ends with `readback-mismatch` (exit code 3). A gate, model, firmware, size,
+  policy or image-size refusal has exit code 4; every other code 1. The table is defined once, in
+  `rigpack_io::report::exit_of_code`, and read by the CLI, the end object of the module and `RigpackError.exitCode`.
+- **Nothing at run time widens a gate.** The pack, the allowlists, the rules and the transport are compiled in or supplied
+  by the caller as a transport that can only send a `SendFrame` the pump made from a gated frame.
 
 ## Writes never use defaults
 

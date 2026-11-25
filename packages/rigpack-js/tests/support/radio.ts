@@ -72,7 +72,12 @@ export const okEnd = (result: Record<string, unknown> = {}, image?: Uint8Array):
   ...(image === undefined ? {} : { image }),
 });
 
-export const errorEnd = (code: string, message = 'refused'): EndOut => ({ kind: 'end', ok: false, error: { code, message } });
+export const errorEnd = (code: string, message = 'refused', exit?: number): EndOut => ({
+  kind: 'end',
+  ok: false,
+  error: { code, message },
+  ...(exit === undefined ? {} : { exit }),
+});
 
 /** A transport that records what it was asked and fails where told to. */
 export class RecordingTransport implements Transport {

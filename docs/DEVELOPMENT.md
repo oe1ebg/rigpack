@@ -96,7 +96,7 @@ published and there is no registry configuration (ADR 0025).
 - The test module (ADR 0028): `pnpm -r build` also builds the same crate with its feature `fake-radios` into `wasm-pkg-test/`
   (git-ignored, not in the package's `files`). It adds fake stream and packet radios over rigpack-io's fakes, scripted by
   conformance transcripts. The integration tier (`tests/integration/radio.test.ts`) runs the JS pump over them for every
-  identify and read scenario of both packs; the normal module has no fake. Tests build every path from a directory they create
+  identify, read and write scenario of both packs (`tests/integration/write.test.ts` for the write); the normal module has no fake. Tests build every path from a directory they create
   (`fs.mkdtemp` in `os.tmpdir()`, `std::env::temp_dir`) or from neutral placeholders, never from a literal home or temp path.
 - The browser tier (`pnpm --filter rigpack-js run test:browser`): a vitest browser project on headless Chromium through
   playwright 1.64.1 and `@vitest/browser-playwright` 5.1.0, with shims of `navigator.serial` and `navigator.usb` over the

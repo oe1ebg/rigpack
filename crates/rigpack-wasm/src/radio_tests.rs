@@ -358,6 +358,8 @@ fn with_protocol(protocol: &'static str) -> &'static [RadioEntry] {
         identify_packets: e.identify_packets,
         read: e.read,
         read_packets: e.read_packets,
+        write: e.write,
+        write_packets: e.write_packets,
     }]))
 }
 
@@ -394,6 +396,96 @@ fn the_global_functions_fail_while_nothing_is_registered() {
     assert!(default_backup_dir("linux", Some("x"), None, None).is_err());
     assert!(RadioSession::identify("a").is_err());
     assert!(RadioSession::read("a", "b", None).is_err());
+    assert!(RadioSession::write("a", vec![], false, None, false).is_err());
+}
+
+/// The image of a conformance fixture of the first (stream) and the second (packet) radio.
+fn image_of(id: &str) -> Vec<u8> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    let file = if id == TcGate::ID {
+        "toyclone/files/image_a_edit.tcimg"
+    } else {
+        "toypacket/proto/radio_edit.tpimg"
+    };
+    std::fs::read(root.join(file)).unwrap()
+}
+
+#[test]
+fn a_write_without_the_boolean_true_is_a_dry_run_that_opens_nothing() {
+    let cell = registered();
+    // the wasm export maps every non-true value to false before it gets here; a dry run is what false gives
+    for id in [TcGate::ID, TpGate::ID] {
+        let mut s = RadioSession::write_in(&cell, id, image_of(id), false, None, false).unwrap();
+        let first = s.start();
+        assert_eq!(kind(&first.value), "end", "{}", first.value);
+        assert_eq!(first.value["ok"], true);
+        assert_eq!(first.value["result"]["kind"], "dry-run");
+        assert!(first.bytes.is_none());
+        // the session has ended
+        assert_eq!(s.start().value["ok"], false);
+    }
+}
+
+#[test]
+fn a_live_write_without_a_folder_ends_before_anything_opens() {
+    let cell = registered();
+    for id in [TcGate::ID, TpGate::ID] {
+        for dir in [None, Some("")] {
+            let mut s = RadioSession::write_in(&cell, id, image_of(id), true, dir, false).unwrap();
+            let first = s.start();
+            assert_eq!(kind(&first.value), "end", "{}", first.value);
+            assert_eq!(first.value["ok"], false);
+            assert_eq!(first.value["error"]["code"], "backup-dir-missing");
+            assert_eq!(first.value["exit"], 1);
+        }
+    }
+}
+
+#[test]
+fn a_live_write_with_a_folder_asks_for_it_first_and_an_unusable_one_ends_it() {
+    let cell = registered();
+    let dir = base().join("neutral-backups");
+    for id in [TcGate::ID, TpGate::ID] {
+        let mut s =
+            RadioSession::write_in(&cell, id, image_of(id), true, dir.to_str(), true).unwrap();
+        let first = s.start();
+        assert_eq!(kind(&first.value), "folder");
+        let end = s
+            .step(&json!({"kind": "folder", "usable": false}), None)
+            .unwrap();
+        assert_eq!(end.value["error"]["code"], "backup-dir-missing");
+    }
+}
+
+#[test]
+fn a_write_of_an_unknown_radio_is_a_request_error_and_the_id_is_the_entrys() {
+    let cell = registered();
+    assert!(RadioSession::write_in(&cell, "no-such-radio", vec![1], false, None, false).is_err());
+    assert!(
+        RadioSession::write_in(&OnceLock::new(), TcGate::ID, vec![], false, None, false).is_err()
+    );
+    // only the registered id selects a pack; the entry's id is the pack's id
+    assert_eq!(RADIOS[0].id(), TcGate::ID);
+    assert_eq!(RADIOS[1].id(), TpGate::ID);
+}
+
+#[test]
+fn a_write_with_a_broken_protocol_is_an_internal_error() {
+    let cell = OnceLock::new();
+    register_in(&cell, "unit-product", with_protocol("not json")).unwrap();
+    assert!(RadioSession::write_in(&cell, TcGate::ID, vec![], false, None, false).is_err());
+}
+
+#[test]
+fn a_failed_end_carries_the_shared_exit_code() {
+    for code_err in [
+        DriverError::Io(IoError::Timeout),
+        DriverError::Io(IoError::Disconnected),
+    ] {
+        let e = end_error(&code_err);
+        let code = e.value["error"]["code"].as_str().unwrap();
+        assert_eq!(e.value["exit"], rigpack_io::report::exit_of_code(code));
+    }
 }
 
 #[test]

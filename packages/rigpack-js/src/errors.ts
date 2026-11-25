@@ -10,6 +10,8 @@ export interface RigpackErrorDetails {
   region?: string | undefined;
   /** The stable code of a driver error (`kind` `driver`), as the session core names it. */
   code?: string | undefined;
+  /** The exit code the shared table of rigpack-io gives that driver code (3 read-back differs, 4 refused, else 1). */
+  exitCode?: number | undefined;
 }
 
 /**
@@ -27,6 +29,8 @@ export class RigpackError extends Error {
   readonly region: string | undefined;
   /** The code of a driver error (for example `backup-dir-missing`), else undefined. */
   readonly code: string | undefined;
+  /** The exit code of a driver error from the shared table of the core, else undefined. */
+  readonly exitCode: number | undefined;
 
   constructor(kind: RigpackErrorKind, message: string, details: RigpackErrorDetails = {}) {
     super(message);
@@ -35,6 +39,7 @@ export class RigpackError extends Error {
     this.offset = details.offset;
     this.region = details.region;
     this.code = details.code;
+    this.exitCode = details.exitCode;
   }
 }
 

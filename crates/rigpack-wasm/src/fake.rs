@@ -206,6 +206,24 @@ impl FakeRadio {
         }
     }
 
+    /// How many scripted sends of the transcripts no frame has matched yet, over every link it handed out (0 when the
+    /// transcripts were consumed completely).
+    pub fn unconsumed(&self) -> usize {
+        let stream: usize = self
+            .stream
+            .links()
+            .iter()
+            .map(|l| l.borrow().unconsumed_sends())
+            .sum();
+        let packet: usize = self
+            .packet
+            .links()
+            .iter()
+            .map(|l| l.borrow().unconsumed_sends())
+            .sum();
+        stream + packet
+    }
+
     /// The frames the fake was sent over every link it handed out: `[{path, hex}]`.
     pub fn sent(&self) -> JsValue {
         let list = Array::new();

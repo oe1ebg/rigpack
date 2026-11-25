@@ -1,8 +1,9 @@
 // `rigpack-js` (SPEC R12, ADR 0025): the file functions of a product's kit, compiled to WebAssembly behind plain functions.
 // Documents are plain objects typed by the generated types of `spec/schema/`; files are `Uint8Array`; errors are
-// `RigpackError`. The radio functions (`identify`, `read`) run the Rust session core over a transport through an async pump
-// (ADR 0028): a transport sends only the bytes of a send step of the core, as a `SendFrame` only the pump makes. There is no
-// write, no live set and no capture.
+// `RigpackError`. The radio functions (`identify`, `read`, `write`) run the Rust session core over a transport through an async
+// pump (ADR 0028): a transport sends only the bytes of a send step of the core, as a `SendFrame` only the pump makes. A
+// write takes the image as the core's input file and a live write needs `live === true`. There is no live get or set and
+// no capture.
 export {
   build,
   check,
@@ -27,7 +28,7 @@ export type {
 export { ERROR_KINDS, RigpackError } from './errors.js';
 export type { RigpackErrorDetails, RigpackErrorKind } from './errors.js';
 export type * from './types.js';
-export { identify, radios, read, requestUsbDevice } from './radio/api.js';
+export { identify, radios, read, requestUsbDevice, write } from './radio/api.js';
 export type {
   BackupEnvironment,
   BackupOption,
@@ -35,6 +36,8 @@ export type {
   IdentifyResult,
   ReadOptions,
   ReadResult,
+  WriteOptions,
+  WriteResult,
 } from './radio/api.js';
 export type { DirectoryHandleLike } from './radio/backup.js';
 export type { Progress } from './radio/pump.js';

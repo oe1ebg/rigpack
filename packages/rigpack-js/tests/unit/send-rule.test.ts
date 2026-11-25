@@ -59,7 +59,10 @@ describe('what the package exports', () => {
     expect(names).not.toContain('VendorCall');
     expect(names).not.toContain('issueFrame');
     expect(names).not.toContain('pump');
-    for (const n of names) expect(n).not.toMatch(/^(write|send|live|capture)/i);
+    // exactly one send/write/live/capture-like export: `write`, which takes an options object with an image
+    expect(names.filter((n) => /^(write|send|transmit|live|capture)/i.test(n))).toEqual(['write']);
+    expect(typeof pkg.write).toBe('function');
+    expect(pkg.write.length).toBe(1);
   });
 
   it('has no send-like method with a byte parameter on any transport, except the nominal send', () => {

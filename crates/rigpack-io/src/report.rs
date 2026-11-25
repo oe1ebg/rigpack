@@ -153,3 +153,38 @@ pub fn live_report_json(r: &LiveReport) -> Value {
 pub fn error_json(e: &DriverError) -> Value {
     json!({"code": e.code(), "message": e.to_string()})
 }
+
+/// The exit code of a driver error code, defined once for every front end: 3 for a read-back that differs, 4 for a
+/// refusal (gate, model, firmware, size, policy, image-size plan), 1 for every other code.
+pub fn exit_of_code(code: &str) -> u8 {
+    match code {
+        "readback-mismatch" | "live-readback-mismatch" => 3,
+        "gate-refused" | "model-mismatch" | "firmware-mismatch" | "size-mismatch"
+        | "policy-refused" | "image-size-plan" => 4,
+        _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::exit_of_code;
+
+    #[test]
+    fn the_table_maps_every_code() {
+        for c in ["readback-mismatch", "live-readback-mismatch"] {
+            assert_eq!(exit_of_code(c), 3, "{c}");
+        }
+        for c in [
+            "gate-refused",
+            "model-mismatch",
+            "firmware-mismatch",
+            "size-mismatch",
+            "policy-refused",
+            "image-size-plan",
+        ] {
+            assert_eq!(exit_of_code(c), 4, "{c}");
+        }
+        assert_eq!(exit_of_code("backup-dir-missing"), 1);
+        assert_eq!(exit_of_code("something-unknown"), 1);
+    }
+}

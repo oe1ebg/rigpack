@@ -1,6 +1,7 @@
 // The generated glue (scripts/build-wasm.mjs): the eleven file functions, the radio functions of the session core (ADR 0028),
-// wasm-bindgen's init plumbing and the class Session, nothing else: no fake, no write, no function that takes bytes to send. Data-free: it reads the glue. It fails, it does not skip, when the package is
-// not built (`pnpm build` first).
+// wasm-bindgen's init plumbing and the class Session, nothing else: no fake, no live set, no function that takes bytes to
+// send (the write takes an image). Data-free: it reads the glue. It fails, it does not skip, when the package is not built
+// (`pnpm build` first).
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +27,7 @@ describe('wasm-pkg/', () => {
     'initSync',
     'radios',
     'read',
+    'write',
   ].sort();
 
   it('exports exactly the expected functions, the init plumbing and the class Session', () => {
@@ -45,9 +47,14 @@ describe('wasm-pkg/', () => {
     expect(body).not.toMatch(/^\s*constructor/m);
   });
 
-  it('exports no function that writes, sets live values, searches a rate, takes a pack, a spec or a rule', () => {
+  it('exports one write session over an image, and no function that sets live values, searches a rate, takes a pack, a spec or a rule', () => {
     const text = readFileSync(dts, 'utf-8');
-    expect(text).not.toMatch(/\b(write|write_packets|live_get|live_set|search_rate|writePackets|liveGet|liveSet|searchRate)\b/);
+    // the one write: the image is the core's input file, the options are {live, backupDir, allBlocks}; no bytes to send
+    expect(text).toMatch(/^export function write\(radio: string, image: Uint8Array, options: any\): Session;$/m);
+    // (the declaration of the write with its doc comment is taken out; nothing else may name a write or a live function)
+    expect(text.replace(/(\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?^export function write\(.*$/m, '')).not.toMatch(
+      /\b(write|write_packets|live_get|live_set|search_rate|writePackets|liveGet|liveSet|searchRate)\b/,
+    );
     expect(text).not.toMatch(/\b(pack|spec|rule|allowlist)\w*\s*:/i);
   });
 
