@@ -72,8 +72,16 @@ function shimSerial(fake: testModule.FakeRadio) {
   return {
     readable: null as ReadableStream<Uint8Array> | null,
     writable: null as WritableStream<Uint8Array> | null,
-    open() {
-      const r = fake.open() as Reply;
+    opened: false,
+    open(o: { baudRate: number; dataBits?: number; stopBits?: number; parity?: string }) {
+      // the first open takes the fake's link; a later open is the transport's rate change (close and open again), which
+      // the fake takes as the line control of its transcript, not as another link
+      const r = (
+        this.opened
+          ? fake.apply({ kind: 'line', rate: o.baudRate, data_bits: o.dataBits, parity: o.parity, stop_bits: o.stopBits })
+          : fake.open()
+      ) as Reply;
+      this.opened = true;
       if (!r.ok) return Promise.reject(new Error(r.message));
       this.readable = new ReadableStream<Uint8Array>({
         pull(controller) {
