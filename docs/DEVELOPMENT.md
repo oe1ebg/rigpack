@@ -91,8 +91,20 @@ published and there is no registry configuration (ADR 0025).
 - `tools/ci.sh` runs the step "javascript" this way (`--integration` adds the integration tier, `--coverage` makes one
   vitest coverage run into `coverage/js/` and `tools/check_coverage.py --js` applies the floors of the `js` section of
   `tools/coverage_floors.json`: 90 percent of lines of `packages/rigpack-js/src`, without `src/generated`). The glue of
-  `crates/rigpack-wasm` (`lib.rs`) has no Rust floor; its plain-data core (`api.rs`) has 90 percent, from its native unit
+  `crates/rigpack-wasm` (`lib.rs`) has no Rust floor; its plain-data core (`api.rs`, `radio.rs`) has 90 percent, from its native unit
   tests.
+- The test module (ADR 0028): `pnpm -r build` also builds the same crate with its feature `fake-radios` into `wasm-pkg-test/`
+  (git-ignored, not in the package's `files`). It adds fake stream and packet radios over rigpack-io's fakes, scripted by
+  conformance transcripts. The integration tier (`tests/integration/radio.test.ts`) runs the JS pump over them for every
+  identify and read scenario of both packs; the normal module has no fake. Tests build every path from a directory they create
+  (`fs.mkdtemp` in `os.tmpdir()`, `std::env::temp_dir`) or from neutral placeholders, never from a literal home or temp path.
+- The browser tier (`pnpm --filter rigpack-js run test:browser`): a vitest browser project on headless Chromium through
+  playwright 1.64.1 and `@vitest/browser-playwright` 5.1.0, with shims of `navigator.serial` and `navigator.usb` over the
+  test module's fakes and a structural granted directory handle. The browser build comes from `just browser-tier`
+  (`playwright install chromium`), not from `pnpm install`. `tools/ci.sh --integration` runs the tier when Chromium is
+  installed and otherwise prints a skip line.
+- The optional peer `serialport` (>= 12) of the Node transport is declared, not installed (`autoInstallPeers: false`); the
+  tests inject a port constructor.
 - wasm-pack downloads the wasm-bindgen CLI that matches `Cargo.lock` into its cache (set `WASM_PACK_CACHE` to a
   writable folder when the default one is read-only).
 - The two wasm crates and the two Python crates are the only ones with `unsafe_code = "deny"`.

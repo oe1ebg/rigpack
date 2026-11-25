@@ -1,7 +1,7 @@
 {
   "name": "rigpack-js",
   "version": "0.1.0",
-  "description": "rigpack for JavaScript: the kit's file functions (detect, check, export, build, convert, diff, dump) over one Rust core compiled to WebAssembly",
+  "description": "rigpack for JavaScript: the kit's file functions (detect, check, export, build, convert, diff, dump) and the radio functions identify and read over the session core, all from one Rust core compiled to WebAssembly",
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "private": true,
@@ -31,17 +31,28 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm run typecheck && vitest run --project unit",
-    "test:integration": "vitest run --project integration"
+    "test:integration": "vitest run --project integration",
+    "test:browser": "vitest run --project browser"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.6",
+    "@vitest/browser-playwright": "5.1.0",
     "@vitest/coverage-v8": "5.1.0",
     "eslint": "10.14.0",
     "json-schema-to-typescript": "16.0.0",
+    "playwright": "1.64.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.7",
     "vitest": "5.1.0"
+  },
+  "peerDependencies": {
+    "serialport": ">=12"
+  },
+  "peerDependenciesMeta": {
+    "serialport": {
+      "optional": true
+    }
   }
 }

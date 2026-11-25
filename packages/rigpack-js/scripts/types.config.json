@@ -13,6 +13,7 @@
     { "file": "build_result.schema.json", "name": "BuildResultOutput", "out": "build_result.ts" },
     { "file": "convert.schema.json", "name": "ConvertOutput", "out": "convert.ts" },
     { "file": "diff.schema.json", "name": "DiffOutput", "out": "diff.ts" },
-    { "file": "dump.schema.json", "name": "DumpOutput", "out": "dump.ts" }
+    { "file": "dump.schema.json", "name": "DumpOutput", "out": "dump.ts" },
+    { "file": "machine_results.schema.json", "name": "MachineResult", "out": "machine_results.ts" }
   ]
 }

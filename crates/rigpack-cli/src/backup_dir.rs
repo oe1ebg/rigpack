@@ -13,89 +13,38 @@
 //! [`prepare`] makes the folder ready before anything is opened: it creates it when it is missing (mode 0700 on unix
 //! for a folder it creates) and proves that it accepts a file. Every failure names the folder and `--backup-dir`.
 
-use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use rigpack_io::backup_dir::{data_base, default_backup_dir, Os};
 
 use crate::RadioIo;
 
-/// The family of an operating system for the place of the user's data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Os {
-    Darwin,
-    Unix,
-    Windows,
-}
-
-impl Os {
-    /// The OS this build runs on.
-    pub(crate) fn current() -> Os {
-        if cfg!(target_os = "macos") {
-            Os::Darwin
-        } else if cfg!(windows) {
-            Os::Windows
-        } else {
-            Os::Unix
-        }
-    }
-}
-
-/// An absolute path from a variable's value, or `None` when it is empty or relative.
-fn absolute(value: Option<OsString>) -> Option<PathBuf> {
-    value
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
-}
-
-/// The data base of the user on `os`, with the variables read through `var`.
-pub(crate) fn data_base(os: Os, var: &dyn Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
-    let no = |name: &str| {
-        format!("the data folder of the user is not known ({name} is missing or not an absolute path); name a folder with --backup-dir")
-    };
-    match os {
-        Os::Windows => absolute(var("APPDATA")).ok_or_else(|| no("APPDATA")),
-        Os::Darwin => absolute(var("HOME"))
-            .map(|h| h.join("Library").join("Application Support"))
-            .ok_or_else(|| no("HOME")),
-        Os::Unix => match absolute(var("XDG_DATA_HOME")) {
-            Some(x) => Ok(x),
-            None => absolute(var("HOME"))
-                .map(|h| h.join(".local").join("share"))
-                .ok_or_else(|| no("HOME")),
-        },
-    }
-}
-
-/// The value of one of the three variables that locate the user's folder; any other name is unknown.
-fn system_var(name: &str) -> Option<OsString> {
+/// The value of one of the three variables that locate the user's folder, as `var("HOME")`, `var("XDG_DATA_HOME")` and
+/// `var("APPDATA")` ask for them; any other name is unknown. The rules that use them are rigpack-io's.
+fn system_var(name: &str) -> Option<String> {
     if matches!(name, "HOME" | "XDG_DATA_HOME" | "APPDATA") {
-        std::env::var_os(name)
+        std::env::var_os(name).and_then(|v| v.into_string().ok())
     } else {
         None
     }
 }
 
-/// The data base of the user on this machine, from the real environment.
+/// The data base of the user on this machine, from the real environment; the rules live in
+/// `rigpack_io::backup_dir`.
 pub(crate) fn system_data_base() -> Result<PathBuf, String> {
-    data_base(Os::current(), &system_var)
+    data_base(Os::current(), &system_var).map(PathBuf::from)
 }
 
 /// The default backup folder of `product` under `base`: `base/<product>/backups`.
-pub(crate) fn default_backup_dir(product: &str, base: &Path) -> Result<PathBuf, String> {
-    let mut parts = Path::new(product).components();
-    let single = matches!(
-        (parts.next(), parts.next()),
-        (Some(Component::Normal(n)), None) if n == product
-    );
-    if !single || product.contains(['/', '\\']) {
-        return Err(format!(
-            "the product name {product:?} is not usable as a folder name; name a folder with --backup-dir"
-        ));
-    }
-    Ok(base.join(product).join("backups"))
+fn default_dir(product: &str, base: &Path) -> Result<PathBuf, String> {
+    let base = base.to_str().ok_or_else(|| {
+        "the data folder of the user is not valid text; name a folder with --backup-dir".to_owned()
+    })?;
+    default_backup_dir(Os::current(), product, base).map(PathBuf::from)
 }
 
 /// The folder for a backup: `over` (the `--backup-dir` value) or the product's default folder under the data base
-/// that `io` supplies. Nothing is created.
+/// that `io` supplies (through its default folder function). Nothing is created.
 pub(crate) fn resolve(
     io: &mut RadioIo,
     product: &str,
@@ -106,7 +55,7 @@ pub(crate) fn resolve(
         Some(d) => Ok(PathBuf::from(d)),
         None => {
             let base = (io.data_base)()?;
-            default_backup_dir(product, &base)
+            default_dir(product, &base)
         }
     }
 }

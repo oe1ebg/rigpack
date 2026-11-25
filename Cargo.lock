@@ -916,6 +916,7 @@ dependencies = [
  "rigpack-codec",
  "rigpack-pack-toyclone",
  "rigpack-pack-toypacket",
+ "rigpack-proto",
  "rigpack-wasm",
  "wasm-bindgen",
 ]
@@ -926,8 +927,10 @@ version = "0.1.0"
 dependencies = [
  "js-sys",
  "rigpack-codec",
+ "rigpack-io",
  "rigpack-pack-toyclone",
  "rigpack-pack-toypacket",
+ "rigpack-proto",
  "rigpack-spec",
  "serde",
  "serde-wasm-bindgen",

@@ -17,10 +17,13 @@ function exportedFunctions(): string[] {
     .sort();
 }
 
+// the radio functions of ADR 0028 step 2 (identify, read and the transport factories); they are not in the dictionary
+const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPort', 'requestUsbDevice', 'webSerial', 'webUsb'];
+
 describe('the functions of the package and the dictionary', () => {
-  it('are the available functions, in camelCase, and nothing else', () => {
-    expect(exportedFunctions()).toEqual(functionsWith('available').sort());
-    expect(exportedFunctions()).toHaveLength(11);
+  it('are the available functions, in camelCase, and the radio functions, and nothing else', () => {
+    expect(exportedFunctions()).toEqual([...functionsWith('available'), ...RADIO_FUNCTIONS].sort());
+    expect(exportedFunctions()).toHaveLength(11 + RADIO_FUNCTIONS.length);
   });
 
   it('include no planned function and no machine member', () => {

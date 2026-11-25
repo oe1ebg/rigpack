@@ -1,0 +1,615 @@
+//! The radio part of the binding's plain-data core (SPEC R12, G3, R10; ADR 0028 step 2): compile-time radio
+//! registration and the session core of rigpack-io for identify and read, as plain data.
+//!
+//! A product hands the binding its radios once, as a static list of [`RadioEntry`]. The only way to make an entry is
+//! [`RadioEntry::of`] for one compiled pack type, so an entry's id is `P::ID` and no caller supplies one. A
+//! [`RadioSession`] wraps one [`rigpack_io::driver::step::Core`] (identify or read, over a stream or a packet link). The
+//! pump in JavaScript answers each step with one event. A step carries the bytes of a gated frame, a gated control or a
+//! gated vendor request that the core made, copied out of that value; nothing here takes bytes to send, and there is no
+//! write, live or rate-search session. Every rule (identity, size, backup folder, gate) is the core's.
+//!
+//! The functions work on [`serde_json::Value`] plus one byte buffer, so they run natively in the unit tier; `lib.rs`
+//! converts to and from JavaScript objects.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use rigpack_io::backup_dir::Os;
+use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFailure};
+use rigpack_io::report::{error_json, identify_json, read_json};
+use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage};
+use rigpack_proto::{
+    DriverPack, GatedVendorRequest, Identity, Parity, Protocol, TransportSettings, UsbSettings,
+    VendorData, VendorRequest,
+};
+use serde_json::{json, Value};
+
+use crate::api::BindError;
+
+type Expected = fn(&str) -> Option<Identity>;
+type IdentifyFn = fn() -> Core<'static, Identity>;
+type ReadFn = fn(&DriverOptions, &Identity) -> Core<'static, ReadImage>;
+
+fn identify_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    rigpack_io::driver::step::identify::<P>()
+}
+
+fn identify_packets_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    rigpack_io::driver::step::identify_packets::<P>()
+}
+
+fn read_of<P: DriverPack + 'static>(o: &DriverOptions, i: &Identity) -> Core<'static, ReadImage> {
+    rigpack_io::driver::step::read::<P>(o, i)
+}
+
+fn read_packets_of<P: DriverPack + 'static>(
+    o: &DriverOptions,
+    i: &Identity,
+) -> Core<'static, ReadImage> {
+    rigpack_io::driver::step::read_packets::<P>(o, i)
+}
+
+/// One radio of a product. There is no other constructor than [`RadioEntry::of`].
+pub struct RadioEntry {
+    id: &'static str,
+    expected: Expected,
+    protocol: &'static str,
+    identify: IdentifyFn,
+    identify_packets: IdentifyFn,
+    read: ReadFn,
+    read_packets: ReadFn,
+}
+
+impl RadioEntry {
+    /// The entry of the pack type `P`. `expected` is the pack's function from a model code to the identity a read
+    /// expects (the model and the size, no firmware); it is `None` for a code the pack does not know.
+    pub const fn of<P: DriverPack + 'static>(expected: Expected) -> RadioEntry {
+        RadioEntry {
+            id: P::ID,
+            expected,
+            protocol: P::PROTOCOL,
+            identify: identify_of::<P>,
+            identify_packets: identify_packets_of::<P>,
+            read: read_of::<P>,
+            read_packets: read_packets_of::<P>,
+        }
+    }
+
+    /// The id of the entry: the id of its pack type.
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+}
+
+/// How a radio is reached.
+enum Link {
+    Stream(TransportSettings),
+    Packet(UsbSettings),
+}
+
+impl RadioEntry {
+    fn link(&self) -> Result<Link, BindError> {
+        let v: Value = serde_json::from_str(self.protocol)
+            .map_err(|e| BindError::internal(format!("{}: {e}", self.id)))?;
+        let p = Protocol::from_value(&v)
+            .map_err(|e| BindError::internal(format!("{}: {e}", self.id)))?;
+        match (p.transport.clone(), p.usb().cloned()) {
+            (Some(t), _) => Ok(Link::Stream(t)),
+            (None, Some(u)) => Ok(Link::Packet(u)),
+            (None, None) => Err(BindError::internal(format!(
+                "{}: the pack declares no transport",
+                self.id
+            ))),
+        }
+    }
+}
+
+/// A product's registered radios.
+pub struct Registry {
+    product: &'static str,
+    radios: &'static [RadioEntry],
+}
+
+static REGISTRY: OnceLock<Registry> = OnceLock::new();
+
+/// Give the binding the product's name and radios, once. A second, different registration is refused; the same one
+/// again changes nothing.
+pub fn register(product: &'static str, radios: &'static [RadioEntry]) -> Result<(), String> {
+    register_in(&REGISTRY, product, radios)
+}
+
+pub(crate) fn register_in(
+    cell: &OnceLock<Registry>,
+    product: &'static str,
+    radios: &'static [RadioEntry],
+) -> Result<(), String> {
+    let set = cell.get_or_init(|| Registry { product, radios });
+    let same = set.product == product
+        && set.radios.len() == radios.len()
+        && set.radios.iter().zip(radios).all(|(a, b)| a.id == b.id);
+    if same {
+        Ok(())
+    } else {
+        Err("the binding already serves other radios".into())
+    }
+}
+
+fn registry_in(cell: &OnceLock<Registry>) -> Result<&Registry, BindError> {
+    cell.get()
+        .ok_or_else(|| BindError::internal("the module registered no radios"))
+}
+
+fn entry<'a>(reg: &'a Registry, id: &str) -> Result<&'a RadioEntry, BindError> {
+    reg.radios.iter().find(|r| r.id == id).ok_or_else(|| {
+        let all: Vec<&str> = reg.radios.iter().map(|r| r.id).collect();
+        BindError::request(format!(
+            "unknown radio {id:?}; this product has: {}",
+            all.join(", ")
+        ))
+    })
+}
+
+fn parity(p: Parity) -> &'static str {
+    match p {
+        Parity::None => "none",
+        Parity::Even => "even",
+        Parity::Odd => "odd",
+    }
+}
+
+fn settings_json(t: &TransportSettings) -> Value {
+    json!({
+        "rate": t.rate,
+        "dataBits": t.data_bits,
+        "parity": parity(t.parity),
+        "stopBits": t.stop_bits,
+        "interFrameMs": t.inter_frame_ms,
+    })
+}
+
+fn usb_json(u: &UsbSettings) -> Value {
+    json!({
+        "match": {"vendorId": u.device.vendor_id, "productId": u.device.product_id},
+        "interface": u.interface,
+        "endpointOut": u.endpoint_out,
+        "endpointIn": u.endpoint_in,
+        "inBufferSize": u.in_buffer_size,
+        "inHeaderBytes": u.in_header_bytes,
+        "sendTimeoutMs": u.send_timeout_ms,
+        "recvTimeoutMs": u.recv_timeout_ms,
+        "zeroLengthPackets": u.zero_length_packets,
+        "resetOnStart": u.reset_on_start,
+    })
+}
+
+/// The product name and its radios: `{product, radios: [{id, link}]}`, `link` being
+/// `{kind: "stream", serial: {...}}` or `{kind: "packet", usb: {...}}` from the pack's compiled protocol.
+pub fn radios() -> Result<Value, BindError> {
+    radios_in(&REGISTRY)
+}
+
+pub(crate) fn radios_in(cell: &OnceLock<Registry>) -> Result<Value, BindError> {
+    let reg = registry_in(cell)?;
+    let mut list = Vec::new();
+    for r in reg.radios {
+        let link = match r.link()? {
+            Link::Stream(t) => json!({"kind": "stream", "serial": settings_json(&t)}),
+            Link::Packet(u) => json!({"kind": "packet", "usb": usb_json(&u)}),
+        };
+        list.push(json!({"id": r.id, "link": link}));
+    }
+    Ok(json!({"product": reg.product, "radios": list}))
+}
+
+/// The default backup folder of the registered product (ADR 0022): `<data base>/<product>/backups`, by the OS family of
+/// `platform` (a `process.platform` name) and only the three variables that locate the user's folder. The rules live in
+/// `rigpack_io::backup_dir`; an unresolvable folder is a request error naming `--backup-dir`'s counterpart.
+pub fn default_backup_dir(
+    platform: &str,
+    home: Option<&str>,
+    xdg_data_home: Option<&str>,
+    app_data: Option<&str>,
+) -> Result<String, BindError> {
+    default_backup_dir_in(&REGISTRY, platform, home, xdg_data_home, app_data)
+}
+
+pub(crate) fn default_backup_dir_in(
+    cell: &OnceLock<Registry>,
+    platform: &str,
+    home: Option<&str>,
+    xdg_data_home: Option<&str>,
+    app_data: Option<&str>,
+) -> Result<String, BindError> {
+    let reg = registry_in(cell)?;
+    let var = |name: &str| match name {
+        "HOME" => home.map(str::to_owned),
+        "XDG_DATA_HOME" => xdg_data_home.map(str::to_owned),
+        "APPDATA" => app_data.map(str::to_owned),
+        _ => None,
+    };
+    rigpack_io::backup_dir::default_dir_for(Os::from_platform(platform), reg.product, &var)
+        .map_err(BindError::request)
+}
+
+enum Run {
+    Identify(Core<'static, Identity>),
+    Read(Core<'static, ReadImage>),
+}
+
+/// One identify or read of a registered radio.
+pub struct RadioSession {
+    run: Option<Run>,
+}
+
+/// What a step or an end hands to the pump: a plain object and, for a send, a store or a read result, bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Out {
+    pub value: Value,
+    /// The bytes of the step (`bytes`), or the image of a read end (`image`).
+    pub bytes: Option<(&'static str, Vec<u8>)>,
+}
+
+impl RadioSession {
+    /// An identify of the registered radio.
+    pub fn identify(radio: &str) -> Result<RadioSession, BindError> {
+        Self::identify_in(&REGISTRY, radio)
+    }
+
+    pub(crate) fn identify_in(
+        cell: &OnceLock<Registry>,
+        radio: &str,
+    ) -> Result<RadioSession, BindError> {
+        let e = entry(registry_in(cell)?, radio)?;
+        let core = match e.link()? {
+            Link::Stream(_) => (e.identify)(),
+            Link::Packet(_) => (e.identify_packets)(),
+        };
+        Ok(RadioSession {
+            run: Some(Run::Identify(core)),
+        })
+    }
+
+    /// A read of the registered radio of this model code, with the backup folder the caller names (`None` or an
+    /// empty name leaves the folder to the core, which then ends with `backup-dir-missing`).
+    pub fn read(
+        radio: &str,
+        model: &str,
+        backup_dir: Option<&str>,
+    ) -> Result<RadioSession, BindError> {
+        Self::read_in(&REGISTRY, radio, model, backup_dir)
+    }
+
+    pub(crate) fn read_in(
+        cell: &OnceLock<Registry>,
+        radio: &str,
+        model: &str,
+        backup_dir: Option<&str>,
+    ) -> Result<RadioSession, BindError> {
+        let e = entry(registry_in(cell)?, radio)?;
+        let identity = (e.expected)(model).ok_or_else(|| {
+            BindError::request(format!("unknown model {model:?} for the radio {radio:?}"))
+        })?;
+        let options = DriverOptions {
+            backup_dir: backup_dir.filter(|d| !d.is_empty()).map(PathBuf::from),
+            ..DriverOptions::default()
+        };
+        let core = match e.link()? {
+            Link::Stream(_) => (e.read)(&options, &identity),
+            Link::Packet(_) => (e.read_packets)(&options, &identity),
+        };
+        Ok(RadioSession {
+            run: Some(Run::Read(core)),
+        })
+    }
+
+    /// The first step (or the end).
+    pub fn start(&mut self) -> Out {
+        self.advance(None)
+    }
+
+    /// The next step (or the end) after `event` (and its `bytes`) answered the last step.
+    pub fn step(&mut self, event: &Value, bytes: Option<Vec<u8>>) -> Result<Out, BindError> {
+        let event = event_of(event, bytes)?;
+        Ok(self.advance(Some(event)))
+    }
+
+    fn advance(&mut self, event: Option<Event>) -> Out {
+        let Some(run) = self.run.as_mut() else {
+            return end_error(&DriverError::Io(IoError::Unsupported(
+                "the session core has ended".to_string(),
+            )));
+        };
+        let out = match run {
+            Run::Identify(core) => match event {
+                None => core.start(),
+                Some(e) => core.step(e),
+            }
+            .map_end(|i| Out {
+                value: json!({"kind": "end", "ok": true, "result": identify_json(&i)}),
+                bytes: None,
+            }),
+            Run::Read(core) => match event {
+                None => core.start(),
+                Some(e) => core.step(e),
+            }
+            .map_end(|r| Out {
+                value: json!({"kind": "end", "ok": true, "result": read_json(&r)}),
+                bytes: Some(("image", r.image)),
+            }),
+        };
+        match out {
+            Ended::Step(step) => step_out(step),
+            Ended::Done(out) => {
+                self.run = None;
+                out
+            }
+            Ended::Failed(e) => {
+                self.run = None;
+                end_error(&e)
+            }
+        }
+    }
+}
+
+enum Ended {
+    Step(Step),
+    Done(Out),
+    Failed(DriverError),
+}
+
+trait MapEnd<T> {
+    fn map_end(self, f: impl FnOnce(T) -> Out) -> Ended;
+}
+
+impl<T> MapEnd<T> for Output<T> {
+    fn map_end(self, f: impl FnOnce(T) -> Out) -> Ended {
+        match self {
+            Output::Step(s) => Ended::Step(s),
+            Output::End(Ok(t)) => Ended::Done(f(t)),
+            Output::End(Err(e)) => Ended::Failed(e),
+        }
+    }
+}
+
+/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message}}`.
+pub fn end_error(e: &DriverError) -> Out {
+    Out {
+        value: json!({"kind": "end", "ok": false, "error": error_json(e)}),
+        bytes: None,
+    }
+}
+
+fn path_name(p: rigpack_proto::GatePath) -> &'static str {
+    match p {
+        rigpack_proto::GatePath::Read => "read",
+        rigpack_proto::GatePath::Write => "write",
+    }
+}
+
+/// The plain form of a control.
+pub fn control_json(c: &Control) -> Value {
+    match c {
+        Control::Line(t) => {
+            json!({"kind": "line", "rate": t.rate, "dataBits": t.data_bits, "parity": parity(t.parity),
+                   "stopBits": t.stop_bits})
+        }
+        Control::ModemLines { dtr, rts } => json!({"kind": "modem", "dtr": dtr, "rts": rts}),
+        Control::Timeout(ms) => json!({"kind": "timeout", "ms": ms}),
+        Control::Reset => json!({"kind": "reset"}),
+    }
+}
+
+/// A control from its plain form (for the inert `map` step of a fake, and for the unit tier).
+pub fn control_of(v: &Value) -> Result<Control, BindError> {
+    let num = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| BindError::request(format!("control: {k} is not a number")))
+    };
+    match v.get("kind").and_then(Value::as_str) {
+        Some("line") => Ok(Control::Line(TransportSettings {
+            rate: num("rate")? as u32,
+            data_bits: num("dataBits")? as u8,
+            parity: match v.get("parity").and_then(Value::as_str) {
+                Some("none") => Parity::None,
+                Some("even") => Parity::Even,
+                Some("odd") => Parity::Odd,
+                _ => return Err(BindError::request("control: unknown parity")),
+            },
+            stop_bits: num("stopBits")? as u8,
+            inter_frame_ms: 0,
+        })),
+        Some("modem") => Ok(Control::ModemLines {
+            dtr: v.get("dtr").and_then(Value::as_bool).unwrap_or(false),
+            rts: v.get("rts").and_then(Value::as_bool).unwrap_or(false),
+        }),
+        Some("timeout") => Ok(Control::Timeout(num("ms")?)),
+        Some("reset") => Ok(Control::Reset),
+        _ => Err(BindError::request("control: unknown kind")),
+    }
+}
+
+fn vendor_json(r: &GatedVendorRequest) -> (Value, Option<Vec<u8>>) {
+    let mut v = json!({"kind": "vendor", "request": r.request(), "value": r.value(), "index": r.index(),
+                       "path": path_name(r.path())});
+    match r.data() {
+        VendorData::Out(d) => {
+            v["direction"] = json!("out");
+            (v, Some(d.clone()))
+        }
+        VendorData::In(n) => {
+            v["direction"] = json!("in");
+            v["length"] = json!(n);
+            (v, None)
+        }
+    }
+}
+
+fn step_out(step: Step) -> Out {
+    let plain = |value| Out { value, bytes: None };
+    match step {
+        Step::Folder(p) => plain(json!({"kind": "folder", "path": p.display().to_string()})),
+        Step::Open { receive } => plain(json!({"kind": "open", "receive": receive})),
+        Step::Sleep(ms) => plain(json!({"kind": "sleep", "ms": ms})),
+        Step::Clock => plain(json!({"kind": "clock"})),
+        Step::Send { frame, not_before } => {
+            let value =
+                json!({"kind": "send", "notBefore": not_before, "path": path_name(frame.path())});
+            let bytes = frame.bytes().to_vec();
+            #[cfg(feature = "fake-radios")]
+            crate::fake::stash(frame);
+            Out {
+                value,
+                bytes: Some(("bytes", bytes)),
+            }
+        }
+        Step::Receive { deadline } => plain(json!({"kind": "receive", "deadline": deadline})),
+        Step::Map(c) => plain(json!({"kind": "map", "control": control_json(&c)})),
+        Step::Control(g) => {
+            plain(json!({"kind": "control", "control": control_json(&g_control(g))}))
+        }
+        Step::Vendor(g) => {
+            let (value, bytes) = vendor_json(&g);
+            Out {
+                value,
+                bytes: bytes.map(|b| ("bytes", b)),
+            }
+        }
+        Step::Store { path, bytes } => Out {
+            value: json!({"kind": "store", "path": path.display().to_string()}),
+            bytes: Some(("bytes", bytes)),
+        },
+        Step::Progress(p) => plain(
+            json!({"kind": "progress", "session": p.session, "step": p.step,
+                                          "done": p.done, "total": p.total}),
+        ),
+    }
+}
+
+fn g_control(g: GatedControl) -> Control {
+    g.into_control()
+}
+
+fn request_of(v: &Value) -> Result<VendorRequest, BindError> {
+    let num = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| BindError::request(format!("event: request.{k} is not a number")))
+    };
+    let (request, value, index) = (
+        num("request")? as u8,
+        num("value")? as u16,
+        num("index")? as u16,
+    );
+    match v.get("direction").and_then(Value::as_str) {
+        Some("in") => Ok(VendorRequest::read(
+            request,
+            value,
+            index,
+            num("length")? as u16,
+        )),
+        Some("out") => {
+            let data = v
+                .get("data")
+                .and_then(Value::as_array)
+                .ok_or_else(|| BindError::request("event: request.data is not a list"))?
+                .iter()
+                .map(|b| b.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect::<Option<Vec<u8>>>()
+                .ok_or_else(|| BindError::request("event: request.data holds a non-byte"))?;
+            Ok(VendorRequest::out(request, value, index, data))
+        }
+        _ => Err(BindError::request(
+            "event: request.direction is not in or out",
+        )),
+    }
+}
+
+fn io_error(v: &Value) -> IoError {
+    let message = v
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("the transport failed")
+        .to_owned();
+    match v.get("reason").and_then(Value::as_str) {
+        Some("timeout") => IoError::Timeout,
+        Some("disconnected") => IoError::Disconnected,
+        Some("unsupported") => IoError::Unsupported(message),
+        _ => IoError::Io {
+            operation: v
+                .get("operation")
+                .and_then(Value::as_str)
+                .unwrap_or("transport")
+                .to_owned(),
+            source: std::io::Error::other(message),
+        },
+    }
+}
+
+/// An event from its plain form (`kind` and the fields of the table in `rigpack_io::driver::step`) and the bytes of a
+/// `received` event. A malformed object is a request error.
+pub fn event_of(v: &Value, bytes: Option<Vec<u8>>) -> Result<Event, BindError> {
+    let kind = v
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| BindError::request("event: no kind"))?;
+    let now = || {
+        v.get("now")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| BindError::request("event: now is not a number"))
+    };
+    Ok(match kind {
+        "folder" => Event::Folder {
+            usable: v
+                .get("usable")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| BindError::request("event: usable is not a boolean"))?,
+        },
+        "opened" => Event::Opened,
+        "slept" => Event::Slept,
+        "tick" => Event::Tick { now: now()? },
+        "sent" => Event::Sent { now: now()? },
+        "received" => Event::Received {
+            bytes: bytes.ok_or_else(|| BindError::request("event: received has no bytes"))?,
+            now: now()?,
+        },
+        "requests" => Event::Requests(
+            v.get("requests")
+                .and_then(Value::as_array)
+                .ok_or_else(|| BindError::request("event: requests is not a list"))?
+                .iter()
+                .map(request_of)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        "applied" => Event::Applied,
+        "stored" => Event::Stored,
+        "storeFailed" => Event::StoreFailed(match v.get("reason").and_then(Value::as_str) {
+            Some("different") => StoreFailure::Different,
+            Some("io") => StoreFailure::Io(std::io::Error::other(
+                v.get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the file was not stored")
+                    .to_owned(),
+            )),
+            _ => {
+                return Err(BindError::request(
+                    "event: storeFailed reason is not different or io",
+                ))
+            }
+        }),
+        "noted" => Event::Noted,
+        "disconnected" => Event::Disconnected,
+        "failed" => Event::Failed(io_error(v)),
+        other => return Err(BindError::request(format!("event: unknown kind {other:?}"))),
+    })
+}
+
+/// The names of every step kind and every event kind (for the exhaustive unit tests).
+pub const STEP_KINDS: [&str; 11] = [
+    "folder", "open", "sleep", "clock", "send", "receive", "map", "control", "vendor", "store",
+    "progress",
+];
+
+#[cfg(test)]
+#[path = "radio_tests.rs"]
+mod tests;

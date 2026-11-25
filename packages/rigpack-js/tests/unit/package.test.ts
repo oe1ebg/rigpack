@@ -22,27 +22,35 @@ describe('package.json', () => {
     expect(Object.keys(pkg.exports as object)).toEqual(['.']);
   });
 
-  it('has no runtime dependency, no peer dependency and no keywords', () => {
-    for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies', 'keywords']) {
+  it('has no runtime dependency and no keywords, and one optional peer: serialport', () => {
+    for (const key of ['dependencies', 'optionalDependencies', 'keywords']) {
       expect(pkg[key], key).toBeUndefined();
     }
+    expect(pkg.peerDependencies).toEqual({ serialport: '>=12' });
+    expect(pkg.peerDependenciesMeta).toEqual({ serialport: { optional: true } });
   });
 
-  it('pins exactly the nine dev tools (vite is the peer vitest requires), each to an exact version', () => {
+  it('keeps the test module with the fake radios out of the package files', () => {
+    const files = pkg.files as string[];
+    expect(files.filter((f) => f.includes('wasm-pkg-test'))).toEqual([]);
+    expect(files.length).toBeGreaterThan(0);
+  });
+
+  it('pins exactly the eleven dev tools (vite is the peer vitest requires), each to an exact version', () => {
     const dev = pkg.devDependencies as Record<string, string>;
     expect(dev).toEqual({
       '@eslint/js': '10.0.1',
       '@types/node': '26.6.6',
+      '@vitest/browser-playwright': '5.1.0',
       '@vitest/coverage-v8': '5.1.0',
       eslint: '10.14.0',
       'json-schema-to-typescript': '16.0.0',
+      playwright: '1.64.1',
       typescript: '6.0.3',
       'typescript-eslint': '8.72.2',
       vite: '8.3.7',
       vitest: '5.1.0',
     });
-    expect(dev).not.toHaveProperty('playwright');
-    expect(dev).not.toHaveProperty('@vitest/browser-playwright');
   });
 
   it('requires Node 26 or newer', () => {

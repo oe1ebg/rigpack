@@ -33,10 +33,27 @@ argument of the wrong type throws a `RigpackError` of kind `request`. `build` an
 refuse it (kind `refused`) when the check finds errors, unless `force` is true. `convert` needs exactly one of `template`
 and `model` (with `params`).
 
+## Radios: identify and read
+
+`radios()` lists the radios the product registered at compile time, each with its link (a serial line or USB). 
+`identify({ radio, transport })` asks the radio who it is; `read({ radio, model, transport, backup, onProgress? })` reads its
+image and returns the read result with an `image` (`Uint8Array`). Both run the one session core of rigpack-io through an
+async pump that holds no rule; there is no write, no live set and no capture.
+
+Transports: `nodeSerial(path, options?)` (Node; the optional peer dependency `serialport` >= 12, which this workspace does
+not install), `webSerial(port)` and `webUsb(device)` (browsers), with `requestPort()` and `requestUsbDevice(radio)`. A transport
+of the wrong kind for the radio, an unknown radio and an unknown model are `request` errors before anything is opened. A
+transport sends only a `SendFrame` that the pump took from a send step of the core: no `Uint8Array` is accepted.
+
+A read stores a full backup first. In Node the folder is `backup.dir`, or the product's default folder (ADR 0022). In a browser
+the only usable target is a `FileSystemDirectoryHandle` the user granted (`backup.handle`); the origin-private file system,
+IndexedDB, a cache and downloads are refused, and so is no option: the read ends with a `driver` error of code
+`backup-dir-missing` before anything is opened. A driver error has `kind` `driver` and its `code`.
+
 ## Errors
 
 Every failure is a `RigpackError` with `kind` (one of `ERROR_KINDS`, from the dictionary's `error_kinds`) and, for a parse
-error, `offset` and `region`. Anything that is not an error of the core, including a trap of the WebAssembly module (a Rust
+error, `offset` and `region`, and for a driver error, `code`. Anything that is not an error of the core, including a trap of the WebAssembly module (a Rust
 panic), is kind `internal`. After a trap the module may be unusable; load it again.
 
 ## Build
@@ -46,8 +63,12 @@ pnpm install --frozen-lockfile
 pnpm -r build     # wasm-pack on the product crate, the generated types, tsc
 pnpm -r lint
 pnpm -r test              # type check and the unit tier (data-free)
-pnpm -r test:integration  # the conformance corpus through the built package
+pnpm -r test:integration  # the conformance corpus through the built package, and the pump over the fake radios
+pnpm --filter rigpack-js run test:browser  # headless Chromium (just browser-tier installs it)
 ```
+
+The build makes two modules: the normal one in `wasm-pkg/` (in the package) and the test module with the fake radios in
+`wasm-pkg-test/` (git-ignored, never in the package).
 
 `scripts/build-wasm.mjs <product crate>` builds the module from the crate that declares the product's static kit and hands
 it to `rigpack-wasm`; `pnpm run gen:wasm` passes the test product's crate. It needs wasm-pack and the

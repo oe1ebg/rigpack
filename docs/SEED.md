@@ -291,7 +291,7 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 | `crates/jayt-wasm/src/lib.rs` | `crates/rigpack-wasm/src/lib.rs`, `crates/rigpack-wasm/src/api.rs`, `crates/rigpack-wasm/src/tests.rs`, `products/testkit/wasm/src/lib.rs` | The shape of the glue: plain values in and out, one thrown `{kind, message, offset, region}`. The file functions are a plain-data core with native unit tests; the glue converts and nothing else. The kit comes from `init(&'static Kit)`, called from the test product's start function. The machines, the radio-specific functions and the planned functions are left out. |
 | `package.json` | `package.json` | A private workspace root with `packageManager` pnpm 12.15.0 and Node 26. |
 | `pnpm-workspace.yaml` | `pnpm-workspace.yaml` | `packages/*` only (no `apps/*`), `autoInstallPeers: false`, and `allowBuilds` entries that are all false. |
-| `packages/jayt-js/package.json` | `packages/rigpack-js/package.json`, `packages/rigpack-js/tests/unit/package.test.ts` | A private package `rigpack-js` with one export, no dependencies and no peer dependencies, no keywords, and the nine pinned dev tools, which include vite 8.3.7, the peer vitest needs; a unit test pins the manifest. No browser tier, no playwright, no serial exports. |
+| `packages/jayt-js/package.json` | `packages/rigpack-js/package.json`, `packages/rigpack-js/tests/unit/package.test.ts` | A private package `rigpack-js` with one export, no dependencies and no peer dependencies, no keywords, and the nine pinned dev tools, which include vite 8.3.7, the peer vitest needs; a unit test pins the manifest. No browser tier, no playwright, no serial exports (part 6a; the radio layer below adds the optional peer `serialport`, the browser tier and the transports). |
 | `packages/jayt-js/README.md` | `packages/rigpack-js/README.md` | Rewritten in radio-neutral words: the kit's file functions, the errors, the build. |
 | `packages/jayt-js/eslint.config.js` | `packages/rigpack-js/eslint.config.js` | The same rules; one build directory fewer. |
 | `packages/jayt-js/tsconfig.json` | `packages/rigpack-js/tsconfig.json` | Strict ESM options, unchanged. |
@@ -320,7 +320,7 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 ### Left out
 
 - The webserial and node-serial transports and the `serialport` peer of the seed's JavaScript package (5e2), playwright and
-  the browser test tier (5e2).
+  the browser test tier (5e2). They came with ADR 0028 step 2: see the radio layer below.
 - The machines and action records of the seed's JavaScript package and its capture and driver modules: JavaScript gets no
   machine and no frame in 5e1 (ADR 0025, ADR 0013).
 - The no-write web build, the wasm-opt/binaryen step, the country helpers (`tests/support/names.ts`), the planned
@@ -363,3 +363,26 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 
 The shell layer is not frozen in jayt. The freeze list in [SWITCHOVER.md](SWITCHOVER.md#shell-layer-k3) waits for the
 catch-up and for the owner's go in jayt.
+
+### Radio layer of the JavaScript package (ADR 0028, step 2)
+
+The jayt transports and their tests are seeded at `a781aa1` (structure only: no radio fact, no model name, no write path).
+The seed's JavaScript driver loop (`driver.ts`, `driver.test.ts`) is **not seeded**: ADR 0028 rejects a second session loop in
+JavaScript, the pump of `packages/rigpack-js/src/radio/pump.ts` only answers the steps of the one session core in rigpack-io.
+`capture.ts` and `capture.test.ts` are planned for a later order.
+
+| jayt path | rigpack path | What changed |
+|-----------|--------------|--------------|
+| `packages/jayt-js/src/transport/node-serial.ts` | `packages/rigpack-js/src/radio/node-serial.ts` | Opens with the serial settings of the link, applies the controls the core admitted and reports its clock in milliseconds; `serialport` is an optional peer, imported only when a port is opened without an injected constructor. The write-path check and the byte write method are not ported: `send` takes only a `SendFrame` the pump issued. |
+| `packages/jayt-js/src/transport/webserial.ts` | `packages/rigpack-js/src/radio/webserial.ts` | The same structure: structural browser types, software flow control refused at open, a rate change by reopen, one read kept pending. No write-path check, no byte write method. |
+| `packages/jayt-js/tests/unit/node-serial.test.ts` | `packages/rigpack-js/tests/unit/node-serial.test.ts` | Rewritten over an injected port constructor and the nominal frame. |
+| `packages/jayt-js/tests/unit/webserial.test.ts` | `packages/rigpack-js/tests/unit/webserial.test.ts` | Rewritten over a structural port fake. |
+| `packages/jayt-js/tests/support/fakes.ts` | `packages/rigpack-js/tests/support/ports.ts`, `packages/rigpack-js/tests/support/radio.ts` | The fake radios themselves come from rigpack-io through the test module; the support files hold only structural port fakes and a scripted session. |
+| `packages/jayt-js/tests/integration/protocol.test.ts` | `packages/rigpack-js/tests/integration/radio.test.ts` | The pump over the test module's fakes and the conformance corpus; no copy of transcript or harness logic. |
+| `packages/jayt-js/tests/browser/protocol.test.ts` | `packages/rigpack-js/tests/browser/radio.test.ts` | Headless Chromium through playwright, shims of `navigator.serial` and `navigator.usb` over the test module's fakes. |
+| `packages/jayt-js/src/driver.ts` | not seeded | ADR 0028: no JavaScript driver loop. |
+| `packages/jayt-js/tests/unit/driver.test.ts` | not seeded | See `driver.ts`. |
+| `packages/jayt-js/src/capture.ts` | planned | A later order. |
+| `packages/jayt-js/tests/unit/capture.test.ts` | planned | A later order. |
+
+The WebUSB transport (`src/radio/webusb.ts`) has no jayt counterpart: it is new and follows ADR 0013.

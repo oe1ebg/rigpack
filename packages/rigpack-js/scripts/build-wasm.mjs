@@ -31,3 +31,12 @@ if (run.error) {
 if (run.status !== 0) process.exit(run.status ?? 1);
 // wasm-pack drops a .gitignore into its output directory; the repository's own ignores wasm-pkg/
 await rm(path.join(out, '.gitignore'), { force: true });
+
+// The test module (SPEC R16, ADR 0028): the same crate with its `fake-radios` feature, which adds fake stream and packet
+// radios. It goes to wasm-pkg-test/, which is git-ignored and not in the package's `files` list; the normal module has no
+// fake. The tests import it from there.
+const testOut = path.join(root, 'wasm-pkg-test');
+const testArgs = ['build', crate, '--target', 'web', '--release', '--no-pack', '--out-dir', testOut, '--out-name', 'rigpack_wasm', '--', '--features', 'fake-radios'];
+const testRun = spawnSync('wasm-pack', testArgs, { stdio: 'inherit', shell: process.platform === 'win32' });
+if (testRun.status !== 0) process.exit(testRun.status ?? 1);
+await rm(path.join(testOut, '.gitignore'), { force: true });
