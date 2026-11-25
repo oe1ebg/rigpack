@@ -1,0 +1,105 @@
+// Helpers of the integration tier: the shared conformance corpus (`conformance/`, SPEC R8) read from disk.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const conformanceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../conformance');
+
+/** The byte-file extensions of each pack of the corpus (the packs are the kit's synthetic ones). */
+export const PACKS: Readonly<Record<string, readonly string[]>> = {
+  toyclone: ['tcimg', 'tcx'],
+  toypacket: ['tpimg', 'tpc'],
+};
+
+export function readBytes(...parts: string[]): Uint8Array {
+  return new Uint8Array(readFileSync(path.join(conformanceDir, ...parts)));
+}
+
+export function readJson<T = unknown>(...parts: string[]): T {
+  return JSON.parse(readFileSync(path.join(conformanceDir, ...parts), 'utf-8')) as T;
+}
+
+export function hex(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('hex');
+}
+
+/** The keys (paths below conformance/) that MANIFEST.json lists, sorted. */
+export function manifest(): string[] {
+  return Object.keys(readJson<{ files: Record<string, unknown> }>('MANIFEST.json').files).sort();
+}
+
+const extension = (name: string): string => name.slice(name.lastIndexOf('.') + 1);
+const stem = (name: string): string => name.slice(0, name.lastIndexOf('.'));
+
+/** The byte files of `<pack>/<folder>/` that the manifest lists, as names without the extension. */
+export function fromManifest(pack: string, folder: string): string[] {
+  const exts = PACKS[pack] ?? [];
+  return manifest()
+    .map((key) => key.split('/'))
+    .filter((p) => p.length === 3 && p[0] === pack && p[1] === folder && exts.includes(extension(p[2] ?? '')))
+    .map((p) => stem(p[2] ?? ''))
+    .sort();
+}
+
+/** The byte files of `<pack>/<folder>/` on disk, as names without the extension. */
+export function fromDirectory(pack: string, folder: string): string[] {
+  const exts = PACKS[pack] ?? [];
+  return readdirSync(path.join(conformanceDir, pack, folder))
+    .filter((n) => exts.includes(extension(n)))
+    .map(stem)
+    .sort();
+}
+
+/** The extension of the byte file `<pack>/<folder>/<name>.*`. */
+export function byteExtension(pack: string, folder: string, name: string): string {
+  const found = readdirSync(path.join(conformanceDir, pack, folder)).find(
+    (n) => stem(n) === name && (PACKS[pack] ?? []).includes(extension(n)),
+  );
+  if (found === undefined) throw new Error(`no byte file ${pack}/${folder}/${name}`);
+  return extension(found);
+}
+
+export interface FixtureCase {
+  pack: string;
+  folder: string;
+  name: string;
+  /** The corpus path of the byte file, with its extension. */
+  file: string;
+}
+
+/** Every byte file of the folder, from the directories. */
+export function byteFiles(folder: string): FixtureCase[] {
+  return Object.keys(PACKS).flatMap((pack) =>
+    fromDirectory(pack, folder).map((name) => ({ pack, folder, name, file: `${name}.${byteExtension(pack, folder, name)}` })),
+  );
+}
+
+export interface ConvertCase {
+  pack: string;
+  name: string;
+}
+
+/** The convert cases (`<pack>/convert/<case>/`) on disk. */
+export function convertCases(): ConvertCase[] {
+  return Object.keys(PACKS).flatMap((pack) =>
+    (existsSync(path.join(conformanceDir, pack, 'convert'))
+      ? readdirSync(path.join(conformanceDir, pack, 'convert'), { withFileTypes: true })
+      : []
+    )
+      .filter((d) => d.isDirectory())
+      .map((d) => ({ pack, name: d.name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
+}
+
+/** The convert cases that the manifest lists. */
+export function convertCasesInManifest(): ConvertCase[] {
+  const found = new Map<string, ConvertCase>();
+  for (const key of manifest()) {
+    const p = key.split('/');
+    if (p.length === 4 && p[1] === 'convert' && p[3] === 'case.json') {
+      found.set(`${p[0]}/${p[2]}`, { pack: p[0] ?? '', name: p[2] ?? '' });
+    }
+  }
+  return [...found.values()].sort((a, b) => `${a.pack}/${a.name}`.localeCompare(`${b.pack}/${b.name}`));
+}

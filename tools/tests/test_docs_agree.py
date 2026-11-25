@@ -387,7 +387,6 @@ def test_adr_0026_and_0027_are_proposed_and_shaped():
     for number, name, title in (('0026', '0026-request-driven-write.md', 'Request-driven write'),
                                 ('0027', '0027-soft-model-mismatch.md', 'Soft model mismatch')):
         assert '| [%s](%s) | %s | proposed | 2026-11-25 |' % (number, name, title) in index
-    assert not any('0025-' in line for line in index)
 
 
 def test_adr_0026_names_both_options_and_the_invariants():

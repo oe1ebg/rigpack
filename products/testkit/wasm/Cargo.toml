@@ -1,0 +1,31 @@
+[package]
+name = "rigpack-testkit-wasm"
+description = "The test product of rigpack's WebAssembly binding (ADR 0025): toyclone and toypacket behind rigpack-wasm, built into the package rigpack-js with wasm-pack. Never released"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# the JavaScript tiers of packages/rigpack-js are the tests of this crate
+test = false
+doctest = false
+
+[features]
+# integration tier (SPEC R16); lets `cargo test --workspace --features integration` resolve in every member
+integration = []
+
+[dependencies]
+rigpack-codec = { path = "../../../crates/rigpack-codec" }
+rigpack-wasm = { path = "../../../crates/rigpack-wasm" }
+rigpack-pack-toyclone = { path = "../../../packs/toyclone" }
+rigpack-pack-toypacket = { path = "../../../packs/toypacket" }
+wasm-bindgen.workspace = true
+
+# wasm-pack's own wasm-opt step stays off: it would download an unpinned binaryen (ADR 0025)
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[lints.rust]
+unsafe_code = "deny"

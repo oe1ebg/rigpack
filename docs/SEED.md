@@ -218,11 +218,11 @@ shell-layer seed (R12, channels and settings get/set).
 The result and binding-API schemas of jayt, generalised (SPEC R3, R12), and the structure of its command line (SPEC
 R13). Part 1 of K3 is the schemas and the binding API dictionary; part 2 is the CLI library `rigpack-cli` with the file
 subcommands; part 3 is its radio subcommands `ports`, `read`, `write` and `capture decode`; part 4 is its MCP server (five
-files); part 5 is the Python binding `rigpack-py` with the test product's wheel (29 files). The wasm binding and the UI follow.
+files); part 5 is the Python binding `rigpack-py` with the test product's wheel (29 files); part 6a is the WebAssembly binding `rigpack-wasm`, the first pnpm workspace and the file API of the package `rigpack-js` (29 files of `jayt-wasm`, `jayt-js` and the workspace root). The radio layer of the JavaScript package and the UI follow.
 
 - **Source:** jayt at commit `a781aa1`.
 - **Method:** the factory's seed-source input, read-only: read-only copies of the jayt files at that commit (nine
-  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2, eight files of `crates/jayt-cli` in part 3, five files of `crates/jayt-cli` in part 4, 29 files of `crates/jayt-py` in part 5). No history was copied and no jayt
+  schema and dictionary files in part 1, five files of `crates/jayt-cli` in part 2, eight files of `crates/jayt-cli` in part 3, five files of `crates/jayt-cli` in part 4, 29 files of `crates/jayt-py` in part 5, 29 files of `crates/jayt-wasm`, `packages/jayt-js` and the workspace root in part 6a). No history was copied and no jayt
   tree was written. Only the shape of each file was kept. The schemas were rewritten around
   the kit's own results (`rigpack-codec`, `rigpack-io`); each has `x-schema-version` 0.1.0 and a row in
   `spec/schema/versions.json`.
@@ -287,9 +287,44 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 | `crates/jayt-py/tests/unit/test_machines.py` | left out | See the list below. |
 | `crates/jayt-py/tests/unit/test_package.py` | `products/testkit/py/tests/unit/test_package.py` | Layout, version, exported names, stubs, the source rules of the two crates and the gate of the fake radios. |
 | `crates/jayt-py/tests/unit/test_serial.py` | left out | See the list below. |
+| `crates/jayt-wasm/Cargo.toml` | `crates/rigpack-wasm/Cargo.toml`, `products/testkit/wasm/Cargo.toml` | Split in two: a library crate (an rlib) over a static `rigpack_codec::Kit`, and the `cdylib` of the test product (`test = false`, wasm-pack's optimiser off). It depends on no transport and no shell crate, so it compiles for wasm32 (ADR 0025). Both set `unsafe_code = "deny"`. |
+| `crates/jayt-wasm/src/lib.rs` | `crates/rigpack-wasm/src/lib.rs`, `crates/rigpack-wasm/src/api.rs`, `crates/rigpack-wasm/src/tests.rs`, `products/testkit/wasm/src/lib.rs` | The shape of the glue: plain values in and out, one thrown `{kind, message, offset, region}`. The file functions are a plain-data core with native unit tests; the glue converts and nothing else. The kit comes from `init(&'static Kit)`, called from the test product's start function. The machines, the radio-specific functions and the planned functions are left out. |
+| `package.json` | `package.json` | A private workspace root with `packageManager` pnpm 12.15.0 and Node 26. |
+| `pnpm-workspace.yaml` | `pnpm-workspace.yaml` | `packages/*` only (no `apps/*`), `autoInstallPeers: false`, and `allowBuilds` entries that are all false. |
+| `packages/jayt-js/package.json` | `packages/rigpack-js/package.json`, `packages/rigpack-js/tests/unit/package.test.ts` | A private package `rigpack-js` with one export, no dependencies and no peer dependencies, no keywords, and the nine pinned dev tools, which include vite 8.3.7, the peer vitest needs; a unit test pins the manifest. No browser tier, no playwright, no serial exports. |
+| `packages/jayt-js/README.md` | `packages/rigpack-js/README.md` | Rewritten in radio-neutral words: the kit's file functions, the errors, the build. |
+| `packages/jayt-js/eslint.config.js` | `packages/rigpack-js/eslint.config.js` | The same rules; one build directory fewer. |
+| `packages/jayt-js/tsconfig.json` | `packages/rigpack-js/tsconfig.json` | Strict ESM options, unchanged. |
+| `packages/jayt-js/tsconfig.build.json` | `packages/rigpack-js/tsconfig.build.json` | Unchanged. |
+| `packages/jayt-js/vitest.config.ts` | `packages/rigpack-js/vitest.config.ts` | Two projects, `unit` and `integration`, and no browser project; coverage is v8 with lcov output to `coverage/js/` of the repository. |
+| `packages/jayt-js/scripts/build-wasm.mjs` | `packages/rigpack-js/scripts/build-wasm.mjs` | Takes the product crate as a required argument and runs wasm-pack once. The second (no-write) build, the wasm-opt step and the binaryen lookup are left out. |
+| `packages/jayt-js/scripts/gen-types.mjs` | `packages/rigpack-js/scripts/gen-types.mjs` | The same generator over the kit's schemas (`https://rigpack.invalid/...` ids). |
+| `packages/jayt-js/scripts/contract-ts.mjs` | `packages/rigpack-js/scripts/contract-ts.mjs` | Adapted to the kit's dictionary: no action records and no machine classes; the document type is the generated document type, not a union of radio documents; one options interface per available function with optional arguments. |
+| `packages/jayt-js/scripts/types.config.json` | `packages/rigpack-js/scripts/types.config.json` | The kit's schemas: document, findings, detect, check report, info, build result, convert, diff and dump. |
+| `packages/jayt-js/src/api.ts` | `packages/rigpack-js/src/api.ts` | The 11 available functions in camelCase over the kit's results, with the options of `build` and `convert` of ADR 0024; the planned functions and the radio-specific ones are left out. |
+| `packages/jayt-js/src/errors.ts` | `packages/rigpack-js/src/errors.ts` | One `RigpackError` with the dictionary's kinds; a trap of the module is `internal`. |
+| `packages/jayt-js/src/index.ts` | `packages/rigpack-js/src/index.ts` | Exports exactly the available functions, the error class and the generated types; no machines, no transports, no capture or driver. |
+| `packages/jayt-js/src/types.ts` | `packages/rigpack-js/src/types.ts` | Only re-exports of generated types; the radio keys are left out. |
+| `packages/jayt-js/src/wasm.ts` | `packages/rigpack-js/src/wasm.ts` | Loads the module once: bytes from disk in Node, `init()` in a browser. |
+| `packages/jayt-js/tests/integration/files.test.ts` | `packages/rigpack-js/tests/integration/files.test.ts` | The fixtures of both synthetic packs: detect, the exports against their sidecars, the lossless build, the regions, the findings and the YAML round trip, through the package imported by its name. |
+| `packages/jayt-js/tests/integration/convert.test.ts` | `packages/rigpack-js/tests/integration/convert.test.ts` | The convert cases of the corpus. |
+| `packages/jayt-js/tests/support/conformance.ts` | `packages/rigpack-js/tests/support/conformance.ts` | The corpus lists come from `conformance/MANIFEST.json` and from the directories, and must agree. |
+| `packages/jayt-js/tests/support/contract.ts` | `packages/rigpack-js/tests/support/contract.ts` | Reads only `spec/dictionary/binding_api.json`. |
+| `packages/jayt-js/tests/support/shared-files.ts` | `packages/rigpack-js/tests/support/shared-files.ts`, `packages/rigpack-js/tests/support/synthetic.ts` | Assertions on one fixture with no format-specific branch; the data-free unit tier has its own made-up files. |
+| `packages/jayt-js/tests/support/names.ts` | left out | See the list below. |
+| `packages/jayt-js/tests/unit/api.test.ts` | `packages/rigpack-js/tests/unit/api.test.ts` | Every function over files made in memory; the tests are new and data-free. |
+| `packages/jayt-js/tests/unit/contract.test.ts` | `packages/rigpack-js/tests/unit/contract.test.ts` | The contract checks against `binding_api.json`: the available functions are exported, the planned ones and the machine members are not, and the option-name table is the dictionary's. |
+| `packages/jayt-js/tests/unit/errors.test.ts` | `packages/rigpack-js/tests/unit/errors.test.ts` | The error kinds and the mapping of what the module throws. |
+| `packages/jayt-js/tests/unit/wasmPackages.test.ts` | `packages/rigpack-js/tests/unit/wasmPackage.test.ts` | The one built package: the glue exposes the eleven functions and the init plumbing and declares no class. |
 
 ### Left out
 
+- The webserial and node-serial transports and the `serialport` peer of the seed's JavaScript package (5e2), playwright and
+  the browser test tier (5e2).
+- The machines and action records of the seed's JavaScript package and its capture and driver modules: JavaScript gets no
+  machine and no frame in 5e1 (ADR 0025, ADR 0013).
+- The no-write web build, the wasm-opt/binaryen step, the country helpers (`tests/support/names.ts`), the planned
+  functions, `THIRD-PARTY-NOTICES`, `apps/*`, and the radio model names, descriptions and keywords of the seed's package.
 - The protocol machines of the seed's Python binding (`crates/jayt-py/src/machines.rs`, `tests/unit/test_machines.py`) and its
   Python serial loop (`python/jayt/serial.py`, `tests/unit/test_serial.py`) with the `serial` extra and pyserial: Python
   gets the results of `ports`, `read` and `write` from the path of the shell, never a machine or a frame, so there is

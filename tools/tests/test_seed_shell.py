@@ -85,6 +85,39 @@ JAYT_PY = [
 ]
 
 
+JAYT_WASM = [
+    'crates/jayt-wasm/Cargo.toml',
+    'crates/jayt-wasm/src/lib.rs',
+    'package.json',
+    'pnpm-workspace.yaml',
+    'packages/jayt-js/package.json',
+    'packages/jayt-js/README.md',
+    'packages/jayt-js/eslint.config.js',
+    'packages/jayt-js/tsconfig.json',
+    'packages/jayt-js/tsconfig.build.json',
+    'packages/jayt-js/vitest.config.ts',
+    'packages/jayt-js/scripts/build-wasm.mjs',
+    'packages/jayt-js/scripts/gen-types.mjs',
+    'packages/jayt-js/scripts/contract-ts.mjs',
+    'packages/jayt-js/scripts/types.config.json',
+    'packages/jayt-js/src/api.ts',
+    'packages/jayt-js/src/errors.ts',
+    'packages/jayt-js/src/index.ts',
+    'packages/jayt-js/src/types.ts',
+    'packages/jayt-js/src/wasm.ts',
+    'packages/jayt-js/tests/integration/files.test.ts',
+    'packages/jayt-js/tests/integration/convert.test.ts',
+    'packages/jayt-js/tests/support/conformance.ts',
+    'packages/jayt-js/tests/support/contract.ts',
+    'packages/jayt-js/tests/support/shared-files.ts',
+    'packages/jayt-js/tests/support/names.ts',
+    'packages/jayt-js/tests/unit/api.test.ts',
+    'packages/jayt-js/tests/unit/contract.test.ts',
+    'packages/jayt-js/tests/unit/errors.test.ts',
+    'packages/jayt-js/tests/unit/wasmPackages.test.ts',
+]
+
+
 def seed_text():
     return (DOCS / 'SEED.md').read_text(encoding='utf-8')
 
@@ -119,12 +152,13 @@ def test_the_shell_section_names_the_seed_commit_and_the_method():
     assert 'seed-source input' in body and 'read-only' in body and 'No history was copied' in body
 
 
-def test_the_mapping_lists_exactly_the_schema_paths_and_the_cli_and_python_paths_of_parts_2_to_5():
+def test_the_mapping_lists_exactly_the_schema_paths_and_the_cli_python_and_wasm_paths_of_parts_2_to_6a():
     jayt = [p for row in shell_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO + JAYT_MCP + JAYT_PY)
+    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO + JAYT_MCP + JAYT_PY + JAYT_WASM)
     assert len(JAYT_RADIO) == 8
     assert len(JAYT_MCP) == 5
     assert len(JAYT_PY) == 29
+    assert len(JAYT_WASM) == 29
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
@@ -157,6 +191,36 @@ def test_every_python_seed_path_has_exactly_one_row_and_the_rows_point_at_the_py
         'crates/jayt-py/tests/unit/test_machines.py',
         'crates/jayt-py/tests/unit/test_serial.py',
     ])
+
+
+def test_every_wasm_seed_path_has_exactly_one_row_and_the_rows_point_at_the_wasm_packages():
+    rows = [row for row in shell_rows() if row[0] and row[0][0] in JAYT_WASM]
+    assert sorted(r[0][0] for r in rows) == sorted(JAYT_WASM)
+    for jayt, rigpack in rows:
+        assert all(p.startswith(('crates/rigpack-wasm/', 'products/testkit/wasm/', 'packages/rigpack-js/')) or p in (
+            'package.json', 'pnpm-workspace.yaml') for p in rigpack), jayt
+    # the one seed file that is left out has no rigpack path
+    assert [r[0][0] for r in rows if not r[1]] == ['packages/jayt-js/tests/support/names.ts']
+    by = {r[0][0]: r[1] for r in rows}
+    assert by['package.json'] == ['package.json']
+    assert by['pnpm-workspace.yaml'] == ['pnpm-workspace.yaml']
+    assert by['packages/jayt-js/tests/unit/wasmPackages.test.ts'] == ['packages/rigpack-js/tests/unit/wasmPackage.test.ts']
+    assert 'crates/rigpack-wasm/src/api.rs' in by['crates/jayt-wasm/src/lib.rs']
+    assert 'products/testkit/wasm/Cargo.toml' in by['crates/jayt-wasm/Cargo.toml']
+
+
+def test_the_left_out_list_names_the_wasm_parts():
+    body = ' '.join(section(shell_section_with_subsections(), 'Left out', 3).split())
+    for word in ('webserial', 'node-serial', '`serialport` peer', 'playwright', 'browser test tier', '5e2', 'machines',
+                 'action records', 'no-write web build', 'wasm-opt', 'binaryen', 'country helpers', 'planned',
+                 'THIRD-PARTY-NOTICES', '`apps/*`', 'model names', 'descriptions', 'keywords'):
+        assert word in body, word
+
+
+def test_the_shell_section_names_part_6a():
+    body = ' '.join(shell_section().split())
+    assert 'part 6a' in body and '29 files of `jayt-wasm`, `jayt-js` and the workspace root' in body
+    assert '29 files of `crates/jayt-wasm`, `packages/jayt-js` and the workspace root in part 6a' in body
 
 
 def test_the_left_out_list_names_the_python_parts():
