@@ -12,10 +12,11 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | `crates/rigpack-io` | transport traits, serial, USB, fake, transcript, capture, driver | K2 |
 | `crates/rigpack-conformance` | dev-only (`publish = false`, only a dev-dependency): the shared conformance file runner and the gate-corpus replay that every pack's integration tier calls | K2 |
 | `crates/rigpack-cli` | the CLI shell library (`publish = false`, no binary): the file subcommands detect, check, info, dump, diff, export, import and convert, and an extension point described in rigpack's own argument description (ADR 0019). The radio subcommands `ports`, `read`, `write` and `capture decode` run the gated driver of `rigpack-io` on the radios a product declares as `RadioEntry` values (ADR 0020), over transports that a `RadioIo` supplies. The `mcp` subcommand is the MCP server (R14, ADR 0021): read-only by default, with `--allow-write` (and an optional `--backup-dir`) also the write tier with plan tokens, and `mcp_with` serves on byte streams a test gives (it adds `rmcp` and `tokio`, used by this crate only). `identify` and the MCP tool `radio_identify` run the read-only identity read of the driver (ADR 0023) | K3 |
-| crates `rigpack-py`, `rigpack-wasm` (planned) | binding helpers | K3 |
+| `crates/rigpack-py` | the Python binding as a library over a product's static `Product` (`publish = false`; ADR 0024): the pyo3 functions for the dictionary's `available` operations, plain-data conversion and the exception classes. `ports`, `read` and `write` run as the product's own commands through `rigpack_cli::run_with` and return JSON results; Python has no machine and sends no frame | K3 |
+| crate `rigpack-wasm` (planned) | binding helper | K3 |
 | `packages/rigpack-js`, `packages/rigpack-ui` | JS API and transports, Svelte UI shell | K3, K4 |
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
-| `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released | K3 |
+| `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released. `products/testkit/py` is present: the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`, built with maturin); the CLI, MCP and npm parts are planned | K3 |
 | `conformance/` | synthetic fixtures, fake-radio transcripts, `MANIFEST.json` | K1 |
 | `tools/` | ci, spec check, docs generator, fixtures, release, hooks | K0 on |
 

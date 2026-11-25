@@ -1,0 +1,46 @@
+[build-system]
+requires = ["maturin==1.15.0"]
+build-backend = "maturin"
+
+[project]
+name = "rigpack-testkit"
+description = "The test product of rigpack's Python binding: the synthetic packs toyclone and toypacket behind rigpack-py. For tests only, never released"
+requires-python = ">=3.9"
+license = { text = "MIT OR Apache-2.0" }
+# the workspace version (Cargo.toml); tests/unit/test_package.py keeps the two equal. Static so that uv needs no build to lock
+version = "0.1.0"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
+
+[tool.maturin]
+python-source = "python"
+module-name = "rigpack_testkit._testkit"
+bindings = "pyo3"
+# no cargo feature is enabled here: the fake radios (`fake-radios`) are for the tests only and tools/ci.sh turns them on
+
+[tool.uv]
+# `uv run --project products/testkit/py maturin develop` builds the extension into the project environment; uv does not
+# build the project itself on every run
+package = false
+
+[dependency-groups]
+dev = ["maturin==1.15.0", "pytest>=8", "coverage[toml]>=7.10", "jsonschema>=4.23"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: tests of the integration tier (conformance corpus through the built extension; tools/ci.sh --integration)",
+]
+
+[tool.coverage.run]
+branch = true
+# `include`, not `source`: a source package is imported by coverage before the measurement starts, and then its import
+# lines would count as not run
+include = ["*/python/rigpack_testkit/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false

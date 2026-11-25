@@ -52,6 +52,39 @@ JAYT_MCP = [
 ]
 
 
+JAYT_PY = [
+    'crates/jayt-py/Cargo.toml',
+    'crates/jayt-py/pyproject.toml',
+    'crates/jayt-py/README.md',
+    'crates/jayt-py/python/jayt/__init__.py',
+    'crates/jayt-py/python/jayt/_jayt.pyi',
+    'crates/jayt-py/python/jayt/errors.py',
+    'crates/jayt-py/python/jayt/serial.py',
+    'crates/jayt-py/python/jayt/py.typed',
+    'crates/jayt-py/src/api.rs',
+    'crates/jayt-py/src/convert.rs',
+    'crates/jayt-py/src/error.rs',
+    'crates/jayt-py/src/lib.rs',
+    'crates/jayt-py/src/machines.rs',
+    'crates/jayt-py/tests/conftest.py',
+    'crates/jayt-py/tests/contract.py',
+    'crates/jayt-py/tests/support.py',
+    'crates/jayt-py/tests/integration/conftest.py',
+    'crates/jayt-py/tests/integration/corpus.py',
+    'crates/jayt-py/tests/integration/test_conformance_check.py',
+    'crates/jayt-py/tests/integration/test_conformance_files.py',
+    'crates/jayt-py/tests/integration/test_conformance_protocol.py',
+    'crates/jayt-py/tests/integration/test_sdist_standalone.py',
+    'crates/jayt-py/tests/integration/test_settings_enum.py',
+    'crates/jayt-py/tests/unit/test_contract.py',
+    'crates/jayt-py/tests/unit/test_documents.py',
+    'crates/jayt-py/tests/unit/test_files.py',
+    'crates/jayt-py/tests/unit/test_machines.py',
+    'crates/jayt-py/tests/unit/test_package.py',
+    'crates/jayt-py/tests/unit/test_serial.py',
+]
+
+
 def seed_text():
     return (DOCS / 'SEED.md').read_text(encoding='utf-8')
 
@@ -86,11 +119,12 @@ def test_the_shell_section_names_the_seed_commit_and_the_method():
     assert 'seed-source input' in body and 'read-only' in body and 'No history was copied' in body
 
 
-def test_the_mapping_lists_exactly_the_schema_paths_and_the_cli_paths_of_parts_2_to_4():
+def test_the_mapping_lists_exactly_the_schema_paths_and_the_cli_and_python_paths_of_parts_2_to_5():
     jayt = [p for row in shell_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO + JAYT_MCP)
+    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO + JAYT_MCP + JAYT_PY)
     assert len(JAYT_RADIO) == 8
     assert len(JAYT_MCP) == 5
+    assert len(JAYT_PY) == 29
 
 
 def test_every_rigpack_path_in_the_mapping_exists():
@@ -105,6 +139,30 @@ def test_the_cli_rows_map_to_the_rigpack_cli_crate():
     for jayt, rigpack in shell_rows():
         if jayt[0] in JAYT_CLI + JAYT_RADIO + JAYT_MCP:
             assert rigpack and all(p.startswith('crates/rigpack-cli/') for p in rigpack), jayt
+
+
+def test_every_python_seed_path_has_exactly_one_row_and_the_rows_point_at_the_python_crates():
+    rows = [row for row in shell_rows() if row[0] and row[0][0] in JAYT_PY]
+    assert sorted(r[0][0] for r in rows) == sorted(JAYT_PY)
+    for jayt, rigpack in rows:
+        assert all(p.startswith(('crates/rigpack-py/', 'products/testkit/py/')) for p in rigpack), jayt
+    # the seed files that are left out have no rigpack path
+    left = [r[0][0] for r in rows if not r[1]]
+    assert sorted(left) == sorted([
+        'crates/jayt-py/README.md',
+        'crates/jayt-py/python/jayt/serial.py',
+        'crates/jayt-py/src/machines.rs',
+        'crates/jayt-py/tests/integration/test_sdist_standalone.py',
+        'crates/jayt-py/tests/integration/test_settings_enum.py',
+        'crates/jayt-py/tests/unit/test_machines.py',
+        'crates/jayt-py/tests/unit/test_serial.py',
+    ])
+
+
+def test_the_left_out_list_names_the_python_parts():
+    body = section(shell_section_with_subsections(), 'Left out', 3)
+    for word in ('machines', 'serial loop', 'pyserial', 'radio-specific functions', 'sdist standalone', 'identify', 'planned'):
+        assert word in body, word
 
 
 def test_the_left_out_list_names_the_deferred_cli_parts():

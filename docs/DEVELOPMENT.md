@@ -46,6 +46,30 @@ string) and skips with a note on a developer machine. A factory run always expor
 check. The next step, `tools/check_no_radio_data.py --tracked`, is never skipped: a clone without the pre-commit hooks is
 still checked for radio images, captures and vendor files.
 
+## The Python wheel of the test product
+
+`products/testkit/py` builds the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`) over `crates/rigpack-py`
+(ADR 0024). It is a test product: nothing is published and there is no publish configuration. Everything runs through
+uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
+
+- `just py` builds the extension and runs both Python tiers. The steps behind it:
+  - `uv run --project products/testkit/py maturin develop -m products/testkit/py/Cargo.toml --features fake-radios`
+    builds the extension in debug mode into the environment. The feature `fake-radios` puts the recorded radios of
+    `conformance/` behind the submodule `_fake`; only the tests turn it on. Without `--features fake-radios` the
+    module has no fake and no data-base override, and that is how a wheel for anything but tests is built.
+  - `uv run --project products/testkit/py pytest products/testkit/py/tests -m "not integration"` is the unit tier
+    (data-free, in-memory inputs); `-m integration` is the integration tier (the conformance corpus through the built
+    extension, with the fake radios).
+- `uv run --project products/testkit/py maturin build --release -m products/testkit/py/Cargo.toml` makes one wheel
+  tagged `cp39-abi3` (no fake radios).
+- `tools/ci.sh` runs the step "python" this way (`--integration` adds the integration tier, `--coverage` measures the
+  package `rigpack_testkit` into `coverage/`; the floor is in `tools/coverage_floors.json`). The Rust code of
+  `crates/rigpack-py` and of the testkit crate has no Rust test target and no Rust floor: the Python tiers test it.
+- The radio calls are `ports()`, `read(radio, model, *, port=None, out=None, backup_dir=None, force=False)` and
+  `write(path, *, ...)`. `model` is a required positional str, passed as `--model=<value>`; take the code from the
+  pack's spec.
+- The two binding crates are the only ones with `unsafe_code = "deny"` (the pyo3 macros expand to unsafe code).
+
 ## What runs where
 
 - GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.

@@ -1,0 +1,26 @@
+[package]
+name = "rigpack-py"
+description = "The Python binding of rigpack (SPEC R12, ADR 0024): the pyo3 functions over a product's static rigpack_cli::Product. It holds no pack, no spec and no radio fact; a product crate hands it its Product once"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# no Rust test target: a pyo3 library links against the interpreter that loads it, so a Rust test binary could not link.
+# The Python tiers of products/testkit/py are the tests of this crate
+test = false
+doctest = false
+
+[dependencies]
+rigpack-spec = { path = "../rigpack-spec" }
+rigpack-codec = { path = "../rigpack-codec" }
+rigpack-cli = { path = "../rigpack-cli" }
+serde.workspace = true
+serde_json.workspace = true
+pyo3.workspace = true
+
+# pyo3's macros expand to unsafe code: this crate and the testkit crate are the only ones that are not under the
+# workspace `forbid` (AGENTS.md conventions). Our own code contains none; `deny` makes each use explicit.
+[lints.rust]
+unsafe_code = "deny"

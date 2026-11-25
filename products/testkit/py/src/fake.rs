@@ -1,0 +1,239 @@
+//! The fake radios of the Python tests (feature `fake-radios`, off by default; ADR 0024 decision D6).
+//!
+//! The submodule `_fake` has `ports`, `read` and `write` with the parameters of the real ones plus the recorded
+//! sessions to play (`stream` for a serial radio, `packet` for a USB radio) and a `data_base` folder. They run the same
+//! path as the real ones, `rigpack_cli::run_with`, with a `RadioIo` whose openers play the transcripts. They return the
+//! result with the number of opens and the frames the fakes were sent. A failure is raised with the attributes `opens`
+//! and `sent`. No environment variable and no option selects a fake, and this file is not compiled without the feature.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use pyo3::prelude::*;
+use pyo3::types::{PyList, PyModule};
+use rigpack_cli::{PacketMaker, RadioIo};
+use rigpack_io::{
+    Clock, FakeOpener, FakePacketOpener, IoError, Opener, PacketOpener, PacketTransport,
+    StreamTransport, Transcript,
+};
+use rigpack_py::radio::{ports_with, read_with, write_with, ReadArgs, WriteArgs};
+use serde_json::Value;
+
+/// A clock that never waits.
+struct NoClock;
+
+impl Clock for NoClock {
+    fn sleep(&mut self, _ms: u64) {}
+}
+
+struct SharedStream(Rc<RefCell<FakeOpener>>);
+
+impl Opener for SharedStream {
+    fn open(&mut self) -> Result<Box<dyn StreamTransport>, IoError> {
+        self.0.borrow_mut().open()
+    }
+}
+
+struct SharedPacket(Rc<RefCell<FakePacketOpener>>);
+
+impl PacketOpener for SharedPacket {
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>, IoError> {
+        self.0.borrow_mut().open()
+    }
+}
+
+/// The fakes behind one call, with what the call did to them.
+struct Rig {
+    stream: Rc<RefCell<FakeOpener>>,
+    packet: Rc<RefCell<FakePacketOpener>>,
+    ports: Vec<String>,
+    data_base: Option<PathBuf>,
+    listed: Rc<Cell<usize>>,
+}
+
+fn transcripts(py: Python<'_>, paths: Option<Vec<PathBuf>>) -> PyResult<Vec<Transcript>> {
+    let mut all = Vec::new();
+    for p in paths.unwrap_or_default() {
+        let bytes = std::fs::read(&p)
+            .map_err(|e| rigpack_py_request(py, format!("{}: {e}", p.display())))?;
+        let v: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| rigpack_py_request(py, format!("{}: {e}", p.display())))?;
+        all.push(
+            Transcript::from_json(&v)
+                .map_err(|e| rigpack_py_request(py, format!("{}: {e}", p.display())))?,
+        );
+    }
+    Ok(all)
+}
+
+fn rigpack_py_request(py: Python<'_>, message: String) -> PyErr {
+    rigpack_py::from_core(py, &rigpack_codec::Error::Request(message))
+}
+
+impl Rig {
+    fn new(
+        py: Python<'_>,
+        stream: Option<Vec<PathBuf>>,
+        packet: Option<Vec<PathBuf>>,
+        data_base: Option<PathBuf>,
+        ports: Vec<String>,
+    ) -> PyResult<Rig> {
+        Ok(Rig {
+            stream: Rc::new(RefCell::new(FakeOpener::new(transcripts(py, stream)?))),
+            packet: Rc::new(RefCell::new(FakePacketOpener::new(transcripts(
+                py, packet,
+            )?))),
+            ports,
+            data_base,
+            listed: Rc::default(),
+        })
+    }
+
+    fn io(&self) -> RadioIo {
+        let (stream, packet) = (self.stream.clone(), self.packet.clone());
+        let (ports, listed) = (self.ports.clone(), self.listed.clone());
+        let base = self.data_base.clone();
+        let maker: PacketMaker = Some(Box::new(move |_| {
+            Box::new(SharedPacket(packet.clone())) as Box<dyn PacketOpener>
+        }));
+        RadioIo {
+            list_ports: Box::new(move || {
+                listed.set(listed.get() + 1);
+                Ok(ports.clone())
+            }),
+            stream: Box::new(move |_, _| Box::new(SharedStream(stream.clone()))),
+            packet: maker,
+            clock: Box::new(NoClock),
+            progress_out: None,
+            progress_terminal: false,
+            data_base: Box::new(move || {
+                base.clone()
+                    .ok_or_else(|| "no data folder; name a folder with backup_dir".to_owned())
+            }),
+        }
+    }
+
+    fn opens(&self) -> usize {
+        self.stream.borrow().attempts() + self.packet.borrow().attempts()
+    }
+
+    /// The frames the fakes were sent: (gate path, hex), over every line they handed out.
+    fn sent(&self) -> Vec<(String, String)> {
+        let mut all = Vec::new();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        for l in self.stream.borrow().links() {
+            all.extend(
+                l.borrow()
+                    .sent()
+                    .iter()
+                    .map(|f| (format!("{:?}", f.path).to_lowercase(), hex(&f.bytes))),
+            );
+        }
+        for l in self.packet.borrow().links() {
+            all.extend(
+                l.borrow()
+                    .sent()
+                    .iter()
+                    .map(|f| (format!("{:?}", f.path).to_lowercase(), hex(&f.bytes))),
+            );
+        }
+        all
+    }
+
+    /// The result with `opens` and `sent`, or the error with the two attached.
+    fn finish<'py>(
+        &self,
+        py: Python<'py>,
+        r: PyResult<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let sent = PyList::new(py, self.sent())?;
+        match r {
+            Ok(v) => Ok((v, self.opens(), sent).into_pyobject(py)?.into_any()),
+            Err(e) => {
+                let value = e.value(py);
+                value.setattr("opens", self.opens())?;
+                value.setattr("sent", sent)?;
+                Err(e)
+            }
+        }
+    }
+}
+
+/// The ports the fake lister reports.
+#[pyfunction]
+#[pyo3(signature = (*, names=None))]
+fn ports(py: Python<'_>, names: Option<Vec<String>>) -> PyResult<Bound<'_, PyAny>> {
+    let rig = Rig::new(py, None, None, None, names.unwrap_or_default())?;
+    let r = ports_with(py, &mut rig.io());
+    rig.finish(py, r)
+}
+
+/// `read` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, stream=None, packet=None, data_base=None))]
+#[allow(clippy::too_many_arguments)]
+fn read<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    port: Option<&str>,
+    out: Option<PathBuf>,
+    backup_dir: Option<PathBuf>,
+    force: bool,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let args = ReadArgs {
+        radio,
+        model,
+        port,
+        out: out.as_deref(),
+        backup_dir: backup_dir.as_deref(),
+        force,
+    };
+    let r = rigpack_py::guard(py, || read_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
+/// `write` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, stream=None, packet=None, data_base=None))]
+#[allow(clippy::too_many_arguments)]
+fn write<'py>(
+    py: Python<'py>,
+    path: PathBuf,
+    radio: Option<&str>,
+    port: Option<&str>,
+    live: bool,
+    backup_dir: Option<PathBuf>,
+    all_blocks: bool,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let args = WriteArgs {
+        path: &path,
+        radio,
+        port,
+        live,
+        backup_dir: backup_dir.as_deref(),
+        all_blocks,
+    };
+    let r = rigpack_py::guard(py, || write_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
+/// Add the submodule `_fake`.
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = m.py();
+    let sub = PyModule::new(py, "_fake")?;
+    sub.add_function(wrap_pyfunction!(ports, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(read, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(write, &sub)?)?;
+    m.add_submodule(&sub)?;
+    Ok(())
+}

@@ -1,0 +1,137 @@
+"""The radio operations: what is refused before anything is opened, and how a command's end becomes an exception.
+
+The fake radios (`_testkit._fake`, built with the feature `fake-radios`) play recorded sessions; the unit tier gives
+them none, so every call here must end before a transport is opened.
+"""
+import inspect
+
+import pytest
+
+import rigpack_testkit as rk
+from rigpack_testkit import _testkit
+from support import toyclone_image, toypacket_image
+
+fake = _testkit._fake
+
+
+@pytest.fixture
+def image(tmp_path):
+    path = tmp_path / "image.bin"
+    path.write_bytes(toyclone_image())
+    return path
+
+
+def test_the_fake_module_is_built_for_the_tests():
+    assert {n for n in dir(fake) if not n.startswith("_")} == {"ports", "read", "write"}
+
+
+def test_fake_ports_lists_names_unclassified_and_opens_nothing():
+    rows, opens, sent = fake.ports(names=["a", "b"])
+    assert [r["port"] for r in rows] == ["a", "b"]
+    assert all(r["class"] == "unclassified" for r in rows)
+    assert (opens, sent) == (0, [])
+    assert fake.ports()[0] == []
+
+
+def test_a_dry_run_write_returns_the_plan_and_sends_nothing(image):
+    plan, opens, sent = fake.write(str(image))
+    assert plan["kind"] == "dry-run"
+    assert (opens, sent) == (0, [])
+    plan, opens, sent = fake.write(image, radio="toyclone")
+    assert plan["kind"] == "dry-run" and opens == 0
+
+
+def test_a_backup_dir_without_live_is_refused_and_nothing_is_opened(image, tmp_path):
+    (tmp_path / "bk").mkdir()
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), backup_dir=str(tmp_path / "bk"), port="p")
+    assert e.value.exit_code == 4
+    assert "--live" in str(e.value)
+    assert e.value.opens == 0 and e.value.sent == []
+
+
+def test_a_live_write_with_a_backup_folder_that_is_a_file_is_refused_before_any_open(image, tmp_path):
+    blocked = tmp_path / "file"
+    blocked.write_bytes(b"x")
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), live=True, port="p", backup_dir=str(blocked))
+    assert e.value.exit_code == 4 and e.value.opens == 0 and e.value.sent == []
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), live=True, port="p", data_base=str(blocked))
+    assert e.value.exit_code == 4 and e.value.opens == 0
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), live=True, port="p")
+    assert e.value.exit_code == 4 and e.value.opens == 0 and "backup_dir" in str(e.value)
+
+
+def test_a_write_names_its_radio_or_is_refused(tmp_path):
+    junk = tmp_path / "junk"
+    junk.write_bytes(b"not an image")
+    with pytest.raises(rk.RequestError):
+        fake.write(str(junk))
+    with pytest.raises(rk.RequestError):
+        fake.write(str(junk), radio="no-such-radio")
+    with pytest.raises(rk.RigpackError) as e:
+        fake.write(str(junk), radio="toyclone")
+    assert e.value.opens == 0
+    with pytest.raises(rk.RigpackError):
+        fake.write(str(tmp_path / "missing"))
+    pk = tmp_path / "pk"
+    pk.write_bytes(toypacket_image())
+    assert fake.write(str(pk))[0]["kind"] == "dry-run"
+
+
+def test_a_read_of_an_unknown_radio_or_model_is_a_request_error(tmp_path):
+    out = tmp_path / "out"
+    with pytest.raises(rk.RequestError):
+        fake.read("no-such-radio", model="TC1A", out=str(out))
+    with pytest.raises(rk.RequestError):
+        fake.read("toyclone", model="NO-SUCH-MODEL", out=str(out), port="p")
+    with pytest.raises(rk.RequestError):
+        fake.read("toyclone", model="TC1A", port="p")
+    assert not out.exists()
+
+
+def test_read_needs_the_model_as_its_second_positional_argument():
+    with pytest.raises(TypeError):
+        rk.read("toyclone")
+    with pytest.raises(TypeError):
+        fake.read("toyclone")
+    for fn in (rk.read, fake.read):
+        params = list(inspect.signature(fn).parameters.values())
+        assert params[1].name == "model"
+        assert params[1].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+        assert params[1].default is inspect.Parameter.empty
+
+
+def test_the_real_read_of_an_unknown_radio_opens_nothing(tmp_path):
+    with pytest.raises(rk.RequestError):
+        rk.read("no-such-radio", model="TC1A", out=tmp_path / "out")
+    with pytest.raises(rk.RequestError):
+        rk.read("toyclone", model="TC1A")
+
+
+def test_the_real_write_refuses_before_it_opens_anything(image, tmp_path):
+    (tmp_path / "bk").mkdir()
+    with pytest.raises(rk.DriverError) as e:
+        rk.write(image, backup_dir=tmp_path / "bk")
+    assert e.value.exit_code == 4
+    plan = rk.write(image)
+    assert plan["kind"] == "dry-run"
+    with pytest.raises(rk.RigpackError):
+        rk.write(tmp_path / "missing")
+
+
+def test_a_read_without_a_port_for_a_serial_radio_is_a_request_error(tmp_path):
+    with pytest.raises(rk.RequestError):
+        fake.read("toyclone", model="TC1A", out=str(tmp_path / "o"), backup_dir=str(tmp_path / "bk"))
+
+
+def test_a_bad_transcript_path_is_a_request_error(image):
+    with pytest.raises(rk.RequestError):
+        fake.write(str(image), live=True, port="p", stream=["/no/such/transcript.json"])
+
+
+def test_a_path_must_be_text_or_pathlike():
+    with pytest.raises(TypeError):
+        rk.write(12)

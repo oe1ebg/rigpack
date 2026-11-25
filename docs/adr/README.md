@@ -28,3 +28,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0021](0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md) | MCP shell: tiers, plan tokens and in-process serving | proposed | 2026-11-24 |
 | [0022](0022-default-backup-folder-for-live-writes-and-reads.md) | Default backup folder for live writes and reads | accepted | 2026-11-24 |
 | [0023](0023-identify-through-the-driver.md) | Identify through the driver | proposed | 2026-11-25 |
+| [0024](0024-python-binding-product-wheel-and-radio-access.md) | Python binding: a library over a product, the test product's wheel and radio access | proposed | 2026-11-25 |
