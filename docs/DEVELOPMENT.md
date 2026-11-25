@@ -5,6 +5,8 @@ Everything a developer machine needs to build, test and check this repository. T
 `tools/build_deps.json` and that `just dev-tools` installs. A version already installed with
 the same major version (the same minor version for 0.x) is accepted.
 
+Development and the dev tests need Python 3.10 or newer, while the test product's wheel supports Python 3.9 or newer (abi3).
+
 ## System tools
 
 | Tool | Why | macOS (Homebrew) | Debian/Ubuntu |
