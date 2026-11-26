@@ -6,10 +6,11 @@
 //! error class. Every decision (what a file is, what a check finds) is taken in the kit's crates, from the specs the
 //! product compiled in. The plain-data core is [`api`].
 //!
-//! Radio access is the session core of rigpack-io for identify and read ([`radio`], ADR 0028): `radios()` lists the
-//! registered radios, `identify` and `read` make a `Session` with `start` and `step`. A send step carries only the
-//! bytes of a gated frame that the core made; no export takes bytes to send, a pack, a spec, a rule or a transport, and
-//! there is no write, live set, rate search or session constructor. Nothing is loaded at run time: no function,
+//! Radio access is the session core of rigpack-io for identify, read and write ([`radio`], ADR 0028): `radios()` lists
+//! the registered radios, `identify`, `read` and `write` make a `Session` with `start` and `step`. A send step carries
+//! only the bytes of a gated frame that the core made; no export takes bytes to send (a write takes the image, as the
+//! core's input file), a pack, a spec, a rule or a transport, and there is no live get or set, rate search or other
+//! session constructor. Nothing is loaded at run time: no function,
 //! environment variable, file or JavaScript argument supplies a pack, a spec, a dictionary or a rule.
 //!
 //! A product crate (a `cdylib`) calls [`init`] with its static kit and [`register_radios`] with its product name and its
@@ -273,6 +274,37 @@ pub fn read(radio: &str, model: &str, backup_dir: Option<String>) -> Result<Sess
             radio,
             model,
             backup_dir.as_deref(),
+        ))?,
+    })
+}
+
+/// The write options `{live, backupDir, allBlocks}` of a JavaScript object: `live` and `allBlocks` are true only for the
+/// boolean true, `backupDir` is a string (empty or any other value leaves the folder to the core). A value that is not
+/// an object (or no value) gives the defaults: a dry run.
+fn write_options(options: &JsValue) -> (bool, Option<String>, bool) {
+    if !options.is_object() {
+        return (false, None, false);
+    }
+    let get = |k: &str| Reflect::get(options, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED);
+    (
+        get("live").as_bool() == Some(true),
+        get("backupDir").as_string(),
+        get("allBlocks").as_bool() == Some(true),
+    )
+}
+
+/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks}`.
+/// The image is the core's input file; no argument is bytes to send, a pack or a rule.
+#[wasm_bindgen]
+pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
+    let (live, backup_dir, all_blocks) = write_options(&options);
+    Ok(Session {
+        inner: run(radio::RadioSession::write(
+            radio,
+            image.to_vec(),
+            live,
+            backup_dir.as_deref(),
+            all_blocks,
         ))?,
     })
 }

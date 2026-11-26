@@ -1,4 +1,4 @@
-// The async pump (SPEC R12, G3, R10; ADR 0028): it drives one session of the Rust core (identify or read) over one
+// The async pump (SPEC R12, G3, R10; ADR 0028): it drives one session of the Rust core (identify, read or write) over one
 // transport. It answers each step with exactly one event and holds no rule: it checks no identity, size, code, gate or
 // folder rule; every decision comes from the core's end. A transport exception becomes a failed or disconnected event for
 // the core; it is never thrown past the core. The transport is closed in all cases. A driver end error is thrown as a
@@ -43,7 +43,7 @@ export type StepOut =
 /** The end of a session as the module returns it. */
 export type EndOut =
   | { kind: 'end'; ok: true; result: Record<string, unknown>; image?: Uint8Array }
-  | { kind: 'end'; ok: false; error: { code: string; message: string } };
+  | { kind: 'end'; ok: false; error: { code: string; message: string }; exit?: number };
 
 /** What of the module's `Session` the pump uses. */
 export interface SessionLike {
@@ -169,7 +169,10 @@ export async function pump(session: SessionLike, transport: Transport, options: 
     for (;;) {
       if (out.kind === 'end') {
         if (out.ok) return out.image === undefined ? { result: out.result } : { result: out.result, image: out.image };
-        throw new RigpackError('driver', out.error.message, { code: out.error.code });
+        throw new RigpackError('driver', out.error.message, {
+          code: out.error.code,
+          exitCode: typeof out.exit === 'number' ? out.exit : undefined,
+        });
       }
       out = session.step(await answer(out));
     }

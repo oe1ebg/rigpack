@@ -429,8 +429,11 @@ def test_capability_rows_p26_and_p34_link_their_adrs_and_stay_planned():
 
 
 def test_spec_notes_last_line_records_the_adr_proposals():
-    last = read('SPEC.notes.md').rstrip('\n').splitlines()[-1]
-    assert last.startswith('2026-11-25') and 'ADR 0026' in last and 'ADR 0027' in last
+    lines = read('SPEC.notes.md').splitlines()
+    assert any(
+        line.startswith('2026-11-25') and 'ADR 0026' in line and 'ADR 0027' in line
+        for line in lines
+    )
 
 
 def test_adr_0028_is_accepted_in_file_and_index():

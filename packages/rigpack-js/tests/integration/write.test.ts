@@ -1,0 +1,267 @@
+// The JS write function and the pump over the test module's fake radios and the driver conformance scenarios (SPEC R16,
+// R10, G3; ADR 0028 step 3). The scenarios come from the conformance helpers; every path is built from a directory the tests
+// create under the platform's temp folder.
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { RigpackError } from '../../src/errors.js';
+import { radioApi } from '../../src/radio/api.js';
+import type { BackupOption, RadioModule } from '../../src/radio/api.js';
+import { takeFrame } from '../../src/radio/frame.js';
+import type { SendFrame } from '../../src/radio/frame.js';
+import { TransportFailure } from '../../src/radio/transport.js';
+import type { Control, FailureReason, MappedRequest, RadioLink, Transport } from '../../src/radio/transport.js';
+import init, * as testModule from '../../wasm-pkg-test/rigpack_wasm.js';
+import { PACKS, conformanceDir, driverScenarios, firstSession, sessions } from '../support/conformance.js';
+import { validateResult } from '../support/schema.js';
+import { tempDir } from '../support/radio.js';
+
+await init({ module_or_path: readFileSync(new URL('../../wasm-pkg-test/rigpack_wasm_bg.wasm', import.meta.url)) });
+const module = testModule as unknown as RadioModule;
+const api = radioApi(module);
+
+type Reply = { ok: boolean; reason?: FailureReason; message?: string; bytes?: Uint8Array };
+type Sent = { path: string; hex: string };
+
+function check(r: Reply, operation: string): Reply {
+  if (!r.ok) throw new TransportFailure(r.reason ?? 'io', r.message ?? 'failed', operation);
+  return r;
+}
+
+/** A transport over a fake radio of the test module. It sends only what the module's gated frame is. */
+class FakeTransport implements Transport {
+  #receive = 64;
+  /** The files in the backup folder when the first write-path frame was sent (undefined: none was sent). */
+  filesAtFirstWrite: string[] | undefined;
+  constructor(
+    readonly kind: 'stream' | 'packet',
+    readonly fake: testModule.FakeRadio,
+    readonly watch?: string,
+    readonly forge = false,
+  ) {}
+  open(_link: RadioLink, receive: number | null): Promise<void> {
+    if (receive !== null) this.#receive = receive;
+    check(this.fake.open() as Reply, 'open');
+    return Promise.resolve();
+  }
+  send(frame: SendFrame): Promise<void> {
+    const bytes = takeFrame(frame);
+    const bad = this.forge ? Uint8Array.from(bytes, (b) => b ^ 0xff) : bytes;
+    check(this.fake.send(bad) as Reply, 'write');
+    const list = this.fake.sent() as Sent[];
+    if (this.filesAtFirstWrite === undefined && list.at(-1)?.path === 'write' && this.watch !== undefined) {
+      this.filesAtFirstWrite = existsSync(this.watch) ? readdirSync(this.watch) : [];
+    }
+    return Promise.resolve();
+  }
+  receive(deadline: number): Promise<Uint8Array> {
+    const r = check(this.fake.recv(deadline, this.kind === 'packet' ? this.#receive : undefined) as Reply, 'read');
+    return Promise.resolve(r.bytes ?? new Uint8Array(0));
+  }
+  now(): number {
+    return this.fake.now();
+  }
+  apply(control: Control): Promise<void> {
+    check((control.kind === 'reset' ? this.fake.reset() : this.fake.apply(control)) as Reply, 'control');
+    return Promise.resolve();
+  }
+  vendorRequests(): MappedRequest[] {
+    return [];
+  }
+  vendor(): Promise<Uint8Array> {
+    return Promise.reject(new TransportFailure('unsupported', 'no vendor requests on a fake', 'vendor'));
+  }
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+const kindOf = (pack: string): 'stream' | 'packet' => (pack === 'toyclone' ? 'stream' : 'packet');
+
+function fakeFor(pack: string, scenario: string, watch?: string, forge = false): FakeTransport {
+  const list = sessions(pack, scenario);
+  return new FakeTransport(
+    kindOf(pack),
+    pack === 'toyclone' ? testModule.FakeRadio.stream(list) : testModule.FakeRadio.packet(list),
+    watch,
+    forge,
+  );
+}
+
+const radioOf = (pack: string): string => {
+  const found = api.radios().find((r) => r.link.kind === kindOf(pack));
+  if (found === undefined) throw new Error(`no ${kindOf(pack)} radio`);
+  return found.id;
+};
+
+const imageOf = (pack: string, scenario: string): Uint8Array =>
+  new Uint8Array(readFileSync(path.join(conformanceDir, firstSession(pack, scenario).image ?? '')));
+
+// the JS API has no rate change and no rate search (as in radio.test.ts), so those scenarios do not apply
+const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none']);
+const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name));
+const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
+const REFUSED = new Set(['gate-refused', 'model-mismatch', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan']);
+const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
+const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
+
+describe('the collected write scenarios', () => {
+  it('cover the named scenarios of both packs', () => {
+    const names = new Set(WRITES.map((c) => c.name));
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity']) {
+      expect(names.has(n), n).toBe(true);
+    }
+    expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
+  });
+});
+
+describe('a live write over the fake radios, scenario by scenario', () => {
+  for (const c of WRITES) {
+    it(`${c.pack}/${c.name}: the recorded outcome`, async () => {
+      const meta = firstSession(c.pack, c.name);
+      const dir = path.join(tempDir(), 'backups');
+      const t = fakeFor(c.pack, c.name, dir);
+      const want = meta.expect ?? '';
+      let result;
+      try {
+        result = await api.write({
+          radio: radioOf(c.pack),
+          image: imageOf(c.pack, c.name),
+          transport: t,
+          live: true,
+          allBlocks: (meta as { all_blocks?: boolean }).all_blocks === true,
+          backup: { dir },
+        });
+      } catch (e) {
+        expect(e).toBeInstanceOf(RigpackError);
+        const err = e as RigpackError;
+        expect(err.kind).toBe('driver');
+        expect(err.code).toBe(want);
+        expect(err.exitCode).toBe(exitOf(want));
+        if (exitOf(want) === 4) expect(pathsOf(t)).not.toContain('write');
+        if (exitOf(want) === 3) expect(pathsOf(t)).toContain('write');
+        expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
+        return;
+      }
+      expect(want === 'ok' || want === 'unchanged', `${c.pack}/${c.name} succeeded but expects ${want}`).toBe(true);
+      expect(result.kind).toBe(want === 'ok' ? 'written' : 'unchanged');
+      expect(validateResult(result.kind, result)).toEqual([]);
+      expect(t.fake.unconsumed()).toBe(0);
+      expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
+      if (want === 'ok') {
+        // the backup and its sidecar were stored before the first write-path frame
+        expect(t.filesAtFirstWrite).toHaveLength(2);
+        expect(pathsOf(t)).toContain('write');
+      } else {
+        expect(pathsOf(t)).not.toContain('write');
+      }
+    });
+  }
+});
+
+describe('a dry run', () => {
+  for (const pack of Object.keys(PACKS)) {
+    it(`${pack}: reports a plan, asks for no folder and opens nothing`, async () => {
+      const t = fakeFor(pack, 'success');
+      const dir = path.join(tempDir(), 'never-made');
+      for (const live of [undefined, false, 1 as unknown as boolean, 'true' as unknown as boolean]) {
+        const result = await api.write({
+          radio: radioOf(pack),
+          image: imageOf(pack, 'success'),
+          transport: t,
+          ...(live === undefined ? {} : { live }),
+          backup: { dir },
+        });
+        expect(result.kind).toBe('dry-run');
+        expect(validateResult('dry_run', result)).toEqual([]);
+      }
+      expect(t.fake.opens()).toBe(0);
+      expect(t.fake.sent()).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    });
+  }
+});
+
+describe('every refusal of a live write', () => {
+  const handle = (name: string) => ({
+    kind: 'directory' as const,
+    name,
+    queryPermission: () => Promise.resolve('prompt' as const),
+    getFileHandle: () => Promise.reject(new Error('no')),
+    removeEntry: () => Promise.resolve(),
+  });
+  const refusals: [string, RadioModule, { node?: boolean }, BackupOption | undefined][] = [
+    ['no folder in a browser', module, { node: false }, undefined],
+    ['a Node folder in a browser', module, { node: false }, { dir: path.join(tempDir(), 'x') }],
+    ['an OPFS handle', module, { node: false }, { handle: handle('opfs') }],
+    ['an IndexedDB target', module, {}, { indexedDb: {} }],
+    ['a cache target', module, {}, { cache: {} }],
+    ['a download target', module, {}, { download: true }],
+    ['an unresolvable default folder', module, {}, { platform: 'linux', env: {} }],
+    ['an empty folder name', module, {}, { dir: '' }],
+  ];
+  for (const pack of Object.keys(PACKS)) {
+    for (const [name, mod, env, backup] of refusals) {
+      it(`${pack}: ${name} ends with backup-dir-missing and the transport is never opened`, async () => {
+        const t = fakeFor(pack, 'success');
+        const e = await radioApi(mod, env)
+          .write({ radio: radioOf(pack), image: imageOf(pack, 'success'), transport: t, live: true, ...(backup === undefined ? {} : { backup }) })
+          .catch((x: unknown) => x);
+        expect(e).toBeInstanceOf(RigpackError);
+        expect(e).toMatchObject({ kind: 'driver', code: 'backup-dir-missing', exitCode: 1 });
+        expect(t.fake.opens()).toBe(0);
+        expect(t.fake.sent()).toEqual([]);
+      });
+    }
+  }
+
+  it('a folder that is a file is not usable: backup-dir-missing before anything is opened', async () => {
+    const base = tempDir();
+    const file = path.join(base, 'a-file');
+    writeFileSync(file, 'x');
+    const t = fakeFor('toyclone', 'success');
+    const e = await api
+      .write({ radio: radioOf('toyclone'), image: imageOf('toyclone', 'success'), transport: t, live: true, backup: { dir: path.join(file, 'sub') } })
+      .catch((x: unknown) => x);
+    expect(e).toMatchObject({ kind: 'driver', code: 'backup-dir-missing' });
+    expect(t.fake.opens()).toBe(0);
+  });
+
+  it('a model, size or firmware mismatch is exit 4 and no write-path frame is sent', async () => {
+    for (const [pack, name, code] of [
+      ['toyclone', 'model_mismatch', 'model-mismatch'],
+      ['toyclone', 'size_mismatch', 'size-mismatch'],
+      ['toyclone', 'firmware_mismatch', 'firmware-mismatch'],
+      ['toypacket', 'firmware_mismatch', 'firmware-mismatch'],
+    ] as const) {
+      const t = fakeFor(pack, name);
+      const e = await api
+        .write({ radio: radioOf(pack), image: imageOf(pack, name), transport: t, live: true, backup: { dir: path.join(tempDir(), 'b') } })
+        .catch((x: unknown) => x);
+      expect(e).toMatchObject({ kind: 'driver', code, exitCode: 4 });
+      expect(pathsOf(t)).not.toContain('write');
+    }
+  });
+
+  it('a frame the core did not make never reaches the fake, and the write ends with a RigpackError', async () => {
+    for (const pack of Object.keys(PACKS)) {
+      const t = fakeFor(pack, 'success', undefined, true);
+      const e = await api
+        .write({ radio: radioOf(pack), image: imageOf(pack, 'success'), transport: t, live: true, backup: { dir: path.join(tempDir(), 'b') } })
+        .catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RigpackError);
+      expect(t.fake.sent()).toEqual([]);
+      expect(pathsOf(t)).not.toContain('write');
+    }
+  });
+
+  it('a session that is answered with a forged event ends with an error and sends no write frame', () => {
+    const session = module.write(radioOf('toyclone'), imageOf('toyclone', 'success'), { live: true, allBlocks: false, backupDir: path.join(tempDir(), 'b') });
+    const first = session.start();
+    expect(first.kind).toBe('folder');
+    // a send of the write path cannot be answered before the backup was stored: a wrong event ends the session
+    const end = session.step({ kind: 'sent', now: 0 });
+    expect(end).toMatchObject({ kind: 'end', ok: false });
+    expect(session.step({ kind: 'sent', now: 0 })).toMatchObject({ kind: 'end', ok: false });
+  });
+});

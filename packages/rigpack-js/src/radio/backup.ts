@@ -39,13 +39,15 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /** The Node target. */
-export function nodeTarget(fsOverride?: Fs): BackupTarget {
+export function nodeTarget(fsOverride?: Fs, create = true): BackupTarget {
   const fs = (): Promise<Fs> => (fsOverride ? Promise.resolve(fsOverride) : nodeFs());
   return {
     async folder(path) {
       try {
         const f = await fs();
-        await f.mkdir(path, { recursive: true, mode: 0o700 });
+        // a dry run (`create` false) creates nothing: a missing folder is a folder that is not usable
+        if (create) await f.mkdir(path, { recursive: true, mode: 0o700 });
+        else if (!(await f.stat(path)).isDirectory()) return false;
         const probe = `${path}/.rigpack-probe-${String(process.pid)}`;
         await f.writeFile(probe, new Uint8Array(0));
         await f.rm(probe);

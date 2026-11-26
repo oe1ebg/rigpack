@@ -1,12 +1,13 @@
 //! The radio part of the binding's plain-data core (SPEC R12, G3, R10; ADR 0028 step 2): compile-time radio
-//! registration and the session core of rigpack-io for identify and read, as plain data.
+//! registration and the session core of rigpack-io for identify, read and write, as plain data.
 //!
 //! A product hands the binding its radios once, as a static list of [`RadioEntry`]. The only way to make an entry is
 //! [`RadioEntry::of`] for one compiled pack type, so an entry's id is `P::ID` and no caller supplies one. A
-//! [`RadioSession`] wraps one [`rigpack_io::driver::step::Core`] (identify or read, over a stream or a packet link). The
+//! [`RadioSession`] wraps one [`rigpack_io::driver::step::Core`] (identify, read or write, over a stream or a packet link). The
 //! pump in JavaScript answers each step with one event. A step carries the bytes of a gated frame, a gated control or a
-//! gated vendor request that the core made, copied out of that value; nothing here takes bytes to send, and there is no
-//! write, live or rate-search session. Every rule (identity, size, backup folder, gate) is the core's.
+//! gated vendor request that the core made, copied out of that value; nothing here takes bytes to send (a write takes
+//! the image as the core's input file), and there is no live get or set or rate-search session. Every rule (identity,
+//! size, firmware, backup folder, gate) is the core's.
 //!
 //! The functions work on [`serde_json::Value`] plus one byte buffer, so they run natively in the unit tier; `lib.rs`
 //! converts to and from JavaScript objects.
@@ -16,8 +17,8 @@ use std::sync::OnceLock;
 
 use rigpack_io::backup_dir::Os;
 use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFailure};
-use rigpack_io::report::{error_json, identify_json, read_json};
-use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage};
+use rigpack_io::report::{error_json, exit_of_code, identify_json, read_json, report_json};
+use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage, Report};
 use rigpack_proto::{
     DriverPack, GatedVendorRequest, Identity, Parity, Protocol, TransportSettings, UsbSettings,
     VendorData, VendorRequest,
@@ -29,6 +30,7 @@ use crate::api::BindError;
 type Expected = fn(&str) -> Option<Identity>;
 type IdentifyFn = fn() -> Core<'static, Identity>;
 type ReadFn = fn(&DriverOptions, &Identity) -> Core<'static, ReadImage>;
+type WriteFn = fn(&DriverOptions, Vec<u8>) -> Core<'static, Report>;
 
 fn identify_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
     rigpack_io::driver::step::identify::<P>()
@@ -49,6 +51,17 @@ fn read_packets_of<P: DriverPack + 'static>(
     rigpack_io::driver::step::read_packets::<P>(o, i)
 }
 
+fn write_of<P: DriverPack + 'static>(o: &DriverOptions, image: Vec<u8>) -> Core<'static, Report> {
+    rigpack_io::driver::step::write::<P>(o, image)
+}
+
+fn write_packets_of<P: DriverPack + 'static>(
+    o: &DriverOptions,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    rigpack_io::driver::step::write_packets::<P>(o, image)
+}
+
 /// One radio of a product. There is no other constructor than [`RadioEntry::of`].
 pub struct RadioEntry {
     id: &'static str,
@@ -58,6 +71,8 @@ pub struct RadioEntry {
     identify_packets: IdentifyFn,
     read: ReadFn,
     read_packets: ReadFn,
+    write: WriteFn,
+    write_packets: WriteFn,
 }
 
 impl RadioEntry {
@@ -72,6 +87,8 @@ impl RadioEntry {
             identify_packets: identify_packets_of::<P>,
             read: read_of::<P>,
             read_packets: read_packets_of::<P>,
+            write: write_of::<P>,
+            write_packets: write_packets_of::<P>,
         }
     }
 
@@ -234,9 +251,10 @@ pub(crate) fn default_backup_dir_in(
 enum Run {
     Identify(Core<'static, Identity>),
     Read(Core<'static, ReadImage>),
+    Write(Core<'static, Report>),
 }
 
-/// One identify or read of a registered radio.
+/// One identify, read or write of a registered radio.
 pub struct RadioSession {
     run: Option<Run>,
 }
@@ -302,6 +320,44 @@ impl RadioSession {
         })
     }
 
+    /// A write of `image` to the registered radio. `live` and `all_blocks` are true only for the boolean true (the
+    /// caller decides that); `backup_dir` is the folder the pump named (`None` or an empty name leaves the folder to
+    /// the core, which then ends a live write with `backup-dir-missing`). The image is the core's input file: it
+    /// holds every rule (pack id, image checks, dry run, folder, backup, identity, size, firmware, policy, gate).
+    pub fn write(
+        radio: &str,
+        image: Vec<u8>,
+        live: bool,
+        backup_dir: Option<&str>,
+        all_blocks: bool,
+    ) -> Result<RadioSession, BindError> {
+        Self::write_in(&REGISTRY, radio, image, live, backup_dir, all_blocks)
+    }
+
+    pub(crate) fn write_in(
+        cell: &OnceLock<Registry>,
+        radio: &str,
+        image: Vec<u8>,
+        live: bool,
+        backup_dir: Option<&str>,
+        all_blocks: bool,
+    ) -> Result<RadioSession, BindError> {
+        let e = entry(registry_in(cell)?, radio)?;
+        let options = DriverOptions {
+            live,
+            backup_dir: backup_dir.filter(|d| !d.is_empty()).map(PathBuf::from),
+            all_blocks,
+            ..DriverOptions::default()
+        };
+        let core = match e.link()? {
+            Link::Stream(_) => (e.write)(&options, image),
+            Link::Packet(_) => (e.write_packets)(&options, image),
+        };
+        Ok(RadioSession {
+            run: Some(Run::Write(core)),
+        })
+    }
+
     /// The first step (or the end).
     pub fn start(&mut self) -> Out {
         self.advance(None)
@@ -335,6 +391,14 @@ impl RadioSession {
             .map_end(|r| Out {
                 value: json!({"kind": "end", "ok": true, "result": read_json(&r)}),
                 bytes: Some(("image", r.image)),
+            }),
+            Run::Write(core) => match event {
+                None => core.start(),
+                Some(e) => core.step(e),
+            }
+            .map_end(|r| Out {
+                value: json!({"kind": "end", "ok": true, "result": report_json(&r)}),
+                bytes: None,
             }),
         };
         match out {
@@ -371,10 +435,11 @@ impl<T> MapEnd<T> for Output<T> {
     }
 }
 
-/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message}}`.
+/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message}, exit}`, `exit` being the
+/// shared exit code of the error's code (`rigpack_io::report::exit_of_code`).
 pub fn end_error(e: &DriverError) -> Out {
     Out {
-        value: json!({"kind": "end", "ok": false, "error": error_json(e)}),
+        value: json!({"kind": "end", "ok": false, "error": error_json(e), "exit": exit_of_code(e.code())}),
         bytes: None,
     }
 }

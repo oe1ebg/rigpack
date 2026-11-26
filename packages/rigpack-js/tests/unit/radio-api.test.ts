@@ -70,6 +70,7 @@ describe('the backup folder of a read, over a module double', () => {
     return {
       radios: () => ({ product: 'unit', radios: [link('stream')] }),
       identify: () => new ScriptedSession([okEnd({ kind: 'identify' })]),
+      write: () => new ScriptedSession([okEnd({ kind: 'dry-run' })]),
       read: (...args) => {
         asked.push(args);
         return new ScriptedSession([end]);

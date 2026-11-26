@@ -28,7 +28,7 @@ use serde_json::Value;
 use crate::backup_dir;
 use crate::progress::{Progress, ProgressLine};
 use crate::util::line;
-use crate::{Call, FAILED, NOT_IMPLEMENTED, OK, REFUSED, WRITTEN_DIFFERENT};
+use crate::{Call, FAILED, NOT_IMPLEMENTED, OK, REFUSED};
 
 type Result<T> = std::result::Result<T, u8>;
 
@@ -309,14 +309,9 @@ pub(crate) fn exit_of(e: &DriverError) -> u8 {
     exit_of_code(e.code())
 }
 
-/// The exit code of a driver error code: the one table of the crate.
+/// The exit code of a driver error code: the one table lives in `rigpack_io::report`.
 pub(crate) fn exit_of_code(code: &str) -> u8 {
-    match code {
-        "readback-mismatch" | "live-readback-mismatch" => WRITTEN_DIFFERENT,
-        "gate-refused" | "model-mismatch" | "firmware-mismatch" | "size-mismatch"
-        | "policy-refused" | "image-size-plan" => REFUSED,
-        _ => FAILED,
-    }
+    rigpack_io::report::exit_of_code(code)
 }
 
 /// Report a driver error: `error_json` on stdout with `--json`, the message on stderr otherwise.

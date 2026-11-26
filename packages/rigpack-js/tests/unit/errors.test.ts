@@ -31,6 +31,13 @@ describe('toRigpackError', () => {
     for (const odd of ['text', 5, null, undefined]) expect(toRigpackError(odd).kind).toBe('internal');
   });
 
+  it('keeps the exit code of a driver error and has none otherwise', () => {
+    const e = new RigpackError('driver', 'read-back differs', { code: 'readback-mismatch', exitCode: 3 });
+    expect([e.code, e.exitCode]).toEqual(['readback-mismatch', 3]);
+    expect(new RigpackError('driver', 'm', { code: 'io' }).exitCode).toBeUndefined();
+    expect(toRigpackError({ kind: 'request', message: 'm' }).exitCode).toBeUndefined();
+  });
+
   it('returns a RigpackError as it is', () => {
     const e = new RigpackError('refused', 'no');
     expect(toRigpackError(e)).toBe(e);

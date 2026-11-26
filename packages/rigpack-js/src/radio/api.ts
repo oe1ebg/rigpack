@@ -1,6 +1,7 @@
-// The radio API of the package (SPEC R12, R10, G3; ADR 0028 step 2): `identify` and `read` over a transport. Each call
-// makes a session of the Rust core and runs the pump over it. There is no write, live set or capture here, and no function
-// takes bytes to send: a transport sends only what the pump takes from a send step of the core.
+// The radio API of the package (SPEC R12, R10, G3; ADR 0028 steps 2 and 3): `identify`, `read` and `write` over a transport.
+// Each call makes a session of the Rust core and runs the pump over it. There is no live get or set or capture here, and
+// no function takes bytes to send (`write` takes the image, the core's input file): a transport sends only what the pump
+// takes from a send step of the core.
 import { RigpackError, guard } from '../errors.js';
 import type { MachineResult } from '../generated/machine_results.js';
 import { wasm } from '../wasm.js';
@@ -55,6 +56,22 @@ export interface ReadOptions {
   onProgress?: (progress: Progress) => void;
 }
 
+export type WriteResult = Extract<MachineResult, { kind: 'dry-run' | 'written' | 'unchanged' }>;
+
+export interface WriteOptions {
+  radio: string;
+  /** The image to write: the core's input file. It is checked by the core, not here. */
+  image: Uint8Array;
+  transport: Transport;
+  /** A live write needs exactly the boolean `true`. Anything else is a dry run. */
+  live?: boolean;
+  /** Where the full backup goes (same rules as [[ReadOptions]]); a live write is refused without a usable target. */
+  backup?: BackupOption;
+  /** Write every write block of the plan (the core's `all_blocks`); exactly `true` counts. */
+  allBlocks?: boolean;
+  onProgress?: (progress: Progress) => void;
+}
+
 const isNode =
   typeof process !== 'undefined' && typeof process.versions === 'object' && typeof process.versions.node === 'string';
 
@@ -63,6 +80,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -70,11 +88,17 @@ export interface RadioApi {
   radios(): RadioInfo[];
   identify(options: IdentifyOptions): Promise<IdentifyResult>;
   read(options: ReadOptions): Promise<ReadResult>;
+  write(options: WriteOptions): Promise<WriteResult>;
   requestUsbDevice(radio: string): Promise<WebUsbDeviceLike>;
 }
 
 /** The folder name for the core, and the target of its folder and store steps. */
-function backupOf(m: RadioModule, option: BackupOption | undefined, node: boolean): { dir: string; target: BackupTarget } {
+function backupOf(
+  m: RadioModule,
+  option: BackupOption | undefined,
+  node: boolean,
+  create = true,
+): { dir: string; target: BackupTarget } {
   const o = option ?? {};
   if (o.indexedDb !== undefined || o.cache !== undefined || o.download !== undefined) {
     return { dir: '', target: refusedTarget };
@@ -83,11 +107,11 @@ function backupOf(m: RadioModule, option: BackupOption | undefined, node: boolea
     return { dir: o.handle.name === '' ? 'backup' : o.handle.name, target: handleTarget(o.handle) };
   }
   if (!node) return { dir: '', target: refusedTarget };
-  if (o.dir !== undefined) return { dir: o.dir, target: nodeTarget() };
+  if (o.dir !== undefined) return { dir: o.dir, target: nodeTarget(undefined, create) };
   const env: BackupEnvironment = o.env ?? process.env;
   try {
     const dir = m.defaultBackupDir(o.platform ?? process.platform, env.HOME, env.XDG_DATA_HOME, env.APPDATA);
-    return { dir, target: nodeTarget() };
+    return { dir, target: nodeTarget(undefined, create) };
   } catch {
     // an unresolvable default folder is a folder that is not usable: the core ends with backup-dir-missing
     return { dir: '', target: refusedTarget };
@@ -147,6 +171,31 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       return { ...result, image: end.image ?? new Uint8Array(0) };
     },
 
+    async write(options) {
+      const radio = radioOf(options.radio);
+      checkTransport(radio, options.transport);
+      if (!(options.image instanceof Uint8Array)) throw new RigpackError('request', 'image must be a Uint8Array');
+      const image = options.image;
+      // the flags are the literal boolean true or false: JavaScript decides nothing else about a live write
+      const live = options.live === true;
+      // a dry run creates no folder
+      const backup = backupOf(m, options.backup, node, live);
+      const allBlocks = options.allBlocks === true;
+      const session = guard(() =>
+        m.write(radio.id, image, {
+          live,
+          ...(backup.dir === '' ? {} : { backupDir: backup.dir }),
+          allBlocks,
+        }),
+      );
+      const end = await pump(session, options.transport, {
+        link: radio.link,
+        backup: backup.target,
+        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+      });
+      return end.result as unknown as WriteResult;
+    },
+
     requestUsbDevice: async (radio) => requestUsbDeviceFor(radioOf(radio).link),
   };
 }
@@ -164,6 +213,15 @@ export const identify = (options: IdentifyOptions): Promise<IdentifyResult> => a
  * size, and stores a full backup and its sidecar. Returns the read result and the image.
  */
 export const read = (options: ReadOptions): Promise<ReadResult> => api.read(options);
+
+/**
+ * Write an image to the radio through the session core. A dry run is the default; a live write needs `live === true`.
+ * The core checks the pack, the image, the identity, the size and the firmware, reads and stores a full backup before any
+ * write frame, writes through its gate and reads back. In a browser a live write needs a granted, non-OPFS directory
+ * handle in `backup.handle`; every other target is refused before anything is opened. Failures throw a [[RigpackError]]
+ * of kind `driver` with the core's `code` and `exitCode`.
+ */
+export const write = (options: WriteOptions): Promise<WriteResult> => api.write(options);
 
 /** `navigator.usb.requestDevice` for the USB match of a radio (a user gesture is needed). */
 export const requestUsbDevice = (radio: string): Promise<WebUsbDeviceLike> => api.requestUsbDevice(radio);
