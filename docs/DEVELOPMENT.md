@@ -93,6 +93,8 @@ published and there is no registry configuration (ADR 0025).
   `tools/coverage_floors.json`: 90 percent of lines of `packages/rigpack-js/src`, without `src/generated`). The glue of
   `crates/rigpack-wasm` (`lib.rs`) has no Rust floor; its plain-data core (`api.rs`, `radio.rs`) has 90 percent, from its native unit
   tests.
+- `rigpack-wasm` and `rigpack-js` have radio access through the session core of rigpack-io: identify, read and write
+  (the write is gated, dry run by default). They have no live get or set.
 - The test module (ADR 0028): `pnpm -r build` also builds the same crate with its feature `fake-radios` into `wasm-pkg-test/`
   (git-ignored, not in the package's `files`). It adds fake stream and packet radios over rigpack-io's fakes, scripted by
   conformance transcripts. The integration tier (`tests/integration/radio.test.ts`) runs the JS pump over them for every
