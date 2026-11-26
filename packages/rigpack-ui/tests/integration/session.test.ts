@@ -1,0 +1,52 @@
+// Integration tier: the session logic over the real rigpack-js and every edit case of both packs (no components).
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/logic/session.js';
+import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readJson } from './support.js';
+import type { ApiEditCase } from './support.js';
+
+const names = (pack: string): string[] =>
+  Object.keys(readJson<{ files: Record<string, unknown> }>('MANIFEST.json').files)
+    .map((k) => k.split('/'))
+    .filter((p) => p[0] === pack && p[1] === 'api_edits' && p[2]?.endsWith('.json'))
+    .map((p) => (p[2] ?? '').slice(0, -'.json'.length));
+
+describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
+  const cases = names(pack)
+    .map((n) => editCase(pack, n))
+    .filter((c): c is ApiEditCase => c.outcome.kind === 'bytes');
+
+  it('has byte cases to run', () => {
+    expect(cases.length).toBeGreaterThan(0);
+  });
+
+  it.each(cases.map((c) => [c.name, c] as const))('%s: the edited file built from the session equals the expected image', async (_, c) => {
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    expect(session.state.inputReport?.ok).toBeDefined();
+    const call = c.call;
+    const ok =
+      call.fn === 'channels_set'
+        ? session.setChannel(call.list, call.slot, call.values)
+        : call.fn === 'channels_delete'
+          ? session.deleteChannels(call.list, call.slots)
+          : session.setSetting(call.setting, call.value);
+    expect(ok, session.state.error ?? '').toBe(true);
+    const platform = memoryPlatform();
+    expect(await session.saveEdited(platform)).toBe(true);
+    expect(hex(platform.saved[0]?.data as Uint8Array)).toBe(hex(expectedOf(c)));
+    expect(session.state.document).not.toBeNull();
+  });
+
+  it('lists the lists of the pack, the settings and the byte map of an opened file', () => {
+    const c = editCase(pack, 'set_in_place');
+    const session = createSession(api);
+    session.open(path.basename(c.base), baseOf(c));
+    expect(session.lists().length).toBeGreaterThan(0);
+    expect(session.settings()).toMatchObject({ ok: true });
+    const map = session.byteMap();
+    expect(map.ok && map.value.coverage.total).toBe(baseOf(c).length);
+    // the packet pack's records have no fixed regions: the byte map reports the body after the header as one gap
+    expect(map.ok && map.value.issues).toEqual(pack === 'toyclone' ? [] : [{ kind: 'gap', offset: 32, size: baseOf(c).length - 32 }]);
+  });
+});

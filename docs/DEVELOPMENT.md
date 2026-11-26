@@ -111,6 +111,21 @@ published and there is no registry configuration (ADR 0025).
   writable folder when the default one is read-only).
 - The two wasm crates and the two Python crates are the only ones with `unsafe_code = "deny"`.
 
+### The UI shell (`packages/rigpack-ui`)
+
+`packages/rigpack-ui` (ADR 0030) is source-only: it has no build step, and its integration tier needs `pnpm -r build` first
+(rigpack-js and its test module). It is run with the same commands as the rest of the workspace, or alone:
+
+- `pnpm --filter rigpack-ui run lint` is eslint plus `svelte-check --fail-on-warnings`; `pnpm --filter rigpack-ui run typecheck` is
+  `svelte-check` alone.
+- `pnpm --filter rigpack-ui test` is the type check and the unit tier: data-free, a small fake API object and a recording Platform,
+  component tests in jsdom (`*.component.test.ts`), logic tests in node. It reads no `conformance/` file and no built module.
+- `pnpm --filter rigpack-ui run test:integration` is the integration tier over the built rigpack-js: the edit cases of
+  `conformance/<pack>/api_edits/` through the App, and the read panel over the fake radios of the test module.
+- `tools/ci.sh` runs all three through `pnpm -r`; with `--coverage` one vitest run of rigpack-ui writes `coverage/ui/lcov.info` and
+  `tools/check_coverage.py --js` applies its floor (`rigpack-ui`, 90 percent of lines of `src/**/*.ts`; v8 cannot remap the
+  `.svelte` files).
+
 ## The command line and MCP binary of the test product
 
 `products/testkit/cli` (package `rigpack-testkit-cli`) builds the binary `rigpack-testkit`: toyclone and toypacket behind

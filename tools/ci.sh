@@ -131,14 +131,17 @@ else
   pnpm install --frozen-lockfile
   # build first: the wasm module and the generated types that the lint, the type check and the tests use
   pnpm -r build
+  # every workspace package with the scripts: rigpack-js, and rigpack-ui (eslint and svelte-check; its type check, unit tier
+  # and, with --integration, integration tier run below). A failure in any of them fails this script (set -e)
   pnpm -r lint
   if [ "$COVERAGE" = 1 ]; then
-    # one vitest run over the selected tiers (unit, plus integration when asked) -> coverage/js/lcov.info. The floors are
-    # in tools/coverage_floors.json (SPEC R16)
-    rm -rf coverage/js
+    # one vitest run per package over the selected tiers (unit, plus integration when asked) -> coverage/js/lcov.info
+    # (rigpack-js) and coverage/ui/lcov.info (rigpack-ui). The floors are in tools/coverage_floors.json (SPEC R16)
+    rm -rf coverage/js coverage/ui
     pnpm -r typecheck
     if [ "$INTEGRATION" = 1 ]; then TIERS=(--project unit --project integration); else TIERS=(--project unit); fi
     pnpm --filter rigpack-js exec vitest run --coverage "${TIERS[@]}"
+    pnpm --filter rigpack-ui exec vitest run --coverage "${TIERS[@]}"
     uv run --group dev tools/check_coverage.py --js
   else
     pnpm -r test

@@ -1,0 +1,115 @@
+// The shape of the package (SPEC R15, R16): what its manifest says, what its sources may import and name. The scans read the
+// package's own files, relative to this file; nothing else.
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import * as logic from '../../src/logic/index.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const packageDir = path.resolve(here, '../..');
+const SELF = path.basename(fileURLToPath(import.meta.url));
+
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name);
+    return statSync(full).isDirectory() ? walk(full) : [full];
+  });
+}
+
+const read = (file: string): string => readFileSync(file, 'utf-8');
+const sources = walk(path.join(packageDir, 'src'));
+const tests = walk(path.join(packageDir, 'tests')).filter((f) => path.basename(f) !== SELF);
+const rel = (f: string): string => path.relative(packageDir, f);
+
+/** The files whose text matches `pattern`. */
+const hits = (files: string[], pattern: RegExp): string[] => files.filter((f) => pattern.test(read(f))).map(rel);
+
+describe('package.json', () => {
+  const pkg = JSON.parse(read(path.join(packageDir, 'package.json'))) as Record<string, unknown>;
+
+  it('is a private ESM package with the two source exports and no build', () => {
+    expect(pkg['name']).toBe('rigpack-ui');
+    expect(pkg['private']).toBe(true);
+    expect(pkg['type']).toBe('module');
+    expect(pkg['version']).toBe('0.1.0');
+    expect(pkg['license']).toBe('MIT OR Apache-2.0');
+    expect((pkg['engines'] as Record<string, string>)['node']).toBe('>=26.0.0');
+    const exports = pkg['exports'] as Record<string, Record<string, string>>;
+    expect(Object.keys(exports)).toEqual(['.', './logic']);
+    expect(exports['.']).toEqual({ types: './src/index.ts', svelte: './src/index.ts', default: './src/index.ts' });
+    expect(exports['./logic']).toEqual({ types: './src/logic/index.ts', default: './src/logic/index.ts' });
+    expect(JSON.stringify(exports)).not.toContain('dist');
+  });
+
+  it('runs no generator and has rigpack-js as a workspace peer and dev dependency', () => {
+    const scripts = pkg['scripts'] as Record<string, string>;
+    expect(scripts['build']).toBeUndefined();
+    expect(Object.keys(scripts).sort()).toEqual(['lint', 'test', 'test:integration', 'typecheck']);
+    for (const command of Object.values(scripts)) expect(command).not.toMatch(/gen[:-]|generate/);
+    expect((pkg['peerDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
+    expect((pkg['devDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
+    expect(pkg['dependencies']).toBeUndefined();
+  });
+});
+
+describe('sources', () => {
+  it('keep the logic free of Svelte and hold no generated folder or menu file', () => {
+    const logicFiles = sources.filter((f) => f.includes(`${path.sep}logic${path.sep}`));
+    expect(logicFiles.length).toBeGreaterThan(5);
+    expect(hits(logicFiles, /from\s+['"]svelte|\.svelte['"]/)).toEqual([]);
+    expect(sources.filter((f) => /generated|menu/i.test(rel(f)))).toEqual([]);
+  });
+
+  it('import only types from rigpack-js, and load no module', () => {
+    const valueImport = /^(?:import|export)\s+(?!type\b)[^;]*?from\s+['"]rigpack-js['"]/m;
+    expect(hits(sources, valueImport)).toEqual([]);
+    expect(hits(sources, /from\s+['"]rigpack-js['"]/)).not.toEqual([]);
+    expect(hits(sources, new RegExp(['\\.wa' + 'sm', 'WebAssem' + 'bly', '\\bin' + 'it\\('].join('|')))).toEqual([]);
+  });
+
+  it('touch no file system, port or USB device themselves', () => {
+    const pattern = new RegExp(['navigator\\.ser' + 'ial', 'navigator\\.u' + 'sb', 'node:' + 'fs', 'showOpenFile' + 'Picker'].join('|'));
+    expect(hits(sources, pattern)).toEqual([]);
+  });
+
+  it('have no write call, no live option and no write plan', () => {
+    const w = 'wri' + 'te';
+    const pattern = new RegExp([`\\.${w}\\(`, `api\\.${w}\\b`, `\\b${w}\\s*:`, `\\{\\s*${w}\\b`, `\\bli` + `ve\\s*[?:]`, `${w}Plan`].join('|'));
+    expect(hits(sources, pattern)).toEqual([]);
+  });
+
+  it('hold no real-radio fact: no serial rate literal and no converted-name helper', () => {
+    const rates = '(?:300|600|1200|2400|4800|9600|14400|19200|28800|38400|57600|115200|230400|460800|921600)';
+    const rate = new RegExp(`\\b(?:baud|rate)\\w*\\W{0,4}${rates}\\b|\\b${rates}\\W{0,4}(?:baud|rate)\\b`, 'i');
+    expect(hits([...sources, ...tests], rate)).toEqual([]);
+    expect(hits([...sources, ...tests], new RegExp('converted' + 'Name'))).toEqual([]);
+  });
+});
+
+describe('tests', () => {
+  it('have a component test for every component and import every logic module', () => {
+    const unit = tests.filter((f) => f.includes(`${path.sep}unit${path.sep}`));
+    const names = unit.map((f) => path.basename(f));
+    for (const component of sources.filter((f) => f.endsWith('.svelte') && f.includes('components'))) {
+      expect(names, component).toContain(`${path.basename(component, '.svelte')}.component.test.ts`);
+    }
+    const unitText = unit.map(read).join('\n');
+    for (const module of sources.filter((f) => f.includes(`${path.sep}logic${path.sep}`) && !f.endsWith('index.ts'))) {
+      expect(unitText, module).toContain(`logic/${path.basename(module, '.ts')}.js`);
+    }
+  });
+
+  it('read no conformance file and no built module in the unit tier, and name no absolute path', () => {
+    const unit = tests.filter((f) => f.includes(`${path.sep}unit${path.sep}`));
+    expect(hits(unit, new RegExp(['conform' + 'ance', 'wasm' + '-pkg'].join('|')))).toEqual([]);
+    expect(hits(tests, /['"`](?:\/(?:Users|home|tmp|private|var)\/|[A-Za-z]:\\)/)).toEqual([]);
+  });
+});
+
+describe('the logic entry', () => {
+  it('runs no Svelte code: it exports functions and values only', () => {
+    expect(Object.keys(logic)).toEqual(expect.arrayContaining(['createSession', 'summarize', 'columnsOf', 'runRead']));
+    expect(Object.keys(logic)).not.toContain('App');
+  });
+});

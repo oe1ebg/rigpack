@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it } from 'vitest';
+import SettingsForm from '../../src/components/SettingsForm.svelte';
+import { openSession } from './component-support.js';
+import { DOC, EDITED, SETTINGS, finding } from './support.js';
+
+afterEach(cleanup);
+
+describe('SettingsForm', () => {
+  it('renders one control per setting: an enum shows its choices, a range its bounds and unit, a read-only setting is not editable', () => {
+    const { session } = openSession();
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    expect(container.querySelectorAll('.setting')).toHaveLength(SETTINGS.length);
+    expect(Array.from(container.querySelectorAll('select#s-theme option')).map((o) => o.textContent)).toEqual(['light', 'dark']);
+    expect(screen.getByText('0 to 9, steps')).toBeTruthy();
+    expect(container.querySelector('#s-serial_no')?.tagName).toBe('CODE');
+    expect(container.querySelector('input#s-serial_no')).toBeNull();
+  });
+
+  it('calls settingsSet once with the setting and the value, then the form shows the returned document', async () => {
+    const { api, session } = openSession();
+    const view = render(SettingsForm, { props: { st: session.state, session } });
+    await fireEvent.change(screen.getByDisplayValue('4'), { target: { value: '6' } });
+    expect(api.calls['settingsSet']).toHaveLength(1);
+    expect(api.calls['settingsSet']?.[0]?.slice(0, 3)).toEqual([DOC, 'volume', 6]);
+    expect(session.state.document).toBe(EDITED);
+    await view.rerender({ st: session.state, session });
+    expect(api.calls['settingsGet']?.at(-1)?.[0]).toBe(EDITED);
+    await fireEvent.change(screen.getByDisplayValue('light'), { target: { value: 'dark' } });
+    expect(api.calls['settingsSet']?.[1]?.slice(1, 3)).toEqual(['theme', 'dark']);
+  });
+
+  it('refuses a value outside the range before the call, and shows a refusal of the core', async () => {
+    const { api, session } = openSession({
+      settingsSet: () => ({ document: null, applied: false, findings: [finding({ code: 'core-refusal', message: 'no way' })], old: 4, new: 5 }),
+    });
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    const volume = container.querySelector('#s-volume');
+    if (!volume) throw new Error('no volume input');
+    await fireEvent.change(volume, { target: { value: '99' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('at most 9');
+    expect(api.calls['settingsSet']).toBeUndefined();
+    await fireEvent.change(volume, { target: { value: '5' } });
+    expect(api.calls['settingsSet']).toHaveLength(1);
+    expect((await screen.findByText(/core-refusal: no way/)).textContent).toBeTruthy();
+  });
+
+  it('says so when the document has no settings, and shows an error of settingsGet', () => {
+    const none = openSession({ settingsGet: () => ({ pack: 'madeup', setting: null, settings: [] }) });
+    render(SettingsForm, { props: { st: none.session.state, session: none.session } });
+    expect(screen.getByText(/no settings/)).toBeTruthy();
+    cleanup();
+    const bad = openSession({ settingsGet: () => { throw new Error('settings unavailable'); } });
+    render(SettingsForm, { props: { st: bad.session.state, session: bad.session } });
+    expect(screen.getByRole('alert').textContent).toBe('settings unavailable');
+  });
+});
