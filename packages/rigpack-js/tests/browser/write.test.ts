@@ -70,15 +70,18 @@ function shimSerial(fake: testModule.FakeRadio) {
     readable: null as ReadableStream<Uint8Array> | null,
     writable: null as WritableStream<Uint8Array> | null,
     opened: false,
+    /** Set by the test when the transport's own open starts a session: the next port open takes the fake's next link. */
+    fresh: true,
     open(o: { baudRate: number; dataBits?: number; stopBits?: number; parity?: string }) {
       // the first open takes the fake's link; a later open is the transport's rate change (close and open again), which
       // the fake takes as the line control of its transcript, not as another link
       const r = (
-        this.opened
+        this.opened && !this.fresh
           ? fake.apply({ kind: 'line', rate: o.baudRate, dataBits: o.dataBits, parity: o.parity, stopBits: o.stopBits })
           : fake.open()
       ) as Reply;
       this.opened = true;
+      this.fresh = false;
       if (!r.ok) return Promise.reject(new Error(r.message));
       // Like a serial port: the fake is asked for bytes only when an answer can be due (after a write, or right after a
       // chunk came), a timeout keeps the stream open until the next write, and only a disconnect ends it.
@@ -177,13 +180,20 @@ describe('a live write in the browser', () => {
   it('toyclone success over a WebSerial shim: the backup and its sidecar are in the granted handle before the first write-path send', async () => {
     const dir = memoryDirectory('granted-folder');
     const fake = testModule.FakeRadio.stream(scenario('toyclone', 'success'));
-    const transport = webSerial(shimSerial(fake));
+    const port = shimSerial(fake);
+    const transport = webSerial(port);
     let atFirstWrite: number | undefined;
     const result = await api.write({
       radio: radioId('stream'),
       image: await imageOf('image_a_edit.tcimg'),
       transport: new Proxy(transport, {
         get(target, prop) {
+          if (prop === 'open') {
+            return (link: never, receive: never) => {
+              port.fresh = true;
+              return target.open(link, receive);
+            };
+          }
           if (prop === 'send') {
             return async (frame: never) => {
               await target.send(frame);
