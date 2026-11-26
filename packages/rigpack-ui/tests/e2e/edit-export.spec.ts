@@ -41,10 +41,9 @@ test('open, edit a channel name and a setting, export the document and save the 
   // 3. channels: select the row of slot 1, type the new name, apply
   await view(page, 'Channels').click();
   await expect(view(page, 'Channels')).toHaveAttribute('aria-current', 'page');
-  const slotColumn = page.locator('.tablewrap thead th').filter({ hasText: /^slot$/ });
-  const slotIndex = await slotColumn.evaluate((th) => Array.from(th.parentElement?.children ?? []).indexOf(th));
-  const row = page.locator('.tablewrap tbody tr').filter({ has: page.locator(`td:nth-child(${slotIndex + 1})`, { hasText: /^1$/ }) });
-  await row.first().click();
+  // the list is addressed by position, so the entry of slot N is the (N+1)th row; the detail heading confirms the choice
+  await page.locator('.tablewrap tbody tr').nth(first.slot).click();
+  await expect(page.getByRole('heading', { level: 3 })).toContainText(`entry ${first.slot}`);
   const nameInput = page.locator('label.field').filter({ has: page.locator('span.label', { hasText: /^name$/ }) }).locator('input');
   await nameInput.fill(newName);
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
