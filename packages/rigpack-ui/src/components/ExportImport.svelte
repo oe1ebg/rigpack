@@ -7,10 +7,19 @@
     st: SessionState;
     session: Session;
     platform: Platform;
+    onopened?: () => void;
   }
-  let { st, session, platform }: Props = $props();
+  let { st, session, platform, onopened }: Props = $props();
 
   let pasted = $state('');
+
+  async function importFile(): Promise<void> {
+    if (await session.importWith(platform)) onopened?.();
+  }
+
+  function importPasted(): void {
+    if (session.importText(pasted, 'pasted document')) onopened?.();
+  }
 </script>
 
 <section>
@@ -26,13 +35,13 @@
   <h2>Import a document</h2>
   <p>A JSON or YAML document is built into a file and opened like any file, with its findings first.</p>
   <div class="row">
-    <button type="button" class="primary" onclick={() => session.importWith(platform)}>Import a JSON or YAML file…</button>
+    <button type="button" class="primary" onclick={importFile}>Import a JSON or YAML file…</button>
   </div>
   <label>
     Or paste JSON or YAML
     <textarea rows="6" bind:value={pasted}></textarea>
   </label>
-  <button type="button" onclick={() => session.importText(pasted, 'pasted document')} disabled={pasted.trim() === ''}>Import the pasted text</button>
+  <button type="button" onclick={importPasted} disabled={pasted.trim() === ''}>Import the pasted text</button>
 </section>
 
 <section>

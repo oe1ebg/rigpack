@@ -115,7 +115,7 @@
         {:else if tab === 'settings'}<SettingsForm {st} {session} />
         {:else if tab === 'bytes'}<BytesView {st} {session} />
         {:else if tab === 'diff'}<DiffView {st} {session} {platform} />
-        {:else if tab === 'export'}<ExportImport {st} {session} {platform} />
+        {:else if tab === 'export'}<ExportImport {st} {session} {platform} onopened={() => (tab = 'findings')} />
         {/if}
       {/if}
     </main>
