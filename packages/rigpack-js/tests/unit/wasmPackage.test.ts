@@ -52,7 +52,11 @@ describe('wasm-pkg/', () => {
     // the one write: the image is the core's input file, the options are {live, backupDir, allBlocks}; no bytes to send
     expect(text).toMatch(/^export function write\(radio: string, image: Uint8Array, options: any\): Session;$/m);
     // (the declaration of the write with its doc comment is taken out; nothing else may name a write or a live function)
-    expect(text.replace(/(\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?^export function write\(.*$/m, '')).not.toMatch(
+    // (the raw wasm export `readonly write:` of the InitOutput interface is the same function)
+    const rest = text
+      .replace(/(\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*)?^export function write\(.*$/m, '')
+      .replace(/^\s*readonly write: .*$/m, '');
+    expect(rest).not.toMatch(
       /\b(write|write_packets|live_get|live_set|search_rate|writePackets|liveGet|liveSet|searchRate)\b/,
     );
     expect(text).not.toMatch(/\b(pack|spec|rule|allowlist)\w*\s*:/i);

@@ -18,7 +18,7 @@ function exportedFunctions(): string[] {
 }
 
 // the radio functions of ADR 0028 step 2 (identify, read and the transport factories); they are not in the dictionary
-const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPort', 'requestUsbDevice', 'webSerial', 'webUsb'];
+const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPort', 'requestUsbDevice', 'webSerial', 'webUsb', 'write'];
 
 describe('the functions of the package and the dictionary', () => {
   it('are the available functions, in camelCase, and the radio functions, and nothing else', () => {

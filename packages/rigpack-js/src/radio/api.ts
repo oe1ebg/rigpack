@@ -93,7 +93,12 @@ export interface RadioApi {
 }
 
 /** The folder name for the core, and the target of its folder and store steps. */
-function backupOf(m: RadioModule, option: BackupOption | undefined, node: boolean): { dir: string; target: BackupTarget } {
+function backupOf(
+  m: RadioModule,
+  option: BackupOption | undefined,
+  node: boolean,
+  create = true,
+): { dir: string; target: BackupTarget } {
   const o = option ?? {};
   if (o.indexedDb !== undefined || o.cache !== undefined || o.download !== undefined) {
     return { dir: '', target: refusedTarget };
@@ -102,11 +107,11 @@ function backupOf(m: RadioModule, option: BackupOption | undefined, node: boolea
     return { dir: o.handle.name === '' ? 'backup' : o.handle.name, target: handleTarget(o.handle) };
   }
   if (!node) return { dir: '', target: refusedTarget };
-  if (o.dir !== undefined) return { dir: o.dir, target: nodeTarget() };
+  if (o.dir !== undefined) return { dir: o.dir, target: nodeTarget(undefined, create) };
   const env: BackupEnvironment = o.env ?? process.env;
   try {
     const dir = m.defaultBackupDir(o.platform ?? process.platform, env.HOME, env.XDG_DATA_HOME, env.APPDATA);
-    return { dir, target: nodeTarget() };
+    return { dir, target: nodeTarget(undefined, create) };
   } catch {
     // an unresolvable default folder is a folder that is not usable: the core ends with backup-dir-missing
     return { dir: '', target: refusedTarget };
@@ -171,9 +176,10 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       checkTransport(radio, options.transport);
       if (!(options.image instanceof Uint8Array)) throw new RigpackError('request', 'image must be a Uint8Array');
       const image = options.image;
-      const backup = backupOf(m, options.backup, node);
       // the flags are the literal boolean true or false: JavaScript decides nothing else about a live write
       const live = options.live === true;
+      // a dry run creates no folder
+      const backup = backupOf(m, options.backup, node, live);
       const allBlocks = options.allBlocks === true;
       const session = guard(() =>
         m.write(radio.id, image, {

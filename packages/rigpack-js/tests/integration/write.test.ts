@@ -97,8 +97,9 @@ const radioOf = (pack: string): string => {
 const imageOf = (pack: string, scenario: string): Uint8Array =>
   new Uint8Array(readFileSync(path.join(conformanceDir, firstSession(pack, scenario).image ?? '')));
 
-const RATE_SEARCH = new Set(['rate_search_found', 'rate_search_none']);
-const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !RATE_SEARCH.has(c.name));
+// the JS API has no rate change and no rate search (as in radio.test.ts), so those scenarios do not apply
+const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none']);
+const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
 const REFUSED = new Set(['gate-refused', 'model-mismatch', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
@@ -107,7 +108,7 @@ const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference', 'rate_change', 'maintenance_identity']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -172,7 +173,7 @@ describe('a dry run', () => {
           backup: { dir },
         });
         expect(result.kind).toBe('dry-run');
-        expect(validateResult('dry-run', result)).toEqual([]);
+        expect(validateResult('dry_run', result)).toEqual([]);
       }
       expect(t.fake.opens()).toBe(0);
       expect(t.fake.sent()).toEqual([]);
