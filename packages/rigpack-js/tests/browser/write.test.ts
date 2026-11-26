@@ -183,7 +183,7 @@ describe('a live write in the browser', () => {
       radio: radioId('stream'),
       image: await imageOf('image_a_edit.tcimg'),
       transport: new Proxy(transport, {
-        get(target, prop, receiver) {
+        get(target, prop) {
           if (prop === 'send') {
             return async (frame: never) => {
               await target.send(frame);
@@ -191,7 +191,8 @@ describe('a live write in the browser', () => {
               if (atFirstWrite === undefined && last?.path === 'write') atFirstWrite = dir.files.size;
             };
           }
-          return Reflect.get(target, prop, receiver) as unknown;
+          const value = Reflect.get(target, prop, target) as unknown;
+          return typeof value === 'function' ? (value as (...a: never[]) => unknown).bind(target) : value;
         },
       }),
       live: true,
@@ -211,7 +212,7 @@ describe('a live write in the browser', () => {
       radio: radioId('packet'),
       image: await imageOf('radio_edit.tpimg'),
       transport: new Proxy(transport, {
-        get(target, prop, receiver) {
+        get(target, prop) {
           if (prop === 'send') {
             return async (frame: never) => {
               await target.send(frame);
@@ -219,7 +220,8 @@ describe('a live write in the browser', () => {
               if (atFirstWrite === undefined && last?.path === 'write') atFirstWrite = dir.files.size;
             };
           }
-          return Reflect.get(target, prop, receiver) as unknown;
+          const value = Reflect.get(target, prop, target) as unknown;
+          return typeof value === 'function' ? (value as (...a: never[]) => unknown).bind(target) : value;
         },
       }),
       live: true,
