@@ -1,6 +1,6 @@
 # 0029. Releases of the kit
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-26
 
 ## Context

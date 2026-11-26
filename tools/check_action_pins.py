@@ -4,7 +4,7 @@
 Every action, GitHub-owned ones (`actions/*`, `github/*`) included, must be pinned to a full 40-hex commit
 SHA with the version in a trailing comment:  uses: owner/repo@<sha> # v1.2.3
 (the repository enforces SHA pinning and an allowlist of actions). Local actions (`./...`) and docker
-actions are left alone.
+actions are left alone. It checks `.github/**` and the staged workflows in `tools/release/` (ADR 0029).
 """
 import pathlib
 import re
@@ -35,11 +35,19 @@ def check(path):
     return problems
 
 
-def main():
+def workflow_files(root):
+    files = []
+    for folder, deep in ((root / '.github', True), (root / 'tools' / 'release', False)):
+        for pattern in ('*.yml', '*.yaml'):
+            files += sorted(folder.rglob(pattern) if deep else folder.glob(pattern))
+    return files
+
+
+def main(root=ROOT):
     bad = 0
-    for path in sorted((ROOT / '.github').rglob('*.yml')) + sorted((ROOT / '.github').rglob('*.yaml')):
+    for path in workflow_files(root):
         for n, ref, why in check(path):
-            print('%s:%d: %s: %s' % (path.relative_to(ROOT), n, ref, why))
+            print('%s:%d: %s: %s' % (path.relative_to(root), n, ref, why))
             bad += 1
     print('action pins: %d problem(s)' % bad)
     return 1 if bad else 0

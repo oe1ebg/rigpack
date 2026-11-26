@@ -52,6 +52,14 @@ JAYT_MCP = [
 ]
 
 
+JAYT_RELEASE = [
+    'tools/release.py',
+    'tools/tests/test_release.py',
+    'docs/RELEASING.md',
+    '.github/workflows/release.yml',
+]
+
+
 JAYT_PY = [
     'crates/jayt-py/Cargo.toml',
     'crates/jayt-py/pyproject.toml',
@@ -154,7 +162,7 @@ def test_the_shell_section_names_the_seed_commit_and_the_method():
 
 def test_the_mapping_lists_exactly_the_schema_paths_and_the_cli_python_and_wasm_paths_of_parts_2_to_6a():
     jayt = [p for row in shell_rows() for p in row[0]]
-    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO + JAYT_MCP + JAYT_PY + JAYT_WASM)
+    assert sorted(jayt) == sorted(JAYT + JAYT_CLI + JAYT_RADIO + JAYT_MCP + JAYT_PY + JAYT_WASM + JAYT_RELEASE)
     assert len(JAYT_RADIO) == 8
     assert len(JAYT_MCP) == 5
     assert len(JAYT_PY) == 29
@@ -241,6 +249,20 @@ def test_the_left_out_list_names_the_deferred_cli_parts():
     # the lines of the radio stubs and the missing test hook are gone
     assert 'no test hook exists' not in body
     assert 'bodies of the radio subcommands' not in body
+
+
+def test_the_release_rows_map_to_the_staged_files_and_the_left_out_list_names_the_rest():
+    rows = {r[0][0]: r[1] for r in shell_rows() if r[0] and r[0][0] in JAYT_RELEASE}
+    assert sorted(rows) == sorted(JAYT_RELEASE)
+    assert rows['tools/release.py'] == ['tools/release.py']
+    assert rows['tools/tests/test_release.py'] == ['tools/tests/test_release.py', 'tools/tests/test_release_workflow.py']
+    assert rows['docs/RELEASING.md'] == ['docs/RELEASING.md']
+    assert rows['.github/workflows/release.yml'] == ['tools/release/release.yml']
+    body = ' '.join(section(shell_section_with_subsections(), 'Left out', 3).split())
+    for word in ('`archive`', '`desktop-assets`', '`npm-retarget`', 'notices job', '`THIRD-PARTY-NOTICES`', 'desktop bundles',
+                 'web viewer', 'three-OS build matrix', 'manual npm publish job', '`workflow_dispatch`', '`download-artifact`',
+                 'sdist note', '`jayt-py` version paths'):
+        assert word in body, word
 
 
 def test_the_shell_section_lists_what_was_left_out():

@@ -19,7 +19,7 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | `packs/toyclone`, `packs/toypacket` | synthetic packs with their `spec/` | K1, K2 |
 | `products/testkit` | test product: CLI, MCP server, wheel and npm package from the two synthetic packs. Never released. `products/testkit/py` is present: the wheel `rigpack-testkit` (module `rigpack_testkit._testkit`, built with maturin); `products/testkit/wasm` is present: the `cdylib` that wasm-pack builds into `packages/rigpack-js`; `products/testkit/cli` is present: the binary `rigpack-testkit`, CLI and MCP server | K3 |
 | `conformance/` | synthetic fixtures, fake-radio transcripts, `MANIFEST.json` | K1 |
-| `tools/` | ci, spec check, docs generator, fixtures, release, hooks | K0 on |
+| `tools/` | ci, spec check, docs generator, fixtures, release tool (`release.py`) with the staged release workflow (`tools/release/release.yml`), hooks | K0 on |
 
 The crates that hold no I/O (`spec`, `codec`, `proto`) use no `std::net`, serial port, async or `unsafe`.
 

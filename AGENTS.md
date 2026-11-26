@@ -23,7 +23,7 @@ packages/        pnpm workspace: rigpack-js (the file API, plus identify, read a
 packs/           synthetic packs: toyclone, toypacket
 products/        testkit/py: the test product's Python wheel; testkit/wasm: its WebAssembly crate (never released);
                  testkit/cli: its CLI and MCP binary rigpack-testkit (never released); the npm part of testkit is planned (K4)
-tools/           repo-internal scripts and their tests
+tools/           repo-internal scripts and their tests; tools/release/ holds the staged release workflow (ADR 0029)
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```
 
