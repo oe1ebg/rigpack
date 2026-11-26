@@ -67,7 +67,10 @@ test('open, edit a channel name and a setting, export the document and save the 
   expect(saves).toHaveLength(2);
   const [docSave, fileSave] = saves;
   expect(docSave?.bytes).toBeNull();
-  expect(JSON.parse(docSave?.text ?? 'null')).toEqual(jsonOf('ui_e2e', c.outcome.document));
+  // an edit keeps the source record of its input in the document, so the source file's hash is not compared; the saved file is
+  const withoutSource = (d: Record<string, unknown>) => ({ ...d, source: { ...(d['source'] as Record<string, unknown>), file: undefined } });
+  const exported = JSON.parse(docSave?.text ?? 'null') as Record<string, unknown>;
+  expect(withoutSource(exported)).toEqual(withoutSource(jsonOf<Record<string, unknown>>('ui_e2e', c.outcome.document)));
   expect(fileSave?.text).toBeNull();
   expect(Buffer.from(fileSave?.bytes ?? []).equals(Buffer.from(bytesOf('ui_e2e', c.outcome.image)))).toBe(true);
 
