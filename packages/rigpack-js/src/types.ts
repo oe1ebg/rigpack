@@ -10,4 +10,19 @@ export type { BuildResult } from './generated/build_result.js';
 export type { ConvertResult } from './generated/convert.js';
 export type { DiffOutput as DiffReport } from './generated/diff.js';
 export type { DumpOutput, RegionDump } from './generated/dump.js';
-export type { BuiltFile, RegionInfo } from './generated/contract.js';
+export type {
+  BuiltFile,
+  ChannelList,
+  ChannelListsResult,
+  ChannelsDeleteResult,
+  ChannelsGetResult,
+  ChannelsSetResult,
+  EditedFile,
+  FieldInfo,
+  RadioDescriptor,
+  RadioModel,
+  RegionInfo,
+  SettingInfo,
+  SettingsGetResult,
+  SettingsSetResult,
+} from './generated/contract.js';

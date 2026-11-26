@@ -1,6 +1,6 @@
 {
-  "schema_version": "0.1.0",
-  "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet.",
+  "schema_version": "0.1.1",
+  "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {
       "name": "parse",
@@ -65,10 +65,11 @@
   ],
   "shapes": {
     "ChannelList": {
-      "doc": "One editable list of a document. `address`: by `slot`, by `index` or by `position`.",
+      "doc": "One editable list of a document: a table of the pack's dictionary. `address` says what names an entry: its `slot`, its `position` or its `id`. `fixed_size` is the entry count of a slot table, null when it is known only at run time.",
       "keys": {
         "list": "string",
-        "address": "enum:slot|index|position",
+        "path": "string",
+        "address": "enum:slot|position|id",
         "fixed_size": "int?",
         "create": "bool",
         "delete": "bool"
@@ -139,48 +140,55 @@
       }
     },
     "ChannelsGetResult": {
-      "doc": "The entries of a channel list.",
+      "doc": "The live entries of a channel list with their document values (each carries its `slot`), and the columns of the list from the dictionary.",
       "keys": {
         "pack": "string",
         "list": "string",
         "count": "int",
+        "columns": "$FieldInfo[]",
         "entries": "object[]"
       }
     },
     "ChannelsSetResult": {
-      "doc": "What changed, and the edited document (the input is not changed).",
+      "doc": "What changed and the edited document (the input is not changed). `applied` is false when the dictionary's rules refuse the edit: then `findings` says why and `document` is null.",
       "keys": {
-        "document": "document",
+        "document": "document?",
         "list": "string",
         "slot": "int",
         "created": "bool",
-        "changed": "string[]"
+        "changed": "string[]",
+        "applied": "bool",
+        "findings": "finding[]"
       }
     },
     "ChannelsDeleteResult": {
-      "doc": "How many entries were removed, and the edited document.",
+      "doc": "How many entries were removed, and the edited document. `applied` is false when the dictionary's rules refuse the delete: then `findings` says why and `document` is null.",
       "keys": {
-        "document": "document",
+        "document": "document?",
         "list": "string",
         "removed": "int",
-        "slots": "int[]"
+        "slots": "int[]",
+        "applied": "bool",
+        "findings": "finding[]"
       }
     },
     "SettingsGetResult": {
-      "doc": "The settings of a document, or one setting.",
+      "doc": "The settings of a document (the fields of its `settings` section), or the one setting that was asked for (`setting` echoes its name, else null).",
       "keys": {
         "pack": "string",
         "setting": "string?",
-        "value": "any"
+        "settings": "$SettingInfo[]"
       }
     },
     "SettingsSetResult": {
-      "doc": "The old and the new value, and the edited document.",
+      "doc": "The old and the new value, and the edited document. `applied` is false when the dictionary's rules refuse the value: then `findings` says why and `document` is null.",
       "keys": {
-        "document": "document",
+        "document": "document?",
         "setting": "string",
         "old": "any",
-        "new": "any"
+        "new": "any",
+        "applied": "bool",
+        "findings": "finding[]"
       }
     },
     "LinkSettings": {
@@ -217,6 +225,45 @@
       "optional_keys": {
         "packs": "string[]",
         "details": "object"
+      }
+    },
+    "FieldInfo": {
+      "doc": "The dictionary data of one field: its document key, its type, the document names of its enum, its range, its unit, and whether it is read-only (derived).",
+      "keys": {
+        "key": "string",
+        "type": "string",
+        "choices": "string[]?",
+        "range": "object?",
+        "unit": "string?",
+        "read_only": "bool"
+      }
+    },
+    "SettingInfo": {
+      "doc": "One setting: the data of its field (see FieldInfo) and its value.",
+      "keys": {
+        "key": "string",
+        "type": "string",
+        "choices": "string[]?",
+        "range": "object?",
+        "unit": "string?",
+        "read_only": "bool",
+        "value": "any"
+      }
+    },
+    "RadioModel": {
+      "doc": "One model of a radio that `read` accepts: its code and its display name.",
+      "keys": {
+        "code": "string",
+        "name": "string"
+      }
+    },
+    "RadioDescriptor": {
+      "doc": "One radio of the product (`radios()`): the pack's id, the kind of link, the pack's display name and its models in spec order.",
+      "keys": {
+        "id": "string",
+        "link": "string",
+        "name": "string",
+        "models": "$RadioModel[]"
       }
     }
   },
@@ -578,10 +625,14 @@
       "errors": [
         "request"
       ],
-      "status": "planned"
+      "status": "available",
+      "shells": [
+        "wasm",
+        "js"
+      ]
     },
     "channels_get": {
-      "doc": "The entries of a channel list.",
+      "doc": "The live entries of a channel list, and its columns.",
       "args": [
         {
           "name": "document",
@@ -592,6 +643,12 @@
           "name": "list",
           "type": "string",
           "doc": "The list name."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
         }
       ],
       "result": {
@@ -601,10 +658,14 @@
         "document",
         "request"
       ],
-      "status": "planned"
+      "status": "available",
+      "shells": [
+        "wasm",
+        "js"
+      ]
     },
     "channels_set": {
-      "doc": "Set an entry of a channel list; the input is not changed.",
+      "doc": "Set fields of an entry of a channel list, or create it when the slot names no live entry; the input is not changed.",
       "args": [
         {
           "name": "document",
@@ -625,6 +686,12 @@
           "name": "values",
           "type": "object",
           "doc": "The values to set."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
         }
       ],
       "result": {
@@ -634,7 +701,11 @@
         "document",
         "request"
       ],
-      "status": "planned"
+      "status": "available",
+      "shells": [
+        "wasm",
+        "js"
+      ]
     },
     "channels_delete": {
       "doc": "Delete entries of a channel list; the input is not changed.",
@@ -653,6 +724,12 @@
           "name": "slots",
           "type": "int[]",
           "doc": "The slots."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
         }
       ],
       "result": {
@@ -662,7 +739,11 @@
         "document",
         "request"
       ],
-      "status": "planned"
+      "status": "available",
+      "shells": [
+        "wasm",
+        "js"
+      ]
     },
     "settings_get": {
       "doc": "The settings of a document, or one setting.",
@@ -675,7 +756,14 @@
         {
           "name": "setting",
           "type": "string",
+          "optional": true,
           "doc": "One setting."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
         }
       ],
       "result": {
@@ -685,7 +773,11 @@
         "document",
         "request"
       ],
-      "status": "planned"
+      "status": "available",
+      "shells": [
+        "wasm",
+        "js"
+      ]
     },
     "settings_set": {
       "doc": "Set a setting; the input is not changed.",
@@ -704,6 +796,12 @@
           "name": "value",
           "type": "any",
           "doc": "The new value."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
         }
       ],
       "result": {
@@ -713,7 +811,11 @@
         "document",
         "request"
       ],
-      "status": "planned"
+      "status": "available",
+      "shells": [
+        "wasm",
+        "js"
+      ]
     },
     "classify_ports": {
       "doc": "Say which of the serial ports can be programming ports.",

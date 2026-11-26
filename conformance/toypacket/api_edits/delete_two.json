@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.channels",
+  "slots": [
+   4,
+   5
+  ]
+ },
+ "covers": [
+  "delete",
+  "position"
+ ],
+ "description": "Deleting channels 4 and 5 drops them from the lists, clears the priority and leaves gaps.",
+ "name": "delete_two",
+ "outcome": {
+  "file": "delete_two.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

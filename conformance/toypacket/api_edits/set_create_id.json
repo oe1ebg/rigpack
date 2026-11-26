@@ -1,0 +1,27 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 1,
+  "values": {
+   "members": [
+    1,
+    2
+   ],
+   "name": "Aaa",
+   "priority": 2
+  }
+ },
+ "covers": [
+  "set-create",
+  "id"
+ ],
+ "description": "A list with the new id 1 is added; it sorts to the front.",
+ "name": "set_create_id",
+ "outcome": {
+  "file": "set_create_id.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

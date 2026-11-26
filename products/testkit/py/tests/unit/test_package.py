@@ -18,7 +18,21 @@ RADIO = {"ports", "read", "write", "identify"}
 
 
 def available():
-    return {n for n, f in dictionary()["functions"].items() if f["status"] == "available"}
+    """The available functions that the Python shell exports: those with no `shells` key, or with `py` in it."""
+    return {
+        n
+        for n, f in dictionary()["functions"].items()
+        if f["status"] == "available" and ("shells" not in f or "py" in f["shells"])
+    }
+
+
+def other_shells():
+    """The available functions of other shells only (the edit API of ADR 0030): the wheel does not export them yet."""
+    return {
+        n
+        for n, f in dictionary()["functions"].items()
+        if f["status"] == "available" and "shells" in f and "py" not in f["shells"]
+    }
 
 
 def planned():
@@ -65,9 +79,10 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
     assert len(available()) == 11
+    assert len(other_shells()) == 6
     for name in available():
         assert callable(getattr(pkg, name)), name
-    for name in planned():
+    for name in planned() | other_shells():
         assert not hasattr(pkg, name), name
         assert not hasattr(_testkit, name), name
         assert name not in pkg.__all__

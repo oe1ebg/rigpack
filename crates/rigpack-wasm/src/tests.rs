@@ -308,3 +308,188 @@ fn yaml_goes_both_ways() {
     let text = to_yaml(&doc);
     assert_eq!(from_yaml(&text).unwrap(), doc);
 }
+
+// ---- the edit functions ----------------------------------------------------------------------------------------------
+
+fn fixture(file: &str) -> Vec<u8> {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    std::fs::read(root.join(file)).unwrap()
+}
+
+/// A toyclone image with its lossless document (redacted secrets: the original file is the template).
+fn clone_doc() -> (Vec<u8>, Value) {
+    ready();
+    let bytes = fixture("toyclone/files/image_a_basic.tcimg");
+    let doc = export(&bytes, true).unwrap();
+    (bytes, doc)
+}
+
+fn parsed_bytes(e: &Edited) -> Vec<u8> {
+    e.data.clone().expect("bytes")
+}
+
+#[test]
+fn the_lists_of_a_pack_are_its_tables() {
+    ready();
+    let c = channel_lists("toyclone").unwrap();
+    assert_eq!(c["pack"], "toyclone");
+    assert_eq!(c["lists"].as_array().unwrap().len(), 1);
+    assert_eq!(c["lists"][0]["address"], "slot");
+    assert!(c["lists"][0]["fixed_size"].as_u64().unwrap() > 0);
+    let p = channel_lists("toypacket").unwrap();
+    let lists = p["lists"].as_array().unwrap();
+    assert_eq!(lists.len(), 2);
+    assert!(lists.iter().all(|l| l["fixed_size"].is_null()));
+    assert_eq!(channel_lists("nope").unwrap_err().kind, "request");
+}
+
+#[test]
+fn a_document_with_redacted_secrets_needs_its_file_and_must_be_lossless() {
+    let (bytes, doc) = clone_doc();
+    assert_eq!(
+        channels_get(&doc, None, "tc.channels").unwrap_err().kind,
+        "document"
+    );
+    assert!(channels_get(&doc, Some(&bytes), "tc.channels").is_ok());
+    let plain = export(&bytes, false).unwrap();
+    let e = channels_get(&plain, Some(&bytes), "tc.channels").unwrap_err();
+    assert_eq!(e.kind, "document");
+    assert!(e.message.contains("lossless"), "{}", e.message);
+    assert_eq!(
+        channels_get(&json!(1), None, "tc.channels")
+            .unwrap_err()
+            .kind,
+        "document"
+    );
+}
+
+#[test]
+fn channels_get_and_settings_get_give_field_data() {
+    let (bytes, doc) = clone_doc();
+    let g = channels_get(&doc, Some(&bytes), "tc.channels").unwrap();
+    assert_eq!(g["count"], 8);
+    assert!(g["columns"].as_array().unwrap().len() > 3);
+    assert_eq!(
+        channels_get(&doc, Some(&bytes), "nope").unwrap_err().kind,
+        "request"
+    );
+    let s = settings_get(&doc, Some(&bytes), None).unwrap();
+    assert!(s["setting"].is_null());
+    assert!(s["settings"].as_array().unwrap().len() > 3);
+    let one = settings_get(&doc, Some(&bytes), Some("squelch")).unwrap();
+    assert_eq!(one["setting"], "squelch");
+    assert_eq!(one["settings"][0]["value"], 3);
+    assert_eq!(one["settings"][0]["range"]["max"], 9);
+    assert_eq!(
+        settings_get(&doc, Some(&bytes), Some("nope"))
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+}
+
+#[test]
+fn channels_set_changes_creates_and_refuses() {
+    let (bytes, doc) = clone_doc();
+    let before = doc.clone();
+    let r = channels_set(
+        &doc,
+        Some(&bytes),
+        "tc.channels",
+        0,
+        &json!({"name": "Zed"}),
+    )
+    .unwrap();
+    assert_eq!(r.facts["created"], false);
+    assert_eq!(r.facts["applied"], true);
+    assert_eq!(r.facts["changed"], json!(["name"]));
+    assert_eq!(r.facts["document"]["channels"][0]["name"], "Zed");
+    assert_eq!(
+        export(&parsed_bytes(&r), true).unwrap()["channels"][0]["name"],
+        "Zed"
+    );
+    assert_eq!(doc, before, "the input is not changed");
+    // slot 6 is free: the entry is created from the values and the defaults of the dictionary
+    let c = channels_set(
+        &doc,
+        Some(&bytes),
+        "tc.channels",
+        6,
+        &json!({"name": "New", "rx_hz": 145000000}),
+    )
+    .unwrap();
+    assert_eq!(c.facts["created"], true);
+    let after = export(&parsed_bytes(&c), true).unwrap();
+    assert_eq!(after["channels"][6]["name"], "New");
+    assert!(after["slots"]["used"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(6)));
+    // invalid requests
+    for (values, what) in [
+        (json!({"nope": 1}), "unknown key"),
+        (json!({"name": 5}), "wrong kind"),
+        (json!({"mode": "none"}), "not a choice"),
+    ] {
+        let e = channels_set(&doc, Some(&bytes), "tc.channels", 0, &values).unwrap_err();
+        assert_eq!(e.kind, "request", "{what}");
+    }
+}
+
+#[test]
+fn channels_delete_removes_and_refuses_by_the_rules() {
+    let (bytes, doc) = clone_doc();
+    let r = channels_delete(&doc, Some(&bytes), "tc.channels", &[1, 3]).unwrap();
+    assert_eq!(r.facts["applied"], true);
+    assert_eq!(r.facts["removed"], 2);
+    let after = export(&parsed_bytes(&r), true).unwrap();
+    assert!(!after["slots"]["used"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(1)));
+    assert_eq!(
+        channels_delete(&doc, Some(&bytes), "tc.channels", &[1, 1])
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+    // a delete that a refuse-policy reference stops
+    let img = fixture("toypacket/files/image_d_lists.tpimg");
+    let tdoc = export(&img, true).unwrap();
+    let refused = channels_delete(&tdoc, Some(&img), "tp.channels", &[3]).unwrap();
+    assert_eq!(refused.facts["applied"], false);
+    assert!(refused.facts["document"].is_null());
+    assert!(refused.data.is_none());
+    assert_eq!(refused.facts["findings"][0]["code"], "dangling-reference");
+    assert_eq!(refused.facts["removed"], 0);
+}
+
+#[test]
+fn settings_set_changes_one_setting_and_refuses_a_dangling_reference() {
+    let (bytes, doc) = clone_doc();
+    let r = settings_set(&doc, Some(&bytes), "squelch", &json!(5)).unwrap();
+    assert_eq!(r.facts["old"], 3);
+    assert_eq!(r.facts["new"], 5);
+    assert_eq!(
+        export(&parsed_bytes(&r), true).unwrap()["settings"]["squelch"],
+        5
+    );
+    let refused = settings_set(&doc, Some(&bytes), "scan_list", &json!([0, 1, 99])).unwrap();
+    assert_eq!(refused.facts["applied"], false);
+    assert!(refused.facts["document"].is_null());
+    assert_eq!(refused.facts["findings"][0]["code"], "dangling-reference");
+    for (setting, value) in [
+        ("squelch", json!(10)),
+        ("nope", json!(1)),
+        ("squelch", json!("x")),
+    ] {
+        let e = settings_set(&doc, Some(&bytes), setting, &value).unwrap_err();
+        assert_eq!(e.kind, "request", "{setting} {value}");
+    }
+}
+
+#[test]
+fn a_pack_the_kit_lacks_is_a_request_error() {
+    ready();
+    assert_eq!(channel_lists("").unwrap_err().kind, "request");
+}

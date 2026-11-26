@@ -1,0 +1,21 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tc.channels",
+  "slots": [
+   1,
+   3
+  ]
+ },
+ "covers": [
+  "delete"
+ ],
+ "description": "Deleting the slots 1 and 3 drops them from the scan list and the skip bitmap in one step.",
+ "name": "delete_two",
+ "outcome": {
+  "file": "delete_two.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

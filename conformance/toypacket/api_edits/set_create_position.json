@@ -1,0 +1,26 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 6,
+  "values": {
+   "dwell_ms": 400,
+   "freq_khz": 433125,
+   "mode": "NFM",
+   "name": "New",
+   "power": 2
+  }
+ },
+ "covers": [
+  "set-create",
+  "position"
+ ],
+ "description": "Slot 6 is the end of the channel table: a channel is added there.",
+ "name": "set_create_position",
+ "outcome": {
+  "file": "set_create_position.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

@@ -1,0 +1,832 @@
+//! The edit API of the shells (ADR 0030, delivery step 1): six sans-IO functions over a parsed file and its pack's
+//! dictionary. `channel_lists`, `channels_get`, `channels_set`, `channels_delete`, `settings_get` and `settings_set`
+//! give a UI the data of a grid and a form, and change a document without a second copy of the rules.
+//!
+//! * A list is a table of the dictionary (`tables` of `fields.json`). Its entries are named by the table's identity:
+//!   a slot, a position or an id (`slot` in these functions).
+//! * A setting is a field of the document's `settings` section.
+//! * A delete, and a set that creates an entry, go through [`Kit::edit`] (ADR 0016), so that references are
+//!   renumbered and derived values are recomputed. A set on a live entry changes its fields in place, recomputes the
+//!   derived values and builds the file again with the secrets of the original.
+//! * A refusal by the dictionary's rules (a dangling reference, a full table, `min_live`) is a result with
+//!   `applied: false`, findings and no document. An invalid request (an unknown or read-only key, a value of another
+//!   JSON kind, outside the choices or the range) is an [`Error::Request`]. No message holds a value of the document.
+//!
+//! The module names no radio, list, setting or model: everything comes from the pack's compiled spec. The input is
+//! never changed.
+
+use std::collections::BTreeSet;
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use rigpack_spec::{Error, Field, Identity, RefDef, Result, Spec, TableDef};
+
+use crate::check::{codes, Finding, Severity};
+use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
+use crate::edit::{Edit, EditOutcome, Engine, Locator};
+use crate::format::walker::get_path;
+use crate::pack::{Kit, Pack};
+use crate::secrets::SecretsSource;
+
+/// A list (a table of the dictionary).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChannelList {
+    /// The key of the table.
+    pub list: String,
+    /// The document path of the list.
+    pub path: String,
+    /// What names an entry: `slot`, `position` or `id`.
+    pub address: String,
+    /// The number of entries of a slot table; `None` when it is known only at run time.
+    pub fixed_size: Option<usize>,
+    /// Whether `channels_set` can add an entry.
+    pub create: bool,
+    /// Whether `channels_delete` can remove an entry.
+    pub delete: bool,
+}
+
+/// The dictionary data of one field: what a grid column or a form control needs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FieldInfo {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub choices: Option<Vec<String>>,
+    pub range: Option<Value>,
+    pub unit: Option<String>,
+    pub read_only: bool,
+}
+
+/// A setting: its field data and its value.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SettingInfo {
+    #[serde(flatten)]
+    pub field: FieldInfo,
+    pub value: Value,
+}
+
+/// The result of [`channels_get`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChannelsGet {
+    pub pack: String,
+    pub list: String,
+    pub count: usize,
+    pub columns: Vec<FieldInfo>,
+    pub entries: Vec<Value>,
+}
+
+/// The result of [`settings_get`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SettingsGet {
+    pub pack: String,
+    pub setting: Option<String>,
+    pub settings: Vec<SettingInfo>,
+}
+
+/// What an edit gave: a new document and its bytes, or the findings that refused it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Outcome {
+    pub applied: bool,
+    pub findings: Vec<Finding>,
+    pub document: Option<Document>,
+    /// The file built from the document (not part of the JSON form: a shell hands it over as bytes).
+    #[serde(skip)]
+    pub bytes: Option<Vec<u8>>,
+}
+
+impl Outcome {
+    fn refused(findings: Vec<Finding>) -> Outcome {
+        Outcome {
+            applied: false,
+            findings,
+            document: None,
+            bytes: None,
+        }
+    }
+
+    fn done(document: Document, bytes: Vec<u8>) -> Outcome {
+        Outcome {
+            applied: true,
+            findings: Vec::new(),
+            document: Some(document),
+            bytes: Some(bytes),
+        }
+    }
+}
+
+/// The result of [`channels_set`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelsSet {
+    pub list: String,
+    pub slot: i64,
+    pub created: bool,
+    /// The keys whose value changed (a created entry: all its keys).
+    pub changed: Vec<String>,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// The result of [`channels_delete`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelsDelete {
+    pub list: String,
+    /// How many entries were removed (0 when refused).
+    pub removed: usize,
+    pub slots: Vec<i64>,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// The result of [`settings_set`].
+#[derive(Debug, Clone, Serialize)]
+pub struct SettingsSet {
+    pub setting: String,
+    pub old: Value,
+    pub new: Value,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+// ---------------------------------------------------------------------------------------------- helpers
+
+fn request(msg: impl Into<String>) -> Error {
+    Error::Request(msg.into())
+}
+
+fn address(t: &TableDef) -> &'static str {
+    match t.identity {
+        Identity::Slot => "slot",
+        Identity::Position => "position",
+        Identity::Id => "id",
+    }
+}
+
+fn table_of<'a>(spec: &'a Spec, list: &str) -> Result<&'a TableDef> {
+    spec.table(list).ok_or_else(|| {
+        request(format!(
+            "unknown list {list:?}; the known lists are: {}",
+            spec.tables
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })
+}
+
+fn pack_of(kit: &Kit, parsed: &Parsed) -> Result<&'static dyn Pack> {
+    Ok(kit.format_of(parsed)?.0)
+}
+
+fn dotted<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.')
+        .try_fold(doc, |cur, seg| cur.as_object()?.get(seg))
+}
+
+fn entries<'a>(t: &TableDef, doc: &'a Value) -> Result<&'a Vec<Value>> {
+    dotted(doc, &t.path)
+        .and_then(Value::as_array)
+        .ok_or_else(|| request(format!("list {}: the document has no such list", t.key)))
+}
+
+fn live_slots(t: &TableDef, doc: &Value) -> Vec<i64> {
+    t.live
+        .as_deref()
+        .and_then(|p| dotted(doc, p))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default()
+}
+
+fn id_key(spec: &Spec, t: &TableDef) -> Option<String> {
+    t.id_field
+        .as_deref()
+        .and_then(|k| spec.field(k))
+        .and_then(|f| f.doc_key.clone())
+}
+
+/// The live entries of a table: (index in the list, the key that names it).
+fn live_entries(spec: &Spec, t: &TableDef, doc: &Value) -> Result<Vec<(usize, i64)>> {
+    let all = entries(t, doc)?;
+    Ok(match t.identity {
+        Identity::Slot => {
+            let mut live: Vec<i64> = live_slots(t, doc)
+                .into_iter()
+                .filter(|&s| s >= 0 && (s as usize) < all.len())
+                .collect();
+            live.sort_unstable();
+            live.dedup();
+            live.into_iter().map(|s| (s as usize, s)).collect()
+        }
+        Identity::Position => (0..all.len()).map(|i| (i, i as i64)).collect(),
+        Identity::Id => {
+            let k = id_key(spec, t).unwrap_or_default();
+            all.iter()
+                .enumerate()
+                .filter_map(|(i, e)| Some((i, e.get(&k)?.as_i64()?)))
+                .collect()
+        }
+    })
+}
+
+fn derived_fields(spec: &Spec) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for d in &spec.derived {
+        out.insert(d.field.as_str());
+        for c in &d.classes {
+            out.insert(c.field.as_str());
+        }
+        if let Some(a) = &d.any {
+            out.insert(a.field.as_str());
+        }
+    }
+    out
+}
+
+fn field_info(spec: &Spec, f: &Field, derived: &BTreeSet<&str>) -> FieldInfo {
+    let en = f.enum_key.as_deref().and_then(|k| spec.enumeration(k));
+    FieldInfo {
+        key: f.doc_key.clone().unwrap_or_else(|| f.key.clone()),
+        ty: f.ty.clone(),
+        choices: en.map(|e| e.values.iter().map(|v| v.name.clone()).collect()),
+        range: f.range.clone(),
+        unit: f.unit.clone().or_else(|| en.and_then(|e| e.unit.clone())),
+        read_only: f.derived || derived.contains(f.key.as_str()),
+    }
+}
+
+/// The fields of a record that the document names, once per document key, in dictionary order.
+fn record_fields<'a>(spec: &'a Spec, record: &'a str) -> Vec<&'a Field> {
+    let mut seen = BTreeSet::new();
+    spec.fields_of(record)
+        .filter(|f| f.doc_key.as_deref().is_some_and(|k| seen.insert(k)))
+        .collect()
+}
+
+fn kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// The field of the document's `settings` section named `key`.
+fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> {
+    let table_records: Vec<&str> = spec.tables.iter().map(|t| t.record.as_str()).collect();
+    let mut hits = spec.fields.iter().filter(|f| {
+        f.doc_key.as_deref() == Some(key) && !table_records.contains(&f.record.as_str())
+    });
+    let first = hits.next()?;
+    let own = |f: &&Field| f.record.rsplit('.').next() == Some("settings");
+    Some(
+        std::iter::once(first)
+            .chain(hits)
+            .find(|f| own(f))
+            .unwrap_or(first),
+    )
+}
+
+/// One value (or each element of a list) against the choices and the range of its field.
+fn check_value(spec: &Spec, f: &Field, key: &str, v: &Value) -> Result<()> {
+    let elements: Vec<&Value> = match v {
+        Value::Array(a) => a.iter().collect(),
+        other => vec![other],
+    };
+    for e in elements {
+        if let Some(en) = f.enum_key.as_deref().and_then(|k| spec.enumeration(k)) {
+            let ok = match e {
+                Value::String(s) => en.values.iter().any(|x| &x.name == s),
+                Value::Number(n) => n.as_i64().is_some_and(|c| en.raw_values.contains(&c)),
+                _ => false,
+            };
+            if !ok {
+                return Err(request(format!(
+                    "{key}: not one of the choices: {}",
+                    en.values
+                        .iter()
+                        .map(|x| x.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+        } else if let (Some(r), Some(n)) = (&f.range, e.as_f64()) {
+            let lo = r.get("min").and_then(Value::as_f64);
+            let hi = r.get("max").and_then(Value::as_f64);
+            if lo.is_some_and(|m| n < m) || hi.is_some_and(|m| n > m) {
+                let show = |x: Option<f64>| x.map_or("-".to_owned(), |x| x.to_string());
+                return Err(request(format!(
+                    "{key}: outside the range {} to {}",
+                    show(lo),
+                    show(hi)
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A set of `values` into the fields of `record`: every key a writable field, of the kind of the old value (when
+/// there is one), inside the choices and the range.
+fn validate(
+    spec: &Spec,
+    record: &str,
+    values: &Map<String, Value>,
+    old: Option<&Value>,
+    derived: &BTreeSet<&str>,
+) -> Result<()> {
+    for (k, v) in values {
+        let f = spec
+            .fields_of(record)
+            .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+            .ok_or_else(|| request(format!("unknown key {k:?}")))?;
+        if field_info(spec, f, derived).read_only {
+            return Err(request(format!("{k}: the key is read-only")));
+        }
+        if let Some(o) = old.and_then(|o| o.get(k)) {
+            if !o.is_null() && kind(o) != kind(v) {
+                return Err(request(format!(
+                    "{k}: expected a value of kind {}, got {}",
+                    kind(o),
+                    kind(v)
+                )));
+            }
+        }
+        check_value(spec, f, k, v)?;
+    }
+    Ok(())
+}
+
+fn finding(spec: &Spec, code: &str, rule: &str, at: (usize, String), message: String) -> Finding {
+    let severity = spec
+        .check_rules
+        .iter()
+        .find(|r| r.code == code)
+        .map_or(Severity::Error, |r| {
+            if r.severity == "warning" {
+                Severity::Warning
+            } else {
+                Severity::Error
+            }
+        });
+    Finding::new(code, severity, rule, Some(at.0), at.1, message)
+}
+
+/// The values that name no live entry of the table a reference points to. `element` is the index of the entry that
+/// holds the value in its record's region, `path` the document path of the entry (or of the settings section).
+fn dangling(
+    spec: &Spec,
+    doc: &Value,
+    loc: &Locator,
+    record: &str,
+    element: usize,
+    path: &str,
+    values: &Map<String, Value>,
+) -> Result<Vec<Finding>> {
+    let mut out = Vec::new();
+    for (k, v) in values {
+        let Some(f) = spec
+            .fields_of(record)
+            .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+        else {
+            continue;
+        };
+        for r in spec.references.iter().filter(|r| r.field == f.key) {
+            let target = table_of(spec, &r.table)?;
+            let live: Vec<i64> = live_entries(spec, target, doc)?
+                .into_iter()
+                .map(|(_, key)| key)
+                .collect();
+            let named: Vec<i64> = match v {
+                Value::Array(a) => a.iter().filter_map(Value::as_i64).collect(),
+                other => other.as_i64().into_iter().collect(),
+            };
+            for n in named {
+                if r.none.contains(&n) || r.keep.contains(&n) {
+                    continue;
+                }
+                if !live.contains(&(n - base(target, r))) {
+                    let at = loc
+                        .field(record, element, f.offset)
+                        .unwrap_or((0, String::new()));
+                    let mut fi = finding(
+                        spec,
+                        codes::DANGLING_REFERENCE,
+                        &r.key,
+                        at,
+                        format!(
+                            "{path}.{k} names an entry that is not live in list {}",
+                            target.key
+                        ),
+                    );
+                    fi.path = Some(format!("{path}.{k}"));
+                    out.push(fi);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn base(t: &TableDef, r: &RefDef) -> i64 {
+    if t.identity == Identity::Id {
+        0
+    } else {
+        r.base
+    }
+}
+
+/// Build the file of an edited document with the secrets of the original.
+fn rebuild(kit: &Kit, parsed: &Parsed, doc: &Document, what: &str) -> Result<Vec<u8>> {
+    kit.import(
+        doc,
+        &ImportOptions {
+            secrets: SecretsSource::Original(parsed.secrets()),
+            ..ImportOptions::default()
+        },
+    )
+    .map_err(|_| request(format!("{what}: the edited document does not build")))
+}
+
+/// Recompute the derived values of an edited document and build it.
+fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) -> Result<Outcome> {
+    let loc = kit.locator(parsed)?;
+    let mut engine = Engine::new(spec, doc, &loc);
+    engine.recompute()?;
+    let bytes = rebuild(kit, parsed, &engine.doc, what)?;
+    Ok(Outcome::done(engine.doc, bytes))
+}
+
+fn from_edit(outcome: EditOutcome) -> Outcome {
+    match outcome {
+        EditOutcome::Applied(a) => Outcome::done(a.document, a.bytes),
+        EditOutcome::Refused(f) => Outcome::refused(f),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the functions
+
+/// The parsed file of a lossless document, for the edit functions of a shell that holds documents. The document is built
+/// through the kit and the bytes are parsed. A document with redacted secret values needs `template`, the original file
+/// that holds them (SPEC R20); without it the build is refused with a document error. A document that lacks what a
+/// lossless export adds is a document error too.
+pub fn parsed_document(kit: &Kit, document: &Document, template: Option<&[u8]>) -> Result<Parsed> {
+    let secrets = match template {
+        Some(t) => SecretsSource::Original(kit.parse(t)?.secrets()),
+        None => SecretsSource::Refuse,
+    };
+    let bytes = kit.import(
+        document,
+        &ImportOptions {
+            secrets,
+            ..ImportOptions::default()
+        },
+    )?;
+    let parsed = kit.parse(&bytes)?;
+    if let Some(d) = parsed.decoded() {
+        if let Some((path, _)) = d
+            .lossless_extra
+            .iter()
+            .find(|(path, _)| get_path(document, path).is_none())
+        {
+            return Err(Error::Document(format!(
+                "the document is not lossless: it has no key {path}"
+            )));
+        }
+    }
+    Ok(parsed)
+}
+
+/// The lists of a pack: every table of its field dictionary.
+pub fn channel_lists(kit: &Kit, pack_id: &str) -> Result<Vec<ChannelList>> {
+    let pack = kit
+        .pack(pack_id)
+        .ok_or_else(|| request(format!("no pack {pack_id:?} in this kit")))?;
+    let spec = pack.spec();
+    Ok(spec
+        .tables
+        .iter()
+        .map(|t| {
+            let fixed_size = (t.identity == Identity::Slot)
+                .then(|| {
+                    spec.regions
+                        .iter()
+                        .find(|r| r.record.as_deref() == Some(t.record.as_str()))
+                        .and_then(|r| r.count)
+                })
+                .flatten();
+            ChannelList {
+                list: t.key.clone(),
+                path: t.path.clone(),
+                address: address(t).into(),
+                fixed_size,
+                create: true,
+                delete: t.min_live.is_none_or(|m| fixed_size.is_none_or(|n| m < n)),
+            }
+        })
+        .collect())
+}
+
+/// The live entries of a list with their document values, and the columns of the list.
+pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGet> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    let doc = parsed.export(ExportOptions::default())?;
+    let all = entries(t, &doc)?;
+    let derived = derived_fields(spec);
+    let out: Vec<Value> = live_entries(spec, t, &doc)?
+        .into_iter()
+        .map(|(i, key)| {
+            let mut e = all[i].clone();
+            if let Value::Object(m) = &mut e {
+                m.insert("slot".into(), key.into());
+            }
+            e
+        })
+        .collect();
+    Ok(ChannelsGet {
+        pack: pack.id().into(),
+        list: list.into(),
+        count: out.len(),
+        columns: record_fields(spec, &t.record)
+            .into_iter()
+            .map(|f| field_info(spec, f, &derived))
+            .collect(),
+        entries: out,
+    })
+}
+
+/// Set fields of the entry named `slot`, or create it when no live entry has that name.
+pub fn channels_set(
+    kit: &Kit,
+    parsed: &Parsed,
+    list: &str,
+    slot: i64,
+    values: &Value,
+) -> Result<ChannelsSet> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    let values = values
+        .as_object()
+        .ok_or_else(|| request(format!("list {list}: the values are not an object")))?;
+    let doc = parsed.export(ExportOptions::default())?;
+    let all = entries(t, &doc)?;
+    let live = live_entries(spec, t, &doc)?;
+    let derived = derived_fields(spec);
+    let loc = kit.locator(parsed)?;
+    let result = |created: bool, changed: Vec<String>, outcome: Outcome| ChannelsSet {
+        list: list.into(),
+        slot,
+        created,
+        changed,
+        outcome,
+    };
+
+    if let Some(&(index, _)) = live.iter().find(|(_, key)| *key == slot) {
+        validate(spec, &t.record, values, Some(&all[index]), &derived)?;
+        let path = format!("{}.{index}", t.path);
+        let found = dangling(spec, &doc, &loc, &t.record, index, &path, values)?;
+        if !found.is_empty() {
+            return Ok(result(false, Vec::new(), Outcome::refused(found)));
+        }
+        let mut next = doc.clone();
+        let mut changed = Vec::new();
+        if let Some(Value::Object(e)) = dotted_mut(&mut next, &t.path)
+            .and_then(Value::as_array_mut)
+            .and_then(|a| a.get_mut(index))
+        {
+            for (k, v) in values {
+                if e.get(k) != Some(v) {
+                    changed.push(k.clone());
+                }
+                e.insert(k.clone(), v.clone());
+            }
+        }
+        let outcome = finish(kit, parsed, spec, next, &format!("list {list}"))?;
+        return Ok(result(false, changed, outcome));
+    }
+
+    // a slot that names no live entry creates one
+    if slot < 0 {
+        return Err(request(format!("list {list}: the slot is negative")));
+    }
+    let len = all.len();
+    let (at, element, id) = match t.identity {
+        Identity::Slot => {
+            if (slot as usize) < len {
+                (Some(slot as usize), slot as usize, None)
+            } else if live.len() >= len {
+                // no free slot at all: the edit answers with the table-full finding
+                (None, len, None)
+            } else {
+                return Err(request(format!(
+                    "list {list}: slot {slot} is out of range (0..{len})"
+                )));
+            }
+        }
+        Identity::Position => {
+            if slot as usize != len {
+                return Err(request(format!(
+                    "list {list}: a new entry goes at the end, slot {len}"
+                )));
+            }
+            (Some(len), len, None)
+        }
+        Identity::Id => (None, len, Some(slot)),
+    };
+    let idk = id_key(spec, t);
+    let mut entry = values.clone();
+    if let (Some(k), Some(n)) = (&idk, id) {
+        match entry.get(k) {
+            Some(v) if v.as_i64() != Some(n) => {
+                return Err(request(format!("{k}: the id differs from the slot")))
+            }
+            _ => {
+                entry.insert(k.clone(), n.into());
+            }
+        }
+    }
+    validate(spec, &t.record, &entry, None, &derived)?;
+    let missing_ok = |f: &Field| {
+        f.derived
+            || derived.contains(f.key.as_str())
+            || (t.identity == Identity::Id && f.doc_key == idk)
+    };
+    for f in record_fields(spec, &t.record) {
+        let k = f.doc_key.clone().unwrap_or_default();
+        if entry.contains_key(&k) || missing_ok(f) {
+            continue;
+        }
+        match &f.default {
+            Some(d) => {
+                entry.insert(k, d.clone());
+            }
+            None => return Err(request(format!("{k}: the entry needs a value"))),
+        }
+    }
+    let path = format!("{}.{element}", t.path);
+    let found = dangling(spec, &doc, &loc, &t.record, element, &path, &entry)?;
+    if !found.is_empty() {
+        return Ok(result(true, Vec::new(), Outcome::refused(found)));
+    }
+    let changed: Vec<String> = entry.keys().cloned().collect();
+    let outcome = from_edit(kit.edit(
+        parsed,
+        &[Edit::Add {
+            table: t.key.clone(),
+            at,
+            entry: Value::Object(entry),
+        }],
+    )?);
+    Ok(result(true, changed, outcome))
+}
+
+/// Remove the entries named by `slots`, in one atomic step.
+pub fn channels_delete(
+    kit: &Kit,
+    parsed: &Parsed,
+    list: &str,
+    slots: &[i64],
+) -> Result<ChannelsDelete> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    if slots.is_empty() {
+        return Err(request(format!("list {list}: no slots to delete")));
+    }
+    let doc = parsed.export(ExportOptions::default())?;
+    let live = live_entries(spec, t, &doc)?;
+    let mut indexes = Vec::new();
+    for (i, s) in slots.iter().enumerate() {
+        if slots[..i].contains(s) {
+            return Err(request(format!("list {list}: a slot is named twice")));
+        }
+        let (index, _) = live
+            .iter()
+            .find(|(_, key)| key == s)
+            .ok_or_else(|| request(format!("list {list}: a slot is not a live entry")))?;
+        indexes.push(*index);
+    }
+    // from the back, so that the indexes of the entries still to remove stay valid
+    indexes.sort_unstable_by(|a, b| b.cmp(a));
+    let edits: Vec<Edit> = indexes
+        .into_iter()
+        .map(|index| Edit::Delete {
+            table: t.key.clone(),
+            index,
+        })
+        .collect();
+    let outcome = from_edit(kit.edit(parsed, &edits)?);
+    Ok(ChannelsDelete {
+        list: list.into(),
+        removed: if outcome.applied { slots.len() } else { 0 },
+        slots: slots.to_vec(),
+        outcome,
+    })
+}
+
+/// The settings of the document (or the one named `setting`) with their field data and values.
+pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result<SettingsGet> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let doc = parsed.export(ExportOptions::default())?;
+    let section = doc.get("settings").and_then(Value::as_object);
+    let derived = derived_fields(spec);
+    let mut settings = Vec::new();
+    let mut seen = BTreeSet::new();
+    for f in &spec.fields {
+        let Some(k) = f.doc_key.as_deref() else {
+            continue;
+        };
+        let Some(value) = section.and_then(|s| s.get(k)) else {
+            continue;
+        };
+        if setting_field(spec, k).map(|g| g.key.as_str()) != Some(f.key.as_str())
+            || !seen.insert(k.to_owned())
+        {
+            continue;
+        }
+        if setting.is_some_and(|s| s != k) {
+            continue;
+        }
+        settings.push(SettingInfo {
+            field: field_info(spec, f, &derived),
+            value: value.clone(),
+        });
+    }
+    if let Some(s) = setting {
+        if settings.is_empty() {
+            return Err(request(format!("unknown setting {s:?}")));
+        }
+    }
+    Ok(SettingsGet {
+        pack: pack.id().into(),
+        setting: setting.map(str::to_owned),
+        settings,
+    })
+}
+
+/// Change one setting.
+pub fn settings_set(
+    kit: &Kit,
+    parsed: &Parsed,
+    setting: &str,
+    value: &Value,
+) -> Result<SettingsSet> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let doc = parsed.export(ExportOptions::default())?;
+    let old = doc
+        .get("settings")
+        .and_then(|s| s.get(setting))
+        .cloned()
+        .ok_or_else(|| request(format!("unknown setting {setting:?}")))?;
+    let f = setting_field(spec, setting)
+        .ok_or_else(|| request(format!("unknown setting {setting:?}")))?;
+    let derived = derived_fields(spec);
+    if field_info(spec, f, &derived).read_only {
+        return Err(request(format!("{setting}: the setting is read-only")));
+    }
+    if !old.is_null() && kind(&old) != kind(value) {
+        return Err(request(format!(
+            "{setting}: expected a value of kind {}, got {}",
+            kind(&old),
+            kind(value)
+        )));
+    }
+    check_value(spec, f, setting, value)?;
+    let result = |outcome| SettingsSet {
+        setting: setting.into(),
+        old: old.clone(),
+        new: value.clone(),
+        outcome,
+    };
+    let loc = kit.locator(parsed)?;
+    let mut one = Map::new();
+    one.insert(setting.to_owned(), value.clone());
+    let found = dangling(spec, &doc, &loc, &f.record, 0, "settings", &one)?;
+    if !found.is_empty() {
+        return Ok(result(Outcome::refused(found)));
+    }
+    let mut next = doc;
+    if let Some(Value::Object(s)) = next.get_mut("settings") {
+        s.insert(setting.to_owned(), value.clone());
+    }
+    Ok(result(finish(kit, parsed, spec, next, "settings")?))
+}
+
+fn dotted_mut<'a>(doc: &'a mut Value, path: &str) -> Option<&'a mut Value> {
+    path.split('.')
+        .try_fold(doc, |cur, seg| cur.as_object_mut()?.get_mut(seg))
+}
+
+#[cfg(test)]
+#[path = "edit_api_tests.rs"]
+mod tests;

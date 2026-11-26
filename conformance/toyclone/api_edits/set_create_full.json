@@ -1,0 +1,30 @@
+{
+ "base": "files/image_a_full.tcimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tc.channels",
+  "slot": 100,
+  "values": {
+   "name": "Added 3",
+   "rx_hz": 145700000
+  }
+ },
+ "covers": [
+  "set-create",
+  "table-full"
+ ],
+ "description": "A table whose 100 slots are all used has no free slot for a new entry.",
+ "name": "set_create_full",
+ "outcome": {
+  "findings": [
+   {
+    "code": "table-full",
+    "offset": 98,
+    "region": "tc_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

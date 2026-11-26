@@ -15,6 +15,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use rigpack_codec::Kit;
 use rigpack_io::backup_dir::Os;
 use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFailure};
 use rigpack_io::report::{error_json, exit_of_code, identify_json, read_json, report_json};
@@ -199,13 +200,15 @@ fn usb_json(u: &UsbSettings) -> Value {
     })
 }
 
-/// The product name and its radios: `{product, radios: [{id, link}]}`, `link` being
-/// `{kind: "stream", serial: {...}}` or `{kind: "packet", usb: {...}}` from the pack's compiled protocol.
+/// The product name and its radios: `{product, radios: [{id, link, name, models}]}` (the `RadioDescriptor` of the
+/// contract). `link` is `{kind: "stream", serial: {...}}` or `{kind: "packet", usb: {...}}` from the pack's compiled
+/// protocol. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
+/// `{code, name}` from that pack's version data, in spec order (a model without a name shows its code).
 pub fn radios() -> Result<Value, BindError> {
-    radios_in(&REGISTRY)
+    radios_in(&REGISTRY, crate::api::kit()?)
 }
 
-pub(crate) fn radios_in(cell: &OnceLock<Registry>) -> Result<Value, BindError> {
+pub(crate) fn radios_in(cell: &OnceLock<Registry>, kit: &Kit) -> Result<Value, BindError> {
     let reg = registry_in(cell)?;
     let mut list = Vec::new();
     for r in reg.radios {
@@ -213,7 +216,22 @@ pub(crate) fn radios_in(cell: &OnceLock<Registry>) -> Result<Value, BindError> {
             Link::Stream(t) => json!({"kind": "stream", "serial": settings_json(&t)}),
             Link::Packet(u) => json!({"kind": "packet", "usb": usb_json(&u)}),
         };
-        list.push(json!({"id": r.id, "link": link}));
+        let pack = kit.pack(r.id).ok_or_else(|| {
+            BindError::internal(format!("the kit has no pack for the radio {}", r.id))
+        })?;
+        let models: Vec<Value> = pack
+            .spec()
+            .info
+            .models
+            .iter()
+            .map(|m| json!({"code": m.code, "name": m.name.as_deref().unwrap_or(&m.code)}))
+            .collect();
+        list.push(json!({
+            "id": r.id,
+            "link": link,
+            "name": pack.display_name(),
+            "models": models,
+        }));
     }
     Ok(json!({"product": reg.product, "radios": list}))
 }

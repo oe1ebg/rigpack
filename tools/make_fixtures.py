@@ -1077,6 +1077,54 @@ def edit_cases(images):
     return out
 
 
+def api_edit_cases(images):
+    """-> {relative path: bytes} of conformance/toyclone/api_edits/ (api_edit_case.schema.json): the calls of the edit API
+    of the shells. The expected files come from the image description above, not from the Rust code."""
+    out = {}
+    base = images['image_a_basic']
+
+    def case(name, text, covers, call, result, base_name='image_a_basic', findings=None):
+        d = {'name': name, 'description': text, 'base': 'files/%s.tcimg' % base_name, 'call': call,
+             'covers': covers, 'schema_version': SCHEMA_VERSION}
+        if findings is None:
+            out['toyclone/api_edits/%s.tcimg' % name] = image_bytes(result)
+            d['outcome'] = {'kind': 'bytes', 'file': '%s.tcimg' % name}
+        else:
+            d['outcome'] = {'kind': 'refused', 'findings': findings}
+        out['toyclone/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                     + '\n').encode('utf-8')
+
+    # a live entry: the given fields change, the others stay
+    im = dict(base, channels=dict(base['channels']))
+    im['channels'][1] = dict(base['channels'][1], name='Relay 8', tone_mode=TONE_MODES.index('off'))
+    case('set_in_place', 'Two fields of the live slot 1 change; the rest of the slot and of the file stays.',
+         ['set-in-place'],
+         {'fn': 'channels_set', 'list': 'tc.channels', 'slot': 1, 'values': {'name': 'Relay 8', 'tone_mode': 'off'}},
+         im)
+    # a free slot: the entry is the given values and the defaults of the dictionary
+    added = chan(rx=145700000, high_power=True, name='Added 2')
+    im, _ = py_add(base, added, at=6)
+    case('set_create', 'Slot 6 is free: the entry is made from the values and the defaults, and its used bit is set.',
+         ['set-create'],
+         {'fn': 'channels_set', 'list': 'tc.channels', 'slot': 6,
+          'values': {'name': 'Added 2', 'rx_hz': 145700000, 'high_power': True}}, im)
+    case('delete_two', 'Deleting the slots 1 and 3 drops them from the scan list and the skip bitmap in one step.',
+         ['delete'], {'fn': 'channels_delete', 'list': 'tc.channels', 'slots': [1, 3]},
+         py_delete(py_delete(base, 3), 1))
+    case('setting_range', 'The squelch setting (range 0 to 9) is set to 5.', ['setting-range'],
+         {'fn': 'settings_set', 'setting': 'squelch', 'value': 5}, dict(base, squelch=5))
+    case('setting_dangling', 'A scan list that names slot 99, which is not live, is refused.',
+         ['dangling-reference'], {'fn': 'settings_set', 'setting': 'scan_list', 'value': [0, 1, 99]}, None,
+         findings=[{'code': 'dangling-reference', 'severity': 'error', 'offset': OFF_SET + 5,
+                    'region': 'tc_image.settings'}])
+    case('set_create_full', 'A table whose 100 slots are all used has no free slot for a new entry.',
+         ['set-create', 'table-full'],
+         {'fn': 'channels_set', 'list': 'tc.channels', 'slot': SLOTS,
+          'values': {'name': 'Added 3', 'rx_hz': 145700000}}, None, base_name='image_a_full',
+         findings=[{'code': 'table-full', 'severity': 'error', 'offset': OFF_CH, 'region': 'tc_image.channels'}])
+    return out
+
+
 # ---------------------------------------------------------------------------------------------- convert and template cases
 # Cases of the F18 and F19 tests: merge into a template, build from defaults, convert. The expected bytes come from the
 # image description above (not from the Rust code); the expected notes are written down here, field by field.
@@ -1384,6 +1432,7 @@ def build_fixtures():
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
     files.update(edit_cases(images))
+    files.update(api_edit_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
     files.update(convert_fixtures(images, blob))
     return files

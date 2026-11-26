@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 1,
+  "values": {
+   "dwell_ms": 400,
+   "name": "Rel2"
+  }
+ },
+ "covers": [
+  "set-in-place"
+ ],
+ "description": "The name and the dwell of channel 1 change.",
+ "name": "set_in_place",
+ "outcome": {
+  "file": "set_in_place.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

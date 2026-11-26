@@ -2,10 +2,14 @@
 // Documents are plain objects typed by the generated types of `spec/schema/`; files are `Uint8Array`; errors are
 // `RigpackError`. The radio functions (`identify`, `read`, `write`) run the Rust session core over a transport through an async
 // pump (ADR 0028): a transport sends only the bytes of a send step of the core, as a `SendFrame` only the pump makes. A
-// write takes the image as the core's input file and a live write needs `live === true`. There is no live get or set and
-// no capture.
+// write takes the image as the core's input file and a live write needs `live === true`. The edit functions (channel lists,
+// channels, settings; ADR 0030) change documents only. There is no live get or set and no capture.
 export {
   build,
+  channelLists,
+  channelsDelete,
+  channelsGet,
+  channelsSet,
   check,
   convert,
   detect,
@@ -16,14 +20,21 @@ export {
   exportDocument,
   info,
   regions,
+  settingsGet,
+  settingsSet,
 } from './api.js';
 export type {
   BuildOptions,
+  ChannelsDeleteOptions,
+  ChannelsGetOptions,
+  ChannelsSetOptions,
   CheckOptions,
   ConvertOptions,
   DumpOptions,
   ExportDocumentOptions,
   ExportOptions,
+  SettingsGetOptions,
+  SettingsSetOptions,
 } from './api.js';
 export { ERROR_KINDS, RigpackError } from './errors.js';
 export type { RigpackErrorDetails, RigpackErrorKind } from './errors.js';

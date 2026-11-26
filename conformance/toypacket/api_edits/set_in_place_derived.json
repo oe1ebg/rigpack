@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 0,
+  "values": {
+   "freq_khz": 100000
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "derived-class_bitmap"
+ ],
+ "description": "Channel 0 moves to a lower band: the band bitmaps are recomputed.",
+ "name": "set_in_place_derived",
+ "outcome": {
+  "file": "set_in_place_derived.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

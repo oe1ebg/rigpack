@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use rigpack_codec::defaults::Params;
 use rigpack_codec::diff::DiffOptions;
 use rigpack_codec::dump::{self as kit_dump, dump_json, find_region, regions_json};
+use rigpack_codec::edit_api;
 use rigpack_codec::notes::{build_json, convert_json};
 use rigpack_codec::yaml::{document_from_yaml, document_to_yaml};
 use rigpack_codec::{
@@ -121,7 +122,7 @@ pub(crate) fn set_in(
     }
 }
 
-fn kit() -> Result<&'static Kit> {
+pub(crate) fn kit() -> Result<&'static Kit> {
     kit_in(&KIT)
 }
 
@@ -323,4 +324,90 @@ pub fn to_yaml(document: &Document) -> String {
 /// The radio document of a YAML text (JSON is YAML).
 pub fn from_yaml(text: &str) -> Result<Value> {
     Ok(document_from_yaml(text)?)
+}
+
+// ---------------------------------------------------------------------------------------------- the edit functions
+
+/// The result of an edit function: its facts (a JSON object; `document` is null when the rules refused the edit) and the
+/// bytes of the edited file, which the glue hands over as `data`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edited {
+    pub facts: Value,
+    pub data: Option<Vec<u8>>,
+}
+
+/// The parsed file of a lossless document; `template` is the original file that holds its redacted secrets.
+fn document_parsed(kit: &Kit, document: &Document, template: Option<&[u8]>) -> Result<Parsed> {
+    Ok(edit_api::parsed_document(kit, document, template)?)
+}
+
+fn edited(facts: Value, bytes: Option<Vec<u8>>) -> Edited {
+    Edited { facts, data: bytes }
+}
+
+/// The lists of a pack.
+pub fn channel_lists(pack: &str) -> Result<Value> {
+    let lists = edit_api::channel_lists(kit()?, pack)?;
+    Ok(json!({"pack": pack, "lists": json_of(&lists)?}))
+}
+
+/// The live entries of a list of a lossless document, and its columns.
+pub fn channels_get(document: &Document, template: Option<&[u8]>, list: &str) -> Result<Value> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    json_of(&edit_api::channels_get(kit, &parsed, list)?)
+}
+
+/// Set fields of an entry of a list, or create it (the input is not changed).
+pub fn channels_set(
+    document: &Document,
+    template: Option<&[u8]>,
+    list: &str,
+    slot: i64,
+    values: &Value,
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let mut r = edit_api::channels_set(kit, &parsed, list, slot, values)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
+}
+
+/// Delete entries of a list (the input is not changed).
+pub fn channels_delete(
+    document: &Document,
+    template: Option<&[u8]>,
+    list: &str,
+    slots: &[i64],
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let mut r = edit_api::channels_delete(kit, &parsed, list, slots)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
+}
+
+/// The settings of a lossless document, or one setting.
+pub fn settings_get(
+    document: &Document,
+    template: Option<&[u8]>,
+    setting: Option<&str>,
+) -> Result<Value> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    json_of(&edit_api::settings_get(kit, &parsed, setting)?)
+}
+
+/// Set a setting (the input is not changed).
+pub fn settings_set(
+    document: &Document,
+    template: Option<&[u8]>,
+    setting: &str,
+    value: &Value,
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let mut r = edit_api::settings_set(kit, &parsed, setting, value)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
 }

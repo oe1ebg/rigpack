@@ -122,7 +122,12 @@ impl Locator {
     }
 
     /// (offset, region key) of a field of `record` in the element `index` of its region.
-    fn field(&self, record: &str, index: usize, field_offset: usize) -> Option<(usize, String)> {
+    pub(crate) fn field(
+        &self,
+        record: &str,
+        index: usize,
+        field_offset: usize,
+    ) -> Option<(usize, String)> {
         let r = self.regions.iter().find(|r| r.0 == record)?;
         let idx = if r.3.is_some() { index } else { 0 };
         Some((r.2 + idx * r.4 + field_offset, r.1.clone()))

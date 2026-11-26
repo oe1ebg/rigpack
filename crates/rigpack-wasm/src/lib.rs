@@ -199,6 +199,143 @@ pub fn document_from_yaml(text: &str) -> Result<JsValue, JsValue> {
     plain(&run(api::from_yaml(text))?)
 }
 
+/// The optional `template` argument of an edit function: a `Uint8Array`, or undefined.
+fn template_of(v: &JsValue) -> Result<Option<Vec<u8>>, JsValue> {
+    if v.is_undefined() || v.is_null() {
+        Ok(None)
+    } else if v.is_instance_of::<Uint8Array>() {
+        Ok(Some(Uint8Array::new(v).to_vec()))
+    } else {
+        Err(thrown(BindError::request(
+            "template: expected a Uint8Array",
+        )))
+    }
+}
+
+/// An edit result as a plain object, the edited file (when there is one) as a `Uint8Array` under `data`.
+fn edited(e: api::Edited) -> Result<JsValue, JsValue> {
+    let out = plain(&e.facts)?;
+    if let Some(bytes) = e.data {
+        Reflect::set(
+            &out,
+            &JsValue::from_str("data"),
+            &Uint8Array::from(bytes.as_slice()),
+        )
+        .map_err(|_| thrown(BindError::internal("the result is not an object")))?;
+    }
+    Ok(out)
+}
+
+/// The `slots` argument: a list of integers.
+fn slots_of(v: Value) -> Result<Vec<i64>, JsValue> {
+    let bad = || thrown(BindError::request("slots: expected a list of integers"));
+    v.as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|s| s.as_i64().ok_or_else(bad))
+        .collect()
+}
+
+fn int_arg(v: f64, what: &str) -> Result<i64, JsValue> {
+    if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+        Ok(v as i64)
+    } else {
+        Err(thrown(BindError::request(format!(
+            "{what}: expected an integer"
+        ))))
+    }
+}
+
+/// The lists of the pack of the kit that has this id (the id selects among the packs compiled in; it supplies nothing).
+#[wasm_bindgen(js_name = channelLists)]
+pub fn channel_lists(id: &str) -> Result<JsValue, JsValue> {
+    plain(&run(api::channel_lists(id))?)
+}
+
+/// `document` is a lossless document; `template` the original file (a `Uint8Array`) or undefined.
+#[wasm_bindgen(js_name = channelsGet)]
+pub fn channels_get(document: JsValue, template: JsValue, list: &str) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    plain(&run(api::channels_get(
+        &document,
+        template.as_deref(),
+        list,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = channelsSet)]
+pub fn channels_set(
+    document: JsValue,
+    template: JsValue,
+    list: &str,
+    slot: f64,
+    values: JsValue,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let slot = int_arg(slot, "slot")?;
+    let values = value_of(values, "values")?;
+    edited(run(api::channels_set(
+        &document,
+        template.as_deref(),
+        list,
+        slot,
+        &values,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = channelsDelete)]
+pub fn channels_delete(
+    document: JsValue,
+    template: JsValue,
+    list: &str,
+    slots: JsValue,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let slots = slots_of(value_of(slots, "slots")?)?;
+    edited(run(api::channels_delete(
+        &document,
+        template.as_deref(),
+        list,
+        &slots,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = settingsGet)]
+pub fn settings_get(
+    document: JsValue,
+    template: JsValue,
+    setting: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    plain(&run(api::settings_get(
+        &document,
+        template.as_deref(),
+        setting.as_deref(),
+    ))?)
+}
+
+#[wasm_bindgen(js_name = settingsSet)]
+pub fn settings_set(
+    document: JsValue,
+    template: JsValue,
+    setting: &str,
+    value: JsValue,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let value = value_of(value, "value")?;
+    edited(run(api::settings_set(
+        &document,
+        template.as_deref(),
+        setting,
+        &value,
+    ))?)
+}
+
 /// The registered radios: `{product, radios: [{id, link}]}`.
 #[wasm_bindgen]
 pub fn radios() -> Result<JsValue, JsValue> {

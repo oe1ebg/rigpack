@@ -193,6 +193,28 @@ def test_conformance_documents_must_follow_their_schemas(tree):
     assert 'image_a_empty.lossless.json: not JSON' in text
 
 
+def test_api_edit_cases_must_follow_their_schema(tree):
+    case = tree / 'conformance' / 'toyclone' / 'api_edits' / 'set_in_place.json'
+    assert problems_of(tree) == []
+    doc = load(case)
+    doc['call']['fn'] = 'channels_move'
+    save(case, doc)
+    assert any('set_in_place.json: does not follow api_edit_case.schema.json' in x for x in problems_of(tree))
+    doc['call']['fn'] = 'channels_set'
+    doc['schema_version'] = '0.9.0'
+    save(case, doc)
+    assert any('set_in_place.json: schema_version 0.9.0 is not supported by api_edit_case.schema.json' in x
+               for x in problems_of(tree))
+
+
+def test_the_binding_api_shells_must_name_known_shells(tree):
+    path = tree / 'spec' / 'dictionary' / 'binding_api.json'
+    doc = load(path)
+    doc['functions']['channels_get']['shells'] = ['fortran']
+    save(path, doc)
+    assert any('binding_api.json: does not follow binding_api.schema.json' in x for x in problems_of(tree))
+
+
 def test_a_repository_without_conformance_or_packs_is_fine(tmp_path):
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
     shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')

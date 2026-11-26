@@ -12,6 +12,7 @@ export interface ContractArg {
 
 export interface ContractFunction {
   status: 'available' | 'planned';
+  shells?: string[];
   args: ContractArg[];
 }
 
@@ -33,5 +34,12 @@ export const jsName = (name: string): string => (name === 'export' ? 'exportDocu
 export function functionsWith(status: 'available' | 'planned'): string[] {
   return Object.entries(contract.functions)
     .filter(([, f]) => f.status === status)
+    .map(([n]) => jsName(n));
+}
+
+/** The available functions that a shell exports: those with that shell in `shells`, or with no `shells` key. */
+export function availableFor(shell: string): string[] {
+  return Object.entries(contract.functions)
+    .filter(([, f]) => f.status === 'available' && (f.shells === undefined || f.shells.includes(shell)))
     .map(([n]) => jsName(n));
 }

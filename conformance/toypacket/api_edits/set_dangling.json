@@ -1,0 +1,33 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 7,
+  "values": {
+   "members": [
+    1,
+    3,
+    9
+   ]
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "dangling-reference"
+ ],
+ "description": "The members of the list with id 7 name channel 9, which does not exist: refused.",
+ "name": "set_dangling",
+ "outcome": {
+  "findings": [
+   {
+    "code": "dangling-reference",
+    "offset": 230,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

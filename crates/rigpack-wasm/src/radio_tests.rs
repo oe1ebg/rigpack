@@ -4,9 +4,12 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use rigpack_codec::{Kit, Pack};
 use rigpack_io::{Control, DriverError, IoError};
 use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toyclone::TOYCLONE;
 use rigpack_pack_toypacket::gate::TpGate;
+use rigpack_pack_toypacket::TOYPACKET;
 use rigpack_proto::{GatePack, Parity, TransportSettings};
 use serde_json::{json, Value};
 
@@ -16,6 +19,7 @@ static RADIOS: [RadioEntry; 2] = [
     RadioEntry::of::<TcGate>(rigpack_pack_toyclone::driver::expected_identity),
     RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity),
 ];
+static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
 static ONE: [RadioEntry; 1] = [RadioEntry::of::<TcGate>(
     rigpack_pack_toyclone::driver::expected_identity,
 )];
@@ -37,19 +41,19 @@ fn kind(v: &Value) -> &str {
 #[test]
 fn registration_is_once_and_idempotent() {
     let cell = OnceLock::new();
-    assert!(radios_in(&cell).is_err());
+    assert!(radios_in(&cell, &KIT).is_err());
     register_in(&cell, "unit-product", &RADIOS).unwrap();
     register_in(&cell, "unit-product", &RADIOS).unwrap();
     assert!(register_in(&cell, "other-product", &RADIOS).is_err());
     assert!(register_in(&cell, "unit-product", &ONE).is_err());
-    let r = radios_in(&cell).unwrap();
+    let r = radios_in(&cell, &KIT).unwrap();
     assert_eq!(r["product"], "unit-product");
     assert_eq!(r["radios"].as_array().unwrap().len(), 2);
 }
 
 #[test]
 fn entries_carry_the_pack_id_and_the_link_of_the_protocol() {
-    let r = radios_in(&registered()).unwrap();
+    let r = radios_in(&registered(), &KIT).unwrap();
     let list = r["radios"].as_array().unwrap();
     assert_eq!(list[0]["id"], RADIOS[0].id());
     assert_eq!(list[0]["id"], TcGate::ID);
@@ -368,7 +372,7 @@ fn an_entry_with_a_broken_protocol_is_an_internal_error() {
     for text in ["not json", "[]", "{}"] {
         let cell = OnceLock::new();
         register_in(&cell, "unit-product", with_protocol(text)).unwrap();
-        assert!(radios_in(&cell).is_err(), "{text}");
+        assert!(radios_in(&cell, &KIT).is_err(), "{text}");
         assert!(
             RadioSession::identify_in(&cell, TcGate::ID).is_err(),
             "{text}"
@@ -515,4 +519,44 @@ fn plain_steps_have_their_plain_form() {
     }));
     assert_eq!(p.value["total"], 2);
     assert_eq!(p.value["session"], "read");
+}
+
+#[test]
+fn a_descriptor_has_the_pack_name_and_the_models_that_read_accepts() {
+    let r = radios_in(&registered(), &KIT).unwrap();
+    let list = r["radios"].as_array().unwrap();
+    assert_eq!(list[0]["name"], TOYCLONE.display_name());
+    assert_eq!(list[1]["name"], TOYPACKET.display_name());
+    for (radio, pack) in list.iter().zip([&TOYCLONE as &dyn Pack, &TOYPACKET]) {
+        let models = radio["models"].as_array().unwrap();
+        let spec: Vec<&str> = pack
+            .spec()
+            .info
+            .models
+            .iter()
+            .map(|m| m.code.as_str())
+            .collect();
+        assert!(!models.is_empty());
+        assert_eq!(
+            models
+                .iter()
+                .map(|m| m["code"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            spec
+        );
+        for m in models {
+            assert!(m["name"].as_str().is_some_and(|n| !n.is_empty()));
+            let id = radio["id"].as_str().unwrap();
+            let code = m["code"].as_str().unwrap();
+            let read = RadioSession::read_in(&registered(), id, code, None);
+            assert!(read.is_ok(), "{id} {code}: {:?}", read.err());
+        }
+    }
+}
+
+#[test]
+fn a_radio_without_a_pack_in_the_kit_is_an_internal_error() {
+    static ONLY_PACKET: Kit = Kit::new(&[&TOYPACKET]);
+    let e = radios_in(&registered(), &ONLY_PACKET).unwrap_err();
+    assert_eq!(e.kind, "internal");
 }

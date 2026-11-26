@@ -143,3 +143,16 @@ export function sessions(pack: string, scenario: string): Record<string, unknown
 export function firstSession(pack: string, scenario: string): { image?: string; expect?: string; identity?: unknown } {
   return (sessions(pack, scenario)[0]?.['driver'] ?? {}) as { image?: string; expect?: string; identity?: unknown };
 }
+
+export interface ApiEditCase {
+  pack: string;
+  name: string;
+}
+
+/** The api edit cases of the corpus (`<pack>/api_edits/<case>.json`) that the manifest lists, sorted. */
+export function apiEditCases(): ApiEditCase[] {
+  return manifest()
+    .map((key) => key.split('/'))
+    .filter((p) => p.length === 3 && p[1] === 'api_edits' && p[0] !== undefined && p[0] in PACKS && p[2]?.endsWith('.json') === true)
+    .map((p) => ({ pack: p[0] ?? '', name: (p[2] ?? '').slice(0, -'.json'.length) }));
+}

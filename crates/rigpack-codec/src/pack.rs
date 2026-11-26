@@ -369,14 +369,10 @@ impl Kit {
         f.views(parsed)
     }
 
-    /// Apply table edits (SPEC R21, ADR 0016) to a parsed file: the edits run in order on its lossless document as
-    /// one atomic step, references are renumbered, derived values are recomputed, and the bytes are built from the
-    /// edited document with the secrets of the original. The input is not changed. An invalid request is an error
-    /// that names the table; an edit that the spec's rules refuse gives findings and no bytes.
-    pub fn edit(&self, parsed: &Parsed, edits: &[Edit]) -> Result<EditOutcome> {
+    /// Where the records of a parsed file lie, for the offsets of findings.
+    pub(crate) fn locator(&self, parsed: &Parsed) -> Result<Locator> {
         let (p, f) = self.format_of(parsed)?;
         let spec = p.spec();
-        let doc = parsed.export(crate::document::ExportOptions::default())?;
         let mut views = self.views(parsed)?;
         // a format whose regions are known only at run time (a directory) names them itself
         if let Ok(regions) = f.regions(spec, parsed.bytes()) {
@@ -387,7 +383,18 @@ impl Kit {
                 v.regions = Some(regions.clone());
             }
         }
-        let loc = Locator::new(spec, &views);
+        Ok(Locator::new(spec, &views))
+    }
+
+    /// Apply table edits (SPEC R21, ADR 0016) to a parsed file: the edits run in order on its lossless document as
+    /// one atomic step, references are renumbered, derived values are recomputed, and the bytes are built from the
+    /// edited document with the secrets of the original. The input is not changed. An invalid request is an error
+    /// that names the table; an edit that the spec's rules refuse gives findings and no bytes.
+    pub fn edit(&self, parsed: &Parsed, edits: &[Edit]) -> Result<EditOutcome> {
+        let (p, _) = self.format_of(parsed)?;
+        let spec = p.spec();
+        let doc = parsed.export(crate::document::ExportOptions::default())?;
+        let loc = self.locator(parsed)?;
         let mut engine = Engine::new(spec, doc, &loc);
         for e in edits {
             engine.apply(e)?;

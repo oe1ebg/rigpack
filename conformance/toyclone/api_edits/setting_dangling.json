@@ -1,0 +1,29 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "settings_set",
+  "setting": "scan_list",
+  "value": [
+   0,
+   1,
+   99
+  ]
+ },
+ "covers": [
+  "dangling-reference"
+ ],
+ "description": "A scan list that names slot 99, which is not live, is refused.",
+ "name": "setting_dangling",
+ "outcome": {
+  "findings": [
+   {
+    "code": "dangling-reference",
+    "offset": 55,
+    "region": "tc_image.settings",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

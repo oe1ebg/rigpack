@@ -176,6 +176,8 @@ def check_conformance(root, schemas, registry, versions, problems):
             schema_name = 'findings.schema.json'
         elif p.parent.name == 'normalisation':
             schema_name = 'normalisation_case.schema.json'
+        elif p.parent.name == 'api_edits':
+            schema_name = 'api_edit_case.schema.json'
         elif p.name.endswith(('.plain.json', '.lossless.json')):
             schema_name = 'document.schema.json'
         if schema_name is None:

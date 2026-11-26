@@ -79,6 +79,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/fields.schema.json"),
     ),
     (
+        "api_edit_case.schema.json",
+        include_str!("../../../spec/schema/api_edit_case.schema.json"),
+    ),
+    (
         "edit_case.schema.json",
         include_str!("../../../spec/schema/edit_case.schema.json"),
     ),
@@ -337,6 +341,9 @@ mod tests {
         let mut bad = d.clone();
         bad["functions"]["detect"]["status"] = json!("soon");
         assert!(validate("binding_api.schema.json", &bad, "x").is_err());
+        let mut bad = d.clone();
+        bad["functions"]["detect"]["shells"] = json!(["fortran"]);
+        assert!(validate("binding_api.schema.json", &bad, "x").is_err());
     }
 
     #[test]
@@ -358,22 +365,38 @@ mod tests {
         ] {
             assert_eq!(f[n]["status"], "available", "{n}");
         }
-        for n in [
-            "spec_version",
-            "dict_lookup",
-            "dict_search",
-            "command_describe",
+        let edit_api = [
             "channel_lists",
             "channels_get",
             "channels_set",
             "channels_delete",
             "settings_get",
             "settings_set",
+        ];
+        for n in edit_api {
+            assert_eq!(f[n]["status"], "available", "{n}");
+            assert_eq!(f[n]["shells"], json!(["wasm", "js"]), "{n}");
+        }
+        for n in [
+            "spec_version",
+            "dict_lookup",
+            "dict_search",
+            "command_describe",
             "classify_ports",
             "link_settings",
         ] {
             assert_eq!(f[n]["status"], "planned", "{n}");
+            assert!(f[n].get("shells").is_none(), "{n}");
         }
+        let status = |s: &str| {
+            f.as_object()
+                .unwrap()
+                .values()
+                .filter(|x| x["status"] == s)
+                .count()
+        };
+        assert_eq!(status("available"), 17);
+        assert_eq!(status("planned"), 6);
         assert_eq!(f.as_object().unwrap().len(), 23);
     }
 
