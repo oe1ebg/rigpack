@@ -218,7 +218,7 @@ shell-layer seed (R12, channels and settings get/set).
 The result and binding-API schemas of jayt, generalised (SPEC R3, R12), and the structure of its command line (SPEC
 R13). Part 1 of K3 is the schemas and the binding API dictionary; part 2 is the CLI library `rigpack-cli` with the file
 subcommands; part 3 is its radio subcommands `ports`, `read`, `write` and `capture decode`; part 4 is its MCP server (five
-files); part 5 is the Python binding `rigpack-py` with the test product's wheel (29 files); part 6a is the WebAssembly binding `rigpack-wasm`, the first pnpm workspace and the file API of the package `rigpack-js` (29 files of `jayt-wasm`, `jayt-js` and the workspace root). The radio layer of the JavaScript package and the UI follow.
+files); part 5 is the Python binding `rigpack-py` with the test product's wheel (29 files); part 6a is the WebAssembly binding `rigpack-wasm`, the first pnpm workspace and the file API of the package `rigpack-js` (29 files of `jayt-wasm`, `jayt-js` and the workspace root). Part 7 is the release part (R17, ADR 0029): four files of jayt at `a781aa1`, through the seed-source input. The radio layer of the JavaScript package and the UI follow.
 
 - **Source:** jayt at commit `a781aa1`.
 - **Method:** the factory's seed-source input, read-only: read-only copies of the jayt files at that commit (nine
@@ -316,9 +316,16 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 | `packages/jayt-js/tests/unit/contract.test.ts` | `packages/rigpack-js/tests/unit/contract.test.ts` | The contract checks against `binding_api.json`: the available functions are exported, the planned ones and the machine members are not, and the option-name table is the dictionary's. |
 | `packages/jayt-js/tests/unit/errors.test.ts` | `packages/rigpack-js/tests/unit/errors.test.ts` | The error kinds and the mapping of what the module throws. |
 | `packages/jayt-js/tests/unit/wasmPackages.test.ts` | `packages/rigpack-js/tests/unit/wasmPackage.test.ts` | The one built package: the glue exposes the eleven functions and the init plumbing and declares no class. |
+| `tools/release.py` | `tools/release.py` | Only the five commands bump, check, notes, source-archive and checksums. The version places are the kit's four files and their lock entries; the archive is a deterministic `git archive` of a tag with a fixed gzip header; the product paths of the seed are gone. |
+| `tools/tests/test_release.py` | `tools/tests/test_release.py`, `tools/tests/test_release_workflow.py` | New tests over temporary git repositories, with a PyYAML lint of the staged workflow whose command set comes from the tool itself. |
+| `docs/RELEASING.md` | `docs/RELEASING.md` | A kit release: a draft with a source archive and checksums; the test product is built as workflow artifacts only; no package registry, no notices. |
+| `.github/workflows/release.yml` | `tools/release/release.yml` | Staged outside the protected folder: one Linux proof build of the test product, one release job with write access that attaches only the source archive and `SHA256SUMS`; the pins are checked by `tools/check_action_pins.py`. |
 
 ### Left out
 
+- The release part (part 7): the seed's `archive`, `desktop-assets` and `npm-retarget` commands, the notices job and
+  `THIRD-PARTY-NOTICES`, the desktop bundles, the web viewer, the three-OS build matrix, the manual npm publish job and
+  `workflow_dispatch`, `download-artifact`, the sdist note, and the product name and the `jayt-py` version paths.
 - The webserial and node-serial transports and the `serialport` peer of the seed's JavaScript package (5e2), playwright and
   the browser test tier (5e2). They came with ADR 0028 step 2: see the radio layer below.
 - The machines and action records of the seed's JavaScript package and its capture and driver modules: JavaScript gets no

@@ -9,6 +9,10 @@ default:
 ci *ARGS:
     tools/ci.sh {{ARGS}}
 
+# bump the workspace version and write the CHANGELOG section (commits nothing; see docs/RELEASING.md)
+release-bump VERSION *ARGS:
+    uv run tools/release.py bump {{VERSION}} {{ARGS}}
+
 # schemas, pack dictionaries and conformance documents (R3); needs the uv dev group (jsonschema)
 spec:
     uv run --group dev tools/spec_check.py

@@ -127,6 +127,12 @@ configuration exists for it.
   process over the conformance fixtures, with `HOME`, `XDG_DATA_HOME` and `APPDATA` pointing at a temporary folder.
   Radio tests use no port.
 
+## Releases
+
+`uv run tools/release.py bump X.Y.Z` (`just release-bump X.Y.Z`) sets the one workspace version and writes the CHANGELOG
+section; the owner signs the commit and the tag. The flow, the staged workflow in `tools/release/` and the undo are in
+[RELEASING.md](RELEASING.md).
+
 ## What runs where
 
 - GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.

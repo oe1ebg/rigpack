@@ -40,3 +40,27 @@ def test_the_repository_workflows_pass():
     root = pathlib.Path(__file__).resolve().parents[2]
     for path in sorted((root / '.github').rglob('*.yml')):
         assert pins.check(path) == [], path
+
+
+def test_the_staged_workflow_passes():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    staged = sorted((root / 'tools' / 'release').glob('*.yml'))
+    assert staged
+    for path in staged:
+        assert pins.check(path) == [], path
+    assert set(staged) <= set(pins.workflow_files(root))
+
+
+def test_main_reports_a_bad_pin_in_a_staged_file(tmp_path, capsys):
+    staged = tmp_path / 'tools' / 'release'
+    staged.mkdir(parents=True)
+    (staged / 'x.yml').write_text('      - uses: actions/checkout@v4\n', encoding='utf-8')
+    assert pins.main(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert str(pathlib.Path('tools') / 'release' / 'x.yml') in out
+    assert 'action pins: 1 problem(s)' in out
+
+
+def test_main_passes_on_the_real_checkout(capsys):
+    assert pins.main() == 0
+    assert 'action pins: 0 problem(s)' in capsys.readouterr().out

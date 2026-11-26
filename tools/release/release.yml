@@ -1,0 +1,103 @@
+# Release workflow of the kit (SPEC R17, ADR 0029, docs/RELEASING.md). STAGED here, outside the protected .github/ folder,
+# so that it is tested (tools/tests/test_release_workflow.py) and its pins are checked (tools/check_action_pins.py).
+# The coordinator's interactive PR copies this file to .github/workflows/release.yml; the owner approves that PR and adds
+# actions/upload-artifact and actions/setup-node to the actions allowlist.
+#
+# A pushed tag vX.Y.Z (signed by the owner) is checked, the test product is built once on Linux as proof (workflow
+# artifacts only, never attached to a release), and a DRAFT release gets notes, a source archive and SHA256SUMS.
+# The owner publishes the draft by hand. No secret, no signing key, no registry upload.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - run: uv run tools/release.py check "${GITHUB_REF_NAME}"
+  testkit:
+    # Proof that the tag builds every artefact of the test product. Linux only; the artefacts stay workflow artifacts.
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - run: uv run tools/install_dev_tools.py
+      - run: pnpm install --frozen-lockfile
+      - name: wheel (abi3, no fake radios)
+        run: uv run --project products/testkit/py maturin build --release -m products/testkit/py/Cargo.toml --out dist/wheel
+      - name: wheel imports on Python 3.9 and 3.12
+        run: |
+          for py in 3.9 3.12; do
+            uv run --isolated --no-project --python "$py" --with dist/wheel/*.whl python -c "import rigpack_testkit"
+          done
+      - name: npm tarball
+        run: |
+          pnpm --filter rigpack-js run build
+          mkdir -p dist/npm
+          pnpm --filter rigpack-js pack --pack-destination "$GITHUB_WORKSPACE/dist/npm"
+      - name: command line and MCP binary
+        run: |
+          cargo build --release --locked -p rigpack-testkit-cli
+          mkdir -p dist/cli
+          cp target/release/rigpack-testkit dist/cli/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkit-wheel
+          path: dist/wheel/*.whl
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkit-npm
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testkit-cli
+          path: dist/cli/rigpack-testkit
+          if-no-files-found: error
+  release:
+    # The only job with write access. It attaches the source archive and SHA256SUMS only, never the test product.
+    needs: [check, testkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          uv run tools/release.py source-archive "${GITHUB_REF_NAME}" --out "$RUNNER_TEMP/release"
+          uv run tools/release.py checksums "$RUNNER_TEMP/release"
+          uv run tools/release.py notes "${GITHUB_REF_NAME}" > "$RUNNER_TEMP/notes.md"
+          gh release create "${GITHUB_REF_NAME}" "$RUNNER_TEMP/release/rigpack-${GITHUB_REF_NAME}.tar.gz" "$RUNNER_TEMP/release/SHA256SUMS" --draft --verify-tag --title "${GITHUB_REF_NAME}" --notes-file "$RUNNER_TEMP/notes.md"

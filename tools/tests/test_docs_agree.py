@@ -451,3 +451,9 @@ def test_one_session_core_with_run_session_as_native_pump():
         assert 'the one session core' in text, rel
         assert 'run_session' in text and 'native pump' in text, rel
         assert 'no second loop' in text, rel
+
+
+def test_adr_0029_is_accepted_in_the_file_and_the_index():
+    assert read('docs/adr/0029-releases.md').startswith('# 0029. Releases of the kit\n\n**Status:** accepted')
+    row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [0029]'))
+    assert '| accepted |' in row
