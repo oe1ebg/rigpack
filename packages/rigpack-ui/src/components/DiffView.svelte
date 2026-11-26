@@ -1,0 +1,62 @@
+<script lang="ts">
+  import { describeDiff } from '../logic/diffView.js';
+  import type { Platform } from '../logic/platform.js';
+  import type { Session, SessionState } from '../logic/session.js';
+
+  interface Props {
+    st: SessionState;
+    session: Session;
+    platform: Platform;
+  }
+  let { st, session, platform }: Props = $props();
+
+  const view = $derived(describeDiff(st.diff));
+</script>
+
+<section>
+  <h2>Compare</h2>
+  {#if st.source?.kind !== 'file'}
+    <p class="muted">The comparison needs a codeplug file. Open one first.</p>
+  {:else}
+    <div class="row">
+      <button type="button" class="primary" onclick={() => session.openSecondWith(platform)}>Compare with another file…</button>
+      <button type="button" onclick={() => session.diffWithBuilt(st.inputReport?.ok === false)} disabled={!st.dirty}>Compare with the file built from my edits</button>
+    </div>
+
+    {#if st.diff}
+      <h3>{st.diffLabel}</h3>
+      <p class={`verdict ${view.differs ? 'warning' : 'ok'}`}>{view.headline}</p>
+      {#if view.skipped}<p class="muted">Bytes not compared: {view.skipped}</p>{/if}
+
+      {#if view.named.length > 0}
+        <h4>Values that differ</h4>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Value</th><th>Old</th><th>New</th></tr></thead>
+            <tbody>
+              {#each view.named as d, i (i)}
+                <tr><td><code>{d.path}</code></td><td>{d.old}</td><td>{d.new}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+
+      {#if view.ranges.length > 0}
+        <h4>Byte ranges no value explains</h4>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Offset</th><th class="num">Length</th><th>Region</th></tr></thead>
+            <tbody>
+              {#each view.ranges as r, i (i)}
+                <tr><td><code>{r.offset}</code></td><td class="num">{r.length}</td><td>{r.region}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    {:else}
+      <p class="muted">Pick a second file to compare with <strong>{st.source.name}</strong>.</p>
+    {/if}
+  {/if}
+</section>

@@ -417,3 +417,88 @@ real radio came over, and the tests run against the synthetic fixtures only.
 - Every radio list, setting, enum, layout and model name of the seed.
 - The Python, CLI and MCP functions: the six functions are `available` for the shells `wasm` and `js` only (the `shells`
   key of the dictionary) and are planned for Python, the CLI and the MCP server after K4.
+
+### UI shell (ADR 0030, delivery step 2)
+
+The 64 files of `packages/ui` of jayt at commit `a781aa1`, read-only through the seed-source input. No history was
+copied. The files named "copied" were read for radio facts first and then taken over with only imports and names
+adapted; the "generalised" ones keep their shape and take what they show from the API object (the functions of
+rigpack-js, handed in by the host) and a neutral Platform. rigpack-ui imports types only from rigpack-js, loads no
+module itself and has no write to a radio. Lists, columns, enums, radios and models come from the API object at run
+time; the test data are the synthetic conformance files and made-up values in the unit fakes.
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `packages/ui/README.md` | `packages/rigpack-ui/README.md` | Rewritten. |
+| `packages/ui/eslint.config.js` | `packages/rigpack-ui/eslint.config.js` | Adapted. |
+| `packages/ui/package.json` | `packages/rigpack-ui/package.json` | Adapted: name, peer dependency on rigpack-js, no menu generator, no e2e script. |
+| `packages/ui/src/App.svelte` | `packages/rigpack-ui/src/App.svelte` | Generalised: the API object and the Platform are props; findings come first; no convert tab; the radio tab is the read panel. |
+| `packages/ui/src/app.css` | `packages/rigpack-ui/src/app.css` | Copied; adapted names only. |
+| `packages/ui/src/browserPlatform.ts` | none (left out) | Left out: the products own their hosts and their Platform. |
+| `packages/ui/src/bytemap.ts` | `packages/rigpack-ui/src/logic/bytemap.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/channels.ts` | `packages/rigpack-ui/src/logic/channels.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/components/BytesView.svelte` | `packages/rigpack-ui/src/components/BytesView.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/ChannelGrid.svelte` | `packages/rigpack-ui/src/components/ChannelGrid.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/ConvertPanel.svelte` | none (left out) | Left out: conversion between radios is not a function of the shell. |
+| `packages/ui/src/components/DiffView.svelte` | `packages/rigpack-ui/src/components/DiffView.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/ExportImport.svelte` | `packages/rigpack-ui/src/components/ExportImport.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/FileBar.svelte` | `packages/rigpack-ui/src/components/FileBar.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/FindingsTable.svelte` | `packages/rigpack-ui/src/components/FindingsTable.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/Overview.svelte` | `packages/rigpack-ui/src/components/Overview.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/RadioPanel.svelte` | `packages/rigpack-ui/src/components/RadioPanel.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/components/SettingsForm.svelte` | `packages/rigpack-ui/src/components/SettingsForm.svelte` | Copied or generalised as ADR 0030 section 7 says; the data it shows comes from the API object. |
+| `packages/ui/src/diffView.ts` | `packages/rigpack-ui/src/logic/diffView.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/doc.ts` | `packages/rigpack-ui/src/logic/doc.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/env.d.ts` | `packages/rigpack-ui/src/env.d.ts` | Copied. |
+| `packages/ui/src/errors.ts` | `packages/rigpack-ui/src/logic/errors.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/fileNames.ts` | `packages/rigpack-ui/src/logic/fileNames.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/findings.ts` | `packages/rigpack-ui/src/logic/findings.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/format.ts` | `packages/rigpack-ui/src/logic/format.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/index.ts` | `packages/rigpack-ui/src/index.ts` | `mount` takes the API object and the Platform. |
+| `packages/ui/src/logic.ts` | `packages/rigpack-ui/src/logic/index.ts` | The logic entry (`rigpack-ui/logic`). |
+| `packages/ui/src/platform.ts` | `packages/rigpack-ui/src/logic/platform.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/radio.ts` | `packages/rigpack-ui/src/logic/radio.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/session.ts` | `packages/rigpack-ui/src/logic/session.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/settingsForm.ts` | `packages/rigpack-ui/src/logic/settingsForm.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/src/store.ts` | `packages/rigpack-ui/src/logic/store.ts` | Logic module of the shell, copied or generalised as ADR 0030 section 7 says; imports and names adapted, no real-radio fact. |
+| `packages/ui/tests/integration/app.compare.component.test.ts` | `packages/rigpack-ui/tests/integration/flows.component.test.ts` | Rewritten over rigpack-js built from the test product. |
+| `packages/ui/tests/integration/app.files.component.test.ts` | `packages/rigpack-ui/tests/integration/flows.component.test.ts` | Rewritten over the step 1 edit cases of both synthetic packs. |
+| `packages/ui/tests/integration/app.radio.component.test.ts` | `packages/rigpack-ui/tests/integration/flows.component.test.ts` | Rewritten over the fake radios of the test module. |
+| `packages/ui/tests/integration/componentHarness.ts` | `packages/rigpack-ui/tests/integration/support.ts` | Rewritten: the real API object and an in-memory Platform. |
+| `packages/ui/tests/integration/flow.test.ts` | `packages/rigpack-ui/tests/integration/session.test.ts` | Rewritten over the edit cases of both synthetic packs. |
+| `packages/ui/tests/integration/radioplan.test.ts` | none (left out) | Left out with the radio plan. |
+| `packages/ui/tests/integration/radioread.test.ts` | `packages/rigpack-ui/tests/integration/flows.component.test.ts` | Rewritten as the read flow over the fake radios. |
+| `packages/ui/tests/integration/writeflow.test.ts` | none (left out) | Left out with the write flow. |
+| `packages/ui/tests/support/conformance.ts` | `packages/rigpack-ui/tests/integration/support.ts` | Rewritten: the conformance helpers live in the integration support module. |
+| `packages/ui/tests/support/samples.ts` | `packages/rigpack-ui/tests/unit/support.ts` | Replaced by made-up fakes; no sample of a real radio. |
+| `packages/ui/tests/support/writeHost.ts` | none (left out) | Left out: the write test host. |
+| `packages/ui/tests/unit/App.component.test.ts` | `packages/rigpack-ui/tests/unit/App.component.test.ts` | Rewritten over the fake API object. |
+| `packages/ui/tests/unit/BytesView.component.test.ts` | `packages/rigpack-ui/tests/unit/BytesView.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/ChannelGrid.component.test.ts` | `packages/rigpack-ui/tests/unit/ChannelGrid.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/ConvertPanel.component.test.ts` | none (left out) | Left out with ConvertPanel. |
+| `packages/ui/tests/unit/DiffView.component.test.ts` | `packages/rigpack-ui/tests/unit/DiffView.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/ExportImport.component.test.ts` | `packages/rigpack-ui/tests/unit/ExportImport.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/FileBar.component.test.ts` | `packages/rigpack-ui/tests/unit/FileBar.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/FindingsTable.component.test.ts` | `packages/rigpack-ui/tests/unit/FindingsTable.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/Overview.component.test.ts` | `packages/rigpack-ui/tests/unit/Overview.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/RadioPanel.component.test.ts` | `packages/rigpack-ui/tests/unit/RadioPanel.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/SettingsForm.component.test.ts` | `packages/rigpack-ui/tests/unit/SettingsForm.component.test.ts` | Rewritten over the fake API object with made-up values. |
+| `packages/ui/tests/unit/component-support.ts` | `packages/rigpack-ui/tests/unit/component-support.ts` | Rewritten over the fake API object. |
+| `packages/ui/tests/unit/genMenu.test.ts` | none (left out) | Left out with the menu generator. |
+| `packages/ui/tests/unit/models.test.ts` | none (left out) | Left out: it tests the model data of real radios. |
+| `packages/ui/tests/unit/radio.test.ts` | `packages/rigpack-ui/tests/unit/radio.test.ts` | Rewritten for the read-only radio logic. |
+| `packages/ui/tests/unit/radiostate.test.ts` | `packages/rigpack-ui/tests/unit/radio.test.ts` | Folded into the radio logic test; no read plan. |
+| `packages/ui/tests/unit/session.test.ts` | `packages/rigpack-ui/tests/unit/session.test.ts` | Rewritten over the fake API object. |
+| `packages/ui/tests/unit/small.test.ts` | `packages/rigpack-ui/tests/unit/format.test.ts`, `packages/rigpack-ui/tests/unit/errors.test.ts`, `packages/rigpack-ui/tests/unit/fileNames.test.ts`, `packages/rigpack-ui/tests/unit/findings.test.ts`, `packages/rigpack-ui/tests/unit/doc.test.ts`, `packages/rigpack-ui/tests/unit/store.test.ts` | Split into one test file per logic module. |
+| `packages/ui/tests/unit/writeflow.test.ts` | none (left out) | Left out with the write flow. |
+| `packages/ui/tsconfig.json` | `packages/rigpack-ui/tsconfig.json` | Adapted. |
+| `packages/ui/vitest.config.ts` | `packages/rigpack-ui/vitest.config.ts` | Adapted: coverage to `coverage/ui/`. |
+
+#### Left out of the UI shell
+
+- ConvertPanel and its test: conversion between radios is not a function of the shell.
+- The menu generator and its test: the settings form is built from `settingsGet` at run time.
+- writeflow, radioplan and the write test host, with their tests: the shell has no write call, no live flag and no write plan.
+- The browser Platform: the products own their hosts and their Platform.
+- The e2e folder and the web app: Playwright and the end-to-end harness follow in step 3.
+- The model names, read plans, extra keys, command-set options and baud rates of the seed: they come from the descriptors of `radios()` and from the link of a descriptor.

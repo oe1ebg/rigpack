@@ -1,0 +1,454 @@
+// The session: the state of the open file and the operations of the UI on it. Everything that changes the document goes through
+// the edit functions of the API object (`channelsSet`, `channelsDelete`, `settingsSet`); the session keeps their results, the undo
+// history and the findings. Nothing here talks to a radio, a file system or a dialog: the Platform does.
+import type {
+  BuildResult,
+  ChannelList,
+  ChannelsGetResult,
+  CheckReport,
+  Detected,
+  DiffReport,
+  Info,
+  RegionInfo,
+  RigpackDocument,
+  SettingsGetResult,
+} from 'rigpack-js';
+import { byteMapOf } from './bytemap.js';
+import type { ByteMap } from './bytemap.js';
+import { looksLikeDocument, packOf } from './doc.js';
+import { attempt } from './errors.js';
+import type { Outcome } from './errors.js';
+import { bytesLookLikeText, documentName, editedName, extensionOf, stemOf } from './fileNames.js';
+import type { OpenedFile, Platform, RigpackApi } from './platform.js';
+import { writable } from './store.js';
+import type { Readable } from './store.js';
+
+export interface SourceFile {
+  name: string;
+  bytes: Uint8Array;
+  /** The detection of a binary file; `null` for a document (JSON or YAML text). */
+  detected: Detected | null;
+  kind: 'file' | 'document';
+}
+
+export interface BuiltFile {
+  name: string;
+  result: BuildResult;
+  data: Uint8Array;
+}
+
+export interface SessionState {
+  source: SourceFile | null;
+  /** The facts of the opened file (`info`); `null` for a document or when `info` refused. */
+  info: Info | null;
+  /** The working document: what the views show and the edits change. */
+  document: RigpackDocument | null;
+  /** The check of the opened input (file or document), shown first. */
+  inputReport: CheckReport | null;
+  /** The check of the working document; the same as `inputReport` until the first edit. */
+  report: CheckReport | null;
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** What the edits did, newest last. */
+  log: string[];
+  error: string | null;
+  /** The second file of the diff view. */
+  second: SourceFile | null;
+  diff: DiffReport | null;
+  /** What the diff compares: a short text for its header. */
+  diffLabel: string;
+  built: BuiltFile | null;
+}
+
+const EMPTY: SessionState = {
+  source: null,
+  info: null,
+  document: null,
+  inputReport: null,
+  report: null,
+  dirty: false,
+  canUndo: false,
+  canRedo: false,
+  log: [],
+  error: null,
+  second: null,
+  diff: null,
+  diffLabel: '',
+  built: null,
+};
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8');
+
+/** The bytes of a document as JSON text. Copied into the global Uint8Array: under jsdom the encoder answers an array of another realm. */
+export function documentBytes(doc: RigpackDocument): Uint8Array {
+  return new Uint8Array(encoder.encode(JSON.stringify(doc)));
+}
+
+interface Loaded {
+  source: SourceFile;
+  document: RigpackDocument;
+  report: CheckReport;
+  info: Info | null;
+}
+
+/** Detect by content: a binary file of a known format, or else text that is a radio document. */
+export function loadSource(api: RigpackApi, name: string, bytes: Uint8Array): Outcome<Loaded> {
+  const detected = attempt(() => api.detect(bytes));
+  if (detected.ok) {
+    const report = attempt(() => api.check(bytes));
+    if (!report.ok) return report;
+    const doc = attempt(() => api.exportDocument(bytes, { lossless: true }));
+    if (!doc.ok) return doc;
+    const info = attempt(() => api.info(bytes));
+    return {
+      ok: true,
+      value: {
+        source: { name, bytes, detected: detected.value, kind: 'file' },
+        document: doc.value,
+        report: report.value,
+        info: info.ok ? info.value : null,
+      },
+    };
+  }
+  if (bytesLookLikeText(bytes)) {
+    const doc = attempt(() => {
+      const d = api.documentFromYaml(decoder.decode(bytes));
+      if (!looksLikeDocument(d)) throw new Error('the text is not a radio document');
+      return d;
+    });
+    if (doc.ok) {
+      const report = attempt(() => api.check(bytes));
+      if (!report.ok) return report;
+      return { ok: true, value: { source: { name, bytes, detected: null, kind: 'document' }, document: doc.value, report: report.value, info: null } };
+    }
+    return { ok: false, error: `not a known file (${detected.error}) and not a radio document (${doc.error})` };
+  }
+  return detected;
+}
+
+export class Session implements Readable<SessionState> {
+  private readonly store = writable<SessionState>(EMPTY);
+  private undoStack: RigpackDocument[] = [];
+  private redoStack: RigpackDocument[] = [];
+  private regionCache: { bytes: Uint8Array; map: ByteMap } | null = null;
+
+  subscribe = this.store.subscribe.bind(this.store);
+
+  constructor(private readonly api: RigpackApi) {}
+
+  get state(): SessionState {
+    return this.store.get();
+  }
+
+  private patch(p: Partial<SessionState>): void {
+    this.store.set({ ...this.store.get(), ...p });
+  }
+
+  private fail(error: string): false {
+    this.patch({ error });
+    return false;
+  }
+
+  clearError(): void {
+    this.patch({ error: null });
+  }
+
+  /** The working document; throws when nothing is open (a programming error of the caller). */
+  private doc(): RigpackDocument {
+    const d = this.state.document;
+    if (!d) throw new Error('no file is open');
+    return d;
+  }
+
+  /** The original file that holds what a document redacts: passed as `template` to the edit and build functions. */
+  private template(): { template: Uint8Array } | Record<string, never> {
+    const s = this.state.source;
+    return s && s.kind === 'file' ? { template: s.bytes } : {};
+  }
+
+  // --- open -------------------------------------------------------------------------------------------------------
+
+  /** Open bytes: the format is found by content; `check` runs first and its findings are state. A failure keeps the open document. */
+  open(name: string, bytes: Uint8Array): boolean {
+    const loaded = loadSource(this.api, name, bytes);
+    if (!loaded.ok) return this.fail(`${name}: ${loaded.error}`);
+    this.undoStack = [];
+    this.redoStack = [];
+    this.regionCache = null;
+    this.store.set({
+      ...EMPTY,
+      source: loaded.value.source,
+      info: loaded.value.info,
+      document: loaded.value.document,
+      inputReport: loaded.value.report,
+      report: loaded.value.report,
+    });
+    return true;
+  }
+
+  /** Ask the Platform for a file and open it; a cancelled dialog leaves everything as it is. */
+  async openWith(platform: Platform): Promise<boolean> {
+    const file = await platform.openFile();
+    if (!file) return false;
+    return this.open(file.name, file.bytes);
+  }
+
+  close(): void {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.regionCache = null;
+    this.store.set(EMPTY);
+  }
+
+  /** Throw away the edits: the document is exported again from the opened file. */
+  revert(): boolean {
+    const s = this.state.source;
+    if (!s) return false;
+    return this.open(s.name, s.bytes);
+  }
+
+  // --- edits (always through the edit functions) -----------------------------------------------------------------------
+
+  private commit(next: RigpackDocument, line: string): void {
+    const previous = this.doc();
+    this.undoStack.push(previous);
+    this.redoStack = [];
+    const report = attempt(() => this.api.check(documentBytes(next)));
+    this.patch({
+      document: next,
+      report: report.ok ? report.value : this.state.report,
+      dirty: true,
+      canUndo: true,
+      canRedo: false,
+      log: [...this.state.log, line],
+      error: null,
+      built: null,
+    });
+  }
+
+  /** The lists of the working document's pack that can be edited: how an entry is addressed, whether it can be created or removed. */
+  lists(): ChannelList[] {
+    const doc = this.state.document;
+    const pack = doc ? packOf(doc) : undefined;
+    if (pack === undefined) return [];
+    const r = attempt(() => this.api.channelLists(pack));
+    return r.ok ? r.value.lists : [];
+  }
+
+  /** The current entries of a list and its columns, from the working document. */
+  channels(list: string): Outcome<ChannelsGetResult> {
+    const doc = this.state.document;
+    if (!doc) return { ok: false, error: 'no file is open' };
+    return attempt(() => this.api.channelsGet(doc, list, this.template()));
+  }
+
+  /** Set fields of the entry at `slot` of a list. A refusal (findings or an error) is shown and leaves the document unchanged. */
+  setChannel(list: string, slot: number, values: Record<string, unknown>): boolean {
+    const r = attempt(() => this.api.channelsSet(this.doc(), list, slot, values, this.template()));
+    if (!r.ok) return this.fail(r.error);
+    if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
+    const what = r.value.created ? `created ${list} slot ${slot}` : `${list} slot ${slot}: ${r.value.changed.join(', ') || 'nothing changed'}`;
+    if (!r.value.created && r.value.changed.length === 0) {
+      this.patch({ error: null });
+      return true;
+    }
+    this.commit(r.value.document, what);
+    return true;
+  }
+
+  deleteChannels(list: string, slots: number[]): boolean {
+    const r = attempt(() => this.api.channelsDelete(this.doc(), list, slots, this.template()));
+    if (!r.ok) return this.fail(r.error);
+    if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
+    if (r.value.removed === 0) return this.fail(`no entry in ${list} slot ${slots.join(', ')}`);
+    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`);
+    return true;
+  }
+
+  /** The settings of the working document with their field data and values. */
+  settings(): Outcome<SettingsGetResult> {
+    const doc = this.state.document;
+    if (!doc) return { ok: false, error: 'no file is open' };
+    return attempt(() => this.api.settingsGet(doc, this.template()));
+  }
+
+  setSetting(key: string, value: unknown): boolean {
+    const r = attempt(() => this.api.settingsSet(this.doc(), key, value, this.template()));
+    if (!r.ok) return this.fail(r.error);
+    if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
+    if (JSON.stringify(r.value.old) === JSON.stringify(r.value.new)) {
+      this.patch({ error: null });
+      return true;
+    }
+    this.commit(r.value.document, `setting ${key}: ${JSON.stringify(r.value.old)} → ${JSON.stringify(r.value.new)}`);
+    return true;
+  }
+
+  undo(): boolean {
+    const prev = this.undoStack.pop();
+    if (!prev) return false;
+    this.redoStack.push(this.doc());
+    this.restore(prev, 'undone');
+    return true;
+  }
+
+  redo(): boolean {
+    const next = this.redoStack.pop();
+    if (!next) return false;
+    this.undoStack.push(this.doc());
+    this.restore(next, 'redone');
+    return true;
+  }
+
+  private restore(doc: RigpackDocument, verb: string): void {
+    const report = attempt(() => this.api.check(documentBytes(doc)));
+    this.patch({
+      document: doc,
+      report: report.ok ? report.value : this.state.report,
+      dirty: this.undoStack.length > 0,
+      canUndo: this.undoStack.length > 0,
+      canRedo: this.redoStack.length > 0,
+      log: [...this.state.log, `edit ${verb}`],
+      error: null,
+      built: null,
+    });
+  }
+
+  // --- export / import ----------------------------------------------------------------------------------------------
+
+  /** The text of the working (lossless) document as JSON or YAML. */
+  documentText(format: 'json' | 'yaml'): Outcome<string> {
+    const doc = this.state.document;
+    if (!doc) return { ok: false, error: 'no file is open' };
+    if (format === 'json') return { ok: true, value: `${JSON.stringify(doc, null, 2)}\n` };
+    return attempt(() => this.api.documentToYaml(doc));
+  }
+
+  async saveDocument(platform: Platform, format: 'json' | 'yaml'): Promise<boolean> {
+    const text = this.documentText(format);
+    if (!text.ok) return this.fail(text.error);
+    const base = this.state.source?.name ?? 'radio';
+    await platform.saveFile({ data: text.value, suggestedName: documentName(base, format) });
+    return true;
+  }
+
+  /** Build a document given as JSON or YAML text and open the result like a file; a refusal keeps the open document. */
+  importText(text: string, name: string): boolean {
+    const doc = attempt(() => this.api.documentFromYaml(text));
+    if (!doc.ok) return this.fail(`${name}: ${doc.error}`);
+    const built = attempt(() => this.api.build(doc.value, this.template()));
+    if (!built.ok) return this.fail(`${name}: ${built.error}`);
+    const source = this.state.source;
+    const ext = source && source.kind === 'file' ? extensionOf(source.name) : '';
+    return this.open(`${stemOf(name)}${ext}`, built.value.data);
+  }
+
+  async importWith(platform: Platform): Promise<boolean> {
+    const file = await platform.openFile();
+    if (!file) return false;
+    return this.importFile(file);
+  }
+
+  importFile(file: OpenedFile): boolean {
+    return this.importText(decoder.decode(file.bytes), file.name);
+  }
+
+  // --- build --------------------------------------------------------------------------------------------------------
+
+  /** Build a file from the working document, over the opened file (it supplies what a document lacks). The core refuses a built file with errors unless `force`. */
+  build(options: { force?: boolean } = {}): Outcome<BuiltFile> {
+    const doc = this.state.document;
+    const source = this.state.source;
+    if (!doc || !source) return this.failOutcome('no file is open');
+    const r = attempt(() => this.api.build(doc, options.force ? { ...this.template(), force: true } : this.template()));
+    if (!r.ok) return this.failOutcome(r.error);
+    const ext = source.kind === 'file' ? extensionOf(source.name) : '';
+    const built: BuiltFile = { name: editedName(`${stemOf(source.name)}${ext}`), result: r.value, data: r.value.data };
+    this.patch({ built, error: null });
+    return { ok: true, value: built };
+  }
+
+  private failOutcome(error: string): Outcome<never> {
+    this.patch({ error });
+    return { ok: false, error };
+  }
+
+  /** Build the edited file and hand it to the Platform to save. */
+  async saveEdited(platform: Platform): Promise<boolean> {
+    const built = this.build();
+    if (!built.ok) return false;
+    await platform.saveFile({ data: built.value.data, suggestedName: built.value.name });
+    return true;
+  }
+
+  async saveBuilt(platform: Platform): Promise<boolean> {
+    const b = this.state.built;
+    if (!b) return this.fail('build the file first');
+    await platform.saveFile({ data: b.data, suggestedName: b.name });
+    return true;
+  }
+
+  // --- diff ---------------------------------------------------------------------------------------------------------
+
+  /** Compare the opened file with a second file (opened by content like any other). */
+  setSecond(name: string, bytes: Uint8Array): boolean {
+    const source = this.state.source;
+    if (!source || source.kind !== 'file') return this.fail('open a file first: the diff compares files');
+    const detected = attempt(() => this.api.detect(bytes));
+    if (!detected.ok) return this.fail(`${name}: ${detected.error}`);
+    const d = attempt(() => this.api.diff(source.bytes, bytes));
+    if (!d.ok) return this.fail(d.error);
+    this.patch({ second: { name, bytes, detected: detected.value, kind: 'file' }, diff: d.value, diffLabel: `${source.name} ↔ ${name}`, error: null });
+    return true;
+  }
+
+  async openSecondWith(platform: Platform): Promise<boolean> {
+    const file = await platform.openFile();
+    if (!file) return false;
+    return this.setSecond(file.name, file.bytes);
+  }
+
+  /** Compare the opened file with the file built from the edits (nothing is saved). */
+  diffWithBuilt(force = false): boolean {
+    const source = this.state.source;
+    if (!source || source.kind !== 'file') return this.fail('open a file first: the diff compares files');
+    const built = this.build(force ? { force } : {});
+    if (!built.ok) return false;
+    const d = attempt(() => this.api.diff(source.bytes, built.value.data));
+    if (!d.ok) return this.fail(d.error);
+    this.patch({ second: null, diff: d.value, diffLabel: `${source.name} ↔ built from the edited document`, error: null });
+    return true;
+  }
+
+  // --- bytes --------------------------------------------------------------------------------------------------------
+
+  /** The byte map of the opened file (lazily; cached), or an error for a document, which has no bytes. */
+  byteMap(): Outcome<ByteMap> {
+    const s = this.state.source;
+    // no state is changed here: a view calls this while it renders
+    if (!s || s.kind !== 'file') return { ok: false, error: 'a radio document has no bytes' };
+    if (!this.regionCache || this.regionCache.bytes !== s.bytes) {
+      const list = attempt((): RegionInfo[] => this.api.regions(s.bytes));
+      if (!list.ok) return list;
+      this.regionCache = { bytes: s.bytes, map: byteMapOf(s.bytes, list.value) };
+    }
+    return { ok: true, value: this.regionCache.map };
+  }
+
+  /** Open an image read from a radio like a file. */
+  openImage(name: string, bytes: Uint8Array): boolean {
+    return this.open(name, bytes);
+  }
+}
+
+/** The text of a refusal: what the findings say. */
+export function refusal(findings: ReadonlyArray<{ code: string; message: string }>): string {
+  if (findings.length === 0) return 'the edit was refused';
+  return findings.map((f) => `${f.code}: ${f.message}`).join('; ');
+}
+
+export function createSession(api: RigpackApi): Session {
+  return new Session(api);
+}

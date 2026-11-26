@@ -1,0 +1,279 @@
+import { describe, expect, it } from 'vitest';
+import { createSession, documentBytes, loadSource, refusal } from '../../src/logic/session.js';
+import { DOC, EDITED, fakeApi, fakePlatform, file, finding, textFile } from './support.js';
+
+const opened = (over: Parameters<typeof fakeApi>[0] = {}) => {
+  const api = fakeApi(over);
+  const session = createSession(api);
+  expect(session.open('made.bin', file('made.bin').bytes)).toBe(true);
+  return { api, session };
+};
+
+describe('session: open', () => {
+  it('opens a file by content, with its check, info and lossless document', () => {
+    const { api, session } = opened();
+    const st = session.state;
+    expect(st.source?.kind).toBe('file');
+    expect(st.document).toBe(DOC);
+    expect(st.inputReport?.findings).toHaveLength(2);
+    expect(st.info).toMatchObject({ widget_count: 3 });
+    expect(api.calls['exportDocument']?.[0]?.[1]).toEqual({ lossless: true });
+  });
+
+  it('opens a document text when the content is no known file', () => {
+    const api = fakeApi();
+    const session = createSession(api);
+    expect(session.open('doc.json', textFile('doc.json', '{"radio":"x"}').bytes)).toBe(true);
+    expect(session.state.source?.kind).toBe('document');
+    expect(api.calls['documentFromYaml']).toHaveLength(1);
+    expect(session.byteMap()).toMatchObject({ ok: false });
+    expect(session.diffWithBuilt()).toBe(false);
+  });
+
+  it('refuses text that is no radio document, and a failing check', () => {
+    const api = fakeApi({ documentFromYaml: () => ({ nothing: true }) });
+    const session = createSession(api);
+    expect(session.open('t.txt', textFile('t.txt', '{"a":1}').bytes)).toBe(false);
+    expect(session.state.error).toContain('not a radio document');
+    const bad = createSession(
+      fakeApi({
+        check: () => {
+          throw new Error('check failed');
+        },
+      }),
+    );
+    expect(bad.open('a.bin', file('a.bin').bytes)).toBe(false);
+    expect(loadSource(fakeApi(), 'a.bin', new Uint8Array([0, 1, 2]))).toMatchObject({ ok: true });
+    expect(loadSource(fakeApi({ detect: () => { throw new Error('unknown'); } }), 'a.bin', new Uint8Array([0, 1]))).toMatchObject({ ok: false });
+    expect(loadSource(fakeApi({ exportDocument: () => { throw new Error('export'); } }), 'a.bin', new Uint8Array([1]))).toMatchObject({ ok: false });
+  });
+
+  it('keeps the earlier document when an open fails', () => {
+    const { session } = opened({
+      documentFromYaml: () => {
+        throw new Error('bad yaml');
+      },
+    });
+    const before = session.state.document;
+    expect(session.open('bad.txt', textFile('bad.txt', '{"a":').bytes)).toBe(false);
+    expect(session.state.document).toBe(before);
+    expect(session.state.error).toBeTruthy();
+    session.clearError();
+    expect(session.state.error).toBeNull();
+  });
+
+  it('leaves the session unchanged when the dialog is cancelled', async () => {
+    const { session } = opened();
+    const before = session.state;
+    expect(await session.openWith(fakePlatform({ files: [null] }))).toBe(false);
+    expect(session.state).toBe(before);
+    expect(await session.openWith(fakePlatform({ files: [file('new.bin')] }))).toBe(true);
+    expect(session.state.source?.name).toBe('new.bin');
+    session.close();
+    expect(session.state.source).toBeNull();
+  });
+
+  it('survives a failing info', () => {
+    const session = createSession(fakeApi({ info: () => { throw new Error('no info'); } }));
+    expect(session.open('a.bin', file('a.bin').bytes)).toBe(true);
+    expect(session.state.info).toBeNull();
+  });
+});
+
+describe('session: edits', () => {
+  it('lists, reads and edits channels through the API object with the file as template', () => {
+    const { api, session } = opened();
+    expect(session.lists().map((l) => l.list)).toEqual(['madeup.list_a']);
+    expect(api.calls['channelLists']?.[0]).toEqual(['madeup']);
+    expect(session.channels('madeup.list_a')).toMatchObject({ ok: true });
+    expect(session.setChannel('madeup.list_a', 1, { label: 'New' })).toBe(true);
+    const args = api.calls['channelsSet']?.[0] ?? [];
+    expect(args.slice(1, 4)).toEqual(['madeup.list_a', 1, { label: 'New' }]);
+    expect(args[4]).toMatchObject({ template: expect.any(Uint8Array) });
+    expect(session.state.document).toBe(EDITED);
+    expect(session.state).toMatchObject({ dirty: true, canUndo: true, canRedo: false });
+    expect(session.state.log).toEqual(['madeup.list_a slot 1: label']);
+  });
+
+  it('shows a refusal and leaves the document the same object', () => {
+    const { session } = opened({
+      channelsSet: () => ({ document: null, applied: false, findings: [finding({ code: 'slot-taken', message: 'no' })], changed: [], created: false }),
+      channelsDelete: () => ({ document: null, applied: false, findings: [], removed: 0, slots: [] }),
+      settingsSet: () => ({ document: null, applied: false, findings: [finding({ code: 'out-of-range', message: 'too big' })], old: 1, new: 2 }),
+    });
+    const before = session.state.document;
+    expect(session.setChannel('madeup.list_a', 1, { label: 'x' })).toBe(false);
+    expect(session.state.error).toBe('slot-taken: no');
+    expect(session.deleteChannels('madeup.list_a', [1])).toBe(false);
+    expect(session.state.error).toBe('the edit was refused');
+    expect(session.setSetting('volume', 99)).toBe(false);
+    expect(session.state.error).toBe('out-of-range: too big');
+    expect(session.state.document).toBe(before);
+    expect(session.state.dirty).toBe(false);
+  });
+
+  it('shows a RigpackError of an edit and keeps the document', () => {
+    const boom = () => {
+      throw Object.assign(new Error('unknown list'), { name: 'RigpackError', kind: 'request' });
+    };
+    const { session } = opened({ channelsSet: boom, channelsDelete: boom, settingsSet: boom });
+    const before = session.state.document;
+    expect(session.setChannel('x', 1, {})).toBe(false);
+    expect(session.deleteChannels('x', [1])).toBe(false);
+    expect(session.setSetting('x', 1)).toBe(false);
+    expect(session.state.error).toBe('unknown list');
+    expect(session.state.document).toBe(before);
+  });
+
+  it('does nothing for an edit that changes nothing, and refuses a delete of nothing', () => {
+    const { session } = opened({
+      channelsSet: () => ({ document: EDITED, applied: true, findings: [], changed: [], created: false }),
+      channelsDelete: () => ({ document: EDITED, applied: true, findings: [], removed: 0, slots: [] }),
+      settingsSet: () => ({ document: EDITED, applied: true, findings: [], old: 1, new: 1 }),
+    });
+    expect(session.setChannel('l', 1, {})).toBe(true);
+    expect(session.setSetting('volume', 1)).toBe(true);
+    expect(session.state.dirty).toBe(false);
+    expect(session.deleteChannels('l', [1])).toBe(false);
+  });
+
+  it('creates an entry, deletes entries, sets a setting, undoes, redoes and reverts', () => {
+    const { session } = opened({ channelsSet: (_d, l, slot) => ({ document: EDITED, list: l, slot, created: true, changed: [], applied: true, findings: [] }) });
+    expect(session.setChannel('l', 5, {})).toBe(true);
+    expect(session.state.log[0]).toBe('created l slot 5');
+    expect(session.deleteChannels('l', [5])).toBe(true);
+    expect(session.setSetting('volume', 6)).toBe(true);
+    expect(session.state.log[2]).toBe('setting volume: 4 → 6');
+    expect(session.undo()).toBe(true);
+    expect(session.state.canRedo).toBe(true);
+    expect(session.redo()).toBe(true);
+    expect(session.undo() && session.undo() && session.undo()).toBe(true);
+    expect(session.state.dirty).toBe(false);
+    expect(session.undo()).toBe(false);
+    expect(session.redo() && session.redo() && session.redo()).toBe(true);
+    expect(session.redo()).toBe(false);
+    expect(session.revert()).toBe(true);
+    expect(session.state).toMatchObject({ dirty: false, document: DOC });
+    session.close();
+    expect(session.revert()).toBe(false);
+  });
+
+  it('keeps the earlier report when the check of an edited document fails', () => {
+    let calls = 0;
+    const { session } = opened({
+      check: () => {
+        calls += 1;
+        if (calls > 1) throw new Error('check of document failed');
+        return { format: 'x', findings: [], notes: [], ok: true };
+      },
+    });
+    const report = session.state.report;
+    expect(session.setSetting('volume', 6)).toBe(true);
+    expect(session.state.report).toBe(report);
+    expect(session.state.error).toBeNull();
+  });
+
+  it('has no lists for a document without a pack, and reads settings', () => {
+    const { session } = opened({ exportDocument: () => ({ radio: 'x' }) });
+    expect(session.lists()).toEqual([]);
+    expect(session.settings()).toMatchObject({ ok: true });
+    session.close();
+    expect(session.settings()).toMatchObject({ ok: false });
+    expect(session.channels('x')).toMatchObject({ ok: false });
+    const fails = opened({ channelLists: () => { throw new Error('x'); } }).session;
+    expect(fails.lists()).toEqual([]);
+  });
+});
+
+describe('session: export, import, build, diff, bytes', () => {
+  it('exports the document as JSON and as YAML through the Platform', async () => {
+    const { session } = opened();
+    const platform = fakePlatform();
+    expect(await session.saveDocument(platform, 'json')).toBe(true);
+    expect(await session.saveDocument(platform, 'yaml')).toBe(true);
+    expect(platform.saved.map((s) => s.suggestedName)).toEqual(['made.json', 'made.yaml']);
+    expect(JSON.parse(String(platform.saved[0]?.data))).toEqual(DOC);
+    expect(platform.saved[1]?.data).toBe('made: up\n');
+    session.close();
+    expect(await session.saveDocument(platform, 'json')).toBe(false);
+    expect(session.documentText('yaml')).toMatchObject({ ok: false });
+  });
+
+  it('imports a document: documentFromYaml, then build, then opens the built bytes', async () => {
+    const { api, session } = opened();
+    const platform = fakePlatform({ files: [textFile('edited.yaml', 'radio: x\n')] });
+    expect(await session.importWith(platform)).toBe(true);
+    expect(api.calls['documentFromYaml']?.at(-1)).toEqual(['radio: x\n']);
+    expect(api.calls['build']).toHaveLength(1);
+    expect(session.state.source?.name).toBe('edited.bin');
+    expect(await session.importWith(fakePlatform())).toBe(false);
+  });
+
+  it('keeps the open document when an import is refused', () => {
+    const { session } = opened({
+      documentFromYaml: () => {
+        throw new Error('bad yaml');
+      },
+    });
+    const before = session.state.document;
+    expect(session.importText('x', 'bad.yaml')).toBe(false);
+    expect(session.state.error).toContain('bad yaml');
+    expect(session.state.document).toBe(before);
+    const refused = opened({ build: () => { throw new Error('refused build'); } }).session;
+    expect(refused.importText('x', 'a.yaml')).toBe(false);
+    expect(refused.state.error).toContain('refused build');
+  });
+
+  it('builds and saves the edited file under a name that is not the original', async () => {
+    const { api, session } = opened();
+    const platform = fakePlatform();
+    expect(await session.saveBuilt(platform)).toBe(false);
+    expect(await session.saveEdited(platform)).toBe(true);
+    expect(platform.saved[0]).toMatchObject({ suggestedName: 'made.edited.bin' });
+    expect(platform.saved[0]?.data).toEqual(new Uint8Array([1, 2, 3]));
+    expect(api.calls['build']?.[0]?.[1]).toMatchObject({ template: expect.any(Uint8Array) });
+    expect(session.build({ force: true })).toMatchObject({ ok: true });
+    expect(api.calls['build']?.[1]?.[1]).toMatchObject({ force: true });
+    expect(await session.saveBuilt(platform)).toBe(true);
+    session.close();
+    expect(session.build()).toMatchObject({ ok: false });
+    const bad = opened({ build: () => { throw new Error('refused'); } });
+    expect(await bad.session.saveEdited(platform)).toBe(false);
+  });
+
+  it('compares with a second file or with the built file', async () => {
+    const { api, session } = opened();
+    expect(session.setSecond('b.bin', file('b.bin').bytes)).toBe(true);
+    expect(session.state.diffLabel).toBe('made.bin ↔ b.bin');
+    expect(await session.openSecondWith(fakePlatform({ files: [file('c.bin')] }))).toBe(true);
+    expect(await session.openSecondWith(fakePlatform())).toBe(false);
+    expect(session.diffWithBuilt()).toBe(true);
+    expect(api.calls['diff']).toHaveLength(3);
+    expect(session.setSecond('x.json', textFile('x.json', '{"a":1}').bytes)).toBe(false);
+    const failing = opened({ diff: () => { throw new Error('no diff'); } }).session;
+    expect(failing.setSecond('b.bin', file('b.bin').bytes)).toBe(false);
+    expect(failing.diffWithBuilt()).toBe(false);
+    const noBuild = opened({ build: () => { throw new Error('refused'); } }).session;
+    expect(noBuild.diffWithBuilt()).toBe(false);
+  });
+
+  it('maps the bytes of the file once', () => {
+    const { api, session } = opened();
+    const first = session.byteMap();
+    expect(first.ok && first.value.segments.length).toBeGreaterThan(0);
+    session.byteMap();
+    expect(api.calls['regions']).toHaveLength(1);
+    const bad = opened({ regions: () => { throw new Error('no regions'); } }).session;
+    expect(bad.byteMap()).toMatchObject({ ok: false });
+    session.close();
+    expect(session.byteMap()).toMatchObject({ ok: false });
+  });
+
+  it('opens an image read from a radio like a file, and encodes a document', () => {
+    const { session } = opened();
+    expect(session.openImage('r.bin', new Uint8Array([9, 9]))).toBe(true);
+    expect(session.state.source?.name).toBe('r.bin');
+    expect(new TextDecoder().decode(documentBytes(DOC))).toContain('"radio"');
+    expect(refusal([])).toBe('the edit was refused');
+  });
+});

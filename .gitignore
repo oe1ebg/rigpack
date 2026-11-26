@@ -47,7 +47,6 @@ packages/rigpack-js/wasm-pkg/
 # the test module with the fake radios (never in the package)
 packages/rigpack-js/wasm-pkg-test/
 packages/rigpack-js/src/generated/
-packages/rigpack-ui/src/generated/
 
 # --- editors / OS ---
 .DS_Store

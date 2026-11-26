@@ -363,10 +363,14 @@ EDIT_API_JAYT = [
 ]
 
 
+UI_HEADING = '### UI shell (ADR 0030, delivery step 2)'
+
+
 def edit_api_section():
+    """The edit API section: from its heading to the heading of the UI shell section that follows it."""
     text = seed_text()
     start = text.index('### Edit API (ADR 0030, delivery step 1)')
-    return text[start:]
+    return text[start:].split(UI_HEADING)[0]
 
 
 def edit_api_rows():
@@ -414,3 +418,141 @@ def test_the_edit_api_left_out_list_names_what_did_not_come_over():
         'Python, CLI and MCP functions',
     ):
         assert words in left, words
+
+
+UI_JAYT = [
+    'packages/ui/README.md',
+    'packages/ui/eslint.config.js',
+    'packages/ui/package.json',
+    'packages/ui/src/App.svelte',
+    'packages/ui/src/app.css',
+    'packages/ui/src/browserPlatform.ts',
+    'packages/ui/src/bytemap.ts',
+    'packages/ui/src/channels.ts',
+    'packages/ui/src/components/BytesView.svelte',
+    'packages/ui/src/components/ChannelGrid.svelte',
+    'packages/ui/src/components/ConvertPanel.svelte',
+    'packages/ui/src/components/DiffView.svelte',
+    'packages/ui/src/components/ExportImport.svelte',
+    'packages/ui/src/components/FileBar.svelte',
+    'packages/ui/src/components/FindingsTable.svelte',
+    'packages/ui/src/components/Overview.svelte',
+    'packages/ui/src/components/RadioPanel.svelte',
+    'packages/ui/src/components/SettingsForm.svelte',
+    'packages/ui/src/diffView.ts',
+    'packages/ui/src/doc.ts',
+    'packages/ui/src/env.d.ts',
+    'packages/ui/src/errors.ts',
+    'packages/ui/src/fileNames.ts',
+    'packages/ui/src/findings.ts',
+    'packages/ui/src/format.ts',
+    'packages/ui/src/index.ts',
+    'packages/ui/src/logic.ts',
+    'packages/ui/src/platform.ts',
+    'packages/ui/src/radio.ts',
+    'packages/ui/src/session.ts',
+    'packages/ui/src/settingsForm.ts',
+    'packages/ui/src/store.ts',
+    'packages/ui/tests/integration/app.compare.component.test.ts',
+    'packages/ui/tests/integration/app.files.component.test.ts',
+    'packages/ui/tests/integration/app.radio.component.test.ts',
+    'packages/ui/tests/integration/componentHarness.ts',
+    'packages/ui/tests/integration/flow.test.ts',
+    'packages/ui/tests/integration/radioplan.test.ts',
+    'packages/ui/tests/integration/radioread.test.ts',
+    'packages/ui/tests/integration/writeflow.test.ts',
+    'packages/ui/tests/support/conformance.ts',
+    'packages/ui/tests/support/samples.ts',
+    'packages/ui/tests/support/writeHost.ts',
+    'packages/ui/tests/unit/App.component.test.ts',
+    'packages/ui/tests/unit/BytesView.component.test.ts',
+    'packages/ui/tests/unit/ChannelGrid.component.test.ts',
+    'packages/ui/tests/unit/ConvertPanel.component.test.ts',
+    'packages/ui/tests/unit/DiffView.component.test.ts',
+    'packages/ui/tests/unit/ExportImport.component.test.ts',
+    'packages/ui/tests/unit/FileBar.component.test.ts',
+    'packages/ui/tests/unit/FindingsTable.component.test.ts',
+    'packages/ui/tests/unit/Overview.component.test.ts',
+    'packages/ui/tests/unit/RadioPanel.component.test.ts',
+    'packages/ui/tests/unit/SettingsForm.component.test.ts',
+    'packages/ui/tests/unit/component-support.ts',
+    'packages/ui/tests/unit/genMenu.test.ts',
+    'packages/ui/tests/unit/models.test.ts',
+    'packages/ui/tests/unit/radio.test.ts',
+    'packages/ui/tests/unit/radiostate.test.ts',
+    'packages/ui/tests/unit/session.test.ts',
+    'packages/ui/tests/unit/small.test.ts',
+    'packages/ui/tests/unit/writeflow.test.ts',
+    'packages/ui/tsconfig.json',
+    'packages/ui/vitest.config.ts',
+]
+
+
+def ui_section():
+    text = seed_text()
+    start = text.index(UI_HEADING)
+    return text[start:]
+
+
+def ui_rows():
+    rows = []
+    for line in ui_section().split('#### Left out of the UI shell')[0].splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def test_the_ui_section_names_the_seed_commit_and_the_read_only_input():
+    body = ' '.join(ui_section().split())
+    assert '`a781aa1`' in body and 'read-only' in body and 'No history was copied' in body
+    text = seed_text()
+    assert text.index(UI_HEADING) > text.index('#### Left out of the edit API')
+    assert UI_HEADING not in edit_api_section()
+
+
+def test_the_ui_rows_are_exactly_the_seed_files_of_the_ui_package():
+    assert sorted(p for jayt, _ in ui_rows() for p in jayt) == sorted(UI_JAYT)
+    assert len(ui_rows()) == len(UI_JAYT) == 64
+    assert all(len(jayt) == 1 for jayt, _ in ui_rows())
+
+
+def test_every_rigpack_path_of_the_ui_rows_exists_and_a_left_out_row_has_none():
+    left_out = [jayt[0] for jayt, rigpack in ui_rows() if not rigpack]
+    assert left_out
+    for jayt, rigpack in ui_rows():
+        for p in rigpack:
+            assert p.startswith('packages/rigpack-ui/'), p
+            assert (ROOT / p).exists(), p
+    for name in ('ConvertPanel', 'genMenu', 'writeflow', 'radioplan', 'writeHost', 'browserPlatform'):
+        assert any(name in path for path in left_out), name
+
+
+def test_the_ui_left_out_list_names_what_did_not_come_over():
+    left = ' '.join(ui_section().split('#### Left out of the UI shell')[1].split())
+    for words in (
+        'ConvertPanel',
+        'menu generator',
+        'writeflow, radioplan and the write test host',
+        'browser Platform',
+        'e2e folder',
+        'web app',
+        'model names, read plans, extra keys, command-set options and baud rates',
+    ):
+        assert words in left, words
+
+
+def test_every_ui_row_of_the_run_is_in_the_seed_record():
+    import json
+    record = pathlib.Path(os.environ.get('RIGPACK_SEED_RECORD', ''))
+    if not record.is_file():
+        pytest.skip('no seed record in this checkout')
+    listed = {f['path'] for f in json.loads(record.read_text(encoding='utf-8'))['files']}
+    assert set(UI_JAYT) <= listed
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def test_the_ui_section_holds_no_deny_listed_word():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from check_deny_list import patterns, scan
+    assert scan([('docs/SEED.md (ui shell)', ui_section())], patterns()) == []

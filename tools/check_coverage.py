@@ -2,7 +2,7 @@
 """Combine the coverage data of a test run, write the reports and enforce the floors.
 
 Usage: uv run --group dev tools/check_coverage.py [--python] [--rust] [--js] [--floors tools/coverage_floors.json]
-       [--lcov coverage/rust.lcov] [--llvm-json coverage/rust.json] [--js-lcov coverage/js/lcov.info]
+       [--lcov coverage/rust.lcov] [--llvm-json coverage/rust.json] [--js-lcov coverage/js/lcov.info] [--ui-lcov coverage/ui/lcov.info]
 
 --python (the default when neither flag is given): reads the parallel data files written under coverage/ by
 `coverage run`, writes coverage/python.xml, coverage/html/ and coverage/python.json, prints a table for the files
@@ -13,7 +13,8 @@ below its floor, matches no file, or the lcov file is missing. A group with "reg
 in region coverage (stable LLVM regions: every short-circuit operand and match arm is a region), read from the JSON
 export of the same run (`cargo llvm-cov report --json --output-path coverage/rust.json`). The floors live in
 tools/coverage_floors.json (SPEC R16).
---js: reads the lcov file of the one vitest coverage run (coverage/js/lcov.info; its paths are relative to the package),
+--js: reads the lcov files of the two vitest coverage runs (coverage/js/lcov.info of rigpack-js and, with --ui-lcov, coverage/ui/lcov.info
+of rigpack-ui; their paths are relative to the package; a missing file fails),
 maps the paths to repository paths (`src/api.ts` is packages/rigpack-js/src/api.ts) and applies the groups of the "js"
 section of the floors file, in the form of the rust groups (line coverage).
 """
@@ -170,22 +171,37 @@ def run_rust(floors, lcov_path, json_path=None):
 
 # the package a vitest lcov file belongs to: its paths are relative to the package directory
 JS_PACKAGE = "packages/rigpack-js/"
+UI_PACKAGE = "packages/rigpack-ui/"
 
 
-def js_files(files):
+def js_files(files, package=JS_PACKAGE):
     """The lcov records of a vitest run with repository-relative paths (`src/api.ts` becomes packages/rigpack-js/src/api.ts)."""
-    return {(n if n.startswith("packages/") else JS_PACKAGE + n.lstrip("./")): c for n, c in files.items()}
+    return {(n if n.startswith("packages/") else package + n.lstrip("./")): c for n, c in files.items()}
 
 
-def run_js(floors, lcov_path):
+def read_js_lcov(lcov_path, package):
+    """The records of one vitest lcov file with repository paths, or None (a message is printed) when it is missing or empty."""
     if not lcov_path.exists():
         print(f"check_coverage: {lcov_path} is missing (tools/ci.sh --coverage writes it with vitest)", file=sys.stderr)
-        return 1
+        return None
     files = parse_lcov(lcov_path.read_text(encoding="utf-8"))
     if not files:
         print(f"check_coverage: {lcov_path} holds no records", file=sys.stderr)
+        return None
+    return js_files(files, package)
+
+
+def run_js(floors, lcov_path, ui_lcov_path=None):
+    """Check the "js" floors from the lcov file of rigpack-js and, when given, that of rigpack-ui (a missing file fails)."""
+    files = read_js_lcov(lcov_path, JS_PACKAGE)
+    if files is None:
         return 1
-    rows, failures = evaluate_rust(js_files(files), floors["js"]["floors"])
+    if ui_lcov_path is not None:
+        ui_files = read_js_lcov(ui_lcov_path, UI_PACKAGE)
+        if ui_files is None:
+            return 1
+        files = {**files, **ui_files}
+    rows, failures = evaluate_rust(files, floors["js"]["floors"])
     print(f"{'group':28} {'files':>5} {'covered':>11} {'got %':>7} {'floor %':>8}")
     for name, n, cov_, tot, got, mn, ok in rows:
         print(f"{name:28} {n:5} {cov_:5}/{tot:<5} {got:7.1f} {mn:8} {'ok' if ok else 'MISSED'}")
@@ -202,12 +218,14 @@ def main(argv=None):
     ap.add_argument("--lcov", default=str(ROOT / "coverage" / "rust.lcov"))
     ap.add_argument("--js", action="store_true", help="check the JavaScript floors from the lcov file of vitest")
     ap.add_argument("--js-lcov", default=str(ROOT / "coverage" / "js" / "lcov.info"))
+    ap.add_argument("--ui-lcov", default=str(ROOT / "coverage" / "ui" / "lcov.info"),
+                    help="the lcov file of the rigpack-ui run (read with --js)")
     ap.add_argument("--llvm-json", default=str(ROOT / "coverage" / "rust.json"),
                     help="the JSON export of the same run (region counts)")
     args = ap.parse_args(argv)
     floors = json.loads(Path(args.floors).read_text(encoding="utf-8"))
     if args.js:
-        return run_js(floors, Path(args.js_lcov))
+        return run_js(floors, Path(args.js_lcov), Path(args.ui_lcov))
     if args.rust and not args.python:
         return run_rust(floors, Path(args.lcov), Path(args.llvm_json))
     if args.rust:
