@@ -1,0 +1,22 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tc.channels",
+  "slot": 1,
+  "values": {
+   "name": "Relay 8",
+   "tone_mode": "off"
+  }
+ },
+ "covers": [
+  "set-in-place"
+ ],
+ "description": "Two fields of the live slot 1 change; the rest of the slot and of the file stays.",
+ "name": "set_in_place",
+ "outcome": {
+  "file": "set_in_place.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

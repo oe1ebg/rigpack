@@ -10,6 +10,8 @@
 //!   vendor corpus (`conformance/<pack>/gate/vendor_corpus.json`) against its vendor decision.
 //!
 //! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
+//! * [`api_edits::run`] replays the edit API cases of `conformance/<pack>/api_edits/` through the edit API of the
+//!   codec (`channels_set`, `channels_delete`, `settings_set`), the way a shell calls it.
 //! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
 //!   a template, build from defaults and convert (ADR 0018), comparing bytes and notes by case name.
 //! * [`results::run`] validates the results of every file fixture (detect, info, regions, dump, diff) against their kit
@@ -18,6 +20,7 @@
 //! The helpers a pack's own tests need (the fixture list, sidecars, document comparison with the path of the first
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
 
+pub mod api_edits;
 pub mod convert;
 pub mod edits;
 pub mod files;

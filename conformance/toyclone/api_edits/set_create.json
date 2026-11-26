@@ -1,0 +1,23 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tc.channels",
+  "slot": 6,
+  "values": {
+   "high_power": true,
+   "name": "Added 2",
+   "rx_hz": 145700000
+  }
+ },
+ "covers": [
+  "set-create"
+ ],
+ "description": "Slot 6 is free: the entry is made from the values and the defaults, and its used bit is set.",
+ "name": "set_create",
+ "outcome": {
+  "file": "set_create.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

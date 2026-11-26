@@ -1,0 +1,18 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "settings_set",
+  "setting": "squelch",
+  "value": 5
+ },
+ "covers": [
+  "setting-range"
+ ],
+ "description": "The squelch setting (range 0 to 9) is set to 5.",
+ "name": "setting_range",
+ "outcome": {
+  "file": "setting_range.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

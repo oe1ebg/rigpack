@@ -393,3 +393,27 @@ JavaScript, the pump of `packages/rigpack-js/src/radio/pump.ts` only answers the
 | `packages/jayt-js/tests/unit/capture.test.ts` | planned | A later order. |
 
 The WebUSB transport (`src/radio/webusb.ts`) has no jayt counterpart: it is new and follows ADR 0013.
+
+### Edit API (ADR 0030, delivery step 1)
+
+Five more jayt files at `a781aa1`, read-only through the seed-source input: the document edit module, the get, set and
+delete parts of the API module, and three tests. Only their shape was used. The code is generalised to the pack
+dictionary (`tables`, `references`, `derived` of `fields.json`); no list name, setting name, enum, layout or model of a
+real radio came over, and the tests run against the synthetic fixtures only.
+
+| jayt path | rigpack path | What was generalised |
+| --- | --- | --- |
+| `crates/jayt-core/src/edit.rs` | `crates/rigpack-codec/src/edit_api.rs`, `crates/rigpack-codec/src/edit_api_tests.rs` | The six functions over a parsed file and its pack dictionary: lists are the dictionary's tables, settings are the fields of the `settings` section, field data (type, choices, range, unit, read-only) comes from the dictionary. A delete and a set that creates an entry go through `Kit::edit` (ADR 0016); a set on a live entry changes fields in place and rebuilds. |
+| `crates/jayt-core/src/api/mod.rs` | `crates/rigpack-wasm/src/api.rs`, `crates/rigpack-wasm/src/lib.rs` | Only the get, set and delete parts: thin glue that builds the parsed file from a lossless document and returns plain data, the edited file as bytes under `data`. No edit rule sits in the glue. |
+| `crates/jayt-core/tests/edit_lists.rs` | `crates/rigpack-codec/src/edit_api_tests.rs`, `conformance/toyclone/api_edits/`, `conformance/toypacket/api_edits/` | Rewritten against the demo pack (unit tier) and the two synthetic packs (conformance cases of the generators, replayed through the codec and through the built JavaScript package). |
+| `crates/jayt-core/tests/delete_channels.rs` | `crates/rigpack-codec/src/edit_api_tests.rs`, `conformance/toyclone/api_edits/`, `conformance/toypacket/api_edits/` | The same, for delete and the dangling-reference refusal. |
+| `crates/jayt-core/tests/settings_enum.rs` | `crates/rigpack-codec/src/edit_api_tests.rs`, `conformance/toyclone/api_edits/`, `conformance/toypacket/api_edits/` | The same, for enum and range settings. |
+
+#### Left out of the edit API
+
+- The schema-annotation-based list discovery of the seed: lists are the tables of the pack dictionary.
+- The per-radio document schema lookup of the seed: the pack of the parsed file selects its own dictionary.
+- The conversion-rule entry defaults of the seed: a new entry gets the `default` values of the field dictionary.
+- Every radio list, setting, enum, layout and model name of the seed.
+- The Python, CLI and MCP functions: the six functions are `available` for the shells `wasm` and `js` only (the `shells`
+  key of the dictionary) and are planned for Python, the CLI and the MCP server after K4.

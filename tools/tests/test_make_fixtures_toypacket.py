@@ -23,7 +23,8 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/edits/'))
+                                                      'toypacket/driver/', 'toypacket/edits/',
+                                                      'toypacket/api_edits/'))
                          for p in files)
 
 
@@ -416,3 +417,33 @@ def test_every_toypacket_edit_case_is_listed_with_its_outcome():
     refused = cases['toypacket/edits/pos_delete_refused.json']['outcome']['findings']
     assert refused == [{'code': 'dangling-reference', 'severity': 'error', 'offset': 72 + 6 * 16 + 20 + 17,
                         'region': 'tp_image.zones'}]
+
+
+def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
+    import spec_check as sc
+    files = tp.build_fixtures()
+    schemas = sc.load_schemas(ROOT / 'spec' / 'schema')
+    registry = sc.make_registry(schemas)
+    cases = {p: json.loads(files[p]) for p in files if p.startswith('toypacket/api_edits/') and p.endswith('.json')}
+    assert len(cases) >= 8
+    covers, calls = set(), set()
+    for p, c in cases.items():
+        assert list(sc.validation_errors(schemas, registry, 'api_edit_case.schema.json', c)) == [], p
+        covers.update(c['covers'])
+        calls.add(c['call']['fn'])
+        if c['outcome']['kind'] == 'bytes':
+            assert 'toypacket/api_edits/' + c['outcome']['file'] in files
+    assert calls == {'channels_set', 'channels_delete', 'settings_set'}
+    assert {'set-in-place', 'set-create', 'delete', 'setting-enum', 'setting-range', 'dangling-reference',
+            'derived-class_bitmap', 'position', 'id'} <= covers
+    base = tp.edit_images()['image_d_lists']
+    again = tp.api_edit_cases({'image_d_lists': base})
+    assert again == {p: files[p] for p in again}
+    refused = cases['toypacket/api_edits/delete_refused.json']['outcome']['findings']
+    assert refused == [{'code': 'dangling-reference', 'severity': 'error', 'offset': 72 + 6 * 16 + 20 + 17,
+                        'region': 'tp_image.zones'}]
+    # the enum and the range setting change one byte of the settings record, and nothing else of the file
+    plain = files['toypacket/files/image_d_lists.tpimg']
+    for name in ('setting_enum', 'setting_range'):
+        out = files['toypacket/api_edits/%s.tpimg' % name]
+        assert len(out) == len(plain) and sum(a != b for a, b in zip(out, plain)) == 1, name

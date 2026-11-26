@@ -1,6 +1,6 @@
 # 0030. UI shell
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-26
 
 ## Context

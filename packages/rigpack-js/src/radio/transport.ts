@@ -1,6 +1,7 @@
 // What a transport is and what it may fail with (SPEC R12; ADR 0028). A transport carries bytes and nothing else: it holds no
 // rule. `send` takes only a `SendFrame` and `vendor` only a `VendorCall` (frame.ts), both of which only the pump makes from
 // a step of the session core.
+import type { RadioDescriptor } from '../generated/contract.js';
 import type { SendFrame, VendorCall } from './frame.js';
 
 /** The serial settings of a stream link, from the pack's compiled protocol. `flowControl` is only set when a link asks. */
@@ -30,11 +31,8 @@ export interface UsbLink {
 /** How a radio is reached. */
 export type RadioLink = { kind: 'stream'; serial: SerialLink } | { kind: 'packet'; usb: UsbLink };
 
-/** A radio of the product, as `radios()` lists it. */
-export interface RadioInfo {
-  id: string;
-  link: RadioLink;
-}
+/** A radio of the product, as `radios()` lists it: the contract's descriptor, its link narrowed to `RadioLink`. */
+export type RadioInfo = Omit<RadioDescriptor, 'link'> & { link: RadioLink };
 
 /** A line or modem setting the core admitted, as a step carries it. */
 export type Control =

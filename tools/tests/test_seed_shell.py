@@ -290,7 +290,8 @@ def test_switchover_names_the_sha_and_lists_no_frozen_path():
 @pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
 def radio_layer_section():
     text = seed_text()
-    return text[text.index('### Radio layer of the JavaScript package'):]
+    start = text.index('### Radio layer of the JavaScript package')
+    return text[start:text.index('### Edit API (ADR 0030')]
 
 
 RADIO_LAYER_ROWS = {
@@ -351,3 +352,65 @@ def test_the_shell_section_and_this_test_hold_no_deny_listed_word():
         ('test_seed_shell.py', pathlib.Path(__file__).read_text(encoding='utf-8')),
     ]
     assert scan(sources, patterns()) == []
+
+
+EDIT_API_JAYT = [
+    'crates/jayt-core/src/edit.rs',
+    'crates/jayt-core/src/api/mod.rs',
+    'crates/jayt-core/tests/edit_lists.rs',
+    'crates/jayt-core/tests/delete_channels.rs',
+    'crates/jayt-core/tests/settings_enum.rs',
+]
+
+
+def edit_api_section():
+    text = seed_text()
+    start = text.index('### Edit API (ADR 0030, delivery step 1)')
+    return text[start:]
+
+
+def edit_api_rows():
+    rows = []
+    for line in edit_api_section().split('#### Left out of the edit API')[0].splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def test_the_edit_api_section_maps_the_five_seed_files_at_the_seed_commit():
+    body = ' '.join(edit_api_section().split())
+    assert '`a781aa1`' in body and 'read-only' in body
+    assert sorted(p for jayt, _ in edit_api_rows() for p in jayt) == sorted(EDIT_API_JAYT)
+    assert len(edit_api_rows()) == 5
+
+
+def test_the_edit_api_rows_point_at_the_codec_module_the_wasm_glue_and_the_conformance_cases():
+    rows = dict((jayt[0], rigpack) for jayt, rigpack in edit_api_rows())
+    assert rows['crates/jayt-core/src/edit.rs'] == [
+        'crates/rigpack-codec/src/edit_api.rs',
+        'crates/rigpack-codec/src/edit_api_tests.rs',
+    ]
+    assert rows['crates/jayt-core/src/api/mod.rs'] == [
+        'crates/rigpack-wasm/src/api.rs',
+        'crates/rigpack-wasm/src/lib.rs',
+    ]
+    for key in EDIT_API_JAYT[2:]:
+        assert 'crates/rigpack-codec/src/edit_api_tests.rs' in rows[key], key
+        assert 'conformance/toyclone/api_edits/' in rows[key], key
+        assert 'conformance/toypacket/api_edits/' in rows[key], key
+    for rigpack in rows.values():
+        for p in rigpack:
+            assert (ROOT / p).exists(), p
+
+
+def test_the_edit_api_left_out_list_names_what_did_not_come_over():
+    left = ' '.join(edit_api_section().split('#### Left out of the edit API')[1].split())
+    for words in (
+        'schema-annotation-based list discovery',
+        'per-radio document schema lookup',
+        'conversion-rule entry defaults',
+        'Every radio list, setting, enum, layout and model name',
+        'Python, CLI and MCP functions',
+    ):
+        assert words in left, words

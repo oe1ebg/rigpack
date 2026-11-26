@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as rigpack from '../../src/index.js';
 import { FUNCTION_OPTIONS } from '../../src/generated/contract.js';
-import { camel, contract, functionsWith, jsName } from '../support/contract.js';
+import { wasm } from '../../src/wasm.js';
+import { availableFor, camel, contract, functionsWith, jsName } from '../support/contract.js';
 
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
 const read = (file: string): string => readFileSync(path.join(src, file), 'utf-8');
@@ -21,9 +22,23 @@ function exportedFunctions(): string[] {
 const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPort', 'requestUsbDevice', 'webSerial', 'webUsb', 'write'];
 
 describe('the functions of the package and the dictionary', () => {
-  it('are the available functions, in camelCase, and the radio functions, and nothing else', () => {
-    expect(exportedFunctions()).toEqual([...functionsWith('available'), ...RADIO_FUNCTIONS].sort());
-    expect(exportedFunctions()).toHaveLength(11 + RADIO_FUNCTIONS.length);
+  it('are the available functions of the js shell, in camelCase, and the radio functions, and nothing else', () => {
+    expect(exportedFunctions()).toEqual([...availableFor('js'), ...RADIO_FUNCTIONS].sort());
+    expect(exportedFunctions()).toHaveLength(17 + RADIO_FUNCTIONS.length);
+  });
+
+  it('are exported by the built wasm module too (every available function of the wasm shell)', () => {
+    const module = wasm as unknown as Record<string, unknown>;
+    for (const name of availableFor('wasm')) expect(typeof module[name], name).toBe('function');
+  });
+
+  it('name no shell that the contract does not know, and the edit functions only the wasm and js shells', () => {
+    const known = new Set(['py', 'wasm', 'js', 'cli', 'mcp']);
+    for (const f of Object.values(contract.functions)) for (const s of f.shells ?? []) expect(known.has(s), s).toBe(true);
+    const edit = ['channel_lists', 'channels_get', 'channels_set', 'channels_delete', 'settings_get', 'settings_set'];
+    for (const n of edit) expect(contract.functions[n]?.shells).toEqual(['wasm', 'js']);
+    expect(functionsWith('available')).toHaveLength(17);
+    expect(functionsWith('planned')).toHaveLength(6);
   });
 
   it('include no planned function and no machine member', () => {
@@ -50,6 +65,13 @@ describe('the option-name table', () => {
     }
     expect(Object.keys(want).length).toBeGreaterThan(0);
     expect(FUNCTION_OPTIONS).toEqual(want);
+  });
+
+  it('holds the setting option of settingsGet and the template option of the edit functions', () => {
+    expect(FUNCTION_OPTIONS['settingsGet']).toContain('setting');
+    for (const fn of ['channelsGet', 'channelsSet', 'channelsDelete', 'settingsGet', 'settingsSet']) {
+      expect(FUNCTION_OPTIONS[fn], fn).toContain('template');
+    }
   });
 });
 

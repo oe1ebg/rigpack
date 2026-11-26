@@ -587,6 +587,44 @@ def test_every_edit_case_has_its_expected_file_and_follows_the_schema(files):
     assert {'add', 'delete', 'move', 'slot', 'drop', 'follow', 'table-full'} <= covered
 
 
+def schema_errors(schema, doc):
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+    import spec_check as sc
+    schemas = sc.load_schemas(ROOT / 'spec' / 'schema')
+    return list(sc.validation_errors(schemas, sc.make_registry(schemas), schema, doc))
+
+
+def test_every_api_edit_case_has_its_expected_file_follows_the_schema_and_is_reproducible(files):
+    cases = [p for p in files if p.startswith('toyclone/api_edits/') and p.endswith('.json')]
+    assert len(cases) >= 6
+    covered, calls = set(), set()
+    for p in cases:
+        case = json.loads(files[p])
+        assert schema_errors('api_edit_case.schema.json', case) == [], p
+        assert 'toyclone/' + case['base'] in files
+        covered.update(case['covers'])
+        calls.add(case['call']['fn'])
+        out = case['outcome']
+        if out['kind'] == 'bytes':
+            assert 'toyclone/api_edits/' + out['file'] in files
+        else:
+            assert {f['code'] for f in out['findings']} <= {'dangling-reference', 'table-full'}
+    assert calls == {'channels_set', 'channels_delete', 'settings_set'}
+    assert {'set-in-place', 'set-create', 'delete', 'setting-range', 'dangling-reference'} <= covered
+    again = mf.api_edit_cases(mf.fixture_images())
+    assert again == {p: files[p] for p in again}
+
+
+def test_the_api_edit_cases_expect_what_the_image_description_says(files):
+    base = mf.fixture_images()['image_a_basic']
+    made = mf.image_bytes
+    assert files['toyclone/api_edits/setting_range.tcimg'] == made(dict(base, squelch=5))
+    assert files['toyclone/api_edits/delete_two.tcimg'] == made(mf.py_delete(mf.py_delete(base, 3), 1))
+    refused = json.loads(files['toyclone/api_edits/setting_dangling.json'])['outcome']['findings']
+    assert refused == [{'code': 'dangling-reference', 'severity': 'error', 'offset': mf.OFF_SET + 5,
+                        'region': 'tc_image.settings'}]
+
+
 def test_the_full_image_has_every_slot_used():
     full = mf.fixture_images()['image_a_full']
     assert len(full['used']) == 100 and len(full['channels']) == 100

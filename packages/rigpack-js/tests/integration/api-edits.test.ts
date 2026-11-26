@@ -1,0 +1,104 @@
+// Integration tier: the api edit cases of the corpus (`<pack>/api_edits/<case>.json`, SPEC R21, ADR 0030) through the built
+// package: the same calls and expected files that the Rust runner replays through the codec.
+import { describe, expect, it } from 'vitest';
+import * as rigpack from 'rigpack-js';
+import { PACKS, apiEditCases, hex, readBytes, readJson } from '../support/conformance.js';
+
+const CASES = apiEditCases();
+
+type Call =
+  | { fn: 'channels_set'; list: string; slot: number; values: Record<string, unknown> }
+  | { fn: 'channels_delete'; list: string; slots: number[] }
+  | { fn: 'settings_set'; setting: string; value: unknown };
+
+interface Finding {
+  code: string;
+  severity: string;
+  offset: number;
+  region: string;
+}
+
+interface Case {
+  base: string;
+  call: Call;
+  outcome: { kind: 'bytes'; file: string } | { kind: 'refused'; findings: Finding[] };
+}
+
+/** The call of a case on the lossless document of the base file; `template` is the file that holds its secrets. */
+function run(c: Call, base: Uint8Array): { applied: boolean; findings: Finding[]; document: unknown; data?: Uint8Array } {
+  const document = rigpack.exportDocument(base, { lossless: true });
+  const options = { template: base };
+  switch (c.fn) {
+    case 'channels_set':
+      return rigpack.channelsSet(document, c.list, c.slot, c.values, options) as never;
+    case 'channels_delete':
+      return rigpack.channelsDelete(document, c.list, c.slots, options) as never;
+    case 'settings_set':
+      return rigpack.settingsSet(document, c.setting, c.value, options) as never;
+  }
+}
+
+describe('api edit cases', () => {
+  it('lists the cases of both packs, and each pack has an edit of every kind and a refusal', () => {
+    expect(CASES.length).toBeGreaterThan(0);
+    for (const pack of Object.keys(PACKS)) {
+      const own = CASES.filter((c) => c.pack === pack).map((c) => readJson<Case>(pack, 'api_edits', `${c.name}.json`));
+      expect(own.map((c) => c.call.fn).sort()).toEqual(expect.arrayContaining(['channels_delete', 'channels_set', 'settings_set']));
+      expect(own.some((c) => c.outcome.kind === 'refused')).toBe(true);
+    }
+  });
+
+  it.each(CASES.map((c) => [`${c.pack}/${c.name}`, c] as const))('%s gives the recorded outcome', (_, c) => {
+    const spec = readJson<Case>(c.pack, 'api_edits', `${c.name}.json`);
+    const base = readBytes(c.pack, spec.base);
+    const before = hex(base);
+    const got = run(spec.call, base);
+    expect(hex(base), 'the input file is not changed').toBe(before);
+    if (spec.outcome.kind === 'bytes') {
+      expect(got.applied).toBe(true);
+      expect(got.findings).toEqual([]);
+      expect(hex(got.data ?? new Uint8Array())).toBe(hex(readBytes(c.pack, 'api_edits', spec.outcome.file)));
+      // the document of the result is the document of the result file (its `source` facts still name the input file)
+      const withoutSource = (d: unknown): Record<string, unknown> =>
+        Object.fromEntries(Object.entries(d as Record<string, unknown>).filter(([k]) => k !== 'source'));
+      expect(withoutSource(got.document)).toEqual(
+        withoutSource(rigpack.exportDocument(got.data ?? new Uint8Array(), { lossless: true })),
+      );
+    } else {
+      expect(got.applied).toBe(false);
+      expect(got.document).toBeNull();
+      expect(got.data).toBeUndefined();
+      expect(got.findings.map((f) => [f.code, f.severity, f.offset, f.region])).toEqual(
+        spec.outcome.findings.map((f) => [f.code, f.severity, f.offset, f.region]),
+      );
+    }
+  });
+});
+
+describe('the read side of the edit functions', () => {
+  it.each(Object.keys(PACKS))('%s: lists, entries and settings agree with the dictionary', (pack) => {
+    const lists = rigpack.channelLists(pack);
+    expect(lists.pack).toBe(pack);
+    expect(lists.lists.length).toBeGreaterThan(0);
+    const spec = readJson<Case>(pack, 'api_edits', `${CASES.find((c) => c.pack === pack)?.name ?? ''}.json`);
+    const base = readBytes(pack, spec.base);
+    const document = rigpack.exportDocument(base, { lossless: true });
+    for (const l of lists.lists) {
+      const got = rigpack.channelsGet(document, l.list, { template: base });
+      expect(got.count).toBe(got.entries.length);
+      expect(got.columns.length).toBeGreaterThan(0);
+    }
+    const all = rigpack.settingsGet(document, { template: base });
+    expect(all.setting).toBeNull();
+    expect(all.settings.length).toBeGreaterThan(0);
+    const first = all.settings[0];
+    expect(rigpack.settingsGet(document, { setting: first?.key ?? '', template: base }).settings).toEqual([first]);
+  });
+
+  it('refuses a document with redacted secrets and no template with the kind document', () => {
+    const base = readBytes('toyclone', 'files', 'image_a_basic.tcimg');
+    const document = rigpack.exportDocument(base, { lossless: true });
+    expect(() => rigpack.channelsGet(document, 'tc.channels')).toThrowError(expect.objectContaining({ kind: 'document' }) as Error);
+    expect(() => rigpack.channelsGet(document, 'nope', { template: base })).toThrowError(expect.objectContaining({ kind: 'request' }) as Error);
+  });
+});

@@ -1,9 +1,13 @@
 {
   "comment": "Version and sha256 of every kit schema. tools/spec_check.py compares them with the files: a schema change needs a version bump here and in the schema (SPEC R3).",
   "schemas": {
-    "binding_api.schema.json": {
+    "api_edit_case.schema.json": {
       "version": "0.1.0",
-      "sha256": "d46f09df1b1603f5957b87d63805d2232e1325befba4b130a5d7ab026da6640d"
+      "sha256": "25a762bca6582240bad5781611d27242aeb080baaced8017910f2c7590c5c8e3"
+    },
+    "binding_api.schema.json": {
+      "version": "0.1.1",
+      "sha256": "e2ed86da267b7c8faa54fb65513058f86251284720f3c9099cc702fd206fce52"
     },
     "build_result.schema.json": {
       "version": "0.1.0",

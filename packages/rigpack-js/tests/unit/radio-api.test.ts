@@ -24,6 +24,19 @@ describe('the package module (the real core)', () => {
     expect(packet.link).toMatchObject({ kind: 'packet', usb: { match: { vendorId: expect.any(Number) as number } } });
   });
 
+  it('describes each radio with the name of its pack and its models, in spec order', () => {
+    for (const r of radios) {
+      expect(r.name.length).toBeGreaterThan(0);
+      expect(r.models.length).toBeGreaterThan(1);
+      for (const m of r.models) {
+        expect(m.code.length).toBeGreaterThan(0);
+        expect(m.name.length).toBeGreaterThan(0);
+      }
+      expect(new Set(r.models.map((m) => m.code)).size).toBe(r.models.length);
+    }
+    expect(stream.name).not.toBe(packet.name);
+  });
+
   it('refuses an unknown radio, an unknown model and a transport of the wrong kind before anything is opened', async () => {
     const t = new RecordingTransport('stream');
     await expect(pkg.identify({ radio: 'no-such-radio', transport: t })).rejects.toMatchObject({ kind: 'request' });

@@ -8,10 +8,22 @@ import { FUNCTION_OPTIONS } from './generated/contract.js';
 import type {
   BuildOptions as ContractBuildOptions,
   BuiltFile,
+  ChannelListsResult,
+  ChannelsDeleteOptions,
+  ChannelsDeleteResult,
+  ChannelsGetOptions,
+  ChannelsGetResult,
+  ChannelsSetOptions,
+  ChannelsSetResult,
   CheckOptions,
   DumpOptions,
+  EditedFile,
   ExportDocumentOptions,
   RegionInfo,
+  SettingsGetOptions,
+  SettingsGetResult,
+  SettingsSetOptions,
+  SettingsSetResult,
 } from './generated/contract.js';
 import type {
   BuildResult,
@@ -25,7 +37,16 @@ import type {
 } from './types.js';
 import { wasm } from './wasm.js';
 
-export type { CheckOptions, DumpOptions, ExportDocumentOptions };
+export type {
+  ChannelsDeleteOptions,
+  ChannelsGetOptions,
+  ChannelsSetOptions,
+  CheckOptions,
+  DumpOptions,
+  ExportDocumentOptions,
+  SettingsGetOptions,
+  SettingsSetOptions,
+};
 export type { ExportDocumentOptions as ExportOptions };
 
 /** Options of `build`: the contract's `force`, and the base the document is built over (ADR 0024). */
@@ -81,6 +102,18 @@ function documentArg(value: unknown, what: string): RigpackDocument {
 
 function bytesOrDocument(value: unknown, what: string): Uint8Array | RigpackDocument {
   return value instanceof Uint8Array ? value : documentArg(value, what);
+}
+
+/** An integer argument (a slot). */
+function intArg(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw new RigpackError('request', `${what} must be an integer`);
+  }
+  return value;
+}
+
+function optionalBytes(value: unknown, what: string): Uint8Array | undefined {
+  return value === undefined ? undefined : bytesArg(value, what);
 }
 
 function flag(value: unknown, what: string): boolean {
@@ -211,4 +244,101 @@ export function documentToYaml(document: RigpackDocument): string {
 /** A document from its YAML text (JSON is YAML). */
 export function documentFromYaml(text: string): RigpackDocument {
   return guard(() => wasm.documentFromYaml(textArg(text, 'text')) as RigpackDocument);
+}
+
+// ---- edits (ADR 0030) ----------------------------------------------------------------------------------------------------
+// The lists and settings of a document and their edits. A document is a lossless one (`exportDocument(bytes, { lossless:
+// true })`); when it has redacted secret values, `template` is the original file that holds them (SPEC R20). The rules live
+// in the Rust core: a result with `applied: false` says in `findings` what the dictionary's rules refused, and has no
+// document and no `data`. A bad request (an unknown or read-only key, a value of the wrong kind, outside the choices or the
+// range) throws kind `request`.
+
+/** The lists a pack's documents have: the tables of its dictionary. */
+export function channelLists(pack: string): ChannelListsResult {
+  return guard(() => wasm.channelLists(textArg(pack, 'pack')) as ChannelListsResult);
+}
+
+/** The live entries of a list, and its columns (type, choices, range, unit, read-only). */
+export function channelsGet(document: RigpackDocument, list: string, opts?: ChannelsGetOptions): ChannelsGetResult {
+  return guard(() => {
+    const o = options('channelsGet', opts);
+    return wasm.channelsGet(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+    ) as ChannelsGetResult;
+  });
+}
+
+/**
+ * Set fields of the entry named by `slot`, or create it when no live entry has that name. The result holds the edited
+ * document and the edited file under `data`; the input is not changed.
+ */
+export function channelsSet(
+  document: RigpackDocument,
+  list: string,
+  slot: number,
+  values: Record<string, unknown>,
+  opts?: ChannelsSetOptions,
+): EditedFile<ChannelsSetResult> {
+  return guard(() => {
+    const o = options('channelsSet', opts);
+    if (!isRecord(values)) throw new RigpackError('request', 'values must be an object');
+    return wasm.channelsSet(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+      intArg(slot, 'slot'),
+      values,
+    ) as EditedFile<ChannelsSetResult>;
+  });
+}
+
+/** Remove the entries named by `slots` in one step; the result holds the edited document and file, or the refusal. */
+export function channelsDelete(
+  document: RigpackDocument,
+  list: string,
+  slots: number[],
+  opts?: ChannelsDeleteOptions,
+): EditedFile<ChannelsDeleteResult> {
+  return guard(() => {
+    const o = options('channelsDelete', opts);
+    if (!Array.isArray(slots)) throw new RigpackError('request', 'slots must be a list of integers');
+    return wasm.channelsDelete(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+      slots.map((s) => intArg(s, 'slots')),
+    ) as EditedFile<ChannelsDeleteResult>;
+  });
+}
+
+/** The settings of a document with their field data and values, or with `setting` the one that is named. */
+export function settingsGet(document: RigpackDocument, opts?: SettingsGetOptions): SettingsGetResult {
+  return guard(() => {
+    const o = options('settingsGet', opts);
+    return wasm.settingsGet(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      optionalText(o.setting, 'setting'),
+    ) as SettingsGetResult;
+  });
+}
+
+/** Set one setting; the result holds the old and the new value, the edited document and the edited file under `data`. */
+export function settingsSet(
+  document: RigpackDocument,
+  setting: string,
+  value: unknown,
+  opts?: SettingsSetOptions,
+): EditedFile<SettingsSetResult> {
+  return guard(() => {
+    const o = options('settingsSet', opts);
+    return wasm.settingsSet(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(setting, 'setting'),
+      value,
+    ) as EditedFile<SettingsSetResult>;
+  });
 }

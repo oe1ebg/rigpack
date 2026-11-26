@@ -290,6 +290,26 @@ fn the_edit_cases_replay_through_kit_edit() {
     }
 }
 
+/// The edit API cases `conformance/toypacket/api_edits/` (a set in place, a set that creates, deletes, settings and the
+/// refusals) through the shared api edit runner.
+#[test]
+fn the_api_edit_cases_replay_through_the_edit_api() {
+    let s = rigpack_conformance::api_edits::run(&KIT, &root());
+    assert!(s.applied >= 4 && s.refused >= 1, "{s:?}");
+    for kind in [
+        "set-in-place",
+        "set-create",
+        "delete",
+        "setting-range",
+        "dangling-reference",
+    ] {
+        assert!(
+            s.covers.get(kind).copied().unwrap_or(0) > 0,
+            "{kind}: {s:?}"
+        );
+    }
+}
+
 /// An empty edit list gives the bytes of the input back, for every fixture of the pack (derived values are
 /// recomputed only by an edit).
 #[test]

@@ -69,6 +69,9 @@ export function contractToTs(c) {
   out += doc('A file the binding built: the facts of its build and check, and the bytes under `data`.');
   out += `export type BuiltFile<T> = Omit<T, 'data'> & { data: Uint8Array };\n\n`;
 
+  out += doc('The result of an edit function: its facts, and the edited file under `data` (absent when the rules refused the edit).');
+  out += `export type EditedFile<T> = T & { data?: Uint8Array };\n\n`;
+
   for (const [name, s] of Object.entries(c.shapes)) out += shape(name, s) + '\n';
 
   const table = {};

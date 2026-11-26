@@ -552,6 +552,88 @@ def edit_cases(images):
     return out
 
 
+def api_edit_cases(images):
+    """-> {relative path: bytes} of conformance/toypacket/api_edits/ (api_edit_case.schema.json): the calls of the edit
+    API of the shells. The expected files come from the image description above, not from the Rust code."""
+    out = {}
+    base = images['image_d_lists']
+
+    def case(name, text, covers, call, result, findings=None):
+        d = {'name': name, 'description': text, 'base': 'files/image_d_lists.tpimg', 'call': call,
+             'covers': covers, 'schema_version': SCHEMA_VERSION}
+        if findings is None:
+            out['toypacket/api_edits/%s.tpimg' % name] = image_bytes(result)
+            d['outcome'] = {'kind': 'bytes', 'file': '%s.tpimg' % name}
+        else:
+            d['outcome'] = {'kind': 'refused', 'findings': findings}
+        out['toypacket/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                      + '\n').encode('utf-8')
+
+    def table_at(im, name):
+        off = HEAD + ENTRY * len(im['tables'])
+        for n, size, items in im['tables']:
+            if n == name:
+                return off
+            off += size * len(items)
+
+    # a live channel: the given fields change and the derived values are recomputed (the band bitmaps follow the
+    # frequency)
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    chans[1] = dict(chans[1], name='Rel2', dwell=40)
+    case('set_in_place', 'The name and the dwell of channel 1 change.', ['set-in-place'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 1, 'values': {'name': 'Rel2', 'dwell_ms': 400}},
+         py_derive(im))
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    chans[0] = dict(chans[0], freq=100000)
+    case('set_in_place_derived', 'Channel 0 moves to a lower band: the band bitmaps are recomputed.',
+         ['set-in-place', 'derived-class_bitmap'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 0, 'values': {'freq_khz': 100000}}, py_derive(im))
+    # the end of a table sized at run time: an entry is added there
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    chans.append(chan(433125, 'New', 1, 2, 40))
+    case('set_create_position', 'Slot 6 is the end of the channel table: a channel is added there.',
+         ['set-create', 'position'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 6,
+          'values': {'freq_khz': 433125, 'name': 'New', 'mode': 'NFM', 'power': 2, 'dwell_ms': 400}}, py_derive(im))
+    # an id table: the slot names the id of the new list, and the list sorts by name
+    newl = py_item(id=1, name='Aaa', members=[1, 2], priority=2)
+    im = clone(base)
+    tables_of(im)['lists'][1].insert(0, newl)
+    case('set_create_id', 'A list with the new id 1 is added; it sorts to the front.', ['set-create', 'id'],
+         {'fn': 'channels_set', 'list': 'tp.lists', 'slot': 1,
+          'values': {'name': 'Aaa', 'members': [1, 2], 'priority': 2}}, py_derive(im))
+    # deletes: from the back, so that the positions stay valid; the policies of the references apply
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    for at in (5, 4):
+        del chans[at]
+        py_channel_event(im, ('delete', at), chans)
+    case('delete_two', 'Deleting channels 4 and 5 drops them from the lists, clears the priority and leaves gaps.',
+         ['delete', 'position'], {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [4, 5]}, py_derive(im))
+    far = table_at(base, 'zones') + 20 + 17
+    case('delete_refused', 'Channel 3 is the first channel of a zone: the delete is refused.',
+         ['delete', 'dangling-reference'], {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [3]}, None,
+         findings=[{'code': 'dangling-reference', 'severity': 'error', 'offset': far, 'region': 'tp_image.zones'}])
+    case('set_dangling', 'The members of the list with id 7 name channel 9, which does not exist: refused.',
+         ['set-in-place', 'dangling-reference'],
+         {'fn': 'channels_set', 'list': 'tp.lists', 'slot': 7, 'values': {'members': [1, 3, 9]}}, None,
+         findings=[{'code': 'dangling-reference', 'severity': 'error', 'offset': table_at(base, 'lists') + 10,
+                    'region': 'tp_image.lists'}])
+    # settings
+    im = clone(base)
+    tables_of(im)['settings'][1][0]['lang'] = LANGS.index('fr')
+    case('setting_enum', 'The language setting is set to fr.', ['setting-enum'],
+         {'fn': 'settings_set', 'setting': 'language', 'value': 'fr'}, py_derive(im))
+    im = clone(base)
+    tables_of(im)['settings'][1][0]['volume'] = 9
+    case('setting_range', 'The volume setting (range 0 to 15) is set to 9.', ['setting-range'],
+         {'fn': 'settings_set', 'setting': 'volume', 'value': 9}, py_derive(im))
+    return out
+
+
 # ---------------------------------------------------------------------------------------------- documents
 
 def detect_doc(data, fmt, model):
@@ -683,6 +765,7 @@ def build_fixtures():
            'a non-zero byte in the reserved range of the embedded image (offset inside the image)',
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])
     files.update(edit_cases(images))
+    files.update(api_edit_cases(images))
     files.update(radio_files())
     files.update(driver_files())
     return files

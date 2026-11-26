@@ -176,6 +176,85 @@ fn a_corrupted_expected_file_fails_the_edit_runner_and_names_the_case() {
     crate::edits::run(&toy_kit(), &root);
 }
 
+/// A scratch folder with one api edit case (a delete of nothing but a refusal is not possible on a blank image, so the
+/// case sets a setting): the expected bytes are made by the code under test and corrupted on request.
+fn api_scratch(tag: &str, corrupt: bool, refused: bool) -> std::path::PathBuf {
+    use rigpack_codec::Pack;
+    use rigpack_pack_toyclone::TOYCLONE;
+    let root = std::env::temp_dir().join(format!("rigpack-api-edits-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("files")).unwrap();
+    fs::create_dir_all(root.join("api_edits")).unwrap();
+    let size = TOYCLONE
+        .spec()
+        .format("tc_image")
+        .unwrap()
+        .layout("a")
+        .unwrap()
+        .size;
+    let mut img = vec![0u8; size];
+    img[..4].copy_from_slice(b"TCIM");
+    img[4..8].copy_from_slice(b"TC1A");
+    img[8..16].copy_from_slice(b"1.00    ");
+    fs::write(root.join("files/base.tcimg"), &img).unwrap();
+    let kit = toy_kit();
+    let parsed = kit.parse(&img).unwrap();
+    let call = json!({"fn": "settings_set", "setting": "squelch", "value": 5});
+    let outcome = if refused {
+        // nothing is live, so slot 3 is a table-full-free create; a scan list naming a free slot is refused
+        let bad = json!({"fn": "settings_set", "setting": "scan_list", "value": [1]});
+        let r =
+            rigpack_codec::edit_api::settings_set(&kit, &parsed, "scan_list", &json!([1])).unwrap();
+        assert!(!r.outcome.applied);
+        let f = &r.outcome.findings[0];
+        let case = json!({"name": "c", "description": "d", "base": "files/base.tcimg", "call": bad,
+            "outcome": {"kind": "refused", "findings": [{"code": f.code, "severity": "error",
+                "offset": f.offset.unwrap() + usize::from(corrupt), "region": f.region}]},
+            "covers": ["dangling-reference"], "schema_version": "0.1.0"});
+        fs::write(root.join("api_edits/c.json"), case.to_string()).unwrap();
+        return root;
+    } else {
+        let r = rigpack_codec::edit_api::settings_set(&kit, &parsed, "squelch", &json!(5)).unwrap();
+        let mut bytes = r.outcome.bytes.unwrap();
+        if corrupt {
+            bytes[100] ^= 0xFF;
+        }
+        fs::write(root.join("api_edits/c.tcimg"), bytes).unwrap();
+        json!({"kind": "bytes", "file": "c.tcimg"})
+    };
+    let case = json!({"name": "c", "description": "d", "base": "files/base.tcimg", "call": call,
+        "outcome": outcome, "covers": ["setting-range"], "schema_version": "0.1.0"});
+    fs::write(root.join("api_edits/c.json"), case.to_string()).unwrap();
+    root
+}
+
+#[test]
+fn the_api_edit_runner_replays_cases_and_counts_them() {
+    let root = api_scratch("ok", false, false);
+    let s = crate::api_edits::run(&toy_kit(), &root);
+    assert_eq!((s.cases, s.applied, s.refused), (1, 1, 0));
+    assert_eq!(s.covers["setting-range"], 1);
+    let _ = fs::remove_dir_all(root);
+    let root = api_scratch("refused", false, true);
+    let s = crate::api_edits::run(&toy_kit(), &root);
+    assert_eq!((s.cases, s.applied, s.refused), (1, 0, 1));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[should_panic(expected = "api edit case c: the edited bytes differ")]
+fn a_corrupted_expected_file_fails_the_api_edit_runner_and_names_the_case() {
+    let root = api_scratch("bad", true, false);
+    crate::api_edits::run(&toy_kit(), &root);
+}
+
+#[test]
+#[should_panic(expected = "api edit case c: the refusal findings differ")]
+fn a_wrong_expected_finding_fails_the_api_edit_runner() {
+    let root = api_scratch("badref", true, true);
+    crate::api_edits::run(&toy_kit(), &root);
+}
+
 // ------------------------------------------------------------------------------------ the convert harness
 
 mod convert_harness {

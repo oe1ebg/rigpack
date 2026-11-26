@@ -1,0 +1,18 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "settings_set",
+  "setting": "language",
+  "value": "fr"
+ },
+ "covers": [
+  "setting-enum"
+ ],
+ "description": "The language setting is set to fr.",
+ "name": "setting_enum",
+ "outcome": {
+  "file": "setting_enum.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}
