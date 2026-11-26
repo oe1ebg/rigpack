@@ -61,7 +61,7 @@ async function editChannel(session: Session, call: ChannelCall): Promise<void> {
   const select = document.querySelectorAll('select')[0];
   if (!select) throw new Error('no list select');
   await fireEvent.change(select, { target: { value: call.list } });
-  const got = rigpack.channelsGet(session.state.document!, call.list, {});
+  const got = rigpack.channelsGet(session.state.document!, call.list, { template: session.state.source!.bytes });
   const position = got.entries.findIndex((e) => (e as { slot?: number }).slot === call.slot);
   expect(position).toBeGreaterThanOrEqual(0);
   const rows = screen.getAllByRole('row').slice(1);
@@ -144,7 +144,14 @@ describe.each(PACKS)('%s: the read panel over the fake radio', (pack) => {
     await fireEvent.click(screen.getByRole('button', { name: /Read from the radio/ }));
 
     await screen.findByRole('heading', { name: 'Findings' });
-    expect(hex(session.state.source!.bytes)).toBe(hex(expected));
+    // the image the same fake radio gives when read straight through rigpack-js
+    const direct = await api.read({
+      radio: radio.id,
+      model,
+      transport: fakeTransport(pack, 'success'),
+      backup: { dir: path.join(tempDir(), 'direct') },
+    });
+    expect(hex(session.state.source!.bytes)).toBe(hex(direct.image));
     expect(platform.transports).toBe(1);
     expect(platform.saved).toEqual([]);
     expect(readdirSync(backup)).toHaveLength(2);

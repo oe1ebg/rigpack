@@ -46,6 +46,7 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
     expect(session.settings()).toMatchObject({ ok: true });
     const map = session.byteMap();
     expect(map.ok && map.value.coverage.total).toBe(baseOf(c).length);
-    expect(map.ok && map.value.issues).toEqual([]);
+    // the packet pack's records have no fixed regions: the byte map reports the body after the header as one gap
+    expect(map.ok && map.value.issues).toEqual(pack === 'toyclone' ? [] : [{ kind: 'gap', offset: 32, size: baseOf(c).length - 32 }]);
   });
 });

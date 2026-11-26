@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Progress } from 'rigpack-js';
-  import { describeError } from '../logic/errors.js';
   import { shortValue } from '../logic/format.js';
   import type { Platform, RigpackApi } from '../logic/platform.js';
   import { findRadio, linkSummary, modelsOf, progressText, runIdentify, runRead } from '../logic/radio.js';

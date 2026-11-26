@@ -3,6 +3,7 @@
 // history and the findings. Nothing here talks to a radio, a file system or a dialog: the Platform does.
 import type {
   BuildResult,
+  BuiltFile as ApiBuiltFile,
   ChannelList,
   ChannelsGetResult,
   CheckReport,
@@ -33,7 +34,7 @@ export interface SourceFile {
 
 export interface BuiltFile {
   name: string;
-  result: BuildResult;
+  result: ApiBuiltFile<BuildResult>;
   data: Uint8Array;
 }
 
@@ -132,6 +133,8 @@ export class Session implements Readable<SessionState> {
   private readonly store = writable<SessionState>(EMPTY);
   private undoStack: RigpackDocument[] = [];
   private redoStack: RigpackDocument[] = [];
+  /** The file each edited document was built into by its edit: the template for the next edit and the build (the size may change). */
+  private templates = new WeakMap<object, Uint8Array>();
   private regionCache: { bytes: Uint8Array; map: ByteMap } | null = null;
 
   subscribe = this.store.subscribe.bind(this.store);
@@ -165,7 +168,9 @@ export class Session implements Readable<SessionState> {
   /** The original file that holds what a document redacts: passed as `template` to the edit and build functions. */
   private template(): { template: Uint8Array } | Record<string, never> {
     const s = this.state.source;
-    return s && s.kind === 'file' ? { template: s.bytes } : {};
+    if (!s || s.kind !== 'file') return {};
+    const d = this.state.document;
+    return { template: (d && this.templates.get(d)) || s.bytes };
   }
 
   // --- open -------------------------------------------------------------------------------------------------------
@@ -211,7 +216,18 @@ export class Session implements Readable<SessionState> {
 
   // --- edits (always through the edit functions) -----------------------------------------------------------------------
 
-  private commit(next: RigpackDocument, line: string): void {
+  private commit(edited: RigpackDocument, line: string, data?: Uint8Array): void {
+    // the document the edit returns still names the input's image size: the document of the edited file is the one to go on with
+    let next = edited;
+    if (data) {
+      const before = this.template();
+      const grew = 'template' in before && before.template.length !== data.length;
+      if (grew) {
+        const again = attempt(() => this.api.exportDocument(data, { lossless: true }));
+        if (again.ok) next = again.value;
+      }
+      this.templates.set(next, data);
+    }
     const previous = this.doc();
     this.undoStack.push(previous);
     this.redoStack = [];
@@ -254,7 +270,7 @@ export class Session implements Readable<SessionState> {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, what);
+    this.commit(r.value.document, what, r.value.data);
     return true;
   }
 
@@ -263,7 +279,7 @@ export class Session implements Readable<SessionState> {
     if (!r.ok) return this.fail(r.error);
     if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
     if (r.value.removed === 0) return this.fail(`no entry in ${list} slot ${slots.join(', ')}`);
-    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`);
+    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data);
     return true;
   }
 
@@ -282,7 +298,7 @@ export class Session implements Readable<SessionState> {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, `setting ${key}: ${JSON.stringify(r.value.old)} → ${JSON.stringify(r.value.new)}`);
+    this.commit(r.value.document, `setting ${key}: ${JSON.stringify(r.value.old)} → ${JSON.stringify(r.value.new)}`, r.value.data);
     return true;
   }
 

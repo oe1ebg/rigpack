@@ -16,8 +16,9 @@ const mount = (over: Parameters<typeof fakeApi>[0] = {}, platform = fakePlatform
 
 describe('RadioPanel', () => {
   it('lists exactly the radios of radios(), and none and no read for an empty list', () => {
-    const { container } = mount();
-    expect(Array.from(container.querySelectorAll('select')[0]!.options).map((o) => o.textContent)).toEqual(['Made Up A', 'Made Up B']);
+    mount();
+    const container = document.body;
+    expect(Array.from(container.querySelectorAll('select')[0]!.options).map((o: HTMLOptionElement) => o.textContent)).toEqual(['Made Up A', 'Made Up B']);
     cleanup();
     mount({ radios: () => [] });
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -28,11 +29,8 @@ describe('RadioPanel', () => {
   it('shows the models of the chosen radio and reads once with its id, the model code and the Platform transport', async () => {
     const onopened = vi.fn();
     const transport = { kind: 'stream' };
-    const { api, session, container } = (() => {
-      const platform = fakePlatform({ transport });
-      const m = mount({}, platform, onopened);
-      return { ...m, container: document.body };
-    })();
+    const { api, session } = mount({}, fakePlatform({ transport }), onopened);
+    const container = document.body;
     const selects = container.querySelectorAll('select');
     expect(Array.from(selects[1]!.options).map((o) => o.value)).toEqual(['ma1', 'ma2']);
     await fireEvent.change(selects[0]!, { target: { value: 'made-b' } });

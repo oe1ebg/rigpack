@@ -18,7 +18,7 @@ export const conformanceDir = path.resolve(path.dirname(fileURLToPath(import.met
 export const PACKS = ['toyclone', 'toypacket'] as const;
 export type Pack = (typeof PACKS)[number];
 
-await init({ module_or_path: readFileSync(new URL('../../../rigpack-js/wasm-pkg-test/rigpack_wasm_bg.wasm', import.meta.url)) });
+await init({ module_or_path: readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../rigpack-js/wasm-pkg-test/rigpack_wasm_bg.wasm')) });
 const radios = radioApi(testModule as unknown as RadioModule);
 
 /** The API object: the real file and edit functions of rigpack-js, and the radio functions over the test module's fake radios. */

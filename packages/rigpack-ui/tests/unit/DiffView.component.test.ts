@@ -16,7 +16,7 @@ describe('DiffView', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Compare with the file built from my edits/ }));
     await view.rerender({ st: session.state, session, platform });
     expect(api.calls['diff']).toHaveLength(1);
-    const rows = screen.getAllByRole('row').slice(1);
+    const rows = Array.from(document.querySelectorAll('tbody tr'));
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain('a.b');
     expect(rows[0]?.textContent).toContain('1');
