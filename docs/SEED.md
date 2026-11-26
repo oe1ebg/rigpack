@@ -502,3 +502,34 @@ time; the test data are the synthetic conformance files and made-up values in th
 - The browser Platform: the products own their hosts and their Platform.
 - The e2e folder and the web app: Playwright and the end-to-end harness follow in step 3.
 - The model names, read plans, extra keys, command-set options and baud rates of the seed: they come from the descriptors of `radios()` and from the link of a descriptor.
+
+### UI end-to-end test (ADR 0030, delivery step 3)
+
+The 13 files of the end-to-end tier of `packages/ui` of jayt at commit `a781aa1`, read-only through the seed-source input. No
+history was copied. Only the shape of the Playwright configuration, of the page helpers and of the flow was taken over. The
+page under test is a harness page of rigpack-ui (the App over the API object of rigpack-js and an in-memory Platform), served
+by Vite in Chromium; the test data are the synthetic conformance files and the expected case `conformance/toyclone/ui_e2e/`.
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `packages/ui/playwright.config.ts` | `packages/rigpack-ui/playwright.config.ts` | Adapted: one Chromium project, a Vite web server on a fixed local port instead of a global build. |
+| `packages/ui/tests/e2e/README.md` | `packages/rigpack-ui/tests/e2e/README.md` | Rewritten. |
+| `packages/ui/tests/e2e/flow.spec.ts` | `packages/rigpack-ui/tests/e2e/edit-export.spec.ts` | Generalised: one flow on the synthetic image; the expected document and file come from the generator's case. |
+| `packages/ui/tests/e2e/global-setup.ts` | none (left out) | Left out: there is no app build; the harness page is served from source. |
+| `packages/ui/tests/e2e/radio.spec.ts` | none (left out) | Left out: no radio flow and no serial mock in this step. |
+| `packages/ui/tests/e2e/radioplan.spec.ts` | none (left out) | Left out: the shell has no radio plan. |
+| `packages/ui/tests/e2e/refused.spec.ts` | none (left out) | Left out: the shell has no write. |
+| `packages/ui/tests/e2e/start.spec.ts` | `packages/rigpack-ui/tests/e2e/edit-export.spec.ts` | Generalised: the start screen check is the first step of the flow. |
+| `packages/ui/tests/e2e/support/fixtures.ts` | `packages/rigpack-ui/tests/e2e/support/corpus.ts` | Generalised: reads the synthetic files and the expected case in Node. |
+| `packages/ui/tests/e2e/support/flow.ts` | `packages/rigpack-ui/tests/e2e/edit-export.spec.ts` | Generalised: the steps of the flow are in the spec. |
+| `packages/ui/tests/e2e/support/page.ts` | `packages/rigpack-ui/tests/e2e/harness/main.ts` | Generalised: files reach the page through the harness hook, not a file chooser. |
+| `packages/ui/tests/e2e/support/serialMock.ts` | none (left out) | Left out: no serial mock. |
+| `packages/ui/tests/e2e/support/test.ts` | `packages/rigpack-ui/tests/e2e/edit-export.spec.ts` | Generalised: the spec imports `test` from Playwright directly. |
+
+#### Left out of the UI end-to-end test
+
+- The serial mock: the test has no radio and no port.
+- The radio plan, the refused write and every write: the shell has no write call.
+- The product web app and its build: the harness page is served from source.
+- The Firefox project: the test runs in Chromium only.
+- Every radio name and every radio fact: the data are synthetic.

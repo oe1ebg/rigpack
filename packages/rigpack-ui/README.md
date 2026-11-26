@@ -26,4 +26,9 @@ pnpm -r build                              # rigpack-js (and the test module) fi
 pnpm --filter rigpack-ui test              # type check and the unit tier (vitest, data-free)
 pnpm --filter rigpack-ui test:integration  # the UI over the built rigpack-js, the conformance edit cases and the fake radios
 pnpm --filter rigpack-ui lint              # eslint and svelte-check
+pnpm --filter rigpack-ui test:e2e          # the end-to-end test in Chromium (`just browser-tier` once; `pnpm -r build` first)
 ```
+
+`tests/e2e/` holds the end-to-end test (Playwright, Chromium only): a harness page that mounts the App from source with the
+built rigpack-js and an in-memory Platform, and one test that edits a synthetic image through the page. See
+`tests/e2e/README.md`. It is outside coverage.

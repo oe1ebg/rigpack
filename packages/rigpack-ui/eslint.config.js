@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 
 // eslint lints the TypeScript and the Svelte components (eslint-plugin-svelte); svelte-check type-checks the components.
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'coverage/'] },
+  { ignores: ['dist/', 'node_modules/', 'coverage/', 'test-results/', 'playwright-report/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...svelte.configs['flat/recommended'],

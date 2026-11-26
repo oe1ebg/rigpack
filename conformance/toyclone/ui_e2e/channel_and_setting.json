@@ -1,0 +1,29 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "covers": [
+  "set-in-place",
+  "setting-range"
+ ],
+ "description": "The name of slot 1 and the squelch setting are edited in turn; the saved file and the exported lossless document are the expected ones.",
+ "edits": [
+  {
+   "fn": "channels_set",
+   "list": "tc.channels",
+   "slot": 1,
+   "values": {
+    "name": "Edit 1"
+   }
+  },
+  {
+   "fn": "settings_set",
+   "setting": "squelch",
+   "value": 7
+  }
+ ],
+ "name": "channel_and_setting",
+ "outcome": {
+  "document": "channel_and_setting.lossless.json",
+  "image": "channel_and_setting.tcimg"
+ },
+ "schema_version": "0.1.0"
+}

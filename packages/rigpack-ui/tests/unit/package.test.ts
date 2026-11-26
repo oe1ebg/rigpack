@@ -45,7 +45,7 @@ describe('package.json', () => {
   it('runs no generator and has rigpack-js as a workspace peer and dev dependency', () => {
     const scripts = pkg['scripts'] as Record<string, string>;
     expect(scripts['build']).toBeUndefined();
-    expect(Object.keys(scripts).sort()).toEqual(['lint', 'test', 'test:integration', 'typecheck']);
+    expect(Object.keys(scripts).sort()).toEqual(['lint', 'test', 'test:e2e', 'test:integration', 'typecheck']);
     for (const command of Object.values(scripts)) expect(command).not.toMatch(/gen[:-]|generate/);
     expect((pkg['peerDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
     expect((pkg['devDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
@@ -111,5 +111,36 @@ describe('the logic entry', () => {
   it('runs no Svelte code: it exports functions and values only', () => {
     expect(Object.keys(logic)).toEqual(expect.arrayContaining(['createSession', 'summarize', 'columnsOf', 'runRead']));
     expect(Object.keys(logic)).not.toContain('App');
+  });
+});
+
+describe('the end-to-end tier', () => {
+  const e2e = walk(path.join(packageDir, 'tests', 'e2e'));
+  const harness = e2e.filter((f) => f.includes(`${path.sep}harness${path.sep}`));
+
+  it('has a harness page, a spec and one chromium project, and no other browser', () => {
+    expect(harness.map((f) => path.basename(f)).sort()).toEqual(['index.html', 'main.ts', 'vite.config.ts']);
+    expect(e2e.some((f) => f.endsWith('.spec.ts'))).toBe(true);
+    const config = read(path.join(packageDir, 'playwright.config.ts'));
+    expect(config.match(/name:\s*'[^']+'/g)).toEqual(["name: 'chromium'"]);
+    expect(config).not.toMatch(/firefox|webkit/i);
+    expect(config).not.toContain('globalSetup');
+    expect(config).toContain('reuseExistingServer: false');
+    expect(config).toContain('retries: 0');
+  });
+
+  it('keeps the exports of the package and imports nothing of tests/ into src', () => {
+    const pkg = JSON.parse(read(path.join(packageDir, 'package.json'))) as { exports: Record<string, unknown> };
+    expect(Object.keys(pkg.exports)).toEqual(['.', './logic']);
+    expect(hits(sources, /from\s+['"][^'"]*tests\//)).toEqual([]);
+  });
+
+  it('has a harness that touches no file system, port or USB device and calls no write function', () => {
+    const w = 'wri' + 'te';
+    const pattern = new RegExp(
+      ['node:' + 'fs', 'navigator\\.ser' + 'ial', 'navigator\\.u' + 'sb', 'showOpenFile' + 'Picker', `\\.${w}\\(`, `api\\.${w}\\b`, `\\b${w}\\s*:`, `${w}Plan`].join('|'),
+    );
+    expect(hits(harness, pattern)).toEqual([]);
+    expect(hits(e2e, new RegExp(['serial' + 'Mock', `\\.${w}\\(`].join('|')))).toEqual([]);
   });
 });

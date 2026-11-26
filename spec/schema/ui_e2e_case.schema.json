@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/ui_e2e_case.schema.json",
+  "title": "conformance/<pack>/ui_e2e/<case>.json: one end-to-end case of the UI shell",
+  "x-schema-version": "0.1.0",
+  "description": "A fixture of the pack and the ordered edits that the end-to-end test of the UI shell makes through the page (channels_set, channels_delete, settings_set), with the expected outcome: the expected bytes of the saved edited file and the expected lossless document of the exported JSON (both files next to this one; the document follows document.schema.json). The shell must give exactly this outcome. The expected files are made by the generator from its own copy of the made-up facts, never by the code under test.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "description",
+    "base",
+    "edits",
+    "outcome",
+    "covers",
+    "schema_version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "base": {
+      "type": "string",
+      "description": "Path of the base fixture, relative to conformance/<pack>/."
+    },
+    "edits": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fn",
+              "list",
+              "slot",
+              "values"
+            ],
+            "properties": {
+              "fn": {
+                "const": "channels_set"
+              },
+              "list": {
+                "type": "string"
+              },
+              "slot": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "values": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fn",
+              "list",
+              "slots"
+            ],
+            "properties": {
+              "fn": {
+                "const": "channels_delete"
+              },
+              "list": {
+                "type": "string"
+              },
+              "slots": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fn",
+              "setting",
+              "value"
+            ],
+            "properties": {
+              "fn": {
+                "const": "settings_set"
+              },
+              "setting": {
+                "type": "string"
+              },
+              "value": {}
+            }
+          }
+        ]
+      },
+      "description": "The edits in the order the test makes them."
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "document"
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "Expected bytes of the saved edited file, relative to the directory of the case."
+        },
+        "document": {
+          "type": "string",
+          "description": "Expected lossless document of the exported JSON, relative to the directory of the case."
+        }
+      }
+    },
+    "covers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "description": "What the case exercises."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    }
+  }
+}

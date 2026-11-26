@@ -27,6 +27,7 @@
     "lint": "eslint . && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "pnpm run typecheck && vitest run --project unit",
+    "test:e2e": "playwright test",
     "test:integration": "vitest run --project integration"
   },
   "peerDependencies": {
@@ -35,6 +36,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.64.1",
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@testing-library/svelte": "5.4.2",
     "@types/node": "26.6.6",

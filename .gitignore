@@ -55,3 +55,7 @@ packages/rigpack-js/src/generated/
 *.swp
 *.so
 *.pyd
+
+# --- Playwright output of packages/rigpack-ui (end-to-end test) ---
+packages/rigpack-ui/test-results/
+packages/rigpack-ui/playwright-report/

@@ -101,6 +101,10 @@
       "version": "0.1.0",
       "sha256": "198b7503aab486125edcecc3478fd3b9a7143225e46ca161ac879e9e498fa285"
     },
+    "ui_e2e_case.schema.json": {
+      "version": "0.1.0",
+      "sha256": "afe9371ac7aeb7a272bb7451aa68d51d2c365c0674d7e45426076b71a5bc3f02"
+    },
     "undecoded.schema.json": {
       "version": "0.1.0",
       "sha256": "b3b76e633b72d8e1c16530eef07eceb258eb94604281fae3e6cea2d9729db04c"

@@ -625,6 +625,38 @@ def test_the_api_edit_cases_expect_what_the_image_description_says(files):
                         'region': 'tc_image.settings'}]
 
 
+def test_the_ui_e2e_case_follows_its_schema_and_has_its_outcome_files(files):
+    cases = [p for p in files if p.startswith('toyclone/ui_e2e/') and p.endswith('.json') and not p.endswith('.lossless.json')]
+    assert cases == ['toyclone/ui_e2e/channel_and_setting.json']
+    case = json.loads(files[cases[0]])
+    assert schema_errors('ui_e2e_case.schema.json', case) == []
+    assert 'toyclone/' + case['base'] in files
+    assert 'toyclone/ui_e2e/' + case['outcome']['image'] in files
+    assert 'toyclone/ui_e2e/' + case['outcome']['document'] in files
+    assert case['outcome']['document'].endswith('.lossless.json')
+    assert schema_errors('document.schema.json', json.loads(files['toyclone/ui_e2e/' + case['outcome']['document']])) == []
+    assert [e['fn'] for e in case['edits']] == ['channels_set', 'settings_set']
+    assert mf.ui_e2e_cases(mf.fixture_images()) == {p: files[p] for p in files if p.startswith('toyclone/ui_e2e/')}
+    assert not [p for p in files if p.startswith('toypacket/ui_e2e/')]
+
+
+def test_the_ui_e2e_case_expects_what_the_image_description_says(files):
+    base = mf.fixture_images()['image_a_basic']
+    case = json.loads(files['toyclone/ui_e2e/channel_and_setting.json'])
+    first, second = case['edits']
+    name, squelch = first['values']['name'], second['value']
+    assert name != base['channels'][1]['name'] and len(name) <= 8
+    assert squelch != base['squelch'] and 0 <= squelch <= 9
+    im = dict(base, channels=dict(base['channels']), squelch=squelch)
+    im['channels'][1] = dict(base['channels'][1], name=name)
+    assert first['slot'] == 1 and second['setting'] == 'squelch'
+    assert files['toyclone/ui_e2e/channel_and_setting.tcimg'] == mf.image_bytes(im)
+    _data, _plain, lossless, _secrets = mf.expected_for_image(im, 'channel_and_setting')
+    expected = (json.dumps(lossless, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+    assert files['toyclone/ui_e2e/channel_and_setting.lossless.json'] == expected
+    assert files['toyclone/ui_e2e/channel_and_setting.tcimg'] != files['toyclone/files/image_a_basic.tcimg']
+
+
 def test_the_full_image_has_every_slot_used():
     full = mf.fixture_images()['image_a_full']
     assert len(full['used']) == 100 and len(full['channels']) == 100

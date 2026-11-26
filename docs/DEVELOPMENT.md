@@ -125,6 +125,12 @@ published and there is no registry configuration (ADR 0025).
 - `tools/ci.sh` runs all three through `pnpm -r`; with `--coverage` one vitest run of rigpack-ui writes `coverage/ui/lcov.info` and
   `tools/check_coverage.py --js` applies its floor (`rigpack-ui`, 90 percent of lines of `src/**/*.ts`; v8 cannot remap the
   `.svelte` files).
+- `pnpm --filter rigpack-ui run test:e2e` is the end-to-end test: Playwright in Chromium only, over the harness page of
+  `packages/rigpack-ui/tests/e2e/harness/` (the App from source with the built rigpack-js and an in-memory Platform, served by
+  Vite on a fixed local port; no app build). Run `pnpm -r build` first and `just browser-tier` once to install Chromium (the
+  same Playwright version serves rigpack-js's browser tier). `tools/ci.sh --integration` runs it when that Chromium is installed
+  and otherwise skips it with a message that names `just browser-tier`; `tools/ci.sh` without `--integration` never runs it. It
+  is outside coverage: the floor and the vitest coverage scope are unchanged.
 
 ## The command line and MCP binary of the test product
 

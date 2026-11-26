@@ -491,7 +491,8 @@ UI_JAYT = [
 def ui_section():
     text = seed_text()
     start = text.index(UI_HEADING)
-    return text[start:]
+    end = text.find('\n### ', start + 1)
+    return text[start:] if end < 0 else text[start:end]
 
 
 def ui_rows():
@@ -556,3 +557,94 @@ def test_the_ui_section_holds_no_deny_listed_word():
     sys.path.insert(0, str(ROOT / 'tools'))
     from check_deny_list import patterns, scan
     assert scan([('docs/SEED.md (ui shell)', ui_section())], patterns()) == []
+
+
+UI_E2E_HEADING = '### UI end-to-end test (ADR 0030, delivery step 3)'
+UI_E2E_JAYT = [
+    'packages/ui/playwright.config.ts',
+    'packages/ui/tests/e2e/README.md',
+    'packages/ui/tests/e2e/flow.spec.ts',
+    'packages/ui/tests/e2e/global-setup.ts',
+    'packages/ui/tests/e2e/radio.spec.ts',
+    'packages/ui/tests/e2e/radioplan.spec.ts',
+    'packages/ui/tests/e2e/refused.spec.ts',
+    'packages/ui/tests/e2e/start.spec.ts',
+    'packages/ui/tests/e2e/support/fixtures.ts',
+    'packages/ui/tests/e2e/support/flow.ts',
+    'packages/ui/tests/e2e/support/page.ts',
+    'packages/ui/tests/e2e/support/serialMock.ts',
+    'packages/ui/tests/e2e/support/test.ts',
+]
+UI_E2E_NONE = [
+    'packages/ui/tests/e2e/global-setup.ts',
+    'packages/ui/tests/e2e/radio.spec.ts',
+    'packages/ui/tests/e2e/radioplan.spec.ts',
+    'packages/ui/tests/e2e/refused.spec.ts',
+    'packages/ui/tests/e2e/support/serialMock.ts',
+]
+LEFT_OUT_E2E = '#### Left out of the UI end-to-end test'
+
+
+def ui_e2e_section():
+    text = seed_text()
+    start = text.index(UI_E2E_HEADING)
+    end = text.find('\n### ', start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def ui_e2e_rows():
+    rows = []
+    for line in ui_e2e_section().split(LEFT_OUT_E2E)[0].splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def test_the_ui_section_stops_at_the_next_heading():
+    assert UI_E2E_HEADING not in ui_section()
+    assert UI_E2E_HEADING in seed_text()
+    assert seed_text().index(UI_E2E_HEADING) > seed_text().index(UI_HEADING)
+
+
+def test_the_ui_e2e_section_names_the_seed_commit_and_the_read_only_input():
+    body = ' '.join(ui_e2e_section().split())
+    assert '`a781aa1`' in body and 'read-only' in body and 'No history was copied' in body
+
+
+def test_the_ui_e2e_rows_are_exactly_the_thirteen_seed_files():
+    assert sorted(p for jayt, _ in ui_e2e_rows() for p in jayt) == sorted(UI_E2E_JAYT)
+    assert len(ui_e2e_rows()) == len(UI_E2E_JAYT) == 13
+    assert all(len(jayt) == 1 for jayt, _ in ui_e2e_rows())
+
+
+def test_every_rigpack_path_of_the_ui_e2e_rows_exists_and_only_the_left_out_rows_have_none():
+    none = [jayt[0] for jayt, rigpack in ui_e2e_rows() if not rigpack]
+    assert sorted(none) == sorted(UI_E2E_NONE)
+    for _jayt, rigpack in ui_e2e_rows():
+        for p in rigpack:
+            assert p.startswith('packages/rigpack-ui/'), p
+            assert (ROOT / p).exists(), p
+
+
+def test_the_ui_e2e_left_out_list_names_what_did_not_come_over():
+    left = ' '.join(ui_e2e_section().split(LEFT_OUT_E2E)[1].split())
+    for words in ('serial mock', 'radio plan', 'refused write and every write', 'product web app and its build',
+                  'Firefox project', 'Every radio name and every radio fact'):
+        assert words in left, words
+
+
+def test_every_ui_e2e_row_of_the_run_is_in_the_seed_record():
+    import json
+    record = pathlib.Path(os.environ.get('RIGPACK_SEED_RECORD', ''))
+    if not record.is_file():
+        pytest.skip('no seed record in this checkout')
+    listed = {f['path'] for f in json.loads(record.read_text(encoding='utf-8'))['files']}
+    assert set(UI_E2E_JAYT) <= listed
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def test_the_ui_e2e_section_holds_no_deny_listed_word():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from check_deny_list import patterns, scan
+    assert scan([('docs/SEED.md (ui end-to-end)', ui_e2e_section())], patterns()) == []
