@@ -1,0 +1,67 @@
+{
+ "call": {
+  "args": [
+   "rd_ident"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "pack": "toypacket"
+  }
+ },
+ "covers": [
+  "lookup-hit",
+  "identifier"
+ ],
+ "description": "A gate rule id is found in the protocol dictionary of the pack.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "count": 1,
+   "entries": [
+    {
+     "dictionary": "toypacket/protocol",
+     "entry": {
+      "doc": "The ident request.",
+      "evidence": "?",
+      "id": "rd_ident",
+      "match": {
+       "kind": "structured",
+       "layout": "tp_packet",
+       "where": [
+        {
+         "payload": [
+          {
+           "equals": 20483,
+           "field": "cmd"
+          },
+          {
+           "equals": 122,
+           "field": "selector"
+          },
+          {
+           "equals": 0,
+           "field": "mode"
+          },
+          {
+           "frame_length": [
+            8,
+            8
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      "source": [
+       "capture"
+      ]
+     },
+     "section": "read_allowlist"
+    }
+   ]
+  }
+ },
+ "name": "lookup_hit",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

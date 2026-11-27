@@ -1,0 +1,39 @@
+{
+ "call": {
+  "args": [
+   "toypacket",
+   "a5000853017a0002ea000067"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "describe-opt-in"
+ ],
+ "description": "The verdicts of both gates for a frame, under the empty session (opt_in).",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "code": "a5000853017a0002ea000067",
+   "command": null,
+   "pack": "toypacket",
+   "read_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "not_admitted",
+    "rule": null,
+    "verdict": "denied"
+   },
+   "write_path": {
+    "bound": null,
+    "opt_in": "tp_clock",
+    "reason": "opt_in_disabled",
+    "rule": "wr_clock",
+    "verdict": "denied"
+   }
+  }
+ },
+ "name": "describe_opt_in",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

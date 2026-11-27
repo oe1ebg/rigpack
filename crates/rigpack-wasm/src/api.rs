@@ -10,6 +10,7 @@ use rigpack_codec::defaults::Params;
 use rigpack_codec::diff::DiffOptions;
 use rigpack_codec::dump::{self as kit_dump, dump_json, find_region, regions_json};
 use rigpack_codec::edit_api;
+use rigpack_codec::lookup;
 use rigpack_codec::notes::{build_json, convert_json};
 use rigpack_codec::yaml::{document_from_yaml, document_to_yaml};
 use rigpack_codec::{
@@ -280,6 +281,32 @@ pub fn convert(
     let (bytes, notes) = kit.convert(&source, to_pack, to, &base)?;
     let facts = convert_json(to_pack, to, &bytes, &notes);
     finish(kit, bytes, facts, options.force)
+}
+
+/// The dictionary entries of the packs whose key, or identifier field, is `key` (`limit` clamped to 1 to 200,
+/// default 50; `pack` restricts to one pack).
+pub fn dict_lookup(key: &str, limit: Option<i64>, pack: Option<&str>) -> Result<Value> {
+    Ok(lookup::dict_lookup(kit()?, key, limit, pack)?)
+}
+
+/// The dictionary entries that match every word of `query`.
+pub fn dict_search(query: &str, limit: Option<i64>, pack: Option<&str>) -> Result<Value> {
+    Ok(lookup::dict_search(kit()?, query, limit, pack)?)
+}
+
+/// The versions of the kit, its schemas and the packs.
+pub fn spec_version() -> Result<Value> {
+    Ok(lookup::spec_version(kit()?)?)
+}
+
+/// What a command key or a hex frame means in `pack`, with the gate verdicts of the product's registered radios.
+pub fn command_describe(pack: &str, frame: &str) -> Result<Value> {
+    Ok(lookup::command_describe(
+        kit()?,
+        pack,
+        frame,
+        &crate::radio::explain_registered,
+    )?)
 }
 
 /// The differences of two files.

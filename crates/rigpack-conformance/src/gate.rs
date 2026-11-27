@@ -18,7 +18,8 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use rigpack_proto::{
-    Gate, GatePack, GatePath, GatedFrame, GatedVendorRequest, Refusal, Session, VendorRequest,
+    Explanation, Gate, GatePack, GatePath, GatedFrame, GatedVendorRequest, Refusal, Session,
+    VendorRequest,
 };
 
 use crate::files::json_file;
@@ -165,6 +166,65 @@ pub fn replay<G: GatePack>(corpus: &Path) -> ReplayCounts {
         n.exact += 1;
     }
     coverage(&c);
+    n
+}
+
+/// What [`replay_explain`] compared.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ExplainCounts {
+    /// Cases replayed under their own configuration (every case of the corpus).
+    pub configured: usize,
+    /// Frames replayed under the empty session on the read path.
+    pub read_empty: usize,
+    /// Frames replayed under the empty session on the write path.
+    pub write_empty: usize,
+    /// Comparisons whose verdicts differed (always zero: a difference panics).
+    pub mismatches: usize,
+}
+
+/// `Gate::explain` against the admitting path (SPEC R9, G3): for one frame on one gate, the explanation must be the
+/// admission with the entry of the gated frame, or the same refusal.
+fn same_verdict<G: GatePack>(gate: &Gate<G>, frame: &[u8], what: &str) {
+    match (gate.check(frame), gate.explain(frame)) {
+        (Ok(f), Explanation::Admitted { entry }) => {
+            assert_eq!(f.entry(), entry, "{what}: the admitting entry")
+        }
+        (Err(r), Explanation::Refused(e)) => assert_eq!(r, e, "{what}: the refusal"),
+        (a, b) => panic!("{what}: check admits {} but explain says {b:?}", a.is_ok()),
+    }
+}
+
+/// Replay the gate corpus at `corpus` through `Gate::check` and `Gate::explain` and require the same verdict for every
+/// case under its own configuration, and for every corpus frame under the empty session on the read path and on the
+/// write path. Panics at the first difference.
+pub fn replay_explain<G: GatePack>(corpus: &Path) -> ExplainCounts {
+    let c = json_file(corpus);
+    let configs: Vec<(&str, Gate<G>)> = c["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cfg| (cfg["name"].as_str().unwrap(), gate::<G>(cfg)))
+        .collect();
+    let session = Session::default();
+    let read = Gate::<G>::new(GatePath::Read, &session).unwrap();
+    let write = Gate::<G>::new(GatePath::Write, &session).unwrap();
+    let mut n = ExplainCounts::default();
+    for case in c["cases"].as_array().unwrap() {
+        let name = case["config"].as_str().unwrap();
+        let g = &configs
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("no configuration {name}"))
+            .1;
+        let frame = unhex(case["frame"].as_str().unwrap());
+        let what = format!("{} {} {}", case["class"], name, case["frame"]);
+        same_verdict(g, &frame, &what);
+        same_verdict(&read, &frame, &format!("empty read {what}"));
+        same_verdict(&write, &frame, &format!("empty write {what}"));
+        n.configured += 1;
+        n.read_empty += 1;
+        n.write_empty += 1;
+    }
     n
 }
 

@@ -1,0 +1,21 @@
+{
+ "call": {
+  "args": [
+   "no-such-pack",
+   "ident"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "unknown-pack"
+ ],
+ "description": "An unknown pack id is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "describe_unknown_pack",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

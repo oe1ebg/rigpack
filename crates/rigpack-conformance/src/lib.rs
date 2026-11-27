@@ -10,6 +10,8 @@
 //!   vendor corpus (`conformance/<pack>/gate/vendor_corpus.json`) against its vendor decision.
 //!
 //! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
+//! * [`lookup::run`] replays the lookup cases of `conformance/<pack>/lookup/` through the lookup module of rigpack-codec
+//!   (ADR 0031); [`replay_explain`] proves that `Gate::explain` and `Gate::check` give the same verdict.
 //! * [`api_edits::run`] replays the edit API cases of `conformance/<pack>/api_edits/` through the edit API of the
 //!   codec (`channels_set`, `channels_delete`, `settings_set`), the way a shell calls it.
 //! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
@@ -25,6 +27,7 @@ pub mod convert;
 pub mod edits;
 pub mod files;
 pub mod gate;
+pub mod lookup;
 pub mod results;
 
 pub use convert::{run_case, ConvertSummary};
@@ -32,7 +35,11 @@ pub use files::{
     assert_same, b64z_normalised, count_files, expected_rows, export, first_diff, fixtures,
     import_with, json_file, rows, same, sidecar, FilesSummary, Row,
 };
-pub use gate::{decision, replay, replay_vendor, vendor_decision, ReplayCounts, VendorCounts};
+pub use gate::{
+    decision, replay, replay_explain, replay_vendor, vendor_decision, ExplainCounts, ReplayCounts,
+    VendorCounts,
+};
+pub use lookup::LookupSummary;
 pub use results::{assert_result, ResultsSummary};
 
 #[cfg(test)]

@@ -766,6 +766,9 @@ def build_fixtures():
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
+    files.update(lookup_cases('toypacket', {
+        'admitted': 'a5000850037a0000a000001a', 'denied': 'a5000e50017aeb0000000674702d70773198',
+        'opt_in': 'a5000853017a0002ea000067', 'not_admitted': 'c9'}, 'ident'))
     files.update(radio_files())
     files.update(driver_files())
     return files
@@ -1222,3 +1225,151 @@ def driver_fixtures():
 def driver_files():
     return {'toypacket/driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in driver_fixtures().items()}
+
+
+# ---------------------------------------------------------------------------------------------- lookup cases
+# The lookup cases of both synthetic packs (conformance/<pack>/lookup/, lookup_case.schema.json, ADR 0031). The
+# expected results come from this twin of the lookup rules, which reads the packs' dictionary files, and from the
+# reference gate twin (tools/protocol_gate.py) for the verdicts of a frame under the empty session. They never come
+# from the Rust code under test.
+LOOKUP_PACKS = {'toyclone': 'TC-1 (toyclone, synthetic)', 'toypacket': 'TP-1 (toypacket, synthetic)'}
+LOOKUP_FILES = ('fields', 'enums', 'check', 'protocol', 'conversion', 'normalisation', 'undecoded', 'version')
+LOOKUP_IDENTIFIERS = {('check', 'rules'): 'code', ('protocol', 'opt_ins'): 'id', ('protocol', 'read_allowlist'): 'id',
+                      ('protocol', 'write_set'): 'id', ('protocol', 'deny'): 'id', ('version', 'models'): 'code'}
+
+
+def lookup_entries(packs):
+    """(pack, file stem, section, entry) in the order of the lookup rules: packs as given, files in the fixed order,
+    sections alphabetically, entries in array order."""
+    for pack in packs:
+        for stem in LOOKUP_FILES:
+            path = ROOT / 'packs' / pack / 'spec' / (stem + '.json')
+            if not path.exists():
+                continue
+            top = json.loads(path.read_text(encoding='utf-8'))
+            for section in sorted(k for k, v in top.items()
+                                  if isinstance(v, list) and all(isinstance(x, dict) for x in v)):
+                for entry in top[section]:
+                    yield pack, stem, section, entry
+
+
+def lookup_limit(limit):
+    return 50 if limit is None else max(1, min(200, limit))
+
+
+def twin_lookup(packs, key, limit=None):
+    want = key.strip().lower()
+    hits = []
+    for pack, stem, section, e in lookup_entries(packs):
+        names = [e.get('key'), e.get(LOOKUP_IDENTIFIERS.get((stem, section), ''))]
+        if any(isinstance(n, str) and n.lower() == want for n in names):
+            hits.append({'dictionary': '%s/%s' % (pack, stem), 'section': section, 'entry': e})
+    return {'count': len(hits), 'entries': hits[:lookup_limit(limit)]}
+
+
+def twin_search(packs, query, limit=None):
+    words = [w.lower() for w in query.split()]
+    hits = []
+    for pack, stem, section, e in lookup_entries(packs):
+        ident = e.get(LOOKUP_IDENTIFIERS.get((stem, section), ''))
+        parts = [x for x in (e.get('key'), ident, e.get('name'), e.get('doc')) if isinstance(x, str)]
+        text = '\n'.join(parts).lower()
+        if all(w in text for w in words):
+            hits.append({'dictionary': '%s/%s' % (pack, stem), 'section': section,
+                         'key': e.get('key') or ident or '', 'doc': e.get('doc') if isinstance(e.get('doc'), str) else ''})
+    shown = hits[:lookup_limit(limit)]
+    return {'total': len(hits), 'shown': len(shown), 'hits': shown}
+
+
+def twin_spec_version(packs):
+    versions = json.loads((ROOT / 'spec' / 'schema' / 'versions.json').read_text(encoding='utf-8'))['schemas']
+    api = json.loads((ROOT / 'spec' / 'dictionary' / 'binding_api.json').read_text(encoding='utf-8'))
+    cargo = (ROOT / 'Cargo.toml').read_text(encoding='utf-8').split('[workspace.package]', 1)[1]
+    kit_version = [l for l in cargo.splitlines() if l.startswith('version')][0].split('"')[1]
+    rows = []
+    for pack in packs:
+        fields = json.loads((ROOT / 'packs' / pack / 'spec' / 'fields.json').read_text(encoding='utf-8'))
+        rows.append({'id': pack, 'display_name': LOOKUP_PACKS[pack], 'schema_version': fields['schema_version'],
+                     'spec_version': fields['spec_version']})
+    return {'kit_version': kit_version, 'binding_api_version': api['schema_version'],
+            'schemas': {n: row['version'] for n, row in versions.items()}, 'packs': rows}
+
+
+def twin_verdict(decision):
+    """The GateVerdict of a decision of the reference gate twin."""
+    out = {'verdict': 'admitted', 'reason': 'admitted', 'rule': None, 'opt_in': None, 'bound': None}
+    if decision['decision'] == 'admit':
+        assert not decision['refinement'], 'a case must not rest on a refinement'
+        out['rule'] = decision['entry']
+        return out
+    out['verdict'] = 'denied'
+    kind = decision['refusal']
+    out['reason'] = {'denied': 'deny'}.get(kind, kind)
+    out['rule'] = decision.get('deny') or decision.get('entry')
+    out['opt_in'] = decision.get('opt_in')
+    out['bound'] = decision.get('bound')
+    return out
+
+
+def lookup_cases(pack, frames, step_key):
+    """-> {relative path: bytes} of conformance/<pack>/lookup/. The cases run against a kit of this pack alone and against a kit of both packs alike: every lookup names the pack
+    in its options, and a spec_version result is reduced to the entry of the pack. `frames` maps the case tag (admitted, denied, opt_in,
+    not_admitted) to a hex frame; `step_key` is a key of a protocol step or framing of the pack."""
+    one = [pack]
+    proto = json.loads((ROOT / 'packs' / pack / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    out = {}
+
+    def case(name, text, covers, fn, args, options, result=None, error=None):
+        d = {'name': name, 'description': text, 'pack': pack, 'call': {'fn': fn, 'args': args, 'options': options},
+             'expect': {'kind': 'error', 'error': error} if error else {'kind': 'result', 'result': result},
+             'covers': covers, 'schema_version': '0.1.0'}
+        out['%s/lookup/%s.json' % (pack, name)] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                   + '\n').encode('utf-8')
+
+    ident = 'rd_ident'
+    case('lookup_hit', 'A gate rule id is found in the protocol dictionary of the pack.', ['lookup-hit', 'identifier'],
+         'dict_lookup', [ident], {'pack': pack}, twin_lookup(one, ident))
+    case('lookup_case_insensitive', 'The key matches whatever its case.', ['lookup-hit'], 'dict_lookup',
+         [ident.upper()], {'pack': pack}, twin_lookup(one, ident))
+    case('lookup_miss', 'An unknown key gives no entries and no error.', ['lookup-miss'], 'dict_lookup',
+         ['no-such-key-anywhere'], {'pack': pack}, twin_lookup(one, 'no-such-key-anywhere'))
+    case('lookup_rule_code', 'A check rule code is an identifier of the rules section: the code and the rules match.',
+         ['identifier', 'limit-clamp'], 'dict_lookup', ['structure'], {'limit': 0, 'pack': pack},
+         twin_lookup(one, 'structure', 0))
+    case('lookup_pack_filter', 'The pack option restricts the lookup to the dictionaries of one pack.',
+         ['pack-filter'], 'dict_lookup', ['structure'], {'pack': pack, 'limit': 3},
+         twin_lookup(one, 'structure', 3))
+    case('lookup_empty_key', 'An empty key is a request error.', ['empty-key'], 'dict_lookup', ['  '], {'pack': pack},
+         error='request')
+    case('lookup_unknown_pack', 'An unknown pack id is a request error.', ['unknown-pack'], 'dict_lookup',
+         [ident], {'pack': 'no-such-pack'}, error='request')
+    case('search_words', 'A search needs every word of the query.', ['search-words'], 'dict_search',
+         ['read frame'], {'limit': 5, 'pack': pack}, twin_search(one, 'read frame', 5))
+    case('search_limit_clamp', 'A limit above 200 is clamped to 200.', ['limit-clamp', 'search-words'],
+         'dict_search', ['the'], {'limit': 500, 'pack': pack}, twin_search([pack], 'the', 500))
+    case('search_no_words', 'A query without words is a request error.', ['empty-key'], 'dict_search', [' '], {'pack': pack},
+         error='request')
+    case('search_unknown_pack', 'An unknown pack id is a request error.', ['unknown-pack'], 'dict_search',
+         ['ident'], {'pack': 'no-such-pack'}, error='request')
+    case('spec_version', 'The versions of the kit, the schemas and the pack (the list of packs is reduced to this pack).', ['spec-version'], 'spec_version',
+         [], {}, twin_spec_version(one))
+    keys = {e['key']: e for section in ('steps', 'items', 'framings') for e in proto.get(section, [])}
+    case('describe_key', 'A key of a protocol step or framing gives its entry and no verdicts.', ['describe-key'],
+         'command_describe', [pack, step_key], {}, {'pack': pack, 'code': step_key, 'command': keys[step_key]})
+    for tag, frame in frames.items():
+        paths = {}
+        for path in ('read', 'write'):
+            paths[path + '_path'] = twin_verdict(protocol_gate.Gate(proto, path, [], None, {}).check(bytes.fromhex(frame)))
+        cover = {'admitted': 'describe-admitted', 'denied': 'describe-denied', 'opt_in': 'describe-opt-in',
+                 'not_admitted': 'describe-not-admitted'}[tag]
+        result = {'pack': pack, 'code': frame, 'command': None}
+        result.update(paths)
+        case('describe_' + tag, 'The verdicts of both gates for a frame, under the empty session (%s).' % tag,
+             [cover], 'command_describe', [pack, frame], {}, result)
+    case('describe_unknown_pack', 'An unknown pack id is a request error.', ['unknown-pack'], 'command_describe',
+         ['no-such-pack', step_key], {}, error='request')
+    case('describe_unknown_key', 'Neither a key nor a hex frame is a request error.', ['unknown-key'],
+         'command_describe', [pack, 'no-such-key'], {}, error='request')
+    case('describe_empty', 'An empty frame is a request error.', ['empty-key'], 'command_describe', [pack, ''], {},
+         error='request')
+    return out

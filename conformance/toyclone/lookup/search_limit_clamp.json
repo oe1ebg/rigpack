@@ -1,0 +1,323 @@
+{
+ "call": {
+  "args": [
+   "the"
+  ],
+  "fn": "dict_search",
+  "options": {
+   "limit": 500,
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "limit-clamp",
+  "search-words"
+ ],
+ "description": "A limit above 200 is clamped to 200.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "hits": [
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Slot is skipped by the scan. Most significant bit first.",
+     "key": "tc.bitmaps.skip",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The tuning step. The made-up vendor program cannot represent every value (normalisation.json).",
+     "key": "tc.settings.step",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Slots of the scan list; scan_count says how many are live.",
+     "key": "tc.settings.scan_list",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "An empty slot stores the placeholder <empty>; the document shows null.",
+     "key": "tc.channel_a.name",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The layout-a record, unchanged.",
+     "key": "tc.channel_b.base",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The raw image of the made-up TC-1: header, bitmaps, settings (twice), 100 channel slots.",
+     "key": "tc_image",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Header with magic TOYC, a blob, the embedded image and a u16 sum checksum.",
+     "key": "tc_container",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Slots of the scan list.",
+     "key": "tc.scan_list",
+     "section": "references"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Slots the scan skips.",
+     "key": "tc.skip",
+     "section": "references"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The settings, stored a second time; a build writes both equal.",
+     "key": "tc_image.settings_copy",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The tc_image bytes.",
+     "key": "tc_container.image",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The tc_image bytes.",
+     "key": "tc_container.image_b",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The 100 channel slots; the used bitmap says which are live. A delete leaves the record as a stale slot.",
+     "key": "tc.channels",
+     "section": "tables"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The file is malformed: size, tiling, copy of data stored twice.",
+     "key": "structure",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "A version string the pack does not list.",
+     "key": "unknown-version",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The parsed file does not rebuild to the same bytes.",
+     "key": "round-trip",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The model code is listed but not verified.",
+     "key": "unverified-model",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The model code is not listed.",
+     "key": "unknown-model",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The container checksum does not match the bytes.",
+     "key": "bad-checksum",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "A slot bitmap contradicts the content of its slot.",
+     "key": "bitmap-inconsistent",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The file size is not the size of its layout.",
+     "key": "size",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The regions do not tile the layout.",
+     "key": "tiling",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The settings copy differs from the settings.",
+     "key": "tc_copy",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The u16 sum at the end does not match.",
+     "key": "tc_checksum",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "A skipped slot that is not used, or a used slot with the placeholder name.",
+     "key": "tc_bitmap",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Every live set form is refused unless one of the listed set entries admits it.",
+     "key": "dn_unlisted_set",
+     "section": "deny"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A block write: kind byte, address, data length, the data and the checksum; the frame is the data length plus 6.",
+     "key": "tc_block_data",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Text lines of the ident and end frames end with CR LF.",
+     "key": "ident_line",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Block read answers: kind byte, address, data length, data, checksum. The frame is the data length plus 6 bytes.",
+     "key": "block_answer",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Live commands and their answers end with CR.",
+     "key": "live_line",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Volume, decimal; a set is answered with the command.",
+     "key": "volume",
+     "section": "items"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Backlight, the code of the tc.backlight enum in decimal; a set is answered with OK.",
+     "key": "backlight",
+     "section": "items"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A read-only opt-in: it never opens on the write path.",
+     "key": "tc_diagnostics",
+     "section": "opt_ins"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A read-only opt-in of a vendor request: it never opens on the write path.",
+     "key": "tc_bridge_diag",
+     "section": "opt_ins"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The ident request.",
+     "key": "rd_ident",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The made-up rate-change request to 25000; no other rate is admitted.",
+     "key": "rd_rate_change",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A block read inside the image; the session bound image_length caps the end.",
+     "key": "rd_block",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The live get forms.",
+     "key": "rd_live_get",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A made-up diagnostic read, only with the opt-in tc_diagnostics.",
+     "key": "rd_diagnostics",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The probe of the rate search: the ident only.",
+     "key": "probe",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A clone read that moves the line to the rate of rate_change after the ident.",
+     "key": "clone_read_rate",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A clone write that moves the line to the rate of rate_change after the ident.",
+     "key": "clone_write_rate",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The made-up rate-change request TCRATE 25000, answered TCRATE OK at the old rate.",
+     "key": "rate_change",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A block write inside the image, for the model of layout a only.",
+     "key": "wr_block",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Backlight set; the refinement narrows the value to the codes of the tc.backlight enum.",
+     "key": "wr_backlight",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The end frame of a clone write.",
+     "key": "wr_end",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toyclone/conversion",
+     "doc": "The image of a container.",
+     "key": "image_from_container",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/conversion",
+     "doc": "A container around the fields of an image; the container header, the blob and the checksum come from the template.",
+     "key": "container_from_image",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/normalisation",
+     "doc": "The made-up vendor program TC Writer accepts only these steps; the radio stores any multiple of 125 Hz.",
+     "key": "writer_step",
+     "section": "rules"
+    }
+   ],
+   "shown": 49,
+   "total": 49
+  }
+ },
+ "name": "search_limit_clamp",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

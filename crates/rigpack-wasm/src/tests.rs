@@ -493,3 +493,38 @@ fn a_pack_the_kit_lacks_is_a_request_error() {
     ready();
     assert_eq!(channel_lists("").unwrap_err().kind, "request");
 }
+
+#[test]
+fn lookup_search_versions_and_describe_serve_the_kit() {
+    ready();
+    let l = dict_lookup("rd_ident", None, None).unwrap();
+    assert!(l["count"].as_u64().unwrap() >= 1);
+    assert_eq!(l["entries"][0]["dictionary"], "toyclone/protocol");
+    let one = dict_lookup("rd_ident", Some(1), Some("toyclone")).unwrap();
+    assert_eq!(one["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(dict_lookup("", None, None).unwrap_err().kind, "request");
+    assert_eq!(
+        dict_lookup("x", None, Some("nope")).unwrap_err().kind,
+        "request"
+    );
+    let s = dict_search("ident", Some(5), None).unwrap();
+    assert!(s["shown"].as_u64().unwrap() <= 5);
+    assert_eq!(dict_search(" ", None, None).unwrap_err().kind, "request");
+    let v = spec_version().unwrap();
+    assert_eq!(v["packs"][0]["id"], "toyclone");
+    assert_eq!(v["packs"][1]["id"], "toypacket");
+    let d = command_describe("toyclone", "ident").unwrap();
+    assert_eq!(d["command"]["key"], "ident");
+    assert_eq!(
+        command_describe("nope", "ident").unwrap_err().kind,
+        "request"
+    );
+    assert_eq!(
+        command_describe("toyclone", "zz").unwrap_err().kind,
+        "request"
+    );
+    // no radios are registered in this process: a hex frame has no verdicts and a note says so
+    let h = command_describe("toyclone", "54433f0d0a").unwrap();
+    assert!(h.get("read_path").is_none());
+    assert!(h["note"].as_str().unwrap().contains("no radio entry"));
+}

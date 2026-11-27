@@ -24,7 +24,7 @@ const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPor
 describe('the functions of the package and the dictionary', () => {
   it('are the available functions of the js shell, in camelCase, and the radio functions, and nothing else', () => {
     expect(exportedFunctions()).toEqual([...availableFor('js'), ...RADIO_FUNCTIONS].sort());
-    expect(exportedFunctions()).toHaveLength(17 + RADIO_FUNCTIONS.length);
+    expect(exportedFunctions()).toHaveLength(21 + RADIO_FUNCTIONS.length);
   });
 
   it('are exported by the built wasm module too (every available function of the wasm shell)', () => {
@@ -37,16 +37,25 @@ describe('the functions of the package and the dictionary', () => {
     for (const f of Object.values(contract.functions)) for (const s of f.shells ?? []) expect(known.has(s), s).toBe(true);
     const edit = ['channel_lists', 'channels_get', 'channels_set', 'channels_delete', 'settings_get', 'settings_set'];
     for (const n of edit) expect(contract.functions[n]?.shells).toEqual(['wasm', 'js']);
-    expect(functionsWith('available')).toHaveLength(17);
-    expect(functionsWith('planned')).toHaveLength(6);
+    expect(functionsWith('available')).toHaveLength(21);
+    expect(functionsWith('planned').sort()).toEqual(['classifyPorts', 'linkSettings']);
   });
 
   it('include no planned function and no machine member', () => {
     const names = new Set(Object.keys(rigpack));
     for (const planned of functionsWith('planned')) expect(names.has(planned), planned).toBe(false);
-    for (const m of ['start', 'feed', 'tick', 'disconnected', ...contract.machines.members.map((x) => x.name)]) {
+    for (const m of ['start', 'step', 'feed', 'tick', 'disconnected', ...contract.machines.members.map((x) => x.name)]) {
       expect(names.has(m), m).toBe(false);
     }
+  });
+
+  it('list in `machines` exactly the methods of the exported session object (ADR 0028)', () => {
+    const session = (wasm as unknown as { Session: { prototype: Record<string, unknown> } }).Session;
+    const members = contract.machines.members.map((m) => m.name);
+    expect(members).toEqual(['start', 'step']);
+    for (const m of members) expect(typeof session.prototype[m], m).toBe('function');
+    const methods = Object.getOwnPropertyNames(session.prototype).filter((n) => n !== 'constructor' && n !== 'free' && !n.startsWith('__') && typeof session.prototype[n] === 'function');
+    expect(methods.sort()).toEqual([...members].sort());
   });
 
   it('name export exportDocument', () => {

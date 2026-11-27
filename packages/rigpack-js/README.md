@@ -27,6 +27,10 @@ import { detect, check, exportDocument, build, convert, diff, dump, regions, inf
 | `dump(bytes, region, { decoded })` | one region, as hex or decoded |
 | `regions(bytes)` | the regions of a file |
 | `documentToYaml(document)` / `documentFromYaml(text)` | the YAML form of a document |
+| `dictLookup(key, { limit, pack })` | the dictionary entries whose key or identifier is `key` (`limit` 1 to 200, default 50) |
+| `dictSearch(query, { limit, pack })` | the entries that contain every word of the query |
+| `specVersion()` | the versions of the kit, its schemas and the packs |
+| `commandDescribe(pack, frame)` | what a command key or a hex frame means, with the read and write gate verdicts (empty session) |
 
 Required arguments are positional; optional ones are properties of a trailing options object. An unknown option name or an
 argument of the wrong type throws a `RigpackError` of kind `request`. `build` and `convert` check the built file and

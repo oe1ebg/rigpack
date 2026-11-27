@@ -540,3 +540,29 @@ by Vite in Chromium; the test data are the synthetic conformance files and the e
 - The product web app and its build: the harness page is served from source.
 - The Firefox project: the test runs in Chromium only.
 - Every radio name and every radio fact: the data are synthetic.
+
+### Binding API completion (ADR 0031, delivery step 1)
+
+The eight files of the lookup, version and describe functions of jayt at commit `a781aa1`, read-only through the seed-source
+input. No history was copied. Only the structure was taken over: a lookup and a search that walk the dictionaries by file and
+section, a version report, a command describe that joins a dictionary entry with a gate verdict, and the way the Python
+binding exports them. Every dictionary the functions walk is a compiled-in dictionary of a pack; the test data are the two
+synthetic packs.
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `crates/jayt-core/src/lookup.rs` | `crates/rigpack-codec/src/lookup.rs` | Generalised: lookup and search over each pack's embedded spec files, with one table of identifier fields; the module holds no dictionary content. |
+| `crates/jayt-core/src/spec.rs` | `crates/rigpack-codec/src/lookup.rs` | Generalised: only the version-reporting structure; the versions come from the pack descriptors and the embedded version tables. |
+| `crates/jayt-core/src/api/mod.rs` | `crates/rigpack-wasm/src/api.rs`, `crates/rigpack-io/src/explain.rs` | Generalised: the four functions over the product's kit; the gate verdicts of describe come from one generic function over the read-only explain function of the gate. |
+| `crates/jayt-core/src/api/tests.rs` | `crates/rigpack-codec/src/lookup_tests.rs`, `crates/rigpack-wasm/src/tests.rs` | Generalised: the tests run on the demo pack and the synthetic packs. |
+| `crates/jayt-py/src/api.rs` | `crates/rigpack-py/src/api.rs` | Generalised: the four functions over the product's static kit and radio entries. |
+| `crates/jayt-py/src/lib.rs` | `crates/rigpack-py/src/lib.rs` | Adapted: the four functions join the function list. |
+| `crates/jayt-py/python/jayt/__init__.py` | `products/testkit/py/python/rigpack_testkit/__init__.py` | Adapted: the four names are exported. |
+| `crates/jayt-py/python/jayt/_jayt.pyi` | `products/testkit/py/python/rigpack_testkit/_testkit.pyi` | Adapted: the four signatures. |
+
+#### Left out of the binding API completion
+
+- Every dictionary entry, command code, model name and value of a real radio.
+- The per-radio dictionary file names: the files are the kit's own (fields, enums, check, protocol and the others).
+- The radio-specific lookup helpers: lookup keys and identifier fields come from the kit's schemas.
+- The jayt-side tests that assert radio facts: the tests assert the synthetic packs' own values.

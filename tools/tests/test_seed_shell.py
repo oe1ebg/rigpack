@@ -728,3 +728,77 @@ def test_the_ui_e2e_section_holds_no_deny_listed_word():
     sys.path.insert(0, str(ROOT / 'tools'))
     from check_deny_list import patterns, scan
     assert scan([('docs/SEED.md (ui end-to-end)', ui_e2e_section())], patterns()) == []
+
+
+BINDING_HEADING = '### Binding API completion (ADR 0031, delivery step 1)'
+LEFT_OUT_BINDING = '#### Left out of the binding API completion'
+BINDING_JAYT = [
+    'crates/jayt-core/src/api/mod.rs',
+    'crates/jayt-core/src/api/tests.rs',
+    'crates/jayt-core/src/lookup.rs',
+    'crates/jayt-core/src/spec.rs',
+    'crates/jayt-py/python/jayt/__init__.py',
+    'crates/jayt-py/python/jayt/_jayt.pyi',
+    'crates/jayt-py/src/api.rs',
+    'crates/jayt-py/src/lib.rs',
+]
+
+
+def binding_section():
+    text = seed_text()
+    start = text.index(BINDING_HEADING)
+    end = text.find('\n### ', start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def binding_rows():
+    rows = []
+    for line in binding_section().split(LEFT_OUT_BINDING)[0].splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def test_the_binding_section_follows_the_ui_e2e_section_and_names_the_seed_commit():
+    assert seed_text().index(BINDING_HEADING) > seed_text().index(UI_E2E_HEADING)
+    assert BINDING_HEADING not in ui_e2e_section()
+    body = ' '.join(binding_section().split())
+    assert '`a781aa1`' in body and 'read-only' in body and 'No history was copied' in body
+
+
+def test_the_binding_rows_are_exactly_the_eight_seed_files():
+    assert sorted(p for jayt, _ in binding_rows() for p in jayt) == sorted(BINDING_JAYT)
+    assert len(binding_rows()) == len(BINDING_JAYT) == 8
+    assert all(len(jayt) == 1 for jayt, _ in binding_rows())
+
+
+def test_every_rigpack_path_of_the_binding_rows_exists():
+    for _jayt, rigpack in binding_rows():
+        assert rigpack, _jayt
+        for p in rigpack:
+            assert (ROOT / p).is_file(), p
+
+
+def test_the_binding_left_out_list_names_what_did_not_come_over():
+    left = ' '.join(binding_section().split(LEFT_OUT_BINDING)[1].split())
+    for words in ('Every dictionary entry, command code, model name and value of a real radio',
+                  'The per-radio dictionary file names', 'The radio-specific lookup helpers',
+                  'The jayt-side tests that assert radio facts'):
+        assert words in left, words
+
+
+def test_every_binding_row_of_the_run_is_in_the_seed_record():
+    import json
+    record = pathlib.Path(os.environ.get('RIGPACK_SEED_RECORD', ''))
+    if not record.is_file():
+        pytest.skip('no seed record in this checkout')
+    listed = {f['path'] for f in json.loads(record.read_text(encoding='utf-8'))['files']}
+    assert set(BINDING_JAYT) <= listed
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def test_the_binding_section_holds_no_deny_listed_word():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from check_deny_list import patterns, scan
+    assert scan([('docs/SEED.md (binding api completion)', binding_section())], patterns()) == []

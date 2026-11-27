@@ -1,0 +1,21 @@
+{
+ "call": {
+  "args": [
+   "toypacket",
+   ""
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "empty-key"
+ ],
+ "description": "An empty frame is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "describe_empty",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

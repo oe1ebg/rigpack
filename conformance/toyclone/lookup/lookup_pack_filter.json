@@ -1,0 +1,87 @@
+{
+ "call": {
+  "args": [
+   "structure"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "limit": 3,
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "pack-filter"
+ ],
+ "description": "The pack option restricts the lookup to the dictionaries of one pack.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "count": 4,
+   "entries": [
+    {
+     "dictionary": "toyclone/check",
+     "entry": {
+      "doc": "The file is malformed: size, tiling, copy of data stored twice.",
+      "evidence": "E",
+      "key": "structure",
+      "severities": [
+       "error"
+      ],
+      "source": [
+       "capture"
+      ],
+      "summary": "The file is malformed: size, tiling, copy of data stored twice."
+     },
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "entry": {
+      "code": "structure",
+      "doc": "The file size is not the size of its layout.",
+      "evidence": "E",
+      "fatal": true,
+      "formats": [
+       "tc_image",
+       "tc_container"
+      ],
+      "input": "file",
+      "key": "size",
+      "offset": "the first missing or trailing byte",
+      "severity": "error",
+      "source": [
+       "capture"
+      ],
+      "uses": []
+     },
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "entry": {
+      "code": "structure",
+      "doc": "The regions do not tile the layout.",
+      "evidence": "E",
+      "fatal": false,
+      "formats": [
+       "tc_image",
+       "tc_container"
+      ],
+      "input": "file",
+      "key": "tiling",
+      "offset": "the gap",
+      "severity": "error",
+      "source": [
+       "capture"
+      ],
+      "uses": []
+     },
+     "section": "rules"
+    }
+   ]
+  }
+ },
+ "name": "lookup_pack_filter",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

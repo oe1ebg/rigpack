@@ -174,6 +174,43 @@ pub fn convert(
     built(run(api::convert(&document, to_pack, to, &options))?)
 }
 
+/// `limit` and `pack` are optional (undefined or null).
+#[wasm_bindgen(js_name = dictLookup)]
+pub fn dict_lookup(
+    key: &str,
+    limit: Option<f64>,
+    pack: Option<String>,
+) -> Result<JsValue, JsValue> {
+    plain(&run(api::dict_lookup(
+        key,
+        limit.map(|n| n as i64),
+        pack.as_deref(),
+    ))?)
+}
+
+#[wasm_bindgen(js_name = dictSearch)]
+pub fn dict_search(
+    query: &str,
+    limit: Option<f64>,
+    pack: Option<String>,
+) -> Result<JsValue, JsValue> {
+    plain(&run(api::dict_search(
+        query,
+        limit.map(|n| n as i64),
+        pack.as_deref(),
+    ))?)
+}
+
+#[wasm_bindgen(js_name = specVersion)]
+pub fn spec_version() -> Result<JsValue, JsValue> {
+    plain(&run(api::spec_version())?)
+}
+
+#[wasm_bindgen(js_name = commandDescribe)]
+pub fn command_describe(pack: &str, frame: &str) -> Result<JsValue, JsValue> {
+    plain(&run(api::command_describe(pack, frame))?)
+}
+
 #[wasm_bindgen]
 pub fn diff(old: &[u8], new: &[u8]) -> Result<JsValue, JsValue> {
     plain(&run(api::diff(old, new))?)

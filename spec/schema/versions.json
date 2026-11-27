@@ -6,8 +6,8 @@
       "sha256": "25a762bca6582240bad5781611d27242aeb080baaced8017910f2c7590c5c8e3"
     },
     "binding_api.schema.json": {
-      "version": "0.1.1",
-      "sha256": "e2ed86da267b7c8faa54fb65513058f86251284720f3c9099cc702fd206fce52"
+      "version": "0.1.2",
+      "sha256": "4104c314b9f481b5036519dc1a7c1e1c74ada2fa1be7c86734bfff6a0dc571b1"
     },
     "build_result.schema.json": {
       "version": "0.1.0",
@@ -72,6 +72,10 @@
     "info.schema.json": {
       "version": "0.1.0",
       "sha256": "8d40a7964103f29dd9b56bb182c2cd5a6cc084d12745ca3b86056fad58e22332"
+    },
+    "lookup_case.schema.json": {
+      "version": "0.1.0",
+      "sha256": "24db8113a410629fd1610da0d6ad76c45ad0e647b3f4462856185b6a6431ca46"
     },
     "machine_results.schema.json": {
       "version": "0.1.1",

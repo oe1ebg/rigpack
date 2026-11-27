@@ -15,6 +15,7 @@ PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
 RADIO = {"ports", "read", "write", "identify"}
+LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe"}
 
 
 def available():
@@ -78,8 +79,9 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
-    assert len(available()) == 11
+    assert len(available()) == 15
     assert len(other_shells()) == 6
+    assert planned() == {"classify_ports", "link_settings"}
     for name in available():
         assert callable(getattr(pkg, name)), name
     for name in planned() | other_shells():
@@ -168,7 +170,8 @@ def test_the_dictionary_arguments_are_the_arguments_of_the_functions():
                 kind = dict((p[0], p[1]) for p in params)[arg["name"]]
                 assert kind == "KEYWORD_ONLY", (name, arg["name"])
                 default = dict((p[0], p[2]) for p in params)[arg["name"]]
-                assert default == arg["default"], (name, arg["name"])
+                # `limit=None` means the dictionary's default of 50 (ADR 0031)
+                assert default == arg["default"] or (arg["name"] == "limit" and default is None), (name, arg["name"])
 
 
 def test_the_exception_classes_are_the_error_kinds_of_the_dictionary():
@@ -207,9 +210,12 @@ def test_the_binding_sources_load_nothing_at_run_time():
             assert "env::var" not in code and "std::env" not in code, path
             if path.name != "fake.rs":
                 assert "fs::read" not in code and "File::open" not in code, path
-            # no public function takes a spec, a pack or an allowlist
-            for m in re.finditer(r"pub fn \w+(?:<[^>]*>)?\(([^)]*)\)", code, re.S):
-                for param in re.findall(r"\b(\w+)\s*:", m.group(1)):
+            # no public function takes a spec, a pack or an allowlist; the lookup functions take a pack *id* that
+            # only selects among the compiled packs (ADR 0031)
+            for m in re.finditer(r"pub fn (\w+)(?:<[^>]*>)?\(([^)]*)\)", code, re.S):
+                if m.group(1) in LOOKUP:
+                    continue
+                for param in re.findall(r"\b(\w+)\s*:", m.group(2)):
                     assert param not in {"spec", "pack", "allowlist", "read_allowlist", "write_set", "gate", "dictionary"}, (path, param)
 
 

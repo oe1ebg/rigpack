@@ -1,0 +1,25 @@
+{
+ "call": {
+  "args": [
+   "no-such-key-anywhere"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "lookup-miss"
+ ],
+ "description": "An unknown key gives no entries and no error.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "count": 0,
+   "entries": []
+  }
+ },
+ "name": "lookup_miss",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

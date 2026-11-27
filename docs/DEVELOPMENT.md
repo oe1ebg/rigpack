@@ -62,6 +62,10 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
   - `uv run --project products/testkit/py pytest products/testkit/py/tests -m "not integration"` is the unit tier
     (data-free, in-memory inputs); `-m integration` is the integration tier (the conformance corpus through the built
     extension, with the fake radios).
+- The lookup cases (`conformance/<pack>/lookup/`, schema `lookup_case.schema.json`, ADR 0031) are made by
+  `tools/make_fixtures.py` and `tools/make_fixtures_toypacket.py` from their own twin of the lookup rules and the
+  reference gate twin. They run through the Rust runner `rigpack_conformance::lookup::run`, the Python test
+  `tests/integration/test_conformance_lookup.py` and `packages/rigpack-js/tests/integration/lookup.test.ts`.
 - `uv run --project products/testkit/py maturin build --release -m products/testkit/py/Cargo.toml` makes one wheel
   tagged `cp39-abi3` (no fake radios).
 - `tools/ci.sh` runs the step "python" this way (`--integration` adds the integration tier, `--coverage` measures the

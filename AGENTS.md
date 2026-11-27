@@ -16,16 +16,21 @@ Read it before you start. `SPEC.notes.md` is the decision log: append to it, nev
 ```
 spec/            schemas (spec/schema/) and docs generator
 conformance/     synthetic fixtures and fake-radio transcripts shared by every implementation
-crates/          Rust workspace: rigpack-spec, rigpack-codec, rigpack-proto, rigpack-io, rigpack-cli, rigpack-py,
-                 rigpack-wasm (the file API and the six edit functions, plus access to a radio through the session core of rigpack-io: identify, read and write; no live get or set), and rigpack-conformance (dev-only, never published). rigpack-cli has the file subcommands and
+crates/          Rust workspace: rigpack-spec, rigpack-codec (with the sans-IO lookup module: dict_lookup, dict_search, spec_version, command_describe; ADR 0031), rigpack-proto, rigpack-io, rigpack-cli, rigpack-py,
+                 rigpack-wasm (the file API, the six edit functions and the four lookup functions, plus access to a radio through the session core of rigpack-io: identify, read and write; no live get or set), and rigpack-conformance (dev-only, never published). rigpack-cli has the file subcommands and
                  the radio subcommands ports, identify, read, write and capture decode, and the mcp subcommand (the MCP server)
-packages/        pnpm workspace: rigpack-js (the file API and the six edit functions, plus identify, read and write over the session core; no live get or set); rigpack-ui (the UI shell: Svelte over logic modules, source-exported, read only, with an e2e test in Chromium over a harness page (Playwright); the npm tarball of the test product is `pnpm pack` of rigpack-js built from `products/testkit/wasm` (ADR 0029))
+packages/        pnpm workspace: rigpack-js (the file API, the six edit functions and the four lookup functions (`dictLookup`, `dictSearch`, `specVersion`, `commandDescribe`), plus identify, read and write over the session core; no live get or set); rigpack-ui (the UI shell: Svelte over logic modules, source-exported, read only, with an e2e test in Chromium over a harness page (Playwright); the npm tarball of the test product is `pnpm pack` of rigpack-js built from `products/testkit/wasm` (ADR 0029))
 packs/           synthetic packs: toyclone, toypacket
 products/        testkit/py: the test product's Python wheel; testkit/wasm: its WebAssembly crate (never released);
                  testkit/cli: its CLI and MCP binary rigpack-testkit (never released); the npm tarball of the test product is `packages/rigpack-js` built from `products/testkit/wasm` (ADR 0029), there is no separate testkit npm package
 tools/           repo-internal scripts and their tests; tools/release/ holds the staged release workflow (ADR 0029)
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```
+
+The `machines` section of `spec/dictionary/binding_api.json` describes the session object of the session core
+(`start` and `step` of the wasm/JS `Session`); no binding exports a raw protocol machine, because that would be a second
+loop. `command_describe` shows gate verdicts through the read-only `Gate::explain` (empty session, no gated frame), by
+one generic function in `rigpack-io` (`explain.rs`) that the radio entries store.
 
 ## Commands
 

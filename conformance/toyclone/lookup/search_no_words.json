@@ -1,0 +1,22 @@
+{
+ "call": {
+  "args": [
+   " "
+  ],
+  "fn": "dict_search",
+  "options": {
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "empty-key"
+ ],
+ "description": "A query without words is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "search_no_words",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

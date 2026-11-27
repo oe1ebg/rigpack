@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/binding_api.schema.json",
   "title": "spec/dictionary/binding_api.json",
-  "x-schema-version": "0.1.1",
-  "description": "The API of the kit's bindings (SPEC R12): the functions with their arguments and result, the error kinds, the shapes and the generic machine members. Radio-neutral: a pack supplies the machine classes. A function is `available` (the kit implements it) or `planned`.",
+  "x-schema-version": "0.1.2",
+  "description": "The API of the kit's bindings (SPEC R12): the functions with their arguments and result, the error kinds, the shapes and the members of the session object (`machines`, ADR 0028: `start` and `step`). Radio-neutral. A function is `available` (the kit implements it) or `planned`.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -92,9 +92,7 @@
               "name": {
                 "enum": [
                   "start",
-                  "feed",
-                  "tick",
-                  "disconnected"
+                  "step"
                 ]
               },
               "args": {
@@ -112,6 +110,9 @@
                     },
                     "type": {
                       "$ref": "#/$defs/type"
+                    },
+                    "optional": {
+                      "type": "boolean"
                     }
                   }
                 }

@@ -16,6 +16,11 @@ import type {
   ChannelsSetOptions,
   ChannelsSetResult,
   CheckOptions,
+  CommandDescription,
+  DictLookupOptions,
+  DictLookupResult,
+  DictSearchOptions,
+  DictSearchResult,
   DumpOptions,
   EditedFile,
   ExportDocumentOptions,
@@ -24,6 +29,7 @@ import type {
   SettingsGetResult,
   SettingsSetOptions,
   SettingsSetResult,
+  SpecVersionResult,
 } from './generated/contract.js';
 import type {
   BuildResult,
@@ -39,6 +45,8 @@ import { wasm } from './wasm.js';
 
 export type {
   ChannelsDeleteOptions,
+  DictLookupOptions,
+  DictSearchOptions,
   ChannelsGetOptions,
   ChannelsSetOptions,
   CheckOptions,
@@ -341,4 +349,48 @@ export function settingsSet(
       value,
     ) as EditedFile<SettingsSetResult>;
   });
+}
+
+// ---- the dictionaries (ADR 0031) --------------------------------------------------------------------------------------------
+// Lookup, search, versions and the meaning of a command over the dictionaries the product compiled in. The rules live in the
+// Rust core. `limit` is clamped to 1 to 200 (default 50); `pack` restricts to one pack, and an unknown pack is a `request`
+// error. `commandDescribe` never sends anything: its gate verdicts come from the read-only explain function, with the empty
+// session.
+
+function optionalInt(value: unknown, what: string): number | undefined {
+  return value === undefined ? undefined : intArg(value, what);
+}
+
+/** The dictionary entries of the packs whose key, or whose identifier field, is `key` (case-insensitive). */
+export function dictLookup(key: string, opts?: DictLookupOptions): DictLookupResult {
+  return guard(() => {
+    const o = options('dictLookup', opts);
+    return wasm.dictLookup(
+      textArg(key, 'key'),
+      optionalInt(o.limit, 'limit'),
+      optionalText(o.pack, 'pack'),
+    ) as DictLookupResult;
+  });
+}
+
+/** The dictionary entries that contain every word of `query` in their key, name or doc. */
+export function dictSearch(query: string, opts?: DictSearchOptions): DictSearchResult {
+  return guard(() => {
+    const o = options('dictSearch', opts);
+    return wasm.dictSearch(
+      textArg(query, 'query'),
+      optionalInt(o.limit, 'limit'),
+      optionalText(o.pack, 'pack'),
+    ) as DictSearchResult;
+  });
+}
+
+/** The versions of the kit, of its schemas and of the packs. */
+export function specVersion(): SpecVersionResult {
+  return guard(() => wasm.specVersion() as SpecVersionResult);
+}
+
+/** What a command key or a whole frame (lower-case hex) means in a pack, with what the read and the write gate say. */
+export function commandDescribe(pack: string, frame: string): CommandDescription {
+  return guard(() => wasm.commandDescribe(textArg(pack, 'pack'), textArg(frame, 'frame')) as CommandDescription);
 }

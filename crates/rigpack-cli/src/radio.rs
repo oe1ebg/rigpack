@@ -60,6 +60,8 @@ type WritePacketsFn = fn(
     &mut dyn Clock,
 ) -> std::result::Result<Report, DriverError>;
 type VerdictFn = fn(GatePath, &Identity, &[u8]) -> std::result::Result<String, String>;
+/// The gate verdicts of `command_describe` for a frame: `(read, write)` (the glue of `rigpack_io::explain`).
+type DescribeFn = fn(&[u8]) -> std::result::Result<(Value, Value), String>;
 
 fn read_of<P: DriverPack + 'static>(
     o: DriverOptions,
@@ -139,6 +141,7 @@ pub struct RadioEntry {
     write: WriteFn,
     write_packets: WritePacketsFn,
     verdict: VerdictFn,
+    describe: DescribeFn,
 }
 
 impl RadioEntry {
@@ -157,6 +160,7 @@ impl RadioEntry {
             write: write_of::<P>,
             write_packets: write_packets_of::<P>,
             verdict: verdict_of::<P>,
+            describe: rigpack_io::explain::gate_verdicts::<P>,
         }
     }
 
@@ -180,6 +184,12 @@ impl RadioEntry {
         frame: &[u8],
     ) -> std::result::Result<String, String> {
         (self.verdict)(path, identity, frame)
+    }
+
+    /// The verdicts of the read and the write gate of this pack type for `frame` under the empty session, for
+    /// `command_describe`: the shared glue of `rigpack_io::explain`, read only.
+    pub fn describe(&self, frame: &[u8]) -> std::result::Result<(Value, Value), String> {
+        (self.describe)(frame)
     }
 
     /// How the radio is reached: a serial line when the pack has a `transport`, else a USB device.
@@ -800,4 +810,23 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         );
     }
     Ok(if saved { OK } else { FAILED })
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use super::*;
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::GatePack;
+
+    #[test]
+    fn the_entry_stores_the_shared_verdict_glue() {
+        static RADIOS: [RadioEntry; 1] = [RadioEntry::of::<TcGate>(|_| None)];
+        let frame = [0x54, 0x43, 0x3f, 0x0d, 0x0a];
+        assert_eq!(RADIOS[0].id(), TcGate::ID);
+        assert_eq!(
+            RADIOS[0].describe(&frame).unwrap(),
+            rigpack_io::explain::gate_verdicts::<TcGate>(&frame).unwrap()
+        );
+        assert_eq!(RADIOS[0].describe(&frame).unwrap().0["rule"], "rd_ident");
+    }
 }

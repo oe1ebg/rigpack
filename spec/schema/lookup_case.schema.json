@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/lookup_case.schema.json",
+  "title": "conformance/<pack>/lookup/<case>.json: one lookup case",
+  "x-schema-version": "0.1.0",
+  "description": "One call of the lookup functions of the binding API (dict_lookup, dict_search, spec_version, command_describe; ADR 0031) over the kit of the pack (or a larger kit, see `pack`), and its expected result or error kind. `args` are the positional arguments, `options` the optional ones (`limit`, `pack`). The expected results are made by the generator from its own twin of the lookup rules, over the pack's dictionary files, and the verdicts of a frame from the reference gate twin, never by the code under test. Every shell (the Rust core, Python, JavaScript) must give exactly this outcome.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "description",
+    "pack",
+    "call",
+    "expect",
+    "covers",
+    "schema_version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "pack": {
+      "type": "string",
+      "description": "The pack the case is about (the directory it is in). A lookup names it in its options, so that the result is the same over a kit of this pack alone and over a larger kit. A runner reduces the `packs` list of a spec_version result to this pack before it compares."
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fn",
+        "args",
+        "options"
+      ],
+      "properties": {
+        "fn": {
+          "enum": [
+            "dict_lookup",
+            "dict_search",
+            "spec_version",
+            "command_describe"
+          ]
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer"
+            },
+            "pack": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "result"
+          ],
+          "properties": {
+            "kind": {
+              "const": "result"
+            },
+            "result": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ],
+          "properties": {
+            "kind": {
+              "const": "error"
+            },
+            "error": {
+              "type": "string",
+              "description": "An error kind of spec/dictionary/binding_api.json."
+            }
+          }
+        }
+      ]
+    },
+    "covers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "description": "What the case exercises: lookup-hit, lookup-miss, identifier, search-words, limit-clamp, pack-filter, unknown-pack, spec-version, describe-key, describe-admitted, describe-denied, describe-opt-in, describe-not-admitted, unknown-key, empty-key."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    }
+  }
+}

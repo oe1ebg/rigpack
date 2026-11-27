@@ -1,0 +1,43 @@
+{
+ "call": {
+  "args": [
+   "rd_ident"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "lookup-hit",
+  "identifier"
+ ],
+ "description": "A gate rule id is found in the protocol dictionary of the pack.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "count": 1,
+   "entries": [
+    {
+     "dictionary": "toyclone/protocol",
+     "entry": {
+      "doc": "The ident request.",
+      "evidence": "?",
+      "id": "rd_ident",
+      "match": {
+       "bytes": "54433f0d0a",
+       "kind": "literal"
+      },
+      "source": [
+       "capture"
+      ]
+     },
+     "section": "read_allowlist"
+    }
+   ]
+  }
+ },
+ "name": "lookup_hit",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

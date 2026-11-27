@@ -1459,6 +1459,9 @@ def build_fixtures():
         put_json('toyclone/driver/' + rel, doc)
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
+    files.update(make_fixtures_toypacket.lookup_cases('toyclone', {
+        'admitted': IDENT_REQ.hex(), 'denied': live('XX 7').hex(), 'opt_in': b'TCDIAG?\r\n'.hex(),
+        'not_admitted': 'c07a6dc1723c37b0'}, 'ident'))
     files.update(ui_e2e_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
     files.update(convert_fixtures(images, blob))

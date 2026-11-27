@@ -1,0 +1,44 @@
+{
+ "call": {
+  "args": [
+   "structure"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "limit": 0,
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "identifier",
+  "limit-clamp"
+ ],
+ "description": "A check rule code is an identifier of the rules section: the code and the rules match.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "count": 4,
+   "entries": [
+    {
+     "dictionary": "toyclone/check",
+     "entry": {
+      "doc": "The file is malformed: size, tiling, copy of data stored twice.",
+      "evidence": "E",
+      "key": "structure",
+      "severities": [
+       "error"
+      ],
+      "source": [
+       "capture"
+      ],
+      "summary": "The file is malformed: size, tiling, copy of data stored twice."
+     },
+     "section": "codes"
+    }
+   ]
+  }
+ },
+ "name": "lookup_rule_code",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

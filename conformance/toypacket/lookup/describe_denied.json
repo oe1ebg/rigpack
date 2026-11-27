@@ -1,0 +1,39 @@
+{
+ "call": {
+  "args": [
+   "toypacket",
+   "a5000e50017aeb0000000674702d70773198"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "describe-denied"
+ ],
+ "description": "The verdicts of both gates for a frame, under the empty session (denied).",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "code": "a5000e50017aeb0000000674702d70773198",
+   "command": null,
+   "pack": "toypacket",
+   "read_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "deny",
+    "rule": "dn_enter_other",
+    "verdict": "denied"
+   },
+   "write_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "deny",
+    "rule": "dn_enter_other",
+    "verdict": "denied"
+   }
+  }
+ },
+ "name": "describe_denied",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

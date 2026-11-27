@@ -106,3 +106,17 @@ def b64z_normalised(v: Any) -> Any:
 
 def rows(findings: List[Dict[str, Any]]) -> List[Tuple[Any, ...]]:
     return [(f["code"], f["severity"], f["rule"], f.get("offset"), f["region"]) for f in findings]
+
+
+def lookup_cases() -> List[Tuple[str, str]]:
+    """(pack, name) of every lookup case (`<pack>/lookup/<case>.json`), from the directories."""
+    return [(pack, p.stem) for pack in PACKS for p in sorted((CORPUS / pack / "lookup").glob("*.json"))]
+
+
+def lookup_cases_in_manifest() -> List[Tuple[str, str]]:
+    found = []
+    for key in manifest():
+        parts = key.split("/")
+        if len(parts) == 3 and parts[1] == "lookup" and parts[0] in PACKS and parts[2].endswith(".json"):
+            found.append((parts[0], parts[2][: -len(".json")]))
+    return sorted(found)

@@ -28,6 +28,18 @@ A rule change is a change in the product's spec. It needs the owner's approval i
 10. **Differential reference.** The Python twin `tools/protocol_gate.py` decides from the dictionary alone. The fixed-seed corpus in `conformance/toyclone/gate/` must give the same decisions in Rust for every case without a refinement, and Rust admits must be a subset of twin admits. Its vendor corpus must give exactly the same vendor decisions in Rust. The gate and the write policy keep 100 % line and region coverage, the twin 100 % branch coverage (`tools/coverage_floors.json`).
 9. **No radio in CI.** CI uses the fake radios in `conformance/`. A live session against a real radio needs the owner's go in that session.
 
+## The explain function
+
+`Gate::<P>::explain(&self, frame) -> Explanation` (`crates/rigpack-proto/src/gate/explain.rs`, ADR 0031) tells what the
+gate would decide for a frame, for `command_describe`. It is read only: it runs the one evaluation that the admitting path
+(`Gate::check`) runs, so there is no second copy of the rules; it never builds a `GatedFrame`, holds no frame bytes,
+changes no state and opens nothing; it works on the compiled rules only, and no public item takes rules, a matcher, a
+refinement or an opt-in list at run time. Nothing converts an `Explanation` into a value that a transport or the driver
+accepts. `command_describe` evaluates it with the empty session (no opt-ins, no target, no bounds) on each path, so a
+write entry that names a session bound reports `bound_exceeded`. The verdict conversion lives once, in
+`rigpack_io::explain`; a test pins the signatures of `gate/explain.rs` and that it never calls the gated-frame
+constructor, and the integration tier of both packs proves that explain and check agree for every case of the gate corpus.
+
 ## The driver
 
 `rigpack_io::Driver<P: DriverPack>` (`crates/rigpack-io/src/driver/`, a safety path, ADR 0014) enforces invariants 3 to 7

@@ -83,6 +83,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/api_edit_case.schema.json"),
     ),
     (
+        "lookup_case.schema.json",
+        include_str!("../../../spec/schema/lookup_case.schema.json"),
+    ),
+    (
         "edit_case.schema.json",
         include_str!("../../../spec/schema/edit_case.schema.json"),
     ),
@@ -362,8 +366,13 @@ mod tests {
             "regions",
             "document_to_yaml",
             "document_from_yaml",
+            "spec_version",
+            "dict_lookup",
+            "dict_search",
+            "command_describe",
         ] {
             assert_eq!(f[n]["status"], "available", "{n}");
+            assert!(f[n].get("shells").is_none(), "{n}");
         }
         let edit_api = [
             "channel_lists",
@@ -377,14 +386,7 @@ mod tests {
             assert_eq!(f[n]["status"], "available", "{n}");
             assert_eq!(f[n]["shells"], json!(["wasm", "js"]), "{n}");
         }
-        for n in [
-            "spec_version",
-            "dict_lookup",
-            "dict_search",
-            "command_describe",
-            "classify_ports",
-            "link_settings",
-        ] {
+        for n in ["classify_ports", "link_settings"] {
             assert_eq!(f[n]["status"], "planned", "{n}");
             assert!(f[n].get("shells").is_none(), "{n}");
         }
@@ -395,8 +397,8 @@ mod tests {
                 .filter(|x| x["status"] == s)
                 .count()
         };
-        assert_eq!(status("available"), 17);
-        assert_eq!(status("planned"), 6);
+        assert_eq!(status("available"), 21);
+        assert_eq!(status("planned"), 2);
         assert_eq!(f.as_object().unwrap().len(), 23);
     }
 
@@ -449,7 +451,7 @@ mod tests {
             .iter()
             .map(|m| m["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["start", "feed", "tick", "disconnected"]);
+        assert_eq!(names, ["start", "step"]);
     }
 
     /// The error kind of each `Error` variant. An exhaustive match: a new variant fails to compile until it is mapped.
