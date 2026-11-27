@@ -1,6 +1,6 @@
 # 0024. Python binding: a library over a product, the test product's wheel and radio access
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-27); the line that the 11 functions marked `available` are exported and the functions marked `planned` are absent is superseded in part by [ADR 0030](0030-ui-shell.md) for the six edit functions and by [ADR 0031](0031-binding-api-completion.md)
 **Date:** 2026-11-25
 
 ## Context
