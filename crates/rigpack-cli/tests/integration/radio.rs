@@ -12,7 +12,10 @@ use rigpack_pack_toypacket::driver::identity as tp_identity;
 use rigpack_proto::GatePath;
 use rigpack_spec::schema::validate_def;
 
-use crate::common::{assert_cli, conformance, scenario, transcripts, Dir, Out, Rig, RADIOS};
+use crate::common::{
+    assert_cli, conformance, excluded_port, plain_port, programming_port, scenario, transcripts,
+    Dir, Out, Rig, RADIOS,
+};
 
 const TC_RADIO: &str = "toyclone/files/image_a_basic.tcimg";
 const TP_RADIO: &str = "toypacket/proto/radio_normal.tpimg";
@@ -44,25 +47,148 @@ fn the_entries_carry_the_pack_ids() {
 // --- ports and identify ---------------------------------------------------------------------------------------
 
 #[test]
-fn ports_lists_every_port_unclassified_and_opens_nothing() {
+fn ports_lists_the_offered_ports_and_with_all_every_port_and_opens_nothing() {
     let mut rig = Rig::none();
-    rig.ports = vec!["/dev/a".into(), "/dev/b".into(), "/dev/c".into()];
-    for args in [&["ports", "--json"][..], &["ports", "--json", "--all"][..]] {
-        let o = rig.run(args);
-        assert_eq!(o.code, 0, "{}", o.err);
-        let rows = o.json_lines();
-        assert_eq!(rows.len(), 3);
-        for (row, name) in rows.iter().zip(["/dev/a", "/dev/b", "/dev/c"]) {
-            assert_cli("ports", row);
-            assert_eq!(row["port"], name);
-            assert_eq!(row["class"], "unclassified");
+    rig.ports = vec![
+        programming_port("/dev/a"),
+        excluded_port("toy-modem1"),
+        plain_port("/dev/c"),
+    ];
+    let o = rig.run(&["ports", "--json"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let rows = o.json_lines();
+    assert_eq!(rows.len(), 1);
+    assert_cli("ports", &rows[0]);
+    assert_eq!(rows[0]["port"], "/dev/a");
+    assert_eq!(rows[0]["class"], "programming");
+    assert_eq!(rows[0]["offered"], true);
+    assert_eq!(rows[0]["packs"], serde_json::json!(["toyclone"]));
+    let o = rig.run(&["ports", "--json", "--all"]);
+    let rows = o.json_lines();
+    assert_eq!(rows.len(), 3);
+    let classes: Vec<&str> = rows.iter().map(|r| r["class"].as_str().unwrap()).collect();
+    assert_eq!(classes, ["programming", "excluded", "unclassified"]);
+    assert_eq!(rows[1]["packs"], serde_json::json!(["toypacket"]));
+    assert_eq!(rows[2]["packs"], serde_json::json!([]));
+    for r in &rows {
+        assert_cli("ports", r);
+    }
+    let text = rig.run(&["ports", "--all"]);
+    assert_eq!(text.out.lines().count(), 3);
+    assert!(
+        text.out.starts_with("/dev/a\tprogramming\t"),
+        "{}",
+        text.out
+    );
+    // no USB id and no description of a fake port reaches any output
+    for out in [&o.out, &text.out, &rig.run(&["ports", "--json"]).out] {
+        for secret in ["f00d", "beef", "0001", "0002", "Toy Modem"] {
+            assert!(!out.contains(secret), "{secret} in {out}");
         }
     }
-    let o = rig.run(&["ports"]);
-    assert_eq!(o.out.lines().count(), 3);
-    assert!(o.out.contains("/dev/a\tunclassified"), "{}", o.out);
     assert_eq!(rig.opens(), 0);
     assert!(rig.asked.borrow().is_empty());
+}
+
+#[test]
+fn identify_and_read_use_the_one_programming_port_without_port() {
+    let mut rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    rig.ports = vec![
+        excluded_port("toy-modem1"),
+        programming_port("/dev/pick"),
+        plain_port("/dev/other"),
+    ];
+    let o = rig.run(&["identify", "--json", "--radio", "toyclone"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(rig.asked.borrow().as_slice(), ["/dev/pick"]);
+    assert!(o.err.contains("/dev/pick"), "{}", o.err);
+    let mut rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    rig.ports = vec![programming_port("/dev/pick")];
+    let d = Dir::new("read-auto");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let o = rig.run(&[
+        "read",
+        "--json",
+        "--radio",
+        "toyclone",
+        "--model",
+        "TC1A",
+        "-o",
+        &d.path("img"),
+        "--backup-dir",
+        &d.path("bk"),
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(rig.asked.borrow().as_slice(), ["/dev/pick"]);
+}
+
+#[test]
+fn identify_and_read_without_port_refuse_with_none_or_several_and_open_nothing() {
+    for ports in [
+        vec![],
+        vec![plain_port("/dev/x"), excluded_port("toy-modem1")],
+        vec![programming_port("/dev/a"), programming_port("/dev/b")],
+    ] {
+        let want = ports.iter().filter(|p| p["usb_vendor"] == "f00d").count();
+        let mut rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+        rig.ports = ports;
+        let o = rig.run(&["identify", "--radio", "toyclone"]);
+        assert_eq!(o.code, 1, "{}", o.err);
+        assert!(o.err.contains("--port"), "{}", o.err);
+        assert!(o.err.contains(&format!("{want} programming")), "{}", o.err);
+        let d = Dir::new("read-refused");
+        let o = rig.run(&[
+            "read",
+            "--radio",
+            "toyclone",
+            "--model",
+            "TC1A",
+            "-o",
+            &d.path("img"),
+            "--backup-dir",
+            &d.path("bk"),
+        ]);
+        assert_eq!(o.code, 2, "{}", o.err);
+        assert!(o.err.contains(&format!("{want} programming")), "{}", o.err);
+        assert!(rig.asked.borrow().is_empty());
+        assert_eq!(rig.opens(), 0);
+        assert!(!d.0.join("img").exists());
+    }
+}
+
+#[test]
+fn a_failing_port_listing_counts_as_none_and_a_named_port_skips_the_listing() {
+    let mut rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    rig.list_error = Some("the listing is denied".into());
+    let o = rig.run(&["identify", "--radio", "toyclone"]);
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(o.err.contains("0 programming"), "{}", o.err);
+    assert!(o.err.contains("the listing is denied"), "{}", o.err);
+    assert!(o.err.contains("--port"), "{}", o.err);
+    assert_eq!(rig.opens(), 0);
+    assert_eq!(rig.listed.get(), 1);
+    // `ports` itself fails on a listing error
+    assert_eq!(rig.run(&["ports"]).code, 1);
+    // a named port lists nothing
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let o = rig.run(&["identify", "--radio", "toyclone", "--port", "/dev/named"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(rig.listed.get(), 0, "an explicit port lists nothing");
+    assert_eq!(rig.asked.borrow().as_slice(), ["/dev/named"]);
+}
+
+#[test]
+fn a_live_write_never_picks_a_port() {
+    let mut rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    rig.ports = vec![programming_port("/dev/only")];
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&["write", "--live", &image]);
+    assert_ne!(o.code, 0, "{} {}", o.out, o.err);
+    assert!(o.err.contains("--port"), "{}", o.err);
+    assert!(rig.asked.borrow().is_empty());
+    assert_eq!(rig.opens(), 0);
+    assert!(rig.sent().is_empty());
+    assert_eq!(rig.listed.get(), 0, "a write does not even list the ports");
 }
 
 /// The identity the transcript of the `identify` scenario of a pack tells.

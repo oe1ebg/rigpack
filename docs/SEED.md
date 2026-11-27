@@ -566,3 +566,27 @@ synthetic packs.
 - The per-radio dictionary file names: the files are the kit's own (fields, enums, check, protocol and the others).
 - The radio-specific lookup helpers: lookup keys and identifier fields come from the kit's schemas.
 - The jayt-side tests that assert radio facts: the tests assert the synthetic packs' own values.
+
+### Port classification and link settings (ADR 0031, delivery step 2)
+
+The four files of the port classification and the link settings of jayt at commit `a781aa1`, read-only through the
+seed-source input. No history was copied. Only the structure was taken over: a pure function that classifies described
+ports under rules and a pure function that reads a link's serial settings, the way the port lister describes the ports of
+the system, and the way the Python binding exports both. Every rule and setting is a made-up value of one of the two
+synthetic packs' dictionaries.
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `crates/jayt-core/src/api/mod.rs` | `crates/rigpack-proto/src/link.rs`, `crates/rigpack-wasm/src/api.rs` | Generalised: the classification and the link settings are driven by the port rules and the transport of each pack's protocol dictionary, in the kit's pack order, with no table in the code. |
+| `crates/jayt-py/python/jayt/serial.py` | `crates/rigpack-io/src/serial.rs` | Generalised: the system's ports are described as port descriptions (name, kind, USB ids, description), and nothing is opened. |
+| `crates/jayt-py/src/api.rs` | `crates/rigpack-py/src/api.rs` | Generalised: both functions over the product's static kit. |
+| `crates/jayt-py/python/jayt/_jayt.pyi` | `products/testkit/py/python/rigpack_testkit/_testkit.pyi` | Adapted: the two signatures and the `include_all` keyword of `ports`. |
+
+#### Left out of the port classification and link settings
+
+- USB vendor and product ids of real adapters: the rules carry made-up values only.
+- Port names, baud rates, model and radio names of any real radio.
+- The per-radio role texts that said what a port is for.
+- The line-signal flag and the `usb_ids` of the link result: the result has the pack, the baud rates, the line format, the flow control and the details only.
+- The serial run loop and the port opener: the session core of rigpack-io is the one loop.
+- The jayt write refusal: the write gate and the explicit port of a write are rigpack's own.

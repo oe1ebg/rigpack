@@ -1,0 +1,33 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "name": "toy-modem4"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "unclassified"
+ ],
+ "description": "The name pattern without the description matches nothing.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "unclassified",
+    "name": "toy-modem4",
+    "offered": false,
+    "packs": [],
+    "reason": "no pack has a rule for this port"
+   }
+  ]
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "ports_name_alone_is_not_enough",
+ "schema_version": "0.1.0"
+}

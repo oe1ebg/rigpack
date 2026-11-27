@@ -15,7 +15,7 @@ PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
 RADIO = {"ports", "read", "write", "identify"}
-LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe"}
+LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings"}
 
 
 def available():
@@ -79,9 +79,9 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
-    assert len(available()) == 15
+    assert len(available()) == 17
     assert len(other_shells()) == 6
-    assert planned() == {"classify_ports", "link_settings"}
+    assert planned() == set()
     for name in available():
         assert callable(getattr(pkg, name)), name
     for name in planned() | other_shells():
@@ -147,7 +147,7 @@ def test_read_and_write_have_the_listed_parameters():
     # `model` is not in the specification's list: the shell's read command requires it (see the notes of the change)
     assert [p[0] for p in native_signature(pkg.read)] == ["radio", "model", "port", "out", "backup_dir", "force"]
     assert [p[0] for p in native_signature(pkg.write)] == ["path", "radio", "port", "live", "backup_dir", "all_blocks"]
-    assert [p[0] for p in native_signature(pkg.ports)] == []
+    assert native_signature(pkg.ports) == [("include_all", "KEYWORD_ONLY", False)]
     assert [p[0] for p in native_signature(pkg.identify)] == ["radio", "port"]
     assert native_signature(pkg.identify) == [
         ("radio", "POSITIONAL_OR_KEYWORD", None),
@@ -229,7 +229,7 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--live", "--all-blocks"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--live", "--all-blocks"}
     assert set(re.findall(r'"(ports|read|write|identify)"\.into\(\)', radio)) == {"ports", "read", "write", "identify"}
 
 

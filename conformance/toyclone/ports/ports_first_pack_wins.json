@@ -1,0 +1,41 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "description": "The Toy Modem",
+     "name": "toy-modem7",
+     "usb_product": "beef",
+     "usb_vendor": "f00d"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "first-pack-wins",
+  "class-programming"
+ ],
+ "description": "A port both packs match gets the class of the first pack and lists both.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "programming",
+    "name": "toy-modem7",
+    "offered": true,
+    "packs": [
+     "toyclone",
+     "toypacket"
+    ],
+    "reason": "the made-up USB serial adapter of the toy clone cable"
+   }
+  ]
+ },
+ "kit": [
+  "toyclone",
+  "toypacket"
+ ],
+ "name": "ports_first_pack_wins",
+ "schema_version": "0.1.0"
+}

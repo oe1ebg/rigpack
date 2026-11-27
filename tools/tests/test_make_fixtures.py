@@ -728,3 +728,31 @@ def test_the_lookup_cases_expect_what_the_dictionaries_and_the_gate_twin_say(fil
                                     'opt_in': None, 'bound': None}
     version = json.loads(files['toyclone/lookup/spec_version.json'])['expect']['result']
     assert [p['id'] for p in version['packs']] == ['toyclone']
+
+
+def test_every_port_case_follows_its_schema_and_covers_the_classes(files):
+    cases = {p: json.loads(v) for p, v in files.items() if '/ports/' in p}
+    assert {p.split('/')[0] for p in cases} == {'toyclone', 'toypacket'}
+    for p, case in cases.items():
+        assert schema_errors('port_case.schema.json', case) == [], p
+        assert p == '%s/ports/%s.json' % (p.split('/')[0], case['name'])
+    covers = {t for c in cases.values() for t in c['covers']}
+    assert {'class-programming', 'class-excluded', 'offered', 'first-pack-wins', 'unclassified', 'request-error',
+            'link-settings', 'unsupported', 'unknown-pack'} <= covers
+    both = json.loads(files['toyclone/ports/ports_first_pack_wins.json'])
+    assert both['kit'] == ['toyclone', 'toypacket']
+    assert both['expect']['result'][0]['packs'] == ['toyclone', 'toypacket']
+    assert both['expect']['result'][0]['class'] == 'programming'
+
+
+def test_the_port_cases_expect_what_the_dictionaries_say(files):
+    ordered = json.loads(files['toyclone/ports/ports_keep_the_input_order.json'])['expect']['result']
+    assert [(e['name'], e['class'], e['offered']) for e in ordered] == [
+        ('z-last', 'programming', True), ('toy-modem2', 'excluded', False), ('a-first', 'unclassified', False)]
+    assert all(set(e) == {'name', 'class', 'offered', 'reason', 'packs'} for e in ordered)
+    link = json.loads(files['toyclone/ports/link_settings_toyclone.json'])['expect']['result']
+    assert link['allowed_bauds'] == [19200, 25000, 12500] and link['flow_control'] == 'none'
+    assert json.loads(files['toypacket/ports/link_settings_unsupported.json'])['expect'] == {
+        'kind': 'error', 'error': 'unsupported'}
+    alone = json.loads(files['toyclone/ports/ports_vendor_alone_is_not_enough.json'])['expect']['result']
+    assert alone[0]['class'] == 'unclassified' and alone[0]['packs'] == []

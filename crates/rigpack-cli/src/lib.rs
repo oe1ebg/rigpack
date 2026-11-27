@@ -27,6 +27,7 @@ mod convert_cmd;
 mod export_cmd;
 mod import_cmd;
 mod inspect;
+mod link_api;
 mod mcp;
 mod mcp_write;
 mod progress;
@@ -41,6 +42,7 @@ use std::process::ExitCode;
 use rigpack_codec::Kit;
 
 pub use args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values, REST};
+pub use link_api::{classify_ports, link_settings};
 pub use mcp::McpTier;
 pub use radio::{PacketMaker, RadioEntry, RadioIo, StreamMaker};
 

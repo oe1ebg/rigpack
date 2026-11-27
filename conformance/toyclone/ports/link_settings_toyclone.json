@@ -1,0 +1,37 @@
+{
+ "call": {
+  "args": [
+   "toyclone"
+  ],
+  "fn": "link_settings"
+ },
+ "covers": [
+  "link-settings"
+ ],
+ "description": "The serial settings of toyclone come from its protocol dictionary.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "allowed_bauds": [
+    19200,
+    25000,
+    12500
+   ],
+   "data_bits": 8,
+   "default_baud": 19200,
+   "details": {
+    "inter_frame_ms": 10
+   },
+   "flow_control": "none",
+   "pack": "toyclone",
+   "parity": "even",
+   "stop_bits": 1
+  }
+ },
+ "kit": [
+  "toyclone",
+  "toypacket"
+ ],
+ "name": "link_settings_toyclone",
+ "schema_version": "0.1.0"
+}

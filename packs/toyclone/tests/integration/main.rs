@@ -633,3 +633,33 @@ fn the_lookup_cases_replay_over_a_kit_of_one_pack_and_of_both() {
         }
     }
 }
+
+/// The port cases of `conformance/toyclone/ports/` through `classify_ports` and `link_settings`, over the kit of both
+/// synthetic packs (ADR 0031 step 2).
+#[test]
+fn the_port_cases_replay_over_the_kit_of_both_packs() {
+    use rigpack_pack_toypacket::tp_spec;
+    use rigpack_proto::LinkPack;
+    let packs = [
+        LinkPack {
+            id: "toyclone",
+            spec: toyclone_spec(),
+        },
+        LinkPack {
+            id: "toypacket",
+            spec: tp_spec(),
+        },
+    ];
+    let s = rigpack_conformance::ports::run(&packs, &root());
+    assert!(s.cases >= 5 && s.failures == 0, "{s:?}");
+    for c in [
+        "class-programming",
+        "class-excluded",
+        "offered",
+        "first-pack-wins",
+        "unclassified",
+        "link-settings",
+    ] {
+        assert!(s.covers.contains_key(c), "{c}: {s:?}");
+    }
+}

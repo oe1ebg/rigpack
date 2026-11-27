@@ -24,7 +24,7 @@ def test_generation_is_deterministic(files):
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/edits/',
-                                                      'toypacket/api_edits/', 'toypacket/lookup/'))
+                                                      'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/'))
                          for p in files)
 
 
@@ -478,3 +478,24 @@ def test_the_verdict_of_the_gate_twin_has_the_shape_of_the_dictionary():
     assert (v['reason'], v['rule']) == ('deny', 'd')
     with pytest.raises(AssertionError):
         tp.twin_verdict({'decision': 'admit', 'entry': 'e', 'refinement': True})
+
+
+def test_the_port_twin_follows_the_rules_of_the_link_module():
+    rule = tp.port_protocol('toyclone')['ports'][0]['match']
+    port = {'name': 'a', 'usb_vendor': rule['usb_vendor'].upper(), 'usb_product': rule['usb_product']}
+    assert tp.twin_classify(['toyclone'], [port])[0]['class'] == 'programming'
+    assert tp.twin_classify(['toyclone'], [dict(port, usb_product=None)])[0]['class'] == 'unclassified'
+    assert tp.twin_classify(['toypacket'], [port])[0]['packs'] == []
+    modem = {'name': 'toy-modem9', 'description': 'a TOY modem'}
+    assert tp.twin_classify(['toyclone', 'toypacket'], [modem])[0] == {
+        'name': 'toy-modem9', 'class': 'excluded', 'offered': False,
+        'reason': tp.port_protocol('toypacket')['ports'][0]['reason'], 'packs': ['toypacket']}
+    assert tp.twin_classify(['toypacket'], [{'name': 'toy-modem9'}])[0]['reason'] == tp.PORT_UNCLASSIFIED
+    # the whole name must match the pattern
+    assert tp.twin_classify(['toypacket'], [{'name': 'x-toy-modem9', 'description': 'toy modem'}])[0]['class'] == 'unclassified'
+
+
+def test_the_link_settings_twin_reads_the_dictionary():
+    s = tp.twin_link_settings('toyclone')
+    assert s['default_baud'] == 19200 and s['allowed_bauds'] == [19200, 25000, 12500] and s['pack'] == 'toyclone'
+    assert s['details'] == {'inter_frame_ms': 10}

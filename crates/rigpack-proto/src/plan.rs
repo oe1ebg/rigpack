@@ -354,6 +354,10 @@ pub struct Protocol {
     pub rate_search: Option<RateSearch>,
     /// The rate change inside a session, when the spec has one (schema 0.3.2).
     pub rate_change: Option<RateChange>,
+    /// The port rules, in spec order (schema 0.3.5); empty when the spec has none.
+    pub ports: Vec<crate::link::PortRule>,
+    /// The flow control of the serial line (schema 0.3.5); none when the spec says nothing.
+    pub flow_control: crate::link::FlowControl,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -414,6 +418,7 @@ impl Protocol {
             }),
         };
         let usb = UsbSettings::from_protocol(v)?;
+        let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
             transport: f.transport,
             framings: f.framings,
@@ -424,6 +429,8 @@ impl Protocol {
             usb,
             rate_search: f.rate_search,
             rate_change: f.rate_change,
+            ports: blocks.ports,
+            flow_control: blocks.flow_control,
         })
     }
 

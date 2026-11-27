@@ -528,3 +528,29 @@ fn lookup_search_versions_and_describe_serve_the_kit() {
     assert!(h.get("read_path").is_none());
     assert!(h["note"].as_str().unwrap().contains("no radio entry"));
 }
+
+#[test]
+fn classify_ports_and_link_settings_serve_the_kit() {
+    ready();
+    let ports = json!([
+        {"name": "a", "usb_vendor": "F00D", "usb_product": "beef"},
+        {"name": "toy-modem1", "description": "A Toy Modem"},
+        {"name": "c"}
+    ]);
+    let out = classify_ports(&ports).unwrap();
+    let classes: Vec<&str> = out
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(classes, ["programming", "excluded", "unclassified"]);
+    assert_eq!(out[0]["packs"], json!(["toyclone"]));
+    assert_eq!(out[1]["packs"], json!(["toypacket"]));
+    assert_eq!(classify_ports(&json!("x")).unwrap_err().kind, "request");
+    let s = link_settings("toyclone").unwrap();
+    assert_eq!(s["default_baud"], 19200);
+    assert_eq!(s["allowed_bauds"], json!([19200, 25000, 12500]));
+    assert_eq!(link_settings("toypacket").unwrap_err().kind, "unsupported");
+    assert_eq!(link_settings("nope").unwrap_err().kind, "request");
+}

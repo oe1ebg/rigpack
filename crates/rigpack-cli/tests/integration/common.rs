@@ -156,7 +156,9 @@ impl PacketOpener for SharedPacket {
 pub struct Rig {
     pub stream: Rc<RefCell<FakeOpener>>,
     pub packet: Rc<RefCell<FakePacketOpener>>,
-    pub ports: Vec<String>,
+    pub ports: Vec<Value>,
+    /// When set, the port lister fails with this text.
+    pub list_error: Option<String>,
     pub usb: bool,
     /// The serial line paths the shell asked an opener for.
     pub asked: Rc<RefCell<Vec<String>>>,
@@ -197,6 +199,7 @@ impl Rig {
             stream: Rc::new(RefCell::new(FakeOpener::new(stream))),
             packet: Rc::new(RefCell::new(FakePacketOpener::new(packet))),
             ports: Vec::new(),
+            list_error: None,
             usb: true,
             asked: Rc::default(),
             listed: Rc::default(),
@@ -228,6 +231,7 @@ impl Rig {
         let (stream, asked, listed) =
             (self.stream.clone(), self.asked.clone(), self.listed.clone());
         let ports = self.ports.clone();
+        let list_error = self.list_error.clone();
         let packet = self.packet.clone();
         let data_base = self.data_base.clone();
         let maker: rigpack_cli::PacketMaker = if self.usb {
@@ -240,7 +244,10 @@ impl Rig {
         RadioIo {
             list_ports: Box::new(move || {
                 listed.set(listed.get() + 1);
-                Ok(ports.clone())
+                match &list_error {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(ports.clone()),
+                }
             }),
             stream: Box::new(move |port, _| {
                 asked.borrow_mut().push(port.to_owned());
@@ -293,4 +300,19 @@ pub fn transcripts(pack: &str, name: &str) -> Vec<Transcript> {
 /// A file of the conformance directory, by its path below `conformance/`.
 pub fn conformance(rel: &str) -> PathBuf {
     root("toyclone").join("..").join(rel)
+}
+
+/// A fake port description that toyclone's rule classes as programming (made-up ids).
+pub fn programming_port(name: &str) -> Value {
+    json!({"name": name, "kind": "usb", "usb_vendor": "f00d", "usb_product": "beef"})
+}
+
+/// A fake port description that toypacket's rule classes as excluded.
+pub fn excluded_port(name: &str) -> Value {
+    json!({"name": name, "kind": "usb", "description": "A Toy Modem"})
+}
+
+/// A fake port description that no rule matches.
+pub fn plain_port(name: &str) -> Value {
+    json!({"name": name, "kind": "pci", "usb_vendor": "0001", "usb_product": "0002"})
 }

@@ -359,6 +359,28 @@ pub fn command_describe<'py>(py: Python<'py>, pack: &str, frame: &str) -> PyResu
     })
 }
 
+/// The class of each described serial port (a list of dicts with `name` and the optional `kind`, `usb_vendor`,
+/// `usb_product`, `description`) under the port rules of the packs.
+#[pyfunction]
+#[pyo3(signature = (ports))]
+pub fn classify_ports<'py>(py: Python<'py>, ports: &Obj<'py>) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let ports = from_py(ports, "ports")?;
+        let r = run(py, rigpack_cli::classify_ports(kit(py)?, &ports))?;
+        plain(py, &r)
+    })
+}
+
+/// The serial settings of the pack `pack`.
+#[pyfunction]
+#[pyo3(signature = (pack))]
+pub fn link_settings<'py>(py: Python<'py>, pack: &str) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let r = run(py, rigpack_cli::link_settings(kit(py)?, pack))?;
+        plain(py, &r)
+    })
+}
+
 /// The differences of two files.
 #[pyfunction]
 #[pyo3(signature = (old, new))]

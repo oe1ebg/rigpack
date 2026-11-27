@@ -179,7 +179,8 @@ describe('the dictionaries (ADR 0031)', () => {
     const v = rigpack.specVersion();
     expect(v.packs.map((p) => p.id)).toEqual(['toyclone', 'toypacket']);
     expect(Object.keys(v.schemas)).toContain('binding_api.schema.json');
-    expect(v.binding_api_version).toBe(v.schemas['binding_api.schema.json']);
+    const minor = (s: string): string => s.split('.').slice(0, 2).join('.');
+    expect(minor(v.binding_api_version)).toBe(minor(String(v.schemas['binding_api.schema.json'])));
   });
 
   it('describes a command key, and a hex frame with the verdicts of the registered radio', () => {
@@ -202,5 +203,45 @@ describe('the dictionaries (ADR 0031)', () => {
     expect(kindOf(() => rigpack.dictLookup('x', { limit: 1.5 }))).toBe('request');
     expect(kindOf(() => rigpack.dictLookup('x', { bogus: 1 } as never))).toBe('request');
     expect(kindOf(() => rigpack.dictLookup(7 as never))).toBe('request');
+  });
+});
+
+describe('the serial link', () => {
+  const ports = [
+    { name: 'p1', kind: 'usb', usb_vendor: 'F00D', usb_product: 'beef' },
+    { name: 'toy-modem1', description: 'A Toy Modem' },
+    { name: 'p3' },
+  ];
+
+  it('classifies ports in order, with no key but the five of a verdict', () => {
+    const out = rigpack.classifyPorts(ports);
+    expect(out.map((p) => p.class)).toEqual(['programming', 'excluded', 'unclassified']);
+    expect(out.map((p) => p.offered)).toEqual([true, false, false]);
+    expect(out.map((p) => p.packs)).toEqual([['toyclone'], ['toypacket'], []]);
+    for (const p of out) expect(Object.keys(p).sort()).toEqual(['class', 'name', 'offered', 'packs', 'reason']);
+    expect(rigpack.classifyPorts([])).toEqual([]);
+  });
+
+  it('gives the link settings of toyclone', () => {
+    expect(rigpack.linkSettings('toyclone')).toEqual({
+      pack: 'toyclone',
+      default_baud: 19200,
+      allowed_bauds: [19200, 25000, 12500],
+      data_bits: 8,
+      parity: 'even',
+      stop_bits: 1,
+      flow_control: 'none',
+      details: { inter_frame_ms: 10 },
+    });
+  });
+
+  it('throws request for malformed ports and an unknown pack, and unsupported for a pack without a serial line', () => {
+    expect(kindOf(() => rigpack.classifyPorts('x' as never))).toBe('request');
+    expect(kindOf(() => rigpack.classifyPorts([{ name: '' }]))).toBe('request');
+    expect(kindOf(() => rigpack.classifyPorts([{ name: 'a', usb_vendor: '12' }]))).toBe('request');
+    expect(kindOf(() => rigpack.classifyPorts([7 as never]))).toBe('request');
+    expect(kindOf(() => rigpack.linkSettings('nope'))).toBe('request');
+    expect(kindOf(() => rigpack.linkSettings(7 as never))).toBe('request');
+    expect(kindOf(() => rigpack.linkSettings('toypacket'))).toBe('unsupported');
   });
 });

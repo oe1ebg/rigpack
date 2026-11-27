@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/port_case.schema.json",
+  "title": "conformance/<pack>/ports/<case>.json: one port case",
+  "x-schema-version": "0.1.0",
+  "description": "One call of classify_ports or link_settings of the binding API (ADR 0031, step 2) over a kit of the packs it names in `kit`, in that order (a shell runs it over its product's kit, which may hold more packs: the result of a case is the same over a larger kit), and its expected result or error kind. The expected results are made by the generator from its own twin of the port rules over the packs' dictionaries, never by the code under test. Every shell (the Rust core, Python, JavaScript) must give exactly this outcome. The ports and ids in a case are made-up synthetic values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "description",
+    "kit",
+    "call",
+    "expect",
+    "covers",
+    "schema_version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "kit": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      },
+      "description": "The pack ids of the kit, in kit order."
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fn",
+        "args"
+      ],
+      "properties": {
+        "fn": {
+          "enum": [
+            "classify_ports",
+            "link_settings"
+          ]
+        },
+        "args": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The one positional argument: the port list of classify_ports (any JSON value, so that a malformed one can be a case) or the pack id of link_settings."
+        }
+      }
+    },
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "result"
+          ],
+          "properties": {
+            "kind": {
+              "const": "result"
+            },
+            "result": {
+              "type": [
+                "object",
+                "array"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ],
+          "properties": {
+            "kind": {
+              "const": "error"
+            },
+            "error": {
+              "type": "string",
+              "description": "An error kind of spec/dictionary/binding_api.json."
+            }
+          }
+        }
+      ]
+    },
+    "covers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "description": "What the case exercises: class-programming, class-candidate, class-excluded, offered, first-pack-wins, unclassified, request-error, link-settings, unsupported, unknown-pack."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    }
+  }
+}

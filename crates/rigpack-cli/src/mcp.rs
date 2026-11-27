@@ -229,7 +229,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
         def(
             "radio_list_ports",
             RADIO,
-            "List the serial ports with their class and why. Opens nothing.",
+            "List every serial port with its class (programming, candidate, excluded or unclassified), whether it is offered, why, and the packs whose rules matched. Shows no USB id. Opens nothing.",
             props(vec![], &[]),
             radio_list_ports,
         ),
@@ -240,7 +240,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
             props(
                 vec![
                     ("radio", st("The radio id of the product (optional when the product has one radio).")),
-                    ("port", st("Serial port of the radio (never picked for you; radio_list_ports lists them). Packet radios need none.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
                 ],
                 &[],
             ),
@@ -254,7 +254,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 vec![
                     ("radio", st("The radio id of the product.")),
                     ("model", st("The model code the radio is expected to be.")),
-                    ("port", st("Serial port of the radio (never picked for you; radio_list_ports lists them). Packet radios need none.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
                     ("output", st("Path of the NEW file for the image.")),
                     ("force", bo("Overwrite an existing output file.")),
                 ],
@@ -834,7 +834,7 @@ fn file_dump(c: &mut Ctx, a: &Args) -> Result<Value, String> {
 // ---- radio tools -----------------------------------------------------------------------------------------------------
 
 fn radio_list_ports(c: &mut Ctx, _: &Args) -> Result<Value, String> {
-    let ran = c.cli(&argv(&["ports"]));
+    let ran = c.cli(&argv(&["ports", "--all"]));
     if ran.code != OK {
         return Err(failure(&ran));
     }
@@ -845,8 +845,10 @@ fn radio_list_ports(c: &mut Ctx, _: &Args) -> Result<Value, String> {
         .map(|p| {
             json!({
                 "name": p["port"],
-                "kind": p["class"],
-                "details": {"reason": p["reason"]},
+                "class": p["class"],
+                "offered": p["offered"],
+                "reason": p["reason"],
+                "packs": p["packs"],
             })
         })
         .collect();

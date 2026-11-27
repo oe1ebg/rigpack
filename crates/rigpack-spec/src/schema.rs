@@ -87,6 +87,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/lookup_case.schema.json"),
     ),
     (
+        "port_case.schema.json",
+        include_str!("../../../spec/schema/port_case.schema.json"),
+    ),
+    (
         "edit_case.schema.json",
         include_str!("../../../spec/schema/edit_case.schema.json"),
     ),
@@ -370,6 +374,8 @@ mod tests {
             "dict_lookup",
             "dict_search",
             "command_describe",
+            "classify_ports",
+            "link_settings",
         ] {
             assert_eq!(f[n]["status"], "available", "{n}");
             assert!(f[n].get("shells").is_none(), "{n}");
@@ -386,10 +392,10 @@ mod tests {
             assert_eq!(f[n]["status"], "available", "{n}");
             assert_eq!(f[n]["shells"], json!(["wasm", "js"]), "{n}");
         }
-        for n in ["classify_ports", "link_settings"] {
-            assert_eq!(f[n]["status"], "planned", "{n}");
-            assert!(f[n].get("shells").is_none(), "{n}");
-        }
+        assert_eq!(
+            f["link_settings"]["errors"],
+            json!(["request", "unsupported"])
+        );
         let status = |s: &str| {
             f.as_object()
                 .unwrap()
@@ -397,8 +403,8 @@ mod tests {
                 .filter(|x| x["status"] == s)
                 .count()
         };
-        assert_eq!(status("available"), 21);
-        assert_eq!(status("planned"), 2);
+        assert_eq!(status("available"), 23);
+        assert_eq!(status("planned"), 0);
         assert_eq!(f.as_object().unwrap().len(), 23);
     }
 

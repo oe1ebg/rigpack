@@ -22,8 +22,8 @@
       "sha256": "a5642a64d2b54e3f996d29e5efa1165187fa5eff56e930ba691afebddaef865a"
     },
     "cli_results.schema.json": {
-      "version": "0.1.0",
-      "sha256": "5c45bd603efbfa8aac55df3bf1546c2797ab60aa446623068bbf907b2e4f7296"
+      "version": "0.1.1",
+      "sha256": "c927bbad75afef6806ecf9ca61d7d1fd8bb6964815a7a2d85233d23b7cd0e05a"
     },
     "common.schema.json": {
       "version": "0.1.1",
@@ -82,8 +82,8 @@
       "sha256": "ba9d1a8e091a9e1c7c392bcf65d0b5b3b11c23bab5f3e5ba66d60cbe5f79fe06"
     },
     "mcp_results.schema.json": {
-      "version": "0.1.0",
-      "sha256": "726d3b6be2d350ba1636999da59baa596ee14d99973a7221a59e1f1d054c3cbc"
+      "version": "0.1.1",
+      "sha256": "41fd4b0bd0dc4e0de9cec98a2971d6e5f93c9f5d5e6e7773e393d62f63faad19"
     },
     "normalisation.schema.json": {
       "version": "0.1.0",
@@ -97,9 +97,13 @@
       "version": "0.1.0",
       "sha256": "9ed88c7ffa4cc86ae480b2bf4d343aab67ca9eba79c2cc6f39c2123719865e91"
     },
+    "port_case.schema.json": {
+      "version": "0.1.0",
+      "sha256": "a12dceafd7ee43316e20f3faec7b9d05e725c1292de4bf5bd9e5afe63eb03aa8"
+    },
     "protocol.schema.json": {
-      "version": "0.3.4",
-      "sha256": "8ac8f520d50cef496f590b9aff2882f56c2f8b94d14f741f044f3cf8b7231c45"
+      "version": "0.3.5",
+      "sha256": "9482a3a6f608a1326d184ed080eb2137a56f664c64a41a3ce273e7e15b5a9dc5"
     },
     "transcript.schema.json": {
       "version": "0.1.0",

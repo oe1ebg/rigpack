@@ -41,7 +41,8 @@ def test_spec_version_lists_the_kit_the_schemas_and_the_packs():
     assert v["kit_version"] == pkg.__version__
     assert [p["id"] for p in v["packs"]] == ["toyclone", "toypacket"]
     assert "binding_api.schema.json" in v["schemas"]
-    assert v["binding_api_version"] == v["schemas"]["binding_api.schema.json"]
+    # the dictionary may be one patch ahead of its schema (same minor)
+    assert v["binding_api_version"].rsplit(".", 1)[0] == v["schemas"]["binding_api.schema.json"].rsplit(".", 1)[0]
 
 
 def test_command_describe_of_a_protocol_key_and_of_hex_frames():

@@ -802,3 +802,73 @@ def test_the_binding_section_holds_no_deny_listed_word():
     sys.path.insert(0, str(ROOT / 'tools'))
     from check_deny_list import patterns, scan
     assert scan([('docs/SEED.md (binding api completion)', binding_section())], patterns()) == []
+
+
+PORTS_HEADING = '### Port classification and link settings (ADR 0031, delivery step 2)'
+LEFT_OUT_PORTS = '#### Left out of the port classification and link settings'
+PORTS_JAYT = [
+    'crates/jayt-core/src/api/mod.rs',
+    'crates/jayt-py/python/jayt/_jayt.pyi',
+    'crates/jayt-py/python/jayt/serial.py',
+    'crates/jayt-py/src/api.rs',
+]
+
+
+def ports_section():
+    text = seed_text()
+    start = text.index(PORTS_HEADING)
+    end = text.find('\n### ', start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def ports_rows():
+    rows = []
+    for line in ports_section().split(LEFT_OUT_PORTS)[0].splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def test_the_ports_section_follows_the_binding_section_and_names_the_seed_commit():
+    assert seed_text().index(PORTS_HEADING) > seed_text().index(BINDING_HEADING)
+    assert PORTS_HEADING not in binding_section()
+    body = ' '.join(ports_section().split())
+    assert '`a781aa1`' in body and 'read-only' in body and 'No history was copied' in body
+
+
+def test_the_ports_rows_are_exactly_the_four_seed_files():
+    assert sorted(p for jayt, _ in ports_rows() for p in jayt) == sorted(PORTS_JAYT)
+    assert len(ports_rows()) == len(PORTS_JAYT) == 4
+    assert all(len(jayt) == 1 for jayt, _ in ports_rows())
+
+
+def test_every_rigpack_path_of_the_ports_rows_exists():
+    for _jayt, rigpack in ports_rows():
+        assert rigpack, _jayt
+        for p in rigpack:
+            assert (ROOT / p).is_file(), p
+
+
+def test_the_ports_left_out_list_names_what_did_not_come_over():
+    left = ' '.join(ports_section().split(LEFT_OUT_PORTS)[1].split())
+    for words in ('USB vendor and product ids', 'Port names, baud rates, model and radio names',
+                  'The per-radio role texts', 'The line-signal flag and the `usb_ids` of the link result',
+                  'The serial run loop and the port opener', 'The jayt write refusal'):
+        assert words in left, words
+
+
+def test_every_ports_row_of_the_run_is_in_the_seed_record():
+    import json
+    record = pathlib.Path(os.environ.get('RIGPACK_SEED_RECORD', ''))
+    if not record.is_file():
+        pytest.skip('no seed record in this checkout')
+    listed = {f['path'] for f in json.loads(record.read_text(encoding='utf-8'))['files']}
+    assert set(PORTS_JAYT) <= listed
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def test_the_ports_section_holds_no_deny_listed_word():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from check_deny_list import patterns, scan
+    assert scan([('docs/SEED.md (port classification)', ports_section())], patterns()) == []

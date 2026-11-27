@@ -189,3 +189,50 @@ pub(crate) fn port_names(
     names.sort();
     Ok(names)
 }
+
+/// The serial ports of the system as port descriptions (`name`, `kind`, and for a USB port `usb_vendor`,
+/// `usb_product` and `description`), sorted by name. Nothing is opened.
+pub fn describe_ports() -> Result<Vec<serde_json::Value>> {
+    port_descriptions(serialport::available_ports())
+}
+
+/// The sorted port descriptions of an enumeration result: `kind` is `usb`, `pci`, `bluetooth` or `unknown`; a USB
+/// port has its vendor and product id as 4 lower-case hex digits and a description made of the manufacturer and
+/// the product strings joined by a space (a missing part is left out, and no description is given when both are).
+pub(crate) fn port_descriptions(
+    found: serialport::Result<Vec<serialport::SerialPortInfo>>,
+) -> Result<Vec<serde_json::Value>> {
+    use serde_json::{json, Map, Value};
+    let mut ports: Vec<(String, Value)> = Vec::new();
+    for p in found.map_err(|e| os_error("list ports", e))? {
+        let mut o = Map::new();
+        o.insert("name".into(), json!(p.port_name));
+        match p.port_type {
+            serialport::SerialPortType::UsbPort(u) => {
+                o.insert("kind".into(), json!("usb"));
+                o.insert("usb_vendor".into(), json!(format!("{:04x}", u.vid)));
+                o.insert("usb_product".into(), json!(format!("{:04x}", u.pid)));
+                let parts: Vec<String> = [u.manufacturer, u.product]
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if !parts.is_empty() {
+                    o.insert("description".into(), json!(parts.join(" ")));
+                }
+            }
+            serialport::SerialPortType::PciPort => {
+                o.insert("kind".into(), json!("pci"));
+            }
+            serialport::SerialPortType::BluetoothPort => {
+                o.insert("kind".into(), json!("bluetooth"));
+            }
+            serialport::SerialPortType::Unknown => {
+                o.insert("kind".into(), json!("unknown"));
+            }
+        }
+        ports.push((p.port_name, Value::Object(o)));
+    }
+    ports.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(ports.into_iter().map(|(_, v)| v).collect())
+}

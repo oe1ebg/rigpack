@@ -296,6 +296,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made-up synthetic data of the toypacket pack; it describes no real port.",
+     "key": "",
+     "section": "ports"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Enter programming mode: the made-up programming mode value, with the password as data.",
      "key": "rd_enter",
      "section": "read_allowlist"
@@ -343,8 +349,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 54,
-   "total": 54
+   "shown": 55,
+   "total": 55
   }
  },
  "name": "search_limit_clamp",

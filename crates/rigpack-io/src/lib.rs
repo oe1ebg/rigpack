@@ -60,7 +60,7 @@ pub use fake::{
 pub use hex::HexError;
 pub use packet_stream::PacketStream;
 #[cfg(feature = "serial")]
-pub use serial::{list_ports, SerialOpener, SerialTransport};
+pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 

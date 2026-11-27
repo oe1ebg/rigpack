@@ -1,0 +1,21 @@
+{
+ "call": {
+  "args": [
+   "toypacket"
+  ],
+  "fn": "link_settings"
+ },
+ "covers": [
+  "unsupported"
+ ],
+ "description": "A pack without a serial transport has no link settings.",
+ "expect": {
+  "error": "unsupported",
+  "kind": "error"
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "link_settings_unsupported",
+ "schema_version": "0.1.0"
+}

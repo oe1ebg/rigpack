@@ -10,6 +10,8 @@
 //!   without a serial `transport`; since 0.3.3 it may declare a per-packet IN header).
 //! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code), with an optional rate change
 //!   after `ident` and a probe run that sends only the ident (schema 0.3.2).
+//! * [`link`]: the port rules and the flow control of `protocol.json` (schema 0.3.5), and the binding functions
+//!   `classify_ports` and `link_settings` over them.
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
@@ -46,6 +48,7 @@ pub mod driver_pack;
 pub mod error;
 pub mod framer;
 pub mod gate;
+pub mod link;
 pub mod live_memory;
 pub mod machine;
 pub mod plan;
@@ -64,6 +67,7 @@ pub use gate::{
     Explanation, FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame,
     GatedVendorRequest, Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
 };
+pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, PortRule};
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
 pub use plan::{

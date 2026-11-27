@@ -360,3 +360,24 @@ fn the_lookup_cases_replay_through_the_lookup_module_and_the_verdict_glue() {
         assert!(s.covers.contains_key(c), "{c}: {s:?}");
     }
 }
+
+/// The port cases of `conformance/toypacket/ports/` through `classify_ports` and `link_settings` over this pack
+/// (ADR 0031 step 2).
+#[test]
+fn the_port_cases_replay_over_this_pack() {
+    let packs = [rigpack_proto::LinkPack {
+        id: "toypacket",
+        spec: tp_spec(),
+    }];
+    let s = rigpack_conformance::ports::run(&packs, &root());
+    assert!(s.cases >= 8 && s.errors >= 5 && s.failures == 0, "{s:?}");
+    for c in [
+        "class-excluded",
+        "unclassified",
+        "request-error",
+        "unsupported",
+        "unknown-pack",
+    ] {
+        assert!(s.covers.contains_key(c), "{c}: {s:?}");
+    }
+}

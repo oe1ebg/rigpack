@@ -1,0 +1,21 @@
+{
+ "call": {
+  "args": [
+   "no-such-pack"
+  ],
+  "fn": "link_settings"
+ },
+ "covers": [
+  "unknown-pack"
+ ],
+ "description": "An unknown pack id is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "link_settings_unknown_pack",
+ "schema_version": "0.1.0"
+}

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+use rigpack_codec::Kit;
 use rigpack_io::capture::Tap;
 use rigpack_io::report::{error_json, identify_json, read_json};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
@@ -22,7 +23,10 @@ use rigpack_io::{
     pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, IoError, ReadImage,
     Report, SerialOpener, SystemClock,
 };
-use rigpack_proto::{DriverPack, GatePath, Identity, Protocol, TransportSettings, UsbSettings};
+use rigpack_proto::{
+    classify_ports, DriverPack, GatePath, Identity, LinkPack, Protocol, TransportSettings,
+    UsbSettings,
+};
 use serde_json::Value;
 
 use crate::backup_dir;
@@ -264,8 +268,9 @@ pub type PacketMaker = Option<Box<dyn FnMut(&UsbSettings) -> Box<dyn PacketOpene
 
 /// What a run talks through. [`RadioIo::system`] is the real one; a test supplies its own.
 pub struct RadioIo {
-    /// The names of the serial ports.
-    pub list_ports: Box<dyn FnMut() -> std::result::Result<Vec<String>, String>>,
+    /// The serial ports as port descriptions (`name`, and the optional `kind`, `usb_vendor`, `usb_product` and
+    /// `description`; see `rigpack_io::describe_ports`).
+    pub list_ports: Box<dyn FnMut() -> std::result::Result<Vec<Value>, String>>,
     /// The opener of the serial line `port` with the pack's line settings.
     pub stream: StreamMaker,
     /// The opener of the USB device with the pack's USB settings. `None` when this build has no USB transport: a
@@ -286,7 +291,7 @@ impl RadioIo {
     /// The system transports: the serial ports of the machine and, with the `usb` feature, USB.
     pub fn system() -> RadioIo {
         RadioIo {
-            list_ports: Box::new(|| rigpack_io::list_ports().map_err(|e| e.to_string())),
+            list_ports: Box::new(|| rigpack_io::describe_ports().map_err(|e| e.to_string())),
             stream: Box::new(|port, settings| {
                 Box::new(SerialOpener::new(port, settings.clone())) as Box<dyn Opener>
             }),
@@ -334,25 +339,97 @@ pub(crate) fn driver_failed(call: &mut Call, e: &DriverError) -> u8 {
     exit_of(e)
 }
 
-/// The address-free names of the system's ports, `unclassified` until a pack classifies them.
+/// The ports of the system, classified under the port rules of the kit's packs (`only` limits them to one pack):
+/// the entries of `rigpack_proto::classify_ports`, which carry no USB id.
+pub(crate) fn classified(
+    kit: &Kit,
+    io: &mut RadioIo,
+    only: Option<&str>,
+) -> std::result::Result<Vec<Value>, String> {
+    let ports = (io.list_ports)()?;
+    let packs: Vec<LinkPack> = kit
+        .packs()
+        .iter()
+        .filter(|p| only.is_none_or(|id| p.id() == id))
+        .map(|p| LinkPack {
+            id: p.id(),
+            spec: p.spec(),
+        })
+        .collect();
+    match classify_ports(&packs, &Value::Array(ports)).map_err(|e| e.to_string())? {
+        Value::Array(v) => Ok(v),
+        other => Err(format!("unexpected classification {other}")),
+    }
+}
+
+/// `ports`: the serial ports with their class under the packs' rules. Without `--all` only the offered ports
+/// (programming and candidate) are listed. A line has no USB id.
 pub(crate) fn ports(call: &mut Call, io: &mut RadioIo) -> u8 {
-    let names = match (io.list_ports)() {
+    let found = match classified(call.kit, io, None) {
         Ok(n) => n,
         Err(e) => {
             line(call.err, &format!("ports: {e}"));
             return FAILED;
         }
     };
-    for name in names {
-        let reason = "no pack classifies ports yet";
+    let all = call.values.flag("all");
+    for p in found.iter().filter(|p| all || p["offered"] == true) {
         if call.json {
-            let v = serde_json::json!({"port": name, "class": "unclassified", "reason": reason});
+            let v = serde_json::json!({
+                "port": p["name"], "class": p["class"], "offered": p["offered"],
+                "reason": p["reason"], "packs": p["packs"],
+            });
             line(call.out, &v.to_string());
         } else {
-            line(call.out, &format!("{name}\tunclassified\t{reason}"));
+            let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+            line(
+                call.out,
+                &format!("{}\t{}\t{}", text("name"), text("class"), text("reason")),
+            );
         }
     }
     OK
+}
+
+/// The serial port of a read-only run (`identify`, `read`): the one named with `--port`; without it, the one port
+/// that the pack's own rules class as programming, announced on the diagnostics stream. With none or several the
+/// run is refused with `refusal` before any opener exists. A listing error counts as none. A packet radio, and a
+/// run that names its port, are passed through unchanged. A write never comes here: it needs an explicit port.
+pub(crate) fn resolve_port(
+    call: &mut Call,
+    io: &mut RadioIo,
+    entry: &RadioEntry,
+    refusal: u8,
+) -> Result<Option<String>> {
+    let named = call.values.one("port").map(str::to_string);
+    if named.is_some() || !matches!(entry.link(), Ok(Link::Stream(_))) {
+        return Ok(named);
+    }
+    let (found, problem) = match classified(call.kit, io, Some(entry.id)) {
+        Ok(f) => (f, String::new()),
+        Err(e) => (Vec::new(), format!(" (listing the ports failed: {e})")),
+    };
+    let programming: Vec<&str> = found
+        .iter()
+        .filter(|p| p["class"] == "programming")
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    if let [one] = programming.as_slice() {
+        line(
+            call.err,
+            &format!("{}: using the programming port {one}", entry.id),
+        );
+        return Ok(Some((*one).to_string()));
+    }
+    line(
+        call.err,
+        &format!(
+            "{}: {} programming ports for this pack{problem}; name the serial port with --port",
+            entry.id,
+            programming.len()
+        ),
+    );
+    Err(refusal)
 }
 
 // --- what a session is watched with ---------------------------------------------------------------------------
@@ -697,27 +774,17 @@ pub(crate) fn identify(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry])
     }
 }
 
-/// The identity read: no backup folder, no write path (ADR 0023). A serial radio needs `--port`, because no pack
-/// classifies ports yet, so there is no candidate to open: that is exit 1, and no opener is made.
+/// The identity read: no backup folder, no write path (ADR 0023). Without `--port` a serial radio uses the one
+/// programming port of its pack ([`resolve_port`]); with none or several it is refused with exit 1, and no opener is made.
 fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8> {
     let v = call.values;
     let entry = pick(call, radios, v.one("radio"), None)?;
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force"), "--force")?;
     }
-    let serial = matches!(entry.link(), Ok(Link::Stream(_)));
-    if serial && v.one("port").is_none() {
-        line(
-            call.err,
-            &format!(
-                "{}: no candidate port: no pack classifies the ports yet, so name the serial port with --port",
-                entry.id
-            ),
-        );
-        return Err(FAILED);
-    }
+    let port = resolve_port(call, io, entry, FAILED)?;
     let watch = Watch::new(io, v.one("capture"), None);
-    let mut opened = openers(call, io, entry, v.one("port"), &watch, false)?;
+    let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
     let result = opened.identify(entry, &mut *io.clock);
     let saved = watch.finish(call.err);
     let identity = match result {
@@ -771,6 +838,7 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force"), "--force")?;
     }
+    let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
     let dir = backup_dir::prepare(io, name, v.one("backup-dir")).map_err(|m| {
         line(call.err, &format!("refused: {m}"));
         REFUSED
@@ -780,7 +848,7 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         v.one("capture"),
         v.flag("progress").then_some((READ_PHASES, expected.size)),
     );
-    let mut opened = openers(call, io, entry, v.one("port"), &watch, false)?;
+    let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
     let options = DriverOptions {
         backup_dir: Some(dir),
         ..DriverOptions::default()

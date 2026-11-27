@@ -540,3 +540,56 @@ fn the_lookup_runner_replays_a_case_and_names_a_failing_one() {
     assert!(failed.is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_ports_runner_replays_a_case_and_names_a_failing_one() {
+    use rigpack_proto::LinkPack;
+    let root = std::env::temp_dir().join(format!("rigpack-ports-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("ports")).unwrap();
+    let packs = [LinkPack {
+        id: "toyclone",
+        spec: rigpack_pack_toyclone::toyclone_spec(),
+    }];
+    let case = |function: &str, arg: serde_json::Value, expected: serde_json::Value| {
+        serde_json::json!({
+            "name": "c", "description": "d", "kit": ["toyclone"],
+            "call": {"fn": function, "args": [arg]},
+            "expect": expected, "covers": ["unclassified"], "schema_version": "0.1.0"})
+    };
+    let put = |c: serde_json::Value| fs::write(root.join("ports/c.json"), c.to_string()).unwrap();
+    put(case(
+        "classify_ports",
+        serde_json::json!([{"name": "x"}]),
+        serde_json::json!({"kind": "result", "result": [{"name": "x", "class": "unclassified",
+            "offered": false, "reason": rigpack_proto::link::UNCLASSIFIED_REASON, "packs": []}]}),
+    ));
+    let s = crate::ports::run(&packs, &root);
+    assert_eq!((s.cases, s.errors, s.failures), (1, 0, 0));
+    assert_eq!(s.functions["classify_ports"], 1);
+    put(case(
+        "link_settings",
+        serde_json::json!("nope"),
+        serde_json::json!({"kind": "error", "error": "request"}),
+    ));
+    assert_eq!(crate::ports::run(&packs, &root).errors, 1);
+    for (arg, kind) in [("toyclone", "result"), ("nope", "unsupported")] {
+        put(case(
+            "link_settings",
+            serde_json::json!(arg),
+            serde_json::json!({"kind": "error", "error": kind}),
+        ));
+        let failed = std::panic::catch_unwind(|| crate::ports::run(&packs, &root));
+        assert!(failed.is_err(), "{arg}");
+    }
+    // a kit that names a pack nobody offers is a panic, and an error kind of the core is named
+    assert_eq!(
+        crate::ports::kind(&rigpack_spec::Error::Spec("x".into())),
+        "spec"
+    );
+    assert_eq!(
+        crate::ports::kind(&rigpack_spec::Error::Unsupported("x")),
+        "unsupported"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

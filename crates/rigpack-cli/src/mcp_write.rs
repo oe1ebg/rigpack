@@ -210,7 +210,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
             about: "Plan a write of a radio image file: the dry run of the `write` command (the image must be of a radio of the product; every planned frame goes through the write-path gate). Opens no port and sends nothing. Returns the plan and a single-use plan token (valid 10 minutes, bound to the port, the radio, the sha256 of the file and every option), which radio_write needs.".to_owned(),
             schema: props(
                 vec![
-                    ("port", st("Serial port of the radio (a packet radio needs none; radio_list_ports lists the ports).")),
+                    ("port", st("Serial port of the radio (never picked for you, also not when only one port is a programming port; a packet radio needs none; radio_list_ports lists the ports).")),
                     ("file", st("Path of the radio image to write (the raw image as radio_read saves it; found by content).")),
                     ("radio", st("The radio id of the product (default: the one radio whose image this is).")),
                     ("all_blocks", bo("Write every planned block, also those the backup says the radio already holds.")),
@@ -323,6 +323,18 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     let bytes = read_file(file).map_err(|e| format!("{e}. {NOTHING}"))?;
     let sha256 = sha256_hex(&bytes);
     let radio = resolve_radio(c, &bytes, opt_s(a, "radio"))?;
+    // a write never picks a port: a serial radio needs the port named, in the plan as in the write
+    let serial = c
+        .product
+        .radios
+        .iter()
+        .find(|r| r.id() == radio)
+        .is_some_and(|r| matches!(r.link(), Ok(crate::radio::Link::Stream(_))));
+    if serial && port.is_none() {
+        return Err(format!(
+            "`port` is required for a serial radio: a write never picks a port (radio_list_ports lists them). {NOTHING}"
+        ));
+    }
     let options = WriteOptions {
         all_blocks: flag(a, "all_blocks"),
     };

@@ -146,7 +146,7 @@ static PORTS: CommandSpec = CommandSpec {
     help: "List the serial ports",
     args: &[ArgSpec::flag(
         "all",
-        "Also list the ports no pack classifies as a radio",
+        "Also list the ports that no pack offers (excluded and unclassified)",
     )],
     rest: false,
 };

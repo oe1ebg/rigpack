@@ -769,6 +769,7 @@ def build_fixtures():
     files.update(lookup_cases('toypacket', {
         'admitted': 'a5000850037a0000a000001a', 'denied': 'a5000e50017aeb0000000674702d70773198',
         'opt_in': 'a5000853017a0002ea000067', 'not_admitted': 'c9'}, 'ident'))
+    files.update(port_cases('toypacket'))
     files.update(radio_files())
     files.update(driver_files())
     return files
@@ -1372,4 +1373,117 @@ def lookup_cases(pack, frames, step_key):
          'command_describe', [pack, 'no-such-key'], {}, error='request')
     case('describe_empty', 'An empty frame is a request error.', ['empty-key'], 'command_describe', [pack, ''], {},
          error='request')
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- port cases
+# The port cases of both synthetic packs (conformance/<pack>/ports/, port_case.schema.json, ADR 0031 step 2). The
+# expected results come from this twin of the port rules and of the link settings, which reads the packs' protocol
+# dictionaries; never from the Rust code under test. A toyclone case runs over the kit of both packs, in this order
+# (its first-pack-wins case needs both); a toypacket case names its own pack only, because toypacket's integration
+# tier does not have toyclone, and its results are the same over the larger kit of a product (no toyclone rule
+# matches a toypacket port).
+PORT_KIT = ['toyclone', 'toypacket']
+PORT_UNCLASSIFIED = 'no pack has a rule for this port'
+
+
+def port_protocol(pack):
+    return json.loads((ROOT / 'packs' / pack / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+
+
+def port_rule_matches(match, port):
+    """Every key of the match must hold; ids are compared case-insensitively, the name pattern on the whole name."""
+    import re
+    for key in ('usb_vendor', 'usb_product'):
+        if key in match and (port.get(key) is None or port[key].lower() != match[key].lower()):
+            return False
+    if 'name_pattern' in match and re.fullmatch(match['name_pattern'], port['name'], re.S) is None:
+        return False
+    if 'description_contains' in match:
+        d = port.get('description')
+        if d is None or match['description_contains'].strip().lower() not in d.lower():
+            return False
+    return True
+
+
+def twin_classify(packs, ports):
+    out = []
+    for port in ports:
+        hits = []
+        for pack in packs:
+            for rule in port_protocol(pack).get('ports', []):
+                if port_rule_matches(rule['match'], port):
+                    hits.append((pack, rule))
+                    break
+        cls, reason = ('unclassified', PORT_UNCLASSIFIED) if not hits else (hits[0][1]['class'], hits[0][1]['reason'])
+        out.append({'name': port['name'], 'class': cls, 'offered': cls in ('programming', 'candidate'),
+                    'reason': reason, 'packs': [p for p, _ in hits]})
+    return out
+
+
+def twin_link_settings(pack):
+    t = port_protocol(pack)['transport']
+    proto = port_protocol(pack)
+    bauds = list(proto['rate_search']['rates']) if 'rate_search' in proto else [t['rate']]
+    if 'rate_change' in proto and proto['rate_change']['rate'] not in bauds:
+        bauds.append(proto['rate_change']['rate'])
+    return {'pack': pack, 'default_baud': t['rate'], 'allowed_bauds': bauds, 'data_bits': t['data_bits'],
+            'parity': t['parity'], 'stop_bits': t['stop_bits'], 'flow_control': t.get('flow_control', 'none'),
+            'details': {'inter_frame_ms': t['inter_frame_ms']}}
+
+
+def port_cases(pack):
+    """-> {relative path: bytes} of conformance/<pack>/ports/."""
+    out = {}
+    kit = PORT_KIT if pack == 'toyclone' else ['toypacket']
+
+    def case(name, text, covers, fn, arg, result=None, error=None):
+        d = {'name': name, 'description': text, 'kit': kit, 'call': {'fn': fn, 'args': [arg]},
+             'expect': {'kind': 'error', 'error': error} if error else {'kind': 'result', 'result': result},
+             'covers': covers, 'schema_version': '0.1.0'}
+        out['%s/ports/%s.json' % (pack, name)] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                  + '\n').encode('utf-8')
+
+    def classify(name, text, covers, ports):
+        case(name, text, covers, 'classify_ports', ports, result=twin_classify(kit, ports))
+
+    clone_rule = port_protocol('toyclone')['ports'][0]['match']
+    packet_rule = port_protocol('toypacket')['ports'][0]['match']
+    if pack == 'toyclone':
+        classify('ports_programming', 'The ids of the toyclone rule, in capitals, class the port as programming, offered.',
+                 ['class-programming', 'offered'],
+                 [{'name': 'toy-port0', 'kind': 'usb', 'usb_vendor': clone_rule['usb_vendor'].upper(),
+                   'usb_product': clone_rule['usb_product']}])
+        classify('ports_first_pack_wins', 'A port both packs match gets the class of the first pack and lists both.',
+                 ['first-pack-wins', 'class-programming'],
+                 [{'name': 'toy-modem7', 'usb_vendor': clone_rule['usb_vendor'], 'usb_product': clone_rule['usb_product'],
+                   'description': 'The Toy Modem'}])
+        classify('ports_vendor_alone_is_not_enough', 'The match keys combine with AND: the vendor alone matches nothing.',
+                 ['unclassified'], [{'name': 'toy-port1', 'usb_vendor': clone_rule['usb_vendor']}])
+        classify('ports_keep_the_input_order', 'The result has the order of the input, and an unclassified port is not offered.',
+                 ['class-programming', 'class-excluded', 'unclassified', 'offered'],
+                 [{'name': 'z-last', 'usb_vendor': clone_rule['usb_vendor'], 'usb_product': clone_rule['usb_product']},
+                  {'name': 'toy-modem2', 'description': 'toy MODEM on a toy board'},
+                  {'name': 'a-first'}])
+        case('link_settings_toyclone', 'The serial settings of toyclone come from its protocol dictionary.',
+             ['link-settings'], 'link_settings', 'toyclone', result=twin_link_settings('toyclone'))
+    else:
+        classify('ports_excluded', 'A name and a description that match the toypacket rule class the port as excluded.',
+                 ['class-excluded'],
+                 [{'name': 'toy-modem3', 'kind': 'unknown', 'description': packet_rule['description_contains'].upper()}])
+        classify('ports_name_alone_is_not_enough', 'The name pattern without the description matches nothing.',
+                 ['unclassified'], [{'name': 'toy-modem4'}])
+        classify('ports_unclassified', 'A port that no rule matches is unclassified, not offered, with no pack.',
+                 ['unclassified'], [{'name': 'plain-port', 'kind': 'pci'}])
+        classify('ports_empty_list', 'An empty list of ports gives an empty list.', ['unclassified'], [])
+        case('ports_empty_name', 'A port without a name is a request error.', ['request-error'], 'classify_ports',
+             [{'name': ''}], error='request')
+        case('ports_malformed_vendor', 'A usb_vendor that is not 4 hex digits is a request error.', ['request-error'],
+             'classify_ports', [{'name': 'x', 'usb_vendor': '12'}], error='request')
+        case('ports_not_a_list', 'Ports that are not a list are a request error.', ['request-error'], 'classify_ports',
+             {'name': 'x'}, error='request')
+        case('link_settings_unsupported', 'A pack without a serial transport has no link settings.', ['unsupported'],
+             'link_settings', 'toypacket', error='unsupported')
+        case('link_settings_unknown_pack', 'An unknown pack id is a request error.', ['unknown-pack'],
+             'link_settings', 'no-such-pack', error='request')
     return out

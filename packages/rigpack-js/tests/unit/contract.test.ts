@@ -24,7 +24,7 @@ const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPor
 describe('the functions of the package and the dictionary', () => {
   it('are the available functions of the js shell, in camelCase, and the radio functions, and nothing else', () => {
     expect(exportedFunctions()).toEqual([...availableFor('js'), ...RADIO_FUNCTIONS].sort());
-    expect(exportedFunctions()).toHaveLength(21 + RADIO_FUNCTIONS.length);
+    expect(exportedFunctions()).toHaveLength(23 + RADIO_FUNCTIONS.length);
   });
 
   it('are exported by the built wasm module too (every available function of the wasm shell)', () => {
@@ -37,8 +37,10 @@ describe('the functions of the package and the dictionary', () => {
     for (const f of Object.values(contract.functions)) for (const s of f.shells ?? []) expect(known.has(s), s).toBe(true);
     const edit = ['channel_lists', 'channels_get', 'channels_set', 'channels_delete', 'settings_get', 'settings_set'];
     for (const n of edit) expect(contract.functions[n]?.shells).toEqual(['wasm', 'js']);
-    expect(functionsWith('available')).toHaveLength(21);
-    expect(functionsWith('planned').sort()).toEqual(['classifyPorts', 'linkSettings']);
+    expect(functionsWith('available')).toHaveLength(23);
+    expect(functionsWith('planned')).toEqual([]);
+    expect(contract.functions['classify_ports']?.shells).toBeUndefined();
+    expect(contract.functions['link_settings']?.shells).toBeUndefined();
   });
 
   it('include no planned function and no machine member', () => {
