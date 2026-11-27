@@ -940,6 +940,11 @@ fn the_backup_rule_checks_the_minimum_before_the_identity_comparison() {
         "firmware-mismatch"
     );
     check_backup(min(), &image, Some(image.clone()), 10).unwrap();
+    // The identity comparison on its own still names a missing backup `backup-unknown`.
+    assert_eq!(
+        code(super::rules::check_identity(&image, None, 10)),
+        "backup-unknown"
+    );
 }
 
 /// A pack without a minimum refuses no firmware: the identify, the read and the dry-run write of a firmware that
