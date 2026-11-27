@@ -24,6 +24,7 @@ fn settings() -> UsbSettings {
         endpoint_out: 0x02,
         endpoint_in: 0x81,
         in_buffer_size: 8,
+        observed_endpoint_in: None,
         in_header_bytes: 0,
         send_timeout_ms: 500,
         recv_timeout_ms: 300,
@@ -685,4 +686,135 @@ mod vendor {
         assert!(fake.outs().is_empty(), "no frame of the session");
         let _ = (VID, PID);
     }
+}
+
+// ------------------------------------------------------------------------------------ held interface (P35)
+
+#[test]
+fn a_held_interface_refuses_the_open_before_any_transfer() {
+    let fake = bus(64);
+    fake.hold_interface(1);
+    let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+    let e = opener.open().err().unwrap();
+    assert!(
+        matches!(e, IoError::InterfaceHeld { interface: 1 }),
+        "{e:?}"
+    );
+    let text = e.to_string();
+    assert!(
+        text.contains("interface-held") && text.contains("interface 1"),
+        "{text}"
+    );
+    assert!(text.contains("never detaches"), "{text}");
+    assert!(fake.outs().is_empty() && fake.in_transfers().is_empty());
+    assert_eq!(fake.resets(), 0);
+    assert!(fake.controls().is_empty());
+    assert!(fake.claimed().is_empty());
+    assert!(fake.is_held(1), "nothing was detached");
+}
+
+#[test]
+fn a_refusal_leaves_nothing_behind_for_a_later_open() {
+    let fake = bus(64);
+    fake.hold_interface(1);
+    let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+    assert!(opener.open().is_err());
+    fake.release_interface(1);
+    assert!(!fake.is_held(1));
+    let mut t = opener.open().unwrap();
+    assert_eq!(fake.claimed(), vec![(1, 1)]);
+    t.send(ident()).unwrap();
+    assert_eq!(fake.outs().len(), 1);
+}
+
+#[test]
+fn a_claim_failure_that_is_not_held_keeps_its_own_error() {
+    let fake = bus(64);
+    let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+    fake.unplug_all();
+    let e = opener.open().err().unwrap();
+    assert!(!matches!(e, IoError::InterfaceHeld { .. }), "{e:?}");
+    // a disconnect between the search and the claim
+    let fake = bus(64);
+    let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+    fake.hold_interface(2); // another interface: not ours
+    assert!(opener.open().is_ok());
+}
+
+// ------------------------------------------------------------------------------- observed endpoint (P36)
+
+fn observing() -> UsbSettings {
+    UsbSettings {
+        observed_endpoint_in: Some(0x83),
+        ..settings()
+    }
+}
+
+#[test]
+fn packets_on_the_observed_endpoint_go_to_the_log_in_arrival_order() {
+    let fake = bus(64);
+    let mut opener = fake.opener(observing(), Box::new(VirtualClock::default()));
+    let mut t = opener.open().unwrap();
+    fake.push_in_on(0x83, InStep::Packet(vec![1, 2]));
+    fake.push_in_on(0x83, InStep::Packet(vec![]));
+    fake.push_in_on(0x83, InStep::Packet(vec![3]));
+    t.send(ident()).unwrap();
+    let log = opener.observations();
+    assert_eq!(
+        log.iter()
+            .map(|o| (o.endpoint, o.bytes.clone()))
+            .collect::<Vec<_>>(),
+        vec![(0x83, vec![1, 2]), (0x83, vec![3])]
+    );
+    // a second opened transport shares the log
+    let mut t2 = opener.open().unwrap();
+    fake.push_in_on(0x83, InStep::Packet(vec![9]));
+    fake.push_in(InStep::Packet(vec![7]));
+    assert_eq!(t2.recv(0, 8).unwrap(), vec![7]);
+    assert_eq!(opener.observations().len(), 3);
+    assert_eq!(opener.observations()[2].bytes, vec![9]);
+}
+
+#[test]
+fn the_observed_endpoint_never_reaches_a_receive_and_never_moves_the_clock() {
+    let fake = bus(64);
+    let mut t = open(&fake, observing());
+    let before = t.now();
+    t.send(ident()).unwrap();
+    assert_eq!(t.now(), before, "nothing queued: no time passes");
+    fake.push_in_on(0x83, InStep::Packet(vec![0xAA]));
+    fake.push_in(InStep::Packet(vec![0x01]));
+    assert_eq!(t.recv(0, 8).unwrap(), vec![0x01]);
+    assert!(matches!(t.recv(50, 8), Err(IoError::Timeout)));
+}
+
+#[test]
+fn an_error_on_the_observed_endpoint_never_fails_the_session() {
+    let fake = bus(64);
+    let mut opener = fake.opener(observing(), Box::new(VirtualClock::default()));
+    let mut t = opener.open().unwrap();
+    fake.fail_endpoint(0x83);
+    t.send(ident()).unwrap();
+    fake.push_in(InStep::Packet(vec![5]));
+    assert_eq!(t.recv(0, 8).unwrap(), vec![5]);
+    // observation stopped: the endpoint is read once more at most
+    let polls = fake.in_transfers().iter().filter(|e| **e == 0x83).count();
+    t.send(ident()).unwrap();
+    assert_eq!(
+        fake.in_transfers().iter().filter(|e| **e == 0x83).count(),
+        polls
+    );
+    assert!(opener.observations().is_empty());
+}
+
+#[test]
+fn without_an_observed_endpoint_only_the_declared_endpoints_are_touched() {
+    let fake = bus(64);
+    let mut t = open(&fake, settings());
+    fake.push_in_on(0x83, InStep::Packet(vec![1]));
+    t.send(ident()).unwrap();
+    fake.push_in(InStep::Packet(vec![2]));
+    t.recv(0, 8).unwrap();
+    assert!(fake.in_transfers().iter().all(|e| *e == 0x81));
+    assert!(fake.outs().iter().all(|(e, _)| *e == 0x02));
 }

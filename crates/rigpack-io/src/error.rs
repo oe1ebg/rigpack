@@ -57,6 +57,13 @@ pub enum IoError {
         /// How many devices matched.
         count: usize,
     },
+    /// The operating system holds the declared USB interface (another driver owns it): the session is refused before
+    /// any frame. rigpack never detaches a driver.
+    #[error("interface-held: USB interface {interface} is held by another driver; rigpack never detaches a driver, so nothing was opened")]
+    InterfaceHeld {
+        /// The declared interface number.
+        interface: u8,
+    },
     /// A packet is shorter than the per-packet bridge header the pack declares (`usb.in_header_bytes`), but not empty.
     #[error("short-packet: a packet of {length} byte(s) is shorter than the {header}-byte bridge header")]
     ShortPacket {

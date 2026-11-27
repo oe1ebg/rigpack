@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.6",
+ "schema_version": "0.3.7",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -58,6 +58,7 @@
   "interface": 0,
   "endpoint_out": 2,
   "endpoint_in": 130,
+  "observed_endpoint_in": 131,
   "in_buffer_size": 256,
   "send_timeout_ms": 200,
   "recv_timeout_ms": 500,

@@ -32,6 +32,14 @@ fn map_error(operation: &str, e: nusb::Error) -> IoError {
     }
 }
 
+/// A claim fails as busy when another driver holds the interface: that is a refusal, never a reason to take it.
+fn map_claim(interface: u8, e: nusb::Error) -> IoError {
+    match e.kind() {
+        nusb::ErrorKind::Busy => IoError::InterfaceHeld { interface },
+        _ => map_error("claim interface", e),
+    }
+}
+
 fn map_transfer(operation: &str, e: TransferError) -> IoError {
     match e {
         TransferError::Cancelled => IoError::Timeout,
@@ -106,7 +114,7 @@ impl UsbDevice for NusbDevice {
             .device
             .claim_interface(interface)
             .wait()
-            .map_err(|e| map_error("claim interface", e))?;
+            .map_err(|e| map_claim(interface, e))?;
         self.interface = Some(i);
         Ok(())
     }
@@ -151,6 +159,14 @@ impl UsbDevice for NusbDevice {
         let c = ep.transfer_blocking(Buffer::new(len), Duration::from_millis(timeout));
         c.status.map_err(|e| map_transfer("read", e))?;
         Ok(c.buffer[..c.actual_len].to_vec())
+    }
+
+    fn bulk_in_poll(&mut self, endpoint: u8, buffer_size: usize) -> Result<Option<Vec<u8>>> {
+        match self.bulk_in(endpoint, buffer_size, 1) {
+            Ok(p) => Ok(Some(p)),
+            Err(IoError::Timeout) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn vendor_control(&mut self, request: GatedVendorRequest, timeout: Millis) -> Result<Vec<u8>> {

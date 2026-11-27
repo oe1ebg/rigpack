@@ -1,12 +1,13 @@
 //! [`UsbPacketTransport`]: the packet transport over a USB device's bulk endpoints.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rigpack_proto::{
     GatedFrame, GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest,
 };
 
-use super::{UsbAdapter, UsbDevice, UsbOperation};
+use super::{Observation, UsbAdapter, UsbDevice, UsbOperation};
 use crate::error::{IoError, Result};
 use crate::transport::{Control, PacketTransport};
 
@@ -19,7 +20,13 @@ pub struct UsbPacketTransport {
     out_packet_size: Option<usize>,
     started: bool,
     dead: bool,
+    log: Rc<RefCell<Vec<Observation>>>,
+    /// False once a read of the observed endpoint failed: observation stops for this transport.
+    observing: bool,
 }
+
+/// The most packets one collection takes from the observed endpoint.
+const OBSERVE_BURST: usize = 64;
 
 impl UsbPacketTransport {
     /// A transport over an opened device whose interface is claimed.
@@ -27,15 +34,48 @@ impl UsbPacketTransport {
         device: Box<dyn UsbDevice>,
         settings: UsbSettings,
         adapter: Rc<dyn UsbAdapter>,
+        log: Rc<RefCell<Vec<Observation>>>,
     ) -> UsbPacketTransport {
         UsbPacketTransport {
             device,
             recv_timeout: settings.recv_timeout_ms,
-            settings,
             adapter,
             out_packet_size: None,
             started: false,
             dead: false,
+            observing: settings.observed_endpoint_in.is_some(),
+            log,
+            settings,
+        }
+    }
+
+    /// Collect the packets that have arrived on the observed endpoint, without waiting. An error ends the
+    /// observation of this transport and is never returned.
+    fn observe(&mut self) {
+        let Some(endpoint) = self.settings.observed_endpoint_in else {
+            return;
+        };
+        for _ in 0..OBSERVE_BURST {
+            if !self.observing || self.dead {
+                return;
+            }
+            match self
+                .device
+                .bulk_in_poll(endpoint, self.settings.in_buffer_size)
+            {
+                Ok(Some(bytes)) => {
+                    if !bytes.is_empty() {
+                        let time = self.device.now();
+                        self.log.borrow_mut().push(Observation {
+                            endpoint,
+                            time,
+                            bytes,
+                        });
+                    }
+                }
+                Ok(None) => return,
+                Err(_) => self.observing = false,
+            }
         }
     }
 
@@ -80,6 +120,41 @@ impl UsbPacketTransport {
 
 impl PacketTransport for UsbPacketTransport {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        let r = self.send_frame(frame);
+        self.observe();
+        r
+    }
+
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+        let r = self.recv_packet(timeout, max_len);
+        self.observe();
+        r
+    }
+
+    fn now(&self) -> Millis {
+        self.device.now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        let op = self.adapter.operation(&control)?;
+        self.guarded(|t| t.run(op)).map(drop)
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.guarded(|t| t.device.reset())
+    }
+
+    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
+        self.adapter.vendor_requests(control)
+    }
+
+    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
+        self.guarded(|t| t.run(UsbOperation::Vendor(request)))
+    }
+}
+
+impl UsbPacketTransport {
+    fn send_frame(&mut self, frame: GatedFrame) -> Result<()> {
         self.guarded(|t| {
             if !t.started {
                 t.started = true;
@@ -107,7 +182,7 @@ impl PacketTransport for UsbPacketTransport {
         })
     }
 
-    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+    fn recv_packet(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
         self.guarded(|t| {
             let timeout = if timeout == 0 {
                 t.recv_timeout
@@ -120,26 +195,5 @@ impl PacketTransport for UsbPacketTransport {
             packet.truncate(max_len);
             Ok(packet)
         })
-    }
-
-    fn now(&self) -> Millis {
-        self.device.now()
-    }
-
-    fn apply(&mut self, control: Control) -> Result<()> {
-        let op = self.adapter.operation(&control)?;
-        self.guarded(|t| t.run(op)).map(drop)
-    }
-
-    fn reset(&mut self) -> Result<()> {
-        self.guarded(|t| t.device.reset())
-    }
-
-    fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
-        self.adapter.vendor_requests(control)
-    }
-
-    fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
-        self.guarded(|t| t.run(UsbOperation::Vendor(request)))
     }
 }

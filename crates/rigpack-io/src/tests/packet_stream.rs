@@ -25,6 +25,7 @@ fn settings(header: usize) -> UsbSettings {
         endpoint_out: 0x02,
         endpoint_in: 0x81,
         in_buffer_size: 16,
+        observed_endpoint_in: None,
         in_header_bytes: header,
         send_timeout_ms: 100,
         recv_timeout_ms: 100,

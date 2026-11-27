@@ -39,6 +39,10 @@ pub struct UsbSettings {
     pub endpoint_in: u8,
     /// The size of the IN buffer in bytes (at least 1).
     pub in_buffer_size: usize,
+    /// A second IN endpoint address that the transport only observes (schema 0.3.7, capability P36): its packets go
+    /// to an observation log and never take part in the protocol. `None` means none.
+    #[serde(default)]
+    pub observed_endpoint_in: Option<u8>,
     /// The per-packet bridge header at the front of each IN packet, in bytes (schema 0.3.3, default 0): a
     /// packet-to-stream adapter strips it. The gate's loader refuses a value that is not below `in_buffer_size`.
     #[serde(default)]
@@ -58,6 +62,9 @@ pub struct UsbSettings {
     pub reenumeration: Option<Reenumeration>,
 }
 
+/// The schema version that introduced `observed_endpoint_in`.
+const OBSERVED_SINCE: (u64, u64, u64) = (0, 3, 7);
+
 fn refuse(message: String) -> ProtoError {
     ProtoError::Spec {
         step: "usb".to_string(),
@@ -74,6 +81,13 @@ impl UsbSettings {
         };
         let s: UsbSettings =
             serde_json::from_value(u.clone()).map_err(|e| refuse(e.to_string()))?;
+        if s.observed_endpoint_in.is_some()
+            && crate::link::version_of(v).is_some_and(|x| x < OBSERVED_SINCE)
+        {
+            return Err(refuse(
+                "observed_endpoint_in needs a schema_version of 0.3.7 or above".to_string(),
+            ));
+        }
         s.check()?;
         Ok(Some(s))
     }
@@ -98,6 +112,23 @@ impl UsbSettings {
             if e & 0x0f == 0 {
                 return Err(refuse(format!(
                     "{name} {e:#04x} has an endpoint number outside 1..15"
+                )));
+            }
+        }
+        if let Some(o) = self.observed_endpoint_in {
+            if o & 0x80 == 0 {
+                return Err(refuse(format!(
+                    "observed_endpoint_in {o:#04x} must have the direction bit set"
+                )));
+            }
+            if o & 0x0f == 0 {
+                return Err(refuse(format!(
+                    "observed_endpoint_in {o:#04x} has an endpoint number outside 1..15"
+                )));
+            }
+            if o == self.endpoint_in {
+                return Err(refuse(format!(
+                    "observed_endpoint_in {o:#04x} must differ from endpoint_in"
                 )));
             }
         }
@@ -203,6 +234,37 @@ mod tests {
         assert!(bad(&|s| s.in_buffer_size = 0).contains("in_buffer_size"));
         assert!(UsbSettings::from_protocol(&json!({})).unwrap().is_none());
         assert!(UsbSettings::from_protocol(&json!({"usb": {"interface": 1}})).is_err());
+    }
+
+    #[test]
+    fn the_observed_endpoint_loads_and_defaults_to_none() {
+        let mut u = usb();
+        u["observed_endpoint_in"] = json!(131);
+        let mut v = protocol(Some(u));
+        v["schema_version"] = json!("0.3.7");
+        let p = crate::Protocol::from_value(&v).unwrap();
+        assert_eq!(p.usb().unwrap().observed_endpoint_in, Some(0x83));
+        let p = crate::Protocol::from_value(&protocol(Some(usb()))).unwrap();
+        assert_eq!(p.usb().unwrap().observed_endpoint_in, None);
+    }
+
+    #[test]
+    fn the_observed_endpoint_refusals_name_the_member() {
+        let with = |o: u64, version: &str| {
+            let mut u = usb();
+            u["observed_endpoint_in"] = json!(o);
+            let mut v = protocol(Some(u));
+            v["schema_version"] = json!(version);
+            crate::Protocol::from_value(&v).unwrap_err().to_string()
+        };
+        let old = with(131, "0.3.6");
+        assert!(
+            old.contains("observed_endpoint_in") && old.contains("0.3.7"),
+            "{old}"
+        );
+        assert!(with(3, "0.3.7").contains("observed_endpoint_in"));
+        assert!(with(128, "0.3.7").contains("observed_endpoint_in"));
+        assert!(with(129, "0.3.7").contains("observed_endpoint_in"));
     }
 
     #[test]

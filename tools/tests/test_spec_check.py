@@ -57,7 +57,7 @@ def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.6' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.7' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -351,7 +351,7 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.6' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.7' in x
                for x in problems_of(tree))
 
 
@@ -552,9 +552,20 @@ def test_toyclone_at_0_3_5_without_the_new_members_still_passes(tree):
 
 def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
     doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.6'
+    assert doc['schema_version'] == '0.3.7'
     assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
     assert problems_of(packet_tree) == []
+
+
+def test_toypacket_declares_an_observed_endpoint_at_0_3_7(packet_tree):
+    doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
+    assert doc['usb']['observed_endpoint_in'] == 131 and doc['usb']['observed_endpoint_in'] != doc['usb']['endpoint_in']
+
+
+@pytest.mark.parametrize('value', [0, 2, 128, 144, 255, -1, '131'])
+def test_an_observed_endpoint_outside_the_in_range_is_refused(packet_tree, value):
+    edit_packet(packet_tree, lambda d: d['usb'].update(observed_endpoint_in=value))
+    assert problems_of(packet_tree) != []
 
 
 def _padded(d):

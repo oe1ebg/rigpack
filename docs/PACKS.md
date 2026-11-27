@@ -454,6 +454,20 @@ padding bytes), the step `read_block_sized`, the sequence `tp_read_sized` and a 
 header's total size (offset 18, 4 bytes, little endian) with limits 64 to 172 and blocks of 64 bytes. The recorded
 sequences `read_sized`, `read_sized_over` and `read_sized_under` are made by `tools/make_fixtures.py`.
 
+### The observed IN endpoint (schema 0.3.7, ADR 0032)
+
+`protocol.schema.json` 0.3.7 is an additive step of 0.3.6: every 0.3.x dictionary stays valid. It adds one optional
+member to the `usb` object, `observed_endpoint_in`: the address of a second IN endpoint (direction bit set, 0x81 to
+0x8f) that the transport only observes. Its packets go to an observation log of the USB opener and never take part in
+the protocol. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming `observed_endpoint_in`:
+
+- the member in a dictionary whose `schema_version` is below 0.3.7 (the message names 0.3.7);
+- an address without the direction bit set;
+- an endpoint number of 0;
+- an address equal to `endpoint_in`.
+
+The schema refuses an address outside the IN range. toypacket declares a made-up 0x83 (decimal 131), marked as a guess.
+
 ### Port rules and flow control (schema 0.3.5, ADR 0031)
 
 `protocol.schema.json` 0.3.5 is an additive step of 0.3.4: every 0.3.x dictionary stays valid. It adds two optional

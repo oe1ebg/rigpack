@@ -15,6 +15,12 @@
 //!   The backend issues it as a vendor-type, device-recipient control transfer; an IN transfer returns at most the
 //!   gated length.
 //!
+//! * An operating-system driver that holds the declared interface refuses the session
+//!   ([`IoError::InterfaceHeld`](crate::IoError::InterfaceHeld)) before any frame. Nothing is ever detached: the device
+//!   trait and [`UsbOperation`] have no such operation.
+//! * A declared `observed_endpoint_in` is read without waiting after every send and receive. Its packets go to the
+//!   opener's observation log ([`UsbOpener::observations`]) and never reach the protocol.
+//!
 //! Every device call goes through a small internal backend trait. Only `nusb_backend.rs` forwards to the `nusb`
 //! crate; the tests use the fake backend of `fake.rs`. No public item sends raw bytes or takes the request, value,
 //! index or data of a control transfer.
@@ -33,6 +39,13 @@
 //! fn raw(t: &mut UsbPacketTransport) {
 //!     let _ = t.send(&[0x01u8][..]);
 //! }
+//! ```
+//!
+//! The typed operations have no detach operation:
+//!
+//! ```compile_fail
+//! use rigpack_io::usb::UsbOperation;
+//! let _ = UsbOperation::Detach(0);
 //! ```
 //!
 //! There is no control-transfer method that takes raw fields:
@@ -81,7 +94,7 @@ pub mod fake;
 #[cfg(feature = "usb")]
 mod nusb_backend;
 
-pub use opener::UsbOpener;
+pub use opener::{Observation, UsbOpener};
 pub use transport::UsbPacketTransport;
 
 /// A typed operation on a USB device. Nothing here carries raw bytes or the raw fields of a control transfer: a vendor
@@ -157,6 +170,8 @@ pub(crate) trait UsbDevice {
     fn bulk_in(&mut self, endpoint: u8, buffer_size: usize, timeout: Millis) -> Result<Vec<u8>>;
     /// A vendor-type, device-recipient control transfer with the gated fields: the IN data, empty for OUT.
     fn vendor_control(&mut self, request: GatedVendorRequest, timeout: Millis) -> Result<Vec<u8>>;
+    /// Collect one packet that has already arrived on `endpoint`, without waiting: `None` when nothing is there.
+    fn bulk_in_poll(&mut self, endpoint: u8, buffer_size: usize) -> Result<Option<Vec<u8>>>;
     fn now(&self) -> Millis;
 }
 

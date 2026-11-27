@@ -431,6 +431,8 @@ fn the_machines_have_no_serial_transport_but_the_protocol_has_usb_settings() {
     assert!(p.transport.is_none());
     let usb = p.usb().expect("usb settings");
     assert_eq!((usb.endpoint_out, usb.endpoint_in), (0x02, 0x82));
+    assert_eq!(usb.observed_endpoint_in, Some(0x83));
+    assert_ne!(usb.observed_endpoint_in, Some(usb.endpoint_in));
 }
 
 #[test]
