@@ -326,3 +326,37 @@ fn an_empty_edit_list_gives_every_fixture_back() {
     }
     assert!(n >= 5, "{n} fixtures");
 }
+
+/// `Gate::explain` gives the verdict of `Gate::check` for every case of the corpus under its configuration and
+/// under the empty session on both paths (SPEC R9, G3; ADR 0031).
+#[test]
+fn explain_equals_check_over_the_toypacket_gate_corpus() {
+    use rigpack_pack_toypacket::gate::TpGate;
+    let n = rigpack_conformance::replay_explain::<TpGate>(&root().join("gate/corpus.json"));
+    assert!(
+        n.configured > 100 && n.read_empty > 0 && n.write_empty > 0,
+        "{n:?}"
+    );
+    assert_eq!(n.mismatches, 0);
+}
+
+/// The lookup cases of `conformance/toypacket/lookup/` through the lookup module and the verdict glue of rigpack-io
+/// (ADR 0031).
+#[test]
+fn the_lookup_cases_replay_through_the_lookup_module_and_the_verdict_glue() {
+    use rigpack_pack_toypacket::gate::TpGate;
+    use rigpack_proto::GatePack;
+    let explain = |pack: &str, frame: &[u8]| {
+        (pack == TpGate::ID).then(|| rigpack_io::explain::gate_verdicts::<TpGate>(frame))
+    };
+    let s = rigpack_conformance::lookup::run(&KIT, &root(), &explain);
+    assert!(s.cases >= 15 && s.errors >= 5 && s.failures == 0, "{s:?}");
+    for c in [
+        "describe-admitted",
+        "describe-denied",
+        "describe-opt-in",
+        "describe-not-admitted",
+    ] {
+        assert!(s.covers.contains_key(c), "{c}: {s:?}");
+    }
+}

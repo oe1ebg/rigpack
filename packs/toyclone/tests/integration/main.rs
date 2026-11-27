@@ -582,3 +582,54 @@ fn an_empty_edit_list_gives_every_fixture_back() {
     }
     assert!(n >= 5, "{n} fixtures");
 }
+
+/// `Gate::explain` gives the verdict of `Gate::check` for every case of the corpus under its configuration and
+/// under the empty session on both paths (SPEC R9, G3; ADR 0031).
+#[test]
+fn explain_equals_check_over_the_toyclone_gate_corpus() {
+    let n = rigpack_conformance::replay_explain::<TcGate>(&root().join("gate/corpus.json"));
+    assert!(
+        n.configured > 500 && n.read_empty > 0 && n.write_empty > 0,
+        "{n:?}"
+    );
+    assert_eq!(n.mismatches, 0);
+}
+
+/// The lookup cases of `conformance/toyclone/lookup/` through the lookup module and the verdict glue of rigpack-io,
+/// over a kit of this pack and over a kit of both synthetic packs (ADR 0031).
+#[test]
+fn the_lookup_cases_replay_over_a_kit_of_one_pack_and_of_both() {
+    use rigpack_pack_toypacket::gate::TpGate;
+    use rigpack_pack_toypacket::TOYPACKET;
+    use rigpack_proto::GatePack;
+    static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+    let explain = |pack: &str, frame: &[u8]| {
+        if pack == TcGate::ID {
+            Some(rigpack_io::explain::gate_verdicts::<TcGate>(frame))
+        } else if pack == TpGate::ID {
+            Some(rigpack_io::explain::gate_verdicts::<TpGate>(frame))
+        } else {
+            None
+        }
+    };
+    for kit in [&KIT, &BOTH] {
+        let s = rigpack_conformance::lookup::run(kit, &root(), &explain);
+        assert!(s.cases >= 15 && s.errors >= 5 && s.failures == 0, "{s:?}");
+        for f in [
+            "dict_lookup",
+            "dict_search",
+            "spec_version",
+            "command_describe",
+        ] {
+            assert!(s.functions.contains_key(f), "{f}: {s:?}");
+        }
+        for c in [
+            "describe-admitted",
+            "describe-denied",
+            "describe-opt-in",
+            "describe-not-admitted",
+        ] {
+            assert!(s.covers.contains_key(c), "{c}: {s:?}");
+        }
+    }
+}

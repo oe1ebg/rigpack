@@ -61,8 +61,8 @@ pub use driver_pack::{DriverPack, Identity};
 pub use error::{ProtoError, Result};
 pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, TerminatorFramer};
 pub use gate::{
-    FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame, GatedVendorRequest,
-    Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
+    Explanation, FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame,
+    GatedVendorRequest, Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
 };
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};

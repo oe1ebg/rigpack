@@ -1155,6 +1155,7 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         include_str!("../gate/rules.rs"),
         include_str!("../write_policy/mod.rs"),
         include_str!("../gate/vendor.rs"),
+        include_str!("../gate/explain.rs"),
     ];
     let mut public: Vec<String> = sources
         .iter()
@@ -1177,6 +1178,7 @@ fn the_public_api_of_the_gate_takes_no_rules_at_run_time() {
         "pub fn direction(&self) -> VendorDirection",
         "pub fn entry(&self) -> &str",
         "pub fn entry(&self) -> &str",
+        "pub fn explain(&self, frame: &[u8]) -> Explanation",
         "pub fn field(&self, name: &str) -> Option<&FieldValue>",
         "pub fn gate_actions(",
         "pub fn image(&self) -> &[u8]",

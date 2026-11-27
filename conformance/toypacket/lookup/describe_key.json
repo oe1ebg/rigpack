@@ -1,0 +1,33 @@
+{
+ "call": {
+  "args": [
+   "toypacket",
+   "ident"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "describe-key"
+ ],
+ "description": "A key of a protocol step or framing gives its entry and no verdicts.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "code": "ident",
+   "command": {
+    "evidence": "?",
+    "framing": "packet_answer",
+    "key": "ident",
+    "source": [
+     "capture"
+    ],
+    "timeout_ms": 500
+   },
+   "pack": "toypacket"
+  }
+ },
+ "name": "describe_key",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

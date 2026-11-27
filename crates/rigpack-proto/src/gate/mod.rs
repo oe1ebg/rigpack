@@ -8,10 +8,11 @@
 //!
 //! * [`GatePack`] (its id, dictionary, refinements and resolvers), [`Refinement`] (compiled-in pack data),
 //! * [`Gate::new`]`(path, &Session)`, [`Gate::check`]`(frame)`, [`Gate::gate_actions`]`(actions)`,
-//!   [`Gate::check_vendor`]`(&request)`,
+//!   [`Gate::check_vendor`]`(&request)`, [`Gate::explain`]`(frame)` (read only, in `explain.rs`),
 //! * [`Session`] (opt-in ids, a target identity, session bounds: run-time inputs that only narrow),
 //! * [`GatedFrame`] (private constructor), [`Refusal`], [`GatedAction`], [`GatePath`], [`FrameView`],
-//!   [`FieldValue`],
+//!   [`FieldValue`], [`Explanation`] (the verdict of [`Gate::explain`]: an entry id or a [`Refusal`], never frame
+//!   bytes and never convertible into a [`GatedFrame`]),
 //! * [`VendorRequest`], [`VendorData`], [`VendorDirection`] (an inert request that bridge code builds) and
 //!   [`GatedVendorRequest`] (private constructor).
 //!
@@ -53,12 +54,14 @@ use crate::action::Action;
 use crate::error::{ProtoError, Result};
 use crate::write_policy::Resolver;
 
+mod explain;
 mod frame;
 mod layout;
 mod matcher;
 pub(crate) mod rules;
 mod vendor;
 
+pub use explain::Explanation;
 pub use frame::GatedFrame;
 pub use layout::{FieldValue, FrameView};
 pub use vendor::{GatedVendorRequest, VendorData, VendorDirection, VendorRequest};
@@ -226,7 +229,9 @@ impl Core {
         })
     }
 
-    fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal> {
+    /// The one evaluation of `frame` on this gate: the id of the admitting entry, or the refusal. [`Core::check`]
+    /// maps it into a [`GatedFrame`]; [`Gate::explain`] reports it as an [`Explanation`] and creates nothing.
+    fn evaluate(&self, frame: &[u8]) -> std::result::Result<String, Refusal> {
         decide(
             self.path,
             &self.rules,
@@ -236,7 +241,11 @@ impl Core {
             self.refinements,
             frame,
         )
-        .map(|id| GatedFrame::new(frame.to_vec(), self.path, id))
+    }
+
+    fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal> {
+        self.evaluate(frame)
+            .map(|id| GatedFrame::new(frame.to_vec(), self.path, id))
     }
 
     fn check_vendor(

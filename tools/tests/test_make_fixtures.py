@@ -704,3 +704,27 @@ def test_the_defaulted_notes_are_sorted_and_secret_notes_hold_no_value(files):
     assert paths == sorted(paths)
     lock = next(n for n in notes if n['path'] == 'tc.settings.lock_code')
     assert lock['from'] is None and lock['to'] is None
+
+
+def test_every_lookup_case_follows_its_schema_and_is_reproducible(files):
+    cases = [p for p in files if p.startswith('toyclone/lookup/')]
+    assert len(cases) >= 15
+    for p in cases:
+        case = json.loads(files[p])
+        assert schema_errors('lookup_case.schema.json', case) == [], p
+        assert case['pack'] == 'toyclone'
+    names = {json.loads(files[p])['name'] for p in cases}
+    assert {'describe_admitted', 'describe_denied', 'describe_opt_in', 'describe_not_admitted', 'describe_key',
+            'spec_version', 'lookup_hit', 'lookup_miss'} <= names
+
+
+def test_the_lookup_cases_expect_what_the_dictionaries_and_the_gate_twin_say(files):
+    admitted = json.loads(files['toyclone/lookup/describe_admitted.json'])['expect']['result']
+    assert admitted['read_path']['rule'] == 'rd_ident' and admitted['write_path']['verdict'] == 'admitted'
+    opt_in = json.loads(files['toyclone/lookup/describe_opt_in.json'])['expect']['result']
+    assert opt_in['read_path']['reason'] == 'opt_in_disabled' and opt_in['read_path']['opt_in'] == 'tc_diagnostics'
+    denied = json.loads(files['toyclone/lookup/describe_denied.json'])['expect']['result']
+    assert denied['write_path'] == {'verdict': 'denied', 'reason': 'deny', 'rule': 'dn_unlisted_set',
+                                    'opt_in': None, 'bound': None}
+    version = json.loads(files['toyclone/lookup/spec_version.json'])['expect']['result']
+    assert [p['id'] for p in version['packs']] == ['toyclone']

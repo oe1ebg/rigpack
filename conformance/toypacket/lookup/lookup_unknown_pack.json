@@ -1,0 +1,22 @@
+{
+ "call": {
+  "args": [
+   "rd_ident"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "pack": "no-such-pack"
+  }
+ },
+ "covers": [
+  "unknown-pack"
+ ],
+ "description": "An unknown pack id is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "lookup_unknown_pack",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

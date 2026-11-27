@@ -1,0 +1,86 @@
+{
+ "call": {
+  "args": [
+   "structure"
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "limit": 3,
+   "pack": "toypacket"
+  }
+ },
+ "covers": [
+  "pack-filter"
+ ],
+ "description": "The pack option restricts the lookup to the dictionaries of one pack.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "count": 3,
+   "entries": [
+    {
+     "dictionary": "toypacket/check",
+     "entry": {
+      "doc": "The file is malformed: size, tiling, copy of data stored twice.",
+      "evidence": "E",
+      "key": "structure",
+      "severities": [
+       "error"
+      ],
+      "source": [
+       "capture"
+      ],
+      "summary": "The file is malformed: size, tiling, copy of data stored twice."
+     },
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "entry": {
+      "code": "structure",
+      "doc": "The size of the file is not the size its header names.",
+      "evidence": "E",
+      "fatal": true,
+      "formats": [
+       "tp_image",
+       "tp_container"
+      ],
+      "input": "file",
+      "key": "size",
+      "offset": "the first missing or trailing byte",
+      "severity": "error",
+      "source": [
+       "capture"
+      ],
+      "uses": []
+     },
+     "section": "rules"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "entry": {
+      "code": "structure",
+      "doc": "The body does not decompress to an image of the length the header names.",
+      "evidence": "E",
+      "fatal": true,
+      "formats": [
+       "tp_container"
+      ],
+      "input": "file",
+      "key": "tp_container",
+      "offset": "where the body stops making sense",
+      "severity": "error",
+      "source": [
+       "capture"
+      ],
+      "uses": []
+     },
+     "section": "rules"
+    }
+   ]
+  }
+ },
+ "name": "lookup_pack_filter",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

@@ -24,8 +24,11 @@ from rigpack_testkit._testkit import (
     __version__,
     build,
     check,
+    command_describe,
     convert,
     detect,
+    dict_lookup,
+    dict_search,
     diff,
     document_from_yaml,
     document_to_yaml,
@@ -36,6 +39,7 @@ from rigpack_testkit._testkit import (
     ports,
     read,
     regions,
+    spec_version,
     write,
 )
 
@@ -56,8 +60,11 @@ __all__ = [
     "__version__",
     "build",
     "check",
+    "command_describe",
     "convert",
     "detect",
+    "dict_lookup",
+    "dict_search",
     "diff",
     "document_from_yaml",
     "document_to_yaml",
@@ -68,5 +75,6 @@ __all__ = [
     "ports",
     "read",
     "regions",
+    "spec_version",
     "write",
 ]

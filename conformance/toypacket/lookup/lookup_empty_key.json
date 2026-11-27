@@ -1,0 +1,22 @@
+{
+ "call": {
+  "args": [
+   "  "
+  ],
+  "fn": "dict_lookup",
+  "options": {
+   "pack": "toypacket"
+  }
+ },
+ "covers": [
+  "empty-key"
+ ],
+ "description": "An empty key is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "lookup_empty_key",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

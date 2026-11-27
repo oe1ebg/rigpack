@@ -156,3 +156,51 @@ describe('arguments', () => {
     );
   });
 });
+
+describe('the dictionaries (ADR 0031)', () => {
+  it('looks a key up by key or identifier, with limit and pack', () => {
+    const r = rigpack.dictLookup('rd_ident');
+    expect(r.count).toBeGreaterThanOrEqual(1);
+    expect(r.entries[0]?.dictionary).toBe('toyclone/protocol');
+    expect(rigpack.dictLookup('RD_IDENT', { pack: 'toyclone' }).count).toBe(1);
+    expect(rigpack.dictLookup('structure', { limit: 0 }).entries).toHaveLength(1);
+    expect(rigpack.dictLookup('no-such-key-anywhere')).toEqual({ count: 0, entries: [] });
+  });
+
+  it('searches for every word, with limit and pack', () => {
+    const r = rigpack.dictSearch('ident', { limit: 2 });
+    expect(r.total).toBeGreaterThanOrEqual(r.shown);
+    expect(r.hits).toHaveLength(r.shown);
+    expect(rigpack.dictSearch('ident zzzzzz')).toEqual({ total: 0, shown: 0, hits: [] });
+    expect(rigpack.dictSearch('ident', { pack: 'toypacket' }).hits.every((h) => h.dictionary.startsWith('toypacket/'))).toBe(true);
+  });
+
+  it('reports the versions of the kit, the schemas and the packs', () => {
+    const v = rigpack.specVersion();
+    expect(v.packs.map((p) => p.id)).toEqual(['toyclone', 'toypacket']);
+    expect(Object.keys(v.schemas)).toContain('binding_api.schema.json');
+    expect(v.binding_api_version).toBe(v.schemas['binding_api.schema.json']);
+  });
+
+  it('describes a command key, and a hex frame with the verdicts of the registered radio', () => {
+    const d = rigpack.commandDescribe('toyclone', 'ident_line');
+    expect(d.command).toMatchObject({ key: 'ident_line' });
+    expect(d.read_path).toBeUndefined();
+    const h = rigpack.commandDescribe('toyclone', '54433f0d0a');
+    expect(h.command).toBeNull();
+    expect(h.read_path).toMatchObject({ verdict: 'admitted', reason: 'admitted', rule: 'rd_ident' });
+    expect(h.write_path?.verdict).toBe('admitted');
+  });
+
+  it('throws request for an empty key, an unknown pack, a frame that is no key and bad options', () => {
+    expect(kindOf(() => rigpack.dictLookup(' '))).toBe('request');
+    expect(kindOf(() => rigpack.dictLookup('x', { pack: 'nope' }))).toBe('request');
+    expect(kindOf(() => rigpack.dictSearch(' '))).toBe('request');
+    expect(kindOf(() => rigpack.dictSearch('x', { pack: 'nope' }))).toBe('request');
+    expect(kindOf(() => rigpack.commandDescribe('nope', 'ident'))).toBe('request');
+    expect(kindOf(() => rigpack.commandDescribe('toyclone', 'no-such-key'))).toBe('request');
+    expect(kindOf(() => rigpack.dictLookup('x', { limit: 1.5 }))).toBe('request');
+    expect(kindOf(() => rigpack.dictLookup('x', { bogus: 1 } as never))).toBe('request');
+    expect(kindOf(() => rigpack.dictLookup(7 as never))).toBe('request');
+  });
+});

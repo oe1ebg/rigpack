@@ -24,7 +24,7 @@ def test_generation_is_deterministic(files):
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/edits/',
-                                                      'toypacket/api_edits/'))
+                                                      'toypacket/api_edits/', 'toypacket/lookup/'))
                          for p in files)
 
 
@@ -447,3 +447,34 @@ def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
     for name in ('setting_enum', 'setting_range'):
         out = files['toypacket/api_edits/%s.tpimg' % name]
         assert len(out) == len(plain) and sum(a != b for a, b in zip(out, plain)) == 1, name
+
+
+def test_the_lookup_cases_cover_every_function_and_follow_their_schema(files):
+    cases = [json.loads(v) for p, v in files.items() if p.startswith('toypacket/lookup/')]
+    assert {c['call']['fn'] for c in cases} == {'dict_lookup', 'dict_search', 'spec_version', 'command_describe'}
+    covers = {t for c in cases for t in c['covers']}
+    assert {'lookup-hit', 'lookup-miss', 'search-words', 'limit-clamp', 'pack-filter', 'unknown-pack', 'spec-version',
+            'describe-key', 'describe-admitted', 'describe-denied', 'describe-opt-in', 'describe-not-admitted',
+            'unknown-key'} <= covers
+    assert all(c['pack'] == 'toypacket' and c['schema_version'] == '0.1.0' for c in cases)
+
+
+def test_the_lookup_twin_follows_the_rules_of_the_lookup_module():
+    hit = tp.twin_lookup(['toypacket'], 'RD_IDENT')
+    assert hit['count'] == 1 and hit['entries'][0]['dictionary'] == 'toypacket/protocol'
+    assert tp.twin_lookup(['toypacket'], 'structure', 0)['entries'].__len__() == 1
+    assert tp.twin_lookup(['toypacket'], 'nothing-like-it') == {'count': 0, 'entries': []}
+    both = tp.twin_lookup(list(tp.LOOKUP_PACKS), 'rd_ident')
+    assert [e['dictionary'] for e in both['entries']] == ['toyclone/protocol', 'toypacket/protocol']
+    s = tp.twin_search(['toypacket'], 'READ  ident', 1)
+    assert s['shown'] == len(s['hits']) == 1 <= s['total']
+    assert tp.lookup_limit(None) == 50 and tp.lookup_limit(0) == 1 and tp.lookup_limit(500) == 200
+
+
+def test_the_verdict_of_the_gate_twin_has_the_shape_of_the_dictionary():
+    v = tp.twin_verdict({'decision': 'refuse', 'refusal': 'bound_exceeded', 'entry': 'e', 'bound': 'b'})
+    assert v == {'verdict': 'denied', 'reason': 'bound_exceeded', 'rule': 'e', 'opt_in': None, 'bound': 'b'}
+    v = tp.twin_verdict({'decision': 'refuse', 'refusal': 'denied', 'deny': 'd'})
+    assert (v['reason'], v['rule']) == ('deny', 'd')
+    with pytest.raises(AssertionError):
+        tp.twin_verdict({'decision': 'admit', 'entry': 'e', 'refinement': True})

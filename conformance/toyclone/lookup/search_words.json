@@ -1,0 +1,34 @@
+{
+ "call": {
+  "args": [
+   "read frame"
+  ],
+  "fn": "dict_search",
+  "options": {
+   "limit": 5,
+   "pack": "toyclone"
+  }
+ },
+ "covers": [
+  "search-words"
+ ],
+ "description": "A search needs every word of the query.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "hits": [
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Block read answers: kind byte, address, data length, data, checksum. The frame is the data length plus 6 bytes.",
+     "key": "block_answer",
+     "section": "framings"
+    }
+   ],
+   "shown": 1,
+   "total": 1
+  }
+ },
+ "name": "search_words",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

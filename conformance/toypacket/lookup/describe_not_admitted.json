@@ -1,0 +1,39 @@
+{
+ "call": {
+  "args": [
+   "toypacket",
+   "c9"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "describe-not-admitted"
+ ],
+ "description": "The verdicts of both gates for a frame, under the empty session (not_admitted).",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "code": "c9",
+   "command": null,
+   "pack": "toypacket",
+   "read_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "not_admitted",
+    "rule": null,
+    "verdict": "denied"
+   },
+   "write_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "not_admitted",
+    "rule": null,
+    "verdict": "denied"
+   }
+  }
+ },
+ "name": "describe_not_admitted",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

@@ -2,6 +2,7 @@
 //! protocol (`testkit`).
 
 mod clone;
+mod explain;
 mod framer;
 mod gate;
 mod live;

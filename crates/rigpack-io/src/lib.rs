@@ -12,6 +12,7 @@
 //! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
 //! * [`backup_dir`]: the default backup folder rules of ADR 0022, pure and usable from wasm.
 //! * [`hex`]: the hex encoding of both.
+//! * [`explain`]: the gate verdicts of `command_describe`, read only, under the empty session (ADR 0031).
 //! * [`report`]: the JSON forms of the driver's results (`spec/schema/machine_results.schema.json`).
 //!
 //! * [`driver`]: the radio-neutral driver ([`Driver`]): dry run by default, backup, identity checks, the image
@@ -33,6 +34,7 @@ pub mod backup_dir;
 pub mod capture;
 pub mod driver;
 pub mod error;
+pub mod explain;
 pub mod fake;
 pub mod hex;
 pub mod packet_stream;

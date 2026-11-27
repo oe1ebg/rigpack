@@ -331,12 +331,15 @@ def test_adr_0022_is_accepted_and_the_backup_directory_wording_of_the_others_is_
     name21 = '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'
     adr21 = read('docs/adr/' + name21)
     assert _status(adr21) == ('**Status:** accepted (owner, 2026-11-25); the line that `radio_identify` is not '
-                              'registered is superseded in part by [ADR 0023](0023-identify-through-the-driver.md)')
+                              'registered is superseded in part by [ADR 0023](0023-identify-through-the-driver.md); '
+                              'the line that the lookup, channels and settings tools are not registered is '
+                              'superseded in part by [ADR 0031](0031-binding-api-completion.md)')
     assert '--allow-write [--backup-dir DIR]' in adr21
     row21 = next(line for line in index if line.startswith('| [0021]'))
     assert 'superseded in part by 0022' not in row21
     assert row21.endswith('| accepted (owner, 2026-11-25), the line that radio_identify is not registered '
-                          'superseded in part by 0023 | 2026-11-24 |')
+                          'superseded in part by 0023, the line that the lookup, channels and settings tools are not '
+                          'registered superseded in part by 0031 | 2026-11-24 |')
     # 0012 and 0018 require no explicit folder and carry no note
     for name in ('0012-gate-matcher-model-and-image-write-policy.md', '0018-conversion-with-notes-and-build-from-defaults.md'):
         assert 'superseded in part by [ADR 0022]' not in read('docs/adr/' + name)
@@ -494,3 +497,28 @@ def test_spec_notes_record_the_k3_check_with_a_table():
     rest = lines[entries[0] + 1:]
     header = next(line for line in rest if line.startswith('|'))
     assert [c.strip() for c in header.strip('|').split('|')] == ['part', 'evidence', 'met']
+
+
+R13_WORDING = ('The CLI has the file subcommands, the radio subcommands, the `mcp` subcommand, the lookup subcommands '
+               '`lookup`, `search`, `describe`, `version` and `link`, and the edit subcommands `channels` (list, get, '
+               'set, delete) and `settings` (get, set). Edit subcommands write to a named file or to stdout and never '
+               'change their input. `ports` shows the port class.')
+
+
+def test_adr_0031_is_accepted_and_r13_carries_its_wording_word_for_word():
+    name = '0031-binding-api-completion.md'
+    adr = read('docs/adr/' + name)
+    assert _status(adr) == '**Status:** accepted (owner, 2026-11-27)'
+    row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [0031]'))
+    assert row.endswith('| accepted (owner, 2026-11-27) | 2026-11-27 |')
+    assert R13_WORDING in norm(adr)
+    r13 = next(line for line in read('SPEC.md').splitlines() if line.startswith('| R13 |'))
+    assert R13_WORDING in r13
+    assert "jayt's exit codes and `--json`" in r13 and 'A product sets the binary name and the packs' in r13
+    assert 'The test CLI runs every subcommand against the synthetic fixtures and fake radios.' in r13
+    for n in (name, '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'):
+        out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + n], cwd=ROOT,
+                             capture_output=True, text=True, encoding='utf-8')
+        changed = [line for line in out.stdout.splitlines()
+                   if line[:1] in '+-' and not line.startswith(('---', '+++'))]
+        assert all(line[1:].startswith('**Status:**') for line in changed), (n, changed)

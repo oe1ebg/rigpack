@@ -156,3 +156,26 @@ export function apiEditCases(): ApiEditCase[] {
     .filter((p) => p.length === 3 && p[1] === 'api_edits' && p[0] !== undefined && p[0] in PACKS && p[2]?.endsWith('.json') === true)
     .map((p) => ({ pack: p[0] ?? '', name: (p[2] ?? '').slice(0, -'.json'.length) }));
 }
+
+export interface LookupCase {
+  pack: string;
+  name: string;
+}
+
+/** The lookup cases of the corpus (`<pack>/lookup/<case>.json`) that the manifest lists, sorted. */
+export function lookupCases(): LookupCase[] {
+  return manifest()
+    .map((key) => key.split('/'))
+    .filter((p) => p.length === 3 && p[1] === 'lookup' && p[0] !== undefined && p[0] in PACKS && p[2]?.endsWith('.json') === true)
+    .map((p) => ({ pack: p[0] ?? '', name: (p[2] ?? '').slice(0, -'.json'.length) }));
+}
+
+/** The lookup cases that a directory holds, sorted (the manifest and the directory must agree). */
+export function lookupCasesInDirectory(): LookupCase[] {
+  return Object.keys(PACKS).flatMap((pack) =>
+    readdirSync(path.join(conformanceDir, pack, 'lookup'))
+      .filter((n) => n.endsWith('.json'))
+      .map((n) => ({ pack, name: n.slice(0, -'.json'.length) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
+}

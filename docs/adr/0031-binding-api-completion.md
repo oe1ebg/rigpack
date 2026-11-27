@@ -1,6 +1,6 @@
 # 0031. Binding API completion
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-27)
 **Date:** 2026-11-27
 
 ## Context

@@ -364,6 +364,7 @@ fn with_protocol(protocol: &'static str) -> &'static [RadioEntry] {
         read_packets: e.read_packets,
         write: e.write,
         write_packets: e.write_packets,
+        describe: e.describe,
     }]))
 }
 
@@ -559,4 +560,16 @@ fn a_radio_without_a_pack_in_the_kit_is_an_internal_error() {
     static ONLY_PACKET: Kit = Kit::new(&[&TOYPACKET]);
     let e = radios_in(&registered(), &ONLY_PACKET).unwrap_err();
     assert_eq!(e.kind, "internal");
+}
+
+#[test]
+fn a_registered_entry_gives_the_describe_verdicts_and_others_none() {
+    let cell = registered();
+    let frame = [0x54, 0x43, 0x3f, 0x0d, 0x0a];
+    let (read, write) = explain_in(&cell, TcGate::ID, &frame).unwrap().unwrap();
+    assert_eq!(read["rule"], "rd_ident");
+    assert_eq!(write["verdict"], "admitted");
+    assert!(explain_in(&cell, "other", &frame).is_none());
+    assert!(explain_in(&OnceLock::new(), TcGate::ID, &frame).is_none());
+    assert!(explain_registered(TcGate::ID, &frame).is_none());
 }

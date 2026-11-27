@@ -1,0 +1,60 @@
+{
+ "call": {
+  "args": [],
+  "fn": "spec_version",
+  "options": {}
+ },
+ "covers": [
+  "spec-version"
+ ],
+ "description": "The versions of the kit, the schemas and the pack (the list of packs is reduced to this pack).",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "binding_api_version": "0.1.2",
+   "kit_version": "0.1.0",
+   "packs": [
+    {
+     "display_name": "TP-1 (toypacket, synthetic)",
+     "id": "toypacket",
+     "schema_version": "0.1.5",
+     "spec_version": "1.0.0"
+    }
+   ],
+   "schemas": {
+    "api_edit_case.schema.json": "0.1.0",
+    "binding_api.schema.json": "0.1.2",
+    "build_result.schema.json": "0.1.0",
+    "check.schema.json": "0.1.0",
+    "check_report.schema.json": "0.1.0",
+    "cli_results.schema.json": "0.1.0",
+    "common.schema.json": "0.1.1",
+    "conversion.schema.json": "0.1.0",
+    "convert.schema.json": "0.1.0",
+    "detect.schema.json": "0.1.0",
+    "diff.schema.json": "0.1.0",
+    "document.schema.json": "0.1.1",
+    "dump.schema.json": "0.1.0",
+    "edit_case.schema.json": "0.1.0",
+    "enums.schema.json": "0.1.0",
+    "fields.schema.json": "0.1.5",
+    "findings.schema.json": "0.1.0",
+    "info.schema.json": "0.1.0",
+    "lookup_case.schema.json": "0.1.0",
+    "machine_results.schema.json": "0.1.1",
+    "mcp_results.schema.json": "0.1.0",
+    "normalisation.schema.json": "0.1.0",
+    "normalisation_case.schema.json": "0.1.0",
+    "pack.schema.json": "0.1.0",
+    "protocol.schema.json": "0.3.4",
+    "transcript.schema.json": "0.1.0",
+    "ui_e2e_case.schema.json": "0.1.0",
+    "undecoded.schema.json": "0.1.0",
+    "version.schema.json": "0.1.1"
+   }
+  }
+ },
+ "name": "spec_version",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

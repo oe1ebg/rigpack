@@ -13,6 +13,7 @@ use rigpack_cli::Product;
 use rigpack_codec::defaults::Params;
 use rigpack_codec::diff::DiffOptions;
 use rigpack_codec::dump::{self as kit_dump, dump_json, find_region, regions_json};
+use rigpack_codec::lookup;
 use rigpack_codec::notes::{build_json, convert_json};
 use rigpack_codec::yaml::{document_from_yaml, document_to_yaml};
 use rigpack_codec::{
@@ -297,6 +298,64 @@ pub fn convert<'py>(
         let (bytes, notes) = run(py, kit.convert(&source, to_pack, to, &base))?;
         let facts = convert_json(to_pack, to, &bytes, &notes);
         finish(py, kit, bytes, facts, force)
+    })
+}
+
+/// The dictionary entries of the packs whose key, or identifier field, is `key` (case-insensitive).
+#[pyfunction]
+#[pyo3(signature = (key, *, limit=None, pack=None))]
+pub fn dict_lookup<'py>(
+    py: Python<'py>,
+    key: &str,
+    limit: Option<i64>,
+    pack: Option<&str>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let r = run(py, lookup::dict_lookup(kit(py)?, key, limit, pack))?;
+        plain(py, &r)
+    })
+}
+
+/// The dictionary entries that match every word of `query`.
+#[pyfunction]
+#[pyo3(signature = (query, *, limit=None, pack=None))]
+pub fn dict_search<'py>(
+    py: Python<'py>,
+    query: &str,
+    limit: Option<i64>,
+    pack: Option<&str>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let r = run(py, lookup::dict_search(kit(py)?, query, limit, pack))?;
+        plain(py, &r)
+    })
+}
+
+/// The versions of the kit, its schemas and the packs.
+#[pyfunction]
+#[pyo3(signature = ())]
+pub fn spec_version(py: Python<'_>) -> PyResult<Obj<'_>> {
+    guard(py, || plain(py, &run(py, lookup::spec_version(kit(py)?))?))
+}
+
+/// What a command key or a hex frame means in `pack`, with the verdicts of the read and the write gate of the
+/// product's radio entry for the pack (the shared glue of rigpack-io, empty session).
+#[pyfunction]
+#[pyo3(signature = (pack, frame))]
+pub fn command_describe<'py>(py: Python<'py>, pack: &str, frame: &str) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let radios = product(py)?.radios;
+        let explain = |id: &str, bytes: &[u8]| {
+            radios
+                .iter()
+                .find(|r| r.id() == id)
+                .map(|r| r.describe(bytes))
+        };
+        let r = run(
+            py,
+            lookup::command_describe(kit(py)?, pack, frame, &explain),
+        )?;
+        plain(py, &r)
     })
 }
 

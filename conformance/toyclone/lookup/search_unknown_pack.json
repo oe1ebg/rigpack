@@ -1,0 +1,22 @@
+{
+ "call": {
+  "args": [
+   "ident"
+  ],
+  "fn": "dict_search",
+  "options": {
+   "pack": "no-such-pack"
+  }
+ },
+ "covers": [
+  "unknown-pack"
+ ],
+ "description": "An unknown pack id is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "search_unknown_pack",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

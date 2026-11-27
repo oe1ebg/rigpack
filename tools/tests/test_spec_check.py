@@ -207,6 +207,20 @@ def test_api_edit_cases_must_follow_their_schema(tree):
                for x in problems_of(tree))
 
 
+def test_lookup_cases_must_follow_their_schema(tree):
+    case = tree / 'conformance' / 'toyclone' / 'lookup' / 'lookup_hit.json'
+    assert problems_of(tree) == []
+    doc = load(case)
+    doc['call']['fn'] = 'dict_find'
+    save(case, doc)
+    assert any('lookup_hit.json: does not follow lookup_case.schema.json' in x for x in problems_of(tree))
+    doc['call']['fn'] = 'dict_lookup'
+    doc['schema_version'] = '0.9.0'
+    save(case, doc)
+    assert any('lookup_hit.json: schema_version 0.9.0 is not supported by lookup_case.schema.json' in x
+               for x in problems_of(tree))
+
+
 def test_ui_e2e_cases_must_follow_their_schema(tree):
     case = tree / 'conformance' / 'toyclone' / 'ui_e2e' / 'channel_and_setting.json'
     assert problems_of(tree) == []

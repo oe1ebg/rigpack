@@ -32,6 +32,8 @@ type Expected = fn(&str) -> Option<Identity>;
 type IdentifyFn = fn() -> Core<'static, Identity>;
 type ReadFn = fn(&DriverOptions, &Identity) -> Core<'static, ReadImage>;
 type WriteFn = fn(&DriverOptions, Vec<u8>) -> Core<'static, Report>;
+/// The gate verdicts of `command_describe`: `(read, write)`, the shared glue of `rigpack_io::explain`.
+type DescribeFn = fn(&[u8]) -> Result<(Value, Value), String>;
 
 fn identify_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
     rigpack_io::driver::step::identify::<P>()
@@ -74,6 +76,7 @@ pub struct RadioEntry {
     read_packets: ReadFn,
     write: WriteFn,
     write_packets: WriteFn,
+    describe: DescribeFn,
 }
 
 impl RadioEntry {
@@ -90,12 +93,19 @@ impl RadioEntry {
             read_packets: read_packets_of::<P>,
             write: write_of::<P>,
             write_packets: write_packets_of::<P>,
+            describe: rigpack_io::explain::gate_verdicts::<P>,
         }
     }
 
     /// The id of the entry: the id of its pack type.
     pub fn id(&self) -> &'static str {
         self.id
+    }
+
+    /// The verdicts of the read and the write gate of this pack type for `frame` under the empty session, for
+    /// `command_describe`: the shared glue of `rigpack_io::explain`, read only.
+    pub fn describe(&self, frame: &[u8]) -> Result<(Value, Value), String> {
+        (self.describe)(frame)
     }
 }
 
@@ -150,6 +160,28 @@ pub(crate) fn register_in(
     } else {
         Err("the binding already serves other radios".into())
     }
+}
+
+/// The `command_describe` verdicts of the registered radio with this pack id (`None` when no entry has it, or no
+/// radios were registered): read only, the shared glue of `rigpack_io::explain` through the entry's function.
+pub(crate) fn explain_in(
+    cell: &OnceLock<Registry>,
+    pack: &str,
+    frame: &[u8],
+) -> Option<Result<(Value, Value), String>> {
+    let reg = cell.get()?;
+    reg.radios
+        .iter()
+        .find(|r| r.id == pack)
+        .map(|r| r.describe(frame))
+}
+
+/// [`explain_in`] on the product's registered radios.
+pub(crate) fn explain_registered(
+    pack: &str,
+    frame: &[u8],
+) -> Option<Result<(Value, Value), String>> {
+    explain_in(&REGISTRY, pack, frame)
 }
 
 fn registry_in(cell: &OnceLock<Registry>) -> Result<&Registry, BindError> {

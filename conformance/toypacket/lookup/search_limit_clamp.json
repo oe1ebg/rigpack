@@ -1,0 +1,353 @@
+{
+ "call": {
+  "args": [
+   "the"
+  ],
+  "fn": "dict_search",
+  "options": {
+   "limit": 500,
+   "pack": "toypacket"
+  }
+ },
+ "covers": [
+  "limit-clamp",
+  "search-words"
+ ],
+ "description": "A limit above 200 is clamped to 200.",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "hits": [
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Entries of the directory; derived on build.",
+     "key": "tp.header.table_count",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Size of the image; derived on build.",
+     "key": "tp.header.total_size",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Offset of the table; derived on build.",
+     "key": "tp.dir_entry.offset",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Records of the table; derived on build.",
+     "key": "tp.dir_entry.count",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Bytes of the body; derived on build.",
+     "key": "tp.container_header.body_len",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Bytes of the image; derived on build.",
+     "key": "tp.container_header.image_len",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "u16 sum of the stored body; derived on build.",
+     "key": "tp.container_header.checksum",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Stable id of the list; references name the list by it.",
+     "key": "tp.list.id",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Live members; written from the list on build.",
+     "key": "tp.list.member_count",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "1-based channel position of the priority channel; 0 is none.",
+     "key": "tp.list.priority",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Derived: the number of members.",
+     "key": "tp.list.size",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Derived: the first member, or 0.",
+     "key": "tp.list.first_member",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Derived: the priority channel is the first member.",
+     "key": "tp.list.priority_is_first",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Derived: the home list of the index names this list.",
+     "key": "tp.list.in_use",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "1-based channel position; 255 means the last used channel.",
+     "key": "tp.index.home",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Derived: channels in any of the three classes.",
+     "key": "tp.index.band_any",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Derived: the number of channels.",
+     "key": "tp.index.channel_total",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The raw image of the made-up TP-1: a header, a directory of tables and the tables. Offsets, record sizes and counts of the tables are read from the directory at run time.",
+     "key": "tp_image",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "A plain header, then the image compressed with a made-up run-length scheme (one canonical encoding) and XORed with a repeating key.",
+     "key": "tp_container",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The size in a file may differ; only the fields that fit are decoded.",
+     "key": "tp.channel",
+     "section": "records"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The size in a file may differ; only the fields that fit are decoded.",
+     "key": "tp.zone",
+     "section": "records"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "A named list of channels: a stable id, the member channels (1-based positions) and values an edit derives.",
+     "key": "tp.list",
+     "section": "records"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "One record: fixed channel slots, a home channel and list, and the frequency classes of the channels.",
+     "key": "tp.index",
+     "section": "records"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "0-based channel position; a delete of the channel is refused.",
+     "key": "tp.zone_first",
+     "section": "references"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Fixed slots keep their value when a channel moves.",
+     "key": "tp.index_slots",
+     "section": "references"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The image, compressed and obfuscated.",
+     "key": "tp_container.body",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The file is malformed: size, tiling, copy of data stored twice.",
+     "key": "structure",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "A version string the pack does not list.",
+     "key": "unknown-version",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The parsed file does not rebuild to the same bytes.",
+     "key": "round-trip",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The model code is listed but not verified.",
+     "key": "unverified-model",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The model code is not listed.",
+     "key": "unknown-model",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "A directory entry names a table that lies outside the image, overlaps another or leaves a gap.",
+     "key": "tp-directory",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The container checksum does not match the stored body.",
+     "key": "tp-checksum",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The size of the file is not the size its header names.",
+     "key": "size",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "A table lies outside the image, overlaps another, leaves a gap or is not known.",
+     "key": "tp_directory",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The u16 sum of the stored body does not match.",
+     "key": "tp_checksum",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toypacket/check",
+     "doc": "The body does not decompress to an image of the length the header names.",
+     "key": "tp_container",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Every enter frame is refused unless the programming-mode entry admits it: the maintenance mode never.",
+     "key": "dn_enter_other",
+     "section": "deny"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "A leave with the unsafe mode value is refused.",
+     "key": "dn_leave_unsafe",
+     "section": "deny"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Packet envelope: sync byte, payload length (big endian, frame = length + 4), the inner message, sum8 over everything before the checksum. Inner message without data.",
+     "key": "tp_packet",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "The same envelope around an inner message that carries data (its length field is the data length).",
+     "key": "tp_packet_data",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "The same envelope around a read-entry message.",
+     "key": "tp_packet_entry",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "The same envelope around the announce message of a write.",
+     "key": "tp_packet_announce",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Inner message with data: 8 bytes header, then length bytes of data.",
+     "key": "tp_data_msg",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Every answer is one packet envelope: sync byte, payload length, payload, checksum. The frame is the payload length plus 4 bytes.",
+     "key": "packet_answer",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "A write-only opt-in: it never opens on the read path.",
+     "key": "tp_clock",
+     "section": "opt_ins"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Enter programming mode: the made-up programming mode value, with the password as data.",
+     "key": "rd_enter",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "The ident request.",
+     "key": "rd_ident",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "A block read inside the image; the session bound image_length caps the end.",
+     "key": "rd_block",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Leave programming mode (the normal mode value only).",
+     "key": "rd_leave",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "The identity read: enter, ident, leave; no block is read.",
+     "key": "tp_identify",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Announce a transfer: the compressed stream length and the image length.",
+     "key": "wr_announce",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "A block of the compressed stream; the session bound transfer_length caps the end.",
+     "key": "wr_block",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Set the clock to a minute of the day; only with the opt-in tp_clock.",
+     "key": "wr_clock",
+     "section": "write_set"
+    }
+   ],
+   "shown": 54,
+   "total": 54
+  }
+ },
+ "name": "search_limit_clamp",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

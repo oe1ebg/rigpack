@@ -473,3 +473,70 @@ fn a_definition_that_the_value_does_not_follow_panics() {
         "fixture two",
     );
 }
+
+fn two_pack_kit() -> rigpack_codec::Kit {
+    static KIT: rigpack_codec::Kit = rigpack_codec::Kit::new(&[
+        &rigpack_pack_toyclone::TOYCLONE,
+        &rigpack_pack_toypacket::TOYPACKET,
+    ]);
+    KIT
+}
+
+#[test]
+fn lookups_visit_the_packs_in_kit_order_and_the_pack_option_restricts() {
+    use rigpack_codec::lookup::{dict_lookup, dict_search};
+    let kit = two_pack_kit();
+    let r = dict_lookup(&kit, "structure", Some(200), None).unwrap();
+    let packs: Vec<&str> = r["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["dictionary"].as_str().unwrap().split('/').next().unwrap())
+        .collect();
+    let first_other = packs.iter().position(|p| *p == "toypacket").unwrap();
+    assert!(packs[..first_other].iter().all(|p| *p == "toyclone"));
+    assert!(packs[first_other..].iter().all(|p| *p == "toypacket"));
+    let only = dict_lookup(&kit, "structure", Some(200), Some("toypacket")).unwrap();
+    assert_eq!(
+        only["count"].as_u64().unwrap() as usize,
+        packs.len() - first_other
+    );
+    let by_id = dict_lookup(&kit, "rd_ident", None, None).unwrap();
+    assert_eq!(by_id["count"], 2);
+    assert_eq!(by_id["entries"][0]["section"], "read_allowlist");
+    let s = dict_search(&kit, "ident", Some(1), None).unwrap();
+    assert!(s["total"].as_u64().unwrap() > 1 && s["shown"] == 1);
+}
+
+#[test]
+fn the_lookup_runner_replays_a_case_and_names_a_failing_one() {
+    let root = std::env::temp_dir().join(format!("rigpack-lookup-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("lookup")).unwrap();
+    let case = |expected: serde_json::Value| {
+        serde_json::json!({
+            "name": "c", "description": "d", "pack": "toyclone",
+            "call": {"fn": "dict_lookup", "args": ["no-such-key"], "options": {"pack": "toyclone"}},
+            "expect": expected, "covers": ["lookup-miss"], "schema_version": "0.1.0"})
+    };
+    let none = |_: &str, _: &[u8]| None;
+    let kit = toy_kit();
+    fs::write(
+        root.join("lookup/c.json"),
+        case(serde_json::json!({"kind": "result", "result": {"count": 0, "entries": []}}))
+            .to_string(),
+    )
+    .unwrap();
+    let s = crate::lookup::run(&kit, &root, &none);
+    assert_eq!((s.cases, s.errors), (1, 0));
+    fs::write(
+        root.join("lookup/c.json"),
+        case(serde_json::json!({"kind": "error", "error": "request"})).to_string(),
+    )
+    .unwrap();
+    let failed = std::panic::catch_unwind(|| {
+        crate::lookup::run(&toy_kit(), &root, &|_: &str, _: &[u8]| None)
+    });
+    assert!(failed.is_err());
+    let _ = fs::remove_dir_all(&root);
+}

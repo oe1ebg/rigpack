@@ -11,8 +11,11 @@ export {
   channelsGet,
   channelsSet,
   check,
+  commandDescribe,
   convert,
   detect,
+  dictLookup,
+  dictSearch,
   diff,
   documentFromYaml,
   documentToYaml,
@@ -22,6 +25,7 @@ export {
   regions,
   settingsGet,
   settingsSet,
+  specVersion,
 } from './api.js';
 export type {
   BuildOptions,
@@ -30,6 +34,8 @@ export type {
   ChannelsSetOptions,
   CheckOptions,
   ConvertOptions,
+  DictLookupOptions,
+  DictSearchOptions,
   DumpOptions,
   ExportDocumentOptions,
   ExportOptions,

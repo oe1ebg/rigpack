@@ -8,6 +8,7 @@
 //! * [`document`]: the radio document, export and import options, parsed files.
 //! * [`edit`]: table edits with renumbering of references and derived values (R21).
 //! * [`edit_api`]: the six edit functions of the shells (channel lists, channels, settings) over a parsed file.
+//! * [`lookup`]: dictionary lookup and search, versions and command description (ADR 0031).
 //! * [`secrets`]: secret fields (R20).
 //! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
 //! * [`volatile`]: volatile byte ranges as file spans (F23).
@@ -27,6 +28,7 @@ pub mod edit;
 pub mod edit_api;
 pub mod field_type;
 pub mod format;
+pub mod lookup;
 pub mod normalise;
 pub mod notes;
 pub mod pack;
@@ -35,6 +37,8 @@ pub mod template;
 pub mod volatile;
 pub mod yaml;
 
+#[cfg(test)]
+mod lookup_tests;
 #[cfg(test)]
 pub mod testkit;
 

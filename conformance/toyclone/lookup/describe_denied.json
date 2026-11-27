@@ -1,0 +1,39 @@
+{
+ "call": {
+  "args": [
+   "toyclone",
+   "585820370d"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "describe-denied"
+ ],
+ "description": "The verdicts of both gates for a frame, under the empty session (denied).",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "code": "585820370d",
+   "command": null,
+   "pack": "toyclone",
+   "read_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "deny",
+    "rule": "dn_unlisted_set",
+    "verdict": "denied"
+   },
+   "write_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "deny",
+    "rule": "dn_unlisted_set",
+    "verdict": "denied"
+   }
+  }
+ },
+ "name": "describe_denied",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}

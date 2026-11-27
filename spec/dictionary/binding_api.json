@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1.1",
+  "schema_version": "0.1.2",
   "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {
@@ -97,10 +97,12 @@
       }
     },
     "SpecVersionResult": {
-      "doc": "The version of the kit and the packs it holds.",
+      "doc": "The versions of the kit, its schemas and the packs it holds.",
       "keys": {
         "kit_version": "string",
-        "packs": "string[]"
+        "binding_api_version": "string",
+        "schemas": "object",
+        "packs": "$PackVersion[]"
       }
     },
     "DictEntry": {
@@ -123,7 +125,7 @@
       "keys": {
         "total": "int",
         "shown": "int",
-        "hits": "object[]"
+        "hits": "$DictSearchHit[]"
       }
     },
     "CommandDescription": {
@@ -134,8 +136,8 @@
         "command": "object?"
       },
       "optional_keys": {
-        "read_path": "object",
-        "write_path": "object",
+        "read_path": "$GateVerdict",
+        "write_path": "$GateVerdict",
         "note": "string"
       }
     },
@@ -264,6 +266,34 @@
         "link": "string",
         "name": "string",
         "models": "$RadioModel[]"
+      }
+    },
+    "DictSearchHit": {
+      "doc": "One hit of a dictionary search.",
+      "keys": {
+        "dictionary": "string",
+        "section": "string",
+        "key": "string",
+        "doc": "string"
+      }
+    },
+    "PackVersion": {
+      "doc": "The versions of one pack.",
+      "keys": {
+        "id": "string",
+        "display_name": "string",
+        "schema_version": "string",
+        "spec_version": "string"
+      }
+    },
+    "GateVerdict": {
+      "doc": "What a gate decides for a frame under the empty session: verdict admitted or denied; reason admitted, deny, not_admitted, opt_in_disabled or bound_exceeded; rule is the admitting entry, the deny entry or the entry refused by an opt-in or a bound; opt_in and bound name the opt-in or the bound.",
+      "keys": {
+        "verdict": "string",
+        "reason": "string",
+        "rule": "string?",
+        "opt_in": "string?",
+        "bound": "string?"
       }
     }
   },
@@ -538,10 +568,10 @@
         "type": "$SpecVersionResult"
       },
       "errors": [],
-      "status": "planned"
+      "status": "available"
     },
     "dict_lookup": {
-      "doc": "The dictionary entries with this key.",
+      "doc": "The dictionary entries of the packs whose key, or whose identifier field, is this key (case-insensitive).",
       "args": [
         {
           "name": "key",
@@ -551,7 +581,14 @@
         {
           "name": "limit",
           "type": "int",
-          "doc": "Clamped to 1 to 200.",
+          "doc": "Clamped to 1 to 200; default 50",
+          "optional": true,
+          "default": 50
+        },
+        {
+          "name": "pack",
+          "type": "string?",
+          "doc": "Only this pack's dictionaries; an unknown pack id is a request error.",
           "optional": true,
           "default": null
         }
@@ -562,7 +599,7 @@
       "errors": [
         "request"
       ],
-      "status": "planned"
+      "status": "available"
     },
     "dict_search": {
       "doc": "The dictionary entries that match every word of the query.",
@@ -575,7 +612,14 @@
         {
           "name": "limit",
           "type": "int",
-          "doc": "Clamped to 1 to 200.",
+          "doc": "Clamped to 1 to 200; default 50",
+          "optional": true,
+          "default": 50
+        },
+        {
+          "name": "pack",
+          "type": "string?",
+          "doc": "Only this pack's dictionaries; an unknown pack id is a request error.",
           "optional": true,
           "default": null
         }
@@ -586,10 +630,10 @@
       "errors": [
         "request"
       ],
-      "status": "planned"
+      "status": "available"
     },
     "command_describe": {
-      "doc": "What a command or a whole frame means, and what the gates say about it.",
+      "doc": "What a command or a whole frame means, and what the read and the write gate say about a frame (empty session).",
       "args": [
         {
           "name": "pack",
@@ -608,7 +652,7 @@
       "errors": [
         "request"
       ],
-      "status": "planned"
+      "status": "available"
     },
     "channel_lists": {
       "doc": "The editable lists of a pack's documents.",
@@ -853,41 +897,29 @@
     }
   },
   "machines": {
-    "doc": "The protocol machines of the bindings. Every machine has these members; the machine classes are supplied by the packs.",
+    "doc": "The session object of the session core (ADR 0028). The wasm/JS `Session` exports `start` and `step`; Python and the CLI expose identify, read and write, pumped by `run_session`. No binding exports raw protocol machines: that would create a second loop.",
     "members": [
       {
         "name": "start",
         "args": [],
-        "returns": "action[]",
-        "doc": "Begin the run."
+        "returns": "object",
+        "doc": "The first step of the run, or its end."
       },
       {
-        "name": "feed",
+        "name": "step",
         "args": [
           {
-            "name": "data",
-            "type": "bytes"
-          }
-        ],
-        "returns": "action[]",
-        "doc": "Give the machine the bytes that arrived."
-      },
-      {
-        "name": "tick",
-        "args": [
+            "name": "event",
+            "type": "object"
+          },
           {
-            "name": "seconds",
-            "type": "number"
+            "name": "bytes",
+            "type": "bytes",
+            "optional": true
           }
         ],
-        "returns": "action[]",
-        "doc": "Tell the machine that time passed."
-      },
-      {
-        "name": "disconnected",
-        "args": [],
-        "returns": "action[]",
-        "doc": "Tell the machine that the link is gone."
+        "returns": "object",
+        "doc": "The next step of the run, or its end, after the event (and its bytes) answered the last step."
       }
     ]
   }

@@ -1,0 +1,39 @@
+{
+ "call": {
+  "args": [
+   "toypacket",
+   "a5000850037a0000a000001a"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "describe-admitted"
+ ],
+ "description": "The verdicts of both gates for a frame, under the empty session (admitted).",
+ "expect": {
+  "kind": "result",
+  "result": {
+   "code": "a5000850037a0000a000001a",
+   "command": null,
+   "pack": "toypacket",
+   "read_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "admitted",
+    "rule": "rd_ident",
+    "verdict": "admitted"
+   },
+   "write_path": {
+    "bound": null,
+    "opt_in": null,
+    "reason": "admitted",
+    "rule": "rd_ident",
+    "verdict": "admitted"
+   }
+  }
+ },
+ "name": "describe_admitted",
+ "pack": "toypacket",
+ "schema_version": "0.1.0"
+}

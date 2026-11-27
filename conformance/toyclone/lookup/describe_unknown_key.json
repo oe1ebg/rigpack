@@ -1,0 +1,21 @@
+{
+ "call": {
+  "args": [
+   "toyclone",
+   "no-such-key"
+  ],
+  "fn": "command_describe",
+  "options": {}
+ },
+ "covers": [
+  "unknown-key"
+ ],
+ "description": "Neither a key nor a hex frame is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "name": "describe_unknown_key",
+ "pack": "toyclone",
+ "schema_version": "0.1.0"
+}
