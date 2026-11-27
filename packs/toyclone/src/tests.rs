@@ -557,7 +557,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.8");
+        assert_eq!(spec["schema_version"], "0.3.9");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -1912,4 +1912,125 @@ fn a_delete_keeps_the_stale_record_and_a_move_carries_the_skip_bit() {
     assert_eq!(d.document["settings"]["scan_list"], json!([0, 1]));
     assert_eq!(d.document["channels"][2]["name"], "S2");
     assert_eq!(d.document["slots"]["used"], json!([0, 1]));
+}
+
+// ------------------------------------------------------------------------- timing and retry (schema 0.3.9, P23 and P24)
+
+mod timing {
+    use rigpack_proto::plan::SequenceKind;
+    use rigpack_proto::{Action, Block, BlockHooks, Machine};
+    use serde_json::json;
+
+    use crate::fake_radio::FakeRadio;
+    use crate::proto::{
+        clone_read, clone_read_timed, clone_write, clone_write_timed, live_set, live_set_paced,
+        protocol, TcHooks,
+    };
+
+    fn first_actions(mut m: impl Machine) -> Vec<Action> {
+        m.start(0)
+    }
+
+    #[test]
+    fn the_new_sequences_declare_made_up_values_and_the_old_ones_declare_none() {
+        let p = protocol();
+        let q = p
+            .sequence("clone_read_timed", SequenceKind::BlockClone)
+            .unwrap();
+        let t = q.timing.unwrap();
+        assert_eq!(t.first_answer_ms, Some(1500));
+        assert!(t.scale_timeouts);
+        let r = q.retry.unwrap();
+        let b = r.block_read.unwrap();
+        assert_eq!((b.limit, b.window_ms, b.pause_ms), (2, 20, Some(50)));
+        assert_eq!(r.repeated_start.unwrap().limit, 2);
+        let q = p
+            .sequence("clone_write_timed", SequenceKind::BlockClone)
+            .unwrap();
+        assert_eq!(q.timing.unwrap().before_end_ms, Some(30));
+        assert!(q.retry.is_some());
+        let q = p
+            .sequence("live_set_paced", SequenceKind::LiveMemory)
+            .unwrap();
+        assert_eq!(q.timing.unwrap().between_sets_ms, Some(20));
+        for key in ["clone_read", "clone_write", "live_set", "live_get"] {
+            let kind = if key.starts_with("live") {
+                SequenceKind::LiveMemory
+            } else {
+                SequenceKind::BlockClone
+            };
+            let q = p.sequence(key, kind).unwrap();
+            assert!(q.timing.is_none() && q.retry.is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_old_machines_act_as_before_and_the_timed_ones_wait_longer() {
+        let plain = first_actions(clone_read().unwrap());
+        assert_eq!(plain[2], Action::Wait(500));
+        let timed = first_actions(clone_read_timed().unwrap());
+        // 1500 ms for the first answer and the time of the 5-byte ident request and a 64-byte line on the line
+        let extra = (69u64 * 11 * 1000).div_ceil(19200);
+        assert_eq!(timed[2], Action::Wait(1500 + extra));
+        assert_eq!(plain[0], timed[0]);
+        assert_eq!(plain[1], timed[1]);
+        let _ = (clone_write, live_set);
+    }
+
+    #[test]
+    fn the_constructors_build_the_write_and_the_paced_set() {
+        let blank = super::blank(b"TC1A");
+        let image = rigpack_proto::ImagePolicy::<crate::gate::TcGate>::load()
+            .unwrap()
+            .approve(&blank, blank.clone())
+            .unwrap();
+        assert!(clone_write_timed(image).is_ok());
+        let m = live_set_paced(&[("volume", json!(3))]).unwrap();
+        let mut m = m;
+        assert!(!m.start(0).is_empty());
+    }
+
+    #[test]
+    fn the_fake_radio_delays_loses_and_repeats_only_when_told_to() {
+        let image = super::blank(b"TC1A");
+        let ident = TcHooks.ident_request();
+        let block = Block {
+            address: 0,
+            length: 256,
+        };
+        let read = TcHooks.read_request(&block);
+        // a plain radio answers at once and once
+        let mut plain = FakeRadio::new(image.clone());
+        let a = plain.answer(&ident).unwrap();
+        assert_eq!(plain.answer_delay(), 0);
+        assert!(plain.take_copies().is_empty());
+        assert!(plain.answer(&read).is_some());
+        // the first answer is late, the later ones are not
+        let mut slow = FakeRadio::new(image.clone()).with_first_answer_delay(700);
+        assert_eq!(slow.answer(&ident), Some(a.clone()));
+        assert_eq!(slow.answer_delay(), 700);
+        assert!(slow.answer(&read).is_some());
+        assert_eq!(slow.answer_delay(), 0);
+        // an unanswered frame has no delay and does not use up the first answer
+        let mut slow = FakeRadio::new(image.clone()).with_first_answer_delay(700);
+        assert!(slow.answer(b"junk").is_none());
+        assert_eq!(slow.answer_delay(), 0);
+        assert!(slow.answer(&ident).is_some());
+        assert_eq!(slow.answer_delay(), 700);
+        // the second block read is lost once; its repeat is answered
+        let second = TcHooks.read_request(&Block {
+            address: 256,
+            length: 256,
+        });
+        let mut lossy = FakeRadio::new(image.clone()).lose_block_answer(2);
+        assert!(lossy.answer(&read).is_some());
+        assert!(lossy.answer(&second).is_none());
+        assert!(lossy.answer(&second).is_some());
+        assert!(lossy.answer(&second).is_some());
+        // the ident answer follows itself, once per ident
+        let mut echo = FakeRadio::new(image).repeat_ident(2);
+        assert_eq!(echo.answer(&ident), Some(a.clone()));
+        assert_eq!(echo.take_copies(), vec![a.clone(), a]);
+        assert!(echo.take_copies().is_empty());
+    }
 }

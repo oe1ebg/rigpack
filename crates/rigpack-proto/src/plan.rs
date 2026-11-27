@@ -147,6 +147,12 @@ pub struct SequenceDef {
     /// Where the session core purges stray serial input before and during the sequence (schema 0.3.8).
     #[serde(default)]
     pub purge: Option<crate::purge::PurgeDecl>,
+    /// The timing of the sequence (schema 0.3.9).
+    #[serde(default)]
+    pub timing: Option<crate::timing::TimingDecl>,
+    /// The retry of the sequence (schema 0.3.9).
+    #[serde(default)]
+    pub retry: Option<crate::timing::RetryDecl>,
 }
 
 /// A live item.
@@ -513,6 +519,7 @@ impl Protocol {
             f.transport.is_some(),
             f.rate_change.as_ref().map(|c| c.step.as_str()),
         )?;
+        crate::timing::check(v, &f.sequences, f.transport.is_some(), &f.steps)?;
         let plan = match &f.block_plan {
             None => None,
             Some(p) => Some(BlockPlan {

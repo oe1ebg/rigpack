@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.8",
+ "schema_version": "0.3.9",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -349,6 +349,114 @@
     "capture"
    ],
    "doc": "A clone write that moves the line to the rate of rate_change after the ident."
+  },
+  {
+   "key": "clone_read_timed",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends."
+   ],
+   "timing": {
+    "first_answer_ms": 1500,
+    "scale_timeouts": true,
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made-up values: the toy radio answers the first frame slowly (up to 1500 ms), and every answer deadline grows by the time on the line."
+   },
+   "retry": {
+    "block_read": {
+     "limit": 2,
+     "window_ms": 20,
+     "pause_ms": 50
+    },
+    "repeated_start": {
+     "limit": 2
+    },
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made-up values: a lost block answer is read again at most twice after a 20 ms drain and a 50 ms pause; the toy radio may repeat its ident answer twice."
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Synthetic. A clone read with the timing and the retry of schema 0.3.9."
+  },
+  {
+   "key": "clone_write_timed",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block",
+    "write_block",
+    "end"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends."
+   ],
+   "timing": {
+    "first_answer_ms": 1500,
+    "scale_timeouts": true,
+    "before_end_ms": 30,
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made-up values: as the timed read, and the toy radio wants 30 ms of quiet before the end frame."
+   },
+   "retry": {
+    "block_read": {
+     "limit": 2,
+     "window_ms": 20,
+     "pause_ms": 50
+    },
+    "repeated_start": {
+     "limit": 2
+    },
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Synthetic. Declared to prove that the write path, its backup read included, never repeats a frame."
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Synthetic. A clone write with the timing of schema 0.3.9 and a retry declaration that the write path ignores."
+  },
+  {
+   "key": "live_set_paced",
+   "kind": "live_memory",
+   "steps": [
+    "live_set"
+   ],
+   "nak": "ERR",
+   "timing": {
+    "between_sets_ms": 20,
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made-up value: the toy radio wants 20 ms between two sets."
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Synthetic. A live set with a pause between two sets."
   },
   {
    "key": "live_get",

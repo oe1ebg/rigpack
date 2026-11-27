@@ -60,7 +60,10 @@
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
 //! (`backup-dir-missing`), the pack must tell the identity of what it read (`backup-unknown`), and its model and size
 //! must be the expected ones (`model-mismatch`, `size-mismatch`); the firmware is reported, not compared. The image
-//! is saved under the backup rules of step 6. Nothing is reconnected, retried or reopened.
+//! is saved under the backup rules of step 6. Nothing is reconnected or reopened. The only retry of the kit is here:
+//! a read whose sequence declares `retry.block_read` (schema 0.3.9) repeats a failed block read, the same gated
+//! frame, at most its limit times, after a drain and a pause of the session core. A write (its backup read included),
+//! a live get or set and a probe never send a frame twice.
 //!
 //! [`Driver::identify`] and [`Driver::identify_packets`] read which radio answers ([`identify`], ADR 0023): the pack's
 //! identify machine on one read-path session named `identify`, behind the read-path gate of the empty session (the
@@ -112,6 +115,8 @@ pub mod step;
 mod step_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timing_tests;
 
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};

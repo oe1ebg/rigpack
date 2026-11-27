@@ -446,6 +446,35 @@ def test_the_purge_scenario_follows_the_transcript_schema_and_holds_the_stray_by
             assert b'"purge"' not in data
 
 
+def test_the_timing_scenarios_follow_the_transcript_schema_and_hold_their_made_up_events(files):
+    import jsonschema
+    schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
+    names = ['slow_first_answer', 'lost_block_answer', 'repeated_start_answer', 'write_lost_backup']
+    docs = {n: json.loads(files['toyclone/timing/%s.json' % n]) for n in names}
+    for n, doc in docs.items():
+        jsonschema.validate(doc, schema)
+        assert doc['timing']['scenario'] == n and doc['schema_version'] == mf.TIMING_SCHEMA_VERSION
+    ident = mf.IDENT_REQ.hex()
+    # a slow first answer: the ident answer comes after the 500 ms of the plain step
+    slow = docs['slow_first_answer']['events']
+    first_recv = next(e for e in slow if 'recv' in e)
+    assert first_recv['recv'] == mf.IDENT_ANS.hex() and first_recv['at'] > 500
+    # a lost block answer: one request is sent twice in a row, everything else once
+    sends = [e['send'] for e in docs['lost_block_answer']['events'] if 'send' in e]
+    lost = docs['lost_block_answer']['timing']['lost_block']
+    assert sends[lost + 1] == sends[lost + 2] and len(sends) == len(mf.p_blocks()) + 2
+    assert len(set(sends)) == len(sends) - 1 and sends[0] == ident
+    # a repeated start answer: the copies come after the first block request
+    ev = docs['repeated_start_answer']['events']
+    recvs = [e['recv'] for e in ev if 'recv' in e]
+    assert recvs.count(mf.IDENT_ANS.hex()) == 1 + mf.TIMING_COPIES
+    assert [e['send'] for e in ev if 'send' in e][0] == ident
+    # the write scenario ends at the lost backup answer: no write frame, no end frame
+    sends = [e['send'] for e in docs['write_lost_backup']['events'] if 'send' in e]
+    assert len(sends) == mf.TIMING_LOST_BLOCK + 2 and len(set(sends)) == len(sends)
+    assert all(not s.startswith('57') and s != mf.END_REQ.hex() for s in sends)
+
+
 def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
     docs = driver_docs(files)
     basic = files['toyclone/files/image_a_basic.tcimg']

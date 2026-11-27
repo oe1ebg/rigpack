@@ -294,9 +294,9 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_8_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
+def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.8'
+    assert doc['schema_version'] == '0.3.9'
     purged = [q for q in doc['sequences'] if 'purge' in q]
     assert [q['key'] for q in purged] == ['clone_read_purge']
     assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
@@ -353,9 +353,37 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
     assert any('usb' in x and member in x for x in found), found
 
 
+def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_schema_refuses_unknown_members(tree):
+    doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
+    timed = {q['key']: q for q in doc['sequences'] if 'timing' in q or 'retry' in q}
+    assert sorted(timed) == ['clone_read_timed', 'clone_write_timed', 'live_set_paced']
+    read = timed['clone_read_timed']
+    assert read['timing']['first_answer_ms'] == 1500 and read['timing']['scale_timeouts'] is True
+    assert read['retry']['block_read'] == {'limit': 2, 'window_ms': 20, 'pause_ms': 50}
+    assert read['retry']['repeated_start'] == {'limit': 2}
+    assert timed['clone_write_timed']['timing']['before_end_ms'] == 30
+    assert timed['live_set_paced']['timing']['between_sets_ms'] == 20
+    assert all(q[k]['evidence'] == '?' for q in timed.values() for k in ('timing', 'retry') if k in q)
+    assert problems_of(tree) == []
+
+    def add(key, member):
+        def edit(d):
+            next(q for q in d['sequences'] if q['key'] == 'clone_read_timed')[key]['bogus'] = member
+        return edit
+
+    for key in ('timing', 'retry'):
+        edit_dictionary(tree, 'protocol.json', add(key, 1))
+        assert any('bogus' in x for x in problems_of(tree)), key
+        edit_dictionary(tree, 'protocol.json', lambda d, key=key: next(
+            q for q in d['sequences'] if q['key'] == 'clone_read_timed')[key].pop('bogus'))
+    edit_dictionary(tree, 'protocol.json', lambda d: next(
+        q for q in d['sequences'] if q['key'] == 'clone_read_timed')['retry']['block_read'].update(extra=1))
+    assert any('extra' in x for x in problems_of(tree))
+
+
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.8' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.9' in x
                for x in problems_of(tree))
 
 
@@ -549,7 +577,7 @@ def edit_packet(tree, fn):
 
 def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.8' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '0.3.9' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 

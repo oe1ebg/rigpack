@@ -495,6 +495,51 @@ values, marked as a guess: `after_open`, a drain window of 20 ms and a reset tha
 send made-up stray bytes when the line opens (`FakeRadio::with_stray_bytes`), and the generated scenario
 `conformance/toyclone/purge/stray_bytes.json` replays that session.
 
+### Timing and retry (schema 0.3.9, ADR 0032)
+
+`protocol.schema.json` 0.3.9 is an additive step of 0.3.8: every 0.3.x dictionary stays valid. A sequence may carry an
+optional `timing` and an optional `retry` object, each with the usual `evidence`, `source` and `doc`. A sequence
+without them runs exactly as before.
+
+`timing`: `first_answer_ms` is the wait for the answer to the first frame of a run (every later frame uses the short
+`timeout_ms` of its step); `scale_timeouts` adds to every answer deadline the time on the serial line of the sent frame
+plus the largest answer of the step's framing, at the rate in force (a character takes 1 start bit, the data bits, 1
+parity bit unless the parity is none, and the stop bits; the extra time is `ceil(bytes x bits x 1000 / rate)` ms);
+`before_end_ms` is the pause before the closing `end` frame of a block-clone write; `between_sets_ms` is the pause
+between two live sets. A pause only delays a frame: the machine puts it in the deadline, and the session core keeps it
+on the pump's clock, together with `inter_frame_ms` (the longer wait wins), so a replay is deterministic.
+
+`retry`: `block_read` (`limit`, `window_ms`, optional `pause_ms`) lets a read run repeat one block read after a
+`timeout`, a `short-answer` or a `checksum` failure, at most `limit` times for that block. Before the repeat the
+session core drains the line for `window_ms` (the bytes are kept as discarded and never reach the machine) and waits
+`pause_ms`; then the same request is sent again and passes the gate again. A block that fails after `limit` repeats ends
+the run with the failure of the last attempt. `unexpected-answer` and `nak` are never retried. `repeated_start` (`limit`)
+accepts up to `limit` byte-exact copies of the start answer (the accepted answer to the first step) while the run waits
+for the first answer of a later step; a copy is dropped, sends nothing and does not extend the deadline, and the next
+copy ends the run with `unexpected-answer`. Nothing on the write path is retried: a write run (its backup read
+included), a live get or set and a probe never send a frame twice, even when the sequence declares `block_read`. A radio
+that expects an acknowledgement of each repeated start answer needs radio-started read handling, which is not part of
+this step.
+
+The Rust loader (`rigpack-proto`) refuses, naming the sequence:
+
+- `timing` or `retry` in a dictionary whose `schema_version` is below 0.3.9 (the message names 0.3.9);
+- `timing` or `retry` on a `packet` sequence;
+- `scale_timeouts` in a protocol without a serial `transport`;
+- `first_answer_ms` of 0, or below the `timeout_ms` of the sequence's first step;
+- `before_end_ms` on a sequence without an `end` step;
+- `between_sets_ms` on a sequence that is not `live_memory`;
+- `block_read` on a sequence without a `read_block` step, or on a sequence that is not `block_clone`;
+- a retry `limit` of 0 or above 8, and a `block_read` `window_ms` of 0;
+- a `timing` or `retry` object that declares nothing.
+
+A machine reports its pause and its repeat to the session core through `Machine::pause_before_send` and
+`Machine::take_repeat`; both default to none, so a pack's own machine is unchanged. toyclone declares the sequences
+`clone_read_timed`, `clone_write_timed` and `live_set_paced` with made-up values, marked as a guess. Its fake radio can
+answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the answer to the n-th block read once
+(`lose_block_answer`) and repeat its ident answer (`repeat_ident`), and the generated scenarios in
+`conformance/toyclone/timing/` replay these sessions.
+
 ### Port rules and flow control (schema 0.3.5, ADR 0031)
 
 `protocol.schema.json` 0.3.5 is an additive step of 0.3.4: every 0.3.x dictionary stays valid. It adds two optional

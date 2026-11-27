@@ -864,6 +864,92 @@ def purge_fixtures(images):
     return {'stray_bytes.json': doc}
 
 
+# ---- the timing scenarios (conformance/toyclone/timing/, SPEC R10, capabilities P23 and P24, schema 0.3.9)
+# Made-up cable behaviors that the declared timing and retry of the sequences clone_read_timed and clone_write_timed
+# answer: a first answer that comes late, a lost block answer, an ident answer that repeats itself, and a write
+# session whose backup read loses a block answer (nothing on the write path is repeated). Each transcript is what the
+# session of the named sequence sees; the plain sequences see the same bytes and fail as the scenario says.
+TIMING_SCHEMA_VERSION = '0.1.1'
+TIMING_SLOW_MS = 900     # the first answer comes this long after the request (above the 500 ms of the ident step)
+TIMING_LOST_BLOCK = 1    # the index of the block whose answer is lost
+TIMING_COPIES = 2        # extra copies of the ident answer
+
+
+def timing_fixtures(images):
+    """-> {'<scenario>.json': transcript} of the timing scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    edit = image_bytes(images['image_a_edit'])
+    image = 'toyclone/files/image_a_basic.tcimg'
+    blocks = p_blocks()
+    out = {}
+
+    def doc(name, description, rec, **info):
+        info.update(image=image, scenario=name)
+        return {'schema_version': TIMING_SCHEMA_VERSION, 'description': description, 'events': rec.events,
+                'timing': info}
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(IDENT_REQ)
+    rec.now = TIMING_SLOW_MS
+    rec.recv(IDENT_ANS)
+    for a, n in blocks:
+        rec.send(p_read_req(a, n))
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    out['slow_first_answer.json'] = doc(
+        'slow_first_answer', 'A clone read whose first answer comes %d ms after the ident request: the sequence '
+        'clone_read_timed waits for it, the plain clone_read times out at its 500 ms.' % TIMING_SLOW_MS, rec,
+        sequence='clone_read_timed', plain_sequence='clone_read', slow_ms=TIMING_SLOW_MS)
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    for i, (a, n) in enumerate(blocks):
+        rec.send(p_read_req(a, n))
+        if i == TIMING_LOST_BLOCK:
+            rec.send(p_read_req(a, n))
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    out['lost_block_answer.json'] = doc(
+        'lost_block_answer', 'A clone read in which the answer to block %d is lost: the sequence clone_read_timed '
+        'drains the line and sends the same request again once; the plain clone_read times out.' % TIMING_LOST_BLOCK,
+        rec, sequence='clone_read_timed', plain_sequence='clone_read', lost_block=TIMING_LOST_BLOCK,
+        window_ms=20, pause_ms=50)
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    for i, (a, n) in enumerate(blocks):
+        rec.send(p_read_req(a, n))
+        if i == 0:
+            for _ in range(TIMING_COPIES):
+                rec.recv(IDENT_ANS)
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    out['repeated_start_answer.json'] = doc(
+        'repeated_start_answer', 'A clone read whose radio sends its ident answer %d more times after the first: '
+        'the sequence clone_read_timed drops the copies and sends the frames of a clean read; the plain clone_read '
+        'ends with unexpected-answer.' % TIMING_COPIES, rec, sequence='clone_read_timed',
+        plain_sequence='clone_read', copies=TIMING_COPIES)
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(IDENT_REQ)
+    rec.recv(IDENT_ANS)
+    for i, (a, n) in enumerate(blocks):
+        rec.send(p_read_req(a, n))
+        if i == TIMING_LOST_BLOCK:
+            break
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    out['write_lost_backup.json'] = doc(
+        'write_lost_backup', 'A clone write whose backup read loses the answer to block %d: the sequence '
+        'clone_write_timed declares a block-read retry, but nothing on the write path is repeated, so the run ends '
+        'with timeout after one request for that block and no write frame.' % TIMING_LOST_BLOCK, rec,
+        sequence='clone_write_timed', edit='toyclone/files/image_a_edit.tcimg', lost_block=TIMING_LOST_BLOCK)
+    assert edit != basic
+    return out
+
+
 # ---- the differential gate corpus (conformance/toyclone/gate/corpus.json, ADR 0012)
 # Frames are built from the protocol facts above and the made-up live commands; the decisions come from the reference
 # twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus (crates/rigpack-proto/tests/integration).
@@ -1563,6 +1649,8 @@ def build_fixtures():
         put_json('toyclone/driver/' + rel, doc)
     for rel, doc in purge_fixtures(images).items():
         put_json('toyclone/purge/' + rel, doc)
+    for rel, doc in timing_fixtures(images).items():
+        put_json('toyclone/timing/' + rel, doc)
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
     files.update(make_fixtures_toypacket.lookup_cases('toyclone', {

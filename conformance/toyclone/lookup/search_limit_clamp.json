@@ -314,6 +314,24 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Synthetic. A clone read with the timing and the retry of schema 0.3.9.",
+     "key": "clone_read_timed",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Synthetic. A clone write with the timing of schema 0.3.9 and a retry declaration that the write path ignores.",
+     "key": "clone_write_timed",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Synthetic. A live set with a pause between two sets.",
+     "key": "live_set_paced",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "The made-up rate-change request TCRATE 25000, answered TCRATE OK at the old rate.",
      "key": "rate_change",
      "section": "steps"
@@ -361,8 +379,8 @@
      "section": "rules"
     }
    ],
-   "shown": 57,
-   "total": 57
+   "shown": 60,
+   "total": 60
   }
  },
  "name": "search_limit_clamp",

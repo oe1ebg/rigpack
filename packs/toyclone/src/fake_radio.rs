@@ -16,6 +16,11 @@
 //! decimal text the item hooks encode. A get is answered with the item's answer prefix and the value, a set with its
 //! set answer (the command itself for `echo`) after it applied the value. Live frames end with CR.
 //!
+//! Timing (opt-in, schema 0.3.9): the first answer can come late ([`FakeRadio::with_first_answer_delay`], read back with
+//! [`FakeRadio::answer_delay`] after the answer), the answer to the n-th block read request can be lost once
+//! ([`FakeRadio::lose_block_answer`]) and the ident answer can follow itself ([`FakeRadio::repeat_ident`], the copies
+//! come from [`FakeRadio::take_copies`]). Without them the radio answers at once, completely and once.
+//!
 //! Injections: a set that is acknowledged but not applied ([`FakeRadio::ack_set_without_apply`]), a refusal (`ERR`) of
 //! the get or the set of an item ([`FakeRadio::nak_get`], [`FakeRadio::nak_set`]), a drop at the n-th live set frame
 //! ([`DropAt::LiveSet`]), a different model code or firmware in the header, a byte changed before a given ident, a byte
@@ -25,7 +30,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rigpack_proto::{Block, BlockHooks};
+use rigpack_proto::{Block, BlockHooks, Millis};
 
 use crate::driver::regions_of_model;
 use crate::proto::{checksum, protocol, TcHooks, IDENT_MODEL, RATE_ACK};
@@ -74,6 +79,13 @@ pub struct FakeRadio {
     nak_sets: BTreeSet<String>,
     stray: Vec<u8>,
     stray_due: bool,
+    first_delay: Millis,
+    delay: Millis,
+    answered: bool,
+    lose_read: Option<usize>,
+    reads: usize,
+    ident_copies: usize,
+    copies_due: usize,
 }
 
 const ANSWER: u8 = 0x41;
@@ -124,7 +136,48 @@ impl FakeRadio {
             nak_sets: BTreeSet::new(),
             stray: Vec::new(),
             stray_due: false,
+            first_delay: 0,
+            delay: 0,
+            answered: false,
+            lose_read: None,
+            reads: 0,
+            ident_copies: 0,
+            copies_due: 0,
         }
+    }
+
+    /// The first answer of the radio comes `ms` milliseconds after the request on the bench's fake clock.
+    pub fn with_first_answer_delay(mut self, ms: Millis) -> FakeRadio {
+        self.first_delay = ms;
+        self
+    }
+
+    /// How late the answer that [`FakeRadio::answer`] gave last comes: the delay for the first answer, 0 after it.
+    pub fn answer_delay(&self) -> Millis {
+        self.delay
+    }
+
+    /// The radio does not answer the `n`-th block read request (1 for the first), once. A repeat of the request is
+    /// the next request and is answered.
+    pub fn lose_block_answer(mut self, n: usize) -> FakeRadio {
+        self.lose_read = Some(n);
+        self
+    }
+
+    /// The radio sends its ident answer `extra` more times after the first answer, each time the bench takes them
+    /// with [`FakeRadio::take_copies`].
+    pub fn repeat_ident(mut self, extra: usize) -> FakeRadio {
+        self.ident_copies = extra;
+        self
+    }
+
+    /// The extra copies of the ident answer that follow the answer just given: empty when there are none or they were
+    /// taken already.
+    pub fn take_copies(&mut self) -> Vec<Vec<u8>> {
+        let n = std::mem::take(&mut self.copies_due);
+        (0..n)
+            .map(|_| format!("TCOK {IDENT_MODEL}\r\n").into_bytes())
+            .collect()
     }
 
     /// The radio sends these made-up stray bytes when the line opens, before any answer (a cable that is noisy at
@@ -288,6 +341,17 @@ impl FakeRadio {
     /// The answer to one complete request frame, or `None` (no answer: a frame the radio does not know, or the
     /// radio is gone).
     pub fn answer(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+        let answer = self.answer_now(frame);
+        self.delay = if answer.is_some() && !self.answered {
+            self.first_delay
+        } else {
+            0
+        };
+        self.answered |= answer.is_some();
+        answer
+    }
+
+    fn answer_now(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
         if !self.connected || self.line.is_some_and(|l| self.heard != Some(l.current)) {
             return None;
         }
@@ -303,6 +367,7 @@ impl FakeRadio {
         }
         if frame == hooks.ident_request() {
             self.idents += 1;
+            self.copies_due = self.ident_copies;
             if let Some((_, at, value)) = self.change.filter(|c| c.0 == self.idents) {
                 self.image[at] = value;
             }
@@ -323,6 +388,10 @@ impl FakeRadio {
         let (a, n) = (block.address as usize, block.length);
         let data = self.image.get(a..a + n)?.to_vec();
         if frame == hooks.read_request(&block) {
+            self.reads += 1;
+            if self.lose_read == Some(self.reads) {
+                return None;
+            }
             let mut f = vec![ANSWER];
             f.extend_from_slice(&head[1..5]);
             f.extend_from_slice(&data);

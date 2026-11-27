@@ -23,6 +23,7 @@ use crate::error::{ProtoError, Result};
 use crate::machine::{AnswerError, Core, Flow, Resolved};
 use crate::plan::{Block, BlockPlan, Protocol, SequenceKind};
 use crate::purge::PurgeDecl;
+use crate::timing::{BlockReadRetry, Repeat, TimingDecl};
 use crate::write_policy::ApprovedImage;
 
 /// What the pack supplies in code: frames and answer checks.
@@ -93,6 +94,12 @@ pub struct BlockClone<H: BlockHooks> {
     probe: bool,
     /// The purge declaration of the sequence (schema 0.3.8).
     purge: Option<PurgeDecl>,
+    /// The timing of the sequence (schema 0.3.9).
+    timing: Option<TimingDecl>,
+    /// The block-read retry: a read run only, never a write run, a backup read or a probe.
+    retry: Option<BlockReadRetry>,
+    /// The repeats the block in force has used.
+    attempts: u32,
 }
 
 /// What a run does.
@@ -142,8 +149,10 @@ impl<H: BlockHooks> BlockClone<H> {
         let ident = need("ident")?;
         let (probe, write_image) = match mode {
             Mode::Probe => {
+                let mut core = Core::new(protocol.clone());
+                core.set_timing(seq.timing);
                 return Ok(BlockClone {
-                    core: Core::new(protocol.clone()),
+                    core,
                     hooks,
                     plan: BlockPlan {
                         image_size: 0,
@@ -163,7 +172,10 @@ impl<H: BlockHooks> BlockClone<H> {
                     rate: None,
                     probe: true,
                     purge: None,
-                })
+                    timing: seq.timing,
+                    retry: None,
+                    attempts: 0,
+                });
             }
             Mode::Read => (false, None),
             Mode::Write(image) => (false, Some(image)),
@@ -180,8 +192,17 @@ impl<H: BlockHooks> BlockClone<H> {
         let write_blocks = write_image
             .as_ref()
             .map_or_else(Vec::new, |w| plan.write_blocks(w));
+        let mut core = Core::new(protocol.clone());
+        core.set_timing(seq.timing);
+        if let Some(c) = seq.retry.and_then(|r| r.repeated_start) {
+            core.accept_start_copies(c.limit);
+        }
+        let retry = match (&write_image, seq.retry) {
+            (None, Some(r)) => r.block_read,
+            _ => None,
+        };
         Ok(BlockClone {
-            core: Core::new(protocol.clone()),
+            core,
             image: vec![0; plan.image_size],
             write_blocks,
             plan,
@@ -199,6 +220,9 @@ impl<H: BlockHooks> BlockClone<H> {
             hooks,
             probe,
             purge: seq.purge,
+            timing: seq.timing,
+            retry,
+            attempts: 0,
         })
     }
 
@@ -281,13 +305,17 @@ impl<H: BlockHooks> BlockClone<H> {
                 }
             }
             Phase::End => match (&self.end, self.hooks.end_frame()) {
-                (Some(step), Some(f)) => self.core.send(out, now, step, f, (None, None)),
+                (Some(step), Some(f)) => {
+                    let pause = self.timing.and_then(|t| t.before_end_ms).unwrap_or(0);
+                    self.core
+                        .send_delayed(out, now, step, f, (None, None), pause, None);
+                }
                 _ => self.core.finish(out, Outcome::Completed),
             },
         }
     }
 
-    fn judge(&mut self, frame: &[u8], out: &mut Vec<Action>) -> Option<Phase> {
+    fn judge(&mut self, frame: &[u8], now: Millis, out: &mut Vec<Action>) -> Option<Phase> {
         let phase = self.phase;
         let verdict = match phase {
             Phase::Ident => self.hooks.check_ident(frame),
@@ -316,14 +344,56 @@ impl<H: BlockHooks> BlockClone<H> {
         match verdict {
             Ok(()) => Some(phase),
             Err(e) => {
-                self.core.fail(out, Reason::from(e));
+                let reason = Reason::from(e);
+                if !self.repeat_read(reason, now, out) {
+                    self.core.fail(out, reason);
+                }
                 None
             }
         }
     }
 }
 
+impl<H: BlockHooks> BlockClone<H> {
+    /// Repeat the read of the block in force (schema 0.3.9): only in a read run that declares `block_read`, only after
+    /// a timeout, a short answer or a checksum error, and only while the block has repeats left. The same request is
+    /// sent again; the session core drains the line and pauses before it, and the gate checks the frame again.
+    fn repeat_read(&mut self, reason: Reason, now: Millis, out: &mut Vec<Action>) -> bool {
+        let (Phase::Read(i), Some(r)) = (self.phase, self.retry) else {
+            return false;
+        };
+        let retryable = matches!(
+            reason,
+            Reason::Timeout | Reason::ShortAnswer | Reason::Checksum
+        );
+        if !retryable || self.attempts >= r.limit {
+            return false;
+        }
+        self.attempts += 1;
+        let b = self.plan.read[i];
+        let f = self.hooks.read_request(&b);
+        let repeat = Repeat {
+            window_ms: r.window_ms,
+            pause_ms: r.pause_ms.unwrap_or(0),
+        };
+        self.core.send_delayed(
+            out,
+            now,
+            &self.read,
+            f,
+            (Some(b.address), None),
+            0,
+            Some(repeat),
+        );
+        true
+    }
+}
+
 impl<H: BlockHooks> Flow for BlockClone<H> {
+    fn retry_failure(&mut self, reason: Reason, now: Millis, out: &mut Vec<Action>) -> bool {
+        self.repeat_read(reason, now, out)
+    }
+
     fn purge_decl(&self) -> Option<PurgeDecl> {
         self.purge
     }
@@ -347,9 +417,15 @@ impl<H: BlockHooks> Flow for BlockClone<H> {
     }
 
     fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
-        let Some(phase) = self.judge(&frame, out) else {
+        let Some(phase) = self.judge(&frame, now, out) else {
             return;
         };
+        self.attempts = 0;
+        if phase == Phase::Ident {
+            self.core.arm_start(frame.clone());
+        } else {
+            self.core.disarm_start();
+        }
         let first = if self.write_image.is_some() {
             Phase::Backup(0)
         } else {

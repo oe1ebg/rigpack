@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.8",
-  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
+  "x-schema-version": "0.3.9",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset), and (0.3.9, capability P23 and P24) the optional sequence timing (a first-answer wait, answer timeouts scaled to the time on the line, pauses before the end frame and between live sets) and retry (a bounded block-read retry in a read run and a bounded acceptance of a repeated start answer). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -1046,6 +1046,12 @@
         "purge": {
           "$ref": "#/$defs/purge"
         },
+        "timing": {
+          "$ref": "#/$defs/timing"
+        },
+        "retry": {
+          "$ref": "#/$defs/retry"
+        },
         "evidence": {
           "$ref": "common.schema.json#/$defs/evidence"
         },
@@ -1101,6 +1107,114 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10000
+            }
+          }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "timing": {
+      "description": "Schema 0.3.9. The timing of a sequence on the pump's clock. first_answer_ms is the wait for the answer to the first frame of a run (later frames use the short timeout of their step). scale_timeouts adds the time the frame and the largest answer take on the serial line to every answer deadline. before_end_ms is the pause before the closing end frame, between_sets_ms the pause between two live sets. A pause only delays a frame. The loader checks that the declaration is not empty and fits the sequence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "first_answer_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "scale_timeouts": {
+          "type": "boolean",
+          "default": false
+        },
+        "before_end_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "between_sets_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "retry": {
+      "description": "Schema 0.3.9. A bounded retry of the read path of a block-clone sequence. block_read repeats one block read (after a timeout, a short answer or a checksum error) at most limit times, after a drain of window_ms and an optional pause_ms. repeated_start accepts at most limit copies of the answer to the first step. A write run, a live run and a probe never repeat a frame. The loader checks the limits and that the declaration fits the sequence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "block_read": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "limit",
+            "window_ms"
+          ],
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "window_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "pause_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
+        },
+        "repeated_start": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "limit"
+          ],
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
             }
           }
         },
