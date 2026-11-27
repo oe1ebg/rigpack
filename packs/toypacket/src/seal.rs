@@ -8,6 +8,7 @@
 //! Stream: a control byte `c` followed by data. `c < 0x80`: `c + 1` literal bytes follow. `0x80 <= c < 0xFF`:
 //! `c - 0x80 + 3` copies of the next byte. `0xFF` is invalid.
 
+use rigpack_codec::format::container::{apply_checksums, verify_checksums};
 use rigpack_codec::format::walker::{put_stored_at, stored_int};
 use rigpack_spec::{Error, Result, Spec};
 
@@ -15,6 +16,7 @@ use rigpack_spec::{Error, Result, Spec};
 pub const CONTAINER: &str = "tp_container";
 /// The magic of the container.
 pub const MAGIC: &[u8] = b"TPKC";
+const LAYOUT: &str = "main";
 const HEADER: &str = "tp_container.header";
 const BODY: &str = "tp_container.body";
 const MAX_LITERAL: usize = 128;
@@ -120,11 +122,6 @@ pub fn decompress(stream: &[u8], want: usize) -> std::result::Result<Vec<u8>, (u
     Ok(out)
 }
 
-/// The u16 sum of the stored body.
-pub fn checksum(body: &[u8]) -> u16 {
-    body.iter().fold(0u16, |a, &b| a.wrapping_add(u16::from(b)))
-}
-
 fn field<'a>(spec: &'a Spec, key: &str) -> Result<&'a rigpack_spec::Field> {
     spec.field(key)
         .ok_or_else(|| Error::Spec(format!("unknown field {key}")))
@@ -150,12 +147,6 @@ fn number(spec: &Spec, key: &str, bytes: &[u8]) -> Result<usize> {
 /// Size of the container header.
 pub fn header_size(spec: &Spec) -> usize {
     spec.record("tp.container_header").map_or(16, |r| r.size)
-}
-
-/// Offset of the checksum in the header.
-pub fn checksum_at(spec: &Spec) -> usize {
-    spec.field("tp.container_header.checksum")
-        .map_or(14, |f| f.offset)
 }
 
 /// Offset of the body length in the header.
@@ -203,11 +194,10 @@ pub fn unseal(spec: &Spec, bytes: &[u8]) -> Result<Sealed> {
         ));
     }
     let body = &bytes[head..];
-    let stored = number(spec, "tp.container_header.checksum", bytes)?;
-    if stored != usize::from(checksum(body)) {
+    if let Some(m) = verify_checksums(spec, CONTAINER, LAYOUT, bytes)? {
         return Err(Error::parse(
-            checksum_at(spec),
-            HEADER,
+            m.offset,
+            &m.region,
             "the checksum does not match the body",
         ));
     }
@@ -236,10 +226,11 @@ pub fn seal(spec: &Spec, version: usize, stream: &[u8], image_len: usize) -> Res
         ("tp.container_header.version", version),
         ("tp.container_header.body_len", body.len()),
         ("tp.container_header.image_len", image_len),
-        ("tp.container_header.checksum", usize::from(checksum(&body))),
     ] {
         let f = field(spec, k)?;
         put_stored_at(f, &mut buf, f.offset, v as i128)?;
     }
+    // the sum (and its constant suffix) is a fact of the spec: the codec writes it
+    apply_checksums(spec, CONTAINER, LAYOUT, &mut buf)?;
     Ok(buf)
 }

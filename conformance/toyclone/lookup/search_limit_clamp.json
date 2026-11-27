@@ -50,6 +50,24 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "Size in bytes of the embedded image. The build writes it from the layout (length_of); a stored value that differs is reported by the check rule tc_load_length.",
+     "key": "tc.container_info.load_len",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "A save counter. A build writes the value of the document as given.",
+     "key": "tc.container_info.save_count",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Where the embedded image came from: a radio read or a file made without a radio.",
+     "key": "tc.container_info.state",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The raw image of the made-up TC-1: header, bitmaps, settings (twice), 100 channel slots.",
      "key": "tc_image",
      "section": "formats"
@@ -76,6 +94,12 @@
      "dictionary": "toyclone/fields",
      "doc": "The settings, stored a second time; a build writes both equal.",
      "key": "tc_image.settings_copy",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Made-up: the load length of the embedded image, a save counter and a state marker.",
+     "key": "tc_container.info",
      "section": "regions"
     },
     {
@@ -128,6 +152,12 @@
     },
     {
      "dictionary": "toyclone/check",
+     "doc": "The stored load length differs from the size of the embedded image.",
+     "key": "bad-load-length",
+     "section": "codes"
+    },
+    {
+     "dictionary": "toyclone/check",
      "doc": "The container checksum does not match the bytes.",
      "key": "bad-checksum",
      "section": "codes"
@@ -160,6 +190,12 @@
      "dictionary": "toyclone/check",
      "doc": "The u16 sum at the end does not match.",
      "key": "tc_checksum",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "The stored load length is not the size of the embedded image. A build writes the right one.",
+     "key": "tc_load_length",
      "section": "rules"
     },
     {
@@ -319,8 +355,8 @@
      "section": "rules"
     }
    ],
-   "shown": 50,
-   "total": 50
+   "shown": 56,
+   "total": 56
   }
  },
  "name": "search_limit_clamp",

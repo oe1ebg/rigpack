@@ -1704,8 +1704,11 @@
   }
  ],
  "container": {
+  "load_len": 3334,
   "magic": "TOYC",
   "model_code": "TC1B",
+  "save_count": 258,
+  "state": "new_file",
   "tool_version": "TCW 2.2.0",
   "version": 2
  },
@@ -1750,17 +1753,17 @@
  },
  "source": {
   "file": {
-   "sha256": "27addc59ab0d0255dabd907c9a0bd818d333706fbce3742ff28f2459c4bdc20e",
+   "sha256": "7c753ec594a3adbcfdb8957f5a3a533110f97c48da48642940eacb8e88de25fd",
    "size": 3548
   },
   "format": "tc_container"
  },
  "unknown_hex": [
   {
-   "b64z": "eAEBwAA//wAAAAAAAAAAAQEBAQEBAQECAgICAgICAgMDAwMDAwMDBAQEBAQEBAQFBQUFBQUFBQYGBgYGBgYGBwcHBwcHBwcICAgICAgICAkJCQkJCQkJCgoKCgoKCgoLCwsLCwsLCwwMDAwMDAwMDQ0NDQ0NDQ0ODg4ODg4ODg8PDw8PDw8PEBAQEBAQEBARERERERERERISEhISEhISExMTExMTExMUFBQUFBQUFBUVFRUVFRUVFhYWFhYWFhYXFxcXFxcXFyGuCKE=",
-   "length": 192,
+   "b64z": "eAEBuABH/wAAAAAAAAAAAQEBAQEBAQECAgICAgICAgMDAwMDAwMDBAQEBAQEBAQFBQUFBQUFBQYGBgYGBgYGBwcHBwcHBwcICAgICAgICAkJCQkJCQkJCgoKCgoKCgoLCwsLCwsLCwwMDAwMDAwMDQ0NDQ0NDQ0ODg4ODg4ODg8PDw8PDw8PEBAQEBAQEBARERERERERERISEhISEhISExMTExMTExMUFBQUFBQUFBUVFRUVFRUVFhYWFhYWFhbfGwfp",
+   "length": 184,
    "name": "blob",
-   "offset": 20
+   "offset": 28
   },
   {
    "length": 8,

@@ -107,6 +107,27 @@
  {
   "code": "defaulted",
   "from": null,
+  "path": "tc.container_info.load_len",
+  "text": "tc.container_info.load_len: the default of the spec is used",
+  "to": 0
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.container_info.save_count",
+  "text": "tc.container_info.save_count: the default of the spec is used",
+  "to": 0
+ },
+ {
+  "code": "defaulted",
+  "from": null,
+  "path": "tc.container_info.state",
+  "text": "tc.container_info.state: the default of the spec is used",
+  "to": "new_file"
+ },
+ {
+  "code": "defaulted",
+  "from": null,
   "path": "tc.header.backlight",
   "text": "tc.header.backlight: the default of the spec is used",
   "to": "low"

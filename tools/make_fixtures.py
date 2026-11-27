@@ -26,7 +26,8 @@ The layout of the files (the same facts as packs/toyclone/spec/, written down a 
     image, layout a (1734 bytes), layout b (3334 bytes):
       0 header (24)  24 bitmaps (26)  50 settings (24)  74 settings copy (24)  98 channels (100 x 16 or 32)
       then reserved (8, zero), spare (16, unused), vendor (12, unknown)
-    container (.tcx): header (20), blob (192), image, u16 little-endian sum of all bytes before it
+    container (.tcx): header (20), info (8), blob (184), image, u16 little-endian sum of all bytes before it
+      info: 0 u16le load length (the size of the image), 2 u16le save count, 4 state (1 radio_read, 2 new_file), 5 zero (3)
 """
 import argparse
 import binascii
@@ -53,8 +54,9 @@ HDR, BMP, SET, SLOTS = 24, 26, 24, 100
 OFF_HDR, OFF_BMP, OFF_SET = 0, 24, 50
 OFF_COPY, OFF_CH = 74, 98
 CHAN = {'a': 16, 'b': 32}
-CON_HDR, BLOB = 20, 192
-IMG_BASE = CON_HDR + BLOB  # 212
+CON_HDR, INFO, BLOB = 20, 8, 184
+IMG_BASE = CON_HDR + INFO + BLOB  # 212
+STATE = {'radio_read': 1, 'new_file': 2}
 PLACEHOLDER = b'<empty>\xff'
 VENDOR_SEEN = bytes.fromhex('00112233445566778899aabb')
 
@@ -64,12 +66,14 @@ TONES = ['none', '67.0', '71.9', '74.4', '77.0', '88.5', '100.0', '123.0']
 BACKLIGHTS = ['off', 'low', 'high']
 MODELS = {'TC1A': ('a', 'verified'), 'TC1B': ('b', 'verified'), 'TC1C': ('b', 'unverified')}
 FIRMWARES = ('1.00', '1.01', '1.10')
+# the made-up container info of the fixtures: (save count, state)
+CONTAINER_INFO = {'container_a': (7, 'radio_read'), 'container_b': (258, 'new_file')}
 
 # severities and codes of the rules of packs/toyclone/spec/check.json
 SEVERITY = {
     'structure': 'error', 'unknown-bytes': 'error', 'known-undecoded': 'warning', 'value': 'error',
     'unknown-version': 'error', 'unverified-model': 'warning', 'unknown-model': 'warning',
-    'bad-checksum': 'error', 'bitmap-inconsistent': 'warning',
+    'bad-checksum': 'error', 'bitmap-inconsistent': 'warning', 'bad-load-length': 'error',
 }
 
 
@@ -214,14 +218,17 @@ def image_bytes(im):
     return bytes(buf)
 
 
-def container_bytes(im, version, tool, blob):
+def container_bytes(im, version, tool, blob, save=0, state='new_file', load=None):
+    """A container. `load` is the stored load length: the size of the image unless a mutant overrides it."""
     body = image_bytes(im)
     h = bytearray(CON_HDR)
     h[0:4] = b'TOYC'
     h[4:6] = struct.pack('<H', version)
     h[6:10] = im['model'].encode('ascii')
     h[10:20] = ascii_field(tool, 10, 0x20)
-    return with_checksum(bytes(h) + blob + body + b'\0\0')
+    info = struct.pack('<HHB', len(body) if load is None else load, save, STATE[state]) + bytes(3)
+    assert len(info) == INFO and len(blob) == BLOB
+    return with_checksum(bytes(h) + info + blob + body + b'\0\0')
 
 
 def with_checksum(buf):
@@ -348,11 +355,12 @@ def expected_for_image(im, fname):
     return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
 
 
-def expected_for_container(im, version, tool, blob, fname):
-    data = container_bytes(im, version, tool, blob)
-    cont = {'magic': 'TOYC', 'version': version, 'model_code': im['model'], 'tool_version': tool}
+def expected_for_container(im, version, tool, blob, fname, save=0, state='new_file'):
+    data = container_bytes(im, version, tool, blob, save, state)
+    cont = {'magic': 'TOYC', 'version': version, 'model_code': im['model'], 'tool_version': tool,
+            'load_len': len(image_bytes(im)), 'save_count': save, 'state': state}
     doc, extras, entries, secrets = image_doc(im, IMG_BASE, 'tc_container', data, container=cont)
-    blob_entry = {'name': 'blob', 'offset': CON_HDR, 'length': BLOB}
+    blob_entry = {'name': 'blob', 'offset': CON_HDR + INFO, 'length': BLOB}
     if any(blob):
         blob_entry['b64z'] = b64z(blob)
     else:
@@ -1166,7 +1174,8 @@ DEFAULT_FIELDS = {   # field key -> default (the facts of packs/toyclone/spec/fi
 DEFAULT_FIELDS_B = {'tc.channel_b.group': 0, 'tc.channel_b.talkback': False, 'tc.channel_b.priority': 0,
                     'tc.channel_b.dtmf': '', 'tc.channel_b.label': ''}
 DEFAULT_FIELDS_CONTAINER = {'tc.container_header.magic': 'TOYC', 'tc.container_header.version': 1,
-                            'tc.container_header.tool_version': 'TCW 2.1.0'}
+                            'tc.container_header.tool_version': 'TCW 2.1.0', 'tc.container_info.load_len': 0,
+                            'tc.container_info.save_count': 0, 'tc.container_info.state': 'new_file'}
 
 
 def note(code, path, frm, to, text):
@@ -1231,8 +1240,8 @@ def convert_fixtures(images, blob):
     files = {}
     a_basic, b_basic = images['image_a_basic'], images['image_b_basic']
     a_bytes = image_bytes(a_basic)
-    c_a = container_bytes(a_basic, 1, 'TCW 2.1.0', blob)
-    c_b = container_bytes(b_basic, 2, 'TCW 2.2.0', blob)
+    c_a = container_bytes(a_basic, 1, 'TCW 2.1.0', blob, *CONTAINER_INFO['container_a'])
+    c_b = container_bytes(b_basic, 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b'])
     ga = layout_geometry('a')
 
     # ---- merge into a template (F19, REQ-6, REQ-7)
@@ -1254,7 +1263,7 @@ def convert_fixtures(images, blob):
                {'template.tcimg': a_bytes, 'document.json': lossless}, a_bytes, [])
     case_files(files, 'template', 'merge_container_b', {'op': 'merge', 'template': 'template.tcx', 'document': 'document.json'},
                {'template.tcx': c_b, 'document.json': {'settings': {'title': 'Edited'}}},
-               container_bytes(dict(b_basic, title='Edited'), 2, 'TCW 2.2.0', blob), [])
+               container_bytes(dict(b_basic, title='Edited'), 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b']), [])
     for name, doc, words in (('refused_layout', {'layout': 'b'}, ['layout variant', 'b', 'a']),
                              ('refused_model', {'header': {'model_code': 'TC1B'}}, ['model', 'TC1B', 'TC1A']),
                              ('refused_size', {'source': {'file': {'size': 3334}}}, ['image size', '3334', '1734'])):
@@ -1314,7 +1323,7 @@ def convert_fixtures(images, blob):
                {'op': 'convert', 'source': 'source.tcimg', 'target_pack': 'toyclone', 'target_format': 'tc_container',
                 'base': {'template': 'template.tcx'}},
                {'source.tcimg': a_bytes, 'template.tcx': c_b},
-               container_bytes(over, 2, 'TCW 2.2.0', blob), [mode_note(9), lock_missing])
+               container_bytes(over, 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b']), [mode_note(9), lock_missing])
     # toypacket image -> toyclone image over the defaults of model TC1B: every note code
     tp = make_fixtures_toypacket.image_bytes(make_fixtures_toypacket.fixture_images()['image_a_basic'])
     chans = {0: chan(rx=446006000, mode=1, name='Home', group=2, label='Loca'),
@@ -1370,7 +1379,7 @@ def build_fixtures():
         'container_b': (images['image_b_basic'], 2, 'TCW 2.2.0'),
     }
     for name, (im, version, tool) in conts.items():
-        data, plain, lossless, sec = expected_for_container(im, version, tool, blob, name)
+        data, plain, lossless, sec = expected_for_container(im, version, tool, blob, name, *CONTAINER_INFO[name])
         put_fixture(name, '.tcx', data, plain, lossless, sec, detect_doc(data, 'tc_container', im['layout'], im['model']),
                     findings_doc(name, 'tc_container', name, 'none', []))
 
@@ -1398,7 +1407,7 @@ def build_fixtures():
            [finding('structure', 'size', len(a) - 10, 'tc_image', 'missing bytes')])
     mutant('trailing_bytes', '.tcimg', 'tc_image', 'image_a_basic', a + bytes(5), 'five bytes appended',
            [finding('structure', 'size', len(a), 'tc_image', 'trailing bytes')])
-    c_a = container_bytes(images['image_a_basic'], 1, 'TCW 2.1.0', blob)
+    c_a = container_bytes(images['image_a_basic'], 1, 'TCW 2.1.0', blob, *CONTAINER_INFO['container_a'])
     bad = bytearray(c_a)
     bad[-1] ^= 0xFF
     mutant('bad_checksum', '.tcx', 'tc_container', 'container_a', bytes(bad), 'the last byte of the checksum is flipped',
@@ -1413,10 +1422,14 @@ def build_fixtures():
     mutant('used_but_empty', '.tcimg', 'tc_image', 'image_b_basic', edit(b, used70, bytes([b[used70] | (1 << (70 % 8))])),
            'slot 70 is in the used bitmap but holds the placeholder name',
            [finding('bitmap-inconsistent', 'tc_bitmap', used70, 'tc_image.bitmaps', 'used, empty')])
-    c_b = container_bytes(images['image_b_basic'], 2, 'TCW 2.2.0', blob)
+    c_b = container_bytes(images['image_b_basic'], 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b'])
     mutant('container_version', '.tcx', 'tc_container', 'container_b', with_checksum(edit(c_b, 4, struct.pack('<H', 9))),
            'the container version is 9 (checksum fixed)',
            [finding('unknown-version', 'known_version', 4, 'tc_container.header', 'version 9 not known')])
+    mutant('load_length_wrong', '.tcx', 'tc_container', 'container_a',
+           container_bytes(images['image_a_basic'], 1, 'TCW 2.1.0', blob, *CONTAINER_INFO['container_a'], load=9999),
+           'the stored load length is 9999, the embedded image has 1734 bytes (checksum fixed)',
+           [finding('bad-load-length', 'tc_load_length', CON_HDR, 'tc_container.info', 'load length differs')])
     mutant('settings_copy_differs', '.tcimg', 'tc_image', 'image_a_basic', edit(a, OFF_COPY + 5, bytes([a[OFF_COPY + 5] ^ 0x01])),
            'a byte of the settings copy differs from the settings',
            [finding('structure', 'tc_copy', OFF_COPY + 5, 'tc_image.settings_copy', 'copy differs')])

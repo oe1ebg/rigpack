@@ -29,6 +29,10 @@ export function blankContainer(): Uint8Array {
   c[4] = 1;
   c.set(text('TC1A'), 6);
   c.set(text('TCW 2.1.0 '), 10);
+  // the container info: the load length is the size of the image (u16 little-endian), the state is new_file (2)
+  c[20] = IMAGE_SIZE & 0xff;
+  c[21] = IMAGE_SIZE >> 8;
+  c[24] = 2;
   c.set(blankImage(), 212);
   fixChecksum(c);
   return c;

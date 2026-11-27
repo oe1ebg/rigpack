@@ -34,7 +34,7 @@ pub use digits::TcDigits;
 pub use formats::{
     container_sum, image_base, layout_of, resolve_layout, TcContainer, TcImage, CONTAINER, IMAGE,
 };
-pub use rules::{TcAccounting, TcBitmap, TcChecksum, TcCopy};
+pub use rules::{TcAccounting, TcBitmap, TcChecksum, TcCopy, TcLoadLength};
 
 /// The id of the pack.
 pub const PACK_ID: &str = "toyclone";
@@ -64,7 +64,13 @@ pub fn toyclone_spec() -> &'static Spec {
 
 static TYPES: [&dyn FieldType; 1] = [&TcDigits];
 static FORMATS: [&dyn Format; 2] = [&TcImage, &TcContainer];
-static RULES: [&dyn CheckRule; 4] = [&TcAccounting, &TcCopy, &TcChecksum, &TcBitmap];
+static RULES: [&dyn CheckRule; 5] = [
+    &TcAccounting,
+    &TcCopy,
+    &TcChecksum,
+    &TcLoadLength,
+    &TcBitmap,
+];
 
 /// The codec of the pack: its spec and its field type.
 pub fn toyclone_codec() -> Codec<'static> {

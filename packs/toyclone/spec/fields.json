@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.5",
+ "schema_version": "0.1.6",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -371,14 +371,32 @@
    ]
   },
   {
-   "key": "tc_container.blob",
+   "key": "tc_container.info",
    "format": "tc_container",
    "layouts": [
     "a",
     "b"
    ],
    "offset": 20,
-   "size": 192,
+   "size": 8,
+   "kind": "structure",
+   "name": "Container info",
+   "record": "tc.container_info",
+   "doc": "Made-up: the load length of the embedded image, a save counter and a state marker.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_container.blob",
+   "format": "tc_container",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 28,
+   "size": 184,
    "kind": "unknown",
    "name": "Blob",
    "doc_form": "b64z",
@@ -504,6 +522,15 @@
    "key": "tc.container_header",
    "name": "Container header",
    "size": 20,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.container_info",
+   "name": "Container info",
+   "size": 8,
    "evidence": "E",
    "source": [
     "capture"
@@ -1047,6 +1074,67 @@
     "capture"
    ],
    "default": "TCW 2.1.0"
+  },
+  {
+   "key": "tc.container_info.load_len",
+   "record": "tc.container_info",
+   "offset": 0,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "load_len",
+   "doc": "Size in bytes of the embedded image. The build writes it from the layout (length_of); a stored value that differs is reported by the check rule tc_load_length.",
+   "length_of": ["tc_container.image", "tc_container.image_b"],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ],
+   "default": 0
+  },
+  {
+   "key": "tc.container_info.save_count",
+   "record": "tc.container_info",
+   "offset": 2,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "save_count",
+   "doc": "A save counter. A build writes the value of the document as given.",
+   "value_policy": "accept",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ],
+   "default": 0
+  },
+  {
+   "key": "tc.container_info.state",
+   "record": "tc.container_info",
+   "offset": 4,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "state",
+   "enum": "tc_container_state",
+   "doc": "Where the embedded image came from: a radio read or a file made without a radio.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ],
+   "default": "new_file"
+  },
+  {
+   "key": "tc.container_info.reserved",
+   "record": "tc.container_info",
+   "offset": 5,
+   "size": 3,
+   "type": "bytes",
+   "kind": "zero",
+   "doc": "Zero in every file seen.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "tables": [

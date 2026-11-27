@@ -36,4 +36,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0029](0029-releases.md) | Releases of the kit | accepted | 2026-11-26 |
 | [0030](0030-ui-shell.md) | UI shell | accepted | 2026-11-26 |
 | [0031](0031-binding-api-completion.md) | Binding API completion | accepted (owner, 2026-11-27) | 2026-11-27 |
-| [0032](0032-capability-rows-for-1-0.md) | Capability rows for 1.0 | proposed | 2026-11-27 |
+| [0032](0032-capability-rows-for-1-0.md) | Capability rows for 1.0 | accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start | 2026-11-27 |

@@ -58,8 +58,8 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
-VERDICT_CLAIM = ('capability rows F1-F23 and P1-P20 covered; '
-                 '23 rows added by the K2 oracle check are planned')
+VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F27 and F28 covered; '
+                 '20 rows added by the K2 oracle check are planned')
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -108,7 +108,7 @@ def _capability_shape_errors(caps, spec):
                 planned += 1
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 23:
+    if planned != 20:
         errors.append(('planned count', planned))
     return errors
 

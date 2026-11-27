@@ -9,7 +9,7 @@ use rigpack_codec::{
 };
 
 use crate::image::{self, residual_mask, skipped_fields};
-use crate::seal::{self, checksum, compress, decompress, xor};
+use crate::seal::{self, compress, decompress, xor};
 use crate::{tp_codec, tp_spec, TpContainer, TpImage, CONTAINER, IMAGE, TOYPACKET};
 
 static KIT: Kit = Kit::new(&[&TOYPACKET]);
@@ -356,7 +356,37 @@ fn the_body_is_obfuscated_and_the_key_applied_twice_is_the_identity() {
     assert_ne!(body, stream.as_slice());
     assert_eq!(xor(body, &key), stream);
     assert_eq!(xor(&xor(&stream, &key), &key), stream);
-    assert_eq!(checksum(&[0xFF, 0xFF, 2]), 0x0200);
+}
+
+fn byte_sum(bytes: &[u8]) -> u16 {
+    bytes
+        .iter()
+        .fold(0u16, |a, &b| a.wrapping_add(u16::from(b)))
+}
+
+#[test]
+fn the_stored_sum_is_the_body_sum_plus_the_declared_suffix() {
+    let image = image_of(16, 20);
+    let c = container_of(&image, 1);
+    let head = seal::header_size(tp_spec());
+    let decl = &tp_spec().format(CONTAINER).unwrap().checksums[0];
+    // the suffix is a fact of the spec; this test adds it by hand
+    let suffix =
+        rigpack_codec::format::walker::from_hex(decl.suffix_hex.as_deref().unwrap()).unwrap();
+    assert_eq!(suffix.len(), 3);
+    let want = byte_sum(&c[head..]).wrapping_add(byte_sum(&suffix));
+    assert_eq!(u16::from_le_bytes([c[14], c[15]]), want);
+    assert_ne!(want, byte_sum(&c[head..]));
+    // a container whose sum covers only the body fails to unseal at the checksum offset, and check says so
+    let mut old = c.clone();
+    old[14..16].copy_from_slice(&byte_sum(&c[head..]).to_le_bytes());
+    let e = seal::unseal(tp_spec(), &old).unwrap_err();
+    let l = e.location().unwrap();
+    assert_eq!((l.offset, l.region.as_str()), (14, "tp_container.header"));
+    assert_eq!(
+        findings(&old),
+        [("tp-checksum".to_owned(), "tp_checksum".to_owned(), Some(14))]
+    );
 }
 
 // ------------------------------------------------------------------------------------ the container

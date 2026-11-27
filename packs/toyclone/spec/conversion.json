@@ -124,7 +124,10 @@
     "container.magic",
     "container.version",
     "container.model_code",
-    "container.tool_version"
+    "container.tool_version",
+    "container.load_len",
+    "container.save_count",
+    "container.state"
    ]
   },
   {

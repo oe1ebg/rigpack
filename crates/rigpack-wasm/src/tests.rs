@@ -47,6 +47,9 @@ fn container() -> Vec<u8> {
     c[4] = 1;
     c[6..10].copy_from_slice(b"TC1A");
     c[10..20].copy_from_slice(b"TCW 2.1.0 ");
+    // the container info: the load length is the size of the image, the state is new_file
+    c[20..22].copy_from_slice(&(img.len() as u16).to_le_bytes());
+    c[24] = 2;
     c[212..212 + img.len()].copy_from_slice(&img);
     fix_sum(&mut c);
     c

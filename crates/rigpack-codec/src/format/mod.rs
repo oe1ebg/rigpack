@@ -18,6 +18,7 @@ use crate::dump::View;
 use crate::secrets::{self, Secrets, SecretsSource};
 use walker::sha256_hex;
 
+pub mod container;
 pub mod walker;
 
 /// The parse result of a file: the document envelope and the pack's sections, as a [`Parsed`].

@@ -17,7 +17,7 @@
     {
      "display_name": "TC-1 (toyclone, synthetic)",
      "id": "toyclone",
-     "schema_version": "0.1.5",
+     "schema_version": "0.1.6",
      "spec_version": "1.0.0"
     }
    ],
@@ -37,7 +37,7 @@
     "dump.schema.json": "0.1.0",
     "edit_case.schema.json": "0.1.0",
     "enums.schema.json": "0.1.0",
-    "fields.schema.json": "0.1.5",
+    "fields.schema.json": "0.1.6",
     "findings.schema.json": "0.1.0",
     "info.schema.json": "0.1.0",
     "lookup_case.schema.json": "0.1.0",

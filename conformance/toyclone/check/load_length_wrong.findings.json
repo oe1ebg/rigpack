@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "load_length_wrong",
+ "findings": [
+  {
+   "code": "bad-load-length",
+   "message": "load length differs",
+   "offset": 20,
+   "region": "tc_container.info",
+   "rule": "tc_load_length",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_container",
+ "input": "file",
+ "mutation": "the stored load length is 9999, the embedded image has 1734 bytes (checksum fixed)",
+ "schema_version": "0.1.0"
+}

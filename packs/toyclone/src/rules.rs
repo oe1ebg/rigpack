@@ -178,6 +178,61 @@ impl CheckRule for TcChecksum {
     }
 }
 
+/// Rule `tc_load_length` (code `bad-load-length`): a stored `length_of` field of the container (the load length)
+/// that differs from the size of the region the layout places. A build writes the right value.
+pub struct TcLoadLength;
+
+impl CheckRule for TcLoadLength {
+    fn key(&self) -> &'static str {
+        "tc_load_length"
+    }
+
+    fn code(&self) -> &'static str {
+        "bad-load-length"
+    }
+
+    fn formats(&self) -> &'static [&'static str] {
+        &[CONTAINER]
+    }
+
+    fn run(&self, ctx: &Ctx) -> Vec<Finding> {
+        let Some(d) = ctx.detected else {
+            return Vec::new();
+        };
+        let spec = ctx.spec;
+        let mut out = Vec::new();
+        for f in spec.fields.iter().filter(|f| !f.length_of.is_empty()) {
+            let (Some(holder), Some(target)) = (
+                spec.regions_of(CONTAINER, &d.layout)
+                    .find(|r| r.record.as_deref() == Some(f.record.as_str())),
+                spec.length_of_region(f, CONTAINER, &d.layout),
+            ) else {
+                continue;
+            };
+            let at = holder.offset + f.offset;
+            let Some(stored) = ctx.bytes.get(at..).and_then(|b| {
+                rigpack_codec::format::walker::stored_int(f, b)
+                    .ok()
+                    .flatten()
+            }) else {
+                continue;
+            };
+            if stored != target.size as i128 {
+                out.extend(ctx.finding(
+                    "tc_load_length",
+                    Some(at),
+                    &holder.key,
+                    format!(
+                        "the load length is {stored}, the embedded image has {} bytes",
+                        target.size
+                    ),
+                ));
+            }
+        }
+        out
+    }
+}
+
 /// Rule `tc_bitmap` (code `bitmap-inconsistent`): a skipped slot must be used, and a used slot must not have the
 /// placeholder name of an empty slot. A deleted (stale) slot, with its used bit off, is fine.
 pub struct TcBitmap;

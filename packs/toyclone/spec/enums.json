@@ -126,6 +126,24 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc_container_state",
+   "name": "Container state",
+   "values": [
+    {
+     "value": 1,
+     "name": "radio_read"
+    },
+    {
+     "value": 2,
+     "name": "new_file"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ]
 }

@@ -219,11 +219,65 @@ fn the_blob_of_the_container_is_b64z_and_any_valid_stream_imports() {
         .find(|e| e["name"] == "blob")
         .unwrap();
     let raw = b64z_decode(entry["b64z"].as_str().unwrap()).unwrap();
-    assert_eq!(raw.len(), 192);
+    assert_eq!(raw.len(), 184);
     // the encoder of the kit makes a different stream than the fixture's stored blocks; the bytes are the same
     entry["b64z"] = b64z_encode(&raw).into();
     let secrets = SecretsSource::Original(parsed.secrets());
     assert_eq!(import_with(&KIT, &doc, secrets).unwrap(), bytes);
+}
+
+/// WP1 (capability rows F25 codec part, F27, F28): the container info of the container fixtures. The shared runner
+/// checks parse -> build and export -> import -> build for every fixture; this adds the facts of each row.
+#[test]
+fn the_container_info_facts_hold_over_the_container_fixtures() {
+    let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.files >= 5 && s.documents > 0, "{s:?}");
+    for (name, load, save, state, code) in [
+        ("container_a", 1734u16, 7u16, "radio_read", 1u8),
+        ("container_b", 3334, 258, "new_file", 2),
+    ] {
+        let bytes = fs::read(root().join(format!("files/{name}.tcx"))).unwrap();
+        // F27: the load length is the size of the embedded image
+        assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), load, "{name}");
+        // F28: a save count other than the default, written as given
+        assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), save, "{name}");
+        // F25 (codec part): the state marker
+        assert_eq!(bytes[24], code, "{name}");
+        let parsed = KIT.parse(&bytes).unwrap();
+        let plain = export(&parsed, ExportMode::Plain);
+        assert_eq!(plain["container"]["load_len"], load, "{name}");
+        assert_eq!(plain["container"]["save_count"], save, "{name}");
+        assert_eq!(plain["container"]["state"], state, "{name}");
+        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{name}");
+        let doc = export(&parsed, ExportMode::Lossless);
+        let secrets = SecretsSource::Original(parsed.secrets());
+        assert_eq!(import_with(&KIT, &doc, secrets).unwrap(), bytes, "{name}");
+    }
+}
+
+/// F27: a wrong stored load length is a check case only. Every round-trip fixture is byte-identical (the test above
+/// and the shared runner); the check case reports `bad-load-length` and its rebuild carries the correct length.
+#[test]
+fn a_wrong_load_length_is_a_check_case_whose_rebuild_is_right() {
+    let bad = fs::read(root().join("check/load_length_wrong.tcx")).unwrap();
+    assert_eq!(u16::from_le_bytes([bad[20], bad[21]]), 9999);
+    let report = KIT.check(&bad).unwrap();
+    let rows: Vec<(&str, Option<usize>, &str)> = report
+        .findings
+        .iter()
+        .map(|f| (f.code.as_str(), f.offset, f.region.as_str()))
+        .collect();
+    assert_eq!(rows, [("bad-load-length", Some(20), "tc_container.info")]);
+    let rebuilt = KIT.build(&KIT.parse(&bad).unwrap()).unwrap();
+    assert_eq!(u16::from_le_bytes([rebuilt[20], rebuilt[21]]), 1734);
+    let good = fs::read(root().join("files/container_a.tcx")).unwrap();
+    assert_eq!(rebuilt, good);
+    // an import of a document with a wrong length builds the right one
+    let parsed = KIT.parse(&good).unwrap();
+    let mut doc = export(&parsed, ExportMode::Lossless);
+    doc["container"]["load_len"] = json!(0);
+    let secrets = SecretsSource::Original(parsed.secrets());
+    assert_eq!(import_with(&KIT, &doc, secrets).unwrap(), good);
 }
 
 #[test]

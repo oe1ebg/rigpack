@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use rigpack_codec::dump::View;
+use rigpack_codec::format::container::apply_container_fields;
 use rigpack_codec::format::walker::Codec;
 use rigpack_codec::format::{apply_copies, decoded_parse, Format};
 use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
@@ -178,6 +179,8 @@ impl TcContainer {
         encode_part(&codec, IMAGE, layout, doc, &mut buf, base)?;
         encode_unknown(doc, &mut buf)?;
         apply_copies(codec.spec, IMAGE, layout, &mut buf[base..])?;
+        // the load length is a fact of the layout: written from the spec, whatever the document holds
+        apply_container_fields(&codec, CONTAINER, layout, &mut buf)?;
         let n = buf.len() - 2;
         let sum = container_sum(&buf);
         buf[n..].copy_from_slice(&sum.to_le_bytes());

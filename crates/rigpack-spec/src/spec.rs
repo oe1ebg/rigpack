@@ -45,6 +45,24 @@ fn yes() -> bool {
     true
 }
 
+/// A checksum of a format (schema 0.1.6): a sum over a byte range, stored in a field of the file.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChecksumDef {
+    pub key: String,
+    /// `sum16`: the u16 wrapping sum of the bytes.
+    pub kind: String,
+    /// Key of the 2-byte integer field that stores the sum.
+    pub field: String,
+    /// File offset of the first summed byte.
+    pub start: usize,
+    /// End of the range relative to the end of the file (0 or negative).
+    #[serde(default)]
+    pub end: i64,
+    /// Constant bytes added to the sum after the range; not stored in the file.
+    #[serde(default)]
+    pub suffix_hex: Option<String>,
+}
+
 /// An entry of `formats`. (The codec has a `Format` trait; this is the data side.)
 #[derive(Debug, Clone, Deserialize)]
 pub struct FormatDef {
@@ -66,6 +84,9 @@ pub struct FormatDef {
     /// True when a file of the format can be built from the defaults of the spec (no template).
     #[serde(default)]
     pub build_from_defaults: bool,
+    /// The declared checksums of the format (schema 0.1.6).
+    #[serde(default)]
+    pub checksums: Vec<ChecksumDef>,
 }
 
 impl FormatDef {
@@ -237,6 +258,12 @@ pub struct Field {
     /// Build from defaults: the name of the caller parameter that supplies the document value.
     #[serde(default)]
     pub default_param: Option<String>,
+    /// Integer fields: keys of regions; a build writes the size of the one that the layout places (schema 0.1.6).
+    #[serde(default)]
+    pub length_of: Vec<String>,
+    /// `accept` (also when absent) or `regenerate` (a build writes the declared `default`) (schema 0.1.6).
+    #[serde(default)]
+    pub value_policy: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -726,6 +753,7 @@ impl Spec {
         spec.build_plans()?;
         spec.check_tiling()?;
         spec.check_edit_rules()?;
+        spec.check_container_items()?;
         Ok(spec)
     }
 
