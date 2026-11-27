@@ -1,6 +1,6 @@
 # 0025. WebAssembly binding: a library over a kit, the test product's package and no radio access in 5e1
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-27); the line "No radio access" and the dependency list of the line "Split" are superseded in part by [ADR 0028](0028-radio-sessions-in-the-js-binding.md); the line that the 11 functions marked `available` are exported and the planned functions and the dictionary's `machines` are absent is superseded in part by [ADR 0030](0030-ui-shell.md) for the six edit functions and by [ADR 0031](0031-binding-api-completion.md); the open point on the package name and scope for GitHub Packages is answered by [ADR 0029](0029-releases.md): rigpack publishes no kit npm package
 **Date:** 2026-11-25
 
 ## Context
