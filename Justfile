@@ -25,7 +25,8 @@ fixtures:
 fixtures-check:
     uv run tools/make_fixtures.py --check
 
-# install playwright's Chromium for the browser tier of packages/rigpack-js (ci.sh skips that tier without it)
+# install playwright's Chromium for the browser tier of packages/rigpack-js and the UI end-to-end test of packages/rigpack-ui
+# (both use the same playwright version, so one browser serves both; ci.sh skips each tier without it)
 browser-tier:
     pnpm --filter rigpack-js exec playwright install chromium
 

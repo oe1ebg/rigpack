@@ -231,7 +231,8 @@ fn through_the_pump(s: &Scenario) -> Run {
     for link in packet.links() {
         frames.extend(link.borrow().sent().iter().map(|f| f.bytes.clone()));
     }
-    fs::remove_dir_all(&dir).unwrap();
+    // A scenario may remove its own folder (backup-dir-missing).
+    let _ = fs::remove_dir_all(&dir);
     Run {
         outcome,
         frames,
@@ -465,7 +466,8 @@ fn through_the_core(s: &Scenario) -> Run {
             report_json,
         ),
     };
-    fs::remove_dir_all(&dir).unwrap();
+    // A scenario may remove its own folder (backup-dir-missing).
+    let _ = fs::remove_dir_all(&dir);
     Run {
         outcome,
         frames: feeder.frames,

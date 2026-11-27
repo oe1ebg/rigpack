@@ -869,6 +869,18 @@
    "sha256": "300f0b81676e4590471aa15a8c3f743ec8c4e1030d8ea1f40f226adb2750b352",
    "size": 1734
   },
+  "toyclone/ui_e2e/channel_and_setting.json": {
+   "sha256": "1bc9a7b4af974bac9d86bd2b96856046b3bde25a8097d97dae802326312ce4fe",
+   "size": 620
+  },
+  "toyclone/ui_e2e/channel_and_setting.lossless.json": {
+   "sha256": "8a1d13718fb1d447fe5a1dfa8b27b09eee101742926855a6fa0fff212e866a50",
+   "size": 21695
+  },
+  "toyclone/ui_e2e/channel_and_setting.tcimg": {
+   "sha256": "51c5818274f0db58fd77214bfc8b15d7c6d5b462070699b97b68a9d80a1bb10e",
+   "size": 1734
+  },
   "toypacket/api_edits/delete_refused.json": {
    "sha256": "f7636a1db6c14343ecce0e680232dc61f79e297f2ed04bb183cdcd3bc17e2a6e",
    "size": 499

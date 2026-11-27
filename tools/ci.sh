@@ -155,6 +155,12 @@ else
     else
       skip "browser tier: playwright's Chromium is not installed (just browser-tier)"
     fi
+    # the UI end-to-end test (Playwright, Chromium, harness page; ADR 0030 step 3): same rule, outside the coverage runs
+    if pnpm --filter rigpack-ui exec node --input-type=module -e "import { chromium } from '@playwright/test'; import { existsSync } from 'node:fs'; process.exit(existsSync(chromium.executablePath()) ? 0 : 1)" >/dev/null 2>&1; then
+      pnpm --filter rigpack-ui run test:e2e
+    else
+      skip "UI end-to-end test: playwright's Chromium is not installed (just browser-tier)"
+    fi
   fi
 fi
 

@@ -53,6 +53,7 @@ def test_adr_0014_is_accepted_and_0008_is_marked_superseded():
 def test_status_lives_in_the_spec_verdict_only():
     verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
     assert 'K1 done' in verdict and 'K2 done in rigpack' in verdict
+    assert 'K4 done' in verdict
     assert '**Status:**' not in read('AGENTS.md')
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 

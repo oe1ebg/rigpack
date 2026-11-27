@@ -1125,6 +1125,32 @@ def api_edit_cases(images):
     return out
 
 
+def ui_e2e_cases(images):
+    """-> {relative path: bytes} of conformance/toyclone/ui_e2e/ (ui_e2e_case.schema.json): the ordered edits that the
+    end-to-end test of the UI shell makes through the page, the expected edited image and the expected lossless document of
+    that image. Both come from the image description above, not from the Rust code."""
+    out = {}
+    base = images['image_a_basic']
+    name, new_name, squelch = 'channel_and_setting', 'Edit 1', 7
+    im = dict(base, channels=dict(base['channels']), squelch=squelch)
+    im['channels'][1] = dict(base['channels'][1], name=new_name)
+    data, _plain, lossless, _secrets = expected_for_image(im, name)
+    case = {'name': name,
+            'description': 'The name of slot 1 and the squelch setting are edited in turn; the saved file and the '
+                           'exported lossless document are the expected ones.',
+            'base': 'files/image_a_basic.tcimg',
+            'edits': [{'fn': 'channels_set', 'list': 'tc.channels', 'slot': 1, 'values': {'name': new_name}},
+                      {'fn': 'settings_set', 'setting': 'squelch', 'value': squelch}],
+            'outcome': {'image': '%s.tcimg' % name, 'document': '%s.lossless.json' % name},
+            'covers': ['set-in-place', 'setting-range'], 'schema_version': SCHEMA_VERSION}
+    out['toyclone/ui_e2e/%s.json' % name] = (json.dumps(case, indent=1, sort_keys=True, ensure_ascii=False)
+                                             + '\n').encode('utf-8')
+    out['toyclone/ui_e2e/%s.tcimg' % name] = data
+    out['toyclone/ui_e2e/%s.lossless.json' % name] = (json.dumps(lossless, indent=1, sort_keys=True, ensure_ascii=False)
+                                                      + '\n').encode('utf-8')
+    return out
+
+
 # ---------------------------------------------------------------------------------------------- convert and template cases
 # Cases of the F18 and F19 tests: merge into a template, build from defaults, convert. The expected bytes come from the
 # image description above (not from the Rust code); the expected notes are written down here, field by field.
@@ -1433,6 +1459,7 @@ def build_fixtures():
         put_json('toyclone/driver/' + rel, doc)
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
+    files.update(ui_e2e_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
     files.update(convert_fixtures(images, blob))
     return files

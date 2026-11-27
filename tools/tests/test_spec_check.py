@@ -207,6 +207,32 @@ def test_api_edit_cases_must_follow_their_schema(tree):
                for x in problems_of(tree))
 
 
+def test_ui_e2e_cases_must_follow_their_schema(tree):
+    case = tree / 'conformance' / 'toyclone' / 'ui_e2e' / 'channel_and_setting.json'
+    assert problems_of(tree) == []
+    doc = load(case)
+    del doc['edits']
+    save(case, doc)
+    assert any('channel_and_setting.json: does not follow ui_e2e_case.schema.json' in x for x in problems_of(tree))
+    doc['edits'] = [{'fn': 'channels_set', 'list': 'tc.channels', 'slot': 1, 'values': {}}]
+    doc['schema_version'] = '0.9.0'
+    save(case, doc)
+    assert any('channel_and_setting.json: schema_version 0.9.0 is not supported by ui_e2e_case.schema.json' in x
+               for x in problems_of(tree))
+
+
+def test_the_expected_document_of_a_ui_e2e_case_follows_the_document_schema(tree):
+    path = tree / 'conformance' / 'toyclone' / 'ui_e2e' / 'channel_and_setting.lossless.json'
+    doc = load(path)
+    assert problems_of(tree) == []
+    doc.pop('source', None)
+    doc['unexpected_top_level'] = 1
+    save(path, doc)
+    problems = problems_of(tree)
+    assert any('channel_and_setting.lossless.json: does not follow document.schema.json' in x for x in problems)
+    assert not any('ui_e2e_case.schema.json' in x for x in problems)
+
+
 def test_the_binding_api_shells_must_name_known_shells(tree):
     path = tree / 'spec' / 'dictionary' / 'binding_api.json'
     doc = load(path)
