@@ -13,6 +13,7 @@ use rigpack_cli::Product;
 use rigpack_codec::defaults::Params;
 use rigpack_codec::diff::DiffOptions;
 use rigpack_codec::dump::{self as kit_dump, dump_json, find_region, regions_json};
+use rigpack_codec::edit_api;
 use rigpack_codec::lookup;
 use rigpack_codec::notes::{build_json, convert_json};
 use rigpack_codec::yaml::{document_from_yaml, document_to_yaml};
@@ -447,4 +448,141 @@ pub fn document_to_yaml_text(py: Python<'_>, document: &Obj<'_>) -> PyResult<Str
 #[pyo3(name = "document_from_yaml", signature = (text))]
 pub fn document_from_yaml_text<'py>(py: Python<'py>, text: &str) -> PyResult<Obj<'py>> {
     guard(py, || plain(py, &run(py, document_from_yaml(text))?))
+}
+
+// ---------------------------------------------------------------------------------------------- the edit functions
+
+/// The parsed file of a lossless document; `template` is the original file (bytes) that holds its redacted secrets.
+fn document_parsed(
+    py: Python<'_>,
+    kit: &Kit,
+    document: &Obj<'_>,
+    template: Option<&Obj<'_>>,
+) -> PyResult<Parsed> {
+    let doc = self::document(document, "document")?;
+    let template = match template.filter(|t| !t.is_none()) {
+        Some(t) => Some(bytes_of(t, "template")?),
+        None => None,
+    };
+    run(
+        py,
+        edit_api::parsed_document(kit, &doc, template.as_deref()),
+    )
+}
+
+/// The facts of an edit result as a dict; the edited file is added as bytes under `data` when the edit was applied.
+fn edited<'py>(py: Python<'py>, facts: Value, bytes: Option<Vec<u8>>) -> PyResult<Obj<'py>> {
+    let out = to_py(py, &facts)?;
+    if let Some(b) = bytes {
+        out.cast::<PyDict>()?
+            .set_item("data", PyBytes::new(py, &b))?;
+    }
+    Ok(out)
+}
+
+/// The lists of a pack.
+#[pyfunction]
+#[pyo3(signature = (pack))]
+pub fn channel_lists<'py>(py: Python<'py>, pack: &str) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let lists = run(py, edit_api::channel_lists(kit(py)?, pack))?;
+        plain(py, &json!({"pack": pack, "lists": json_of(py, &lists)?}))
+    })
+}
+
+/// The live entries of a list of a lossless document, and its columns.
+#[pyfunction]
+#[pyo3(signature = (document, list, *, template=None))]
+pub fn channels_get<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let r = run(py, edit_api::channels_get(kit, &parsed, list))?;
+        plain(py, &json_of(py, &r)?)
+    })
+}
+
+/// Set fields of an entry of a list, or create it (the input is not changed).
+#[pyfunction]
+#[pyo3(signature = (document, list, slot, values, *, template=None))]
+pub fn channels_set<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    slot: i64,
+    values: &Obj<'py>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let values = from_py(values, "values")?;
+        let mut r = run(
+            py,
+            edit_api::channels_set(kit, &parsed, list, slot, &values),
+        )?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
+}
+
+/// Delete entries of a list (the input is not changed).
+#[pyfunction]
+#[pyo3(signature = (document, list, slots, *, template=None))]
+pub fn channels_delete<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    slots: Vec<i64>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let mut r = run(py, edit_api::channels_delete(kit, &parsed, list, &slots))?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
+}
+
+/// The settings of a lossless document, or one setting.
+#[pyfunction]
+#[pyo3(signature = (document, setting=None, *, template=None))]
+pub fn settings_get<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    setting: Option<&str>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let r = run(py, edit_api::settings_get(kit, &parsed, setting))?;
+        plain(py, &json_of(py, &r)?)
+    })
+}
+
+/// Set a setting (the input is not changed).
+#[pyfunction]
+#[pyo3(signature = (document, setting, value, *, template=None))]
+pub fn settings_set<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    setting: &str,
+    value: &Obj<'py>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let value = from_py(value, "value")?;
+        let mut r = run(py, edit_api::settings_set(kit, &parsed, setting, &value))?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
 }

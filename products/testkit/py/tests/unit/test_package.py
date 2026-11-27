@@ -15,25 +15,16 @@ PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
 RADIO = {"ports", "read", "write", "identify"}
-LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings"}
+LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings", "channel_lists"}
 
 
 def available():
-    """The available functions that the Python shell exports: those with no `shells` key, or with `py` in it."""
-    return {
-        n
-        for n, f in dictionary()["functions"].items()
-        if f["status"] == "available" and ("shells" not in f or "py" in f["shells"])
-    }
+    """The available functions: every one is exported by the Python shell (no function has a `shells` key)."""
+    return {n for n, f in dictionary()["functions"].items() if f["status"] == "available"}
 
 
-def other_shells():
-    """The available functions of other shells only (the edit API of ADR 0030): the wheel does not export them yet."""
-    return {
-        n
-        for n, f in dictionary()["functions"].items()
-        if f["status"] == "available" and "shells" in f and "py" not in f["shells"]
-    }
+def with_shells_key():
+    return {n for n, f in dictionary()["functions"].items() if "shells" in f}
 
 
 def planned():
@@ -79,12 +70,12 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
-    assert len(available()) == 17
-    assert len(other_shells()) == 6
+    assert len(available()) == 23
     assert planned() == set()
+    assert with_shells_key() == set()
     for name in available():
         assert callable(getattr(pkg, name)), name
-    for name in planned() | other_shells():
+    for name in planned():
         assert not hasattr(pkg, name), name
         assert not hasattr(_testkit, name), name
         assert name not in pkg.__all__
@@ -168,8 +159,12 @@ def test_the_dictionary_arguments_are_the_arguments_of_the_functions():
         for arg in spec:
             if arg.get("optional"):
                 kind = dict((p[0], p[1]) for p in params)[arg["name"]]
-                assert kind == "KEYWORD_ONLY", (name, arg["name"])
+                # (the one positional optional argument: `settings_get(document, setting=None, *, template=None)`)
+                assert kind == "KEYWORD_ONLY" or (name, arg["name"]) == ("settings_get", "setting"), (name, arg["name"])
                 default = dict((p[0], p[2]) for p in params)[arg["name"]]
+                if "default" not in arg:
+                    assert default is None, (name, arg["name"])
+                    continue
                 # `limit=None` means the dictionary's default of 50 (ADR 0031)
                 assert default == arg["default"] or (arg["name"] == "limit" and default is None), (name, arg["name"])
 

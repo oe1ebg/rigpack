@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/cli_results.schema.json",
   "title": "The JSON forms of the radio-side CLI results",
-  "x-schema-version": "0.1.1",
-  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, and the decoded frames of `capture decode` with the pack gate's verdict for each host frame. The driver results are in machine_results.schema.json.",
+  "x-schema-version": "0.1.2",
+  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, and the decoded frames of `capture decode` with the pack gate's verdict for each host frame. The lookup subcommands (`lookup`, `search`, `describe`, `version`, `link`) and the edit subcommands (`channels`, `settings`) print the result values of the binding API (ADR 0031), one definition each. The driver results are in machine_results.schema.json.",
   "oneOf": [
     {
       "$ref": "#/$defs/ports"
@@ -152,6 +152,566 @@
               }
             }
           }
+        }
+      }
+    },
+    "lookup": {
+      "description": "`lookup`: the dictionary entries whose key is the argument.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "entries"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dictionary",
+              "section",
+              "entry"
+            ],
+            "properties": {
+              "dictionary": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "entry": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "search": {
+      "description": "`search`: the dictionary entries that match every word.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "shown",
+        "hits"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dictionary",
+              "section",
+              "key",
+              "doc"
+            ],
+            "properties": {
+              "dictionary": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "doc": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "describe": {
+      "description": "`describe`: what a command key or a frame means in a pack, with the gate verdicts.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "pack",
+        "code",
+        "command"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "command": {
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_path": {
+          "type": "object"
+        },
+        "write_path": {
+          "type": "object"
+        }
+      }
+    },
+    "version": {
+      "description": "`version`: the versions of the kit, its schemas and the packs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kit_version",
+        "binding_api_version",
+        "schemas",
+        "packs"
+      ],
+      "properties": {
+        "kit_version": {
+          "type": "string"
+        },
+        "binding_api_version": {
+          "type": "string"
+        },
+        "schemas": {
+          "type": "object"
+        },
+        "packs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "link": {
+      "description": "`link`: the serial settings of a pack.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "default_baud",
+        "allowed_bauds",
+        "data_bits",
+        "parity",
+        "stop_bits",
+        "flow_control",
+        "details"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "default_baud": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allowed_bauds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "data_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parity": {
+          "enum": [
+            "none",
+            "even",
+            "odd"
+          ]
+        },
+        "stop_bits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flow_control": {
+          "enum": [
+            "none",
+            "software",
+            "hardware"
+          ]
+        },
+        "details": {
+          "type": "object"
+        }
+      }
+    },
+    "channel_lists": {
+      "description": "`channels list`: the editable lists of a pack.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "lists"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "list",
+              "path",
+              "address",
+              "fixed_size",
+              "create",
+              "delete"
+            ],
+            "properties": {
+              "list": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "address": {
+                "enum": [
+                  "slot",
+                  "position",
+                  "id"
+                ]
+              },
+              "fixed_size": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "create": {
+                "type": "boolean"
+              },
+              "delete": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "channels_get": {
+      "description": "`channels get`: the live entries of a list and its columns.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "list",
+        "count",
+        "columns",
+        "entries"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "list": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "channels_set": {
+      "description": "`channels set`: what changed and the edited document (null when refused).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "list",
+        "slot",
+        "created",
+        "changed",
+        "applied",
+        "findings",
+        "document"
+      ],
+      "properties": {
+        "list": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "integer"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "severity",
+              "region"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warning",
+                  "info"
+                ]
+              },
+              "offset": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "region": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "document": {
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "channels_delete": {
+      "description": "`channels delete`: how many entries were removed and the edited document (null when refused).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "list",
+        "removed",
+        "slots",
+        "applied",
+        "findings",
+        "document"
+      ],
+      "properties": {
+        "list": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "severity",
+              "region"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warning",
+                  "info"
+                ]
+              },
+              "offset": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "region": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "document": {
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "settings_get": {
+      "description": "`settings get`: the settings of a document, or one setting.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack",
+        "setting",
+        "settings"
+      ],
+      "properties": {
+        "pack": {
+          "type": "string"
+        },
+        "setting": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "settings_set": {
+      "description": "`settings set`: the old and the new value and the edited document (null when refused).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "setting",
+        "old",
+        "new",
+        "applied",
+        "findings",
+        "document"
+      ],
+      "properties": {
+        "setting": {
+          "type": "string"
+        },
+        "old": {},
+        "new": {},
+        "applied": {
+          "type": "boolean"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "severity",
+              "region"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warning",
+                  "info"
+                ]
+              },
+              "offset": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "region": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "document": {
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     }

@@ -422,8 +422,8 @@ real radio came over, and the tests run against the synthetic fixtures only.
 - The per-radio document schema lookup of the seed: the pack of the parsed file selects its own dictionary.
 - The conversion-rule entry defaults of the seed: a new entry gets the `default` values of the field dictionary.
 - Every radio list, setting, enum, layout and model name of the seed.
-- The Python, CLI and MCP functions: the six functions are `available` for the shells `wasm` and `js` only (the `shells`
-  key of the dictionary) and are planned for Python, the CLI and the MCP server after K4.
+- The Python, CLI and MCP functions: not part of this step. They came with ADR 0031, delivery step 3 (see "Shell
+  completion"), and the dictionary has no `shells` key any more.
 
 ### UI shell (ADR 0030, delivery step 2)
 
@@ -590,3 +590,29 @@ synthetic packs' dictionaries.
 - The line-signal flag and the `usb_ids` of the link result: the result has the pack, the baud rates, the line format, the flow control and the details only.
 - The serial run loop and the port opener: the session core of rigpack-io is the one loop.
 - The jayt write refusal: the write gate and the explicit port of a write are rigpack's own.
+
+### Shell completion (ADR 0031, delivery step 3)
+
+The six files of the MCP server, its tests and the Python binding of jayt at commit `a781aa1`, read-only through the
+seed-source input. No history was copied. Only the structure was taken over: the tool table with closed input schemas, the
+way a tool returns a value, the way the Python binding exports a function and types it, and the way the tests list the
+tools of a tier. Every function, argument and text is a rigpack one over the two synthetic packs.
+
+| jayt path | rigpack path | What changed |
+| --- | --- | --- |
+| `crates/jayt-cli/src/mcp.rs` | `crates/rigpack-cli/src/mcp.rs`, `crates/rigpack-cli/src/lookup_cmd.rs`, `crates/rigpack-cli/src/edit_cmd.rs` | Generalised: the lookup group and the doc tools join the read-only tier of the fixed tool table. The lookup tools run the lookup subcommands. The doc tools run the one edit glue of the CLI and return the edited document as a value. |
+| `crates/jayt-cli/src/mcp_tests.rs` | `crates/rigpack-cli/src/mcp_tests.rs`, `crates/rigpack-cli/src/edit_tests.rs` | Rewritten: the table, the closed schemas and the tools over documents made in memory. |
+| `crates/jayt-cli/tests/mcp.rs` | `crates/rigpack-cli/tests/integration/mcp.rs`, `crates/rigpack-cli/tests/integration/shells.rs` | Rewritten: the stdio listing per tier and every lookup and api edit case of both synthetic packs through the tools and the subcommands. |
+| `crates/jayt-py/src/api.rs` | `crates/rigpack-py/src/api.rs`, `crates/rigpack-py/src/lib.rs` | Generalised: the six edit functions over the product's static kit, with the same results as the wasm glue. |
+| `crates/jayt-py/python/jayt/__init__.py` | `products/testkit/py/python/rigpack_testkit/__init__.py` | Adapted: the six names are exported. |
+| `crates/jayt-py/python/jayt/_jayt.pyi` | `products/testkit/py/python/rigpack_testkit/_testkit.pyi` | Adapted: the six signatures. |
+
+#### Left out of the shell completion
+
+- Radio and model names in tool texts and argument enums.
+- Command codes and example frames.
+- Menu, list and setting names and example setting paths.
+- The tone lookup tool and its tables.
+- The country and region arguments.
+- The per-format target lists of the import tool.
+- The file-writing edit tools of jayt: rigpack's doc tools return values instead and write no file.

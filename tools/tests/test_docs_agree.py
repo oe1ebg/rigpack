@@ -467,19 +467,50 @@ def _verdict():
     return next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
 
 
-def test_verdict_keeps_k3_open():
+def test_verdict_says_k3_is_done_and_the_next_item_is_the_jayt_freezes():
     verdict = _verdict()
-    assert 'K3 open (built:' in verdict
+    assert "K3 done (built: table edits R21, conversion and build from defaults F18, F19, the Python and wasm/JS " \
+        "bindings, the CLI and MCP shells, the test product's wheel, npm package and CLI, releases R17 under " \
+        "ADR 0029; the binding API is complete in every shell, ADR 0031)" in verdict
     assert 'shell catch-up recorded (R2, no drift up to jayt a781aa1)' in verdict
-    assert 'next: the planned binding-API functions spec_version, dict_lookup, ' \
-        'dict_search, command_describe, classify_ports and link_settings with the MCP lookup tools (R12, R14), ' \
-        'and the Python, CLI and MCP edit functions (R12, R14)' in verdict
+    assert 'next: the comms and shell freezes in jayt, which wait for the owner (ADR 0010); K4 done' in verdict
     for kept in ('K0 done, K1 done, K2 done in rigpack (comms seed, gate, driver, partial write, live set; '
                  'catch-up recorded, no drift up to jayt 46dd161), the comms freeze in jayt waits (ADR 0010)',
                  VERDICT_CLAIM, 'K4 done (the UI shell rigpack-ui, with an end-to-end test in Chromium)'):
         assert kept in verdict
-    for gone in ('K3 done', 'K3 codec parts done', 'next: K3 shells', 'K3 shell-layer catch-up'):
+    for gone in ('K3 open', 'K3 codec parts done', 'next: K3 shells', 'K3 shell-layer catch-up',
+                 'next: the planned binding-API functions', 'and the Python, CLI and MCP edit functions (R12, R14)'):
         assert gone not in verdict
+
+
+def test_the_close_check_is_one_entry_with_six_met_rows():
+    lines = read('SPEC.notes.md').splitlines()
+    entries = [i for i, line in enumerate(lines)
+               if re.match(r'\d{4}-\d{2}-\d{2} K3 close check against ADR 0031 section 9', line)]
+    assert len(entries) == 1
+    table = []
+    for line in lines[entries[0] + 1:]:
+        if re.match(r'\d{4}-\d{2}-\d{2} ', line):
+            break
+        if line.startswith('|'):
+            table.append([c.strip() for c in line.strip('|').split('|')])
+    assert table[0] == ['part', 'evidence', 'met']
+    rows = table[2:]
+    assert len(rows) == 6 and all(r[2] == 'yes' and r[1] for r in rows)
+
+
+def test_no_doc_says_the_edit_functions_are_wasm_js_only_or_the_tools_are_missing():
+    import glob
+    paths = ['AGENTS.md', 'SPEC.md', 'README.md'] + sorted(
+        str(pathlib.Path(p).relative_to(ROOT)) for p in glob.glob(str(ROOT / 'docs' / '*.md')))
+    for rel in paths:
+        if not (ROOT / rel).is_file():
+            continue
+        flat = norm(read(rel))
+        for phrase in ('for the shells `wasm` and `js` only', 'wasm and js only', 'wasm/js only',
+                       'Python does not export', 'lookup tool group is absent',
+                       'planned for Python, the CLI and the MCP server'):
+            assert phrase not in flat, (rel, phrase)
 
 
 def test_testkit_npm_lines_are_current():

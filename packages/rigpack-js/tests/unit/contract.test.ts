@@ -32,15 +32,12 @@ describe('the functions of the package and the dictionary', () => {
     for (const name of availableFor('wasm')) expect(typeof module[name], name).toBe('function');
   });
 
-  it('name no shell that the contract does not know, and the edit functions only the wasm and js shells', () => {
-    const known = new Set(['py', 'wasm', 'js', 'cli', 'mcp']);
-    for (const f of Object.values(contract.functions)) for (const s of f.shells ?? []) expect(known.has(s), s).toBe(true);
-    const edit = ['channel_lists', 'channels_get', 'channels_set', 'channels_delete', 'settings_get', 'settings_set'];
-    for (const n of edit) expect(contract.functions[n]?.shells).toEqual(['wasm', 'js']);
+  it('has no function restricted to some shells and no planned function; every available function is exported', () => {
+    for (const f of Object.values(contract.functions)) expect(f.shells).toBeUndefined();
     expect(functionsWith('available')).toHaveLength(23);
     expect(functionsWith('planned')).toEqual([]);
-    expect(contract.functions['classify_ports']?.shells).toBeUndefined();
-    expect(contract.functions['link_settings']?.shells).toBeUndefined();
+    const names = new Set(Object.keys(rigpack));
+    for (const name of availableFor('js')) expect(names.has(name), name).toBe(true);
   });
 
   it('include no planned function and no machine member', () => {

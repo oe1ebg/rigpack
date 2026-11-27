@@ -13,3 +13,4 @@ mod extension;
 mod mcp;
 mod radio;
 mod read;
+pub(crate) mod shells;

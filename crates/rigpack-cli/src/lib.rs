@@ -4,6 +4,9 @@
 //! * The file subcommands `detect`, `check`, `info`, `dump`, `diff`, `export`, `import` and `convert` call the
 //!   operations of `rigpack-codec` on the product's compiled [`Kit`]. Without `--json` they print text. With
 //!   `--json` the output is exactly the kit's result value, as `spec/schema/` defines it.
+//! * The lookup subcommands `lookup`, `search`, `describe`, `version` and `link` call the sans-IO lookup functions of
+//!   the binding API, and the edit subcommands `channels` and `settings` call its six edit functions through one glue
+//!   that the MCP `doc_*` tools share (ADR 0031). An edit never changes its input.
 //! * The radio subcommands `ports`, `identify`, `read`, `write` and `capture decode` run through the public driver of
 //!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020, ADR 0023). `identify` is the
 //!   read-only identity read: no backup folder and no write path.
@@ -24,10 +27,12 @@ mod backup_dir;
 mod builtin;
 mod capture_cmd;
 mod convert_cmd;
+mod edit_cmd;
 mod export_cmd;
 mod import_cmd;
 mod inspect;
 mod link_api;
+mod lookup_cmd;
 mod mcp;
 mod mcp_write;
 mod progress;
@@ -155,5 +160,7 @@ pub fn main(product: &Product) -> ExitCode {
     ExitCode::from(code)
 }
 
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod tests;

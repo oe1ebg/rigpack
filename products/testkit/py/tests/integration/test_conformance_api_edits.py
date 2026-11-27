@@ -1,0 +1,58 @@
+"""The api edit cases of the corpus (`<pack>/api_edits/<case>.json`, SPEC R21, ADR 0030) through the wheel: the same
+calls and expected files that the Rust runner and the JS integration test replay."""
+import copy
+
+import pytest
+
+import rigpack_testkit as rk
+from corpus import CORPUS, PACKS, api_edit_cases, api_edit_cases_in_manifest, json_file
+
+CASES = api_edit_cases()
+
+
+def load(pack, name):
+    return json_file(CORPUS / pack / "api_edits" / (name + ".json"))
+
+
+def run(call, document, base):
+    fn = call["fn"]
+    if fn == "channels_set":
+        return rk.channels_set(document, call["list"], call["slot"], call["values"], template=base)
+    if fn == "channels_delete":
+        return rk.channels_delete(document, call["list"], call["slots"], template=base)
+    assert fn == "settings_set", fn
+    return rk.settings_set(document, call["setting"], call["value"], template=base)
+
+
+def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
+    assert CASES == api_edit_cases_in_manifest() != []
+    assert {p for p, _ in CASES} == set(PACKS)
+    assert len(CASES) == 15
+    for pack in PACKS:
+        own = [load(p, n) for p, n in CASES if p == pack]
+        assert {c["call"]["fn"] for c in own} >= {"channels_set", "channels_delete", "settings_set"}
+        assert any(c["outcome"]["kind"] == "refused" for c in own)
+
+
+@pytest.mark.parametrize("pack,name", CASES)
+def test_an_api_edit_case_gives_the_recorded_outcome(pack, name):
+    case = load(pack, name)
+    base = (CORPUS / pack / case["base"]).read_bytes()
+    document = rk.export(base, lossless=True)
+    before = copy.deepcopy(document)
+    got = run(case["call"], document, base)
+    assert document == before, "the input document is not changed"
+    outcome = case["outcome"]
+    if outcome["kind"] == "bytes":
+        assert got["applied"] is True and got["findings"] == []
+        expected = (CORPUS / pack / "api_edits" / outcome["file"]).read_bytes()
+        assert isinstance(got["data"], bytes) and got["data"] == expected
+        # the document of the result is the document of the result file (its `source` facts still name the input)
+        drop = lambda d: {k: v for k, v in d.items() if k != "source"}  # noqa: E731
+        assert drop(got["document"]) == drop(rk.export(got["data"], lossless=True))
+    else:
+        assert got["applied"] is False and got["document"] is None and "data" not in got
+        keys = ("code", "severity", "offset", "region")
+        assert [tuple(f[k] for k in keys) for f in got["findings"]] == [
+            tuple(f[k] for k in keys) for f in outcome["findings"]
+        ]
