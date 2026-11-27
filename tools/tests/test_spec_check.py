@@ -294,9 +294,13 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_5_with_a_usb_object_a_vendor_table_partial_write_and_ports(tree):
+def test_toyclone_declares_0_3_8_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.5'
+    assert doc['schema_version'] == '0.3.8'
+    purged = [q for q in doc['sequences'] if 'purge' in q]
+    assert [q['key'] for q in purged] == ['clone_read_purge']
+    assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
+    assert purged[0]['purge']['reset'] == {'settle_ms': 40} and purged[0]['purge']['evidence'] == '?'
     assert [r['class'] for r in doc['ports']] == ['programming'] and doc['transport']['flow_control'] == 'none'
     assert doc['block_plan']['partial_write'] is True
     assert doc['usb']['in_header_bytes'] > 0 and doc['vendor_control']['requests'] and doc['vendor_control']['deny']
@@ -351,7 +355,7 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.7' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.8' in x
                for x in problems_of(tree))
 
 
@@ -543,9 +547,9 @@ def edit_packet(tree, fn):
     save(p, doc)
 
 
-def test_toyclone_at_0_3_5_without_the_new_members_still_passes(tree):
+def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.5' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '0.3.8' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 

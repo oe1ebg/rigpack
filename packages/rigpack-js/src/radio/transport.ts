@@ -39,7 +39,8 @@ export type Control =
   | { kind: 'line'; rate: number; dataBits: number; parity: 'none' | 'even' | 'odd'; stopBits: number }
   | { kind: 'modem'; dtr: boolean; rts: boolean }
   | { kind: 'timeout'; ms: number }
-  | { kind: 'reset' };
+  | { kind: 'reset' }
+  | { kind: 'purge' };
 
 /** An inert vendor request a transport maps a control to (none for the transports of this package). */
 export interface MappedRequest {

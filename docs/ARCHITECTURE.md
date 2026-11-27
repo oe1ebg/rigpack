@@ -88,6 +88,10 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   protocol: observed bytes never reach a receive, a machine step, a recorded transcript, a capture or a result, and an
   error on the observed endpoint only stops the observation of that transport. Writing the log into the CLI capture
   file is not done yet.
+- Purge and reset (P21, P22): a sequence may declare `purge` (schema 0.3.8). The session core carries it out on a stream
+  link as a drain receive followed by the typed `Control::Purge`, and a declared `reset` as modem lines off and on plus a
+  settle sleep. None of them sends a frame or passes the gate; the drained bytes are kept in the session end and in a
+  capture. The serial transport also sets the pack's flow control when it opens.
 - A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 

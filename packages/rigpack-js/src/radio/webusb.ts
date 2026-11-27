@@ -137,6 +137,8 @@ class WebUsbTransport implements Transport {
         return;
       case 'timeout':
         return;
+      case 'purge':
+        throw new TransportFailure('unsupported', 'a USB device has no purge control', 'control');
       default:
         throw new TransportFailure('unsupported', `a USB device has no ${control.kind} control`, 'control');
     }

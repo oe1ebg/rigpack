@@ -511,6 +511,7 @@ pub fn control_json(c: &Control) -> Value {
         Control::ModemLines { dtr, rts } => json!({"kind": "modem", "dtr": dtr, "rts": rts}),
         Control::Timeout(ms) => json!({"kind": "timeout", "ms": ms}),
         Control::Reset => json!({"kind": "reset"}),
+        Control::Purge => json!({"kind": "purge"}),
     }
 }
 
@@ -540,6 +541,7 @@ pub fn control_of(v: &Value) -> Result<Control, BindError> {
         }),
         Some("timeout") => Ok(Control::Timeout(num("ms")?)),
         Some("reset") => Ok(Control::Reset),
+        Some("purge") => Ok(Control::Purge),
         _ => Err(BindError::request("control: unknown kind")),
     }
 }

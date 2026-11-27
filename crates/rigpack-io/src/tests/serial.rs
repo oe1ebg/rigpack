@@ -97,8 +97,8 @@ impl SerialPort for Double {
     fn set_data_bits(&mut self, data_bits: DataBits) -> serialport::Result<()> {
         self.log(format!("data {data_bits}"))
     }
-    fn set_flow_control(&mut self, _: FlowControl) -> serialport::Result<()> {
-        Ok(())
+    fn set_flow_control(&mut self, flow: FlowControl) -> serialport::Result<()> {
+        self.log(format!("flow {flow:?}"))
     }
     fn set_parity(&mut self, parity: Parity) -> serialport::Result<()> {
         self.log(format!("parity {parity:?}"))
@@ -134,8 +134,8 @@ impl SerialPort for Double {
     fn bytes_to_write(&self) -> serialport::Result<u32> {
         Ok(0)
     }
-    fn clear(&self, _: ClearBuffer) -> serialport::Result<()> {
-        Ok(())
+    fn clear(&self, which: ClearBuffer) -> serialport::Result<()> {
+        self.log(format!("clear {which:?}"))
     }
     fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
         Ok(Box::new(self.clone()))
@@ -229,6 +229,148 @@ fn a_setter_that_fails_is_an_error_and_a_missing_device_is_disconnected() {
         .unwrap_err();
     assert!(matches!(e, IoError::Io { .. }));
     assert!(t.apply(Control::Line(settings())).is_err());
+}
+
+#[test]
+fn opening_applies_the_flow_control_once_after_the_line_settings() {
+    use rigpack_proto::FlowControl as Flow;
+    for (flow, name) in [
+        (Flow::None, "flow None"),
+        (Flow::Software, "flow Software"),
+        (Flow::Hardware, "flow Hardware"),
+    ] {
+        let d = Double::default();
+        SerialTransport::configured(Box::new(d.clone()), &settings(), flow).unwrap();
+        let log = d.state().log.clone();
+        assert_eq!(log.len(), 5, "{log:?}");
+        assert_eq!(log[3], "stop Two");
+        assert_eq!(log[4], name);
+    }
+}
+
+#[test]
+fn a_flow_control_failure_is_an_io_error_naming_the_operation() {
+    let d = Double::default();
+    // the line settings succeed; the flow-control setter is the one that fails
+    struct Failing(Double);
+    impl Read for Failing {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl Write for Failing {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl SerialPort for Failing {
+        fn name(&self) -> Option<String> {
+            None
+        }
+        fn baud_rate(&self) -> serialport::Result<u32> {
+            Ok(0)
+        }
+        fn data_bits(&self) -> serialport::Result<DataBits> {
+            Ok(DataBits::Eight)
+        }
+        fn flow_control(&self) -> serialport::Result<FlowControl> {
+            Ok(FlowControl::None)
+        }
+        fn parity(&self) -> serialport::Result<Parity> {
+            Ok(Parity::None)
+        }
+        fn stop_bits(&self) -> serialport::Result<StopBits> {
+            Ok(StopBits::One)
+        }
+        fn timeout(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn set_baud_rate(&mut self, b: u32) -> serialport::Result<()> {
+            self.0.set_baud_rate(b)
+        }
+        fn set_data_bits(&mut self, b: DataBits) -> serialport::Result<()> {
+            self.0.set_data_bits(b)
+        }
+        fn set_flow_control(&mut self, _: FlowControl) -> serialport::Result<()> {
+            Err(serialport::Error::new(
+                serialport::ErrorKind::InvalidInput,
+                "flow",
+            ))
+        }
+        fn set_parity(&mut self, p: Parity) -> serialport::Result<()> {
+            self.0.set_parity(p)
+        }
+        fn set_stop_bits(&mut self, s: StopBits) -> serialport::Result<()> {
+            self.0.set_stop_bits(s)
+        }
+        fn set_timeout(&mut self, t: Duration) -> serialport::Result<()> {
+            self.0.set_timeout(t)
+        }
+        fn write_request_to_send(&mut self, _: bool) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn write_data_terminal_ready(&mut self, _: bool) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn read_clear_to_send(&mut self) -> serialport::Result<bool> {
+            Ok(false)
+        }
+        fn read_data_set_ready(&mut self) -> serialport::Result<bool> {
+            Ok(false)
+        }
+        fn read_ring_indicator(&mut self) -> serialport::Result<bool> {
+            Ok(false)
+        }
+        fn read_carrier_detect(&mut self) -> serialport::Result<bool> {
+            Ok(false)
+        }
+        fn bytes_to_read(&self) -> serialport::Result<u32> {
+            Ok(0)
+        }
+        fn bytes_to_write(&self) -> serialport::Result<u32> {
+            Ok(0)
+        }
+        fn clear(&self, _: ClearBuffer) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
+            Err(serialport::Error::new(
+                serialport::ErrorKind::Unknown,
+                "clone",
+            ))
+        }
+        fn set_break(&self) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn clear_break(&self) -> serialport::Result<()> {
+            Ok(())
+        }
+    }
+    let e = SerialTransport::configured(
+        Box::new(Failing(d)),
+        &settings(),
+        rigpack_proto::FlowControl::Hardware,
+    )
+    .err()
+    .expect("the open fails");
+    assert!(matches!(&e, IoError::Io { operation, .. } if operation == "set flow control"));
+}
+
+#[test]
+fn a_purge_clears_the_input_buffer_and_writes_nothing() {
+    let d = Double::default();
+    let mut t = d.transport();
+    t.apply(Control::Purge).unwrap();
+    assert_eq!(d.state().log, ["clear Input"]);
+    assert!(d.state().writes.is_empty());
+    d.state().setter_error = Some(serialport::ErrorKind::NoDevice);
+    assert!(matches!(
+        t.apply(Control::Purge),
+        Err(IoError::Disconnected)
+    ));
 }
 
 #[test]

@@ -126,6 +126,9 @@ class WebSerialTransport implements Transport {
         return;
       case 'reset':
         throw new TransportFailure('unsupported', 'a serial port has no reset', 'control');
+      case 'purge':
+        // the core drained the pending bytes before this control; the Web Serial API has no input flush, and nothing is sent
+        return;
     }
   }
 

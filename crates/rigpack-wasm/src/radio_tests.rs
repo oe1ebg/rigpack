@@ -321,10 +321,16 @@ fn controls_round_trip() {
         },
         Control::Timeout(40),
         Control::Reset,
+        Control::Purge,
     ] {
         let j = control_json(&c);
         assert_eq!(control_json(&control_of(&j).unwrap()), j);
     }
+    assert_eq!(control_json(&Control::Purge), json!({"kind": "purge"}));
+    assert_eq!(
+        control_of(&json!({"kind": "purge"})).unwrap(),
+        Control::Purge
+    );
     assert!(control_of(&json!({"kind": "x"})).is_err());
     assert!(control_of(&json!({"kind": "timeout"})).is_err());
     assert!(control_of(

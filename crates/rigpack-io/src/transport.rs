@@ -103,6 +103,9 @@ pub enum Control {
     Timeout(Millis),
     /// Reset the device (packet transports only).
     Reset,
+    /// Discard the received input. Nothing is sent. The session core receives and keeps the pending bytes first
+    /// (a drain), so nothing is discarded unseen.
+    Purge,
 }
 
 impl Control {
@@ -113,6 +116,7 @@ impl Control {
             Control::ModemLines { .. } => "modem",
             Control::Timeout(_) => "timeout",
             Control::Reset => "reset",
+            Control::Purge => "purge",
         }
     }
 }

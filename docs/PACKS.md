@@ -468,6 +468,33 @@ the protocol. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming `
 
 The schema refuses an address outside the IN range. toypacket declares a made-up 0x83 (decimal 131), marked as a guess.
 
+### Purge and port reset (schema 0.3.8, ADR 0032)
+
+`protocol.schema.json` 0.3.8 is an additive step of 0.3.7: every 0.3.x dictionary stays valid. A sequence may carry an
+optional `purge` declaration for a serial line: `after_open`, `after_rate_change` and `before_send` (booleans, default
+false), `window_ms` (integer 1 to 1000), an optional `reset` with `settle_ms` (integer 1 to 10000), and the usual
+`evidence`, `source` and `doc`. A sequence without `purge` runs exactly as before. The session core carries out a purge
+as a drain (it receives until nothing arrives or `window_ms` has passed, and the bytes never reach the machine) followed
+by the typed `purge` control, which clears the serial input buffer and sends nothing. `after_open` runs at the start of
+each session on its link (also after a reopen), after the initial line settings and before the first frame;
+`after_rate_change` runs after the line setting that follows an accepted rate-change answer; `before_send` runs before
+every frame. A `reset` toggles the modem lines off and on through the existing control and then waits `settle_ms`
+before any purge and before the first frame. A purge, a drain and a reset send no frame and gate nothing, and the
+discarded bytes are kept in the session end and in a capture (as received events before the purge control). The Rust
+loader (`rigpack-proto`) refuses, naming the sequence:
+
+- a `purge` member in a dictionary whose `schema_version` is below 0.3.8 (the message names 0.3.8);
+- a `purge` on a `packet` sequence;
+- a `purge` in a protocol without a serial `transport`;
+- `after_rate_change` on a sequence whose steps do not include the protocol's `rate_change` step;
+- a `purge` with none of `after_open`, `after_rate_change`, `before_send` or `reset`.
+
+The schema refuses a `window_ms` or `settle_ms` outside its bounds. A machine returns the declaration of its sequence
+from `Machine::purge`. toyclone declares the sequence `clone_read_purge` (the same steps as `clone_read`) with made-up
+values, marked as a guess: `after_open`, a drain window of 20 ms and a reset that settles for 40 ms. Its fake radio can
+send made-up stray bytes when the line opens (`FakeRadio::with_stray_bytes`), and the generated scenario
+`conformance/toyclone/purge/stray_bytes.json` replays that session.
+
 ### Port rules and flow control (schema 0.3.5, ADR 0031)
 
 `protocol.schema.json` 0.3.5 is an additive step of 0.3.4: every 0.3.x dictionary stays valid. It adds two optional

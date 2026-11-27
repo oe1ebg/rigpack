@@ -4,6 +4,7 @@ use crate::action::{Action, Failure, Millis, Outcome, Reason, TransportSettings}
 use crate::error::{ProtoError, Result};
 use crate::framer::{framer_for, Framer};
 use crate::plan::{FramingDef, Protocol};
+use crate::purge::PurgeDecl;
 
 /// A sans-IO protocol machine: events in, [`Action`]s out. Nothing in it opens a port, sleeps or reads a clock; the
 /// caller owns the transport and the timers and passes the time in (`now`, milliseconds on its monotonic clock).
@@ -22,6 +23,11 @@ pub trait Machine {
     fn tick(&mut self, now: Millis) -> Vec<Action>;
     /// The radio is gone. Ends the run with `disconnected`.
     fn disconnected(&mut self) -> Vec<Action>;
+    /// Where the session core purges stray serial input around this run (schema 0.3.8). The default is none: the run
+    /// has no purge point, and a purge never changes the frames the machine sends.
+    fn purge(&self) -> Option<PurgeDecl> {
+        None
+    }
 }
 
 /// Why a hook refused an answer.
@@ -76,6 +82,10 @@ pub trait Flow {
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>);
     /// A complete answer frame arrived for the step in force.
     fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>);
+    /// The purge declaration of the sequence the machine runs (schema 0.3.8); none by default.
+    fn purge_decl(&self) -> Option<PurgeDecl> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -197,6 +207,10 @@ impl Core {
 }
 
 impl<T: Flow> Machine for T {
+    fn purge(&self) -> Option<PurgeDecl> {
+        self.purge_decl()
+    }
+
     fn start(&mut self, now: Millis) -> Vec<Action> {
         let mut out = Vec::new();
         let c = self.core();

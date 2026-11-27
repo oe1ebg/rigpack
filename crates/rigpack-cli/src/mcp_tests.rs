@@ -194,7 +194,7 @@ impl Counted {
                     json!({"name": "PORT3"}),
                 ])
             }),
-            stream: Box::new(move |_, _| {
+            stream: Box::new(move |_, _, _| {
                 opens.set(opens.get() + 1);
                 Box::new(FakeOpener::new(Vec::new()))
             }),

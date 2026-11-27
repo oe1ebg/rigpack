@@ -552,6 +552,49 @@ mod protocol {
     }
 
     #[test]
+    fn the_purge_sequence_declares_made_up_purge_values_and_the_others_declare_none() {
+        use crate::proto::clone_read_purge;
+        use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
+        let p = protocol();
+        let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
+        assert_eq!(spec["schema_version"], "0.3.8");
+        let want = PurgeDecl {
+            after_open: true,
+            after_rate_change: false,
+            before_send: false,
+            window_ms: 20,
+            reset: Some(ResetDecl { settle_ms: 40 }),
+        };
+        let q = p
+            .sequence(
+                "clone_read_purge",
+                rigpack_proto::plan::SequenceKind::BlockClone,
+            )
+            .unwrap();
+        assert_eq!(q.purge, Some(want));
+        assert_eq!(clone_read_purge().unwrap().purge(), Some(want));
+        assert_eq!(clone_read().unwrap().purge(), None);
+        for key in [
+            "clone_read",
+            "clone_write",
+            "probe",
+            "clone_read_rate",
+            "clone_write_rate",
+        ] {
+            let q = p
+                .sequence(key, rigpack_proto::plan::SequenceKind::BlockClone)
+                .unwrap();
+            assert_eq!(q.purge, None, "{key}");
+        }
+        for key in ["live_get", "live_set"] {
+            let q = p
+                .sequence(key, rigpack_proto::plan::SequenceKind::LiveMemory)
+                .unwrap();
+            assert_eq!(q.purge, None, "{key}");
+        }
+    }
+
+    #[test]
     fn the_constructors_refuse_a_wrong_request() {
         assert!(clone_read().is_ok());
         assert!(clone_write(approved(&[0; 1734], vec![0; 1734])).is_ok());
@@ -1149,6 +1192,23 @@ mod driver_pack {
         let mut v = base.to_vec();
         v[200] = 0x42;
         v
+    }
+
+    #[test]
+    fn the_fake_radio_sends_stray_bytes_on_open_only_when_told_to() {
+        let mut plain = FakeRadio::new(super::blank(b"TC1A"));
+        assert!(plain.open_bytes().is_empty());
+        let mut noisy = FakeRadio::new(super::blank(b"TC1A")).with_stray_bytes(&[0xde, 0xad]);
+        assert_eq!(noisy.open_bytes(), vec![0xde, 0xad]);
+        assert!(noisy.open_bytes().is_empty(), "once per open");
+        assert!(noisy.reopen());
+        assert_eq!(noisy.open_bytes(), vec![0xde, 0xad], "again after a reopen");
+        let mut none = FakeRadio::new(super::blank(b"TC1A")).with_stray_bytes(&[]);
+        assert!(none.open_bytes().is_empty());
+        // the stray bytes do not change any answer
+        let mut a = FakeRadio::new(super::blank(b"TC1A")).with_stray_bytes(&[1]);
+        let mut b = FakeRadio::new(super::blank(b"TC1A"));
+        assert_eq!(a.answer(b"TC?\r\n"), b.answer(b"TC?\r\n"));
     }
 
     #[test]

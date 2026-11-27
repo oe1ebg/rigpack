@@ -7,7 +7,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
-use rigpack_proto::{GatedFrame, Millis, Parity, TransportSettings};
+use rigpack_proto::{FlowControl, GatedFrame, Millis, Parity, TransportSettings};
 use serialport::{DataBits, SerialPort, StopBits};
 
 use crate::error::{IoError, Result};
@@ -33,6 +33,15 @@ fn os_error(operation: &str, e: serialport::Error) -> IoError {
 impl SerialTransport {
     /// Open `path` with the line settings.
     pub fn open(path: &str, settings: &TransportSettings) -> Result<SerialTransport> {
+        SerialTransport::open_with_flow(path, settings, FlowControl::None)
+    }
+
+    /// Open `path` with the line settings and the flow control, which is set after the line settings.
+    pub fn open_with_flow(
+        path: &str,
+        settings: &TransportSettings,
+        flow: FlowControl,
+    ) -> Result<SerialTransport> {
         let port = serialport::new(path, settings.rate)
             .timeout(Duration::from_millis(DEFAULT_READ_TIMEOUT_MS))
             .open()
@@ -40,8 +49,25 @@ impl SerialTransport {
                 operation: format!("open {path}"),
                 source: e.into(),
             })?;
+        SerialTransport::configured(port, settings, flow)
+    }
+
+    /// Wrap an open port: apply the line settings, then the flow control.
+    pub(crate) fn configured(
+        port: Box<dyn SerialPort>,
+        settings: &TransportSettings,
+        flow: FlowControl,
+    ) -> Result<SerialTransport> {
         let mut t = SerialTransport::from_port(port);
         t.apply(Control::Line(settings.clone()))?;
+        let flow = match flow {
+            FlowControl::None => serialport::FlowControl::None,
+            FlowControl::Software => serialport::FlowControl::Software,
+            FlowControl::Hardware => serialport::FlowControl::Hardware,
+        };
+        t.port
+            .set_flow_control(flow)
+            .map_err(|e| os_error("set flow control", e))?;
         Ok(t)
     }
 
@@ -143,6 +169,10 @@ impl StreamTransport for SerialTransport {
                     .map_err(|e| os_error("set timeout", e))
             }
             Control::Reset => Err(IoError::Unsupported("reset on a stream transport".into())),
+            Control::Purge => self
+                .port
+                .clear(serialport::ClearBuffer::Input)
+                .map_err(|e| os_error("purge input", e)),
         }
     }
 }
@@ -152,21 +182,28 @@ impl StreamTransport for SerialTransport {
 pub struct SerialOpener {
     path: String,
     settings: TransportSettings,
+    flow: FlowControl,
 }
 
 impl SerialOpener {
-    /// An opener of `path` with the line settings.
+    /// An opener of `path` with the line settings and no flow control.
     pub fn new(path: &str, settings: TransportSettings) -> SerialOpener {
+        SerialOpener::with_flow(path, settings, FlowControl::None)
+    }
+
+    /// An opener of `path` with the line settings and the flow control the pack declares.
+    pub fn with_flow(path: &str, settings: TransportSettings, flow: FlowControl) -> SerialOpener {
         SerialOpener {
             path: path.to_string(),
             settings,
+            flow,
         }
     }
 }
 
 impl Opener for SerialOpener {
     fn open(&mut self) -> Result<Box<dyn StreamTransport>> {
-        let t = SerialTransport::open(&self.path, &self.settings)?;
+        let t = SerialTransport::open_with_flow(&self.path, &self.settings, self.flow)?;
         Ok(Box::new(t))
     }
 }

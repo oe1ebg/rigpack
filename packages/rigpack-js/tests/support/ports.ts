@@ -8,6 +8,7 @@ type Cb = (error?: Error | null) => void;
 export class FakeSerialPort {
   readonly written: Uint8Array[] = [];
   readonly updates: number[] = [];
+  flushes = 0;
   readonly signals: { dtr?: boolean; rts?: boolean }[] = [];
   options: NodeSerialPortOptions | null = null;
   opened = 0;
@@ -44,6 +45,10 @@ export class FakeSerialPort {
         cb();
       }
       drain(cb: Cb): void {
+        cb();
+      }
+      flush(cb: Cb): void {
+        fake.flushes += 1;
         cb();
       }
       update(o: { baudRate: number }, cb: Cb): void {

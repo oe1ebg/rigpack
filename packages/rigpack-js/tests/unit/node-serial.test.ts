@@ -32,6 +32,17 @@ describe('the Node serial transport', () => {
     await expect(t.send(issueFrame(new Uint8Array([1])))).rejects.toMatchObject({ reason: 'io' });
   });
 
+  it('applies a purge as an input flush and writes nothing', async () => {
+    const port = new FakeSerialPort();
+    const t = await open(port);
+    port.emit([1, 2, 3]);
+    await t.apply({ kind: 'purge' });
+    expect(port.flushes).toBe(1);
+    expect(port.written).toEqual([]);
+    // what was buffered before the purge is gone: nothing arrives by the deadline
+    await expect(t.receive(t.now() + 1)).rejects.toMatchObject({ reason: 'timeout' });
+  });
+
   it('applies a rate change and the modem lines, and refuses what a port cannot do', async () => {
     const port = new FakeSerialPort();
     const t = await open(port);

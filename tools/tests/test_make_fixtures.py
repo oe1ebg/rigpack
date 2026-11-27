@@ -409,11 +409,41 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
 def test_every_driver_transcript_follows_the_transcript_schema(files):
     import jsonschema
     schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
-    assert schema['x-schema-version'] == '0.1.0'
+    assert schema['x-schema-version'] == '0.1.1'
     docs = driver_docs(files)
     for sessions in docs.values():
         for _, d in sessions:
             jsonschema.validate(d, schema)
+
+
+def test_the_purge_scenario_follows_the_transcript_schema_and_holds_the_stray_bytes(files):
+    import jsonschema
+    schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
+    doc = json.loads(files['toyclone/purge/stray_bytes.json'])
+    jsonschema.validate(doc, schema)
+    assert doc['schema_version'] == '0.1.1'
+    events = doc['events']
+    stray = mf.PURGE_STRAY.hex()
+    first_send = next(i for i, e in enumerate(events) if 'send' in e)
+    before = events[:first_send]
+    # the reset's two modem controls, the line, the stray bytes, then one purge control, all before the first frame
+    assert before[0] == {'control': {'kind': 'modem', 'dtr': False, 'rts': False}}
+    assert before[1] == {'control': {'kind': 'modem', 'dtr': True, 'rts': True}}
+    assert before[2] == {'control': mf.DRIVER_LINE}
+    assert [e['recv'] for e in before if 'recv' in e] == [stray]
+    assert [e for e in before if 'control' in e and e['control']['kind'] == 'purge'] == [
+        {'control': {'kind': 'purge'}}]
+    assert before.index({'control': {'kind': 'purge'}}) > [i for i, e in enumerate(before) if 'recv' in e][0]
+    assert events[first_send] == {'send': mf.IDENT_REQ.hex()}
+    assert doc['purge']['discarded'] == [stray]
+    assert doc['purge']['sequence'] == 'clone_read_purge' and doc['purge']['settle_ms'] == 40
+    # the rest is the ordinary clone read of the recorded radio
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    assert blocks_of(events[first_send:]) == basic
+    # the plain driver scenarios are not touched: no purge control in any of them
+    for rel, data in files.items():
+        if rel.startswith('toyclone/driver/'):
+            assert b'"purge"' not in data
 
 
 def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
