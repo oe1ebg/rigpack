@@ -209,6 +209,19 @@ pub fn command_describe(id: &str, frame: &str) -> Result<JsValue, JsValue> {
     plain(&run(api::command_describe(id, frame))?)
 }
 
+/// `ports` is a list of plain objects (`name` and the optional `kind`, `usb_vendor`, `usb_product`, `description`).
+#[wasm_bindgen(js_name = classifyPorts)]
+pub fn classify_ports(ports: JsValue) -> Result<JsValue, JsValue> {
+    let ports = value_of(ports, "ports")?;
+    plain(&run(api::classify_ports(&ports))?)
+}
+
+/// `id` only selects one of the packs compiled in; the settings are the pack's own.
+#[wasm_bindgen(js_name = linkSettings)]
+pub fn link_settings(id: &str) -> Result<JsValue, JsValue> {
+    plain(&run(api::link_settings(id))?)
+}
+
 #[wasm_bindgen]
 pub fn diff(old: &[u8], new: &[u8]) -> Result<JsValue, JsValue> {
     plain(&run(api::diff(old, new))?)

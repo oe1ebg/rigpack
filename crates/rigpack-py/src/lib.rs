@@ -47,6 +47,8 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         api::dict_search,
         api::spec_version,
         api::command_describe,
+        api::classify_ports,
+        api::link_settings,
         api::document_to_yaml_text,
         api::document_from_yaml_text,
         radio::ports,

@@ -1,0 +1,21 @@
+{
+ "call": {
+  "args": [
+   []
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "unclassified"
+ ],
+ "description": "An empty list of ports gives an empty list.",
+ "expect": {
+  "kind": "result",
+  "result": []
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "ports_empty_list",
+ "schema_version": "0.1.0"
+}

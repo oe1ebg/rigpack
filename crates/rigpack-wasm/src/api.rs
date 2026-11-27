@@ -309,6 +309,27 @@ pub fn command_describe(pack: &str, frame: &str) -> Result<Value> {
     )?)
 }
 
+fn link_packs() -> Result<Vec<rigpack_proto::LinkPack<'static>>> {
+    Ok(kit()?
+        .packs()
+        .iter()
+        .map(|p| rigpack_proto::LinkPack {
+            id: p.id(),
+            spec: p.spec(),
+        })
+        .collect())
+}
+
+/// The class of each described serial port under the port rules of the packs compiled in.
+pub fn classify_ports(ports: &Value) -> Result<Value> {
+    Ok(rigpack_proto::classify_ports(&link_packs()?, ports)?)
+}
+
+/// The serial settings of the pack `pack`.
+pub fn link_settings(pack: &str) -> Result<Value> {
+    Ok(rigpack_proto::link_settings(&link_packs()?, pack)?)
+}
+
 /// The differences of two files.
 pub fn diff(old: &[u8], new: &[u8]) -> Result<Value> {
     let kit = kit()?;

@@ -188,7 +188,11 @@ impl Counted {
         let io = RadioIo {
             list_ports: Box::new(move || {
                 listed.set(listed.get() + 1);
-                Ok(vec!["PORT1".to_owned(), "PORT2".to_owned()])
+                Ok(vec![
+                    json!({"name": "PORT1", "usb_vendor": "f00d", "usb_product": "beef"}),
+                    json!({"name": "PORT2", "usb_vendor": "F00D", "usb_product": "BEEF"}),
+                    json!({"name": "PORT3"}),
+                ])
             }),
             stream: Box::new(move |_, _| {
                 opens.set(opens.get() + 1);
@@ -746,9 +750,14 @@ fn the_port_list_comes_from_the_lent_io() {
     };
     let v = call(&mut ctx, &tools, "radio_list_ports", &args(json!({}))).unwrap();
     let ports = v["ports"].as_array().unwrap();
-    assert_eq!(ports.len(), 2);
+    assert_eq!(ports.len(), 3);
     assert_eq!(ports[0]["name"], "PORT1");
-    assert_eq!(ports[0]["kind"], "unclassified");
+    assert_eq!(ports[0]["class"], "programming");
+    assert_eq!(ports[0]["offered"], true);
+    assert_eq!(ports[0]["packs"], json!(["toyclone"]));
+    assert_eq!(ports[2]["class"], "unclassified");
+    assert_eq!(ports[2]["offered"], false);
+    assert!(!v.to_string().contains("f00d") && !v.to_string().contains("beef"));
     assert_eq!(c.listed.get(), 1);
     assert_eq!(c.opens.get(), 0);
 }

@@ -1,0 +1,34 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "kind": "pci",
+     "name": "plain-port"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "unclassified"
+ ],
+ "description": "A port that no rule matches is unclassified, not offered, with no pack.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "unclassified",
+    "name": "plain-port",
+    "offered": false,
+    "packs": [],
+    "reason": "no pack has a rule for this port"
+   }
+  ]
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "ports_unclassified",
+ "schema_version": "0.1.0"
+}

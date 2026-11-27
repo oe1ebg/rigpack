@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.4",
+ "schema_version": "0.3.5",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -7,12 +7,28 @@
   "parity": "even",
   "stop_bits": 1,
   "inter_frame_ms": 10,
+  "flow_control": "none",
   "evidence": "?",
   "source": [
    "capture"
   ],
   "doc": "Made-up synthetic data of the toyclone pack; it describes no real radio. Serial settings of the toy clone cable."
  },
+ "ports": [
+  {
+   "match": {
+    "usb_vendor": "f00d",
+    "usb_product": "beef"
+   },
+   "class": "programming",
+   "reason": "the made-up USB serial adapter of the toy clone cable",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made-up synthetic data of the toyclone pack; it describes no real adapter."
+  }
+ ],
  "rate_search": {
   "rates": [
    19200,

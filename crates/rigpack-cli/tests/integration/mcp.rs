@@ -15,7 +15,10 @@ use rigpack_cli::RadioIo;
 use rigpack_conformance::assert_result;
 use rigpack_pack_toypacket::driver::identity as tp_identity;
 
-use crate::common::{cli, conformance, files, s, scenario, transcripts, Dir, Rig, PACKS, PRODUCT};
+use crate::common::{
+    cli, conformance, excluded_port, files, plain_port, programming_port, s, scenario, transcripts,
+    Dir, Rig, PACKS, PRODUCT,
+};
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
@@ -518,13 +521,64 @@ fn a_tool_that_writes_a_document_refuses_an_existing_output_without_force() {
 // ---- the radio tools ---------------------------------------------------------------------------------------------------
 
 #[test]
+fn radio_identify_without_a_port_uses_the_one_programming_port_and_refuses_several() {
+    let mut rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    rig.ports = vec![plain_port("/dev/x"), programming_port("/dev/pick")];
+    let e = session(&rig, &[], |c| {
+        let v = c.ok("radio_identify", json!({"radio": "toyclone"}));
+        assert_result(MCP_SCHEMA, Some("radio_identify"), &v, "identify");
+        assert_eq!(c.opened(), 1);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(rig.asked.borrow().as_slice(), ["/dev/pick"]);
+    let mut rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    rig.ports = vec![programming_port("/dev/a"), programming_port("/dev/b")];
+    let e = session(&rig, &[], |c| {
+        let t = c.err("radio_identify", json!({"radio": "toyclone"}));
+        assert!(t.contains("2 programming"), "{t}");
+        assert_eq!(c.opened(), 0);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(rig.asked.borrow().is_empty());
+}
+
+#[test]
+fn the_write_tools_need_an_explicit_port_even_with_one_programming_port() {
+    let backup = Dir::new("mcp-write-noport");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let mut rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    rig.ports = vec![programming_port("/dev/only")];
+    let image = path_of_image("toyclone");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let t = c.err("radio_write_plan", json!({"file": image}));
+        assert!(t.contains("port"), "{t}");
+        assert_eq!(c.opened(), 0);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(rig.asked.borrow().is_empty());
+    assert!(rig.sent().is_empty());
+}
+
+fn path_of_image(pack: &str) -> String {
+    let doc = &scenario(pack, "success")[0].0;
+    conformance(doc["driver"]["image"].as_str().unwrap())
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
 fn radio_list_ports_and_radio_read_go_through_the_cli_on_the_fakes() {
     let d = Dir::new("mcp-read");
     let mut rig = Rig::new(
         transcripts("toyclone", "success")[..1].to_vec(),
         transcripts("toypacket", "success")[..1].to_vec(),
     );
-    rig.ports = vec!["/dev/fake".to_owned()];
+    rig.ports = vec![
+        programming_port("/dev/fake"),
+        excluded_port("toy-modem1"),
+        plain_port("/dev/c"),
+    ];
     let tp_model =
         tp_identity(&std::fs::read(conformance("toypacket/proto/radio_normal.tpimg")).unwrap())
             .unwrap()
@@ -534,6 +588,17 @@ fn radio_list_ports_and_radio_read_go_through_the_cli_on_the_fakes() {
         let ports = c.ok("radio_list_ports", json!({}));
         assert_result(MCP_SCHEMA, Some("radio_list_ports"), &ports, "ports");
         assert_eq!(ports["ports"][0]["name"], "/dev/fake");
+        assert_eq!(ports["ports"].as_array().unwrap().len(), 3);
+        let classes: Vec<&str> = ports["ports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["class"].as_str().unwrap())
+            .collect();
+        assert_eq!(classes, ["programming", "excluded", "unclassified"]);
+        for id in ["f00d", "beef", "0001", "0002", "Toy Modem"] {
+            assert!(!ports.to_string().contains(id), "{id}");
+        }
         let none = c.err(
             "radio_read",
             json!({"radio": "nope", "model": "m", "output": "/nonexistent/out"}),

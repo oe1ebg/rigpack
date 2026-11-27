@@ -349,7 +349,7 @@ fn every_driver_error_code_has_its_exit_code() {
 }
 
 /// A radio side with a port list and no transport: every opener would be a failure of the test.
-fn dead_io(ports: Result<Vec<String>, String>) -> crate::RadioIo {
+fn dead_io(ports: Result<Vec<Value>, String>) -> crate::RadioIo {
     struct Never;
     impl rigpack_io::Clock for Never {
         fn sleep(&mut self, _ms: u64) {}
@@ -368,22 +368,55 @@ fn dead_io(ports: Result<Vec<String>, String>) -> crate::RadioIo {
 }
 
 #[test]
-fn ports_prints_one_row_per_port_and_reports_a_failing_lister() {
+fn ports_lists_the_offered_ports_and_with_all_every_port_without_a_usb_id() {
+    let found = || {
+        Ok(vec![
+            json!({"name": "a", "usb_vendor": "f00d", "usb_product": "beef"}),
+            json!({"name": "b", "description": "no rule"}),
+            json!({"name": "c", "usb_vendor": "0001", "usb_product": "0002"}),
+        ])
+    };
+    let run = |extra: &[&str]| {
+        let mut args: Vec<String> = ["toykit", "ports"].iter().map(|s| s.to_string()).collect();
+        args.extend(extra.iter().map(|s| s.to_string()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::run_with(&PRODUCT, &args, &mut dead_io(found()), &mut out, &mut err);
+        assert_eq!(code, OK);
+        String::from_utf8(out).unwrap()
+    };
+    let text = run(&["--json"]);
+    assert_eq!(text.lines().count(), 1);
+    let row: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(row["port"], "a");
+    assert_eq!(row["class"], "programming");
+    assert_eq!(row["offered"], true);
+    assert_eq!(row["packs"], json!(["toyclone"]));
+    assert_eq!(row.as_object().unwrap().len(), 5);
+    let all = run(&["--json", "--all"]);
+    assert_eq!(all.lines().count(), 3);
+    let second: Value = serde_json::from_str(all.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(second["class"], "unclassified");
+    assert_eq!(second["offered"], false);
+    let plain = run(&["--all"]);
+    assert_eq!(plain.lines().count(), 3);
+    assert!(plain
+        .lines()
+        .next()
+        .unwrap()
+        .starts_with("a\tprogramming\t"));
+    for t in [&text, &all, &plain] {
+        for id in ["f00d", "beef", "0001", "0002"] {
+            assert!(!t.contains(id), "{t}");
+        }
+    }
+}
+
+#[test]
+fn a_failing_lister_fails_ports() {
     let args: Vec<String> = ["toykit", "ports", "--json"]
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let ports = Ok(vec!["a".to_string(), "b".to_string()]);
-    let code = crate::run_with(&PRODUCT, &args, &mut dead_io(ports), &mut out, &mut err);
-    assert_eq!(code, OK);
-    let text = String::from_utf8(out).unwrap();
-    assert_eq!(text.lines().count(), 2);
-    let row: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
-    assert_eq!(
-        row,
-        json!({"port": "a", "class": "unclassified", "reason": "no pack classifies ports yet"})
-    );
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = crate::run_with(
         &PRODUCT,

@@ -120,3 +120,17 @@ def lookup_cases_in_manifest() -> List[Tuple[str, str]]:
         if len(parts) == 3 and parts[1] == "lookup" and parts[0] in PACKS and parts[2].endswith(".json"):
             found.append((parts[0], parts[2][: -len(".json")]))
     return sorted(found)
+
+
+def port_cases() -> List[Tuple[str, str]]:
+    """(pack, name) of every port case (`<pack>/ports/<case>.json`), from the directories."""
+    return [(pack, p.stem) for pack in PACKS for p in sorted((CORPUS / pack / "ports").glob("*.json"))]
+
+
+def port_cases_in_manifest() -> List[Tuple[str, str]]:
+    found = []
+    for key in manifest():
+        parts = key.split("/")
+        if len(parts) == 3 and parts[1] == "ports" and parts[0] in PACKS and parts[2].endswith(".json"):
+            found.append((parts[0], parts[2][: -len(".json")]))
+    return sorted(found)

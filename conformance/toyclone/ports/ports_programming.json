@@ -1,0 +1,40 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "kind": "usb",
+     "name": "toy-port0",
+     "usb_product": "beef",
+     "usb_vendor": "F00D"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "class-programming",
+  "offered"
+ ],
+ "description": "The ids of the toyclone rule, in capitals, class the port as programming, offered.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "programming",
+    "name": "toy-port0",
+    "offered": true,
+    "packs": [
+     "toyclone"
+    ],
+    "reason": "the made-up USB serial adapter of the toy clone cable"
+   }
+  ]
+ },
+ "kit": [
+  "toyclone",
+  "toypacket"
+ ],
+ "name": "ports_programming",
+ "schema_version": "0.1.0"
+}

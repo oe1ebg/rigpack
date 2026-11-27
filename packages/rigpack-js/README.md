@@ -30,6 +30,8 @@ import { detect, check, exportDocument, build, convert, diff, dump, regions, inf
 | `dictLookup(key, { limit, pack })` | the dictionary entries whose key or identifier is `key` (`limit` 1 to 200, default 50) |
 | `dictSearch(query, { limit, pack })` | the entries that contain every word of the query |
 | `specVersion()` | the versions of the kit, its schemas and the packs |
+| `classifyPorts(ports)` | the class of each described serial port (`programming`, `candidate`, `excluded`, `unclassified`) under the packs' port rules; no USB id in the result |
+| `linkSettings(pack)` | the serial settings of a pack's link (`unsupported` for a pack without a serial transport) |
 | `commandDescribe(pack, frame)` | what a command key or a hex frame means, with the read and write gate verdicts (empty session) |
 
 Required arguments are positional; optional ones are properties of a trailing options object. An unknown option name or an

@@ -662,8 +662,8 @@
    "size": 347
   },
   "toyclone/lookup/search_limit_clamp.json": {
-   "sha256": "6124093fb79cb26800ca899dd915774100fb29a039845a748310d6a26166c6d7",
-   "size": 9306
+   "sha256": "4f5bd3b999cf6916ffae79c19ee47c367a129a7a80b3c5e68d68acbce05cf359",
+   "size": 9489
   },
   "toyclone/lookup/search_no_words.json": {
    "sha256": "93e45db12237a8f8adc5ade325ba46cc9f0d375902ebc6eebcce8a0e93dbbb87",
@@ -678,8 +678,8 @@
    "size": 634
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "6060bdd51b6b8b590a4f5ec016a5ab2e9b413de9d37e89850c9a162f2553a148",
-   "size": 1697
+   "sha256": "cf34660a93221587486a142053ddacb937e53f9980049a74c471d3f0bb6439ec",
+   "size": 1735
   },
   "toyclone/normalisation/step_above.json": {
    "sha256": "3074a171d72b1ee2a5fabed9a13bda379bc3463436f4c0cd1fc5f994099b0408",
@@ -696,6 +696,26 @@
   "toyclone/normalisation/step_tie.json": {
    "sha256": "b0d6b61dfd874206d0ccffdaa26c505c55345910c9c496a3c791adcd46666b70",
    "size": 334
+  },
+  "toyclone/ports/link_settings_toyclone.json": {
+   "sha256": "5bb2bf0a4491944b25527676b0d17e8f181b18280fdd9cd7ac092291c332fec4",
+   "size": 595
+  },
+  "toyclone/ports/ports_first_pack_wins.json": {
+   "sha256": "bb045eff83ac8b19c59a8b721edae50562dad7f8c65a81268b5ba61248e7af0e",
+   "size": 722
+  },
+  "toyclone/ports/ports_keep_the_input_order.json": {
+   "sha256": "fe98de354d4e673d8d78bc8a6f5ee8d97d8138d4f0a417638fff460cd0dd8b07",
+   "size": 1173
+  },
+  "toyclone/ports/ports_programming.json": {
+   "sha256": "d11409720cac40b76a1f6afde45e59f9e880846a12f27f0b4de6756bfe5c69ec",
+   "size": 683
+  },
+  "toyclone/ports/ports_vendor_alone_is_not_enough.json": {
+   "sha256": "be84c894293396fee225396ac3288e39a31e0447aeea954806f8e8a24032f14a",
+   "size": 576
   },
   "toyclone/proto/clone_read.json": {
    "sha256": "56e90e03cedfd0c4373124122922c0ae1ecbcd991668e221bfacf67982bbf459",
@@ -1650,8 +1670,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "4f9626500cbc48f63ed8915c62aece64b5a545254414f6b1e9fc8c29e3ab86f9",
-   "size": 10567
+   "sha256": "65a2025e8407e9f324f81ea0bcb7114f645c7397ae1a4087f75a8af656c0594e",
+   "size": 10749
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -1666,8 +1686,44 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "98de2edc3ef2bcc894e3b6d005bff1642c3c360212fbfa607af3dcd3252bac33",
-   "size": 1700
+   "sha256": "a05d320b2129e72843c015b5e228dee22f07e4309c15b9c17ae27e6459151bdd",
+   "size": 1738
+  },
+  "toypacket/ports/link_settings_unknown_pack.json": {
+   "sha256": "fffc2ae7355033987c0cee515d099243b835d6c316bf852fcf83cd64b1c07503",
+   "size": 321
+  },
+  "toypacket/ports/link_settings_unsupported.json": {
+   "sha256": "8efd8e9ab5c7e479b7b03f0ec41adf572609db5b1fed93492234b22b3ec2792e",
+   "size": 337
+  },
+  "toypacket/ports/ports_empty_list.json": {
+   "sha256": "0c4a75f9fcbc7897044579465f3956b5df9697f5626118f77bd54830ecc6584f",
+   "size": 300
+  },
+  "toypacket/ports/ports_empty_name.json": {
+   "sha256": "7a5112c00d16ccc67101d2caf87382808c8e7b7ff7370fc089bdcb1003a41057",
+   "size": 336
+  },
+  "toypacket/ports/ports_excluded.json": {
+   "sha256": "01e1559c8a168d9006d6373c2d6ed75d156c06dbad05741b4518834a402bddfc",
+   "size": 638
+  },
+  "toypacket/ports/ports_malformed_vendor.json": {
+   "sha256": "83377a4a4a2b00f3d4369d132834caf3339896188c10dd98d341dc8ccadc4e96",
+   "size": 384
+  },
+  "toypacket/ports/ports_name_alone_is_not_enough.json": {
+   "sha256": "fbba687689f4d14630bb74ddcd0b8c856e44fa36665ded48a85b026700470fe4",
+   "size": 526
+  },
+  "toypacket/ports/ports_not_a_list.json": {
+   "sha256": "2f7226b2f4c570abec6aaede59683af57b6206fc59a9323b7926be1a4c497373",
+   "size": 329
+  },
+  "toypacket/ports/ports_unclassified.json": {
+   "sha256": "6dbc2b5b1818008b60d3311d7f341071e6387604c6cee919a2972d31022f7085",
+   "size": 548
   },
   "toypacket/proto/error_checksum.json": {
    "sha256": "cd41f106fad1302f3a9cef994930256fd5b610b2355ff534f5b5df6186f70832",

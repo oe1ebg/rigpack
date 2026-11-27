@@ -1,0 +1,23 @@
+{
+ "call": {
+  "args": [
+   {
+    "name": "x"
+   }
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "request-error"
+ ],
+ "description": "Ports that are not a list are a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "ports_not_a_list",
+ "schema_version": "0.1.0"
+}

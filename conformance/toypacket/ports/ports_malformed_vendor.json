@@ -1,0 +1,26 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "name": "x",
+     "usb_vendor": "12"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "request-error"
+ ],
+ "description": "A usb_vendor that is not 4 hex digits is a request error.",
+ "expect": {
+  "error": "request",
+  "kind": "error"
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "ports_malformed_vendor",
+ "schema_version": "0.1.0"
+}

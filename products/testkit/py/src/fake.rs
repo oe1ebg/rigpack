@@ -49,7 +49,7 @@ impl PacketOpener for SharedPacket {
 struct Rig {
     stream: Rc<RefCell<FakeOpener>>,
     packet: Rc<RefCell<FakePacketOpener>>,
-    ports: Vec<String>,
+    ports: Vec<Value>,
     data_base: Option<PathBuf>,
     listed: Rc<Cell<usize>>,
 }
@@ -79,7 +79,7 @@ impl Rig {
         stream: Option<Vec<PathBuf>>,
         packet: Option<Vec<PathBuf>>,
         data_base: Option<PathBuf>,
-        ports: Vec<String>,
+        ports: Vec<Value>,
     ) -> PyResult<Rig> {
         Ok(Rig {
             stream: Rc::new(RefCell::new(FakeOpener::new(transcripts(py, stream)?))),
@@ -162,12 +162,29 @@ impl Rig {
     }
 }
 
-/// The ports the fake lister reports.
+/// The ports the fake lister reports: `names` (plain names) and `described` (dicts of text values: `name`, and the
+/// optional `kind`, `usb_vendor`, `usb_product`, `description`), classified as the real `ports` does.
 #[pyfunction]
-#[pyo3(signature = (*, names=None))]
-fn ports(py: Python<'_>, names: Option<Vec<String>>) -> PyResult<Bound<'_, PyAny>> {
-    let rig = Rig::new(py, None, None, None, names.unwrap_or_default())?;
-    let r = ports_with(py, &mut rig.io());
+#[pyo3(signature = (*, names=None, described=None, include_all=false))]
+fn ports(
+    py: Python<'_>,
+    names: Option<Vec<String>>,
+    described: Option<Vec<std::collections::HashMap<String, String>>>,
+    include_all: bool,
+) -> PyResult<Bound<'_, PyAny>> {
+    let mut found: Vec<Value> = names
+        .unwrap_or_default()
+        .into_iter()
+        .map(|n| serde_json::json!({ "name": n }))
+        .collect();
+    found.extend(
+        described
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| serde_json::json!(m)),
+    );
+    let rig = Rig::new(py, None, None, None, found)?;
+    let r = ports_with(py, &mut rig.io(), include_all);
     rig.finish(py, r)
 }
 

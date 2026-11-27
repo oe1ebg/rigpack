@@ -1,0 +1,35 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "name": "toy-port1",
+     "usb_vendor": "f00d"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "unclassified"
+ ],
+ "description": "The match keys combine with AND: the vendor alone matches nothing.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "unclassified",
+    "name": "toy-port1",
+    "offered": false,
+    "packs": [],
+    "reason": "no pack has a rule for this port"
+   }
+  ]
+ },
+ "kit": [
+  "toyclone",
+  "toypacket"
+ ],
+ "name": "ports_vendor_alone_is_not_enough",
+ "schema_version": "0.1.0"
+}

@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1.2",
+  "schema_version": "0.1.3",
   "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {
@@ -213,6 +213,9 @@
       },
       "optional_keys": {
         "kind": "string",
+        "usb_vendor": "string",
+        "usb_product": "string",
+        "description": "string",
         "details": "object"
       }
     },
@@ -220,12 +223,12 @@
       "doc": "A port with the verdict about it: can it be a programming port, and is it worth offering to a user?",
       "keys": {
         "name": "string",
-        "class": "string",
+        "class": "enum:programming|candidate|excluded|unclassified",
         "offered": "bool",
-        "reason": "string"
+        "reason": "string",
+        "packs": "string[]"
       },
       "optional_keys": {
-        "packs": "string[]",
         "details": "object"
       }
     },
@@ -876,7 +879,7 @@
       "errors": [
         "request"
       ],
-      "status": "planned"
+      "status": "available"
     },
     "link_settings": {
       "doc": "The serial settings of a pack's link.",
@@ -891,9 +894,10 @@
         "type": "$LinkSettings"
       },
       "errors": [
-        "request"
+        "request",
+        "unsupported"
       ],
-      "status": "planned"
+      "status": "available"
     }
   },
   "machines": {

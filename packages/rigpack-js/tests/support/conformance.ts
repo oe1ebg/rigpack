@@ -179,3 +179,26 @@ export function lookupCasesInDirectory(): LookupCase[] {
       .sort((a, b) => a.name.localeCompare(b.name)),
   );
 }
+
+export interface PortCase {
+  pack: string;
+  name: string;
+}
+
+/** The port cases of the corpus (`<pack>/ports/<case>.json`) that the manifest lists, sorted. */
+export function portCases(): PortCase[] {
+  return manifest()
+    .map((key) => key.split('/'))
+    .filter((p) => p.length === 3 && p[1] === 'ports' && p[0] !== undefined && p[0] in PACKS && p[2]?.endsWith('.json') === true)
+    .map((p) => ({ pack: p[0] ?? '', name: (p[2] ?? '').slice(0, -'.json'.length) }));
+}
+
+/** The port cases that a directory holds, sorted (the manifest and the directory must agree). */
+export function portCasesInDirectory(): PortCase[] {
+  return Object.keys(PACKS).flatMap((pack) =>
+    readdirSync(path.join(conformanceDir, pack, 'ports'))
+      .filter((n) => n.endsWith('.json'))
+      .map((n) => ({ pack, name: n.slice(0, -'.json'.length) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
+}

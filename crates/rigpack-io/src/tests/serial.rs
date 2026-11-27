@@ -361,7 +361,63 @@ fn the_serial_opener_reports_a_missing_path_as_an_io_error() {
 }
 
 mod listing {
-    use crate::serial::{list_ports, port_names};
+    use crate::serial::{describe_ports, list_ports, port_descriptions, port_names};
+    use serde_json::json;
+
+    fn usb(name: &str, m: Option<&str>, p: Option<&str>) -> serialport::SerialPortInfo {
+        serialport::SerialPortInfo {
+            port_name: name.to_string(),
+            port_type: serialport::SerialPortType::UsbPort(serialport::UsbPortInfo {
+                vid: 0x0abc,
+                pid: 0xf00d,
+                serial_number: Some("S1".into()),
+                manufacturer: m.map(Into::into),
+                product: p.map(Into::into),
+            }),
+        }
+    }
+
+    fn typed(name: &str, t: serialport::SerialPortType) -> serialport::SerialPortInfo {
+        serialport::SerialPortInfo {
+            port_name: name.to_string(),
+            port_type: t,
+        }
+    }
+
+    #[test]
+    fn descriptions_map_every_port_type_sorted_by_name() {
+        let found = vec![
+            usb("/dev/e", Some("Toy"), Some("Cable")),
+            usb("/dev/d", None, Some("Cable")),
+            usb("/dev/c", Some("Toy"), None),
+            usb("/dev/b", None, None),
+            typed("/dev/a", serialport::SerialPortType::PciPort),
+            typed("/dev/9", serialport::SerialPortType::BluetoothPort),
+            info("/dev/8"),
+        ];
+        let got = port_descriptions(Ok(found)).unwrap();
+        let want = vec![
+            json!({"name": "/dev/8", "kind": "unknown"}),
+            json!({"name": "/dev/9", "kind": "bluetooth"}),
+            json!({"name": "/dev/a", "kind": "pci"}),
+            json!({"name": "/dev/b", "kind": "usb", "usb_vendor": "0abc", "usb_product": "f00d"}),
+            json!({"name": "/dev/c", "kind": "usb", "usb_vendor": "0abc", "usb_product": "f00d", "description": "Toy"}),
+            json!({"name": "/dev/d", "kind": "usb", "usb_vendor": "0abc", "usb_product": "f00d", "description": "Cable"}),
+            json!({"name": "/dev/e", "kind": "usb", "usb_vendor": "0abc", "usb_product": "f00d", "description": "Toy Cable"}),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_description_enumeration_error_is_the_listing_error() {
+        let e = port_descriptions(Err(serialport::Error::new(
+            serialport::ErrorKind::Unknown,
+            "no list",
+        )))
+        .unwrap_err();
+        assert!(e.to_string().contains("list ports"), "{e}");
+        let _ = describe_ports();
+    }
 
     fn info(name: &str) -> serialport::SerialPortInfo {
         serialport::SerialPortInfo {

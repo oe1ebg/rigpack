@@ -1,0 +1,64 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "name": "z-last",
+     "usb_product": "beef",
+     "usb_vendor": "f00d"
+    },
+    {
+     "description": "toy MODEM on a toy board",
+     "name": "toy-modem2"
+    },
+    {
+     "name": "a-first"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "class-programming",
+  "class-excluded",
+  "unclassified",
+  "offered"
+ ],
+ "description": "The result has the order of the input, and an unclassified port is not offered.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "programming",
+    "name": "z-last",
+    "offered": true,
+    "packs": [
+     "toyclone"
+    ],
+    "reason": "the made-up USB serial adapter of the toy clone cable"
+   },
+   {
+    "class": "excluded",
+    "name": "toy-modem2",
+    "offered": false,
+    "packs": [
+     "toypacket"
+    ],
+    "reason": "a made-up modem port that never carries a toy packet radio"
+   },
+   {
+    "class": "unclassified",
+    "name": "a-first",
+    "offered": false,
+    "packs": [],
+    "reason": "no pack has a rule for this port"
+   }
+  ]
+ },
+ "kit": [
+  "toyclone",
+  "toypacket"
+ ],
+ "name": "ports_keep_the_input_order",
+ "schema_version": "0.1.0"
+}

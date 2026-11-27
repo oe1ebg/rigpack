@@ -16,6 +16,7 @@ import type {
   ChannelsSetOptions,
   ChannelsSetResult,
   CheckOptions,
+  ClassifiedPort,
   CommandDescription,
   DictLookupOptions,
   DictLookupResult,
@@ -24,6 +25,8 @@ import type {
   DumpOptions,
   EditedFile,
   ExportDocumentOptions,
+  LinkSettings,
+  PortDescription,
   RegionInfo,
   SettingsGetOptions,
   SettingsGetResult,
@@ -393,4 +396,21 @@ export function specVersion(): SpecVersionResult {
 /** What a command key or a whole frame (lower-case hex) means in a pack, with what the read and the write gate say. */
 export function commandDescribe(pack: string, frame: string): CommandDescription {
   return guard(() => wasm.commandDescribe(textArg(pack, 'pack'), textArg(frame, 'frame')) as CommandDescription);
+}
+
+// ---- the serial link (ADR 0031, step 2) -------------------------------------------------------------------------------------
+// The class of each described serial port under the port rules of the packs compiled in, and the serial settings of a pack.
+// Pure: nothing is opened. A result carries no USB id.
+
+/** The class of each serial port (`programming`, `candidate`, `excluded` or `unclassified`), in the order of `ports`. */
+export function classifyPorts(ports: PortDescription[]): ClassifiedPort[] {
+  return guard(() => {
+    if (!Array.isArray(ports)) throw new RigpackError('request', 'ports must be a list');
+    return wasm.classifyPorts(ports) as ClassifiedPort[];
+  });
+}
+
+/** The serial settings of a pack's link. An unknown pack is `request`; a pack without a serial transport is `unsupported`. */
+export function linkSettings(pack: string): LinkSettings {
+  return guard(() => wasm.linkSettings(textArg(pack, 'pack')) as LinkSettings);
 }

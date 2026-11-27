@@ -12,6 +12,8 @@
 //! * [`edits::run`] replays the table edit cases of `conformance/<pack>/edits/` through `Kit::edit`.
 //! * [`lookup::run`] replays the lookup cases of `conformance/<pack>/lookup/` through the lookup module of rigpack-codec
 //!   (ADR 0031); [`replay_explain`] proves that `Gate::explain` and `Gate::check` give the same verdict.
+//! * [`ports::run`] replays the port cases of `conformance/<pack>/ports/` through `classify_ports` and `link_settings`
+//!   of rigpack-proto (ADR 0031 step 2).
 //! * [`api_edits::run`] replays the edit API cases of `conformance/<pack>/api_edits/` through the edit API of the
 //!   codec (`channels_set`, `channels_delete`, `settings_set`), the way a shell calls it.
 //! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
@@ -28,6 +30,7 @@ pub mod edits;
 pub mod files;
 pub mod gate;
 pub mod lookup;
+pub mod ports;
 pub mod results;
 
 pub use convert::{run_case, ConvertSummary};
@@ -40,6 +43,7 @@ pub use gate::{
     VendorCounts,
 };
 pub use lookup::LookupSummary;
+pub use ports::PortsSummary;
 pub use results::{assert_result, ResultsSummary};
 
 #[cfg(test)]

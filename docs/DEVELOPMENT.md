@@ -66,6 +66,10 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
   `tools/make_fixtures.py` and `tools/make_fixtures_toypacket.py` from their own twin of the lookup rules and the
   reference gate twin. They run through the Rust runner `rigpack_conformance::lookup::run`, the Python test
   `tests/integration/test_conformance_lookup.py` and `packages/rigpack-js/tests/integration/lookup.test.ts`.
+- The port cases (`conformance/<pack>/ports/`, schema `port_case.schema.json`, ADR 0031 step 2) are made by the same
+  generators from their own twin of the port rules and the link settings. They run through the Rust runner
+  `rigpack_conformance::ports::run`, the Python test `tests/integration/test_conformance_ports.py` and
+  `packages/rigpack-js/tests/integration/ports.test.ts`.
 - `uv run --project products/testkit/py maturin build --release -m products/testkit/py/Cargo.toml` makes one wheel
   tagged `cp39-abi3` (no fake radios).
 - `tools/ci.sh` runs the step "python" this way (`--integration` adds the integration tier, `--coverage` measures the

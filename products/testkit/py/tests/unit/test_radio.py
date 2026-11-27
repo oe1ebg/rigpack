@@ -26,11 +26,32 @@ def test_the_fake_module_is_built_for_the_tests():
 
 
 def test_fake_ports_lists_names_unclassified_and_opens_nothing():
-    rows, opens, sent = fake.ports(names=["a", "b"])
+    # an unclassified port is not offered: only include_all lists it
+    assert fake.ports(names=["a", "b"])[0] == []
+    rows, opens, sent = fake.ports(names=["a", "b"], include_all=True)
     assert [r["port"] for r in rows] == ["a", "b"]
-    assert all(r["class"] == "unclassified" for r in rows)
+    assert all(r["class"] == "unclassified" and r["offered"] is False for r in rows)
+    assert all(r["packs"] == [] for r in rows)
     assert (opens, sent) == (0, [])
     assert fake.ports()[0] == []
+
+
+DESCRIBED = [
+    {"name": "p1", "usb_vendor": "f00d", "usb_product": "beef", "kind": "usb"},
+    {"name": "toy-modem1", "description": "A Toy Modem"},
+    {"name": "p3"},
+]
+
+
+def test_fake_ports_offers_only_programming_and_candidate_ports_unless_all():
+    rows, opens, sent = fake.ports(described=DESCRIBED)
+    assert [(r["port"], r["class"], r["offered"], r["packs"]) for r in rows] == [("p1", "programming", True, ["toyclone"])]
+    rows, _, _ = fake.ports(described=DESCRIBED, include_all=True)
+    assert [r["class"] for r in rows] == ["programming", "excluded", "unclassified"]
+    for r in rows:
+        assert set(r) == {"port", "class", "offered", "reason", "packs"}
+    assert "f00d" not in repr(rows) and "beef" not in repr(rows)
+    assert (opens, sent) == (0, [])
 
 
 def test_a_dry_run_write_returns_the_plan_and_sends_nothing(image):

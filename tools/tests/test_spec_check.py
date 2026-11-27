@@ -50,14 +50,15 @@ def test_the_repository_passes():
     assert '2 packs' in notes[0]
 
 
-def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_0_3_1(tmp_path):
+def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports_0_3_5(tmp_path):
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
     shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')
     shutil.copytree(ROOT / 'packs' / 'toypacket', tmp_path / 'packs' / 'toypacket',
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.1' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.5' and 'usb' in proto and 'transport' not in proto
+    assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
 def test_main_returns_the_exit_code(tree, capsys):
@@ -293,9 +294,10 @@ def with_usb(tree, edit=lambda u: None):
     return problems_of(tree)
 
 
-def test_toyclone_declares_0_3_4_with_a_usb_object_a_vendor_table_and_partial_write(tree):
+def test_toyclone_declares_0_3_5_with_a_usb_object_a_vendor_table_partial_write_and_ports(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.4'
+    assert doc['schema_version'] == '0.3.5'
+    assert [r['class'] for r in doc['ports']] == ['programming'] and doc['transport']['flow_control'] == 'none'
     assert doc['block_plan']['partial_write'] is True
     assert doc['usb']['in_header_bytes'] > 0 and doc['vendor_control']['requests'] and doc['vendor_control']['deny']
     assert any('opt_in' in e for e in doc['vendor_control']['requests'])
@@ -349,7 +351,7 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.4' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.5' in x
                for x in problems_of(tree))
 
 
@@ -482,3 +484,41 @@ def test_a_dictionary_that_still_declares_0_1_3_and_uses_no_new_key_passes(tree)
             x.pop('build_from_defaults', None)
     edit_dictionary(tree, 'fields.json', old)
     assert problems_of(tree) == []
+
+
+# ------------------------------------------------------------------------ port rules and flow control (0.3.5)
+
+def test_a_dictionary_without_ports_and_flow_control_still_passes(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: (d.pop('ports'), d['transport'].pop('flow_control')))
+    assert problems_of(tree) == []
+
+
+@pytest.mark.parametrize('edit', [
+    lambda r: r.update(match={}),
+    lambda r: r['match'].update(surprise='x'),
+    lambda r: r['match'].update(usb_vendor='12'),
+    lambda r: r['match'].update(usb_vendor='zzzz'),
+    lambda r: r['match'].update(usb_product='12345'),
+    lambda r: r['match'].update(name_pattern=''),
+    lambda r: r['match'].update(description_contains=''),
+    lambda r: r.update(**{'class': 'maybe'}),
+    lambda r: r.pop('reason'),
+    lambda r: r.update(reason=''),
+    lambda r: r.pop('evidence'),
+    lambda r: r.pop('source'),
+    lambda r: r.update(surprise=1),
+])
+def test_a_port_rule_of_the_wrong_shape_does_not_follow_the_schema(tree, edit):
+    edit_dictionary(tree, 'protocol.json', lambda d: edit(d['ports'][0]))
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
+
+
+def test_an_empty_ports_array_does_not_follow_the_schema(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d.update(ports=[]))
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
+
+
+@pytest.mark.parametrize('value, ok', [('none', True), ('software', True), ('hardware', True), ('xon', False)])
+def test_flow_control_is_one_of_none_software_and_hardware(tree, value, ok):
+    edit_dictionary(tree, 'protocol.json', lambda d: d['transport'].update(flow_control=value))
+    assert (problems_of(tree) == []) is ok

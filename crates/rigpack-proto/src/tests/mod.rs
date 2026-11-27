@@ -5,6 +5,7 @@ mod clone;
 mod explain;
 mod framer;
 mod gate;
+mod link;
 mod live;
 mod plan;
 mod write_policy;

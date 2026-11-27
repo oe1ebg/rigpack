@@ -402,6 +402,31 @@ The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` (made by `tools
 requests under several path and opt-in configurations with the twin's decision; `rigpack_conformance::replay_vendor`
 checks that the Rust gate decides every case exactly the same.
 
+### Port rules and flow control (schema 0.3.5, ADR 0031)
+
+`protocol.schema.json` 0.3.5 is an additive step of 0.3.4: every 0.3.x dictionary stays valid. It adds two optional
+blocks:
+
+- `ports`: an array (at least one rule) that classifies the serial ports of the system. A rule has `match`, `class`
+  (`programming`, `candidate` or `excluded`), `reason`, `evidence`, `source` and an optional `doc`. `match` has at least
+  one of `usb_vendor` and `usb_product` (4 hex digits each, compared case-insensitively), `name_pattern` (the portable
+  regex subset of gate entries, which must match the whole port name) and `description_contains` (a text that occurs
+  in the port's description, case-insensitively). All keys of a match must hold. Within a pack the first matching rule
+  decides; across a kit the first pack with a matching rule gives the class and the reason, and every pack with a
+  matching rule is listed. A port that no rule matches is `unclassified`.
+- `transport.flow_control`: `none`, `software` or `hardware`. Absent means `none`.
+
+The loader (`rigpack-proto`, module `link`) refuses, naming the rule as `ports[<index>]`: `ports` or `flow_control` in
+a file below schema 0.3.5; a `usb_product` without a `usb_vendor`; a `name_pattern` outside the portable regex subset; a
+`description_contains` that is blank; two rules with the same match.
+
+The kit functions `classify_ports(ports)` and `link_settings(pack)` read these blocks and the `transport` (see
+`spec/dictionary/binding_api.json`). A class is a hint about what a port is, never a permission to write: a write
+needs a named port. `offered` is true for `programming` and `candidate`. The result shows no USB id.
+
+toyclone has one `programming` rule (made-up `usb_vendor` and `usb_product`) and `flow_control` `none`; toypacket has
+one `excluded` rule (a made-up `name_pattern` and `description_contains`). Every entry is `[?]` and made up.
+
 ### Partial write (schema 0.3.4)
 
 `protocol.schema.json` 0.3.4 is an additive step of 0.3.3: every 0.3.x dictionary stays valid. `block_plan` gets an

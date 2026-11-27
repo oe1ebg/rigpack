@@ -1,6 +1,21 @@
 {
- "schema_version": "0.3.1",
+ "schema_version": "0.3.5",
  "spec_version": "1.0.0",
+ "ports": [
+  {
+   "match": {
+    "name_pattern": "toy-modem[0-9]+",
+    "description_contains": "toy modem"
+   },
+   "class": "excluded",
+   "reason": "a made-up modem port that never carries a toy packet radio",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made-up synthetic data of the toypacket pack; it describes no real port."
+  }
+ ],
  "framings": [
   {
    "key": "packet_answer",

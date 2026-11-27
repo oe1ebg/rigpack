@@ -1,0 +1,37 @@
+{
+ "call": {
+  "args": [
+   [
+    {
+     "description": "TOY MODEM",
+     "kind": "unknown",
+     "name": "toy-modem3"
+    }
+   ]
+  ],
+  "fn": "classify_ports"
+ },
+ "covers": [
+  "class-excluded"
+ ],
+ "description": "A name and a description that match the toypacket rule class the port as excluded.",
+ "expect": {
+  "kind": "result",
+  "result": [
+   {
+    "class": "excluded",
+    "name": "toy-modem3",
+    "offered": false,
+    "packs": [
+     "toypacket"
+    ],
+    "reason": "a made-up modem port that never carries a toy packet radio"
+   }
+  ]
+ },
+ "kit": [
+  "toypacket"
+ ],
+ "name": "ports_excluded",
+ "schema_version": "0.1.0"
+}

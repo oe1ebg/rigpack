@@ -31,6 +31,7 @@ struct Ran {
 /// The options of the commands, the only ones this module passes.
 mod opt {
     pub const JSON: &str = "--json";
+    pub const ALL: &str = "--all";
     pub const PORT: &str = "--port";
     pub const RADIO: &str = "--radio";
     pub const MODEL: &str = "--model";
@@ -107,9 +108,17 @@ fn one<'py>(py: Python<'py>, ran: Ran) -> PyResult<Bound<'py, PyAny>> {
     to_py(py, &all.remove(0))
 }
 
-/// The serial ports of the machine.
-pub fn ports_with<'py>(py: Python<'py>, io: &mut RadioIo) -> PyResult<Bound<'py, PyAny>> {
-    let ran = execute(py, vec!["ports".into(), opt::JSON.into()], io)?;
+/// The serial ports of the machine with their class: the offered ones, or with `include_all` every port.
+pub fn ports_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    include_all: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut argv: Vec<String> = vec!["ports".into(), opt::JSON.into()];
+    if include_all {
+        argv.push(opt::ALL.into());
+    }
+    let ran = execute(py, argv, io)?;
     if ran.code != 0 {
         return Err(failure(py, &ran));
     }
@@ -241,11 +250,12 @@ pub fn identify<'py>(
     })
 }
 
-/// The serial ports of the machine (the system's transports).
+/// The serial ports of the machine (the system's transports) with their class; `include_all` lists every port,
+/// not only the offered ones.
 #[pyfunction]
-#[pyo3(signature = ())]
-pub fn ports(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    guard(py, || ports_with(py, &mut RadioIo::system()))
+#[pyo3(signature = (*, include_all=false))]
+pub fn ports(py: Python<'_>, include_all: bool) -> PyResult<Bound<'_, PyAny>> {
+    guard(py, || ports_with(py, &mut RadioIo::system(), include_all))
 }
 
 /// Read the radio `radio` (model `model`) into the file `out`; its backup goes to `backup_dir` or the product's
