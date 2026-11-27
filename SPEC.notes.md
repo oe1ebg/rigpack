@@ -177,3 +177,4 @@ K3 stays open: the shell-layer catch-up (row b), the planned binding-API functio
 | the test product builds its wheel, npm package and CLI from the synthetic packs | the proof build of the release workflow (ADR 0029, tools/release/release.yml) | yes |
 
 K3 is done. The next item is the comms and shell freezes in jayt, which wait for the owner (ADR 0010).
+2026-11-27 ADRs 0024 and 0025 accepted by the owner, with status notes for the parts that ADRs 0028, 0029, 0030 and 0031 replaced. Not noted: the 0024 identify line, which a later change fulfilled (rigpack-py exports identify) and no later ADR replaced, and the machines half of the 0024 Functions line, which ADR 0031 leaves as it was for Python (no raw machine and no Session object in Python). Added beyond the request: the dependency list of the 0025 Split line (rigpack-wasm now depends on rigpack-proto and rigpack-io, ADR 0028).
