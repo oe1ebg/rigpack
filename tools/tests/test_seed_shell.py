@@ -872,3 +872,76 @@ def test_the_ports_section_holds_no_deny_listed_word():
     sys.path.insert(0, str(ROOT / 'tools'))
     from check_deny_list import patterns, scan
     assert scan([('docs/SEED.md (port classification)', ports_section())], patterns()) == []
+
+
+SHELL_COMPLETION_HEADING = '### Shell completion (ADR 0031, delivery step 3)'
+LEFT_OUT_COMPLETION = '#### Left out of the shell completion'
+COMPLETION_JAYT = [
+    'crates/jayt-cli/src/mcp.rs',
+    'crates/jayt-cli/src/mcp_tests.rs',
+    'crates/jayt-cli/tests/mcp.rs',
+    'crates/jayt-py/python/jayt/__init__.py',
+    'crates/jayt-py/python/jayt/_jayt.pyi',
+    'crates/jayt-py/src/api.rs',
+]
+
+
+def completion_section():
+    text = seed_text()
+    start = text.index(SHELL_COMPLETION_HEADING)
+    end = text.find('\n### ', start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def completion_rows():
+    rows = []
+    for line in completion_section().split(LEFT_OUT_COMPLETION)[0].splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def test_the_completion_section_follows_the_ports_section_and_names_the_seed_commit():
+    assert seed_text().index(SHELL_COMPLETION_HEADING) > seed_text().index(PORTS_HEADING)
+    assert SHELL_COMPLETION_HEADING not in ports_section()
+    body = ' '.join(completion_section().split())
+    assert '`a781aa1`' in body and 'read-only' in body and 'No history was copied' in body
+
+
+def test_the_completion_rows_are_exactly_the_six_seed_files():
+    assert sorted(p for jayt, _ in completion_rows() for p in jayt) == sorted(COMPLETION_JAYT)
+    assert len(completion_rows()) == len(COMPLETION_JAYT) == 6
+    assert all(len(jayt) == 1 for jayt, _ in completion_rows())
+
+
+def test_every_rigpack_path_of_the_completion_rows_exists():
+    for _jayt, rigpack in completion_rows():
+        assert rigpack, _jayt
+        for p in rigpack:
+            assert (ROOT / p).is_file(), p
+
+
+def test_the_completion_left_out_list_names_what_did_not_come_over():
+    left = ' '.join(completion_section().split(LEFT_OUT_COMPLETION)[1].split())
+    for words in ('Radio and model names in tool texts and argument enums', 'Command codes and example frames',
+                  'Menu, list and setting names and example setting paths', 'The tone lookup tool and its tables',
+                  'The country and region arguments', 'The per-format target lists of the import tool',
+                  'The file-writing edit tools of jayt'):
+        assert words in left, words
+
+
+def test_every_completion_row_of_the_run_is_in_the_seed_record():
+    import json
+    record = pathlib.Path(os.environ.get('RIGPACK_SEED_RECORD', ''))
+    if not record.is_file():
+        pytest.skip('no seed record in this checkout')
+    listed = {f['path'] for f in json.loads(record.read_text(encoding='utf-8'))['files']}
+    assert set(COMPLETION_JAYT) <= listed
+
+
+@pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')
+def test_the_completion_section_holds_no_deny_listed_word():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from check_deny_list import patterns, scan
+    assert scan([('docs/SEED.md (shell completion)', completion_section())], patterns()) == []

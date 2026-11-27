@@ -197,8 +197,9 @@ fn version_and_help_name_the_product() {
     let h = cli(&["--help"]);
     assert_eq!(h.code, OK);
     for name in [
-        "detect", "check", "info", "dump", "diff", "export", "import", "convert", "ports",
-        "identify", "read", "write", "capture", "mcp", "hello",
+        "detect", "check", "info", "dump", "diff", "export", "import", "convert", "lookup",
+        "search", "describe", "version", "link", "channels", "settings", "ports", "identify",
+        "read", "write", "capture", "mcp", "hello",
     ] {
         assert!(h.out.contains(name), "--help lacks {name}: {}", h.out);
     }

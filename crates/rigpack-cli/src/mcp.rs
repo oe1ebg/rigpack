@@ -1,7 +1,12 @@
 //! The `mcp` subcommand: the MCP server over stdio (SPEC R14, ADR 0021, docs/SAFETY.md "Tiers").
 //!
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
-//! refuse to overwrite one unless `force`), `radio_list_ports`, `radio_identify` and `radio_read`. The write tier
+//! refuse to overwrite one unless `force`), the lookup group (`lookup_key`, `lookup_search`, `lookup_command`,
+//! `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
+//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify` and `radio_read`.
+//! The lookup tools run the lookup subcommands and the doc tools call the glue of `edit_cmd` (the one the `channels`
+//! and `settings` subcommands use): they return values, write no file and open no port. The tool table is fixed when the
+//! server starts and every input schema is closed. The write tier
 //! (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`, defined in `mcp_write.rs`. No
 //! environment variable, no tool argument and no client message adds a tool or widens a gate.
 //!
@@ -31,6 +36,7 @@ use serde_json::{json, Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values};
+use crate::edit_cmd;
 use crate::mcp_write::{self, WriteTier};
 use crate::util::line;
 use crate::{Extension, Product, RadioIo, FAILED, NOT_IMPLEMENTED, OK, REFUSED};
@@ -56,6 +62,11 @@ pub(crate) type Streams = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 const FILE: &str = "read-only, file";
 /// Tier text of a tool that reads files and writes a new output file (never a radio).
 const FILE_OUT: &str = "read-only, file; writes a new output file";
+/// Tier text of a tool of the lookup group: it calls the command line's own lookup function and opens nothing.
+const LOOKUP: &str = "read-only, lookup";
+/// Tier text of a doc tool: it reads a file at most, calls the command line's own edit glue, writes no file and opens
+/// no port.
+const DOC: &str = "read-only, document; returns values, writes no file";
 /// Tier text of a tool that talks to a radio with read-path frames only.
 const RADIO: &str = "read-only, radio";
 /// Tier text of an extension tool of the read-only tier.
@@ -107,6 +118,27 @@ fn path_arg() -> Value {
 }
 fn output_arg() -> Value {
     st("Path of the NEW file to write.")
+}
+
+fn doc_arg() -> Value {
+    json!({"type": "object", "description": "A document (an object), as a lossless export gives it."})
+}
+
+/// The input schema of a doc tool: exactly one of `document` and `path`, the optional `template` path, and `extra`.
+fn doc_props(extra: Vec<(&str, Value)>, required: &[&str]) -> Value {
+    let mut list = vec![
+        ("document", doc_arg()),
+        (
+            "path",
+            st("Path of a file to read: a radio file (found by content, its own template) or a document file (JSON or YAML)."),
+        ),
+        (
+            "template",
+            st("Path of the original file that holds the redacted secrets of a document."),
+        ),
+    ];
+    list.extend(extra);
+    props(list, required)
 }
 
 fn def(name: &str, tier: &'static str, about: &str, schema: Value, run: Handler) -> ToolDef {
@@ -225,6 +257,129 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 &["input", "to_pack", "to", "output"],
             ),
             convert,
+        ),
+        def(
+            "lookup_key",
+            LOOKUP,
+            "Find the dictionary entries of the packs whose key, or identifier field, is `key` (case-insensitive).",
+            props(
+                vec![
+                    ("key", st("The key or identifier.")),
+                    ("limit", json!({"type": "integer", "description": "The most entries to return (1 to 200, default 50)."})),
+                    ("pack", st("Only this pack.")),
+                ],
+                &["key"],
+            ),
+            lookup_key,
+        ),
+        def(
+            "lookup_search",
+            LOOKUP,
+            "Find the dictionary entries that match every word of `query`.",
+            props(
+                vec![
+                    ("query", st("The words, separated by spaces.")),
+                    ("limit", json!({"type": "integer", "description": "The most hits to return (1 to 200, default 50)."})),
+                    ("pack", st("Only this pack.")),
+                ],
+                &["query"],
+            ),
+            lookup_search,
+        ),
+        def(
+            "lookup_command",
+            LOOKUP,
+            "Say what a command key or a hex frame means in a pack, with the verdicts of the read and the write gate under an empty session. Builds no frame and opens nothing.",
+            props(
+                vec![
+                    ("pack", st("The pack id.")),
+                    ("frame", st("A command key of the pack, or a frame as hex.")),
+                ],
+                &["pack", "frame"],
+            ),
+            lookup_command,
+        ),
+        def(
+            "lookup_version",
+            LOOKUP,
+            "The versions of the kit, its schemas and the packs.",
+            props(vec![], &[]),
+            lookup_version,
+        ),
+        def(
+            "lookup_link",
+            LOOKUP,
+            "The serial settings of a pack (an error for a pack without a serial transport).",
+            props(vec![("pack", st("The pack id."))], &["pack"]),
+            lookup_link,
+        ),
+        def(
+            "doc_channel_lists",
+            DOC,
+            "The editable lists of a pack. Give exactly one of `pack`, `document` and `path`.",
+            props(
+                vec![
+                    ("pack", st("The pack id.")),
+                    ("document", doc_arg()),
+                    ("path", path_arg()),
+                ],
+                &[],
+            ),
+            doc_channel_lists,
+        ),
+        def(
+            "doc_channels_get",
+            DOC,
+            "The live entries of a list of a document and its columns.",
+            doc_props(vec![("list", st("The list name."))], &["list"]),
+            doc_channels_get,
+        ),
+        def(
+            "doc_channels_set",
+            DOC,
+            "Set fields of an entry of a list, or create it. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("list", st("The list name.")),
+                    ("slot", json!({"type": "integer", "description": "The slot or index."})),
+                    ("values", json!({"type": "object", "description": "The values to set."})),
+                ],
+                &["list", "slot", "values"],
+            ),
+            doc_channels_set,
+        ),
+        def(
+            "doc_channels_delete",
+            DOC,
+            "Delete entries of a list. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("list", st("The list name.")),
+                    ("slots", json!({"type": "array", "items": {"type": "integer"}, "description": "The slots."})),
+                ],
+                &["list", "slots"],
+            ),
+            doc_channels_delete,
+        ),
+        def(
+            "doc_settings_get",
+            DOC,
+            "The settings of a document, or one setting.",
+            doc_props(vec![("setting", st("One setting."))], &[]),
+            doc_settings_get,
+        ),
+        def(
+            "doc_settings_set",
+            DOC,
+            "Set a setting. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("setting", st("The setting.")),
+                    ("value", json!({"description": "The new value (any JSON value)."})),
+                ],
+                &["setting", "value"],
+            ),
+            doc_settings_set,
         ),
         def(
             "radio_list_ports",
@@ -661,6 +816,172 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+// ---- lookup tools ----------------------------------------------------------------------------------------------------
+
+/// Run a lookup subcommand and return its JSON.
+fn lookup_run(c: &mut Ctx, words: Vec<String>) -> Result<Value, String> {
+    finish(&c.cli(&words), &[OK])
+}
+
+/// The arguments `--limit` and `--pack` of a lookup tool.
+fn lookup_options(a: &Args) -> Result<Vec<String>, String> {
+    let mut v = Vec::new();
+    if let Some(n) = a.get("limit") {
+        v.extend(["--limit".to_owned(), n.to_string()]);
+    }
+    if let Some(p) = opt_s(a, "pack") {
+        v.extend(["--pack".to_owned(), p.to_owned()]);
+    }
+    Ok(v)
+}
+
+fn lookup_key(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut words = argv(&["lookup"]);
+    words.extend(lookup_options(a)?);
+    words.extend(["--".to_owned(), req_s(a, "key")?.to_owned()]);
+    lookup_run(c, words)
+}
+
+fn lookup_search(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut words = argv(&["search"]);
+    words.extend(lookup_options(a)?);
+    words.push("--".to_owned());
+    words.extend(req_s(a, "query")?.split_whitespace().map(str::to_owned));
+    lookup_run(c, words)
+}
+
+fn lookup_command(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let words = vec![
+        "describe".to_owned(),
+        "--".to_owned(),
+        req_s(a, "pack")?.to_owned(),
+        req_s(a, "frame")?.to_owned(),
+    ];
+    lookup_run(c, words)
+}
+
+fn lookup_version(c: &mut Ctx, _: &Args) -> Result<Value, String> {
+    lookup_run(c, argv(&["version"]))
+}
+
+fn lookup_link(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let words = vec![
+        "link".to_owned(),
+        "--".to_owned(),
+        req_s(a, "pack")?.to_owned(),
+    ];
+    lookup_run(c, words)
+}
+
+// ---- doc tools -------------------------------------------------------------------------------------------------------
+
+fn edit_error(e: &rigpack_codec::Error) -> String {
+    format!("{}: {e}", crate::util::kind_of(e))
+}
+
+fn file_bytes(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The document of a doc tool: the `document` value, or the file `path` (a radio file is its own template).
+fn doc_loaded(c: &Ctx, a: &Args) -> Result<edit_cmd::Loaded, String> {
+    let template = match opt_s(a, "template") {
+        Some(t) => Some(file_bytes(t)?),
+        None => None,
+    };
+    match (a.get("document"), opt_s(a, "path")) {
+        (Some(document), None) if document.is_object() => Ok(edit_cmd::Loaded {
+            document: document.clone(),
+            template,
+        }),
+        (Some(_), None) => Err("`document` must be an object".to_owned()),
+        (None, Some(path)) => {
+            edit_cmd::load(c.product.kit, &file_bytes(path)?, template.as_deref())
+                .map_err(|e| format!("{path}: {}", edit_error(&e)))
+        }
+        _ => Err("give exactly one of `document` and `path`".to_owned()),
+    }
+}
+
+fn doc_run(c: &mut Ctx, a: &Args, call: &edit_cmd::EditCall) -> Result<Value, String> {
+    let loaded = doc_loaded(c, a)?;
+    edit_cmd::run_edit(c.product.kit, &loaded, call).map_err(|e| edit_error(&e))
+}
+
+fn doc_channel_lists(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let given = [
+        a.contains_key("pack"),
+        a.contains_key("document"),
+        a.contains_key("path"),
+    ];
+    if given.iter().filter(|g| **g).count() != 1 {
+        return Err("give exactly one of `pack`, `document` and `path`".to_owned());
+    }
+    let pack = match opt_s(a, "pack") {
+        Some(p) => p.to_owned(),
+        None => {
+            let loaded = doc_loaded(c, a)?;
+            edit_cmd::pack_of(&loaded.document)
+                .ok_or("the document names no pack")?
+                .to_owned()
+        }
+    };
+    edit_cmd::lists(c.product.kit, &pack).map_err(|e| edit_error(&e))
+}
+
+fn doc_channels_get(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let call = edit_cmd::EditCall::ChannelsGet {
+        list: req_s(a, "list")?,
+    };
+    doc_run(c, a, &call)
+}
+
+fn whole_number(a: &Args, k: &str) -> Result<i64, String> {
+    a.get(k)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("argument `{k}` must be a whole number"))
+}
+
+fn doc_channels_set(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let values = a.get("values").ok_or("missing argument `values`")?;
+    let call = edit_cmd::EditCall::ChannelsSet {
+        list: req_s(a, "list")?,
+        slot: whole_number(a, "slot")?,
+        values,
+    };
+    doc_run(c, a, &call)
+}
+
+fn doc_channels_delete(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let slots: Vec<i64> = a
+        .get("slots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .collect();
+    let call = edit_cmd::EditCall::ChannelsDelete {
+        list: req_s(a, "list")?,
+        slots: &slots,
+    };
+    doc_run(c, a, &call)
+}
+
+fn doc_settings_get(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let call = edit_cmd::EditCall::SettingsGet {
+        setting: opt_s(a, "setting"),
+    };
+    doc_run(c, a, &call)
+}
+
+fn doc_settings_set(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let call = edit_cmd::EditCall::SettingsSet {
+        setting: req_s(a, "setting")?,
+        value: a.get("value").ok_or("missing argument `value`")?,
+    };
+    doc_run(c, a, &call)
 }
 
 // ---- file tools ------------------------------------------------------------------------------------------------------

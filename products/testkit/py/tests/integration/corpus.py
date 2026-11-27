@@ -134,3 +134,17 @@ def port_cases_in_manifest() -> List[Tuple[str, str]]:
         if len(parts) == 3 and parts[1] == "ports" and parts[0] in PACKS and parts[2].endswith(".json"):
             found.append((parts[0], parts[2][: -len(".json")]))
     return sorted(found)
+
+
+def api_edit_cases() -> List[Tuple[str, str]]:
+    """(pack, name) of every api edit case (`<pack>/api_edits/<case>.json`), from the directories."""
+    return [(pack, p.stem) for pack in PACKS for p in sorted((CORPUS / pack / "api_edits").glob("*.json"))]
+
+
+def api_edit_cases_in_manifest() -> List[Tuple[str, str]]:
+    found = []
+    for key in manifest():
+        parts = key.split("/")
+        if len(parts) == 3 and parts[1] == "api_edits" and parts[0] in PACKS and parts[2].endswith(".json"):
+            found.append((parts[0], parts[2][: -len(".json")]))
+    return sorted(found)

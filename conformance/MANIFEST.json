@@ -678,7 +678,7 @@
    "size": 634
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "cf34660a93221587486a142053ddacb937e53f9980049a74c471d3f0bb6439ec",
+   "sha256": "d1be370f2d5690bdc50a5c51fd2635324b64288a6b14f094e78a8d51680ed1f9",
    "size": 1735
   },
   "toyclone/normalisation/step_above.json": {
@@ -1686,7 +1686,7 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "a05d320b2129e72843c015b5e228dee22f07e4309c15b9c17ae27e6459151bdd",
+   "sha256": "29027edcce017a1cc864db55b7f62596cd989f52521932ff0afb557abe1391ac",
    "size": 1738
   },
   "toypacket/ports/link_settings_unknown_pack.json": {

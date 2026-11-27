@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
   "title": "The results of the MCP tools",
-  "x-schema-version": "0.1.1",
-  "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
+  "x-schema-version": "0.1.2",
+  "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, doc, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
   "$defs": {
     "error_result": {
       "description": "What every tool returns when it fails.",
@@ -769,6 +769,72 @@
       "description": "Set a setting of a document.",
       "x-group": "radio-write",
       "x-tier": "write"
+    },
+    "lookup_key": {
+      "description": "The result of the tool `lookup_key`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/lookup",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "lookup_search": {
+      "description": "The result of the tool `lookup_search`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/search",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "lookup_command": {
+      "description": "The result of the tool `lookup_command`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/describe",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "lookup_version": {
+      "description": "The result of the tool `lookup_version`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/version",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "lookup_link": {
+      "description": "The result of the tool `lookup_link`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/link",
+      "x-group": "lookup",
+      "x-tier": "read-only"
+    },
+    "doc_channel_lists": {
+      "description": "The result of the tool `doc_channel_lists`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/channel_lists",
+      "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "doc_channels_get": {
+      "description": "The result of the tool `doc_channels_get`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/channels_get",
+      "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "doc_channels_set": {
+      "description": "The result of the tool `doc_channels_set`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/channels_set",
+      "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "doc_channels_delete": {
+      "description": "The result of the tool `doc_channels_delete`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/channels_delete",
+      "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "doc_settings_get": {
+      "description": "The result of the tool `doc_settings_get`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/settings_get",
+      "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "doc_settings_set": {
+      "description": "The result of the tool `doc_settings_set`: the CLI's `--json` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/settings_set",
+      "x-group": "doc",
+      "x-tier": "read-only"
     }
   }
 }

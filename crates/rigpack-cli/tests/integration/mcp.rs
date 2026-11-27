@@ -22,7 +22,7 @@ use crate::common::{
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 11] = [
+const READ_ONLY: [&str; 22] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -31,6 +31,17 @@ const READ_ONLY: [&str; 11] = [
     "file_diff",
     "file_dump",
     "convert",
+    "lookup_key",
+    "lookup_search",
+    "lookup_command",
+    "lookup_version",
+    "lookup_link",
+    "doc_channel_lists",
+    "doc_channels_get",
+    "doc_channels_set",
+    "doc_channels_delete",
+    "doc_settings_get",
+    "doc_settings_set",
     "radio_list_ports",
     "radio_identify",
     "radio_read",
@@ -987,4 +998,122 @@ fn a_named_backup_dir_overrides_the_default_folder_of_the_write_tier() {
     assert_eq!(e.code, 0, "{}", e.err);
     assert!(std::path::Path::new(&e.value).starts_with(d.0.join("named")));
     assert!(!rig.default_backups().exists());
+}
+
+// ---- the lookup group and the doc tools ----------------------------------------------------------------------------------
+
+#[test]
+fn the_lookup_tools_return_what_the_subcommands_print_and_open_nothing() {
+    let cases = crate::shells::lookup_tool_cases();
+    assert!(cases.len() >= 20, "{}", cases.len());
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        for case in cases {
+            match case.expected {
+                Some(want) => {
+                    let got = c.ok(case.tool, case.args.clone());
+                    assert_result(MCP_SCHEMA, Some(case.def), &got, &case.name);
+                    assert_eq!(got, want, "{}", case.name);
+                }
+                None => {
+                    c.err(case.tool, case.args.clone());
+                }
+            }
+        }
+        // a closed schema: an unknown argument is refused, and so is an unknown pack
+        c.err("lookup_key", json!({"key": "x", "bogus": 1}));
+        c.err("lookup_link", json!({"pack": "nosuch"}));
+        // the tools list closed schemas
+        let listed = c.request("tools/list", json!({}));
+        for t in listed["result"]["tools"].as_array().unwrap() {
+            assert_eq!(
+                t["inputSchema"]["additionalProperties"], false,
+                "{}",
+                t["name"]
+            );
+        }
+        c.opened()
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(e.value, 0, "no opener call");
+}
+
+#[test]
+fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes() {
+    let cases = crate::shells::doc_cases();
+    assert_eq!(cases.len(), 15);
+    let d = Dir::new("mcp-doc");
+    let work = d.path("");
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        for case in cases {
+            let got = c.ok(case.tool, case.args.clone());
+            assert_result(MCP_SCHEMA, Some(case.tool), &got, &case.name);
+            assert_eq!(got, case.cli, "{}", case.name);
+            match &case.expected_bytes {
+                Some(bytes) => {
+                    let doc = format!("{work}/{}.json", case.name.replace('/', "-"));
+                    std::fs::write(&doc, serde_json::to_vec(&got["document"]).unwrap()).unwrap();
+                    let out = format!("{doc}.bin");
+                    let b = cli(&["import", &doc, "-o", &out, "--secrets-from", &case.base]);
+                    assert_eq!(b.code, 0, "{}: {}", case.name, b.err);
+                    assert_eq!(
+                        &std::fs::read(&out).unwrap(),
+                        bytes,
+                        "{} ({})",
+                        case.name,
+                        case.pack
+                    );
+                }
+                None => {
+                    assert_eq!(got["applied"], false, "{}", case.name);
+                    assert!(got["document"].is_null());
+                }
+            }
+        }
+        c.opened()
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(e.value, 0, "no opener call");
+}
+
+#[test]
+fn the_doc_tools_write_no_file_and_take_exactly_one_input() {
+    let (pack, _) = PACKS[0];
+    let cases = crate::shells::doc_cases();
+    let case = cases.iter().find(|c| c.pack == pack).unwrap();
+    let d = Dir::new("mcp-doc-nowrite");
+    let base = d.path("base.bin");
+    std::fs::copy(&case.base, &base).unwrap();
+    let before = std::fs::read(&base).unwrap();
+    let args = case.args.clone();
+    let tool = case.tool;
+    let rig = Rig::none();
+    let dir = d.0.clone();
+    let e = session(&rig, &[], move |c| {
+        let mut a = args.clone();
+        a["path"] = json!(base);
+        let listing = |dir: &std::path::Path| {
+            let mut v: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            v.sort();
+            v
+        };
+        let names = listing(&dir);
+        c.ok(tool, a.clone());
+        assert_eq!(listing(&dir), names);
+        // both, or neither, of `document` and `path`
+        let mut both = a.clone();
+        both["document"] = json!({});
+        c.err(tool, both);
+        let mut neither = a;
+        neither.as_object_mut().unwrap().remove("path");
+        c.err(tool, neither);
+        c.opened()
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(e.value, 0);
+    assert_eq!(std::fs::read(d.path("base.bin")).unwrap(), before);
 }

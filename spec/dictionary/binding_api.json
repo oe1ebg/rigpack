@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1.3",
+  "schema_version": "0.1.4",
   "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {
@@ -672,11 +672,7 @@
       "errors": [
         "request"
       ],
-      "status": "available",
-      "shells": [
-        "wasm",
-        "js"
-      ]
+      "status": "available"
     },
     "channels_get": {
       "doc": "The live entries of a channel list, and its columns.",
@@ -705,11 +701,7 @@
         "document",
         "request"
       ],
-      "status": "available",
-      "shells": [
-        "wasm",
-        "js"
-      ]
+      "status": "available"
     },
     "channels_set": {
       "doc": "Set fields of an entry of a channel list, or create it when the slot names no live entry; the input is not changed.",
@@ -748,11 +740,7 @@
         "document",
         "request"
       ],
-      "status": "available",
-      "shells": [
-        "wasm",
-        "js"
-      ]
+      "status": "available"
     },
     "channels_delete": {
       "doc": "Delete entries of a channel list; the input is not changed.",
@@ -786,11 +774,7 @@
         "document",
         "request"
       ],
-      "status": "available",
-      "shells": [
-        "wasm",
-        "js"
-      ]
+      "status": "available"
     },
     "settings_get": {
       "doc": "The settings of a document, or one setting.",
@@ -820,11 +804,7 @@
         "document",
         "request"
       ],
-      "status": "available",
-      "shells": [
-        "wasm",
-        "js"
-      ]
+      "status": "available"
     },
     "settings_set": {
       "doc": "Set a setting; the input is not changed.",
@@ -858,11 +838,7 @@
         "document",
         "request"
       ],
-      "status": "available",
-      "shells": [
-        "wasm",
-        "js"
-      ]
+      "status": "available"
     },
     "classify_ports": {
       "doc": "Say which of the serial ports can be programming ports.",

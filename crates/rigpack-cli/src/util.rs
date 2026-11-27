@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use rigpack_codec::defaults::Params;
-use rigpack_codec::Kit;
+use rigpack_codec::{Error, Kit};
 
 use crate::{Call, FAILED, NOT_IMPLEMENTED};
 
@@ -75,4 +75,28 @@ pub(crate) fn params(call: &mut Call) -> Result<Params, u8> {
 pub(crate) fn failed(call: &mut Call, what: &str, e: &dyn std::fmt::Display) -> u8 {
     line(call.err, &format!("{what}: {e}"));
     FAILED
+}
+
+/// The binding API's error kind of an error of the kit (`error_kinds` of `spec/dictionary/binding_api.json`).
+pub(crate) fn kind_of(e: &Error) -> &'static str {
+    match e {
+        Error::Parse { .. } => "parse",
+        Error::UnknownFormat(_) => "unknown_format",
+        Error::Spec(_) => "spec",
+        Error::Document(_) => "document",
+        Error::FieldType(_) => "field_type",
+        Error::Unsupported(_) => "unsupported",
+        Error::Request(_) => "request",
+        Error::Json(_) => "json",
+    }
+}
+
+/// An error of a lookup or edit function: `kind: message` on stderr. A request or an unsupported function is a usage
+/// error ([`NOT_IMPLEMENTED`]), the rest [`FAILED`].
+pub(crate) fn error_exit(call: &mut Call, e: &Error) -> u8 {
+    line(call.err, &format!("{}: {e}", kind_of(e)));
+    match e {
+        Error::Request(_) | Error::Unsupported(_) => NOT_IMPLEMENTED,
+        _ => FAILED,
+    }
 }

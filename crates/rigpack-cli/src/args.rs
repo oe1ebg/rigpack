@@ -92,6 +92,12 @@ impl ArgSpec {
         self
     }
 
+    /// The same argument, optional.
+    pub const fn optional(mut self) -> Self {
+        self.required = false;
+        self
+    }
+
     /// The same argument, repeatable.
     pub const fn repeatable(mut self) -> Self {
         self.repeatable = true;

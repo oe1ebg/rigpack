@@ -23,6 +23,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/build_result.schema.json"),
     ),
     (
+        "cli_results.schema.json",
+        include_str!("../../../spec/schema/cli_results.schema.json"),
+    ),
+    (
         "convert.schema.json",
         include_str!("../../../spec/schema/convert.schema.json"),
     ),
@@ -376,21 +380,19 @@ mod tests {
             "command_describe",
             "classify_ports",
             "link_settings",
-        ] {
-            assert_eq!(f[n]["status"], "available", "{n}");
-            assert!(f[n].get("shells").is_none(), "{n}");
-        }
-        let edit_api = [
             "channel_lists",
             "channels_get",
             "channels_set",
             "channels_delete",
             "settings_get",
             "settings_set",
-        ];
-        for n in edit_api {
+        ] {
             assert_eq!(f[n]["status"], "available", "{n}");
-            assert_eq!(f[n]["shells"], json!(["wasm", "js"]), "{n}");
+        }
+        // no function is restricted to some shells (ADR 0031): every shell exports every available function
+        for (n, v) in f.as_object().unwrap() {
+            assert!(v.get("shells").is_none(), "{n}");
+            assert_ne!(v["status"], "planned", "{n}");
         }
         assert_eq!(
             f["link_settings"]["errors"],
@@ -515,7 +517,7 @@ mod tests {
                 .as_str()
                 .unwrap_or_else(|| panic!("{name}: x-group"));
             assert!(
-                ["files", "lookup", "radio-read", "radio-write"].contains(&group),
+                ["files", "lookup", "doc", "radio-read", "radio-write"].contains(&group),
                 "{name}"
             );
             let tier = def["x-tier"]
@@ -528,7 +530,7 @@ mod tests {
                 assert_eq!(tier, "read-only", "{name}");
             }
         }
-        assert_eq!(defs.len(), 26);
+        assert_eq!(defs.len(), 37);
     }
 
     #[test]
@@ -563,6 +565,94 @@ mod tests {
         let mut no_token = plan;
         no_token.as_object_mut().unwrap().remove("plan_token");
         assert!(!check("radio_write_plan", no_token).is_empty());
+    }
+
+    #[test]
+    fn sample_results_of_the_lookup_and_edit_subcommands_and_tools_follow_their_definitions() {
+        let finding =
+            json!({"code": "dangling-reference", "severity": "error", "offset": 5, "region": "r"});
+        let samples: Vec<(&str, &str, Value)> = vec![
+            (
+                "lookup",
+                "lookup_key",
+                json!({"count": 1, "entries": [{"dictionary": "p/d", "section": "s", "entry": {}}]}),
+            ),
+            (
+                "search",
+                "lookup_search",
+                json!({"total": 1, "shown": 1, "hits": [{"dictionary": "p/d", "section": "s", "key": "k", "doc": "d"}]}),
+            ),
+            (
+                "describe",
+                "lookup_command",
+                json!({"pack": "p", "code": "c", "command": null, "read_path": {}, "write_path": {}}),
+            ),
+            (
+                "version",
+                "lookup_version",
+                json!({"kit_version": "0.1.0", "binding_api_version": "0.1.4", "schemas": {}, "packs": [{"id": "p"}]}),
+            ),
+            (
+                "link",
+                "lookup_link",
+                json!({"pack": "p", "default_baud": 19200, "allowed_bauds": [19200], "data_bits": 8, "parity": "none", "stop_bits": 1, "flow_control": "none", "details": {}}),
+            ),
+            (
+                "channel_lists",
+                "doc_channel_lists",
+                json!({"pack": "p", "lists": [{"list": "l", "path": "p", "address": "slot", "fixed_size": null, "create": true, "delete": true}]}),
+            ),
+            (
+                "channels_get",
+                "doc_channels_get",
+                json!({"pack": "p", "list": "l", "count": 0, "columns": [], "entries": []}),
+            ),
+            (
+                "channels_set",
+                "doc_channels_set",
+                json!({"list": "l", "slot": 1, "created": false, "changed": ["name"], "applied": true, "findings": [], "document": {}}),
+            ),
+            (
+                "channels_delete",
+                "doc_channels_delete",
+                json!({"list": "l", "removed": 1, "slots": [1], "applied": true, "findings": [], "document": {}}),
+            ),
+            (
+                "settings_get",
+                "doc_settings_get",
+                json!({"pack": "p", "setting": null, "settings": []}),
+            ),
+            (
+                "settings_set",
+                "doc_settings_set",
+                json!({"setting": "s", "old": 1, "new": 2, "applied": false, "findings": [finding], "document": null}),
+            ),
+        ];
+        for (cli, tool, v) in samples {
+            validate_def("cli_results.schema.json", cli, &v, cli).unwrap();
+            validate_def("mcp_results.schema.json", tool, &v, tool).unwrap();
+            let mut bad = v.clone();
+            bad.as_object_mut()
+                .unwrap()
+                .insert("surplus".into(), json!(1));
+            if cli != "describe" {
+                assert!(
+                    validate_def("cli_results.schema.json", cli, &bad, cli).is_err(),
+                    "{cli}"
+                );
+                assert!(
+                    validate_def("mcp_results.schema.json", tool, &bad, tool).is_err(),
+                    "{tool}"
+                );
+            }
+            let mut missing = v;
+            let first = missing.as_object().unwrap().keys().next().unwrap().clone();
+            missing.as_object_mut().unwrap().remove(&first);
+            assert!(
+                validate_def("cli_results.schema.json", cli, &missing, cli).is_err(),
+                "{cli}"
+            );
+        }
     }
 
     #[test]

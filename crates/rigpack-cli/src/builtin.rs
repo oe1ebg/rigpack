@@ -9,8 +9,8 @@ use crate::args::{check_spec, command, values, ArgSpec, CommandSpec, ValueType};
 use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
-    capture_cmd, convert_cmd, export_cmd, import_cmd, inspect, mcp, radio, radio_write, Call,
-    Extension, Product, NOT_IMPLEMENTED,
+    capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
+    radio_write, Call, Extension, Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -141,6 +141,113 @@ static CONVERT: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static LOOKUP: CommandSpec = CommandSpec {
+    name: "lookup",
+    help: "Find the dictionary entries whose key is KEY (case-insensitive)",
+    args: &[
+        ArgSpec::positional("key", ValueType::Text, "The key or identifier"),
+        ArgSpec::option(
+            "limit",
+            ValueType::Integer,
+            "The most entries to show (1 to 200, default 50)",
+        ),
+        ArgSpec::option("pack", ValueType::Text, "Only this pack"),
+    ],
+    rest: false,
+};
+
+static SEARCH: CommandSpec = CommandSpec {
+    name: "search",
+    help: "Find the dictionary entries that match every word of QUERY",
+    args: &[
+        ArgSpec::positional("query", ValueType::Text, "The words").repeatable(),
+        ArgSpec::option(
+            "limit",
+            ValueType::Integer,
+            "The most hits to show (1 to 200, default 50)",
+        ),
+        ArgSpec::option("pack", ValueType::Text, "Only this pack"),
+    ],
+    rest: false,
+};
+
+static DESCRIBE: CommandSpec = CommandSpec {
+    name: "describe",
+    help: "Say what a command key or a hex frame means in a pack, with the gate verdicts",
+    args: &[
+        ArgSpec::positional("pack", ValueType::Text, "The pack id"),
+        ArgSpec::positional("frame", ValueType::Text, "A command key or a hex frame"),
+    ],
+    rest: false,
+};
+
+static VERSION: CommandSpec = CommandSpec {
+    name: "version",
+    help: "Show the versions of the kit, its schemas and the packs",
+    args: &[],
+    rest: false,
+};
+
+static LINK: CommandSpec = CommandSpec {
+    name: "link",
+    help: "Show the serial settings of a pack",
+    args: &[ArgSpec::positional("pack", ValueType::Text, "The pack id")],
+    rest: false,
+};
+
+static CHANNELS: CommandSpec = CommandSpec {
+    name: "channels",
+    help: "Work with the channel lists of a document: `channels list|get|set|delete`",
+    args: &[
+        ArgSpec::positional("action", ValueType::Text, "list, get, set or delete"),
+        ArgSpec::positional("input", FILE, "A radio file or a JSON or YAML document").optional(),
+        ArgSpec::option(
+            "pack",
+            ValueType::Text,
+            "The pack id (list, instead of INPUT)",
+        ),
+        ArgSpec::option(
+            "template",
+            FILE,
+            "The original file that holds the redacted secrets of a document",
+        ),
+        ArgSpec::option("list", ValueType::Text, "The list name"),
+        ArgSpec::option(
+            "slot",
+            ValueType::Text,
+            "The slot (set once, delete repeatable)",
+        )
+        .repeatable(),
+        ArgSpec::option(
+            "values",
+            ValueType::Text,
+            "The values to set, a JSON object",
+        ),
+        ArgSpec::option("out", FILE, "Write the edited document here, not to stdout").short('o'),
+        ArgSpec::option("format", ValueType::Text, "json (default) or yaml"),
+    ],
+    rest: false,
+};
+
+static SETTINGS: CommandSpec = CommandSpec {
+    name: "settings",
+    help: "Work with the settings of a document: `settings get|set`",
+    args: &[
+        ArgSpec::positional("action", ValueType::Text, "get or set"),
+        ArgSpec::positional("input", FILE, "A radio file or a JSON or YAML document"),
+        ArgSpec::option(
+            "template",
+            FILE,
+            "The original file that holds the redacted secrets of a document",
+        ),
+        ArgSpec::option("setting", ValueType::Text, "The setting"),
+        ArgSpec::option("value", ValueType::Text, "The new value, JSON"),
+        ArgSpec::option("out", FILE, "Write the edited document here, not to stdout").short('o'),
+        ArgSpec::option("format", ValueType::Text, "json (default) or yaml"),
+    ],
+    rest: false,
+};
+
 static PORTS: CommandSpec = CommandSpec {
     name: "ports",
     help: "List the serial ports",
@@ -241,9 +348,9 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 14] = [
-    &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &PORTS, &IDENTIFY, &READ,
-    &WRITE, &CAPTURE, &MCP,
+static BUILTINS: [&CommandSpec; 21] = [
+    &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &LOOKUP, &SEARCH, &DESCRIBE,
+    &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE, &CAPTURE, &MCP,
 ];
 
 /// The reason the product's extensions cannot be used, if so.
@@ -356,6 +463,13 @@ pub(crate) fn run(
         "diff" => inspect::diff(&mut call),
         "export" => export_cmd::export(&mut call),
         "import" => import_cmd::import(&mut call),
+        "lookup" => lookup_cmd::lookup_key(&mut call, product),
+        "search" => lookup_cmd::search(&mut call, product),
+        "describe" => lookup_cmd::describe(&mut call, product),
+        "version" => lookup_cmd::version(&mut call, product),
+        "link" => lookup_cmd::link(&mut call, product),
+        "channels" => edit_cmd::channels(&mut call),
+        "settings" => edit_cmd::settings(&mut call),
         "ports" => radio::ports(&mut call, io),
         "identify" => radio::identify(&mut call, io, product.radios),
         "read" => radio::read(&mut call, io, product.name, product.radios),

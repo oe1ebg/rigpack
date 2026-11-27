@@ -147,7 +147,7 @@ published and there is no registry configuration (ADR 0025).
 configuration exists for it.
 
 - `cargo build -p rigpack-testkit-cli` builds it (`target/debug/rigpack-testkit`).
-- `cargo run -p rigpack-testkit-cli -- --help` lists the subcommands.
+- `cargo run -p rigpack-testkit-cli -- --help` lists the subcommands: the file, lookup (`lookup`, `search`, `describe`, `version`, `link`) and edit (`channels`, `settings`) subcommands and the radio subcommands. The edit tests replay `conformance/<pack>/api_edits/` through the CLI (`crates/rigpack-cli/tests/integration/shells.rs`), the Python wheel (`tests/integration/test_conformance_api_edits.py`) and the MCP doc tools.
 - `cargo run -p rigpack-testkit-cli -- mcp` serves MCP over stdio, read-only. `cargo run -p rigpack-testkit-cli -- mcp
   --allow-write` adds the two write tools; the backups go to `--backup-dir` or to the product's default backup folder
   (ADR 0022).
