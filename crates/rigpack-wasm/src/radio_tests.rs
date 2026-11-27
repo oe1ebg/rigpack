@@ -579,3 +579,21 @@ fn a_registered_entry_gives_the_describe_verdicts_and_others_none() {
     assert!(explain_in(&OnceLock::new(), TcGate::ID, &frame).is_none());
     assert!(explain_registered(TcGate::ID, &frame).is_none());
 }
+
+#[test]
+fn an_unknown_read_mode_is_a_request_error_before_the_registry_is_asked() {
+    let e = match RadioSession::read_mode("a", "b", None, Some("other")) {
+        Err(e) => e,
+        Ok(_) => panic!("an unknown mode must be refused"),
+    };
+    assert_eq!(e.kind, "request");
+    assert!(e.message.contains("read mode"), "{}", e.message);
+    // a known mode (or none) reaches the registry, which the unit tier never registers
+    for mode in [None, Some("plan"), Some("radio-started"), Some("grown")] {
+        let e = match RadioSession::read_mode("a", "b", None, mode) {
+            Err(e) => e,
+            Ok(_) => panic!("{mode:?}"),
+        };
+        assert!(!e.message.contains("read mode"), "{mode:?}: {}", e.message);
+    }
+}

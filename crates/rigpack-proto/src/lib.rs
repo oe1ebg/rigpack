@@ -14,6 +14,8 @@
 //!   first block, within declared limits. The framer of a padded answer (schema 0.3.6) is in [`framer`].
 //! * [`link`]: the port rules and the flow control of `protocol.json` (schema 0.3.5), and the binding functions
 //!   `classify_ports` and `link_settings` over them.
+//! * [`radio_clone`]: the radio-started clone read (schema 0.3.10): the machine waits for the radio's first frame and
+//!   acknowledges each data frame.
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
@@ -56,6 +58,7 @@ pub mod live_memory;
 pub mod machine;
 pub mod plan;
 pub mod purge;
+pub mod radio_clone;
 pub mod timing;
 pub mod usb_settings;
 pub mod write_policy;
@@ -65,7 +68,7 @@ pub mod testkit;
 
 pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSettings};
 pub use block_clone::{BlockClone, BlockHooks};
-pub use driver_pack::{DriverPack, Identity};
+pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
 pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, PaddedFramer, TerminatorFramer};
 pub use gate::{
@@ -78,9 +81,10 @@ pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
 pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
-    ReadGrowth, RATE_CHANGE_STEP,
+    ReadGrowth, SequenceKind, RATE_CHANGE_STEP,
 };
 pub use purge::{PurgeDecl, ResetDecl};
+pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};

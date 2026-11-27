@@ -540,6 +540,43 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 (`lose_block_answer`) and repeat its ident answer (`repeat_ident`), and the generated scenarios in
 `conformance/toyclone/timing/` replay these sessions.
 
+### Radio-started read (schema 0.3.10, ADR 0032)
+
+`protocol.schema.json` 0.3.10 is an additive step of 0.3.9: every 0.3.x dictionary stays valid. For a radio whose
+operator starts the send, a sequence has the kind `radio_started_clone` and a `radio_started` object (with the usual
+`evidence`, `source` and `doc`): `first_frame_ms` bounds the wait for the radio's first frame (1 to 600000 ms) and
+`data_step` names the step whose framing and timeout apply to the radio's data frames. The sequence's `hints` tell the
+person at the radio to start the send; every shell shows them.
+
+The machine (`rigpack_proto::RadioStarted`, built from the pack's `RadioStartedHooks`) sends nothing before the radio's
+first complete frame. Its start emits the serial settings, one `Progress` whose step is `radio_started` and a `Wait` of
+`first_frame_ms`. For each data frame that the hooks accept as the next block of the read plan, in plan order, it emits
+the hooks' acknowledgement as a `Send`, then waits with the timeout of the data step; after the acknowledgement of the
+last block it ends with `Done(Image)`. A wrong checksum, form or address ends the run with `checksum` or
+`unexpected-answer`, and that frame is not acknowledged. It never emits `SaveBackup`.
+
+**The acknowledgement is a read-path frame.** The pack must list it in its `read_allowlist` (toyclone: `rd_block_ack`,
+the made-up frame `4B addr(2) chk`); no `write_set` entry admits it. The driver gates it on the read path like any other
+frame, and a radio-started read builds no write-path gate.
+
+The loader refuses, naming the sequence: `radio_started` under a `schema_version` below 0.3.10; a `radio_started_clone`
+sequence without `radio_started`; `first_frame_ms` of 0 or above 600000; `radio_started` on a sequence of another kind; a
+`data_step` that the protocol does not declare.
+
+**Read modes.** A read has a `ReadMode` (`rigpack_proto::ReadMode`): `plan` (the default: the pack's `read_machine`, the
+host asks for every block), `radio-started` (the machine above) and `grown` (the total size comes from the first block
+within the limits of `read_growth`). The caller chooses; the plan read is never replaced on its own. The CLI takes
+`--mode`, the MCP read tool and the Python and wasm/JS `read` take `mode`. A write run, its backup read and its
+read-back always use the plan read.
+
+**DriverPack items.** `radio_started_machine(identity)` builds the radio-started machine and `radio_started_hints()`
+returns the sequence's operator hints; `growing_machine(identity)` builds the growing read machine and
+`grown_identity(image)` tells the identity of an image whose length the header declares (its `size` is that length).
+The machine items default to a pack error before any frame is sent; `radio_started_hints` defaults to none and
+`grown_identity` to none. toyclone supplies the radio-started items (sequence `clone_read_radio_started`, made-up values
+marked as a guess; its fake radio sends by itself with `FakeRadio::starts_send`, and `never_starts` models an operator
+who does not press the key), toypacket the growing machine (`read_sized`) and the grown identity.
+
 ### Port rules and flow control (schema 0.3.5, ADR 0031)
 
 `protocol.schema.json` 0.3.5 is an additive step of 0.3.4: every 0.3.x dictionary stays valid. It adds two optional

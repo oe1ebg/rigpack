@@ -475,6 +475,37 @@ def test_the_timing_scenarios_follow_the_transcript_schema_and_hold_their_made_u
     assert all(not s.startswith('57') and s != mf.END_REQ.hex() for s in sends)
 
 
+def test_the_radio_started_scenarios_follow_the_schema_and_hold_the_radio_first_events(files):
+    import jsonschema
+    schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
+    started = json.loads(files['toyclone/radio_started/radio_started.json'])
+    never = json.loads(files['toyclone/radio_started/never_starts.json'])
+    for doc in (started, never):
+        jsonschema.validate(doc, schema)
+        assert doc['schema_version'] == mf.RADIO_STARTED_SCHEMA_VERSION
+        assert doc['radio_started']['sequence'] == 'clone_read_radio_started'
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    events = [e for e in started['events'] if 'control' not in e]
+    # no host frame before the radio's first frame, and one acknowledgement after every data frame
+    assert 'recv' in events[0]
+    blocks = mf.p_blocks()
+    sends = [e['send'] for e in events if 'send' in e]
+    assert sends == [mf.p_block_ack(a).hex() for a, _ in blocks]
+    data = b''.join(bytes.fromhex(e['recv']) for e in events if 'recv' in e)
+    assert data == b''.join(mf.p_read_ans(a, basic[a:a + n]) for a, n in blocks)
+    # every acknowledgement follows the data frame of its block, before the next one
+    seen = 0
+    for e in events:
+        if 'recv' in e:
+            seen += len(bytes.fromhex(e['recv']))
+        elif 'send' in e:
+            done = sum(len(mf.p_read_ans(a, basic[a:a + n])) for a, n in blocks[:sends.index(e['send']) + 1])
+            assert seen == done
+    # the radio that never starts: no frame at all, only the wait running out
+    assert [e for e in never['events'] if 'send' in e or 'recv' in e] == []
+    assert never['events'][-1] == {'tick': mf.RADIO_STARTED_FIRST_FRAME_MS}
+
+
 def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
     docs = driver_docs(files)
     basic = files['toyclone/files/image_a_basic.tcimg']

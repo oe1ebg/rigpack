@@ -10,5 +10,6 @@ mod link;
 mod live;
 mod plan;
 mod purge;
+mod radio_clone;
 mod timing;
 mod write_policy;

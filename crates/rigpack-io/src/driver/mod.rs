@@ -60,7 +60,13 @@
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
 //! (`backup-dir-missing`), the pack must tell the identity of what it read (`backup-unknown`), and its model and size
 //! must be the expected ones (`model-mismatch`, `size-mismatch`); the firmware is reported, not compared. The image
-//! is saved under the backup rules of step 6. Nothing is reconnected or reopened. The only retry of the kit is here:
+//! is saved under the backup rules of step 6. [`Driver::read_with`] and [`Driver::read_packets_with`] take a
+//! [`ReadMode`] (ADR 0032): the plan read (the default, which [`Driver::read`] runs), a radio-started read (the pack's
+//! radio-started machine, which waits for the radio's first frame on the injected clock and acknowledges each data
+//! frame on the read-path gate) or a grown read (the pack's growing machine; the size rule uses the grown total, which
+//! must lie inside the `read_growth` limits and equal the size of the pack's grown identity). A pack without the
+//! machine of the mode, or a grown read of a pack without `read_growth`, is a `pack` error. A write and its backup
+//! read and read-back always use the plan read. Nothing is reconnected or reopened. The only retry of the kit is here:
 //! a read whose sequence declares `retry.block_read` (schema 0.3.9) repeats a failed block read, the same gated
 //! frame, at most its limit times, after a drain and a pause of the session core. A write (its backup read included),
 //! a live get or set and a probe never send a frame twice.
@@ -106,6 +112,8 @@ pub(crate) mod link;
 pub mod live;
 #[cfg(test)]
 mod purge_tests;
+#[cfg(test)]
+mod read_mode_tests;
 mod readback;
 mod rules;
 mod search;
@@ -124,7 +132,7 @@ use std::time::Duration;
 
 use rigpack_proto::{
     ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis, ProtoError,
-    Session,
+    ReadMode, Session,
 };
 use rigpack_spec::Region;
 
@@ -299,6 +307,12 @@ pub(crate) struct PackFns {
     pub(crate) id: &'static str,
     pub(crate) identity: fn(&[u8]) -> Option<Identity>,
     pub(crate) read: fn(&Identity) -> MachineResult,
+    /// The machine of a radio-started read ([`ReadMode::RadioStarted`]).
+    pub(crate) radio_started: fn(&Identity) -> MachineResult,
+    /// The machine of a grown read ([`ReadMode::Grown`]).
+    pub(crate) growing: fn(&Identity) -> MachineResult,
+    /// The identity of a grown image: its size is the image's length.
+    pub(crate) grown_identity: fn(&[u8]) -> Option<Identity>,
     pub(crate) write: fn(&Identity, ApprovedImage) -> MachineResult,
     pub(crate) regions: fn(&Identity) -> &'static [Region],
     /// The gate of a path for an identity, with the session bounds a write session narrowed.
@@ -406,6 +420,9 @@ impl<P: DriverPack + 'static> Driver<P> {
             id: P::ID,
             identity: P::identity,
             read: P::read_machine,
+            radio_started: P::radio_started_machine,
+            growing: P::growing_machine,
+            grown_identity: P::grown_identity,
             write: P::write_machine,
             regions: P::regions,
             gate: gate_of::<P>,
@@ -494,11 +511,28 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
+        self.read_with(identity, ReadMode::Plan, opener, clock)
+    }
+
+    /// [`Driver::read`] in a read mode (ADR 0032). [`ReadMode::Plan`] is [`Driver::read`]. [`ReadMode::RadioStarted`]
+    /// runs the pack's radio-started machine: it sends nothing before the radio's first frame, waits for it at most
+    /// the declared `first_frame_ms` on `clock`, and acknowledges each data frame with a frame of the read-path gate.
+    /// [`ReadMode::Grown`] runs the pack's growing machine: the total comes from the first block, must lie inside the
+    /// limits of `read_growth` and equal the size of the pack's grown identity, and the image, the identity and the
+    /// saved backup have that size. Every rule of [`Driver::read`] holds in each mode.
+    pub fn read_with(
+        &self,
+        identity: &Identity,
+        mode: ReadMode,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<ReadImage, DriverError> {
         let core = Core::new(flow::read(
             Self::fns(),
             self.options.clone(),
             identity.clone(),
             None,
+            mode,
         ));
         pump(core, &mut StreamLines(&mut Streams(opener)), clock)
     }
@@ -512,6 +546,17 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         read_packets(&Self::fns(), &self.options, identity, opener, clock)
+    }
+
+    /// [`Driver::read_with`] over packet transports.
+    pub fn read_packets_with(
+        &self,
+        identity: &Identity,
+        mode: ReadMode,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<ReadImage, DriverError> {
+        read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
     }
 
     /// Read the live items `keys` of a radio of `identity` over stream transports, on one read-path session with the
@@ -557,7 +602,24 @@ pub(crate) fn read_packets(
     opener: &mut dyn PacketOpener,
     clock: &mut dyn Clock,
 ) -> Result<ReadImage, DriverError> {
-    let core = Core::new(flow::read_packets(*pack, options.clone(), identity.clone()));
+    read_packets_in(pack, options, identity, ReadMode::Plan, opener, clock)
+}
+
+/// The packet read in a read mode.
+pub(crate) fn read_packets_in(
+    pack: &PackFns,
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+) -> Result<ReadImage, DriverError> {
+    let core = Core::new(flow::read_packets(
+        *pack,
+        options.clone(),
+        identity.clone(),
+        mode,
+    ));
     pump(core, &mut PacketLines(opener), clock)
 }
 

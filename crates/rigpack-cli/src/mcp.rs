@@ -26,9 +26,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
+use rigpack_proto::ReadMode;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ServerCapabilities,
+    ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
@@ -96,6 +98,15 @@ pub(crate) struct ToolDef {
 pub(crate) fn st(desc: &str) -> Value {
     json!({"type": "string", "description": desc})
 }
+/// The optional `mode` argument of `radio_read`: how the read runs (the names are the kit's `ReadMode`).
+fn mode_prop() -> Value {
+    json!({
+        "type": "string",
+        "enum": ReadMode::NAMES,
+        "description": "How the read runs: plan (default, the host asks for every block), radio-started (the person at the radio starts the send; the call reports a progress notice first when the request carries a progress token) or grown (the total size comes from the first block, within the pack's limits).",
+    })
+}
+
 pub(crate) fn bo(desc: &str) -> Value {
     json!({"type": "boolean", "description": desc})
 }
@@ -412,6 +423,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                     ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
                     ("output", st("Path of the NEW file for the image.")),
                     ("force", bo("Overwrite an existing output file.")),
+                    ("mode", mode_prop()),
                 ],
                 &["radio", "model", "output"],
             ),
@@ -1186,6 +1198,9 @@ pub(crate) fn read_argv(a: &Args, output: &str) -> Result<Vec<String>, String> {
     if flag(a, "force") {
         v.push("--force".into());
     }
+    if let Some(mode) = read_mode_arg(a)? {
+        v.push(format!("--mode={}", mode.name()));
+    }
     v.push(format!("--out={output}"));
     Ok(v)
 }
@@ -1215,7 +1230,21 @@ fn radio_identify(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     Ok(json!({ "identity": identity, "details": details }))
 }
 
+/// The `mode` argument of a read call, or the tool error of an unknown one (no port is opened then).
+fn read_mode_arg(a: &Args) -> Result<Option<ReadMode>, String> {
+    match opt_s(a, "mode") {
+        None => Ok(None),
+        Some(m) => ReadMode::parse(m).map(Some).ok_or_else(|| {
+            format!(
+                "mode: unknown mode {m:?}; use {}",
+                ReadMode::NAMES.join(", ")
+            )
+        }),
+    }
+}
+
 fn radio_read(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    read_mode_arg(a)?;
     let output = req_s(a, "output")?;
     new_output(output, flag(a, "force"))?;
     finish(&c.cli(&read_argv(a, output)?), &[OK])
@@ -1237,7 +1266,23 @@ struct Server {
     instructions: Arc<String>,
     name: Arc<String>,
     version: Arc<String>,
+    /// The operator notice of a radio-started read, per radio id of the product.
+    notices: Arc<std::collections::BTreeMap<String, String>>,
     jobs: Sender<Job>,
+}
+
+impl Server {
+    /// The operator notice of a radio-started read call, `None` for any other call.
+    fn notice_of(&self, arguments: Option<&Args>) -> Option<String> {
+        let a = arguments?;
+        if opt_s(a, "mode") != Some(ReadMode::RadioStarted.name()) {
+            return None;
+        }
+        match opt_s(a, "radio") {
+            Some(radio) => self.notices.get(radio).cloned(),
+            None => None,
+        }
+    }
 }
 
 impl ServerHandler for Server {
@@ -1261,13 +1306,25 @@ impl ServerHandler for Server {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         if !self.tools.iter().any(|t| t.name == request.name) {
             return Err(McpError::invalid_params(
                 format!("unknown tool {:?}", request.name),
                 None,
             ));
+        }
+        // a radio-started read tells the operator to start the send before the wait begins, when the caller asked for
+        // progress notifications
+        if let (true, Some(token), Some(notice)) = (
+            request.name == "radio_read",
+            context.meta.get_progress_token(),
+            self.notice_of(request.arguments.as_ref()),
+        ) {
+            let _ = context
+                .peer
+                .notify_progress(ProgressNotificationParam::new(token, 0.0).with_message(notice))
+                .await;
         }
         let (reply, answer) = channel();
         let job = Job {
@@ -1469,6 +1526,18 @@ fn serve(
         instructions: Arc::new(instructions(product, write.is_some())),
         name: Arc::new(product.name.to_owned()),
         version: Arc::new(product.version.to_owned()),
+        notices: Arc::new(
+            product
+                .radios
+                .iter()
+                .map(|r| {
+                    (
+                        r.id().to_owned(),
+                        crate::radio::radio_started_notice(&r.radio_started_hints()),
+                    )
+                })
+                .collect(),
+        ),
         jobs,
     };
     let (done, finished) = channel::<Result<(), String>>();

@@ -96,6 +96,7 @@ def read(
     out: Optional[PathLike] = None,
     backup_dir: Optional[PathLike] = None,
     force: bool = False,
+    mode: Optional[str] = None,
 ) -> Dict[str, Any]: ...
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None

@@ -7,10 +7,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
-use rigpack_proto::{BlockPlan, GatePath, Identity, Outcome, ProtoError, Protocol, VendorRequest};
+use rigpack_proto::{
+    BlockPlan, GatePath, Identity, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode,
+    VendorRequest,
+};
 use serde_json::{json, Value};
 
-use super::{DryRunPlan, PlannedSession};
+use super::{DryRunPlan, PackFns, PlannedSession};
 use crate::error::DriverError;
 
 /// A backup the kit saved: its two files and its SHA-256. Only the kit's backup save creates one (the session core,
@@ -229,6 +232,69 @@ pub(crate) fn check_identity(
         });
     }
     check_size(image, &radio, backup_len)
+}
+
+/// The rule of a read mode, decided before anything is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadRule {
+    /// The plan read: the pack's read machine and identity, the plan's size.
+    Plan,
+    /// The radio-started read: the pack's radio-started machine, its identity and the plan's size.
+    RadioStarted,
+    /// The grown read: the pack's growing machine and grown identity; the size lies inside these limits.
+    Grown(ReadGrowth),
+}
+
+/// The rule of `mode` for the pack's `protocol.json`: a grown read needs its `block_plan.read_growth` (`pack`).
+pub(crate) fn read_rule(protocol: &str, mode: ReadMode) -> Result<ReadRule, DriverError> {
+    match mode {
+        ReadMode::Plan => Ok(ReadRule::Plan),
+        ReadMode::RadioStarted => Ok(ReadRule::RadioStarted),
+        ReadMode::Grown => block_plan_of(protocol)?
+            .growth
+            .map(ReadRule::Grown)
+            .ok_or_else(|| {
+                DriverError::Pack(ProtoError::Spec {
+                    step: "read_growth".to_string(),
+                    message: "a grown read needs the pack's block_plan.read_growth".to_string(),
+                })
+            }),
+    }
+}
+
+impl ReadRule {
+    /// The machine factory of the rule.
+    pub(crate) fn factory(
+        self,
+        pack: &PackFns,
+    ) -> fn(&Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        match self {
+            ReadRule::Plan => pack.read,
+            ReadRule::RadioStarted => pack.radio_started,
+            ReadRule::Grown(_) => pack.growing,
+        }
+    }
+
+    /// The identity of the `image` read and the identity it is checked against: the expected one, or for a grown read
+    /// the expected one with the image's length held inside the growth limits (a length outside them is a
+    /// `size-mismatch` against the nearest limit).
+    pub(crate) fn radio(
+        self,
+        pack: &PackFns,
+        expected: &Identity,
+        image: &[u8],
+    ) -> (Option<Identity>, Identity) {
+        match self {
+            ReadRule::Grown(g) => (
+                (pack.grown_identity)(image),
+                Identity {
+                    size: image.len().clamp(g.min_size, g.max_size),
+                    ..expected.clone()
+                },
+            ),
+            ReadRule::Plan | ReadRule::RadioStarted => ((pack.identity)(image), expected.clone()),
+        }
+    }
 }
 
 /// The radio's model against the expected one.

@@ -22,6 +22,12 @@
 //! [`DriverPack::identify_machine`] (ADR 0023). It runs behind the same empty-session read-path gate, ends with
 //! `Done(Outcome::Identity(..))`, and leaves `firmware` at `""` and `size` at 0 where the exchange does not tell
 //! them. The default is a pack error.
+//!
+//! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
+//! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
+//! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
+//! of a radio-started read is a read-path frame: the pack lists it in its `read_allowlist`. A write run and its backup
+//! read always use the plan read. The three items of the two other modes have defaults that are a pack error.
 
 use rigpack_spec::Region;
 
@@ -34,6 +40,42 @@ fn no_live_items() -> ProtoError {
     ProtoError::Spec {
         step: "live".to_string(),
         message: "the pack has no live items".to_string(),
+    }
+}
+
+/// How a read runs (ADR 0032). The plan read is the default and is never replaced by one of the others on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadMode {
+    /// The read plan of the pack: the host asks for every block.
+    #[default]
+    Plan,
+    /// The radio starts the send: the machine waits for its first frame and acknowledges each data frame.
+    RadioStarted,
+    /// The total size comes from the first block, within the limits of `read_growth`.
+    Grown,
+}
+
+impl ReadMode {
+    /// The names of the modes, as the shells and the bindings spell them.
+    pub const NAMES: [&'static str; 3] = ["plan", "radio-started", "grown"];
+
+    /// The name of the mode.
+    pub fn name(self) -> &'static str {
+        match self {
+            ReadMode::Plan => "plan",
+            ReadMode::RadioStarted => "radio-started",
+            ReadMode::Grown => "grown",
+        }
+    }
+
+    /// The mode of a name, or `None` for an unknown one.
+    pub fn parse(name: &str) -> Option<ReadMode> {
+        match name {
+            "plan" => Some(ReadMode::Plan),
+            "radio-started" => Some(ReadMode::RadioStarted),
+            "grown" => Some(ReadMode::Grown),
+            _ => None,
+        }
     }
 }
 
@@ -57,6 +99,37 @@ pub trait DriverPack: GatePack {
 
     /// A machine that reads the whole image of a radio of this identity (a backup or a read-back).
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>>;
+
+    /// The machine of a radio-started read (schema 0.3.10): it sends nothing until the radio's first frame, then
+    /// acknowledges each data frame with a frame of the pack's `read_allowlist` and ends with `Done(Outcome::Image)`
+    /// of the plan's size. The default is a pack error: the pack has no radio-started read.
+    fn radio_started_machine(_identity: &Identity) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "radio_started".to_string(),
+            message: "the pack has no radio-started read".to_string(),
+        })
+    }
+
+    /// The operator hints of the radio-started read: what the person at the radio does, in order. The default is none.
+    fn radio_started_hints() -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The machine of a grown read (schema 0.3.6): the first block declares the total size within the limits of
+    /// `read_growth`; it ends with `Done(Outcome::Image)` of that total, or fails with `image-size` after the first
+    /// block. The default is a pack error: the pack has no growing read.
+    fn growing_machine(_identity: &Identity) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "read_growth".to_string(),
+            message: "the pack has no growing read".to_string(),
+        })
+    }
+
+    /// The identity of a grown image, whose length may differ from the plan's: `size` is the image length. `None`
+    /// when the pack cannot tell. The default is none.
+    fn grown_identity(_image: &[u8]) -> Option<Identity> {
+        None
+    }
 
     /// A machine that writes `image` to a radio of this identity. The image is approved by the pack's image policy;
     /// this is the only way to a write machine.

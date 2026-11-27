@@ -1089,3 +1089,21 @@ fn capture_import_needs_an_identity_option_and_the_actions_are_listed() {
         h.out
     );
 }
+
+#[test]
+fn the_radio_started_notice_tells_the_operator_to_start_the_send_and_lists_the_hints() {
+    let text = crate::radio::radio_started_notice(&[
+        "Connect the cable.".to_string(),
+        "Press send.".to_string(),
+    ]);
+    let mut lines = text.lines();
+    assert!(lines
+        .next()
+        .unwrap()
+        .contains("Start the send on the radio"));
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        ["  - Connect the cable.", "  - Press send."]
+    );
+    assert!(!crate::radio::radio_started_notice(&[]).contains('\n'));
+}

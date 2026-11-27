@@ -21,8 +21,8 @@ use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFai
 use rigpack_io::report::{error_json, exit_of_code, identify_json, read_json, report_json};
 use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage, Report};
 use rigpack_proto::{
-    DriverPack, GatedVendorRequest, Identity, Parity, Protocol, TransportSettings, UsbSettings,
-    VendorData, VendorRequest,
+    DriverPack, GatedVendorRequest, Identity, Parity, Protocol, ReadMode, TransportSettings,
+    UsbSettings, VendorData, VendorRequest,
 };
 use serde_json::{json, Value};
 
@@ -30,7 +30,7 @@ use crate::api::BindError;
 
 type Expected = fn(&str) -> Option<Identity>;
 type IdentifyFn = fn() -> Core<'static, Identity>;
-type ReadFn = fn(&DriverOptions, &Identity) -> Core<'static, ReadImage>;
+type ReadFn = fn(&DriverOptions, &Identity, ReadMode) -> Core<'static, ReadImage>;
 type WriteFn = fn(&DriverOptions, Vec<u8>) -> Core<'static, Report>;
 /// The gate verdicts of `command_describe`: `(read, write)`, the shared glue of `rigpack_io::explain`.
 type DescribeFn = fn(&[u8]) -> Result<(Value, Value), String>;
@@ -43,15 +43,20 @@ fn identify_packets_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
     rigpack_io::driver::step::identify_packets::<P>()
 }
 
-fn read_of<P: DriverPack + 'static>(o: &DriverOptions, i: &Identity) -> Core<'static, ReadImage> {
-    rigpack_io::driver::step::read::<P>(o, i)
+fn read_of<P: DriverPack + 'static>(
+    o: &DriverOptions,
+    i: &Identity,
+    m: ReadMode,
+) -> Core<'static, ReadImage> {
+    rigpack_io::driver::step::read_with::<P>(o, i, m)
 }
 
 fn read_packets_of<P: DriverPack + 'static>(
     o: &DriverOptions,
     i: &Identity,
+    m: ReadMode,
 ) -> Core<'static, ReadImage> {
-    rigpack_io::driver::step::read_packets::<P>(o, i)
+    rigpack_io::driver::step::read_packets_with::<P>(o, i, m)
 }
 
 fn write_of<P: DriverPack + 'static>(o: &DriverOptions, image: Vec<u8>) -> Core<'static, Report> {
@@ -353,6 +358,36 @@ impl RadioSession {
         model: &str,
         backup_dir: Option<&str>,
     ) -> Result<RadioSession, BindError> {
+        Self::read_mode_in(cell, radio, model, backup_dir, ReadMode::Plan)
+    }
+
+    /// [`RadioSession::read`] with the read mode named by the caller: `plan` (the default), `radio-started` or `grown`
+    /// (ADR 0032). `None` is `plan`; another text is a request error before anything is made.
+    pub fn read_mode(
+        radio: &str,
+        model: &str,
+        backup_dir: Option<&str>,
+        mode: Option<&str>,
+    ) -> Result<RadioSession, BindError> {
+        let mode = match mode {
+            None => ReadMode::Plan,
+            Some(m) => ReadMode::parse(m).ok_or_else(|| {
+                BindError::request(format!(
+                    "unknown read mode {m:?}; use {}",
+                    ReadMode::NAMES.join(", ")
+                ))
+            })?,
+        };
+        Self::read_mode_in(&REGISTRY, radio, model, backup_dir, mode)
+    }
+
+    pub(crate) fn read_mode_in(
+        cell: &OnceLock<Registry>,
+        radio: &str,
+        model: &str,
+        backup_dir: Option<&str>,
+        mode: ReadMode,
+    ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
         let identity = (e.expected)(model).ok_or_else(|| {
             BindError::request(format!("unknown model {model:?} for the radio {radio:?}"))
@@ -362,8 +397,8 @@ impl RadioSession {
             ..DriverOptions::default()
         };
         let core = match e.link()? {
-            Link::Stream(_) => (e.read)(&options, &identity),
-            Link::Packet(_) => (e.read_packets)(&options, &identity),
+            Link::Stream(_) => (e.read)(&options, &identity, mode),
+            Link::Packet(_) => (e.read_packets)(&options, &identity, mode),
         };
         Ok(RadioSession {
             run: Some(Run::Read(core)),

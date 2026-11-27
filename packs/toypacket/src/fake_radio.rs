@@ -98,6 +98,18 @@ impl FakeRadio {
         }
     }
 
+    /// The same radio, its header declaring the total `total` (a made-up size, little endian) for a sized read
+    /// (schema 0.3.6). The radio still holds the whole image: a sized read takes `total` bytes of it, and a total
+    /// outside the limits of the plan stops that read after its first block.
+    pub fn with_declared_size(mut self, total: u32) -> FakeRadio {
+        if let Some(f) = tp_spec().field("tp.header.total_size") {
+            if let Some(b) = self.image.get_mut(f.offset..f.offset + f.size) {
+                b.copy_from_slice(&total.to_le_bytes()[..f.size.min(4)]);
+            }
+        }
+        self
+    }
+
     /// The same radio with an injected error.
     pub fn with_fault(mut self, fault: Fault) -> FakeRadio {
         self.fault = fault;

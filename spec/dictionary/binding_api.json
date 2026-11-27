@@ -877,7 +877,7 @@
     }
   },
   "machines": {
-    "doc": "The session object of the session core (ADR 0028). The wasm/JS `Session` exports `start` and `step`; Python and the CLI expose identify, read and write, pumped by `run_session`. No binding exports raw protocol machines: that would create a second loop.",
+    "doc": "The session object of the session core (ADR 0028). The wasm/JS `Session` exports `start` and `step`; Python and the CLI expose identify, read and write, pumped by `run_session`. The `read` of the wasm/JS binding and of Python takes an optional `mode` (a string): `plan` (the default), `radio-started` (the radio starts the send; the session reports a progress step for the wait before the first receive) or `grown` (the total size comes from the first block, within the pack's limits); another text is a `request` error. No binding exports raw protocol machines: that would create a second loop.",
     "members": [
       {
         "name": "start",

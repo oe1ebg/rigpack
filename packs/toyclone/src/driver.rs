@@ -20,13 +20,15 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use rigpack_proto::{
-    Action, ApprovedImage, DriverPack, Identity, Machine, Millis, Outcome, ProtoError, Session,
+    Action, ApprovedImage, DriverPack, Identity, Machine, Millis, Outcome, ProtoError,
+    SequenceKind, Session,
 };
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
 use crate::proto::{
-    clone_read, clone_write, live_get, live_set, probe, protocol, IDENT_MODEL, IMAGE_LENGTH,
+    clone_read, clone_read_radio_started, clone_write, live_get, live_set, probe, protocol,
+    IDENT_MODEL, IMAGE_LENGTH,
 };
 use crate::{layout_of, toyclone_spec, IMAGE};
 
@@ -175,6 +177,17 @@ impl DriverPack for TcGate {
 
     fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         clone_read().map(|m| Box::new(m) as _)
+    }
+
+    fn radio_started_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        clone_read_radio_started().map(|m| Box::new(m) as _)
+    }
+
+    fn radio_started_hints() -> Vec<String> {
+        protocol()
+            .sequence("clone_read_radio_started", SequenceKind::RadioStartedClone)
+            .map(|q| q.hints.clone())
+            .unwrap_or_default()
     }
 
     fn write_machine(

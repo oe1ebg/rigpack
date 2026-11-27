@@ -113,6 +113,17 @@ def test_a_read_of_an_unknown_radio_or_model_is_a_request_error(tmp_path):
     assert not out.exists()
 
 
+def test_an_unknown_read_mode_is_a_request_error_before_anything_is_opened(tmp_path):
+    out = tmp_path / "out"
+    with pytest.raises(rk.RequestError):
+        fake.read("toyclone", model="TC1A", out=str(out), port="p", mode="other")
+    with pytest.raises(rk.RequestError):
+        rk.read("toyclone", model="TC1A", out=out, port="p", mode="other")
+    assert not out.exists()
+    for fn in (rk.read, fake.read):
+        assert inspect.signature(fn).parameters["mode"].default is None
+
+
 def test_read_needs_the_model_as_its_second_positional_argument():
     with pytest.raises(TypeError):
         rk.read("toyclone")

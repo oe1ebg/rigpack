@@ -25,7 +25,7 @@ use rigpack_io::{
     Report, SerialOpener, SystemClock,
 };
 use rigpack_proto::{
-    classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol,
+    classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol, ReadMode,
     TransportSettings, UsbSettings,
 };
 use serde_json::Value;
@@ -40,12 +40,14 @@ type Result<T> = std::result::Result<T, u8>;
 type ReadFn = fn(
     DriverOptions,
     &Identity,
+    ReadMode,
     &mut dyn Opener,
     &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError>;
 type ReadPacketsFn = fn(
     DriverOptions,
     &Identity,
+    ReadMode,
     &mut dyn PacketOpener,
     &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError>;
@@ -73,19 +75,21 @@ type ImportFn = fn(&str, &Identity) -> std::result::Result<ImportReport, IoError
 fn read_of<P: DriverPack + 'static>(
     o: DriverOptions,
     i: &Identity,
+    m: ReadMode,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError> {
-    Driver::<P>::new(o).read(i, op, c)
+    Driver::<P>::new(o).read_with(i, m, op, c)
 }
 
 fn read_packets_of<P: DriverPack + 'static>(
     o: DriverOptions,
     i: &Identity,
+    m: ReadMode,
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError> {
-    Driver::<P>::new(o).read_packets(i, op, c)
+    Driver::<P>::new(o).read_packets_with(i, m, op, c)
 }
 
 fn identify_of<P: DriverPack + 'static>(
@@ -143,6 +147,7 @@ pub struct RadioEntry {
     protocol: &'static str,
     read: ReadFn,
     read_packets: ReadPacketsFn,
+    hints: fn() -> Vec<String>,
     identify: IdentifyFn,
     identify_packets: IdentifyPacketsFn,
     write: WriteFn,
@@ -163,6 +168,7 @@ impl RadioEntry {
             protocol: P::PROTOCOL,
             read: read_of::<P>,
             read_packets: read_packets_of::<P>,
+            hints: P::radio_started_hints,
             identify: identify_of::<P>,
             identify_packets: identify_packets_of::<P>,
             write: write_of::<P>,
@@ -176,6 +182,11 @@ impl RadioEntry {
     /// The id of the entry: the id of its pack type.
     pub fn id(&self) -> &'static str {
         self.id
+    }
+
+    /// The operator hints of the pack's radio-started read: what the person at the radio does, in order.
+    pub(crate) fn radio_started_hints(&self) -> Vec<String> {
+        (self.hints)()
     }
 
     pub(crate) fn expected(&self, model: &str) -> Option<Identity> {
@@ -699,11 +710,12 @@ impl Opened {
         entry: &RadioEntry,
         options: DriverOptions,
         expected: &Identity,
+        mode: ReadMode,
         clock: &mut dyn Clock,
     ) -> std::result::Result<ReadImage, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.read)(options, expected, &mut **o, clock),
-            Opened::Packet(o) => (entry.read_packets)(options, expected, &mut **o, clock),
+            Opened::Stream(o) => (entry.read)(options, expected, mode, &mut **o, clock),
+            Opened::Packet(o) => (entry.read_packets)(options, expected, mode, &mut **o, clock),
         }
     }
 
@@ -837,8 +849,39 @@ pub(crate) fn read(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[Radi
     }
 }
 
+/// The read mode of `--mode` (`plan` without it). An unknown mode is a usage error, before any port is opened.
+fn read_mode(call: &mut Call) -> Result<ReadMode> {
+    let Some(text) = call.values.one("mode") else {
+        return Ok(ReadMode::default());
+    };
+    ReadMode::parse(text).ok_or_else(|| {
+        line(
+            call.err,
+            &format!(
+                "--mode: unknown mode {text:?}; use {}",
+                ReadMode::NAMES.join(", ")
+            ),
+        );
+        NOT_IMPLEMENTED
+    })
+}
+
+/// The plain notice of a radio-started read, before the wait begins: the operator starts the send on the radio. It
+/// carries the operator hints of the pack's sequence.
+pub(crate) fn radio_started_notice(hints: &[String]) -> String {
+    let mut text = String::from(
+        "Start the send on the radio now; the read waits for the radio's first frame.",
+    );
+    for h in hints {
+        text.push_str("\n  - ");
+        text.push_str(h);
+    }
+    text
+}
+
 fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]) -> Result<u8> {
     let v = call.values;
+    let mode = read_mode(call)?;
     let entry = pick(call, radios, v.one("radio"), None)?;
     let model = v.one("model").unwrap_or_default();
     let Some(expected) = entry.expected(model) else {
@@ -868,7 +911,13 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         backup_dir: Some(dir),
         ..DriverOptions::default()
     };
-    let result = opened.read(entry, options, &expected, &mut *io.clock);
+    if mode == ReadMode::RadioStarted {
+        line(
+            call.err,
+            &radio_started_notice(&entry.radio_started_hints()),
+        );
+    }
+    let result = opened.read(entry, options, &expected, mode, &mut *io.clock);
     let saved = watch.finish(call.err);
     let image = match result {
         Ok(i) => i,

@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.9",
+ "schema_version": "0.3.10",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -274,6 +274,32 @@
     "capture"
    ],
    "doc": "A clone read of a toy cable that sends stray bytes at open."
+  },
+  {
+   "key": "clone_read_radio_started",
+   "kind": "radio_started_clone",
+   "steps": [
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Start the send on the toy radio now (made-up menu entry: Clone, then Send).",
+    "Wait until the transfer ends."
+   ],
+   "radio_started": {
+    "first_frame_ms": 30000,
+    "data_step": "read_block",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made-up value: the host waits up to 30 s for the toy radio's first block after the operator starts the send."
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Synthetic. A clone read that the toy radio starts: it sends each block after the host's acknowledgement of the previous one."
   },
   {
    "key": "clone_write",
@@ -561,6 +587,34 @@
    "doc": "A block write: kind byte, address, data length, the data and the checksum; the frame is the data length plus 6."
   },
   {
+   "key": "tc_block_ack",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "kind",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 1,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The host's acknowledgement of a block in a radio-started read: kind byte, address (big endian), checksum over everything before it."
+  },
+  {
    "key": "tc_live",
    "kind": "text",
    "terminator": "0d",
@@ -663,6 +717,37 @@
     "capture"
    ],
    "doc": "A block read inside the image; the session bound image_length caps the end."
+  },
+  {
+   "id": "rd_block_ack",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_block_ack",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 75
+     },
+     {
+      "frame_length": [
+       4,
+       4
+      ]
+     },
+     {
+      "field": "address",
+      "range": [
+       0,
+       1734
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The acknowledgement of a block in a radio-started read (kind 0x4B); it is a read-path frame and no write_set entry admits it."
   },
   {
    "id": "rd_live_get",

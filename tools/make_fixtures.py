@@ -499,6 +499,11 @@ def p_ack(addr):
     return p_seal(bytes([0x06, addr >> 8, addr & 0xFF, 0, 0]))
 
 
+def p_block_ack(addr):
+    """The host's made-up acknowledgement of a block in a radio-started read (kind 0x4B, schema 0.3.10)."""
+    return p_seal(bytes([0x4B, addr >> 8, addr & 0xFF]))
+
+
 def p_nak(addr, n=0):
     return p_seal(p_head(0x15, addr, n))
 
@@ -862,6 +867,46 @@ def purge_fixtures(images):
                   'stray': PURGE_STRAY.hex(), 'discarded': [PURGE_STRAY.hex()], 'settle_ms': 40, 'window_ms': 20},
     }
     return {'stray_bytes.json': doc}
+
+
+# ---- the radio-started scenarios (conformance/toyclone/radio_started/, SPEC R10, capability P25, schema 0.3.10)
+# A made-up radio whose operator starts the send. The transcript is what a session of the sequence
+# clone_read_radio_started sees: the line settings, then the radio's first block before any host frame, then, after
+# every block, the host's acknowledgement and the radio's next block. The second scenario is a radio that never
+# starts: the session sees only the line settings and the first-frame wait running out.
+RADIO_STARTED_SCHEMA_VERSION = '0.1.1'
+RADIO_STARTED_FIRST_FRAME_MS = 30000   # the made-up first_frame_ms of the sequence
+
+
+def radio_started_fixtures(images):
+    """-> {'<scenario>.json': transcript} of the radio-started scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    image = 'toyclone/files/image_a_basic.tcimg'
+    blocks = p_blocks()
+    out = {}
+
+    def doc(name, description, rec, **info):
+        info.update(image=image, scenario=name, sequence='clone_read_radio_started',
+                    first_frame_ms=RADIO_STARTED_FIRST_FRAME_MS)
+        return {'schema_version': RADIO_STARTED_SCHEMA_VERSION, 'description': description, 'events': rec.events,
+                'radio_started': info}
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    for i, (a, n) in enumerate(blocks):
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+        rec.send(p_block_ack(a))
+    out['radio_started.json'] = doc(
+        'radio_started', 'A clone read that the radio starts: the host sends nothing until the first block arrives, '
+        'then acknowledges every block with 4B addr chk and the radio sends the next one.', rec, outcome='ok')
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.tick(RADIO_STARTED_FIRST_FRAME_MS)
+    out['never_starts.json'] = doc(
+        'never_starts', 'A radio that never starts its send: the host sends nothing and the wait for the first '
+        'frame ends with timeout after %d ms.' % RADIO_STARTED_FIRST_FRAME_MS, rec, outcome='timeout')
+    return out
 
 
 # ---- the timing scenarios (conformance/toyclone/timing/, SPEC R10, capabilities P23 and P24, schema 0.3.9)
@@ -1651,6 +1696,8 @@ def build_fixtures():
         put_json('toyclone/purge/' + rel, doc)
     for rel, doc in timing_fixtures(images).items():
         put_json('toyclone/timing/' + rel, doc)
+    for rel, doc in radio_started_fixtures(images).items():
+        put_json('toyclone/radio_started/' + rel, doc)
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
     files.update(make_fixtures_toypacket.lookup_cases('toyclone', {
