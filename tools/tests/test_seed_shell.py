@@ -278,13 +278,93 @@ def test_the_codec_mapping_and_the_drift_row_are_updated_only_where_needed():
     assert 'binding_api' not in codec
 
 
-def test_switchover_names_the_sha_and_lists_no_frozen_path():
+CATCH_UP_HEADING = '### Catch-up and freeze (shell)'
+FREEZE_TOTAL = 150
+NOT_FROZEN = [
+    'package.json',
+    'pnpm-workspace.yaml',
+    'tools/release.py',
+    'tools/tests/test_release.py',
+    'docs/RELEASING.md',
+    '.github/workflows/release.yml',
+]
+
+
+def catch_up_section():
+    """The shell catch-up section, selected by its full heading (the comms section shares its prefix)."""
+    text = seed_text()
+    start = text.index(CATCH_UP_HEADING)
+    end = text.find('\n### ', start + 1)
+    return text[start:end]
+
+
+def expected_frozen():
+    """Jayt paths of the shell mapping rows with a rigpack target, minus the owner's not-frozen list."""
+    rows = list(shell_rows()) + list(radio_layer_rows()) + list(edit_api_rows()) + list(ui_rows()) + list(ui_e2e_rows())
+    out = []
+    for jayt, rigpack in rows:
+        if rigpack and jayt and jayt[0] not in NOT_FROZEN and jayt[0] not in out:
+            out.append(jayt[0])
+    return out
+
+
+def radio_layer_rows():
+    rows = []
+    for line in radio_layer_section().splitlines():
+        if line.startswith('|') and '`' in line:
+            cells = line.strip().strip('|').split('|')
+            rows.append((TICKS.findall(cells[0]), TICKS.findall(cells[1])))
+    return rows
+
+
+def frozen_list():
+    return [line[3:].split('`')[0] for line in switchover_section().splitlines() if line.startswith('- `')]
+
+
+def test_switchover_names_the_sha_and_records_the_catch_up():
     body = ' '.join(switchover_section().split())
     assert '`a781aa1`' in body
-    assert 'catch-up' in body and "owner's go" in body and 'jayt' in body
-    listed = [line for line in switchover_section().splitlines() if line.startswith('- `')]
-    assert listed == []
+    assert 'The catch-up is recorded' in body and "owner's go" in body and 'jayt' in body
+    assert 'not installed' in body and '`Kit-Port:`' in body and '`tools/kit_frozen_paths.json`' in body
+    assert 'No path is listed as frozen yet' not in body
     assert 'Frozen jayt paths' not in body
+    assert '### Switch steps' in switchover_section() and 'S3' in body
+
+
+def test_the_shell_catch_up_section_records_no_drift():
+    body = ' '.join(catch_up_section().split())
+    assert '`a781aa1`' in body and '2026-11-27' in body
+    assert 'lists 0 commits' in body
+    assert 'no change to port, plan or mark not radio-neutral' in body
+    assert "owner's go in jayt" in body
+
+
+def test_no_shell_text_says_the_freeze_waits_for_the_catch_up():
+    for text in (seed_text(), switchover_section(), shell_section_with_subsections()):
+        assert 'waits for the catch-up' not in ' '.join(text.split())
+        assert 'waits for\ncatch-up' not in text
+
+
+def test_the_freeze_list_is_the_set_of_shell_rows_with_a_rigpack_target():
+    listed = frozen_list()
+    assert len(listed) == len(set(listed)) == FREEZE_TOTAL
+    assert set(listed) == set(expected_frozen())
+    sources = {p for rows in (shell_rows(), radio_layer_rows(), edit_api_rows(), ui_rows(), ui_e2e_rows())
+               for jayt, rigpack in rows if rigpack for p in jayt}
+    assert set(listed) <= sources
+    assert str(FREEZE_TOTAL) in switchover_section()
+
+
+def test_left_out_rows_and_the_not_frozen_files_are_not_in_the_freeze_list():
+    listed = set(frozen_list())
+    for p in NOT_SEEDED + PLANNED + NOT_FROZEN + UI_E2E_NONE:
+        assert p not in listed, p
+    for jayt, rigpack in shell_rows() + ui_rows():
+        if not rigpack:
+            assert jayt[0] not in listed, jayt
+    body = switchover_section()
+    for p in NOT_FROZEN:
+        assert '`%s`' % p in body, p
 
 
 @pytest.mark.skipif(not os.environ.get('RIGPACK_DENY_LIST'), reason='RIGPACK_DENY_LIST is not set')

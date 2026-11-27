@@ -368,8 +368,15 @@ files); part 5 is the Python binding `rigpack-py` with the test product's wheel 
 - The table-edit binding (R21), which follows with the bindings.
 - The CLI seed files above were not copied: only their shape was used (see the rows for `crates/jayt-cli`).
 
-The shell layer is not frozen in jayt. The freeze list in [SWITCHOVER.md](SWITCHOVER.md#shell-layer-k3) waits for the
-catch-up and for the owner's go in jayt.
+### Catch-up and freeze (shell)
+
+The catch-up from the seed `a781aa1` is recorded on 2026-11-27, read-only: jayt's origin/main at the time of the check is
+`a781aa1`. `git rev-list a781aa1..a781aa1` lists 0 commits. This covers every shell part (1 to 7), the radio layer of the
+JavaScript package and the three delivery steps of ADR 0030. No seeded shell path changed, so there is no change to port,
+plan or mark not radio-neutral.
+
+The freeze list is in [SWITCHOVER.md](SWITCHOVER.md#freeze-list-1). The freeze itself (ADR 0010) is a jayt-side
+change and waits for the owner's go in jayt.
 
 ### Radio layer of the JavaScript package (ADR 0028, step 2)
 
