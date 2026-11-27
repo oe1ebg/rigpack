@@ -180,7 +180,7 @@ describe('the dictionaries (ADR 0031)', () => {
     expect(v.packs.map((p) => p.id)).toEqual(['toyclone', 'toypacket']);
     expect(Object.keys(v.schemas)).toContain('binding_api.schema.json');
     const minor = (s: string): string => s.split('.').slice(0, 2).join('.');
-    expect(minor(v.binding_api_version)).toBe(minor(v.schemas['binding_api.schema.json']));
+    expect(minor(v.binding_api_version)).toBe(minor(String(v.schemas['binding_api.schema.json'])));
   });
 
   it('describes a command key, and a hex frame with the verdicts of the registered radio', () => {
