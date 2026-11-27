@@ -1,0 +1,17 @@
+{
+ "base": {
+  "params": {
+   "offset_scale": 9
+  },
+  "template": "template.tcimg"
+ },
+ "op": "convert",
+ "refused": [
+  "image_scaled",
+  "offset_scale",
+  "range"
+ ],
+ "source": "source.tcimg",
+ "target_format": "tc_image",
+ "target_pack": "toyclone"
+}

@@ -349,14 +349,20 @@
      "section": "rules"
     },
     {
+     "dictionary": "toyclone/conversion",
+     "doc": "An image over a template image, with the channel offsets scaled by a caller parameter (made up: a different unit).",
+     "key": "image_scaled",
+     "section": "rules"
+    },
+    {
      "dictionary": "toyclone/normalisation",
      "doc": "The made-up vendor program TC Writer accepts only these steps; the radio stores any multiple of 125 Hz.",
      "key": "writer_step",
      "section": "rules"
     }
    ],
-   "shown": 56,
-   "total": 56
+   "shown": 57,
+   "total": 57
   }
  },
  "name": "search_limit_clamp",

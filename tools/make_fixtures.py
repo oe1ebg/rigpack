@@ -53,7 +53,10 @@ PACK = 'toyclone'
 HDR, BMP, SET, SLOTS = 24, 26, 24, 100
 OFF_HDR, OFF_BMP, OFF_SET = 0, 24, 50
 OFF_COPY, OFF_CH = 74, 98
-CHAN = {'a': 16, 'b': 32}
+CHAN = {'a': 16, 'b': 32, 'c': 32}
+SPARE = {'a': 16, 'b': 16, 'c': 20}
+# layout c (made up): the first REVERSE_FIRST channel records are stored in reverse logical order
+REVERSE_FIRST = 5
 CON_HDR, INFO, BLOB = 20, 8, 184
 IMG_BASE = CON_HDR + INFO + BLOB  # 212
 STATE = {'radio_read': 1, 'new_file': 2}
@@ -79,11 +82,17 @@ SEVERITY = {
 
 def layout_geometry(layout):
     ch_end = OFF_CH + CHAN[layout] * SLOTS
-    return {'reserved': ch_end, 'spare': ch_end + 8, 'vendor': ch_end + 24, 'size': ch_end + 36}
+    return {'reserved': ch_end, 'spare': ch_end + 8, 'vendor': ch_end + 8 + SPARE[layout],
+            'size': ch_end + 20 + SPARE[layout]}
+
+
+def stored_slot(layout, i):
+    """The stored record that holds the logical channel entry i."""
+    return REVERSE_FIRST - 1 - i if layout == 'c' and i < REVERSE_FIRST else i
 
 
 def region_key(name, layout):
-    return 'tc_image.%s%s' % (name, '' if layout == 'a' else '_b')
+    return 'tc_image.%s%s' % (name, {'a': '', 'b': '_b', 'c': '_c'}[layout])
 
 
 # ---------------------------------------------------------------------------------------------- byte packers
@@ -165,7 +174,7 @@ def channel_bytes(layout, c):
             | (0x20 if c['busy_lock'] else 0) | (c['tone_mode'] << 6))
     b[7] = c['tone']
     b[8:16] = PLACEHOLDER if c['name'] is None else ascii_field(c['name'], 8, 0xFF)
-    if layout == 'b':
+    if layout in ('b', 'c'):
         b[16] = c['group']
         b[17] = (1 if c['talkback'] else 0) | (c['priority'] << 1) | (c['resid'] << 4)
         b[18:24] = digits_field(c['dtmf'], 6)
@@ -210,10 +219,10 @@ def image_bytes(im):
     buf[OFF_COPY:OFF_COPY + SET] = s
     for i in range(SLOTS):
         c = im['channels'].get(i, chan())
-        at = OFF_CH + i * CHAN[lay]
+        at = OFF_CH + stored_slot(lay, i) * CHAN[lay]
         buf[at:at + CHAN[lay]] = channel_bytes(lay, c)
     buf[geo['reserved']:geo['reserved'] + 8] = im['reserved']
-    buf[geo['spare']:geo['spare'] + 16] = im['spare']
+    buf[geo['spare']:geo['spare'] + SPARE[lay]] = im['spare']
     buf[geo['vendor']:geo['vendor'] + 12] = im['vendor']
     return bytes(buf)
 
@@ -284,7 +293,7 @@ def channel_doc(layout, i, c):
         'tone_mode': TONE_MODES[c['tone_mode']], 'tone': TONES[c['tone']],
         'name': c['name'],
     }
-    if layout == 'b':
+    if layout in ('b', 'c'):
         d.update(group=c['group'], talkback=c['talkback'], priority=c['priority'], dtmf=c['dtmf'], label=c['label'])
     return d
 
@@ -319,7 +328,7 @@ def image_doc(im, base, fmt, file_bytes, container=None):
         h[16] = im['resid16'] << 2
         h[17] = im['byte17']
         extras['header.unknown_hex'] = bytes(h).hex()
-    if lay == 'b':
+    if lay in ('b', 'c'):
         for i in range(SLOTS):
             c = im['channels'].get(i, chan())
             if c['resid']:
@@ -329,7 +338,7 @@ def image_doc(im, base, fmt, file_bytes, container=None):
     entries = []
     for name in ('reserved', 'spare', 'vendor'):
         at = geo[name]
-        size = {'reserved': 8, 'spare': 16, 'vendor': 12}[name]
+        size = {'reserved': 8, 'spare': SPARE[lay], 'vendor': 12}[name]
         for off, ln, zero in segment(img, at, at + size):
             entries.append(unknown_entry(name, base + off, img[off:off + ln], zero))
     secrets = {'settings.lock_code': im['lock']}
@@ -1324,6 +1333,36 @@ def convert_fixtures(images, blob):
                 'base': {'template': 'template.tcx'}},
                {'source.tcimg': a_bytes, 'template.tcx': c_b},
                container_bytes(over, 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b']), [mode_note(9), lock_missing])
+    # tc_image -> tc_image over a template with the caller parameter offset_scale (F26): the channel offsets are scaled
+    a_empty = images['image_a_empty']
+    scale = 2
+    scaled = {}
+    for i in range(SLOTS):
+        c, s = dict(a_empty['channels'].get(i, chan())), a_basic['channels'].get(i, chan())
+        c.update({k: s[k] for k in ('rx', 'high_power', 'scramble', 'busy_lock', 'tone_mode', 'tone')})
+        c['offset_khz'] = s['offset_khz'] * scale
+        if s['mode'] < len(MODES):
+            c['mode'] = s['mode']
+        if s['name'] is not None:
+            c['name'] = s['name']
+        scaled[i] = c
+    carried_scaled = dict(a_empty, firmware='1.01', beep=True, backlight=1, serial=20260307, build=4242,
+                          used=a_basic['used'], skip=a_basic['skip'], squelch=3, step_hz=7500, scan=[0, 1, 40],
+                          scan_tail=b'', timeout_s=600, title='Home base', channels=scaled)
+    scaled_inputs = {'source.tcimg': a_bytes, 'template.tcimg': image_bytes(a_empty)}
+    scaled_base = {'template': 'template.tcimg'}
+    case_files(files, 'convert', 'image_scaled_param_template',
+               {'op': 'convert', 'source': 'source.tcimg', 'target_pack': 'toyclone', 'target_format': 'tc_image',
+                'base': dict(scaled_base, params={'offset_scale': scale})},
+               scaled_inputs, image_bytes(carried_scaled), [mode_note(9), lock_missing])
+    case_files(files, 'convert', 'image_scaled_param_missing',
+               {'op': 'convert', 'source': 'source.tcimg', 'target_pack': 'toyclone', 'target_format': 'tc_image',
+                'base': scaled_base},
+               scaled_inputs, None, None, refused=['image_scaled', 'offset_scale', 'required'])
+    case_files(files, 'convert', 'image_scaled_param_out_of_range',
+               {'op': 'convert', 'source': 'source.tcimg', 'target_pack': 'toyclone', 'target_format': 'tc_image',
+                'base': dict(scaled_base, params={'offset_scale': 9})},
+               scaled_inputs, None, None, refused=['image_scaled', 'offset_scale', 'range'])
     # toypacket image -> toyclone image over the defaults of model TC1B: every note code
     tp = make_fixtures_toypacket.image_bytes(make_fixtures_toypacket.fixture_images()['image_a_basic'])
     chans = {0: chan(rx=446006000, mode=1, name='Home', group=2, label='Loca'),
@@ -1382,6 +1421,25 @@ def build_fixtures():
         data, plain, lossless, sec = expected_for_container(im, version, tool, blob, name, *CONTAINER_INFO[name])
         put_fixture(name, '.tcx', data, plain, lossless, sec, detect_doc(data, 'tc_container', im['layout'], im['model']),
                     findings_doc(name, 'tc_container', name, 'none', []))
+
+    # ---- record order (F29): layout c of the image stores its first five channel records in reverse (made up).
+    # The model code is not listed (the layout is told by its size), so the file has the unknown-model finding.
+    rev_channels = {
+        0: chan(rx=446006250, mode=1, tone_mode=1, tone=2, name='First', group=3, talkback=True, priority=5,
+                dtmf='*123#', label='Tür1', resid=0xA),
+        1: chan(rx=145600000, offset_khz=600, mode=0, high_power=True, name='Second', group=15, label='R2'),
+        2: chan(rx=433000000, mode=0, name='Third', label='Gipf'),
+        4: chan(rx=144300000, mode=3, name='Fifth', priority=7, resid=1),
+        5: chan(rx=145000000, mode=0, name='Sixth', group=2, dtmf='555', label='stay'),
+        7: chan(rx=430100000, mode=2, name='Eighth', label='H8'),
+    }
+    c_im = image('c', 'TC1X', rev_channels, {0, 1, 2, 4, 5, 7}, skip={1}, firmware='1.01', beep=True, backlight=2,
+                 serial=4711, build=12, lock=55, squelch=4, step_hz=12500, scan=[0, 1, 4], timeout_s=90,
+                 title='Reversed', spare=bytes(20))
+    data, plain, lossless, sec = expected_for_image(c_im, 'image_c_reversed')
+    put_fixture('image_c_reversed', '.tcimg', data, plain, lossless, sec, detect_doc(data, 'tc_image', 'c', 'TC1X'),
+                findings_doc('image_c_reversed', 'tc_image', 'image_c_reversed', 'none',
+                             [finding('unknown-model', 'model_unknown', 4, 'tc_image', 'model code not listed')]))
 
     # ---- check mutants
     def mutant(case, ext, fmt, base, data, mutation, found):

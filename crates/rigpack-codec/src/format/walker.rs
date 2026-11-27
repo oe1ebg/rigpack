@@ -1714,6 +1714,24 @@ pub fn apply_unknown_hex(buf: &mut [u8], list: Option<&Value>, shift: usize) -> 
 
 // ---------------------------------------------------------------------------------------------------- regions
 
+/// The stored position of the record that holds logical entry `logical` of `region` (ADR 0032 F29). A region with a
+/// `record_order` stores its first `reverse_first` records in reverse; every other position maps to itself.
+/// Parsing puts stored record `stored_index(r, i)` at document entry `i`, building writes entry `i` to that record.
+pub fn stored_index(region: &Region, logical: usize) -> usize {
+    region.stored_index(logical)
+}
+
+/// The logical entry that stored record `stored` of `region` holds. The mapping is its own inverse.
+pub fn logical_index(region: &Region, stored: usize) -> usize {
+    region.stored_index(stored)
+}
+
+/// The byte offset (from the start of the region) of the stored record that holds logical entry `logical`, for
+/// records of `size` bytes.
+pub fn record_offset(region: &Region, logical: usize, size: usize) -> usize {
+    stored_index(region, logical) * size
+}
+
 /// The regions of `format` valid in `layout` that have no parent, in file order.
 pub fn top_regions<'a>(spec: &'a Spec, format: &str, layout: &str) -> Vec<&'a Region> {
     let mut v: Vec<_> = spec

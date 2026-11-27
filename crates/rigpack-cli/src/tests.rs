@@ -838,6 +838,38 @@ fn a_built_file_with_an_error_finding_is_written_only_with_force() {
 }
 
 #[test]
+fn convert_over_a_template_takes_the_rule_parameters_from_param() {
+    let d = Dir::new("convert-template-param");
+    let a = d.put("a.tcimg", &image("TC1A"));
+    let out = d.path("o.bin");
+    let base = [
+        "convert",
+        &a,
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--template",
+        &a,
+    ];
+    // the rule from a toyclone image to a toyclone image declares the parameter offset_scale
+    let o = cli(&base);
+    assert_eq!(o.code, FAILED, "{}", o.err);
+    assert!(o.err.contains("offset_scale"), "{}", o.err);
+    assert!(!d.has("o.bin"));
+    let mut with = base.to_vec();
+    with.extend(["--param", "offset_scale=2"]);
+    let o = cli(&with);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(d.has("o.bin"));
+    let mut bad = base.to_vec();
+    bad.extend(["--param", "offset_scale=9"]);
+    assert_eq!(cli(&bad).code, FAILED);
+}
+
+#[test]
 fn convert_checks_its_arguments_and_converts() {
     let d = Dir::new("convert");
     let a = d.put("a.tcimg", &image("TC1A"));

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.6",
+  "x-schema-version": "0.1.7",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -327,11 +327,37 @@
         "volatile": {
           "$ref": "#/$defs/volatile"
         },
+        "record_order": {
+          "$ref": "#/$defs/record_order"
+        },
         "fill": {
           "type": "string",
           "pattern": "^0x[0-9A-Fa-f]{2}$",
           "description": "Build from defaults: the byte value of every byte of the region that no field sets, undecoded ranges included."
         }
+      }
+    },
+    "record_order": {
+      "description": "The vendor program stores the first `reverse_first` records of the region in reverse logical order and keeps all later records in place: logical entry i (i < reverse_first) is the stored record reverse_first - 1 - i. The document shows the logical order. Needs `record` and `count` on the region and is refused on the record of a slot-identity table.",
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "reverse_first"
+      ],
+      "properties": {
+        "reverse_first": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "How many of the first records are stored in reverse; at most the count of the region."
+        },
+        "evidence": true,
+        "source": true,
+        "doc": true
       }
     },
     "volatile": {

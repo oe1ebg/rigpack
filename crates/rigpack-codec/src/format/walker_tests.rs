@@ -1076,3 +1076,76 @@ fn encode_after_decode_gives_the_bytes_back_for_every_type() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------- record order (F29)
+
+fn ordered(count: usize, reverse_first: Option<usize>) -> rigpack_spec::Region {
+    rigpack_spec::Region {
+        key: "demo_image.items".into(),
+        format: "demo_image".into(),
+        layouts: vec!["image".into()],
+        offset: 0,
+        size: count * 2,
+        kind: "decoded".into(),
+        name: "Items".into(),
+        record: Some("demo.item".into()),
+        count: Some(count),
+        parent: None,
+        raw_in: vec![],
+        size_rule: None,
+        doc_name: None,
+        vendor_name: None,
+        copy_of: None,
+        secret: false,
+        doc_form: None,
+        volatile: None,
+        record_order: reverse_first.map(|n| rigpack_spec::RecordOrder { reverse_first: n }),
+    }
+}
+
+/// The logical entries of `stored` (two-byte records) by the helper.
+fn logical_entries(r: &rigpack_spec::Region, stored: &[u8]) -> Vec<[u8; 2]> {
+    (0..stored.len() / 2)
+        .map(|i| {
+            let at = record_offset(r, i, 2);
+            [stored[at], stored[at + 1]]
+        })
+        .collect()
+}
+
+#[test]
+fn logical_entry_i_is_the_stored_record_n_minus_1_minus_i_and_later_entries_stay() {
+    let r = ordered(6, Some(4));
+    let stored: Vec<u8> = (0..12).collect();
+    let logical = logical_entries(&r, &stored);
+    assert_eq!(logical[0], [6, 7], "entry 0 is stored record 3");
+    assert_eq!(logical[3], [0, 1], "entry 3 is stored record 0");
+    assert_eq!(logical[4], [8, 9], "entry 4 stays");
+    assert_eq!(logical[5], [10, 11]);
+    for i in 0..6 {
+        assert_eq!(stored_index(&r, i), if i < 4 { 3 - i } else { i });
+        assert_eq!(logical_index(&r, stored_index(&r, i)), i);
+    }
+}
+
+#[test]
+fn building_the_logical_entries_restores_the_stored_bytes_also_when_n_is_the_count() {
+    for n in [2, 3, 6] {
+        let r = ordered(6, Some(n));
+        let stored: Vec<u8> = (0..12).map(|b| b * 3 + 1).collect();
+        let logical = logical_entries(&r, &stored);
+        let mut rebuilt = vec![0u8; 12];
+        for (i, e) in logical.iter().enumerate() {
+            let at = record_offset(&r, i, 2);
+            rebuilt[at..at + 2].copy_from_slice(e);
+        }
+        assert_eq!(rebuilt, stored, "reverse_first {n}");
+    }
+}
+
+#[test]
+fn a_region_without_a_record_order_maps_every_position_to_itself() {
+    let r = ordered(6, None);
+    assert!((0..6).all(|i| stored_index(&r, i) == i && logical_index(&r, i) == i));
+    assert_eq!(record_offset(&r, 5, 2), 10);
+}

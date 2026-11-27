@@ -248,6 +248,7 @@ fn region(
         secret: false,
         doc_form: None,
         volatile: None,
+        record_order: None,
     }
 }
 

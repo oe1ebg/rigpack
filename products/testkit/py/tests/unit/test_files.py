@@ -154,6 +154,17 @@ def test_convert_by_template_and_by_defaults():
     assert doc_in["pack"] == "toyclone"
 
 
+def test_convert_over_a_template_takes_the_rule_parameters():
+    source = toyclone_image("image_a_basic")
+    template = toyclone_image("image_a_empty")
+    out = rk.convert(source, "toyclone", "tc_image", template=template, params={"offset_scale": 2}, force=True)
+    assert rk.export(out["data"])["channels"][1]["offset_khz"] == 1200
+    with pytest.raises(rk.RequestError, match="offset_scale"):
+        rk.convert(source, "toyclone", "tc_image", template=template, force=True)
+    with pytest.raises(rk.RequestError, match="offset_scale"):
+        rk.convert(source, "toyclone", "tc_image", template=template, params={"offset_scale": 9}, force=True)
+
+
 def test_convert_errors():
     source = toypacket_image()
     with pytest.raises(rk.RequestError):

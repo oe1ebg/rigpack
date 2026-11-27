@@ -1406,3 +1406,158 @@ fn a_bad_value_policy_is_refused_and_names_the_field() {
         "{m}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------- record order (0.1.7)
+
+/// The demo spec whose body is six two-byte items, the first `n` stored in reverse.
+fn order_files(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!("0.1.7");
+        f["regions"][1]["kind"] = json!("decoded");
+        f["regions"][1]["record"] = json!("demo.item");
+        f["regions"][1]["count"] = json!(6);
+        f["regions"][1]["record_order"] = marks(json!({"reverse_first": 3}));
+        edit(f);
+    })
+}
+
+fn order_err(edit: impl FnOnce(&mut Value)) -> String {
+    err(build(order_files(edit)))
+}
+
+#[test]
+fn a_record_order_loads_and_maps_logical_to_stored_positions() {
+    let s = build(order_files(|_| {})).expect("loads");
+    let r = s.region("demo_image.body").unwrap();
+    assert_eq!(r.record_order.as_ref().unwrap().reverse_first, 3);
+    let stored: Vec<usize> = (0..6).map(|i| r.stored_index(i)).collect();
+    assert_eq!(stored, [2, 1, 0, 3, 4, 5]);
+    // the mapping is its own inverse
+    assert!((0..6).all(|i| r.stored_index(r.stored_index(i)) == i));
+    // a region without a record order maps every position to itself
+    let head = s.region("demo_image.head").unwrap();
+    assert!(head.record_order.is_none() && (0..4).all(|i| head.stored_index(i) == i));
+    // reverse_first equal to the count loads
+    build(order_files(|f| {
+        f["regions"][1]["record_order"]["reverse_first"] = json!(6)
+    }))
+    .expect("the whole region may be reversed");
+}
+
+#[test]
+fn an_invalid_record_order_is_refused_and_names_the_region() {
+    let e = order_err(|f| {
+        f["regions"][1].as_object_mut().unwrap().remove("count");
+    });
+    assert!(e.contains("demo_image.body") && e.contains("count"), "{e}");
+    let e = order_err(|f| {
+        f["regions"][1]["record_order"]["reverse_first"] = json!(7);
+    });
+    assert!(
+        e.contains("demo_image.body") && e.contains("reverse_first"),
+        "{e}"
+    );
+    let e = order_err(|f| {
+        f["regions"][2]["record_order"] = marks(json!({"reverse_first": 2}));
+    });
+    assert!(
+        e.contains("demo_image.body_big") && e.contains("record"),
+        "{e}"
+    );
+    let e = order_err(|f| {
+        f["tables"] = json!([marks(json!({
+            "key": "demo.items", "path": "items", "record": "demo.item", "identity": "slot",
+            "live": "slots.used"
+        }))]);
+    });
+    assert!(
+        e.contains("demo_image.body") && e.contains("slot-identity"),
+        "{e}"
+    );
+    // the schema refuses a bad shape
+    for bad in [
+        json!({"reverse_first": 1}),
+        json!({"reverse_first": 2.5}),
+        json!({"reverse_first": 2, "x": 1}),
+        json!({}),
+    ] {
+        let e = order_err(|f| f["regions"][1]["record_order"] = marks(bad));
+        assert!(e.contains("fields.schema.json"), "{e}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- conversion params (0.1.1)
+
+fn param_rule() -> Value {
+    let mut r = rule();
+    r["params"] =
+        json!([{"key": "factor", "type": "integer", "min": 1, "max": 10, "doc": "made up"}]);
+    r["fields"][0]["multiply_param"] = json!("factor");
+    r
+}
+
+fn param_files(r: Value) -> Vec<(&'static str, Value)> {
+    let mut files = with_conversion(r);
+    files[3].1["schema_version"] = json!("0.1.1");
+    files
+}
+
+#[test]
+fn a_conversion_rule_with_params_loads_and_reads_back() {
+    let s = build(param_files(param_rule())).expect("loads");
+    let r = s.conversion("from_other").unwrap();
+    assert_eq!(r.params.len(), 1);
+    let p = &r.params[0];
+    assert_eq!(
+        (p.key.as_str(), p.ty.as_str(), p.min, p.max),
+        ("factor", "integer", Some(1), Some(10))
+    );
+    assert_eq!(r.fields[0].multiply_param.as_deref(), Some("factor"));
+    assert!(build(with_conversion(rule())).unwrap().conversions[0]
+        .params
+        .is_empty());
+}
+
+#[test]
+fn an_invalid_param_declaration_is_refused_and_names_the_rule() {
+    type Edit = fn(&mut Value);
+    let cases: [(&str, Edit); 5] = [
+        ("twice", |r| {
+            let p = r["params"][0].clone();
+            r["params"].as_array_mut().unwrap().push(p);
+        }),
+        ("names no param", |r| {
+            r["fields"][0]["multiply_param"] = json!("other")
+        }),
+        ("both multiply and multiply_param", |r| {
+            r["fields"][0]["multiply"] = json!(2)
+        }),
+        ("used by no mapping", |r| {
+            r["params"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"key": "spare", "type": "integer"}));
+        }),
+        ("min is greater than max", |r| {
+            r["params"][0]["min"] = json!(11)
+        }),
+    ];
+    for (want, edit) in cases {
+        let mut r = param_rule();
+        edit(&mut r);
+        let e = err(build(param_files(r)));
+        assert!(e.contains("from_other") && e.contains(want), "{want}: {e}");
+    }
+    // the schema refuses a param without key or type, another type and an unknown property
+    for bad in [
+        json!({"type": "integer"}),
+        json!({"key": "factor"}),
+        json!({"key": "factor", "type": "string"}),
+        json!({"key": "factor", "type": "integer", "x": 1}),
+    ] {
+        let mut r = param_rule();
+        r["params"] = json!([bad]);
+        let e = err(build(param_files(r)));
+        assert!(e.contains("conversion.schema.json"), "{e}");
+    }
+}

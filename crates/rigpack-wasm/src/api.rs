@@ -267,7 +267,7 @@ pub fn convert(
         None => None,
     };
     let base = match (&template, options.model.as_deref()) {
-        (Some(t), None) => ConvertBase::Template(t),
+        (Some(t), None) => ConvertBase::Template(t, &params),
         (None, Some(m)) => ConvertBase::Defaults {
             model: m,
             params: &params,

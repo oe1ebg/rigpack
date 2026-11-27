@@ -12,12 +12,14 @@ use std::cmp::Ordering;
 use serde_json::Value;
 
 use rigpack_spec::{
-    DerivedDef, DerivedKind, Error, Identity, OnDelete, OnMove, RefDef, Result, Spec, TableDef,
+    DerivedDef, DerivedKind, Error, Identity, OnDelete, OnMove, RefDef, Region, Result, Spec,
+    TableDef,
 };
 
 use crate::check::{codes, Finding, Severity};
 use crate::document::Document;
 use crate::dump::{resolve_all, View};
+use crate::format::walker::stored_index;
 
 /// One edit of a table.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,8 +99,8 @@ pub enum EditOutcome {
 
 /// Where a record of the file lies: for the offsets of findings.
 pub struct Locator {
-    /// (record, first region offset in the file, count, stride)
-    regions: Vec<(String, String, usize, Option<usize>, usize)>,
+    /// (record, region key, first region offset in the file, count, stride, region)
+    regions: Vec<(String, String, usize, Option<usize>, usize, Region)>,
 }
 
 impl Locator {
@@ -116,6 +118,7 @@ impl Locator {
                 base + r.region.offset,
                 r.region.count,
                 stride.unwrap_or(r.region.size),
+                r.region.clone(),
             ));
         }
         Locator { regions }
@@ -129,7 +132,12 @@ impl Locator {
         field_offset: usize,
     ) -> Option<(usize, String)> {
         let r = self.regions.iter().find(|r| r.0 == record)?;
-        let idx = if r.3.is_some() { index } else { 0 };
+        // the document lists the logical entries; the file holds the stored records (record order)
+        let idx = if r.3.is_some() {
+            stored_index(&r.5, index)
+        } else {
+            0
+        };
         Some((r.2 + idx * r.4 + field_offset, r.1.clone()))
     }
 

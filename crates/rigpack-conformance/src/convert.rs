@@ -91,7 +91,8 @@ fn run_inner(kit: &Kit, dir: &Path) -> Result<&'static str, String> {
             } else {
                 let t = fs::read(dir.join(text(base, "template")?)).map_err(|e| e.to_string())?;
                 let t = kit.parse(&t).map_err(|e| e.to_string())?;
-                kit.convert(&source, pack, format, &ConvertBase::Template(&t))
+                let p = params(base.get("params"));
+                kit.convert(&source, pack, format, &ConvertBase::Template(&t, &p))
             };
             ("convert", r)
         }

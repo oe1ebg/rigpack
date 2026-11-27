@@ -1,0 +1,16 @@
+[
+ {
+  "code": "enum-unmapped",
+  "from": 7,
+  "path": "channels[9].mode",
+  "text": "channels[9].mode: no value of enum tc.mode for it; the default or the template's value is used",
+  "to": null
+ },
+ {
+  "code": "field-missing",
+  "from": null,
+  "path": "settings.lock_code",
+  "text": "settings.lock_code: the rule does not map this field",
+  "to": null
+ }
+]

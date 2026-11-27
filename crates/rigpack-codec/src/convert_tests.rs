@@ -1,4 +1,5 @@
 use serde_json::json;
+use std::collections::BTreeMap;
 
 use super::*;
 use crate::notes::notes_json;
@@ -84,7 +85,7 @@ fn a_conversion_over_a_template_keeps_what_the_rule_does_not_carry() {
             &source,
             "mini",
             "mini_image",
-            &ConvertBase::Template(&template),
+            &ConvertBase::Template(&template, &Params::new()),
         )
         .unwrap();
     assert_eq!(
@@ -105,7 +106,7 @@ fn a_conversion_over_a_template_keeps_what_the_rule_does_not_carry() {
             &source,
             "mini",
             "mini_image",
-            &ConvertBase::Template(&foreign),
+            &ConvertBase::Template(&foreign, &Params::new()),
         )
         .unwrap_err()
         .to_string();
@@ -270,6 +271,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
     let mut cx = Ctx {
         spec,
         rule: &rule,
+        factors: BTreeMap::new(),
         notes: Vec::new(),
     };
     let out = cx.text(name, with, "é", "p").unwrap();
@@ -301,6 +303,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
     let mut cx = Ctx {
         spec,
         rule: &strict,
+        factors: BTreeMap::new(),
         notes: Vec::new(),
     };
     let e = cx
@@ -319,6 +322,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
     let mut cx = Ctx {
         spec,
         rule: &other,
+        factors: BTreeMap::new(),
         notes: Vec::new(),
     };
     assert_eq!(
@@ -352,4 +356,125 @@ fn paths_split_expand_and_put() {
         leaf.into_iter().collect::<Vec<_>>(),
         ["a.b", "l[].x", "p", "s"]
     );
+}
+
+// ---------------------------------------------------------------------------------------------- caller params (F26)
+
+/// The mini kit whose `copy` rule scales `rows[].freq` by the caller parameter `factor` (1 to 100).
+fn param_kit() -> crate::pack::Kit {
+    kit_edit(|f| {
+        f["schema_version"] = json!("0.1.1");
+        let i = rule_of(f, "copy");
+        f["rules"][i]["fields"][4]["multiply_param"] = json!("factor");
+        f["rules"][i]["params"] =
+            json!([{"key": "factor", "type": "integer", "min": 1, "max": 100}]);
+    })
+}
+
+fn with_factor(v: Value) -> Params {
+    let mut p = params();
+    p.insert("factor".into(), v);
+    p
+}
+
+fn first_freq(bytes: &[u8]) -> u16 {
+    u16::from_be_bytes([bytes[10], bytes[11]])
+}
+
+#[test]
+fn a_param_scales_the_mapped_numbers_over_defaults_and_over_a_template() {
+    let kit = param_kit();
+    let source = kit.parse(&src()).unwrap();
+    let p = with_factor(json!(7));
+    let (bytes, _) = kit
+        .convert(&source, "mini", "mini_image", &defaults(&p))
+        .unwrap();
+    assert_eq!(first_freq(&bytes), 700);
+    let template = kit
+        .parse(&mini::image("M1", [(7, 0, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let (bytes, _) = kit
+        .convert(
+            &source,
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &p),
+        )
+        .unwrap();
+    assert_eq!(first_freq(&bytes), 700);
+    // a parameter the rule does not declare is ignored
+    let mut more = with_factor(json!(2));
+    more.insert("unused".into(), json!("x"));
+    let (bytes, _) = kit
+        .convert(&source, "mini", "mini_image", &defaults(&more))
+        .unwrap();
+    assert_eq!(first_freq(&bytes), 200);
+}
+
+#[test]
+fn a_missing_param_is_a_request_error_that_names_the_param_also_for_an_empty_source() {
+    let kit = param_kit();
+    let source = kit.parse(&src()).unwrap();
+    let p = params();
+    for base in [
+        defaults(&p),
+        ConvertBase::Template(
+            &kit.parse(&mini::image("M1", [(7, 0, b'q'); 4], [9, 9, 9, 9]))
+                .unwrap(),
+            &p,
+        ),
+    ] {
+        match kit.convert(&source, "mini", "mini_image", &base) {
+            Err(Error::Request(m)) => assert!(m.contains("copy") && m.contains("factor"), "{m}"),
+            other => panic!("expected a request error, got {other:?}"),
+        }
+    }
+    // a source without rows (every row filtered out) still needs the parameter
+    let all_c = mini::image("M1", [(1, 2, b'a'); 4], [1, 2, 3, 4]);
+    let empty = kit.parse(&all_c).unwrap();
+    assert!(matches!(
+        kit.convert(&empty, "mini", "mini_image", &defaults(&p)),
+        Err(Error::Request(_))
+    ));
+}
+
+#[test]
+fn a_param_of_the_wrong_type_or_out_of_range_is_a_request_error_without_the_value() {
+    let kit = param_kit();
+    let source = kit.parse(&src()).unwrap();
+    for bad in [
+        json!("7"),
+        json!(7.5),
+        json!(true),
+        json!(null),
+        json!(0),
+        json!(101),
+    ] {
+        let p = with_factor(bad.clone());
+        match kit.convert(&source, "mini", "mini_image", &defaults(&p)) {
+            Err(Error::Request(m)) => {
+                assert!(m.contains("copy") && m.contains("factor"), "{m}");
+                assert!(!m.contains("101") && !m.contains("7.5"), "{m}");
+            }
+            other => panic!("{bad}: expected a request error, got {other:?}"),
+        }
+    }
+    // the limits themselves are allowed
+    for ok in [1, 100] {
+        let p = with_factor(json!(ok));
+        kit.convert(&source, "mini", "mini_image", &defaults(&p))
+            .unwrap();
+    }
+}
+
+#[test]
+fn rules_without_params_convert_exactly_as_before() {
+    let (kit, _) = mini::default_kit();
+    let source = kit.parse(&src()).unwrap();
+    let mut p = params();
+    p.insert("factor".into(), json!("ignored"));
+    let (bytes, _) = kit
+        .convert(&source, "mini", "mini_image", &defaults(&p))
+        .unwrap();
+    assert_eq!(first_freq(&bytes), 100);
 }

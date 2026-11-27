@@ -1,0 +1,14 @@
+{
+ "base": {
+  "template": "template.tcimg"
+ },
+ "op": "convert",
+ "refused": [
+  "image_scaled",
+  "offset_scale",
+  "required"
+ ],
+ "source": "source.tcimg",
+ "target_format": "tc_image",
+ "target_pack": "toyclone"
+}

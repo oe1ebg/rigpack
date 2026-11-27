@@ -1637,7 +1637,9 @@ mod build_and_convert {
     fn the_kit_of_both_synthetic_packs_is_valid_and_toyclone_declares_its_conversions() {
         KIT.validate().unwrap();
         let spec = crate::toyclone_spec();
-        assert_eq!(spec.conversions.len(), 3);
+        assert_eq!(spec.conversions.len(), 4);
+        let scaled = spec.conversion("image_scaled").unwrap();
+        assert_eq!(scaled.params[0].key, "offset_scale");
         assert!(spec.format(IMAGE).unwrap().build_from_defaults);
         assert!(spec.format(CONTAINER).unwrap().build_from_defaults);
         assert_eq!(spec.region_fill("tc_container.blob"), Some((0, "0x00")));
@@ -1713,7 +1715,7 @@ mod build_and_convert {
                 &img,
                 "toyclone",
                 CONTAINER,
-                &ConvertBase::Template(&container),
+                &ConvertBase::Template(&container, &Params::new()),
             )
             .unwrap();
         assert_eq!(back, cbytes);

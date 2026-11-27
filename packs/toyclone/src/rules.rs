@@ -9,6 +9,7 @@ use serde_json::Value;
 use rigpack_codec::check::accounting::{account, known_versions, spec_regions, Mount, RULE_SIZE};
 use rigpack_codec::check::{codes, CheckRule, Ctx, Finding, Severity};
 use rigpack_codec::format::copy_mismatches;
+use rigpack_codec::format::walker::stored_index;
 use rigpack_spec::Region;
 
 use crate::formats::{container_sum, image_base, layout_of, CONTAINER, IMAGE};
@@ -303,7 +304,7 @@ impl CheckRule for TcBitmap {
         let mut in_use: Vec<_> = used.iter().copied().filter(|n| *n < slots).collect();
         in_use.sort_unstable();
         for n in in_use {
-            let at = base + ch.offset + n * rec.size;
+            let at = base + ch.offset + stored_index(ch, n) * rec.size;
             let empty = ctx
                 .codec
                 .field_doc(name, ctx.bytes, at)

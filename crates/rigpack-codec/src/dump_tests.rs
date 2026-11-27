@@ -80,6 +80,7 @@ fn a_derived_view_has_a_space_of_its_own_and_replaces_a_region() {
             secret: false,
             doc_form: None,
             volatile: None,
+            record_order: None,
         }]),
     });
     let rows = regions_json(demo_spec(), &v).unwrap();
@@ -181,6 +182,7 @@ fn a_region_that_groups_sub_regions_gives_an_object() {
             secret: false,
             doc_form: None,
             volatile: None,
+            record_order: None,
         };
     v[0].regions = Some(vec![
         mk("g", None, 0, 16, None),
@@ -291,6 +293,7 @@ fn a_region_with_a_size_rule_that_changed_length_is_one_range() {
             secret: false,
             doc_form: None,
             volatile: None,
+            record_order: None,
         }]),
     };
     let r = unexplained_ranges(
@@ -347,6 +350,7 @@ fn bytes_behind_the_last_whole_record_are_compared_plainly() {
             secret: false,
             doc_form: None,
             volatile: None,
+            record_order: None,
         }]),
     };
     let mut x = a[28..64].to_vec();
@@ -389,6 +393,7 @@ fn wide_view(bytes: Vec<u8>) -> View<'static> {
             secret: false,
             doc_form: None,
             volatile: None,
+            record_order: None,
         }]),
     }
 }

@@ -8,11 +8,12 @@ const CASES = convertCases();
 interface Case {
   op: string;
   source: string;
-  base: { defaults?: { model: string; params?: Record<string, unknown> }; template?: string };
+  base: { defaults?: { model: string; params?: Record<string, unknown> }; template?: string; params?: Record<string, unknown> };
   target_pack: string;
   target_format: string;
   expect: string;
   notes: string;
+  refused?: string[];
 }
 
 describe('convert cases', () => {
@@ -31,7 +32,23 @@ describe('convert cases', () => {
     const options: rigpack.ConvertOptions =
       base.defaults !== undefined
         ? { model: base.defaults.model, ...(base.defaults.params === undefined ? {} : { params: base.defaults.params }) }
-        : { template: readBytes(c.pack, ...dir, base.template ?? '') };
+        : {
+            template: readBytes(c.pack, ...dir, base.template ?? ''),
+            ...(base.params === undefined ? {} : { params: base.params }),
+          };
+    if (spec.refused !== undefined) {
+      let message = '';
+      let kind = '';
+      try {
+        rigpack.convert(source, spec.target_pack, spec.target_format, { ...options, force: true });
+      } catch (e) {
+        message = (e as Error).message;
+        kind = (e as { kind?: string }).kind ?? '';
+      }
+      expect(kind).toBe('request');
+      for (const word of spec.refused) expect(message).toContain(word);
+      return;
+    }
     const got = rigpack.convert(source, spec.target_pack, spec.target_format, { ...options, force: true });
     expect(hex(got.data)).toBe(hex(readBytes(c.pack, ...dir, spec.expect)));
     expect(got.notes).toEqual(readJson(c.pack, ...dir, spec.notes));
