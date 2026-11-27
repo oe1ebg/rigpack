@@ -6,6 +6,7 @@
 //! Run with `cargo test -p rigpack-cli --features integration`.
 #![cfg(feature = "integration")]
 
+mod capture_import;
 mod common;
 mod convert;
 mod docs;

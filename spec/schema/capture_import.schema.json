@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/capture_import.schema.json",
+  "title": "A foreign capture that `capture import` reads",
+  "x-schema-version": "0.1.0",
+  "description": "The two foreign capture kinds that rigpack imports (SPEC R10, capability P37). (a) A USB monitor capture is this JSON object: a list of records, each one transfer on the bridge. Bulk records carry the data of the session; control records are bridge control requests and are kept apart from the data. (b) A wire log is plain text, one chunk per line: `<time in ms> <direction token> <hex bytes, optionally separated by single spaces>`. The tokens of the wire log are declared by `x-wire-log` below and are read from there by the importer; a line that is empty or starts with the comment prefix is skipped.",
+  "x-wire-log": {
+    "host_token": ">",
+    "radio_token": "<",
+    "comment_prefix": "#"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "format",
+    "records"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "format": {
+      "const": "usb_monitor"
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    }
+  },
+  "$defs": {
+    "hex": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})*$",
+      "description": "Lowercase hexadecimal, an even number of digits; empty for a transfer without data."
+    },
+    "record": {
+      "description": "One transfer. `out` is host to radio, `in` is radio to host. A control record has a `setup` object.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "time",
+        "kind",
+        "direction",
+        "endpoint",
+        "data"
+      ],
+      "properties": {
+        "time": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Milliseconds."
+        },
+        "kind": {
+          "enum": ["control", "bulk"]
+        },
+        "direction": {
+          "enum": ["out", "in"]
+        },
+        "endpoint": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "data": {
+          "$ref": "#/$defs/hex"
+        },
+        "setup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_type",
+            "request",
+            "value",
+            "index",
+            "length"
+          ],
+          "properties": {
+            "request_type": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "request": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "length": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,9 @@
 //! `capture decode FILE [--radio ID] [--target IMAGE]`: list the host frames of a debug capture or a transcript with
 //! the verdicts of the pack gate (SPEC R13, R9). The command opens no port and sends nothing.
+//!
+//! `capture import FILE [--radio ID] (--model CODE | --expect IMAGE)`: analyse a foreign capture offline (a USB
+//! monitor capture or a wire log): pairs, unexplained frames, the rebuilt image and the compare with the read plan
+//! (SPEC R13, P37). It opens no port and sends nothing.
 
 use rigpack_io::{parse_capture, Event, Kind, Transcript};
 use rigpack_proto::{GatePath, Identity};
@@ -66,9 +70,13 @@ pub(crate) fn capture(call: &mut Call, radios: &[RadioEntry]) -> u8 {
 
 fn capture_run(call: &mut Call, radios: &[RadioEntry]) -> Result<u8, u8> {
     let v = call.values;
-    if v.one("action") != Some("decode") {
-        line(call.err, "capture: the only action is `decode`");
-        return Err(NOT_IMPLEMENTED);
+    match v.one("action") {
+        Some("decode") => {}
+        Some("import") => return import_run(call, radios),
+        _ => {
+            line(call.err, "capture: the actions are `decode` and `import`");
+            return Err(NOT_IMPLEMENTED);
+        }
     }
     let target_image = match v.one("target") {
         Some(p) => Some(read(call, p).ok_or(FAILED)?),
@@ -124,4 +132,141 @@ fn capture_run(call: &mut Call, radios: &[RadioEntry]) -> Result<u8, u8> {
         line(call.out, &doc.to_string());
     }
     Ok(OK)
+}
+
+fn import_run(call: &mut Call, radios: &[RadioEntry]) -> Result<u8, u8> {
+    let v = call.values;
+    if v.one("model").is_none() && v.one("expect").is_none() {
+        line(
+            call.err,
+            "capture import needs --model CODE or --expect IMAGE: the identity of the replay",
+        );
+        return Err(NOT_IMPLEMENTED);
+    }
+    let expect = match v.one("expect") {
+        Some(p) => Some(read(call, p).ok_or(FAILED)?),
+        None => None,
+    };
+    let entry = pick(call, radios, v.one("radio"), expect.as_deref())?;
+    let identity = match (&expect, v.one("model")) {
+        (Some(image), _) => entry.image_identity(image),
+        (None, Some(model)) => entry.expected(model),
+        (None, None) => None,
+    };
+    let Some(identity) = identity else {
+        line(
+            call.err,
+            &format!(
+                "{}: the model code or the image is not one of this radio's",
+                entry.id()
+            ),
+        );
+        return Err(NOT_IMPLEMENTED);
+    };
+    let file = v.one("file").unwrap_or_default();
+    let text = String::from_utf8_lossy(&read(call, file).ok_or(FAILED)?).into_owned();
+    let report = match entry.import(&text, &identity) {
+        Ok(r) => r,
+        Err(e) => return Ok(failed(call, file, &e)),
+    };
+    let doc = report.to_json(entry.id(), &identity, expect.as_deref());
+    if call.json {
+        line(call.out, &doc.to_string());
+        return Ok(OK);
+    }
+    import_text(call, &report, &doc);
+    Ok(OK)
+}
+
+fn import_text(call: &mut Call, r: &rigpack_io::capture_import::ImportReport, doc: &Value) {
+    let out = &mut *call.out;
+    line(
+        out,
+        &format!(
+            "{}: {} host chunks, {} radio chunks, {} zero-length dropped, {} control requests",
+            r.format.name(),
+            r.host_chunks,
+            r.radio_chunks,
+            r.dropped_zero_length,
+            r.controls.len()
+        ),
+    );
+    for c in &doc["controls"].as_array().cloned().unwrap_or_default() {
+        line(out, &format!("control {c}"));
+    }
+    for p in &r.pairs {
+        let answer = match &p.answer {
+            Some(a) => format!("{} at {} ms", hex(&a.bytes), a.time),
+            None => "no answer".to_string(),
+        };
+        line(
+            out,
+            &format!(
+                "#{} {} at {} ms -> {answer} (step {})",
+                p.index,
+                hex(&p.request.bytes),
+                p.request.time,
+                p.step.as_deref().unwrap_or("none")
+            ),
+        );
+    }
+    for m in &r.missing_answers {
+        line(
+            out,
+            &format!("missing answer: request #{} at {} ms", m.index, m.time),
+        );
+    }
+    for u in &r.unexplained {
+        line(
+            out,
+            &format!(
+                "unexplained {}: {} at {} ms ({})",
+                if u.side == rigpack_io::capture_import::Side::Host {
+                    "host"
+                } else {
+                    "radio"
+                },
+                hex(&u.frame.bytes),
+                u.frame.time,
+                u.reason
+            ),
+        );
+    }
+    match (&r.image, &r.image_failure) {
+        (Some(i), _) => {
+            let same = match &doc["image"]["matches_expected"] {
+                Value::Bool(true) => ", equal to the expected image",
+                Value::Bool(false) => ", differs from the expected image",
+                _ => "",
+            };
+            line(
+                out,
+                &format!("image: {} bytes, sha256 {}{same}", i.bytes.len(), i.sha256),
+            );
+        }
+        (None, why) => line(
+            out,
+            &format!("no image: {}", why.as_deref().unwrap_or("no_image")),
+        ),
+    }
+    for row in &r.rows {
+        line(out, &format!("plan #{}: {}", row.index, row.verdict.name()));
+    }
+    let s = &r.summary;
+    line(
+        out,
+        &format!(
+            "compare: {} planned, {} captured, {} equal, first difference {}, plan {}",
+            s.planned,
+            s.captured,
+            s.equal,
+            s.first_non_equal
+                .map_or("none".to_string(), |i| format!("#{i}")),
+            if s.plan_complete {
+                "complete"
+            } else {
+                "not complete"
+            }
+        ),
+    );
 }

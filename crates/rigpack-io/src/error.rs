@@ -73,9 +73,24 @@ pub enum IoError {
         /// What is wrong.
         message: String,
     },
+    /// A foreign capture is invalid (`capture_import`): `location` names the record or the line.
+    #[error("capture {location}: {message}")]
+    Capture {
+        /// Where: `record N`, `line N` or a part of the document.
+        location: String,
+        /// What is wrong.
+        message: String,
+    },
 }
 
 impl IoError {
+    pub(crate) fn capture(location: impl Into<String>, message: impl Into<String>) -> IoError {
+        IoError::Capture {
+            location: location.into(),
+            message: message.into(),
+        }
+    }
+
     pub(crate) fn transcript(event: usize, message: impl Into<String>) -> IoError {
         IoError::Transcript {
             event,

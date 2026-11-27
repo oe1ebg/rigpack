@@ -1,0 +1,293 @@
+{
+ "format": "usb_monitor",
+ "records": [
+  {
+   "data": "",
+   "direction": "out",
+   "endpoint": 0,
+   "kind": "control",
+   "setup": {
+    "index": 0,
+    "length": 0,
+    "request": 1,
+    "request_type": 64,
+    "value": 3
+   },
+   "time": 0
+  },
+  {
+   "data": "a1b2c3d4",
+   "direction": "in",
+   "endpoint": 0,
+   "kind": "control",
+   "setup": {
+    "index": 0,
+    "length": 4,
+    "request": 2,
+    "request_type": 192,
+    "value": 0
+   },
+   "time": 1
+  },
+  {
+   "data": "0102",
+   "direction": "out",
+   "endpoint": 0,
+   "kind": "control",
+   "setup": {
+    "index": 1,
+    "length": 2,
+    "request": 3,
+    "request_type": 64,
+    "value": 7
+   },
+   "time": 2
+  },
+  {
+   "data": "54433f0d0a",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 10
+  },
+  {
+   "data": "",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 12
+  },
+  {
+   "data": "54434f4b20544331410d0a",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 15
+  },
+  {
+   "data": "520000",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 25
+  },
+  {
+   "data": "010053",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 26
+  },
+  {
+   "data": "41000001005443494d54433141312e3031202020209500013525d392103f020000000100000000000000104000000000000000000000001234033c0300012811000000000078486f6d6520626173651234033c0300012811000000000078486f6d652062",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 30
+  },
+  {
+   "data": "6173654460062500004103486f6d65ffffffff145500007800880552656c61792037ff43012500f00530015065616b2031df431182500000000200416972ffffffffff01425000000003004e65742032306dff00710000000004004e65742034306dff00",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 35
+  },
+  {
+   "data": "000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff14480000000007005261772037ff95",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 40
+  },
+  {
+   "data": "5201",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 50
+  },
+  {
+   "data": "00010054",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 51
+  },
+  {
+   "data": "",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 52
+  },
+  {
+   "data": "4101000100ffff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 55
+  },
+  {
+   "data": "793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff43350000000000004f6c64206f6e65ff00000000000000003c656d7074793eff00",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 60
+  },
+  {
+   "data": "000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d707479d4",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 65
+  },
+  {
+   "data": "520200010055",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 75
+  },
+  {
+   "data": "41020001003eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 80
+  },
+  {
+   "data": "793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 85
+  },
+  {
+   "data": "000000000000003c656d7074793eff00000000000000003c656d7074793eff446093750000c10748696c6cffffffff00000000000000003c656d70747915",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 90
+  },
+  {
+   "data": "520300",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 100
+  },
+  {
+   "data": "010056",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 101
+  },
+  {
+   "data": "",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 102
+  },
+  {
+   "data": "41030001003eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 105
+  },
+  {
+   "data": "793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 110
+  },
+  {
+   "data": "000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d707479c5",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 115
+  },
+  {
+   "data": "520400010057",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 125
+  },
+  {
+   "data": "41040001003eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 130
+  },
+  {
+   "data": "793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 135
+  },
+  {
+   "data": "000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d707479c6",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 140
+  },
+  {
+   "data": "520500010058",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 150
+  },
+  {
+   "data": "",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 152
+  },
+  {
+   "data": "41050001003eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 155
+  },
+  {
+   "data": "793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 160
+  },
+  {
+   "data": "000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d7074793eff00000000000000003c656d707479c7",
+   "direction": "in",
+   "endpoint": 129,
+   "kind": "bulk",
+   "time": 165
+  },
+  {
+   "data": "520600",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 175
+  },
+  {
+   "data": "00c61e",
+   "direction": "out",
+   "endpoint": 2,
+   "kind": "bulk",
+   "time": 176
+  }
+ ],
+ "schema_version": "0.1.0"
+}

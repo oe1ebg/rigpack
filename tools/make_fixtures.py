@@ -43,6 +43,7 @@ import zlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import protocol_gate  # noqa: E402  (the reference twin decides the gate corpus)
 import make_fixtures_toypacket  # noqa: E402  (the second synthetic pack: conformance/toypacket/)
+import make_fixtures_captures  # noqa: E402  (foreign captures of toyclone reads: conformance/toyclone/capture_import/)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
@@ -1537,6 +1538,7 @@ def build_fixtures():
     files.update(ui_e2e_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
     files.update(convert_fixtures(images, blob))
+    files.update(make_fixtures_captures.fixtures(sys.modules[__name__]))
     return files
 
 

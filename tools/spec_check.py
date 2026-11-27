@@ -16,7 +16,7 @@ What it checks:
    `schema_version` follows that schema's version by the same rule. A missing or invalid dictionary is a problem.
 4. The documents under conformance/ follow their schemas: `*.findings.json` (findings.schema.json),
    `normalisation/*.json` (normalisation_case.schema.json), `api_edits/*.json` (api_edit_case.schema.json), `lookup/*.json` (lookup_case.schema.json), `ports/*.json` (port_case.schema.json),
-   `ui_e2e/*.json` (ui_e2e_case.schema.json; its `.lossless.json` is a document), `*.plain.json` and `*.lossless.json`
+   `ui_e2e/*.json` (ui_e2e_case.schema.json; its `.lossless.json` is a document), `capture_import/*.usb.json` (capture_import.schema.json) and `capture_import/*.expected.json` (cli_results.schema.json), `*.plain.json` and `*.lossless.json`
    (document.schema.json).
 
 The semantic checks (unique keys, references, tiling, field types, check rules, protocol and gate rules) live once, in
@@ -188,6 +188,10 @@ def check_conformance(root, schemas, registry, versions, problems):
             schema_name = 'port_case.schema.json'
         elif p.parent.name == 'ui_e2e':
             schema_name = 'ui_e2e_case.schema.json'
+        elif p.parent.name == 'capture_import' and p.name.endswith('.usb.json'):
+            schema_name = 'capture_import.schema.json'
+        elif p.parent.name == 'capture_import' and p.name.endswith('.expected.json'):
+            schema_name = 'cli_results.schema.json'
         if schema_name is None:
             continue
         n += 1
@@ -198,7 +202,7 @@ def check_conformance(root, schemas, registry, versions, problems):
             continue
         for e in validation_errors(schemas, registry, schema_name, doc):
             problems.append('conformance/%s: does not follow %s: %s' % (rel, schema_name, e))
-        if schema_name != 'document.schema.json':
+        if schema_name != 'document.schema.json' and not p.name.endswith('.expected.json'):
             declared = semver(doc.get('schema_version'))
             kit = semver(versions.get(schema_name))
             if declared is None or kit is None or not compatible(declared, kit):

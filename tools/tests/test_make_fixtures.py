@@ -766,3 +766,71 @@ def test_the_port_cases_expect_what_the_dictionaries_say(files):
         'kind': 'error', 'error': 'unsupported'}
     alone = json.loads(files['toyclone/ports/ports_vendor_alone_is_not_enough.json'])['expect']['result']
     assert alone[0]['class'] == 'unclassified' and alone[0]['packs'] == []
+
+
+# ---------------------------------------------------------------------------- foreign captures (P37)
+
+CAP = 'toyclone/capture_import/'
+
+
+def test_the_capture_import_fixtures_are_the_four_cases_with_expected_results(files):
+    names = sorted(k[len(CAP):] for k in files if k.startswith(CAP))
+    assert names == ['full_read.usb.expected.json', 'full_read.usb.json', 'full_read.wire.expected.json',
+                     'full_read.wire.txt', 'missing_answer.usb.expected.json', 'missing_answer.usb.json',
+                     'unexplained.wire.expected.json', 'unexplained.wire.txt']
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    assert all(CAP + n in manifest for n in names)
+
+
+def exp(files, name):
+    return json.loads(files[CAP + name])
+
+
+def test_the_full_read_expectations_pair_every_request_and_rebuild_the_image(files):
+    image = files['toyclone/files/image_a_basic.tcimg']
+    for name in ('full_read.usb.expected.json', 'full_read.wire.expected.json'):
+        e = exp(files, name)
+        assert len(e['pairs']) == 8 == e['compare']['summary']['planned']
+        assert e['unexplained'] == [] and e['missing_answers'] == []
+        assert all(p['answer_hex'] for p in e['pairs'])
+        assert all(r['verdict'] == 'equal' for r in e['compare']['rows'])
+        assert e['image']['sha256'] == mf.hashlib.sha256(image).hexdigest() and e['image']['size'] == len(image)
+        assert e['image_failure'] is None and e['compare']['summary']['plan_complete'] is True
+    usb = exp(files, 'full_read.usb.expected.json')
+    assert len(usb['controls']) == 3 and usb['chunks']['dropped_zero_length'] > 0
+    assert exp(files, 'full_read.wire.expected.json')['controls'] == []
+
+
+def test_the_usb_capture_keeps_controls_apart_and_splits_answers_and_requests(files):
+    doc = json.loads(files[CAP + 'full_read.usb.json'])
+    recs = doc['records']
+    assert doc['format'] == 'usb_monitor' and doc['schema_version'] == '0.1.0'
+    assert [r['time'] for r in recs] == sorted(r['time'] for r in recs)
+    assert sum(r['kind'] == 'control' for r in recs) == 3 and all('setup' in r for r in recs if r['kind'] == 'control')
+    bulk_in = [r for r in recs if r['kind'] == 'bulk' and r['direction'] == 'in']
+    assert any(r['data'] == '' for r in bulk_in) and max(len(r['data']) for r in bulk_in) == 200
+    outs = [r for r in recs if r['kind'] == 'bulk' and r['direction'] == 'out']
+    assert len(outs) > 8   # some requests are split over two records
+    e = exp(files, 'full_read.usb.expected.json')
+    assert e['chunks']['dropped_zero_length'] == sum(r['data'] == '' for r in bulk_in)
+
+
+def test_the_unexplained_case_holds_one_host_frame_and_its_answer_outside_the_plan(files):
+    e = exp(files, 'unexplained.wire.expected.json')
+    assert [(u['direction'], u['reason']) for u in e['unexplained']] == [('host', 'not_planned'),
+                                                                         ('radio', 'not_planned')]
+    assert e['unexplained'][0]['hex'] == b'TCXYZ\r\n'.hex() and len(e['pairs']) == 9
+    assert e['compare']['summary'] == {'planned': 8, 'captured': 9, 'equal': 8, 'first_non_equal': None,
+                                       'plan_complete': True}
+    text = files[CAP + 'unexplained.wire.txt'].decode('utf-8')
+    assert '#' in text and '\n\n' in text
+
+
+def test_the_missing_answer_case_ends_after_the_last_request(files):
+    e = exp(files, 'missing_answer.usb.expected.json')
+    assert e['image'] is None and e['image_failure'] == 'timeout'
+    assert e['pairs'][-1]['answer_hex'] is None and e['pairs'][-1]['answer_time'] is None
+    assert e['missing_answers'] == [{'index': 7, 'time': e['pairs'][-1]['request_time']}]
+    assert e['compare']['summary']['plan_complete'] is False
+    last = json.loads(files[CAP + 'missing_answer.usb.json'])['records'][-1]
+    assert last['direction'] == 'out' and last['kind'] == 'bulk'

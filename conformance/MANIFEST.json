@@ -41,6 +41,38 @@
    "sha256": "b95a74ef22bf02e04119bab9bdaeb9ec0ce6ba087f6ed24f26bd7f663aea5452",
    "size": 1734
   },
+  "toyclone/capture_import/full_read.usb.expected.json": {
+   "sha256": "279ca391a8c3ca916ff1fea3ca584140e762c1c164209f61c0ed3e649d6b3835",
+   "size": 6757
+  },
+  "toyclone/capture_import/full_read.usb.json": {
+   "sha256": "0a55ab4bfbf486c2938722b02c13b0fca55eca9373b65d6075490044a70d43b1",
+   "size": 8154
+  },
+  "toyclone/capture_import/full_read.wire.expected.json": {
+   "sha256": "0d587af49cf21db398a90717ca44bb2476f43d476101aebb174abb62ea2f4db5",
+   "size": 6303
+  },
+  "toyclone/capture_import/full_read.wire.txt": {
+   "sha256": "a1edbc59f084ac6b4576580abf5387de114a36a5a1028084c279421424ae9745",
+   "size": 4883
+  },
+  "toyclone/capture_import/missing_answer.usb.expected.json": {
+   "sha256": "2d8a01fcff99b41bcf60c8f6caeea0a0dc98571babc235b57b8be6758c5e8a53",
+   "size": 6275
+  },
+  "toyclone/capture_import/missing_answer.usb.json": {
+   "sha256": "71d403d499e9fe998c89ca982c45e946911b2c3d20d49c175511c6ba7d01403f",
+   "size": 7446
+  },
+  "toyclone/capture_import/unexplained.wire.expected.json": {
+   "sha256": "5f3e59f8723bd645fcdca144a362d383689677589c65723c957eef3ec39df48e",
+   "size": 6723
+  },
+  "toyclone/capture_import/unexplained.wire.txt": {
+   "sha256": "ae76499ab79ccbee748ddf307cad9b3a741c0e549f7ad42976b6c790f8d97d1d",
+   "size": 4950
+  },
   "toyclone/check/b_vendor_and_enum.findings.json": {
    "sha256": "41475b2d53391c1c052ad21814810fd0bcc12f893fc8a0015422b9b9c50a896d",
    "size": 581
@@ -754,8 +786,8 @@
    "size": 634
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "4f020b3f729f22969af5461a2f8c958e3e615e537ff4e5f1d9a3b023c8e815c8",
-   "size": 1735
+   "sha256": "d8584de2e30fd8ceba8856a8f4abcb8c0e62741d648788797289dd087da6bd0c",
+   "size": 1778
   },
   "toyclone/normalisation/step_above.json": {
    "sha256": "3074a171d72b1ee2a5fabed9a13bda379bc3463436f4c0cd1fc5f994099b0408",
@@ -1762,8 +1794,8 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "9867c76def8ea256a16fc871dfe961e82dc8ed179e480228df7ee761782dcb2a",
-   "size": 1738
+   "sha256": "f7fd931596e54320192dc38bc88452de538b3195032e73d6699fd7ffa1437933",
+   "size": 1781
   },
   "toypacket/ports/link_settings_unknown_pack.json": {
    "sha256": "fffc2ae7355033987c0cee515d099243b835d6c316bf852fcf83cd64b1c07503",

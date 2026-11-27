@@ -23,6 +23,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/build_result.schema.json"),
     ),
     (
+        "capture_import.schema.json",
+        include_str!("../../../spec/schema/capture_import.schema.json"),
+    ),
+    (
         "cli_results.schema.json",
         include_str!("../../../spec/schema/cli_results.schema.json"),
     ),
@@ -317,11 +321,13 @@ mod tests {
                                 "{file}: unresolved $ref {x}"
                             );
                         }
-                        // the children of `properties`, `$defs` and `propertyNames`-free maps are names
+                        // the children of `properties`, `$defs` and `propertyNames`-free maps are names, and so
+                        // are the children of an `x-*` entry: it is data, not a schema
                         walk(
                             file,
                             x,
-                            matches!(k.as_str(), "properties" | "$defs" | "dependentRequired"),
+                            matches!(k.as_str(), "properties" | "$defs" | "dependentRequired")
+                                || k.starts_with("x-"),
                         );
                     }
                 }
