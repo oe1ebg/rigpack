@@ -458,3 +458,38 @@ def test_adr_0029_is_accepted_in_the_file_and_the_index():
     assert read('docs/adr/0029-releases.md').startswith('# 0029. Releases of the kit\n\n**Status:** accepted')
     row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [0029]'))
     assert '| accepted |' in row
+
+
+def _verdict():
+    return next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+
+
+def test_verdict_keeps_k3_open():
+    verdict = _verdict()
+    assert 'K3 open (built:' in verdict
+    assert 'next: K3 shell-layer catch-up (R2), the planned binding-API functions spec_version, dict_lookup, ' \
+        'dict_search, command_describe, classify_ports and link_settings with the MCP lookup tools (R12, R14), ' \
+        'and the Python, CLI and MCP edit functions (R12, R14)' in verdict
+    for kept in ('K0 done, K1 done, K2 done in rigpack (comms seed, gate, driver, partial write, live set; '
+                 'catch-up recorded, no drift up to jayt 46dd161), the comms freeze in jayt waits (ADR 0010)',
+                 VERDICT_CLAIM, 'K4 done (the UI shell rigpack-ui, with an end-to-end test in Chromium)'):
+        assert kept in verdict
+    for gone in ('K3 done', 'K3 codec parts done', 'next: K3 shells'):
+        assert gone not in verdict
+
+
+def test_testkit_npm_lines_are_current():
+    for rel in ('AGENTS.md', 'docs/ARCHITECTURE.md'):
+        assert 'the npm part of testkit is planned' not in norm(read(rel)), rel
+    agents = read('AGENTS.md')
+    assert '`products/testkit/wasm`' in agents and 'ADR 0029' in agents
+    assert 'Transports and machines are planned' not in norm(read('docs/ARCHITECTURE.md'))
+
+
+def test_spec_notes_record_the_k3_check_with_a_table():
+    lines = read('SPEC.notes.md').splitlines()
+    entries = [i for i, line in enumerate(lines) if re.match(r'\d{4}-\d{2}-\d{2} K3 check against SPEC', line)]
+    assert len(entries) == 1
+    rest = lines[entries[0] + 1:]
+    header = next(line for line in rest if line.startswith('|'))
+    assert [c.strip() for c in header.strip('|').split('|')] == ['part', 'evidence', 'met']
