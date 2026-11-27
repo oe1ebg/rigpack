@@ -282,6 +282,36 @@ fn convert_builds_over_a_template_or_the_defaults_of_a_model() {
 }
 
 #[test]
+fn convert_over_a_template_passes_the_rule_parameters() {
+    ready();
+    let img = blank();
+    let over = |params: Option<Value>| ConvertOptions {
+        template: Some(Source::Bytes(img.clone())),
+        params,
+        ..ConvertOptions::default()
+    };
+    let src = Source::Bytes(img.clone());
+    let ok = convert(
+        &src,
+        "toyclone",
+        "tc_image",
+        &over(Some(json!({"offset_scale": 2}))),
+    )
+    .unwrap();
+    assert_eq!(ok.data.len(), img.len());
+    // missing, mistyped or out of range: a request error
+    for params in [
+        None,
+        Some(json!({"offset_scale": "2"})),
+        Some(json!({"offset_scale": 9})),
+    ] {
+        let e = convert(&src, "toyclone", "tc_image", &over(params)).unwrap_err();
+        assert_eq!(e.kind, "request");
+        assert!(e.message.contains("offset_scale"), "{}", e.message);
+    }
+}
+
+#[test]
 fn diff_and_dump_describe_files_and_regions() {
     ready();
     let a = blank();

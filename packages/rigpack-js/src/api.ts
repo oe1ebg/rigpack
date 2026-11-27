@@ -77,7 +77,10 @@ export interface ConvertOptions {
   template?: Uint8Array | RigpackDocument;
   /** A model of the target pack whose defaults the target is built over. */
   model?: string;
-  /** Parameters of the model's defaults. */
+  /**
+   * Parameters: of the model's defaults, and of the conversion rule (integers the rule declares, also over a
+   * template). A missing, mistyped or out-of-range parameter of the rule is a `request` error.
+   */
   params?: Record<string, unknown>;
   /** Build despite errors in the built file. */
   force?: boolean;

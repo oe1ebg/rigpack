@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::schema;
-use crate::tables::{DerivedDef, RefDef, TableDef};
+use crate::tables::{DerivedDef, Identity, RefDef, TableDef};
 
 // ---------------------------------------------------------------------------------------------- fields.json
 
@@ -142,6 +142,28 @@ pub struct Region {
     /// Byte ranges that may change between two reads of an idle radio (capability F23).
     #[serde(default)]
     pub volatile: Option<Volatile>,
+    /// The vendor program stores the first records in reverse (schema 0.1.7).
+    #[serde(default)]
+    pub record_order: Option<RecordOrder>,
+}
+
+/// The `record_order` object of a region: the first `reverse_first` records are stored in reverse logical order,
+/// all later records in place.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RecordOrder {
+    pub reverse_first: usize,
+}
+
+impl Region {
+    /// The stored position of the record that holds logical entry `logical`: entry `i < reverse_first` is stored
+    /// at `reverse_first - 1 - i`, every other entry in place. Without a record order every position maps to itself.
+    /// The mapping is its own inverse, so it also gives the logical entry of a stored position.
+    pub fn stored_index(&self, logical: usize) -> usize {
+        match &self.record_order {
+            Some(o) if logical < o.reverse_first => o.reverse_first - 1 - logical,
+            _ => logical,
+        }
+    }
 }
 
 /// The `volatile` object of a region: bytes that may change between two reads of an idle radio.
@@ -306,6 +328,24 @@ pub struct ConversionMap {
     pub replacement: Option<String>,
     #[serde(default)]
     pub multiply: Option<i64>,
+    /// Key of a caller parameter of the rule that is the factor (schema 0.1.1 of the conversion schema).
+    #[serde(default)]
+    pub multiply_param: Option<String>,
+}
+
+/// A caller parameter of a conversion rule: an integer the caller gives with the conversion.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionParam {
+    pub key: String,
+    /// Only `integer`.
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(default)]
+    pub min: Option<i64>,
+    #[serde(default)]
+    pub max: Option<i64>,
+    #[serde(default)]
+    pub doc: Option<String>,
 }
 
 /// A source list entry filter: the entries whose field equals `equals` are left out.
@@ -336,6 +376,9 @@ pub struct ConversionRule {
     pub ignore: Vec<String>,
     #[serde(default)]
     pub refuse: Vec<ConversionRefuse>,
+    /// The caller parameters of the rule.
+    #[serde(default)]
+    pub params: Vec<ConversionParam>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -792,6 +835,30 @@ impl Spec {
             if let Some(v) = &r.volatile {
                 check_volatile(r, v)?;
             }
+            if let Some(o) = &r.record_order {
+                let Some(rec) = &r.record else {
+                    return bad(format!("region {}: record_order needs a record", r.key));
+                };
+                let Some(count) = r.count else {
+                    return bad(format!("region {}: record_order needs a count", r.key));
+                };
+                if o.reverse_first < 2 || o.reverse_first > count {
+                    return bad(format!(
+                        "region {}: record_order reverse_first {} is not between 2 and the count {count}",
+                        r.key, o.reverse_first
+                    ));
+                }
+                if self
+                    .tables
+                    .iter()
+                    .any(|t| t.identity == Identity::Slot && &t.record == rec)
+                {
+                    return bad(format!(
+                        "region {}: record_order on the record of a slot-identity table (which position a liveness bit refers to is not known)",
+                        r.key
+                    ));
+                }
+            }
             if let Some(c) = &r.copy_of {
                 match self.region(c) {
                     Some(o) if o.format == r.format && o.size == r.size => {}
@@ -957,6 +1024,35 @@ impl Spec {
                         "target path {} does not end in the doc_key of field {}",
                         m.to_path, m.to
                     ));
+                }
+                if let Some(k) = &m.multiply_param {
+                    if m.multiply.is_some() {
+                        return bad(format!(
+                            "mapping to {} has both multiply and multiply_param",
+                            m.to
+                        ));
+                    }
+                    if !r.params.iter().any(|p| &p.key == k) {
+                        return bad(format!("multiply_param {k} names no param of the rule"));
+                    }
+                }
+            }
+            for (i, p) in r.params.iter().enumerate() {
+                if r.params[..i].iter().any(|o| o.key == p.key) {
+                    return bad(format!("param {} is declared twice", p.key));
+                }
+                if p.ty != "integer" {
+                    return bad(format!("param {}: type {} is not integer", p.key, p.ty));
+                }
+                if p.min.zip(p.max).is_some_and(|(a, b)| a > b) {
+                    return bad(format!("param {}: min is greater than max", p.key));
+                }
+                if !r
+                    .fields
+                    .iter()
+                    .any(|m| m.multiply_param.as_deref() == Some(&p.key))
+                {
+                    return bad(format!("param {} is used by no mapping", p.key));
                 }
             }
         }

@@ -63,7 +63,7 @@ def test_the_manifest_has_a_hash_for_every_other_file(files):
 
 def test_every_fixture_has_its_expectations(files):
     names = [p for p in files if p.startswith('toyclone/files/') and p.endswith(('.tcimg', '.tcx'))]
-    assert len(names) == 8
+    assert len(names) == 9
     for p in names:
         stem = p.rsplit('.', 1)[0]
         for ext in ('plain', 'lossless', 'secrets', 'detect', 'findings'):

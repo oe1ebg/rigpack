@@ -102,6 +102,16 @@ describe('convert', () => {
     expect(got.data.length).toBe(blankContainer().length);
   });
 
+  it('takes the parameters of the rule over a template', () => {
+    const template = blankImage();
+    const got = rigpack.convert(blankImage(), 'toyclone', 'tc_image', { template, params: { offset_scale: 2 } });
+    expect(got.data.length).toBe(template.length);
+    expect(kindOf(() => rigpack.convert(blankImage(), 'toyclone', 'tc_image', { template }))).toBe('request');
+    expect(
+      kindOf(() => rigpack.convert(blankImage(), 'toyclone', 'tc_image', { template, params: { offset_scale: 9 } })),
+    ).toBe('request');
+  });
+
   it('needs exactly one of template and model', () => {
     const c = blankContainer();
     expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image'))).toBe('request');

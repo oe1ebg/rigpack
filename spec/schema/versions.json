@@ -30,8 +30,8 @@
       "sha256": "d793f5ebf3cc7b82d97c0c710a4e5a372f3885c989839256ca2c3ac51c8871ea"
     },
     "conversion.schema.json": {
-      "version": "0.1.0",
-      "sha256": "ae4a5ec5bdb2240890a7b9bed2b6ad269c0a67ca2e127992f8a26a1fbe447558"
+      "version": "0.1.1",
+      "sha256": "fb70d0a7fea47e80edba055b4a805948822cbf482e4a14a69d7c324d420a40f0"
     },
     "convert.schema.json": {
       "version": "0.1.0",
@@ -62,8 +62,8 @@
       "sha256": "84c34de9c75633cd531d0e8828b12cf62e272453a5b67817bc118bb28c340f27"
     },
     "fields.schema.json": {
-      "version": "0.1.6",
-      "sha256": "969191290117487dcc6a96f5b33b7d57e49b5e4fac886b3af3a3e692acba9556"
+      "version": "0.1.7",
+      "sha256": "12e831fd6447cec4fcf09a3d4835366decd0593d04a26b9eaef6bf6fbc801439"
     },
     "findings.schema.json": {
       "version": "0.1.0",

@@ -207,6 +207,55 @@ fn layout_b_has_the_extra_fields() {
     assert_eq!(doc["channels"][3]["dtmf"], "");
 }
 
+/// Layout c stores its first five channel records in reverse (record order, made up): the document lists them in
+/// logical order, the stored bytes hold them in reverse, and an edit of one entry changes only its stored record.
+#[test]
+fn layout_c_stores_the_first_five_channel_records_in_reverse_and_the_document_lists_them_in_order()
+{
+    let bytes = fs::read(root().join("files/image_c_reversed.tcimg")).unwrap();
+    let parsed = KIT.parse(&bytes).unwrap();
+    let doc = export(&parsed, ExportMode::Plain);
+    assert_eq!(doc["layout"], "c");
+    let names: Vec<&str> = (0..8)
+        .map(|i| doc["channels"][i]["name"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        names,
+        ["First", "Second", "Third", "", "Fifth", "Sixth", "", "Eighth"]
+    );
+    assert_eq!(
+        doc["channels"][4]["index"], 4,
+        "the index is the logical one"
+    );
+    // the stored bytes: entry i < 5 sits in record 4 - i, later entries stay (98 = first record, 32 bytes each)
+    let name_at = |record: usize| -> &[u8] { &bytes[98 + record * 32 + 8..98 + record * 32 + 16] };
+    assert_eq!(&name_at(4)[..5], b"First");
+    assert_eq!(&name_at(3)[..6], b"Second");
+    assert_eq!(&name_at(2)[..5], b"Third");
+    assert_eq!(&name_at(0)[..5], b"Fifth");
+    assert_eq!(&name_at(5)[..5], b"Sixth");
+    assert_eq!(&name_at(7)[..6], b"Eighth");
+    // an edit of logical entry 1 changes only the stored record 3
+    let mut edited = export(&parsed, ExportMode::Lossless);
+    edited["channels"][1]["name"] = json!("Other");
+    let after = import_with(&KIT, &edited, SecretsSource::Original(parsed.secrets())).unwrap();
+    let changed: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != after[i]).collect();
+    assert!(!changed.is_empty());
+    assert!(
+        changed
+            .iter()
+            .all(|&i| (98 + 3 * 32..98 + 4 * 32).contains(&i)),
+        "only the stored record 3 changes: {changed:?}"
+    );
+    // the check follows the mapping: slot 4 is used and named, so there is no bitmap finding
+    assert!(KIT
+        .check(&bytes)
+        .unwrap()
+        .findings
+        .iter()
+        .all(|f| f.code != "bitmap-inconsistent"));
+}
+
 #[test]
 fn the_blob_of_the_container_is_b64z_and_any_valid_stream_imports() {
     let bytes = fs::read(root().join("files/container_a.tcx")).unwrap();

@@ -24,7 +24,12 @@ def test_the_converted_file_and_its_notes_are_as_recorded(case):
     if "defaults" in base:
         extra = {"model": base["defaults"]["model"], "params": base["defaults"].get("params")}
     else:
-        extra = {"template": (folder / base["template"]).read_bytes()}
+        extra = {"template": (folder / base["template"]).read_bytes(), "params": base.get("params")}
+    if "refused" in spec:
+        with pytest.raises(rk.RequestError) as refusal:
+            rk.convert(source, spec["target_pack"], spec["target_format"], force=True, **extra)
+        assert all(word in str(refusal.value) for word in spec["refused"])
+        return
     got = rk.convert(source, spec["target_pack"], spec["target_format"], force=True, **extra)
     assert got["data"] == (folder / spec["expect"]).read_bytes()
     assert got["notes"] == json_file(folder / spec["notes"])

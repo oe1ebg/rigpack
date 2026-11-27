@@ -261,10 +261,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fields_dictionaries_from_0_1_0_to_0_1_5_load_and_0_2_0_does_not() {
-        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.6");
+    fn fields_dictionaries_from_0_1_0_to_0_1_7_load_and_0_2_0_does_not() {
+        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.7");
         for v in [
-            "0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6",
+            "0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7",
         ] {
             check_schema_version(v, "fields.schema.json", "fields.json").unwrap();
         }

@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use rigpack_codec::format::walker::{
-    apply_unknown_hex, segment, unknown_entry_for, At, Codec, EncodeOptions,
+    apply_unknown_hex, segment, stored_index, unknown_entry_for, At, Codec, EncodeOptions,
 };
 use rigpack_codec::secrets::{self, Secrets};
 use rigpack_spec::{Error, Region, Result, Spec};
@@ -64,9 +64,11 @@ pub fn decode_part(
         let size = codec.spec.record(rec).map_or(0, |x| x.size);
         let sec = section(rec);
         let mut items = Vec::new();
+        // entry i of the document is the stored record stored_index(r, i) (the region's record order, if any)
         for i in 0..r.count.unwrap_or(1) {
-            let chunk = &slice[i * size..(i + 1) * size];
-            let at = At::new(start + i * size, &r.key);
+            let stored = stored_index(r, i);
+            let chunk = &slice[stored * size..(stored + 1) * size];
+            let at = At::new(start + stored * size, &r.key);
             let mut m = Map::new();
             let raw = codec.decode_record(rec, chunk, at, &mut m)?;
             if let Some(f) = raw.first() {
@@ -159,7 +161,7 @@ pub fn encode_part(
                 .collect(),
         };
         for (i, entry) in entries.into_iter().enumerate() {
-            let at = base + r.offset + i * size;
+            let at = base + r.offset + stored_index(r, i) * size;
             codec.encode_record(rec, entry, buf, at, EncodeOptions::STRICT)?;
             // records that share a section (the container) must not both take the section's `unknown_hex`
             let has_residual = codec

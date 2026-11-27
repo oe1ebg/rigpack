@@ -284,7 +284,7 @@ pub fn convert<'py>(
             None => None,
         };
         let base = match (&template, model) {
-            (Some(t), None) => ConvertBase::Template(t),
+            (Some(t), None) => ConvertBase::Template(t, &params),
             (None, Some(m)) => ConvertBase::Defaults {
                 model: m,
                 params: &params,

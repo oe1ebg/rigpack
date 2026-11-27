@@ -235,3 +235,54 @@ fn an_edit_from_json_reads_the_three_kinds_and_refuses_the_rest() {
     assert!(Edit::from_json(&json!({"op": "swap", "table": "t"})).is_err());
     assert!(Edit::from_json(&json!({"op": "delete"})).is_err());
 }
+
+// ---------------------------------------------------------------------------------------------- record order (F29)
+
+#[test]
+fn the_locator_points_at_the_stored_record_that_holds_the_logical_entry() {
+    use crate::dump::View;
+    use std::borrow::Cow;
+    let mut region = rigpack_spec::Region {
+        key: "demo_image.inner".into(),
+        format: "demo_image".into(),
+        layouts: vec!["image".into()],
+        offset: 10,
+        size: 24,
+        kind: "decoded".into(),
+        name: "Inner".into(),
+        record: Some("demo.rec".into()),
+        count: Some(6),
+        parent: None,
+        raw_in: vec![],
+        size_rule: None,
+        doc_name: None,
+        vendor_name: None,
+        copy_of: None,
+        secret: false,
+        doc_form: None,
+        volatile: None,
+        record_order: Some(rigpack_spec::RecordOrder { reverse_first: 4 }),
+    };
+    let view = |r: &rigpack_spec::Region| View {
+        format: "demo_image".into(),
+        layout: "image".into(),
+        bytes: Cow::Owned(vec![0; 40]),
+        base: 100,
+        replaces: None,
+        note: None,
+        derived: true,
+        regions: Some(vec![r.clone()]),
+    };
+    let spec = crate::testkit::demo_spec();
+    let loc = Locator::new(spec, &[view(&region)]);
+    // stride 4: entry 0 is stored record 3, entry 3 is record 0, entry 4 stays
+    assert_eq!(
+        loc.field("demo.rec", 0, 1),
+        Some((100 + 10 + 3 * 4 + 1, "demo_image.inner".into()))
+    );
+    assert_eq!(loc.field("demo.rec", 3, 0).unwrap().0, 110);
+    assert_eq!(loc.field("demo.rec", 4, 0).unwrap().0, 110 + 16);
+    region.record_order = None;
+    let plain = Locator::new(spec, &[view(&region)]);
+    assert_eq!(plain.field("demo.rec", 0, 1).unwrap().0, 111);
+}

@@ -96,6 +96,15 @@ regions of every fixed layout tile it without a gap.
   region as zlib and base64 in a lossless document (F21). Layout `b` has its own region keys (`tc_image.channels_b`)
   because its offsets differ. `volatile` lists byte ranges (offsets from the region start) that may change between two
   reads of an idle radio (F23); the spec load refuses empty, overlapping, unordered or out-of-region ranges.
+  `record_order` (fields schema 0.1.7, F29) says that the vendor program stores the region's first `reverse_first`
+  records in reverse: logical entry `i < reverse_first` is the stored record `reverse_first - 1 - i`, every later record
+  stays. The document lists the logical order and the build restores the stored order, so `parse` then `build` stays
+  byte-identical; an `index` in the document is the logical one. The pack's decode and encode loops map positions with
+  `rigpack_codec::format::walker::stored_index`, and the edit locator does the same. The spec load refuses a
+  `record_order` on a region without `record` or `count`, with `reverse_first` above the `count`, and on the record of
+  a `tables` entry with `slot` identity (it is not known whether a liveness bit refers to the logical or the stored
+  position); each error names the region. The count is fixed by the pack; an order that depends on how many records are
+  in use is not declared. Toyclone's layout `c` (made up) shows it.
 - **Records and fields.** A field has an offset, a size, a type and a `doc_key`, the dotted path in the document.
   Built-in types: integers of 8 to 64 bits in both byte orders, `bits`, `flag`, `bytes`, `bitmap` (`lsb0` or `msb0`),
   `bcd_le`, `bcd_be`, `ascii`, `utf8`, `utf16le`, `utf16be`, `record`, `union`. Options: `mask`, `scale`, `bias`, `enum`,
@@ -140,6 +149,14 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   format maps the plain export of the source (`from` path to target field key and `to_path`, with `enum_map`,
   `replacement`, `multiply`, `filters` and `ignore`), and the result is built over `ConvertBase::Defaults` or
   `ConvertBase::Template`. A `refuse` entry (a note code, optionally at a path) ends the conversion.
+  A rule can declare caller parameters (conversion schema 0.1.1, F26): `params` lists objects with a `key`, a `type`
+  (only `integer`) and optional `min`, `max` and `doc`, and a field mapping may take its factor from one of them with
+  `multiply_param` (instead of `multiply`). The parameters arrive in the `params` argument of `convert`, for the
+  template base as well as for the model base; parameters the rule does not declare are ignored. A missing parameter,
+  one that is not an integer or one outside `min`/`max` is an `Error::Request` that names the rule and the key (never
+  the value), checked before any mapping. The loader refuses a duplicate key, a `multiply_param` that names no param,
+  a mapping with both `multiply` and `multiply_param`, a param that no mapping uses and `min` above `max`; each error
+  names the rule. Toyclone's rule `image_scaled` shows it.
 
 Every call returns notes: `{code, path, from, to, text}` with the codes `out-of-range`, `enum-unmapped`,
 `text-charset`, `text-truncated`, `field-missing`, `entry-dropped` and `defaulted`. Notes never block; a secret field has

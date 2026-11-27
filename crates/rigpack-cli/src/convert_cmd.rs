@@ -54,8 +54,12 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
                 Ok(p) => p,
                 Err(e) => return failed(call, &t, &e),
             };
-            call.kit
-                .convert(&source, &pack, &format, &ConvertBase::Template(&template))
+            call.kit.convert(
+                &source,
+                &pack,
+                &format,
+                &ConvertBase::Template(&template, &params),
+            )
         }
         (None, Some(model)) => call.kit.convert(
             &source,

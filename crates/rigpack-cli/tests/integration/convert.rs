@@ -10,7 +10,7 @@ use crate::common::{cli, root, s, Dir};
 
 #[test]
 fn every_convert_case_writes_the_expected_bytes_and_notes() {
-    let mut cases = 0;
+    let (mut cases, mut refused) = (0, 0);
     let dir = root("toyclone").join("convert");
     let mut names: Vec<_> = fs::read_dir(&dir)
         .unwrap()
@@ -38,8 +38,20 @@ fn every_convert_case_writes_the_expected_bytes_and_notes() {
         .iter()
         .map(|x| (*x).to_owned())
         .collect();
+        let param_args = |params: &Value| -> Vec<String> {
+            let mut out = Vec::new();
+            for (k, v) in params.as_object().into_iter().flatten() {
+                let v = v
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string());
+                out.extend(["--param".into(), format!("{k}={v}")]);
+            }
+            out
+        };
         if let Some(t) = spec["base"].get("template") {
             args.extend(["--template".into(), s(&case.join(t.as_str().unwrap()))]);
+            args.extend(param_args(&spec["base"]["params"]));
         } else {
             let defaults = &spec["base"]["defaults"];
             args.extend([
@@ -56,6 +68,16 @@ fn every_convert_case_writes_the_expected_bytes_and_notes() {
         }
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
         let o = cli(&argv);
+        if let Some(words) = spec.get("refused") {
+            // a refusal: exit code 1, the words in the message, no file
+            assert_eq!(o.code, 1, "{name}: {}", o.err);
+            for w in words.as_array().unwrap() {
+                assert!(o.err.contains(w.as_str().unwrap()), "{name}: {}", o.err);
+            }
+            assert!(!d.has("out.bin"), "{name}");
+            refused += 1;
+            continue;
+        }
         assert_eq!(o.code, 0, "{name}: {}", o.err);
         assert_eq!(
             d.get("out.bin"),
@@ -69,7 +91,10 @@ fn every_convert_case_writes_the_expected_bytes_and_notes() {
         assert_eq!(result["pack"], Value::String(pack));
         cases += 1;
     }
-    assert!(cases >= 3);
+    assert!(
+        cases >= 4 && refused >= 2,
+        "{cases} cases, {refused} refused"
+    );
 }
 
 #[test]

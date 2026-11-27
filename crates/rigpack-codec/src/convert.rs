@@ -7,7 +7,7 @@
 //! at one path) into a refusal. A secret field has no value in a note. Nothing here is used on a write path to a
 //! radio.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
@@ -25,8 +25,43 @@ use crate::secrets::is_marker;
 pub enum ConvertBase<'a> {
     /// The defaults of the target spec, for a model and with the caller's parameters.
     Defaults { model: &'a str, params: &'a Params },
-    /// A template: a parsed file of the target format.
-    Template(&'a Parsed),
+    /// A template: a parsed file of the target format, and the caller's parameters. The rule's declared `params`
+    /// are read from them; any other parameter is ignored.
+    Template(&'a Parsed, &'a Params),
+}
+
+impl ConvertBase<'_> {
+    /// The caller's parameters, whichever base is used.
+    fn params(&self) -> &Params {
+        match self {
+            ConvertBase::Defaults { params, .. } | ConvertBase::Template(_, params) => params,
+        }
+    }
+}
+
+/// The values of the caller parameters that `rule` declares. A missing parameter, a value that is not an integer or
+/// one outside `min`/`max` is a request error that names the rule and the key (never the value).
+fn rule_params(rule: &ConversionRule, given: &Params) -> Result<BTreeMap<String, i64>> {
+    let mut out = BTreeMap::new();
+    for p in &rule.params {
+        let bad = |why: &str| {
+            Err(Error::Request(format!(
+                "conversion rule {}: parameter {} {why}",
+                rule.key, p.key
+            )))
+        };
+        let Some(v) = given.get(&p.key) else {
+            return bad("is required and not given");
+        };
+        let Some(n) = v.as_i64() else {
+            return bad("must be an integer");
+        };
+        if p.min.is_some_and(|m| n < m) || p.max.is_some_and(|m| n > m) {
+            return bad("is outside the allowed range");
+        }
+        out.insert(p.key.clone(), n);
+    }
+    Ok(out)
 }
 
 /// `channels[].name` -> (`channels`, `name`); a path without a list -> (None, path).
@@ -115,6 +150,8 @@ fn capacity(spec: &Spec, format: &str, field: &Field) -> Option<usize> {
 struct Ctx<'a> {
     spec: &'a Spec,
     rule: &'a ConversionRule,
+    /// The values of the rule's caller parameters.
+    factors: BTreeMap<String, i64>,
     notes: Vec<Note>,
 }
 
@@ -180,6 +217,9 @@ impl Ctx<'_> {
                     .map_or_else(|| n.as_f64().unwrap_or(0.0), |i| i as f64);
                 if let Some(k) = m.multiply {
                     x *= k as f64;
+                } else if let Some(k) = m.multiply_param.as_ref().and_then(|p| self.factors.get(p))
+                {
+                    x *= *k as f64;
                 }
                 let r = f.range.as_ref();
                 let min = r.and_then(|r| r.get("min")).and_then(Value::as_f64);
@@ -337,7 +377,7 @@ impl Kit {
                 r.source.pack == d.pack && r.source.format == d.format && r.target == target_format
             })
             .ok_or_else(|| Error::Request(format!("no conversion rule for {names}")))?;
-        if let ConvertBase::Template(t) = base {
+        if let ConvertBase::Template(t, _) = base {
             let td = t.detected();
             if td.pack != target_pack || td.format != target_format {
                 return Err(Error::Request(format!(
@@ -346,12 +386,14 @@ impl Kit {
                 )));
             }
         }
+        let factors = rule_params(rule, base.params())?;
         let sdoc = source.export(ExportOptions {
             mode: ExportMode::Plain,
         })?;
         let mut cx = Ctx {
             spec,
             rule,
+            factors,
             notes: Vec::new(),
         };
         let mut target = Map::new();
@@ -447,7 +489,7 @@ impl Kit {
             ConvertBase::Defaults { model, params } => {
                 self.build_from_defaults(target_pack, target_format, model, params, &doc)?
             }
-            ConvertBase::Template(t) => self.merge_into_template(t, &doc)?,
+            ConvertBase::Template(t, _) => self.merge_into_template(t, &doc)?,
         };
         notes.extend(built);
         Ok((bytes, notes))

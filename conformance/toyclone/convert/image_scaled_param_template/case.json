@@ -1,0 +1,14 @@
+{
+ "base": {
+  "params": {
+   "offset_scale": 2
+  },
+  "template": "template.tcimg"
+ },
+ "expect": "expected.bin",
+ "notes": "expected.notes.json",
+ "op": "convert",
+ "source": "source.tcimg",
+ "target_format": "tc_image",
+ "target_pack": "toyclone"
+}

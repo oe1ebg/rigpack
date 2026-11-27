@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.6",
+ "schema_version": "0.1.7",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -60,6 +60,11 @@
       "TC1C"
      ],
      "doc": "32-byte channel records"
+    },
+    {
+     "name": "c",
+     "size": 3338,
+     "doc": "32-byte channel records; the first five records are stored in reverse (made up). No model is listed: the layout is told by its size."
     }
    ],
    "evidence": "E",
@@ -140,7 +145,8 @@
    "format": "tc_image",
    "layouts": [
     "a",
-    "b"
+    "b",
+    "c"
    ],
    "offset": 0,
    "size": 24,
@@ -157,7 +163,8 @@
    "format": "tc_image",
    "layouts": [
     "a",
-    "b"
+    "b",
+    "c"
    ],
    "offset": 24,
    "size": 26,
@@ -174,7 +181,8 @@
    "format": "tc_image",
    "layouts": [
     "a",
-    "b"
+    "b",
+    "c"
    ],
    "offset": 50,
    "size": 24,
@@ -191,7 +199,8 @@
    "format": "tc_image",
    "layouts": [
     "a",
-    "b"
+    "b",
+    "c"
    ],
    "offset": 74,
    "size": 24,
@@ -343,6 +352,81 @@
     "b"
    ],
    "offset": 3322,
+   "size": 12,
+   "kind": "unknown",
+   "name": "Vendor area",
+   "doc": "Not decoded.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ],
+   "fill": "0x00"
+  },
+  {
+   "key": "tc_image.channels_c",
+   "format": "tc_image",
+   "layouts": [
+    "c"
+   ],
+   "offset": 98,
+   "size": 3200,
+   "kind": "decoded",
+   "name": "Channels",
+   "record": "tc.channel_b",
+   "count": 100,
+   "record_order": {
+    "reverse_first": 5,
+    "doc": "Made up: the program stores the first five records in reverse order.",
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.reserved_c",
+   "format": "tc_image",
+   "layouts": [
+    "c"
+   ],
+   "offset": 3298,
+   "size": 8,
+   "kind": "zero",
+   "name": "Reserved",
+   "doc": "Zero in every file seen.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_image.spare_c",
+   "format": "tc_image",
+   "layouts": [
+    "c"
+   ],
+   "offset": 3306,
+   "size": 20,
+   "kind": "unused",
+   "name": "Spare",
+   "doc": "Leftover bytes, kept verbatim and never checked.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ],
+   "fill": "0x00"
+  },
+  {
+   "key": "tc_image.vendor_c",
+   "format": "tc_image",
+   "layouts": [
+    "c"
+   ],
+   "offset": 3326,
    "size": 12,
    "kind": "unknown",
    "name": "Vendor area",
