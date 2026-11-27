@@ -158,3 +158,5 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 | (i) K3 verification, the test product builds wheel, npm package and CLI | the proof build of the release workflow makes the maturin wheel, the npm tarball (pnpm pack of packages/rigpack-js built from products/testkit/wasm) and the rigpack-testkit binary | yes |
 
 K3 stays open: the shell-layer catch-up (row b), the planned binding-API functions with the Python edit functions (row e) and the MCP lookup tool group (row g) are missing.
+
+2026-11-27 Shell-layer catch-up: no drift from seed a781aa1 up to jayt origin/main a781aa1 (0 commits). The shell freeze list (150 paths) is in docs/SWITCHOVER.md. The freeze waits for the owner's go in jayt.

@@ -467,14 +467,15 @@ def _verdict():
 def test_verdict_keeps_k3_open():
     verdict = _verdict()
     assert 'K3 open (built:' in verdict
-    assert 'next: K3 shell-layer catch-up (R2), the planned binding-API functions spec_version, dict_lookup, ' \
+    assert 'shell catch-up recorded (R2, no drift up to jayt a781aa1)' in verdict
+    assert 'next: the planned binding-API functions spec_version, dict_lookup, ' \
         'dict_search, command_describe, classify_ports and link_settings with the MCP lookup tools (R12, R14), ' \
         'and the Python, CLI and MCP edit functions (R12, R14)' in verdict
     for kept in ('K0 done, K1 done, K2 done in rigpack (comms seed, gate, driver, partial write, live set; '
                  'catch-up recorded, no drift up to jayt 46dd161), the comms freeze in jayt waits (ADR 0010)',
                  VERDICT_CLAIM, 'K4 done (the UI shell rigpack-ui, with an end-to-end test in Chromium)'):
         assert kept in verdict
-    for gone in ('K3 done', 'K3 codec parts done', 'next: K3 shells'):
+    for gone in ('K3 done', 'K3 codec parts done', 'next: K3 shells', 'K3 shell-layer catch-up'):
         assert gone not in verdict
 
 
