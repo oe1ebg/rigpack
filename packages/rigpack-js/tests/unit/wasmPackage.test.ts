@@ -11,6 +11,9 @@ import { functionsWith } from '../support/contract.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const dts = path.join(root, 'wasm-pkg', 'rigpack_wasm.d.ts');
 
+// a parameter or an object-type member named pack, spec, rule or allowlist (optional ones included)
+const FORBIDDEN_NAME = /[(,{;]\s*(pack|spec|rule|allowlist)\w*\??\s*:/i;
+
 describe('wasm-pkg/', () => {
   it('is built', () => {
     for (const f of ['rigpack_wasm.js', 'rigpack_wasm.d.ts', 'rigpack_wasm_bg.wasm', 'rigpack_wasm_bg.wasm.d.ts']) {
@@ -59,9 +62,7 @@ describe('wasm-pkg/', () => {
     expect(rest).not.toMatch(
       /\b(write|write_packets|live_get|live_set|search_rate|writePackets|liveGet|liveSet|searchRate)\b/,
     );
-    // (commandDescribe takes the id of a compiled pack to select among them; that is not a pack, a spec or a rule)
-    const noDescribe = text.replace(/^export function commandDescribe\(pack: string, frame: string\): any;$/m, '');
-    expect(noDescribe).not.toMatch(/\b(pack|spec|rule|allowlist)\w*\s*:/i);
+    expect(text).not.toMatch(FORBIDDEN_NAME);
   });
 
   it('is the normal module: the test module with the fakes is a separate folder', () => {
@@ -69,5 +70,14 @@ describe('wasm-pkg/', () => {
     const testDts = path.join(root, 'wasm-pkg-test', 'rigpack_wasm.d.ts');
     expect(existsSync(testDts), 'wasm-pkg-test/ (run pnpm build)').toBe(true);
     expect(readFileSync(testDts, 'utf-8')).toMatch(/export class FakeRadio/);
+  });
+
+  it('matches the forbidden parameter and member names, and nothing else', () => {
+    expect('f(pack: string)').toMatch(FORBIDDEN_NAME);
+    expect('f(x, pack?: string)').toMatch(FORBIDDEN_NAME);
+    expect('f(o: { spec: any })').toMatch(FORBIDDEN_NAME);
+    expect('f(o: {a: 1; rules?: x})').toMatch(FORBIDDEN_NAME);
+    expect('readonly specVersion: () => [number, number, number];').not.toMatch(FORBIDDEN_NAME);
+    expect('f(id: string)').not.toMatch(FORBIDDEN_NAME);
   });
 });

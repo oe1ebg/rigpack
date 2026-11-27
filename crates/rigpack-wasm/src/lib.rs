@@ -174,30 +174,27 @@ pub fn convert(
     built(run(api::convert(&document, to_pack, to, &options))?)
 }
 
-/// `limit` and `pack` are optional (undefined or null).
+/// `limit` and `id` are optional (undefined or null). The id only selects one of the packs compiled in.
 #[wasm_bindgen(js_name = dictLookup)]
-pub fn dict_lookup(
-    key: &str,
-    limit: Option<f64>,
-    pack: Option<String>,
-) -> Result<JsValue, JsValue> {
+pub fn dict_lookup(key: &str, limit: Option<f64>, id: Option<String>) -> Result<JsValue, JsValue> {
     plain(&run(api::dict_lookup(
         key,
         limit.map(|n| n as i64),
-        pack.as_deref(),
+        id.as_deref(),
     ))?)
 }
 
+/// `limit` and `id` are optional (undefined or null). The id only selects one of the packs compiled in.
 #[wasm_bindgen(js_name = dictSearch)]
 pub fn dict_search(
     query: &str,
     limit: Option<f64>,
-    pack: Option<String>,
+    id: Option<String>,
 ) -> Result<JsValue, JsValue> {
     plain(&run(api::dict_search(
         query,
         limit.map(|n| n as i64),
-        pack.as_deref(),
+        id.as_deref(),
     ))?)
 }
 
@@ -206,9 +203,10 @@ pub fn spec_version() -> Result<JsValue, JsValue> {
     plain(&run(api::spec_version())?)
 }
 
+/// `id` only selects one of the packs compiled in; it supplies nothing.
 #[wasm_bindgen(js_name = commandDescribe)]
-pub fn command_describe(pack: &str, frame: &str) -> Result<JsValue, JsValue> {
-    plain(&run(api::command_describe(pack, frame))?)
+pub fn command_describe(id: &str, frame: &str) -> Result<JsValue, JsValue> {
+    plain(&run(api::command_describe(id, frame))?)
 }
 
 #[wasm_bindgen]
