@@ -177,3 +177,4 @@ K3 stays open: the shell-layer catch-up (row b), the planned binding-API functio
 | the test product builds its wheel, npm package and CLI from the synthetic packs | the proof build of the release workflow (ADR 0029, tools/release/release.yml) | yes |
 
 K3 is done. The next item is the comms and shell freezes in jayt, which wait for the owner (ADR 0010).
+2026-11-27: bumped eslint to 10.15.0 and typescript-eslint to 8.73.0 (rigpack-js, rigpack-ui) to clear the minimatch advisory GHSA-g3hv-75wg-m249 (Dependabot alert 3); tools/tests/test_lockfile_minimatch.py fails on any minimatch below 11.0.1 in pnpm-lock.yaml.
