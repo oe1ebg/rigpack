@@ -160,3 +160,4 @@ Total: about 25k of about 81k lines (roughly 30%), mostly in the shells.
 K3 stays open: the shell-layer catch-up (row b), the planned binding-API functions with the Python edit functions (row e) and the MCP lookup tool group (row g) are missing.
 
 2026-11-27 Shell-layer catch-up: no drift from seed a781aa1 up to jayt origin/main a781aa1 (0 commits). The shell freeze list (150 paths) is in docs/SWITCHOVER.md. The freeze waits for the owner's go in jayt.
+2026-11-27 ADR 0031 proposed: binding API completion (data sources for lookup, search, describe, ports and link settings; the shell matrix for all twelve functions; three delivery steps; the K3 close checklist). It stays proposed until the owner accepts it.

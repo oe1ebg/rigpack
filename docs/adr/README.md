@@ -35,3 +35,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0028](0028-radio-sessions-in-the-js-binding.md) | Radio sessions in the JS binding | accepted (owner, 2026-11-25) | 2026-11-25 |
 | [0029](0029-releases.md) | Releases of the kit | accepted | 2026-11-26 |
 | [0030](0030-ui-shell.md) | UI shell | accepted | 2026-11-26 |
+| [0031](0031-binding-api-completion.md) | Binding API completion | proposed | 2026-11-27 |
