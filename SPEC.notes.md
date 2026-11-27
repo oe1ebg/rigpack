@@ -177,3 +177,4 @@ K3 stays open: the shell-layer catch-up (row b), the planned binding-API functio
 | the test product builds its wheel, npm package and CLI from the synthetic packs | the proof build of the release workflow (ADR 0029, tools/release/release.yml) | yes |
 
 K3 is done. The next item is the comms and shell freezes in jayt, which wait for the owner (ADR 0010).
+2026-11-27 ADR 0032 (proposed): the 23 planned capability rows (F24 to F29, P21 to P37) are grouped into 15 work packages (WP1 to WP15) in a fixed order, 10 of them safety-path packages in the driver or gate, and four owner approvals are named: (a) request-driven write data-frame equality (ADR 0026), (b) soft model mismatch (ADR 0027), (c) read-back tolerance for masks, commit-rewritten bytes and values generated at write time, (d) restoring temporarily changed live items after an error or interrupt. No code, schema or floor changes.
