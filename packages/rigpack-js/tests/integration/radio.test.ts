@@ -13,7 +13,7 @@ import type { SendFrame } from '../../src/radio/frame.js';
 import { TransportFailure } from '../../src/radio/transport.js';
 import type { Control, FailureReason, MappedRequest, RadioLink, Transport } from '../../src/radio/transport.js';
 import init, * as testModule from '../../wasm-pkg-test/rigpack_wasm.js';
-import { PACKS, conformanceDir, driverScenarios, driverScenariosInManifest, firstSession, sessions } from '../support/conformance.js';
+import { PACKS, conformanceDir, driverScenarios, driverScenariosInManifest, firstSession, readJson, sessions } from '../support/conformance.js';
 import { validateResult } from '../support/schema.js';
 import { tempDir } from '../support/radio.js';
 
@@ -126,7 +126,9 @@ describe('read over the fake radios', () => {
       const t = fakeFor(c.pack, c.name);
       let result;
       try {
-        result = await api.read({ radio: radioOf(c.pack), model, transport: t, backup: { dir } });
+        // a scenario that names a read mode (the grown reads) runs in it; the others are plan reads
+        const mode = meta.mode === 'grown' ? ({ mode: 'grown' } as const) : {};
+        result = await api.read({ radio: radioOf(c.pack), model, transport: t, backup: { dir }, ...mode });
       } catch (e) {
         expect(e).toBeInstanceOf(RigpackError);
         expect(READ_REFUSALS.has((e as RigpackError).code ?? '')).toBe(true);
@@ -190,5 +192,65 @@ describe('the fake confirms every frame against the core', () => {
     } catch (e) {
       expect(e).toMatchObject({ kind: 'request' });
     }
+  });
+});
+
+describe('the radio-started read and the grown read over the fake radios', () => {
+  const started = (name: string): Record<string, unknown> => readJson<Record<string, unknown>>('toyclone', 'radio_started', name);
+  const transportOf = (doc: Record<string, unknown>): FakeTransport => new FakeTransport('stream', testModule.FakeRadio.stream([doc]));
+
+  it('toyclone: a radio-started read notes the wait before the first receive, acknowledges, and ends with the image', async () => {
+    const doc = started('radio_started.json');
+    const image = new Uint8Array(readFileSync(path.join(conformanceDir, (doc['radio_started'] as { image: string }).image)));
+    const t = transportOf(doc);
+    const dir = path.join(tempDir(), 'backups');
+    const seen: { step: string }[] = [];
+    const result = await api.read({
+      radio: radioOf('toyclone'),
+      model: detect(image).model as string,
+      mode: 'radio-started',
+      transport: t,
+      backup: { dir },
+      onProgress: (p) => seen.push(p),
+    });
+    expect(result.kind).toBe('read');
+    expect(result.image).toEqual(image);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(readdirSync(dir)).toHaveLength(2);
+    const sent = t.fake.sent() as { path: string }[];
+    expect(sent.length).toBeGreaterThan(0);
+    expect(new Set(sent.map((s) => s.path))).toEqual(new Set(['read']));
+  });
+
+  it('toyclone: a radio that never starts ends with a timeout and nothing is saved', async () => {
+    const doc = started('never_starts.json');
+    const t = transportOf(doc);
+    const dir = path.join(tempDir(), 'backups');
+    const e = await api.read({ radio: radioOf('toyclone'), model: 'TC1A', mode: 'radio-started', transport: t, backup: { dir } }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(RigpackError);
+    expect(t.fake.sent()).toEqual([]);
+    expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+  });
+
+  it('toypacket: a grown read inside the limits ends with an image of the grown size', async () => {
+    const meta = firstSession('toypacket', 'grown_read') as { image?: string; total?: number };
+    const driver = (sessions('toypacket', 'grown_read')[0]?.['driver'] ?? {}) as { total: number };
+    const image = new Uint8Array(readFileSync(path.join(conformanceDir, meta.image ?? '')));
+    const result = await api.read({
+      radio: radioOf('toypacket'),
+      model: detect(image).model as string,
+      mode: 'grown',
+      transport: fakeFor('toypacket', 'grown_read'),
+      backup: { dir: path.join(tempDir(), 'backups') },
+    });
+    expect(result.image).toHaveLength(driver.total);
+    expect(result.bytes).toBe(driver.total);
+  });
+
+  it('an unknown mode is a request error', async () => {
+    const t = fakeFor('toypacket', 'grown_read');
+    await expect(
+      api.read({ radio: radioOf('toypacket'), model: 'x', mode: 'bogus' as 'plan', transport: t, backup: { dir: path.join(tempDir(), 'b') } }),
+    ).rejects.toMatchObject({ kind: 'request' });
   });
 });

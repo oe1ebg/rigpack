@@ -614,6 +614,13 @@ fn a_grown_read_of_a_pack_without_read_growth_ends_with_a_pack_error_before_any_
 }
 
 #[test]
+fn a_grown_read_of_a_protocol_that_does_not_load_is_a_pack_error() {
+    let e = super::rules::read_rule("not a protocol", ReadMode::Grown).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(e.to_string().contains("protocol.json"), "{e}");
+}
+
+#[test]
 fn a_pack_without_a_growing_machine_ends_with_a_pack_error_before_any_frame() {
     fn none(_: &Identity) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError> {
         <TcGate as DriverPack>::growing_machine(&tc1a())

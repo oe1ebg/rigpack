@@ -47,11 +47,11 @@ use rigpack_io::driver::step::{self, Core, Event as Ev, Output, Step, StoreFailu
 use rigpack_io::report::{error_json, identify_json, report_json};
 use rigpack_io::{
     Driver, DriverError, DriverOptions, Event, FakeOpener, FakePacketOpener, IoError, RateFound,
-    Transcript,
+    ReadImage, Transcript,
 };
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::gate::TpGate;
-use rigpack_proto::{Identity, Millis};
+use rigpack_proto::{DriverPack, Identity, Millis, ReadMode};
 
 use super::doubles::TcRateChange;
 use super::driver::{pack_scenarios, Counted};
@@ -163,6 +163,10 @@ fn outcome<T>(
     }
 }
 
+fn read_json(r: &ReadImage) -> Value {
+    json!({"model": r.identity.model, "size": r.image.len(), "sha256": r.sha256})
+}
+
 fn found_json(r: &RateFound) -> Value {
     json!({"rate": r.rate, "candidate": r.candidate, "attempt": r.attempt})
 }
@@ -176,6 +180,7 @@ enum Op {
     Write,
     WritePackets,
     RateChange,
+    ReadGrown,
 }
 
 fn op_of(s: &Scenario) -> Op {
@@ -185,6 +190,7 @@ fn op_of(s: &Scenario) -> Op {
         ("toyclone", n) if n.starts_with("rate_search_") => Op::Search,
         ("toyclone", "rate_change") => Op::RateChange,
         ("toyclone", _) => Op::Write,
+        ("toypacket", n) if n.starts_with("grown_read") => Op::ReadGrown,
         _ => Op::WritePackets,
     }
 }
@@ -226,6 +232,16 @@ fn through_the_pump(s: &Scenario) -> Run {
             &Driver::<TpGate>::new(options).write_packets(s.image(), &mut packet, &mut clock),
             &dir,
             report_json,
+        ),
+        Op::ReadGrown => outcome(
+            &Driver::<TpGate>::new(options).read_packets_with(
+                &TpGate::identity(&s.image()).unwrap(),
+                ReadMode::Grown,
+                &mut packet,
+                &mut clock,
+            ),
+            &dir,
+            read_json,
         ),
     };
     let mut frames: Vec<Vec<u8>> = Vec::new();
@@ -436,7 +452,10 @@ impl Feeder {
 fn through_the_core(s: &Scenario) -> Run {
     let dir = s.dir("core");
     let options = s.options(&dir);
-    let packet = matches!(op_of(s), Op::IdentifyPackets | Op::WritePackets);
+    let packet = matches!(
+        op_of(s),
+        Op::IdentifyPackets | Op::WritePackets | Op::ReadGrown
+    );
     let mut feeder = Feeder::new(s.transcripts(), packet);
     let outcome = match op_of(s) {
         Op::Identify => outcome(
@@ -469,6 +488,15 @@ fn through_the_core(s: &Scenario) -> Run {
             &dir,
             report_json,
         ),
+        Op::ReadGrown => outcome(
+            &feeder.drive(step::read_packets_with::<TpGate>(
+                &options,
+                &TpGate::identity(&s.image()).unwrap(),
+                ReadMode::Grown,
+            )),
+            &dir,
+            read_json,
+        ),
     };
     // A scenario may remove its own folder (backup-dir-missing).
     let _ = fs::remove_dir_all(&dir);
@@ -496,14 +524,14 @@ fn matches_expect(s: &Scenario, run: &Run) -> bool {
 fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
     let all = scenarios();
     let count = |pack: &str| all.iter().filter(|s| s.pack == pack).count();
-    assert_eq!((count("toyclone"), count("toypacket")), (15, 7));
+    assert_eq!((count("toyclone"), count("toypacket")), (15, 9));
     let files = |pack: &str| -> usize {
         all.iter()
             .filter(|s| s.pack == pack)
             .map(|s| s.files.len())
             .sum()
     };
-    assert_eq!((files("toyclone"), files("toypacket")), (36, 16));
+    assert_eq!((files("toyclone"), files("toypacket")), (36, 18));
     // the manifest is the list: its driver files are exactly the ones the scenarios hold
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
@@ -516,7 +544,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 36 + 16);
+    assert_eq!(listed, 36 + 18);
 }
 
 #[test]
@@ -541,7 +569,7 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
             replayed.1 += 1;
         }
     }
-    assert_eq!(replayed, (15, 7), "a skipped scenario fails the test");
+    assert_eq!(replayed, (15, 9), "a skipped scenario fails the test");
 }
 
 #[test]

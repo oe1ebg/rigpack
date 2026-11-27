@@ -115,6 +115,15 @@ describe('the backup folder of a read, over a module double', () => {
     expect(asked[1]).toEqual(['radio-a', 'm', undefined]);
   });
 
+  it('passes the read mode to the module as a fourth argument, and nothing when there is none', async () => {
+    const asked: unknown[][] = [];
+    const api = radioApi(module(asked));
+    const t = new RecordingTransport('stream');
+    const dir = path.join(tempDir(), 'mode');
+    await api.read({ radio: 'radio-a', model: 'm', transport: t, backup: { dir }, mode: 'radio-started' });
+    expect(asked).toEqual([['radio-a', 'm', dir, 'radio-started']]);
+  });
+
   it('reads the real platform and environment when none is injected', async () => {
     const asked: unknown[][] = [];
     await radioApi(module(asked)).read({ radio: 'radio-a', model: 'm', transport: new RecordingTransport('stream') });

@@ -289,6 +289,11 @@ static READ: CommandSpec = CommandSpec {
             FILE,
             "Save the radio's backup here (default: the product's backup folder in the user's data folder)",
         ),
+        ArgSpec::option(
+            "mode",
+            ValueType::Text,
+            "How the read runs: plan (default), radio-started or grown",
+        ),
         ArgSpec::flag("force", "Overwrite an existing image or capture file"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
         ArgSpec::flag("progress", "Show the progress on stderr"),
