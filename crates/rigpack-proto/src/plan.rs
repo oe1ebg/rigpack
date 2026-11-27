@@ -467,6 +467,7 @@ pub struct Protocol {
     pub ports: Vec<crate::link::PortRule>,
     /// The flow control of the serial line (schema 0.3.5); none when the spec says nothing.
     pub flow_control: crate::link::FlowControl,
+    generations: crate::generation::Generations,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -536,6 +537,7 @@ impl Protocol {
                 growth: p.read_growth,
             }),
         };
+        let generations = crate::generation::load(v, &f.sequences, &f.steps)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -550,7 +552,14 @@ impl Protocol {
             rate_change: f.rate_change,
             ports: blocks.ports,
             flow_control: blocks.flow_control,
+            generations,
         })
+    }
+
+    /// The protocol generations, the minimum firmware and the variant query (schema 0.3.11); all empty when the spec
+    /// declares none.
+    pub fn generations(&self) -> &crate::generation::Generations {
+        &self.generations
     }
 
     /// The USB settings, when the spec has a `usb` object.

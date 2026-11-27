@@ -1,0 +1,32 @@
+{
+ "description": "An identity read of a generation 2 radio: the ident TC?, answered TCOK2 TC1A 2.10, which names the firmware; TC1A has no variant query.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "at": 5,
+   "recv": "54434f4b32205443314120322e31300d0a"
+  }
+ ],
+ "generation": {
+  "expect": "ok",
+  "identity": {
+   "firmware": "2.10",
+   "model": "TC1A",
+   "size": 1734
+  },
+  "image": "toyclone/files/image_a_basic.tcimg",
+  "scenario": "identify_g2"
+ },
+ "schema_version": "0.1.1"
+}

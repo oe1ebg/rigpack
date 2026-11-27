@@ -23,6 +23,10 @@
 //! `Done(Outcome::Identity(..))`, and leaves `firmware` at `""` and `size` at 0 where the exchange does not tell
 //! them. The default is a pack error.
 //!
+//! A pack whose protocol declares generations (schema 0.3.11, [`crate::generation`]) picks the machines and the gate
+//! session of a run from the identity in its factories and in [`DriverPack::session`], and tells the driver its
+//! minimum firmware through [`DriverPack::minimum_firmware`].
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -135,7 +139,16 @@ pub trait DriverPack: GatePack {
     /// this is the only way to a write machine.
     fn write_machine(identity: &Identity, image: ApprovedImage) -> Result<Box<dyn Machine>>;
 
-    /// The gate session (opt-ins, target, bounds) of a run for this identity. It only narrows the gate.
+    /// The minimum firmware the pack declares (schema 0.3.11, [`crate::Generations::minimum`]). The driver refuses a
+    /// known firmware below it with `firmware-below-minimum`, before any write-path frame, and refuses a write whose
+    /// image firmware is not known. The default is none.
+    fn minimum_firmware() -> Option<String> {
+        None
+    }
+
+    /// The gate session (opt-ins, target, bounds) of a run for this identity. It only narrows the gate. A pack with
+    /// protocol generations derives the target of a generation from the identity here: the entries of one generation
+    /// carry targets that only that generation's sessions use. This is the only way a generation reaches the gate.
     fn session(identity: &Identity) -> Session<'_>;
 
     /// The regions of the identity's layout (their volatile ranges are left out of the read-back compare).

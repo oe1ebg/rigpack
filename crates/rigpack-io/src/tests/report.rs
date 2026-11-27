@@ -192,6 +192,10 @@ fn every_variant() -> Vec<DriverError> {
             radio: "1".into(),
             image: "2".into(),
         },
+        DriverError::FirmwareBelowMinimum {
+            firmware: "0.5".into(),
+            minimum: "1.0".into(),
+        },
         DriverError::SizeMismatch { radio: 1, image: 2 },
         DriverError::BackupUnknown,
         DriverError::BackupExistsDifferent {
@@ -262,6 +266,7 @@ fn every_variant_is_listed() {
             | DriverError::GateRefused { .. }
             | DriverError::ModelMismatch { .. }
             | DriverError::FirmwareMismatch { .. }
+            | DriverError::FirmwareBelowMinimum { .. }
             | DriverError::SizeMismatch { .. }
             | DriverError::BackupUnknown
             | DriverError::BackupExistsDifferent { .. }

@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.10",
+ "schema_version": "0.3.11",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -225,6 +225,16 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "variant",
+   "framing": "ident_line",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The made-up variant query TCVAR?, answered with a text line."
   }
  ],
  "sequences": [
@@ -319,6 +329,44 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "clone_read_g2",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A clone read of a generation 2 radio: its own ident request TC2?, then the shared block frames."
+  },
+  {
+   "key": "clone_write_g2",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block",
+    "write_block",
+    "end"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Keep the cable in place until the end frame is acknowledged."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A clone write of a generation 2 radio: its own ident request TC2? and its own end frame TC2END."
   },
   {
    "key": "probe",
@@ -667,6 +715,52 @@
    "doc": "The ident request."
   },
   {
+   "id": "rd_ident_g2",
+   "match": {
+    "kind": "literal",
+    "bytes": "5443323f0d0a"
+   },
+   "targets": [
+    "TC1A/2",
+    "TC1B/2",
+    "TC1C/2"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The ident request of generation 2; only a session of a generation 2 identity admits it."
+  },
+  {
+   "id": "rd_status_g1",
+   "match": {
+    "kind": "literal",
+    "bytes": "5443535441543f0d0a"
+   },
+   "targets": [
+    "TC1A",
+    "TC1B",
+    "TC1C"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. A status read of generation 1; no machine sends it, it only makes the split of the read path between the generations observable. A generation 2 session refuses it."
+  },
+  {
+   "id": "rd_variant",
+   "match": {
+    "kind": "literal",
+    "bytes": "54435641523f0d0a"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The variant query of the identify exchange; no opt-in and no target, because the identify runs in the empty session. No write_set entry admits it."
+  },
+  {
    "id": "rd_rate_change",
    "match": {
     "kind": "literal",
@@ -898,7 +992,65 @@
    "source": [
     "capture"
    ],
-   "doc": "The end frame of a clone write."
+   "doc": "The end frame of a clone write of generation 1.",
+   "targets": [
+    "TC1A",
+    "TC1B",
+    "TC1C"
+   ]
+  },
+  {
+   "id": "wr_block_g2",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_block_data",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 87
+     },
+     {
+      "payload_length": [
+       1,
+       256
+      ]
+     },
+     {
+      "address_range": {
+       "address": "address",
+       "length": "length",
+       "lo": 0,
+       "hi": 1734,
+       "bound": "image_length"
+      }
+     }
+    ]
+   },
+   "targets": [
+    "TC1A/2"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A block write inside the image, for the model of layout a in a generation 2 session."
+  },
+  {
+   "id": "wr_end_g2",
+   "match": {
+    "kind": "literal",
+    "bytes": "544332454e440d0a"
+   },
+   "targets": [
+    "TC1A/2",
+    "TC1B/2",
+    "TC1C/2"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The end frame of a clone write of generation 2."
   }
  ],
  "deny": [
@@ -1143,5 +1295,59 @@
    }
   ],
   "doc": "Made-up vendor control requests of the toy USB bridge. They describe no real chip."
+ },
+ "minimum_firmware": {
+  "version": "0.90",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made up. Below every firmware of the fixtures; a radio with an older firmware is refused before any write-path frame."
+ },
+ "generations": [
+  {
+   "key": "g1",
+   "threshold": "0.90",
+   "sequences": [
+    "clone_read",
+    "clone_write"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The command set the kit has always spoken: the ident TC?, the block frames and the end frame TCEND."
+  },
+  {
+   "key": "g2",
+   "threshold": "2.00",
+   "sequences": [
+    "clone_read_g2",
+    "clone_write_g2"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Firmware 2.00 and above: the ident TC2? answered with the model and the firmware, and the end frame TC2END."
+  }
+ ],
+ "variant_query": {
+  "entry": "rd_variant",
+  "models": [
+   "TC1B"
+  ],
+  "step": "variant",
+  "error_replies": [
+   {
+    "reply": "54435641522045525220370d0a",
+    "variant": "TC1C"
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made up. A radio that identifies as TC1B is asked TCVAR?; the error reply TCVAR ERR 7 means it is the sub-model TC1C, the normal answer TCVAR OK keeps TC1B."
  }
 }

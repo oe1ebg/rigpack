@@ -16,6 +16,8 @@
 //!   `classify_ports` and `link_settings` over them.
 //! * [`radio_clone`]: the radio-started clone read (schema 0.3.10): the machine waits for the radio's first frame and
 //!   acknowledges each data frame.
+//! * [`generation`]: protocol generations chosen from the firmware, the minimum firmware and the variant query of the
+//!   identify exchange (schema 0.3.11).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
@@ -52,6 +54,7 @@ pub mod driver_pack;
 pub mod error;
 pub mod framer;
 pub mod gate;
+pub mod generation;
 pub mod growing_read;
 pub mod link;
 pub mod live_memory;
@@ -74,6 +77,10 @@ pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, PaddedFramer, Te
 pub use gate::{
     Explanation, FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame,
     GatedVendorRequest, Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
+};
+pub use generation::{
+    standing, Choice, Generation, Generations, Identify, IdentifyHooks, Standing, VariantQuery,
+    VariantReply,
 };
 pub use growing_read::GrownPlan;
 pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, PortRule};

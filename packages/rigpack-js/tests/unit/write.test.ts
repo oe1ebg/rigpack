@@ -96,6 +96,7 @@ describe('a driver end of a write is a RigpackError with the core\'s code and ex
     ['gate-refused', 4],
     ['model-mismatch', 4],
     ['firmware-mismatch', 4],
+    ['firmware-below-minimum', 4],
     ['size-mismatch', 4],
     ['policy-refused', 4],
     ['image-size-plan', 4],

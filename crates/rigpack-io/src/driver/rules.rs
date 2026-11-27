@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
-    BlockPlan, GatePath, Identity, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode,
-    VendorRequest,
+    standing, BlockPlan, GatePath, Identity, Machine, Outcome, ProtoError, Protocol, ReadGrowth,
+    ReadMode, Standing, VendorRequest,
 };
 use serde_json::{json, Value};
 
@@ -232,6 +232,47 @@ pub(crate) fn check_identity(
         });
     }
     check_size(image, &radio, backup_len)
+}
+
+/// A firmware against the pack's declared `minimum`: a known firmware below it is `firmware-below-minimum`; a firmware
+/// that is not known is refused the same way only when `unknown_refused` (a write image) and a minimum is declared.
+/// Without a minimum nothing is refused.
+pub(crate) fn check_minimum(
+    minimum: Option<String>,
+    firmware: &str,
+    unknown_refused: bool,
+) -> Result<(), DriverError> {
+    let Some(minimum) = minimum else {
+        return Ok(());
+    };
+    let refused = match standing(&minimum, firmware) {
+        Standing::Below => true,
+        Standing::Unknown => unknown_refused,
+        Standing::AtOrAbove => false,
+    };
+    match refused {
+        false => Ok(()),
+        true => Err(DriverError::FirmwareBelowMinimum {
+            firmware: match firmware.trim() {
+                "" => "unknown".to_string(),
+                known => known.to_string(),
+            },
+            minimum,
+        }),
+    }
+}
+
+/// Step 5 with the minimum: `backup-unknown`, then a backup firmware below the pack's `minimum`
+/// (`firmware-below-minimum`), then [`check_identity`].
+pub(crate) fn check_backup(
+    minimum: Option<String>,
+    image: &Identity,
+    backup: Option<Identity>,
+    backup_len: usize,
+) -> Result<(), DriverError> {
+    let radio = backup.ok_or(DriverError::BackupUnknown)?;
+    check_minimum(minimum, &radio.firmware, false)?;
+    check_identity(image, Some(radio), backup_len)
 }
 
 /// The rule of a read mode, decided before anything is opened.

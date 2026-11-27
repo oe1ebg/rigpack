@@ -881,3 +881,94 @@ fn a_packet_identify_with_an_invalid_pack_id_opens_nothing() {
     assert_eq!(e.code(), "pack");
     assert!(e.to_string().contains("../x"), "{e}");
 }
+
+/// The minimum rule: nothing is refused without a minimum; a known firmware below it is refused and named; a firmware
+/// that is not known is refused only where the caller asks (a write image), named `unknown` when empty and as given
+/// otherwise; a firmware at or above the minimum passes.
+#[test]
+fn the_minimum_rule_refuses_a_known_firmware_below_it_and_an_unknown_one_only_on_request() {
+    use super::rules::check_minimum;
+    let min = || Some("0.90".to_string());
+    check_minimum(None, "0.10", true).unwrap();
+    check_minimum(None, "", true).unwrap();
+    check_minimum(min(), "0.90", true).unwrap();
+    check_minimum(min(), "10.0", true).unwrap();
+    check_minimum(min(), "", false).unwrap();
+    check_minimum(min(), "x.y", false).unwrap();
+    let named = |firmware: &str, unknown: bool| match check_minimum(min(), firmware, unknown) {
+        Err(DriverError::FirmwareBelowMinimum { firmware, minimum }) => {
+            assert_eq!(minimum, "0.90");
+            firmware
+        }
+        other => panic!("expected firmware-below-minimum, got {other:?}"),
+    };
+    assert_eq!(named("0.5", false), "0.5");
+    assert_eq!(named("0.89.9", true), "0.89.9");
+    assert_eq!(named("", true), "unknown");
+    assert_eq!(named("  ", true), "unknown");
+    assert_eq!(named("x.y", true), "x.y");
+}
+
+/// The backup rule with the minimum: an unknown backup stays `backup-unknown`, a backup below the minimum is refused
+/// before the model and firmware comparison, and one at or above it is compared as before.
+#[test]
+fn the_backup_rule_checks_the_minimum_before_the_identity_comparison() {
+    use super::rules::check_backup;
+    use rigpack_proto::Identity;
+    let id = |model: &str, firmware: &str| Identity {
+        model: model.into(),
+        firmware: firmware.into(),
+        size: 10,
+    };
+    let min = || Some("0.90".to_string());
+    let image = id("TC1A", "1.01");
+    let code = |r: Result<(), DriverError>| r.unwrap_err().code();
+    assert_eq!(
+        code(check_backup(min(), &image, None, 10)),
+        "backup-unknown"
+    );
+    assert_eq!(
+        code(check_backup(min(), &image, Some(id("TC1B", "0.50")), 10)),
+        "firmware-below-minimum"
+    );
+    assert_eq!(
+        code(check_backup(min(), &image, Some(id("TC1A", "1.00")), 10)),
+        "firmware-mismatch"
+    );
+    assert_eq!(
+        code(check_backup(None, &image, Some(id("TC1A", "0.50")), 10)),
+        "firmware-mismatch"
+    );
+    check_backup(min(), &image, Some(image.clone()), 10).unwrap();
+}
+
+/// A pack without a minimum refuses no firmware: the identify, the read and the dry-run write of a firmware that
+/// toyclone's minimum would refuse go on as before.
+#[test]
+fn a_pack_without_a_minimum_refuses_no_firmware() {
+    let mut pack = Driver::<TcGate>::fns();
+    pack.minimum = || None;
+    let low = crate::tests::bench::image("TC1A", "0.50", crate::tests::bench::SIZE_A);
+    let core = super::step::Core::new(super::flow::write(
+        pack,
+        DriverOptions::default(),
+        low.clone(),
+        None,
+    ));
+    let b = Bench::new(FakeRadio::new(low.clone()));
+    let report = super::session::pump(
+        core,
+        &mut super::session::StreamLines(&mut super::link::Streams(&mut b.clone())),
+        &mut b.clock(),
+    )
+    .unwrap();
+    assert!(matches!(report, Report::DryRun(_)), "{report:?}");
+    // the generation 2 identity answer names the firmware
+    let b = Bench::new(FakeRadio::new(low).as_generation_2());
+    let identity = super::identify::identify(
+        &pack,
+        &mut super::link::Streams(&mut b.clone()),
+        &mut b.clock(),
+    );
+    assert_eq!(identity.unwrap().firmware, "0.50");
+}

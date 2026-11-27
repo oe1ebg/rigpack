@@ -506,6 +506,34 @@ def test_the_radio_started_scenarios_follow_the_schema_and_hold_the_radio_first_
     assert never['events'][-1] == {'tick': mf.RADIO_STARTED_FIRST_FRAME_MS}
 
 
+def test_the_generation_scenarios_follow_the_transcript_schema_and_speak_their_generation(files):
+    import jsonschema
+    schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
+    names = ['read_g1', 'read_g2', 'identify_g2', 'identify_variant', 'identify_below_minimum', 'write_below_minimum']
+    docs = {n: json.loads(files['toyclone/generation/%s.json' % n]) for n in names}
+    sends = {}
+    for n, doc in docs.items():
+        jsonschema.validate(doc, schema)
+        assert doc['generation']['scenario'] == n and doc['schema_version'] == mf.GENERATION_SCHEMA_VERSION
+        sends[n] = [e['send'] for e in doc['events'] if 'send' in e]
+    # generation 1 sends no generation 2 frame, generation 2 sends its own ident and no generation 1 ident
+    assert sends['read_g1'][0] == mf.IDENT_REQ.hex() and mf.IDENT_G2_REQ.hex() not in sends['read_g1']
+    assert sends['read_g2'][0] == mf.IDENT_G2_REQ.hex() and mf.IDENT_REQ.hex() not in sends['read_g2']
+    assert len(sends['read_g1']) == len(sends['read_g2']) == len(mf.p_blocks()) + 1
+    # the identify scenarios send the ident of the empty session; only the variant scenario asks the query
+    for n in ('identify_g2', 'identify_variant', 'identify_below_minimum'):
+        assert sends[n][0] == mf.IDENT_REQ.hex(), n
+    assert sends['identify_g2'] == [mf.IDENT_REQ.hex()] and sends['identify_variant'][1:] == [mf.VARIANT_REQ.hex()]
+    recvs = [e['recv'] for e in docs['identify_variant']['events'] if 'recv' in e]
+    assert recvs == [mf.g2_ident_answer('TC1B', '2.10').hex(), mf.VARIANT_ERR.hex()]
+    assert docs['identify_variant']['generation']['identity']['model'] == 'TC1C'
+    # the sessions below the minimum end on the read path: no write frame, no end frame
+    for n in ('identify_below_minimum', 'write_below_minimum'):
+        assert docs[n]['generation']['expect'] == 'firmware-below-minimum'
+        assert all(not s.startswith('57') and s not in (mf.END_REQ.hex(), mf.END_G2_REQ.hex()) for s in sends[n])
+    assert mf.with_firmware(files['toyclone/files/image_a_basic.tcimg'], '0.50')[8:16] == b'0.50    '
+
+
 def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
     docs = driver_docs(files)
     basic = files['toyclone/files/image_a_basic.tcimg']

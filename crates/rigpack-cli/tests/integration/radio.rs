@@ -848,7 +848,9 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         let want = match expect {
             "ok" | "unchanged" => 0,
             "readback-mismatch" => 3,
-            "model-mismatch" | "firmware-mismatch" | "size-mismatch" => 4,
+            "model-mismatch" | "firmware-mismatch" | "firmware-below-minimum" | "size-mismatch" => {
+                4
+            }
             _ => 1,
         };
         let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);

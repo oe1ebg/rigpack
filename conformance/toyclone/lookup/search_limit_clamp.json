@@ -242,6 +242,18 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. The command set the kit has always spoken: the ident TC?, the block frames and the end frame TCEND.",
+     "key": "g1",
+     "section": "generations"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. Firmware 2.00 and above: the ident TC2? answered with the model and the firmware, and the end frame TC2END.",
+     "key": "g2",
+     "section": "generations"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Volume, decimal; a set is answered with the command.",
      "key": "volume",
      "section": "items"
@@ -278,6 +290,24 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. The ident request of generation 2; only a session of a generation 2 identity admits it.",
+     "key": "rd_ident_g2",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. A status read of generation 1; no machine sends it, it only makes the split of the read path between the generations observable. A generation 2 session refuses it.",
+     "key": "rd_status_g1",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. The variant query of the identify exchange; no opt-in and no target, because the identify runs in the empty session. No write_set entry admits it.",
+     "key": "rd_variant",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "The made-up rate-change request to 25000; no other rate is admitted.",
      "key": "rd_rate_change",
      "section": "read_allowlist"
@@ -310,6 +340,12 @@
      "dictionary": "toyclone/protocol",
      "doc": "Synthetic. A clone read that the toy radio starts: it sends each block after the host's acknowledgement of the previous one.",
      "key": "clone_read_radio_started",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A clone read of a generation 2 radio: its own ident request TC2?, then the shared block frames.",
+     "key": "clone_read_g2",
      "section": "sequences"
     },
     {
@@ -356,6 +392,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "The made-up variant query TCVAR?, answered with a text line.",
+     "key": "variant",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "A block write inside the image, for the model of layout a only.",
      "key": "wr_block",
      "section": "write_set"
@@ -368,8 +410,20 @@
     },
     {
      "dictionary": "toyclone/protocol",
-     "doc": "The end frame of a clone write.",
+     "doc": "The end frame of a clone write of generation 1.",
      "key": "wr_end",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A block write inside the image, for the model of layout a in a generation 2 session.",
+     "key": "wr_block_g2",
+     "section": "write_set"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "The end frame of a clone write of generation 2.",
+     "key": "wr_end_g2",
      "section": "write_set"
     },
     {
@@ -397,8 +451,8 @@
      "section": "rules"
     }
    ],
-   "shown": 63,
-   "total": 63
+   "shown": 72,
+   "total": 72
   }
  },
  "name": "search_limit_clamp",

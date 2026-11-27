@@ -38,7 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use rigpack_proto::{Block, BlockHooks, Millis, RadioStartedHooks};
 
 use crate::driver::regions_of_model;
-use crate::proto::{checksum, protocol, TcHooks, IDENT_MODEL, RATE_ACK};
+use crate::proto::{
+    checksum, protocol, TcHooks, END_G2, IDENT_G2, IDENT_MODEL, RATE_ACK, VARIANT_QUERY,
+};
 use crate::toyclone_spec;
 
 /// When the radio goes away.
@@ -105,6 +107,8 @@ pub struct FakeRadio {
     start: Start,
     sent: usize,
     first_due: bool,
+    gen2: bool,
+    variant: Option<Vec<u8>>,
 }
 
 const ANSWER: u8 = 0x41;
@@ -165,7 +169,24 @@ impl FakeRadio {
             start: Start::Off,
             sent: 0,
             first_due: false,
+            gen2: false,
+            variant: None,
         }
+    }
+
+    /// The radio speaks generation 2 (schema 0.3.11): it answers the ident `TC?` and its own ident `TC2?` with
+    /// `TCOK2 <model> <firmware>` of the header of its image, and acknowledges the end frame `TC2END`. Its firmware
+    /// is that of the header ([`FakeRadio::with_firmware`]): below the minimum it is a radio the driver refuses.
+    pub fn as_generation_2(mut self) -> FakeRadio {
+        self.gen2 = true;
+        self
+    }
+
+    /// The radio answers the variant query `TCVAR?` with `reply` (the normal answer or a declared error reply).
+    /// Without it the query is not answered.
+    pub fn with_variant_reply(mut self, reply: &[u8]) -> FakeRadio {
+        self.variant = Some(reply.to_vec());
+        self
     }
 
     /// The radio starts a clone send by itself: its first block comes when the line opens, each next block after the
@@ -437,15 +458,22 @@ impl FakeRadio {
             self.go_away(DropAt::RateChange(self.rate_changes));
             return Some(RATE_ACK.to_vec());
         }
-        if frame == hooks.ident_request() {
+        if frame == hooks.ident_request() || (self.gen2 && frame == IDENT_G2) {
             self.idents += 1;
             self.copies_due = self.ident_copies;
             if let Some((_, at, value)) = self.change.filter(|c| c.0 == self.idents) {
                 self.image[at] = value;
             }
+            if self.gen2 {
+                let id = crate::driver::identity(&self.image)?;
+                return Some(format!("TCOK2 {} {}\r\n", id.model, id.firmware).into_bytes());
+            }
             return Some(format!("TCOK {IDENT_MODEL}\r\n").into_bytes());
         }
-        if Some(frame.to_vec()) == hooks.end_frame() {
+        if frame == VARIANT_QUERY {
+            return self.variant.clone();
+        }
+        if Some(frame.to_vec()) == hooks.end_frame() || (self.gen2 && frame == END_G2) {
             self.after_write();
             return Some(b"TCDONE\r\n".to_vec());
         }

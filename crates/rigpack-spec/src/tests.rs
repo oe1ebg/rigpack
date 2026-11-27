@@ -1561,3 +1561,115 @@ fn an_invalid_param_declaration_is_refused_and_names_the_rule() {
         assert!(e.contains("conversion.schema.json"), "{e}");
     }
 }
+
+// ------------------------------------------------------------------------- firmware ranges of layouts (0.1.8)
+
+/// The demo spec with model D1 split in two layouts at the firmware 2.0.
+fn split(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |f| {
+        let layouts = f["formats"][0]["layouts"].as_array_mut().unwrap();
+        layouts[0]["firmware"] = json!({"until": "2.0"});
+        layouts.push(
+            json!({"name": "image2", "size": 16, "models": ["D1"], "firmware": {"from": "2.0"}}),
+        );
+        for r in ["demo_image.head", "demo_image.body"] {
+            let region = f["regions"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|x| x["key"] == r)
+                .unwrap();
+            region["layouts"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("image2"));
+        }
+        edit(f);
+    })
+}
+
+fn chosen(s: &Spec, model: &str, firmware: &str) -> Option<Vec<String>> {
+    match s
+        .format("demo_image")
+        .unwrap()
+        .choose_layouts(model, firmware)
+    {
+        crate::spec::LayoutChoice::Chosen(v) => Some(v.iter().map(|l| l.name.clone()).collect()),
+        crate::spec::LayoutChoice::Unknown => None,
+    }
+}
+
+#[test]
+fn without_a_range_the_choice_is_the_choice_by_model_for_any_firmware() {
+    let s = build(demo()).unwrap();
+    let f = s.format("demo_image").unwrap();
+    for model in ["D1", "D2", "D3"] {
+        let by_model: Vec<String> = f.layouts_for_model(model).map(|l| l.name.clone()).collect();
+        for fw in ["", "1.0", "99", "garbage"] {
+            assert_eq!(
+                chosen(&s, model, fw),
+                Some(by_model.clone()),
+                "{model} {fw:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_firmware_threshold_splits_the_layouts_of_a_model_and_an_empty_firmware_is_unknown() {
+    let s = build(split(|_| {})).unwrap();
+    assert_eq!(chosen(&s, "D1", "1.9"), Some(vec!["image".to_string()]));
+    assert_eq!(chosen(&s, "D1", "1.99.9"), Some(vec!["image".to_string()]));
+    assert_eq!(chosen(&s, "D1", "2.0"), Some(vec!["image2".to_string()]));
+    assert_eq!(chosen(&s, "D1", "2"), Some(vec!["image2".to_string()]));
+    assert_eq!(chosen(&s, "D1", "10.1"), Some(vec!["image2".to_string()]));
+    assert_eq!(chosen(&s, "D1", ""), None);
+    assert_eq!(chosen(&s, "D1", "x"), None);
+    // a model whose layouts have no range is not affected
+    assert_eq!(chosen(&s, "D2", ""), Some(vec!["big".to_string()]));
+    assert!(crate::spec::FirmwareVersion::parse("1.x").is_none());
+    assert!(crate::spec::FirmwareVersion::parse("").is_none());
+    assert!(
+        crate::spec::FirmwareVersion::parse("1.2") == crate::spec::FirmwareVersion::parse("1.2.0")
+    );
+}
+
+#[test]
+fn the_loader_refuses_a_bad_firmware_range() {
+    let bad = |edit: fn(&mut Value)| err(build(split(edit)));
+    assert!(
+        bad(|f| f["formats"][0]["layouts"][0]["firmware"] = json!({"until": "2.x"}))
+            .contains("does not parse")
+    );
+    assert!(bad(
+        |f| f["formats"][0]["layouts"][2]["firmware"] = json!({"from": "2.0", "until": "2.0"})
+    )
+    .contains("not below"));
+    assert!(bad(
+        |f| f["formats"][0]["layouts"][2]["firmware"] = json!({"from": "3.0", "until": "2.0"})
+    )
+    .contains("not below"));
+    assert!(
+        bad(|f| f["formats"][0]["layouts"][2]["firmware"] = json!({"from": "1.5"}))
+            .contains("overlapping")
+    );
+    assert!(
+        bad(|f| f["formats"][0]["layouts"][0]["firmware"] = json!({"until": "2.1"}))
+            .contains("overlapping")
+    );
+    // an empty range object is refused by the schema (and by the loader's own rule)
+    assert!(build(split(
+        |f| f["formats"][0]["layouts"][2]["firmware"] = json!({})
+    ))
+    .is_err());
+    // an adjacent range is not an overlap, and a range without models counts for every model
+    assert!(build(split(
+        |f| f["formats"][0]["layouts"][2]["firmware"] = json!({"from": "2.0.0"})
+    ))
+    .is_ok());
+    let any = |f: &mut Value| {
+        f["formats"][0]["layouts"][2]["models"] = json!([]);
+        f["formats"][0]["layouts"][2]["firmware"] = json!({"from": "1.0"});
+    };
+    assert!(err(build(split(any))).contains("overlapping"));
+}

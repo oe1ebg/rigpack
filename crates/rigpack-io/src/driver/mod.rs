@@ -8,8 +8,9 @@
 //!    preconditions).
 //! 3. A live write needs the live flag and a backup directory that exists (`backup-dir-missing`).
 //! 4. A full backup is read over a read-path session, with the read machine of the image's identity.
-//! 5. The backup's identity is compared with the image's: `model-mismatch`, `firmware-mismatch`, `size-mismatch`
-//!    (each names both values), `backup-unknown`.
+//! 5. The backup's identity is compared with the image's: `backup-unknown`, then a backup firmware below the pack's
+//!    declared minimum (`firmware-below-minimum`), then `model-mismatch`, `firmware-mismatch`, `size-mismatch` (each
+//!    names both values).
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //! 7. The pack's image policy approves the image against the backup (`policy-refused`). With
@@ -80,6 +81,14 @@
 //!
 //! Every `Configure` must set a rate the pack declares (its `transport` rate, its `rate_search` candidates, its
 //! `rate_change` rate); another ends the session before anything of its batch is sent or applied (`configure-rate`).
+//!
+//! # The minimum firmware
+//!
+//! When the pack declares a minimum firmware ([`DriverPack::minimum_firmware`], schema 0.3.11), a known firmware below
+//! it is refused with `firmware-below-minimum` at its earliest point, always before any write-path frame: an identify
+//! whose answer names one; a read or live get whose given identity names one, before any line is opened; a write or
+//! live set whose image or given identity names one, before any line is opened (a write image whose firmware is not
+//! known is refused the same way); a write or live set whose backup names one, after the backup read.
 //!
 //! # One gate, one approval
 //!
@@ -333,6 +342,8 @@ pub(crate) struct PackFns {
     pub(crate) probe_gate: fn() -> Result<GateFn, ProtoError>,
     /// The identify machine (ADR 0023); it runs behind [`PackFns::probe_gate`].
     pub(crate) identify: fn() -> MachineResult,
+    /// The minimum firmware the pack declares ([`DriverPack::minimum_firmware`]).
+    pub(crate) minimum: fn() -> Option<String>,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -435,6 +446,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             probe: P::probe_machine,
             probe_gate: probe_gate_of::<P>,
             identify: P::identify_machine,
+            minimum: P::minimum_firmware,
         }
     }
 

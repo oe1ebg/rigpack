@@ -175,6 +175,15 @@ pub enum DriverError {
         /// The firmware of the image.
         image: String,
     },
+    /// A known firmware is below the minimum the pack declares (schema 0.3.11), or a write's image firmware is not
+    /// known while the pack declares a minimum. The driver refuses before any write-path frame.
+    #[error("firmware-below-minimum: the firmware {firmware} is below the minimum {minimum}")]
+    FirmwareBelowMinimum {
+        /// The firmware found (`unknown` for a write image that names none).
+        firmware: String,
+        /// The minimum the pack declares.
+        minimum: String,
+    },
     /// The radio's backup has another size.
     #[error("size-mismatch: the radio's image has {radio} bytes, the image {image}")]
     SizeMismatch {
@@ -319,6 +328,7 @@ impl DriverError {
             DriverError::GateRefused { .. } => "gate-refused",
             DriverError::ModelMismatch { .. } => "model-mismatch",
             DriverError::FirmwareMismatch { .. } => "firmware-mismatch",
+            DriverError::FirmwareBelowMinimum { .. } => "firmware-below-minimum",
             DriverError::SizeMismatch { .. } => "size-mismatch",
             DriverError::BackupUnknown => "backup-unknown",
             DriverError::BackupExistsDifferent { .. } => "backup-exists-different",

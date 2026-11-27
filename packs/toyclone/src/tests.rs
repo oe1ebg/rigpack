@@ -557,7 +557,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.10");
+        assert_eq!(spec["schema_version"], "0.3.11");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -2254,5 +2254,329 @@ mod radio_started {
             Some(ReadMode::RadioStarted)
         );
         assert_eq!(id.model, "TC1A");
+    }
+}
+
+mod generation {
+    //! Protocol generations, the minimum firmware and the variant query of the toy protocol (schema 0.3.11, P29).
+
+    use rigpack_proto::{
+        Action, Choice, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Outcome,
+        Reason, Refusal,
+    };
+
+    use super::blank;
+    use crate::driver::{expected_identity, identity};
+    use crate::fake_radio::FakeRadio;
+    use crate::gate::TcGate;
+    use crate::proto::{protocol, END_G2, IDENT_G2, VARIANT_ERROR, VARIANT_NORMAL, VARIANT_QUERY};
+    use crate::toyclone_spec;
+
+    /// Run `m` against `radio`: the frames sent, and the end action.
+    fn run(m: &mut dyn Machine, radio: &mut FakeRadio) -> (Vec<Vec<u8>>, Action) {
+        let (mut sent, mut actions) = (Vec::new(), m.start(0));
+        loop {
+            let mut next = Vec::new();
+            for a in actions {
+                match a {
+                    Action::Send(f) => {
+                        next = match radio.answer(&f) {
+                            Some(answer) => m.feed(&answer, 1),
+                            None => m.tick(u64::MAX),
+                        };
+                        sent.push(f);
+                    }
+                    end @ (Action::Done(_) | Action::Failed(_)) => return (sent, end),
+                    _ => {}
+                }
+            }
+            actions = next;
+        }
+    }
+
+    fn radio(model: &[u8; 4], firmware: &str) -> FakeRadio {
+        FakeRadio::new(blank(model)).with_firmware(firmware)
+    }
+
+    fn id(radio: &FakeRadio) -> Identity {
+        identity(radio.image()).unwrap()
+    }
+
+    fn gate(path: GatePath, identity: &Identity) -> Gate<TcGate> {
+        Gate::<TcGate>::new(path, &TcGate::session(identity)).unwrap()
+    }
+
+    fn identified(radio: &mut FakeRadio) -> Action {
+        run(&mut *TcGate::identify_machine().unwrap(), radio).1
+    }
+
+    fn identity_of(end: Action) -> Identity {
+        match end {
+            Action::Done(Outcome::Identity(i)) => i,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_protocol_declares_two_generations_a_minimum_and_a_variant_query_and_every_fixture_firmware_is_generation_1(
+    ) {
+        let g = protocol().generations();
+        assert_eq!(g.minimum(), Some("0.90"));
+        let keys: Vec<_> = g
+            .list()
+            .iter()
+            .map(|x| (x.key.as_str(), x.threshold.as_str()))
+            .collect();
+        assert_eq!(keys, [("g1", "0.90"), ("g2", "2.00")]);
+        for fixture in ["1.00", "1.01", "1.10", "1.99"] {
+            assert!(
+                matches!(g.choose(fixture), Choice::Generation(x) if x.key == "g1"),
+                "{fixture}"
+            );
+        }
+        assert!(matches!(g.choose("2.00"), Choice::Generation(x) if x.key == "g2"));
+        assert!(matches!(g.choose("2.10"), Choice::Generation(x) if x.key == "g2"));
+        assert!(matches!(g.choose(""), Choice::Generation(x) if x.key == "g1"));
+        assert!(matches!(g.choose("0.50"), Choice::BelowMinimum("0.90")));
+        assert_eq!(TcGate::minimum_firmware().as_deref(), Some("0.90"));
+        // the variants are models of the pack
+        let q = g.variant_query().unwrap();
+        let models: Vec<_> = toyclone_spec()
+            .info
+            .models
+            .iter()
+            .map(|m| m.code.as_str())
+            .collect();
+        for m in &q.models {
+            assert!(models.contains(&m.as_str()), "{m}");
+        }
+        for r in &q.error_replies {
+            assert!(models.contains(&r.variant.as_str()), "{}", r.variant);
+        }
+    }
+
+    #[test]
+    fn a_session_of_each_generation_admits_only_the_frames_of_its_generation() {
+        let one = expected_identity("TC1A")
+            .map(|i| Identity {
+                firmware: "1.01".into(),
+                ..i
+            })
+            .unwrap();
+        let two = Identity {
+            firmware: "2.10".into(),
+            ..one.clone()
+        };
+        let status = b"TCSTAT?\r\n";
+        // a generation 2 frame is refused in a generation 1 session, and the reverse, on the read path ...
+        assert_eq!(
+            gate(GatePath::Read, &two).check(IDENT_G2).unwrap().entry(),
+            "rd_ident_g2"
+        );
+        assert!(matches!(
+            gate(GatePath::Read, &one).check(IDENT_G2),
+            Err(Refusal::NotAdmitted { .. })
+        ));
+        assert_eq!(
+            gate(GatePath::Read, &one).check(status).unwrap().entry(),
+            "rd_status_g1"
+        );
+        assert!(matches!(
+            gate(GatePath::Read, &two).check(status),
+            Err(Refusal::NotAdmitted { .. })
+        ));
+        // ... and on the write path
+        assert_eq!(
+            gate(GatePath::Write, &two).check(END_G2).unwrap().entry(),
+            "wr_end_g2"
+        );
+        assert!(matches!(
+            gate(GatePath::Write, &one).check(END_G2),
+            Err(Refusal::NotAdmitted { .. })
+        ));
+        assert_eq!(
+            gate(GatePath::Write, &one)
+                .check(b"TCEND\r\n")
+                .unwrap()
+                .entry(),
+            "wr_end"
+        );
+        assert!(matches!(
+            gate(GatePath::Write, &two).check(b"TCEND\r\n"),
+            Err(Refusal::NotAdmitted { .. })
+        ));
+        // the shared ident frame is admitted in both
+        for i in [&one, &two] {
+            assert_eq!(
+                gate(GatePath::Read, i).check(b"TC?\r\n").unwrap().entry(),
+                "rd_ident"
+            );
+        }
+    }
+
+    #[test]
+    fn the_variant_query_is_a_read_path_frame_of_the_empty_session_and_no_write_entry_admits_it() {
+        let empty = rigpack_proto::Session {
+            opt_ins: &[],
+            target: None,
+            bounds: &[],
+        };
+        let g = Gate::<TcGate>::new(GatePath::Read, &empty).unwrap();
+        assert_eq!(g.check(VARIANT_QUERY).unwrap().entry(), "rd_variant");
+        for model in ["TC1A", "TC1B", "TC1C"] {
+            for fw in ["1.01", "2.10"] {
+                let i = Identity {
+                    model: model.into(),
+                    firmware: fw.into(),
+                    size: 0,
+                };
+                assert_eq!(
+                    gate(GatePath::Read, &i)
+                        .check(VARIANT_QUERY)
+                        .unwrap()
+                        .entry(),
+                    "rd_variant"
+                );
+                // the write path admits it only as the read-path entry it is: no write_set entry matches
+                assert_eq!(
+                    gate(GatePath::Write, &i)
+                        .check(VARIANT_QUERY)
+                        .unwrap()
+                        .entry(),
+                    "rd_variant"
+                );
+            }
+        }
+        let entry = protocol()
+            .generations()
+            .variant_query()
+            .unwrap()
+            .entry
+            .clone();
+        assert_eq!(entry, "rd_variant");
+    }
+
+    #[test]
+    fn a_generation_1_identify_is_unchanged_and_a_generation_2_identify_names_the_firmware() {
+        let mut one = radio(b"TC1A", "1.01");
+        let want = expected_identity("TC1A").unwrap();
+        assert_eq!(identity_of(identified(&mut one)), want);
+        let mut two = radio(b"TC1A", "2.10").as_generation_2();
+        let got = identity_of(identified(&mut two));
+        assert_eq!(
+            (got.model.as_str(), got.firmware.as_str(), got.size),
+            ("TC1A", "2.10", want.size)
+        );
+        // a below-minimum firmware is named too
+        let mut old = radio(b"TC1A", "0.50").as_generation_2();
+        assert_eq!(identity_of(identified(&mut old)).firmware, "0.50");
+    }
+
+    #[test]
+    fn the_variant_query_runs_for_its_models_only_and_each_reply_selects_its_variant() {
+        let layout_b = expected_identity("TC1B").unwrap().size;
+        let query = |r: &FakeRadio| {
+            let mut r = r.clone();
+            let mut m = TcGate::identify_machine().unwrap();
+            let (sent, end) = run(&mut *m, &mut r);
+            (sent.contains(&VARIANT_QUERY.to_vec()), end)
+        };
+        // the declared error reply selects the other layout b model
+        let (asked, end) = query(
+            &radio(b"TC1B", "2.10")
+                .as_generation_2()
+                .with_variant_reply(VARIANT_ERROR),
+        );
+        let got = identity_of(end);
+        assert!(asked);
+        assert_eq!(
+            (got.model.as_str(), got.firmware.as_str(), got.size),
+            ("TC1C", "2.10", layout_b)
+        );
+        // the normal answer keeps the model
+        let (asked, end) = query(
+            &radio(b"TC1B", "2.10")
+                .as_generation_2()
+                .with_variant_reply(VARIANT_NORMAL),
+        );
+        assert!(asked);
+        assert_eq!(identity_of(end).model, "TC1B");
+        // an undeclared reply fails the machine, and so does no reply
+        let (_, end) = query(
+            &radio(b"TC1B", "2.10")
+                .as_generation_2()
+                .with_variant_reply(b"TCVAR ERR 9\r\n"),
+        );
+        assert!(matches!(end, Action::Failed(f) if f.reason == Reason::UnexpectedAnswer));
+        let (_, end) = query(&radio(b"TC1B", "2.10").as_generation_2());
+        assert!(matches!(end, Action::Failed(f) if f.reason == Reason::Timeout));
+        // a model outside the query's list sends no query
+        for model in [b"TC1A", b"TC1C"] {
+            let (asked, end) = query(
+                &radio(model, "2.10")
+                    .as_generation_2()
+                    .with_variant_reply(VARIANT_ERROR),
+            );
+            assert!(!asked);
+            assert!(matches!(end, Action::Done(Outcome::Identity(_))));
+        }
+    }
+
+    #[test]
+    fn a_read_of_each_generation_sends_only_the_frames_of_its_generation() {
+        // generation 1: the frames it sends today, none of generation 2
+        let mut one = radio(b"TC1A", "1.01");
+        let i = id(&one);
+        let (sent, end) = run(&mut *TcGate::read_machine(&i).unwrap(), &mut one);
+        assert!(matches!(end, Action::Done(Outcome::Image(_))));
+        assert_eq!(sent[0], b"TC?\r\n");
+        assert!(sent.iter().all(|f| f != IDENT_G2 && f != END_G2));
+        let g = gate(GatePath::Read, &i);
+        assert!(sent.iter().all(|f| g.check(f).is_ok()));
+        // generation 2: its own ident, every frame admitted by the generation 2 session, none by generation 1 alone
+        let mut two = radio(b"TC1A", "2.10").as_generation_2();
+        let i = id(&two);
+        let (sent, end) = run(&mut *TcGate::read_machine(&i).unwrap(), &mut two);
+        assert!(matches!(end, Action::Done(Outcome::Image(_))));
+        assert_eq!(sent[0], IDENT_G2);
+        assert!(!sent.iter().any(|f| f == b"TC?\r\n"));
+        let g = gate(GatePath::Read, &i);
+        assert!(sent.iter().all(|f| g.check(f).is_ok()));
+        // a generation 1 radio does not answer the generation 2 ident
+        let mut other = radio(b"TC1A", "1.01");
+        let (_, end) = run(&mut *TcGate::read_machine(&i).unwrap(), &mut other);
+        assert!(matches!(end, Action::Failed(f) if f.reason == Reason::Timeout));
+    }
+
+    #[test]
+    fn a_write_of_generation_2_ends_with_its_own_end_frame_on_its_own_gate() {
+        let mut r = radio(b"TC1A", "2.10").as_generation_2();
+        let backup = r.image().to_vec();
+        let mut image = backup.clone();
+        image[200] = 0x42;
+        let i = id(&r);
+        let approved = ImagePolicy::<TcGate>::load()
+            .unwrap()
+            .approve(&backup, image.clone())
+            .unwrap();
+        let (sent, end) = run(&mut *TcGate::write_machine(&i, approved).unwrap(), &mut r);
+        assert!(matches!(end, Action::Done(_)), "{end:?}");
+        assert_eq!(sent.last().unwrap(), END_G2);
+        assert!(!sent.iter().any(|f| f == b"TCEND\r\n" || f == b"TC?\r\n"));
+        assert_eq!(r.image(), &image[..]);
+        let (read, write) = (gate(GatePath::Read, &i), gate(GatePath::Write, &i));
+        for f in &sent {
+            assert!(read.check(f).is_ok() || write.check(f).is_ok(), "{f:02x?}");
+        }
+    }
+
+    #[test]
+    fn a_firmware_below_the_minimum_has_no_machine() {
+        let low = Identity {
+            firmware: "0.50".into(),
+            ..expected_identity("TC1A").unwrap()
+        };
+        let err = TcGate::read_machine(&low).err().unwrap();
+        assert!(err.to_string().contains("below the minimum"), "{err}");
     }
 }
