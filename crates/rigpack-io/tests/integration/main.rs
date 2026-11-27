@@ -13,7 +13,8 @@
 //! transcript of both driver directories (`read.rs`). The pack doubles of `rate.rs` and `read.rs` are the
 //! unit tier's (`src/tests/doubles.rs`, included through `#[path]`). With the `usb` feature, the USB packet transport and its
 //! opener run over a fake backend (`usb.rs`), and toyclone's stream protocol runs over a fake USB bridge through the
-//! packet-to-stream adapter, with its line settings sent as gated vendor requests (`usb_bridge.rs`).
+//! packet-to-stream adapter, with its line settings sent as gated vendor requests (`usb_bridge.rs`). A held interface refuses a toypacket session, and a second IN endpoint is observed apart from the
+//! protocol (`usb_observe.rs`).
 
 #![cfg(feature = "integration")]
 
@@ -31,6 +32,8 @@ mod read;
 mod usb;
 #[cfg(feature = "usb")]
 mod usb_bridge;
+#[cfg(feature = "usb")]
+mod usb_observe;
 
 use std::fs;
 use std::path::{Path, PathBuf};

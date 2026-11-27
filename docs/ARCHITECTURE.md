@@ -75,6 +75,19 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   index or data of a control transfer: `UsbOperation::Vendor` and the transports' `vendor` take only a
   `GatedVendorRequest`, which only `Gate::check_vendor` creates from the pack's `vendor_control` table. The backend
   issues it as a vendor-type, device-recipient control transfer; an IN transfer returns at most the gated length.
+- A held interface is refused (P35): when an operating-system driver holds the declared interface, the claim fails
+  as busy and the opener returns `IoError::InterfaceHeld` (code `interface-held`, the message names the interface)
+  before any frame. rigpack never detaches a driver: the internal device trait and `UsbOperation` have no detach
+  operation, the system backend claims only with the plain claim of `nusb` (a unit test reads its source and refuses
+  any detach call), and the fake backend shows the interface still held after the refusal. A refusal leaves nothing
+  behind: a later `open` on the same opener claims the interface once it is free.
+- An observed endpoint (P36): when `usb.observed_endpoint_in` is declared (schema 0.3.7), the transport collects the
+  packets that have arrived on that IN endpoint after every send and receive, without waiting and without moving the
+  session clock. Each packet is an `Observation` (endpoint, clock time, bytes) in a log that the opener owns
+  (`UsbOpener::observations`; transports of one opener share it, also after re-enumeration). The log is apart from the
+  protocol: observed bytes never reach a receive, a machine step, a recorded transcript, a capture or a result, and an
+  error on the observed endpoint only stops the observation of that transport. Writing the log into the CLI capture
+  file is not done yet.
 - A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 

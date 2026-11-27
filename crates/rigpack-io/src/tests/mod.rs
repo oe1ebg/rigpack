@@ -78,3 +78,22 @@ pub(crate) fn script(kind: Kind) -> Transcript {
         ],
     )
 }
+
+/// Nothing in rigpack detaches an operating-system driver from a USB interface: the system backend never calls a
+/// detach function of the USB crate (the source is read at compile time, so this runs without the `usb` feature).
+#[test]
+fn the_system_usb_backend_never_detaches_a_driver() {
+    let source = include_str!("../usb/nusb_backend.rs");
+    assert!(
+        source.contains("claim_interface"),
+        "the plain claim is used"
+    );
+    assert!(
+        !source.to_lowercase().contains("detach"),
+        "the system backend must not call any detach function"
+    );
+    assert!(source.contains("ErrorKind::Busy => IoError::InterfaceHeld"));
+    // the device trait has no such operation either
+    let device_trait = include_str!("../usb/mod.rs");
+    assert!(!device_trait.to_lowercase().contains("fn detach"));
+}

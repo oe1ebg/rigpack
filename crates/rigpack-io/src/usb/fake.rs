@@ -6,7 +6,7 @@
 //! IN steps, after the steps already queued.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use rigpack_proto::{GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest};
@@ -48,8 +48,18 @@ struct State {
     resets: usize,
     outs: Vec<(u8, Vec<u8>)>,
     ins: VecDeque<InStep>,
+    /// The IN queues of the other endpoints (observed ones), by endpoint address.
+    endpoint_ins: BTreeMap<u8, VecDeque<InStep>>,
+    /// Endpoints whose reads fail with an I/O error.
+    failing: Vec<u8>,
+    /// Every IN transfer, polls included: the endpoint address.
+    in_transfers: Vec<u8>,
+    /// Interfaces that an OS driver holds: a claim fails as held.
+    held: Vec<u8>,
     now: Millis,
     responder: Option<Responder>,
+    /// Answers each OUT transfer with IN steps on another endpoint.
+    side_responder: Option<(u8, Responder)>,
     controls: Vec<(VendorRequest, String)>,
     control_answers: VecDeque<Vec<u8>>,
 }
@@ -107,6 +117,49 @@ impl FakeUsb {
     /// Queue an IN step.
     pub fn push_in(&self, step: InStep) {
         self.state.borrow_mut().ins.push_back(step);
+    }
+
+    /// Queue an IN step on another endpoint than the declared one (it is collected only by a poll without waiting).
+    pub fn push_in_on(&self, endpoint: u8, step: InStep) {
+        self.state
+            .borrow_mut()
+            .endpoint_ins
+            .entry(endpoint)
+            .or_default()
+            .push_back(step);
+    }
+
+    /// After every later OUT transfer, queue the steps `responder` returns on `endpoint` (an observed endpoint).
+    pub fn respond_on(&self, endpoint: u8, responder: impl FnMut(&[u8]) -> Vec<InStep> + 'static) {
+        self.state.borrow_mut().side_responder = Some((endpoint, Box::new(responder)));
+    }
+
+    /// Make every later read of `endpoint` fail with an I/O error.
+    pub fn fail_endpoint(&self, endpoint: u8) {
+        self.state.borrow_mut().failing.push(endpoint);
+    }
+
+    /// Mark `interface` as held by an OS driver: a claim of it fails as held.
+    pub fn hold_interface(&self, interface: u8) {
+        let mut s = self.state.borrow_mut();
+        if !s.held.contains(&interface) {
+            s.held.push(interface);
+        }
+    }
+
+    /// The OS driver lets go of `interface`.
+    pub fn release_interface(&self, interface: u8) {
+        self.state.borrow_mut().held.retain(|i| *i != interface);
+    }
+
+    /// Whether an OS driver still holds `interface`.
+    pub fn is_held(&self, interface: u8) -> bool {
+        self.state.borrow().held.contains(&interface)
+    }
+
+    /// The endpoint address of every IN transfer so far (polls included), in order.
+    pub fn in_transfers(&self) -> Vec<u8> {
+        self.state.borrow().in_transfers.clone()
     }
 
     /// Answer every later OUT transfer with `responder`: one IN step or none.
@@ -255,6 +308,9 @@ impl UsbDevice for FakeDevice {
 
     fn claim(&mut self, interface: u8) -> Result<()> {
         self.alive()?;
+        if self.state.borrow().held.contains(&interface) {
+            return Err(IoError::InterfaceHeld { interface });
+        }
         self.state
             .borrow_mut()
             .claimed
@@ -279,12 +335,17 @@ impl UsbDevice for FakeDevice {
         s.outs.push((endpoint, data.to_vec()));
         let steps = s.responder.as_mut().map(|r| r(data)).unwrap_or_default();
         s.ins.extend(steps);
+        if let Some((endpoint, r)) = s.side_responder.as_mut() {
+            let (endpoint, steps) = (*endpoint, r(data));
+            s.endpoint_ins.entry(endpoint).or_default().extend(steps);
+        }
         Ok(())
     }
 
-    fn bulk_in(&mut self, _endpoint: u8, buffer_size: usize, timeout: Millis) -> Result<Vec<u8>> {
+    fn bulk_in(&mut self, endpoint: u8, buffer_size: usize, timeout: Millis) -> Result<Vec<u8>> {
         self.alive()?;
         let mut s = self.state.borrow_mut();
+        s.in_transfers.push(endpoint);
         match s.ins.pop_front() {
             Some(InStep::Packet(mut p)) => {
                 p.truncate(buffer_size);
@@ -299,6 +360,34 @@ impl UsbDevice for FakeDevice {
                 s.now += timeout;
                 Err(IoError::Timeout)
             }
+        }
+    }
+
+    fn bulk_in_poll(&mut self, endpoint: u8, buffer_size: usize) -> Result<Option<Vec<u8>>> {
+        self.alive()?;
+        let mut s = self.state.borrow_mut();
+        s.in_transfers.push(endpoint);
+        if s.failing.contains(&endpoint) {
+            return Err(IoError::Io {
+                operation: "read".to_string(),
+                source: std::io::Error::other("injected"),
+            });
+        }
+        match s
+            .endpoint_ins
+            .get_mut(&endpoint)
+            .and_then(VecDeque::pop_front)
+        {
+            Some(InStep::Packet(mut p)) => {
+                p.truncate(buffer_size);
+                Ok(Some(p))
+            }
+            Some(InStep::Disconnect) => {
+                let address = self.dev.address;
+                s.devices.retain(|d| d.address != address);
+                Err(IoError::Disconnected)
+            }
+            None => Ok(None),
         }
     }
 

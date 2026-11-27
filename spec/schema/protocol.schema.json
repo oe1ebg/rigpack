@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.6",
+  "x-schema-version": "0.3.7",
   "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control. Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
@@ -182,6 +182,12 @@
         "in_buffer_size": {
           "type": "integer",
           "minimum": 1
+        },
+        "observed_endpoint_in": {
+          "description": "(0.3.7, capability P36) A second IN endpoint address that the transport only observes: packets that arrived on it are collected without waiting and kept in an observation log apart from the protocol. They never reach a receive, a transcript or a result. The loaders refuse it below schema 0.3.7, and an address equal to endpoint_in.",
+          "type": "integer",
+          "minimum": 129,
+          "maximum": 143
         },
         "in_header_bytes": {
           "description": "(0.3.3) The bytes of the per-packet bridge header that a packet-to-stream adapter strips from the front of each IN packet before a stream protocol sees it. Default 0. The loaders refuse a value that is not below in_buffer_size. There is no OUT header: every OUT byte is a gated frame.",

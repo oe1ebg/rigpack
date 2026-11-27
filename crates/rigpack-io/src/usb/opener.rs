@@ -1,13 +1,26 @@
 //! [`UsbOpener`]: finds the device by its declared match and opens it, again after it re-enumerated.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use rigpack_proto::UsbSettings;
+use rigpack_proto::{Millis, UsbSettings};
 
 use super::{PlainUsb, UsbAdapter, UsbBackend, UsbPacketTransport};
 use crate::driver::Clock;
 use crate::error::{IoError, Result};
 use crate::transport::{PacketOpener, PacketTransport};
+
+/// One packet seen on the observed IN endpoint (`usb.observed_endpoint_in`). The log of these is apart from the
+/// protocol: no receive, transcript, capture or result ever holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observation {
+    /// The endpoint address the packet arrived on.
+    pub endpoint: u8,
+    /// The clock time when it was collected.
+    pub time: Millis,
+    /// The bytes of the packet.
+    pub bytes: Vec<u8>,
+}
 
 /// Opens a USB packet transport (P13: discovery by vendor and product id).
 ///
@@ -21,6 +34,7 @@ pub struct UsbOpener {
     clock: Box<dyn Clock>,
     adapter: Rc<dyn UsbAdapter>,
     opened_before: bool,
+    observed: Rc<RefCell<Vec<Observation>>>,
 }
 
 impl UsbOpener {
@@ -35,7 +49,19 @@ impl UsbOpener {
             clock,
             adapter: Rc::new(PlainUsb),
             opened_before: false,
+            observed: Rc::new(RefCell::new(Vec::new())),
         }
+    }
+
+    /// The observation log: every packet collected on the observed IN endpoint by the transports this opener
+    /// opened, in arrival order. Empty without a declared observed endpoint.
+    pub fn observations(&self) -> Vec<Observation> {
+        self.observed.borrow().clone()
+    }
+
+    /// A handle on the log that stays valid after the opener moved into a driver.
+    pub fn observation_log(&self) -> Rc<RefCell<Vec<Observation>>> {
+        Rc::clone(&self.observed)
     }
 
     /// An opener over the system's USB stack (the nusb backend).
@@ -100,8 +126,12 @@ impl PacketOpener for UsbOpener {
     fn open(&mut self) -> Result<Box<dyn PacketTransport>> {
         let address = self.find()?;
         let device = self.backend.open(address)?;
-        let mut transport =
-            UsbPacketTransport::new(device, self.settings.clone(), Rc::clone(&self.adapter));
+        let mut transport = UsbPacketTransport::new(
+            device,
+            self.settings.clone(),
+            Rc::clone(&self.adapter),
+            Rc::clone(&self.observed),
+        );
         for op in self.adapter.setup(&self.settings) {
             transport.run(op)?;
         }
