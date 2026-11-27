@@ -1,10 +1,11 @@
 //! Pluggable framers: bytes are pushed in, complete frames come out, an incomplete rest stays buffered.
 //!
-//! Three kinds share the [`Framer`] trait: [`TerminatorFramer`] (a frame ends with a byte sequence),
-//! [`LengthFramer`] (a frame holds its own length) and [`FixedFramer`] (every frame has the same size). The spec's
-//! `framing` entry chooses one ([`framer_for`]). The frames that come out do not depend on how the bytes were split
-//! into pushes.
+//! Four kinds share the [`Framer`] trait: [`TerminatorFramer`] (a frame ends with a byte sequence),
+//! [`LengthFramer`] (a frame holds its own length), [`PaddedFramer`] (a length-prefixed answer that the radio pads
+//! after the frame, schema 0.3.6) and [`FixedFramer`] (every frame has the same size). The spec's `framing` entry
+//! chooses one ([`framer_for`]). The frames that come out do not depend on how the bytes were split into pushes.
 
+use crate::action::Millis;
 use crate::error::{ProtoError, Result};
 use crate::plan::{ByteOrder, FramingDef, FramingKind};
 
@@ -42,6 +43,17 @@ impl Stream {
         e
     }
 
+    fn short(&mut self, message: String) -> ProtoError {
+        let e = ProtoError::ShortFrame {
+            step: self.name.clone(),
+            offset: self.offset,
+            message,
+        };
+        self.offset += self.buf.len() as u64;
+        self.buf.clear();
+        e
+    }
+
     fn too_long(&mut self, max: usize) -> ProtoError {
         self.error(format!("frame longer than {max} bytes"))
     }
@@ -70,6 +82,27 @@ pub trait Framer {
     /// How many bytes of an incomplete frame are buffered.
     fn pending_len(&self) -> usize {
         self.pending().len()
+    }
+
+    /// Push received bytes that arrived at `now` (milliseconds on the caller's clock). Framers without a time rule
+    /// ignore `now`; a [`PaddedFramer`] first releases the frame of an idle gap that `now` closes.
+    fn push_at(&mut self, bytes: &[u8], _now: Millis) -> Result<Vec<Vec<u8>>> {
+        self.push(bytes)
+    }
+
+    /// Time has passed: the frames that the idle gap at `now` releases. None for a framer without a time rule.
+    fn poll(&mut self, _now: Millis) -> Result<Vec<Vec<u8>>> {
+        Ok(Vec::new())
+    }
+
+    /// The time at which buffered bytes need a look (a [`PaddedFramer`]: the last byte plus the idle gap).
+    fn wake_at(&self) -> Option<Millis> {
+        None
+    }
+
+    /// A complete frame is buffered and waits for its idle gap.
+    fn waiting_for_gap(&self) -> bool {
+        false
     }
 }
 
@@ -152,9 +185,39 @@ impl Framer for LengthFramer {
     }
 
     fn next_frame(&mut self) -> Result<Option<Vec<u8>>> {
+        match self.cut() {
+            Cut::Short => Ok(None),
+            Cut::Frame(n) if self.s.buf.len() < n => Ok(None),
+            Cut::Frame(n) => Ok(Some(self.s.take(n))),
+            Cut::TooLong => Err(self.s.too_long(self.max)),
+            Cut::Bad(value) => Err(self.s.error(format!(
+                "length field {value} does not fit the frame header"
+            ))),
+        }
+    }
+
+    fn pending(&self) -> &[u8] {
+        &self.s.buf
+    }
+}
+
+/// What the length field says about the buffered bytes.
+enum Cut {
+    /// The field is not complete yet.
+    Short,
+    /// The frame is this long.
+    Frame(usize),
+    /// The frame would be longer than the maximum.
+    TooLong,
+    /// The field's value does not fit the frame header.
+    Bad(u64),
+}
+
+impl LengthFramer {
+    fn cut(&self) -> Cut {
         let end = self.offset + self.width;
         if self.s.buf.len() < end {
-            return Ok(None);
+            return Cut::Short;
         }
         let raw = &self.s.buf[self.offset..end];
         let value = match self.order {
@@ -165,23 +228,122 @@ impl Framer for LengthFramer {
             .ok()
             .and_then(|v| v.checked_add(self.adjust));
         match total {
-            Some(n) if n >= end as i64 && n as u64 <= self.max as u64 => {
-                let n = n as usize;
-                if self.s.buf.len() < n {
-                    Ok(None)
-                } else {
-                    Ok(Some(self.s.take(n)))
-                }
-            }
-            Some(n) if n > self.max as i64 => Err(self.s.too_long(self.max)),
-            _ => Err(self.s.error(format!(
+            Some(n) if n >= end as i64 && n as u64 <= self.max as u64 => Cut::Frame(n as usize),
+            Some(n) if n > self.max as i64 => Cut::TooLong,
+            _ => Cut::Bad(value),
+        }
+    }
+}
+
+/// A length-prefixed answer that the radio pads after the frame (schema 0.3.6, capability P27).
+///
+/// The frame is cut by its length field as in [`LengthFramer`]. The bytes after it are padding and are dropped. The
+/// frame is released only once the line has been idle for `idle_ms` after the last received byte: a [`Framer::poll`]
+/// or a [`Framer::push_at`] at or after that time closes the gap, and the frame is released before any new bytes are
+/// taken. More than `max_padding` padding bytes is a framing error (a missing idle gap); an idle gap with an
+/// incomplete frame buffered is a [`ProtoError::ShortFrame`]. The frames and the dropped bytes do not depend on how
+/// bytes of the same time are split into pushes.
+#[derive(Debug, Clone)]
+pub struct PaddedFramer {
+    inner: LengthFramer,
+    idle_ms: Millis,
+    max_padding: usize,
+    last: Millis,
+}
+
+impl PaddedFramer {
+    /// A padded framer over `inner`'s length field, with the idle gap and the most padding bytes.
+    pub fn new(inner: LengthFramer, idle_ms: Millis, max_padding: usize) -> PaddedFramer {
+        PaddedFramer {
+            inner,
+            idle_ms,
+            max_padding,
+            last: 0,
+        }
+    }
+
+    fn gap_at(&self) -> Millis {
+        self.last.saturating_add(self.idle_ms)
+    }
+
+    fn check(&mut self) -> Result<()> {
+        match self.inner.cut() {
+            Cut::Short => Ok(()),
+            Cut::Frame(n) if self.inner.s.buf.len() <= n.saturating_add(self.max_padding) => Ok(()),
+            Cut::Frame(_) => Err(self.inner.s.error(format!(
+                "more than {} padding bytes after the frame: missing idle gap",
+                self.max_padding
+            ))),
+            Cut::TooLong => Err(self.inner.s.too_long(self.inner.max)),
+            Cut::Bad(value) => Err(self.inner.s.error(format!(
                 "length field {value} does not fit the frame header"
             ))),
         }
     }
 
+    /// The idle gap has come: release the frame, drop the padding, or refuse a short frame.
+    fn release(&mut self) -> Result<Vec<Vec<u8>>> {
+        let have = self.inner.s.buf.len();
+        match self.inner.cut() {
+            Cut::Frame(n) if have >= n => {
+                let frame = self.inner.s.take(n);
+                self.inner.s.offset += self.inner.s.buf.len() as u64;
+                self.inner.s.buf.clear();
+                Ok(vec![frame])
+            }
+            Cut::Frame(n) => Err(self
+                .inner
+                .s
+                .short(format!("idle gap after {have} of {n} bytes"))),
+            _ => Err(self.inner.s.short(format!(
+                "idle gap after {have} bytes, before the length field is complete"
+            ))),
+        }
+    }
+}
+
+impl Framer for PaddedFramer {
+    fn stream(&mut self) -> &mut Stream {
+        &mut self.inner.s
+    }
+
+    fn next_frame(&mut self) -> Result<Option<Vec<u8>>> {
+        self.check()?;
+        Ok(None)
+    }
+
     fn pending(&self) -> &[u8] {
-        &self.s.buf
+        &self.inner.s.buf
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let at = self.last;
+        self.push_at(bytes, at)
+    }
+
+    fn push_at(&mut self, bytes: &[u8], now: Millis) -> Result<Vec<Vec<u8>>> {
+        let out = self.poll(now)?;
+        if !bytes.is_empty() {
+            self.inner.s.buf.extend_from_slice(bytes);
+            self.last = now;
+            self.check()?;
+        }
+        Ok(out)
+    }
+
+    fn poll(&mut self, now: Millis) -> Result<Vec<Vec<u8>>> {
+        if self.inner.s.buf.is_empty() || now < self.gap_at() {
+            return Ok(Vec::new());
+        }
+        self.release()
+    }
+
+    fn wake_at(&self) -> Option<Millis> {
+        (!self.inner.s.buf.is_empty()).then(|| self.gap_at())
+    }
+
+    fn waiting_for_gap(&self) -> bool {
+        matches!(self.inner.cut(), Cut::Frame(n) if self.inner.s.buf.len() >= n)
     }
 }
 
@@ -237,14 +399,21 @@ pub fn framer_for(def: &FramingDef) -> Box<dyn Framer> {
             byte_order,
             adjust,
             max_length,
-        } => Box::new(LengthFramer::new(
-            &def.key,
-            *length_offset,
-            *length_width,
-            *byte_order,
-            *adjust,
-            *max_length,
-        )),
+            padding,
+        } => {
+            let framer = LengthFramer::new(
+                &def.key,
+                *length_offset,
+                *length_width,
+                *byte_order,
+                *adjust,
+                *max_length,
+            );
+            match padding {
+                Some(p) => Box::new(PaddedFramer::new(framer, p.idle_ms, p.max_padding)),
+                None => Box::new(framer),
+            }
+        }
         FramingKind::FixedSize { size } => Box::new(FixedFramer::new(&def.key, *size)),
     }
 }

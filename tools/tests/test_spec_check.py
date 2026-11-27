@@ -57,7 +57,7 @@ def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.5' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.6' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -351,7 +351,7 @@ def test_a_bad_usb_object_names_usb_and_the_member(tree, edit, member):
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.5' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.6' in x
                for x in problems_of(tree))
 
 
@@ -522,3 +522,68 @@ def test_an_empty_ports_array_does_not_follow_the_schema(tree):
 def test_flow_control_is_one_of_none_software_and_hardware(tree, value, ok):
     edit_dictionary(tree, 'protocol.json', lambda d: d['transport'].update(flow_control=value))
     assert (problems_of(tree) == []) is ok
+
+
+# ------------------------------------------------------------------------ padding and read_growth (0.3.6)
+
+@pytest.fixture()
+def packet_tree(tmp_path):
+    """A copy of the schemas and the toypacket pack (spec only)."""
+    shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
+    shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')
+    shutil.copytree(ROOT / 'packs' / 'toypacket', tmp_path / 'packs' / 'toypacket',
+                    ignore=shutil.ignore_patterns('target', 'tests'))
+    return tmp_path
+
+
+def edit_packet(tree, fn):
+    p = tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json'
+    doc = load(p)
+    fn(doc)
+    save(p, doc)
+
+
+def test_toyclone_at_0_3_5_without_the_new_members_still_passes(tree):
+    doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
+    assert doc['schema_version'] == '0.3.5' and 'read_growth' not in doc['block_plan']
+    assert all('padding' not in f for f in doc['framings'])
+    assert problems_of(tree) == []
+
+
+def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
+    doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
+    assert doc['schema_version'] == '0.3.6'
+    assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
+    assert problems_of(packet_tree) == []
+
+
+def _padded(d):
+    return next(f for f in d['framings'] if 'padding' in f)
+
+
+@pytest.mark.parametrize('edit', [
+    lambda d: _padded(d)['padding'].update(surprise=1),
+    lambda d: _padded(d)['padding'].update(idle_ms=0),
+    lambda d: _padded(d)['padding'].update(max_padding=0),
+    lambda d: _padded(d)['padding'].pop('idle_ms'),
+    lambda d: d['block_plan']['read_growth'].update(size_width=3),
+    lambda d: d['block_plan']['read_growth'].update(min_size=-1),
+    lambda d: d['block_plan']['read_growth'].update(max_size=0),
+    lambda d: d['block_plan']['read_growth'].update(block_size=0),
+    lambda d: d['block_plan']['read_growth'].update(byte_order='middle'),
+    lambda d: d['block_plan']['read_growth'].update(surprise=1),
+    lambda d: d['block_plan']['read_growth'].pop('size_offset'),
+])
+def test_a_padding_or_read_growth_of_the_wrong_shape_does_not_follow_the_schema(packet_tree, edit):
+    edit_packet(packet_tree, edit)
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(packet_tree))
+
+
+def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_tree):
+    def add(d):
+        f = d['framings'][0]
+        for k in ('length_offset', 'length_width', 'byte_order', 'adjust'):
+            f.pop(k)
+        f.update(kind='terminator', terminator='0d', max_length=8, padding={'idle_ms': 5, 'max_padding': 1})
+    edit_packet(packet_tree, add)
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(packet_tree))

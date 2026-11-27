@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.5",
+ "schema_version": "0.3.6",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -26,6 +26,24 @@
    "adjust": 4,
    "max_length": 128,
    "doc": "Every answer is one packet envelope: sync byte, payload length, payload, checksum. The frame is the payload length plus 4 bytes.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "packet_answer_padded",
+   "kind": "length_prefixed",
+   "length_offset": 1,
+   "length_width": 2,
+   "byte_order": "be",
+   "adjust": 4,
+   "max_length": 128,
+   "padding": {
+    "idle_ms": 20,
+    "max_padding": 16
+   },
+   "doc": "The packet envelope of packet_answer, followed by made-up padding bytes. The frame is released when the line has been idle for 20 ms; at most 16 padding bytes follow.",
    "evidence": "?",
    "source": [
     "capture"
@@ -64,7 +82,15 @@
     "length": 172
    }
   ],
-  "doc": "The fixed image of the fake TP-1 (172 bytes) in blocks of 64 bytes; the last block has 44 bytes.",
+  "read_growth": {
+   "size_offset": 18,
+   "size_width": 4,
+   "byte_order": "le",
+   "min_size": 64,
+   "max_size": 172,
+   "block_size": 64
+  },
+  "doc": "The fixed image of the fake TP-1 (172 bytes) in blocks of 64 bytes; the last block has 44 bytes. A sized read takes its total size from the image header (offset 18, 4 bytes, little endian) between 64 and 172 bytes.",
   "evidence": "?",
   "source": [
    "capture"
@@ -126,6 +152,15 @@
    ]
   },
   {
+   "key": "read_block_sized",
+   "framing": "packet_answer_padded",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
    "key": "leave",
    "framing": "packet_answer",
    "timeout_ms": 1500,
@@ -162,6 +197,25 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_read_sized",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_block_sized",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable.",
+    "Wait until the transfer ends."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A read whose total size comes from the image header; the block answers are padded."
   },
   {
    "key": "tp_read_entries",

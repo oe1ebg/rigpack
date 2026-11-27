@@ -290,6 +290,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "The packet envelope of packet_answer, followed by made-up padding bytes. The frame is released when the line has been idle for 20 ms; at most 16 padding bytes follow.",
+     "key": "packet_answer_padded",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "A write-only opt-in: it never opens on the read path.",
      "key": "tp_clock",
      "section": "opt_ins"
@@ -326,6 +332,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "A read whose total size comes from the image header; the block answers are padded.",
+     "key": "tp_read_sized",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "The identity read: enter, ident, leave; no block is read.",
      "key": "tp_identify",
      "section": "sequences"
@@ -349,8 +361,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 55,
-   "total": 55
+   "shown": 57,
+   "total": 57
   }
  },
  "name": "search_limit_clamp",

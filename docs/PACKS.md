@@ -419,6 +419,41 @@ The vendor corpus `conformance/toyclone/gate/vendor_corpus.json` (made by `tools
 requests under several path and opt-in configurations with the twin's decision; `rigpack_conformance::replay_vendor`
 checks that the Rust gate decides every case exactly the same.
 
+### Padded answers and the growing read plan (schema 0.3.6, ADR 0032)
+
+`protocol.schema.json` 0.3.6 is an additive step of 0.3.5: every 0.3.x dictionary stays valid. It adds two optional
+members:
+
+- `padding` on a framing of kind `length_prefixed` (no other kind accepts it): `idle_ms` and `max_padding` (integers,
+  at least 1). The radio pads its answer after the frame. The framer cuts the frame by its length field, drops the
+  bytes after it and releases the frame once the line has been idle for `idle_ms` after the last received byte. A time
+  check or a push at or after that time counts as the idle gap, and the frame is released before new bytes are taken.
+  The frames and the dropped bytes do not depend on how bytes of one time are split into pushes.
+- `read_growth` in `block_plan`: `size_offset`, `size_width` (1, 2 or 4), `byte_order` (`be` or `le`), `min_size`,
+  `max_size` and `block_size` (integers, at least 1). The first block is address 0 with `block_size` bytes. The total
+  size of the read comes from the size field in that block. The plan then adds the remaining blocks in `block_size`
+  steps, the last one shorter. A total outside `min_size`..`max_size` is refused before any further block is planned.
+
+The loader (`rigpack-proto`, modules `plan` and `growing_read`) refuses: `padding` or `read_growth` in a file below
+schema 0.3.6 (the message names the member and 0.3.6); a `padding.idle_ms` that is not below the `timeout_ms` of a step
+that uses the framing (the error names the step and the framing); a `read_growth` that breaks
+`block_size <= min_size <= max_size <= image_size`, or whose size field ends past `block_size` (the error names
+`block_plan.read_growth`).
+
+Failure reasons reuse the existing codes. A padded step that has bytes buffered asks for a wake-up at the earlier of its
+deadline and the last byte plus `idle_ms`. More than `max_padding` padding bytes, or the deadline reached with a
+complete frame still waiting for the idle gap, fails the step as `unexpected-answer`. A short frame at the idle gap
+fails it as `short-answer`. No answer by the deadline stays `timeout`. A size outside the limits of `read_growth` fails
+the run as `image-size` at the step that read the first block (the pack's machine decides; address 0). The gate, the
+write policy and the driver do not change: every frame of a grown plan is a block-read frame that the pack's existing
+read entry admits, bounded by the session's image length. Running a grown plan in the driver (backup size, CLI read)
+follows in a later work package.
+
+toypacket declares both with made-up values (`[?]`): the framing `packet_answer_padded` (idle 20 ms, at most 16
+padding bytes), the step `read_block_sized`, the sequence `tp_read_sized` and a `read_growth` that reads the image
+header's total size (offset 18, 4 bytes, little endian) with limits 64 to 172 and blocks of 64 bytes. The recorded
+sequences `read_sized`, `read_sized_over` and `read_sized_under` are made by `tools/make_fixtures.py`.
+
 ### Port rules and flow control (schema 0.3.5, ADR 0031)
 
 `protocol.schema.json` 0.3.5 is an additive step of 0.3.4: every 0.3.x dictionary stays valid. It adds two optional

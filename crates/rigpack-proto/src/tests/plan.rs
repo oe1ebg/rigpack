@@ -399,3 +399,92 @@ mod partial {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------- 0.3.6
+
+fn with36(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Protocol, ProtoError> {
+    with(|v| {
+        v["schema_version"] = json!("0.3.6");
+        edit(v)
+    })
+}
+
+fn pad(v: &mut serde_json::Value, idle: u64) {
+    v["framings"][1]["padding"] = json!({"idle_ms": idle, "max_padding": 3});
+}
+
+fn grow(v: &mut serde_json::Value, edit: impl FnOnce(&mut serde_json::Value)) {
+    let mut g = json!({"size_offset": 1, "size_width": 1, "byte_order": "be",
+        "min_size": 4, "max_size": 10, "block_size": 4});
+    edit(&mut g);
+    v["block_plan"]["read_growth"] = g;
+}
+
+#[test]
+fn padding_and_read_growth_load_at_0_3_6_and_stay_in_the_protocol() {
+    let p = with36(|v| {
+        pad(v, 10);
+        grow(v, |_| {});
+    })
+    .unwrap();
+    assert!(matches!(
+        p.framing("blk").unwrap().kind,
+        FramingKind::LengthPrefixed { padding: Some(x), .. } if x.idle_ms == 10 && x.max_padding == 3
+    ));
+    let g = p.block_plan().unwrap().growth.unwrap();
+    assert_eq!((g.min_size, g.max_size, g.block_size), (4, 10, 4));
+    assert!(demo_protocol().block_plan().unwrap().growth.is_none());
+}
+
+#[test]
+fn the_new_members_need_schema_0_3_6() {
+    let e = with(|v| pad(v, 10)).unwrap_err().to_string();
+    assert!(e.contains("padding") && e.contains("0.3.6"), "{e}");
+    let e = with(|v| grow(v, |_| {})).unwrap_err().to_string();
+    assert!(e.contains("read_growth") && e.contains("0.3.6"), "{e}");
+}
+
+#[test]
+fn a_padding_idle_gap_not_below_a_step_timeout_is_refused_naming_the_step() {
+    // the step read_block waits 200 ms
+    for idle in [200, 201] {
+        let e = with36(|v| pad(v, idle)).unwrap_err().to_string();
+        assert!(e.contains("read_block") && e.contains("idle_ms"), "{e}");
+    }
+    assert!(with36(|v| pad(v, 199)).is_ok());
+}
+
+#[test]
+fn padding_is_refused_by_the_schema_on_other_framings_and_with_unknown_members() {
+    assert!(
+        with36(|v| v["framings"][0]["padding"] = json!({"idle_ms": 5, "max_padding": 1})).is_err()
+    );
+    assert!(
+        with36(|v| v["framings"][2]["padding"] = json!({"idle_ms": 5, "max_padding": 1})).is_err()
+    );
+    assert!(with36(
+        |v| v["framings"][1]["padding"] = json!({"idle_ms": 5, "max_padding": 1, "x": 1})
+    )
+    .is_err());
+    assert!(
+        with36(|v| v["framings"][1]["padding"] = json!({"idle_ms": 0, "max_padding": 1})).is_err()
+    );
+    assert!(with36(|v| grow(v, |g| g["size_width"] = json!(3))).is_err());
+    assert!(with36(|v| grow(v, |g| g["min_size"] = json!(-1))).is_err());
+    assert!(with36(|v| grow(v, |g| g["extra"] = json!(1))).is_err());
+}
+
+#[test]
+fn read_growth_limits_are_checked_once_and_name_read_growth() {
+    for edit in [
+        (|g: &mut serde_json::Value| g["min_size"] = json!(11)) as fn(&mut serde_json::Value),
+        |g| g["max_size"] = json!(11),
+        |g| g["block_size"] = json!(5),
+        |g| g["size_offset"] = json!(4),
+        |g| g["size_width"] = json!(4),
+    ] {
+        let e = with36(|v| grow(v, edit)).unwrap_err().to_string();
+        assert!(e.contains("read_growth"), "{e}");
+    }
+    assert!(with36(|v| grow(v, |g| g["max_size"] = json!(10))).is_ok());
+}

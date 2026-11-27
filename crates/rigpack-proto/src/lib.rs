@@ -10,6 +10,8 @@
 //!   without a serial `transport`; since 0.3.3 it may declare a per-packet IN header).
 //! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code), with an optional rate change
 //!   after `ident` and a probe run that sends only the ident (schema 0.3.2).
+//! * [`growing_read`]: the growing read plan of `block_plan.read_growth` (schema 0.3.6): the total size comes from the
+//!   first block, within declared limits. The framer of a padded answer (schema 0.3.6) is in [`framer`].
 //! * [`link`]: the port rules and the flow control of `protocol.json` (schema 0.3.5), and the binding functions
 //!   `classify_ports` and `link_settings` over them.
 //! * [`live_memory`]: the live-memory machine (one command per item).
@@ -48,6 +50,7 @@ pub mod driver_pack;
 pub mod error;
 pub mod framer;
 pub mod gate;
+pub mod growing_read;
 pub mod link;
 pub mod live_memory;
 pub mod machine;
@@ -62,17 +65,18 @@ pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSett
 pub use block_clone::{BlockClone, BlockHooks};
 pub use driver_pack::{DriverPack, Identity};
 pub use error::{ProtoError, Result};
-pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, TerminatorFramer};
+pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, PaddedFramer, TerminatorFramer};
 pub use gate::{
     Explanation, FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame,
     GatedVendorRequest, Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
 };
+pub use growing_read::GrownPlan;
 pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, PortRule};
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use machine::{AnswerError, Machine};
 pub use plan::{
-    Block, BlockPlan, FramingDef, FramingKind, ItemDef, Protocol, RateChange, RateSearch,
-    RATE_CHANGE_STEP,
+    Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
+    ReadGrowth, RATE_CHANGE_STEP,
 };
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};

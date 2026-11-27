@@ -38,6 +38,16 @@ pub enum ProtoError {
         /// What is wrong.
         message: String,
     },
+    /// The line went idle with an incomplete frame buffered (a padded framing, schema 0.3.6).
+    #[error("{step}: framing error at stream offset {offset}: short frame: {message}")]
+    ShortFrame {
+        /// The framing key.
+        step: String,
+        /// Offset in the stream of the bytes pushed into the framer, where the short frame starts.
+        offset: u64,
+        /// What is wrong.
+        message: String,
+    },
     /// A request names an item that the spec does not list.
     #[error("{step}: the spec has no item {key:?}")]
     UnknownItem {

@@ -147,6 +147,7 @@ impl<H: BlockHooks> BlockClone<H> {
                         read: Vec::new(),
                         write: Vec::new(),
                         partial_write: false,
+                        growth: None,
                     },
                     write_blocks: Vec::new(),
                     write_image: None,

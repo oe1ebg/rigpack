@@ -12,6 +12,9 @@
 //! A run enters programming mode with the password, reads the ident, does its work and leaves programming mode:
 //!
 //! * [`read_image`]: the whole image by address, in blocks of the block size.
+//! * [`read_sized`]: the image whose total size comes from its header (schema 0.3.6): the first block, then the
+//!   blocks the grown plan adds; the block answers are padded. A header outside the declared limits fails the run
+//!   with `image-size` at the sized read step, address 0, before any further frame.
 //! * [`read_entries`]: table records by (table id, entry id); the outcome is `Values` with the key `<table>/<id>` and
 //!   the record bytes as a hex string.
 //! * [`write_image`]: only from an [`ApprovedImage`]. It reads the full backup, emits `SaveBackup`, compresses the
@@ -58,6 +61,9 @@ pub const CLASS_NORMAL: u8 = 0x01;
 pub const CLASS_MAINTENANCE: u8 = 0x7E;
 /// The made-up password that enters programming mode.
 pub const PASSWORD: &[u8] = b"tp-pw1";
+
+/// The step of the sized read: its framing is padded.
+pub const READ_SIZED_STEP: &str = "read_block_sized";
 
 /// The command codes of the requests (an answer carries the code with the top bit set).
 pub mod cmd {
@@ -176,6 +182,7 @@ pub fn hex(bytes: &[u8]) -> String {
 
 enum Job {
     Read,
+    Sized,
     Entries(Vec<(u8, u16)>),
     Write(ApprovedImage),
     Identify,
@@ -230,10 +237,21 @@ impl TpMachine {
             })
         };
         let plan = p.block_plan()?;
-        let blocks = if matches!(job, Job::Entries(_) | Job::Identify) {
-            Vec::new()
+        let blocks = match (&job, plan.growth) {
+            (Job::Entries(_) | Job::Identify, _) => Vec::new(),
+            (Job::Sized, Some(g)) => vec![g.first_block()],
+            (Job::Sized, None) => {
+                return Err(ProtoError::Spec {
+                    step: sequence.to_string(),
+                    message: "the block plan has no read_growth".to_string(),
+                })
+            }
+            _ => plan.read.clone(),
+        };
+        let read_step = if matches!(job, Job::Sized) {
+            READ_SIZED_STEP
         } else {
-            plan.read.clone()
+            "read_block"
         };
         Ok(TpMachine {
             core: Core::new(p.clone()),
@@ -245,7 +263,7 @@ impl TpMachine {
             read: if matches!(job, Job::Entries(_) | Job::Identify) {
                 None
             } else {
-                Some(need("read_block")?)
+                Some(need(read_step)?)
             },
             entry: if matches!(job, Job::Entries(_)) {
                 Some(need("read_entry")?)
@@ -365,6 +383,29 @@ impl TpMachine {
         }
     }
 
+    /// The first block of a sized read arrived: grow the plan from its header. A header outside the limits fails the
+    /// run with `image-size` at the sized read step, address 0; `false` then.
+    fn grow(&mut self, out: &mut Vec<Action>) -> bool {
+        let growth = self
+            .core
+            .protocol()
+            .block_plan()
+            .ok()
+            .and_then(|p| p.growth);
+        let grown = growth.and_then(|g| g.plan(&self.image[..g.block_size]).ok());
+        match grown {
+            Some(plan) => {
+                self.blocks = plan.blocks;
+                true
+            }
+            None => {
+                self.core
+                    .fail_at(out, Reason::ImageSize, READ_SIZED_STEP, Some(0), None);
+                false
+            }
+        }
+    }
+
     fn job_entry(&self, i: usize) -> Option<(u8, u16)> {
         match &self.job {
             Job::Entries(list) => list.get(i).copied(),
@@ -471,7 +512,11 @@ impl Flow for TpMachine {
             Phase::Ident if matches!(self.job, Job::Identify) => Phase::Leave,
             Phase::Ident => Phase::Read(0),
             Phase::Read(i) => {
-                Self::progress(out, "read_block", i + 1, self.blocks.len());
+                if i == 0 && matches!(self.job, Job::Sized) && !self.grow(out) {
+                    return;
+                }
+                let step = self.read.as_ref().map_or("read_block", |r| r.key.as_str());
+                Self::progress(out, step, i + 1, self.blocks.len());
                 Phase::Read(i + 1)
             }
             Phase::Entry(i) => Phase::Entry(i + 1),
@@ -483,6 +528,15 @@ impl Flow for TpMachine {
             Phase::Leave => {
                 let outcome = match &self.job {
                     Job::Read => Outcome::Image(std::mem::take(&mut self.image)),
+                    Job::Sized => {
+                        let total = self
+                            .blocks
+                            .last()
+                            .map_or(0, |b| b.address as usize + b.length);
+                        let mut image = std::mem::take(&mut self.image);
+                        image.truncate(total);
+                        Outcome::Image(image)
+                    }
                     Job::Entries(_) => Outcome::Values(std::mem::take(&mut self.values)),
                     Job::Write(_) => Outcome::Completed,
                     Job::Identify => match self.identity.take() {
@@ -501,6 +555,13 @@ impl Flow for TpMachine {
 /// A machine that reads the whole image from the radio (sequence `tp_read_image`).
 pub fn read_image() -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_read_image", Job::Read)
+}
+
+/// A machine that reads the image whose total size comes from its header (sequence `tp_read_sized`). The first block
+/// is read, the plan grows from its size field and the remaining blocks follow. The outcome is `Image` of the grown
+/// size.
+pub fn read_sized() -> Result<TpMachine, ProtoError> {
+    TpMachine::build("tp_read_sized", Job::Sized)
 }
 
 /// A machine that reads the table records `entries` (table id, entry id) from the radio (sequence
