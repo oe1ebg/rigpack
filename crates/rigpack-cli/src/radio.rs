@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use rigpack_codec::Kit;
 use rigpack_io::capture::Tap;
+use rigpack_io::capture_import::ImportReport;
 use rigpack_io::report::{error_json, identify_json, read_json};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::{
@@ -66,6 +67,8 @@ type WritePacketsFn = fn(
 type VerdictFn = fn(GatePath, &Identity, &[u8]) -> std::result::Result<String, String>;
 /// The gate verdicts of `command_describe` for a frame: `(read, write)` (the glue of `rigpack_io::explain`).
 type DescribeFn = fn(&[u8]) -> std::result::Result<(Value, Value), String>;
+/// The offline import of a foreign capture for an identity (`rigpack_io::capture_import`): no link, no gate.
+type ImportFn = fn(&str, &Identity) -> std::result::Result<ImportReport, IoError>;
 
 fn read_of<P: DriverPack + 'static>(
     o: DriverOptions,
@@ -146,6 +149,7 @@ pub struct RadioEntry {
     write_packets: WritePacketsFn,
     verdict: VerdictFn,
     describe: DescribeFn,
+    import: ImportFn,
 }
 
 impl RadioEntry {
@@ -165,6 +169,7 @@ impl RadioEntry {
             write_packets: write_packets_of::<P>,
             verdict: verdict_of::<P>,
             describe: rigpack_io::explain::gate_verdicts::<P>,
+            import: rigpack_io::capture_import::import_text::<P>,
         }
     }
 
@@ -194,6 +199,15 @@ impl RadioEntry {
     /// `command_describe`: the shared glue of `rigpack_io::explain`, read only.
     pub fn describe(&self, frame: &[u8]) -> std::result::Result<(Value, Value), String> {
         (self.describe)(frame)
+    }
+
+    /// The offline import of a foreign capture for `identity` (`capture import`): it sends nothing.
+    pub(crate) fn import(
+        &self,
+        text: &str,
+        identity: &Identity,
+    ) -> std::result::Result<ImportReport, IoError> {
+        (self.import)(text, identity)
     }
 
     /// How the radio is reached: a serial line when the pack has a `transport`, else a USB device.

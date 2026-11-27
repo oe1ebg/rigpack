@@ -587,3 +587,35 @@ def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_
         f.update(kind='terminator', terminator='0d', max_length=8, padding={'idle_ms': 5, 'max_padding': 1})
     edit_packet(packet_tree, add)
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(packet_tree))
+
+
+# ------------------------------------------------------------------------ foreign capture import (P37)
+
+def test_the_capture_import_schema_is_versioned_and_its_usb_fixtures_are_validated(tree):
+    versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
+    assert versions['capture_import.schema.json']['version'] == '0.1.0'
+    assert versions['cli_results.schema.json']['version'] == '0.1.3'
+    assert problems_of(tree) == []
+    p = tree / 'spec' / 'schema' / 'capture_import.schema.json'
+    schema = load(p)
+    assert schema['x-wire-log'] == {'host_token': '>', 'radio_token': '<', 'comment_prefix': '#'}
+    schema['description'] += ' (changed)'
+    save(p, schema)
+    assert any('capture_import.schema.json' in x and 'without a version bump' in x for x in problems_of(tree))
+
+
+def test_a_damaged_usb_capture_or_expected_result_is_refused(tree):
+    d = tree / 'conformance' / 'toyclone' / 'capture_import'
+    cap = d / 'full_read.usb.json'
+    doc = load(cap)
+    doc['records'][0].pop('setup')
+    del doc['records'][1]['data']
+    save(cap, doc)
+    assert any('full_read.usb.json' in x and 'capture_import.schema.json' in x for x in problems_of(tree))
+    cap.write_text(json.dumps(dict(load(d / 'missing_answer.usb.json'), schema_version='0.2.0')), encoding='utf-8')
+    assert any('full_read.usb.json' in x and 'schema_version 0.2.0' in x for x in problems_of(tree))
+    exp = d / 'full_read.wire.expected.json'
+    doc = load(exp)
+    doc['compare']['rows'][0]['verdict'] = 'maybe'
+    save(exp, doc)
+    assert any('full_read.wire.expected.json' in x for x in problems_of(tree))

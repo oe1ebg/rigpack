@@ -319,15 +319,25 @@ static WRITE: CommandSpec = CommandSpec {
 
 static CAPTURE: CommandSpec = CommandSpec {
     name: "capture",
-    help: "Work with a debug capture: `capture decode FILE`",
+    help: "Work with a capture: `capture decode FILE` lists the host frames of a debug capture with the gate verdicts; `capture import FILE` analyses a foreign capture offline",
     args: &[
-        ArgSpec::positional("action", ValueType::Text, "decode"),
+        ArgSpec::positional("action", ValueType::Text, "decode or import"),
         ArgSpec::positional("file", FILE, "A debug capture file or a recorded session"),
         ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
         ArgSpec::option(
             "target",
             FILE,
             "An image: also show the write-path verdicts for its identity",
+        ),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "import: the model code the radio is expected to be (the identity of the replay)",
+        ),
+        ArgSpec::option(
+            "expect",
+            FILE,
+            "import: the image the read should rebuild (its identity is the one of the replay)",
         ),
     ],
     rest: false,

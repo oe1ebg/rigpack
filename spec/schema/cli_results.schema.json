@@ -2,14 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/cli_results.schema.json",
   "title": "The JSON forms of the radio-side CLI results",
-  "x-schema-version": "0.1.2",
-  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, and the decoded frames of `capture decode` with the pack gate's verdict for each host frame. The lookup subcommands (`lookup`, `search`, `describe`, `version`, `link`) and the edit subcommands (`channels`, `settings`) print the result values of the binding API (ADR 0031), one definition each. The driver results are in machine_results.schema.json.",
+  "x-schema-version": "0.1.3",
+  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, the decoded frames of `capture decode` with the pack gate's verdict for each host frame, and the result of `capture import`. The lookup subcommands (`lookup`, `search`, `describe`, `version`, `link`) and the edit subcommands (`channels`, `settings`) print the result values of the binding API (ADR 0031), one definition each. The driver results are in machine_results.schema.json.",
   "oneOf": [
     {
       "$ref": "#/$defs/ports"
     },
     {
       "$ref": "#/$defs/capture_decode"
+    },
+    {
+      "$ref": "#/$defs/capture_import"
     }
   ],
   "$defs": {
@@ -149,6 +152,382 @@
               },
               "write": {
                 "$ref": "#/$defs/verdict"
+              }
+            }
+          }
+        }
+      }
+    },
+    "capture_import": {
+      "description": "`capture import`: a foreign capture (a USB monitor capture or a wire log) reassembled, paired and compared with the frames the pack's read machine plans. Offline analysis: nothing is sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "radio",
+        "format",
+        "identity",
+        "chunks",
+        "controls",
+        "pairs",
+        "missing_answers",
+        "unexplained",
+        "image",
+        "image_failure",
+        "compare"
+      ],
+      "properties": {
+        "radio": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "usb_monitor",
+            "wire_log"
+          ]
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "chunks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "host",
+            "radio",
+            "dropped_zero_length"
+          ],
+          "properties": {
+            "host": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "radio": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dropped_zero_length": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "time",
+              "direction",
+              "request_type",
+              "request",
+              "value",
+              "index",
+              "length",
+              "data"
+            ],
+            "properties": {
+              "time": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "direction": {
+                "enum": [
+                  "out",
+                  "in"
+                ]
+              },
+              "request_type": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "request": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "value": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "data": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})*$"
+              }
+            }
+          }
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "index",
+              "request_hex",
+              "request_time",
+              "answer_hex",
+              "answer_time",
+              "step"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "request_hex": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})*$"
+              },
+              "request_time": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "answer_hex": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^([0-9a-f]{2})*$"
+                  }
+                ]
+              },
+              "answer_time": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                ]
+              },
+              "step": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "missing_answers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "index",
+              "time"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "time": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "unexplained": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "direction",
+              "time",
+              "hex",
+              "chunks",
+              "reason"
+            ],
+            "properties": {
+              "direction": {
+                "enum": [
+                  "host",
+                  "radio"
+                ]
+              },
+              "time": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hex": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})*$"
+              },
+              "chunks": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "reason": {
+                "enum": [
+                  "not_planned",
+                  "extra_answer_bytes"
+                ]
+              }
+            }
+          }
+        },
+        "image": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "size",
+                "sha256",
+                "matches_expected"
+              ],
+              "properties": {
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "matches_expected": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "image_failure": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "compare": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rows",
+            "summary"
+          ],
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "index",
+                  "planned_hex",
+                  "captured_hex",
+                  "verdict"
+                ],
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "planned_hex": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{2})*$"
+                      }
+                    ]
+                  },
+                  "captured_hex": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{2})*$"
+                      }
+                    ]
+                  },
+                  "verdict": {
+                    "enum": [
+                      "equal",
+                      "differs",
+                      "missing",
+                      "extra"
+                    ]
+                  }
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "planned",
+                "captured",
+                "equal",
+                "first_non_equal",
+                "plan_complete"
+              ],
+              "properties": {
+                "planned": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "captured": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "equal": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "first_non_equal": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  ]
+                },
+                "plan_complete": {
+                  "type": "boolean"
+                }
               }
             }
           }

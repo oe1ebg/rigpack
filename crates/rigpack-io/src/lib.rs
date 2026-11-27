@@ -9,6 +9,8 @@
 //!   injection and several ways to deliver bytes.
 //! * [`transcript`]: the transcript format (`spec/schema/transcript.schema.json`), load, save and replay.
 //! * [`capture`]: a recorder and a debug capture, with the gate's verdict for each sent frame (P12).
+//! * [`capture_import`]: the offline import of a foreign capture (a USB monitor capture or a wire log): frames, pairs, the
+//!   frames no step explains, the rebuilt image and the compare with the read plan; it sends nothing (P37).
 //! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
 //! * [`backup_dir`]: the default backup folder rules of ADR 0022, pure and usable from wasm.
 //! * [`hex`]: the hex encoding of both.
@@ -32,6 +34,7 @@
 
 pub mod backup_dir;
 pub mod capture;
+pub mod capture_import;
 pub mod driver;
 pub mod error;
 pub mod explain;

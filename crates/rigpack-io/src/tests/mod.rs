@@ -9,6 +9,7 @@ use crate::{Event, Kind, Transcript};
 mod backup_dir;
 pub(crate) mod bench;
 mod capture;
+mod capture_import;
 pub(crate) mod doubles;
 mod driver;
 mod fake;

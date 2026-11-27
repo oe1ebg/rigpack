@@ -1061,3 +1061,31 @@ fn main_runs_the_process_arguments_without_exiting() {
     // the arguments of the test harness are not a command: a usage error, and the process goes on
     let _ = crate::main(&PRODUCT);
 }
+
+#[test]
+fn capture_import_needs_an_identity_option_and_the_actions_are_listed() {
+    let o = cli(&["capture", "import", "nowhere"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(
+        o.err.contains("--model") && o.err.contains("--expect"),
+        "{}",
+        o.err
+    );
+    let o = cli(&["capture", "list", "nowhere"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(
+        o.err.contains("decode") && o.err.contains("import"),
+        "{}",
+        o.err
+    );
+    // a product without radios has no radio to import for
+    let o = cli(&["capture", "import", "nowhere", "--model", "X"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED, "{}", o.err);
+    let h = cli(&["capture", "--help"]);
+    assert_eq!(h.code, OK);
+    assert!(
+        h.out.contains("decode") && h.out.contains("import"),
+        "{}",
+        h.out
+    );
+}
