@@ -107,6 +107,18 @@
    ]
   },
   {
+   "key": "bad-load-length",
+   "severities": [
+    "error"
+   ],
+   "summary": "The stored load length differs from the size of the embedded image.",
+   "doc": "The stored load length differs from the size of the embedded image.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
    "key": "bad-checksum",
    "severities": [
     "error"
@@ -325,6 +337,23 @@
    "uses": [],
    "offset": "the checksum",
    "doc": "The u16 sum at the end does not match.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_load_length",
+   "code": "bad-load-length",
+   "severity": "error",
+   "formats": [
+    "tc_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the load length field",
+   "doc": "The stored load length is not the size of the embedded image. A build writes the right one.",
    "evidence": "E",
    "source": [
     "capture"

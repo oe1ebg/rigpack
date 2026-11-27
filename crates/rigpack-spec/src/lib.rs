@@ -8,6 +8,7 @@
 //!   run time (ADR 0003, ADR 0008).
 //! * [`error`]: errors that carry offset and region name.
 
+pub mod container;
 pub mod error;
 pub mod schema;
 pub mod spec;
@@ -16,7 +17,7 @@ pub mod validate;
 
 pub use error::{Error, Location, Result};
 pub use spec::{
-    mask_of, CheckCode, CheckRule, ConversionFilter, ConversionMap, ConversionRefuse,
+    mask_of, CheckCode, CheckRule, ChecksumDef, ConversionFilter, ConversionMap, ConversionRefuse,
     ConversionRule, ConversionSource, Enum, EnumValue, Field, FormatDef, Layout, ModelInfo,
     ModelStatus, Record, Region, Spec, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile,
     VolatileRange,

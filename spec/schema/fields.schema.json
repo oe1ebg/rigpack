@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.5",
+  "x-schema-version": "0.1.6",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -161,6 +161,61 @@
           "type": "boolean",
           "default": false,
           "description": "True when a file of this format can be built from the defaults of the spec (no template). Absent means false."
+        },
+        "checksums": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/checksum"
+          },
+          "description": "Checksums of the file that a build recomputes and a check verifies (schema 0.1.6)."
+        }
+      }
+    },
+    "checksum": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "field",
+        "start"
+      ],
+      "description": "A checksum over a byte range of a file, stored in a field of the file.",
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Unique within the format."
+        },
+        "kind": {
+          "enum": [
+            "sum16"
+          ],
+          "description": "sum16: the u16 wrapping sum of the bytes."
+        },
+        "field": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of the 2-byte integer field that stores the sum."
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "File offset of the first summed byte."
+        },
+        "end": {
+          "type": "integer",
+          "maximum": 0,
+          "description": "End of the summed range relative to the end of the file; absent or 0 means the end of the file."
+        },
+        "suffix_hex": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{2})+$",
+          "description": "Constant bytes added to the sum after the range. They are not stored in the file."
         }
       }
     },
@@ -572,6 +627,21 @@
         "default_param": {
           "$ref": "common.schema.json#/$defs/key",
           "description": "Build from defaults: the name of a caller parameter that supplies the document value. Exclusive with default."
+        },
+        "length_of": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          },
+          "description": "Integer field: keys of regions of which the build writes the size in bytes (the one that the layout places) (schema 0.1.6)."
+        },
+        "value_policy": {
+          "enum": [
+            "accept",
+            "regenerate"
+          ],
+          "description": "accept (also when absent): a build writes the document value as given. regenerate: a build ignores the document value and writes the declared default (schema 0.1.6)."
         }
       },
       "oneOf": [

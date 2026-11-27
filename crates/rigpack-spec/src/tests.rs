@@ -1221,3 +1221,188 @@ fn a_conversion_rule_that_names_nothing_real_is_refused_by_rule_and_key() {
     r["fields"][0]["from"] = json!("bad path");
     assert!(err(build(with_conversion(r))).contains("does not follow conversion.schema.json"));
 }
+
+// ---------------------------------------------------------------------------------------------- container items (0.1.6)
+
+/// The demo spec with a checksum of the image (stored in `demo.head.magic`), a `length_of` field and a
+/// `regenerate` field.
+fn container_files(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!("0.1.6");
+        f["formats"][0]["checksums"] = json!([marks(json!({
+            "key": "sum", "kind": "sum16", "field": "demo.head.magic", "start": 4,
+            "end": -2, "suffix_hex": "a55a"
+        }))]);
+        f["fields"][3]["length_of"] = json!(["demo_image.body", "demo_image.body_big"]);
+        f["fields"][1]["default"] = json!(3);
+        f["fields"][1]["value_policy"] = json!("regenerate");
+        edit(f);
+    })
+}
+
+fn container_err(edit: impl FnOnce(&mut Value)) -> String {
+    err(build(container_files(edit)))
+}
+
+#[test]
+fn container_items_load_and_are_read_back() {
+    let s = build(container_files(|_| {})).expect("loads");
+    let c = &s.format("demo_image").unwrap().checksums;
+    assert_eq!(c.len(), 1);
+    assert_eq!(
+        (c[0].key.as_str(), c[0].kind.as_str(), c[0].field.as_str()),
+        ("sum", "sum16", "demo.head.magic")
+    );
+    assert_eq!((c[0].start, c[0].end), (4, -2));
+    assert_eq!(c[0].suffix_hex.as_deref(), Some("a55a"));
+    let n = s.field("demo.head.count").unwrap();
+    assert_eq!(n.length_of, ["demo_image.body", "demo_image.body_big"]);
+    assert_eq!(
+        s.length_of_region(n, "demo_image", "big").unwrap().key,
+        "demo_image.body_big"
+    );
+    let m = s.field("demo.head.mode").unwrap();
+    assert_eq!(m.value_policy.as_deref(), Some("regenerate"));
+    assert!(s.field("demo.head.magic").unwrap().value_policy.is_none());
+    assert!(build(demo())
+        .unwrap()
+        .format("demo_image")
+        .unwrap()
+        .checksums
+        .is_empty());
+}
+
+#[test]
+fn the_schema_refuses_bad_container_shapes() {
+    for (what, edit) in [
+        (
+            "kind",
+            (|f: &mut Value| f["formats"][0]["checksums"][0]["kind"] = json!("crc32"))
+                as fn(&mut Value),
+        ),
+        ("suffix_hex", |f| {
+            f["formats"][0]["checksums"][0]["suffix_hex"] = json!("a5a")
+        }),
+        ("end", |f| f["formats"][0]["checksums"][0]["end"] = json!(2)),
+        ("value_policy", |f| {
+            f["fields"][1]["value_policy"] = json!("increment")
+        }),
+    ] {
+        let m = container_err(edit);
+        assert!(
+            m.contains("does not follow fields.schema.json"),
+            "{what}: {m}"
+        );
+    }
+}
+
+#[test]
+fn a_bad_checksum_is_refused_and_names_the_checksum() {
+    let m = container_err(|f| f["formats"][0]["checksums"][0]["field"] = json!("demo.head.nope"));
+    assert!(m.contains("sum") && m.contains("unknown field"), "{m}");
+    let m = container_err(|f| f["formats"][0]["checksums"][0]["field"] = json!("demo.head.count"));
+    assert!(m.contains("sum") && m.contains("2 bytes"), "{m}");
+    let m = container_err(|f| f["formats"][0]["checksums"][0]["field"] = json!("demo.item.v"));
+    assert!(
+        m.contains("sum") && m.contains("demo.item.v") && m.contains("places"),
+        "{m}"
+    );
+    let m = container_err(|f| {
+        let c = f["formats"][0]["checksums"][0].clone();
+        f["formats"][0]["checksums"].as_array_mut().unwrap().push(c);
+    });
+    assert!(m.contains("sum") && m.contains("twice"), "{m}");
+    let m = container_err(|f| f["formats"][0]["checksums"][0]["start"] = json!(17));
+    assert!(m.contains("sum") && m.contains("start 17"), "{m}");
+    let m = container_err(|f| {
+        f["formats"][0]["checksums"][0]["start"] = json!(15);
+        f["formats"][0]["checksums"][0]["end"] = json!(-4);
+    });
+    assert!(m.contains("start 15"), "{m}");
+}
+
+#[test]
+fn a_bad_length_of_is_refused_and_names_the_field() {
+    let m = container_err(|f| {
+        f["fields"][3]["length_of"] = json!(["demo_image.body", "demo_image.nope"])
+    });
+    assert!(
+        m.contains("demo.head.count") && m.contains("demo_image.nope"),
+        "{m}"
+    );
+    let m = container_err(|f| {
+        f["fields"][3]["type"] = json!("bits");
+        f["fields"][3]["mask"] = json!("0x0F");
+    });
+    assert!(
+        m.contains("demo.head.count") && m.contains("not an integer"),
+        "{m}"
+    );
+    let m = container_err(|f| {
+        f["formats"].as_array_mut().unwrap().push(marks(json!({
+            "key": "other", "name": "Other", "radio": "Demo", "layouts": [{"name": "o", "size": 4}]})));
+        f["regions"].as_array_mut().unwrap().push(marks(json!({
+            "key": "other.all", "format": "other", "layouts": ["o"], "offset": 0, "size": 4,
+            "kind": "unknown", "name": "All"})));
+        f["fields"][3]["length_of"] = json!(["demo_image.body", "other.all"]);
+    });
+    assert!(
+        m.contains("demo.head.count") && m.contains("other.all") && m.contains("format other"),
+        "{m}"
+    );
+    // no region is placed in layout `big`
+    let m = container_err(|f| f["fields"][3]["length_of"] = json!(["demo_image.body"]));
+    assert!(
+        m.contains("demo.head.count") && m.contains("layout big"),
+        "{m}"
+    );
+    // two listed regions are placed in one layout (a child region of the first)
+    let m = container_err(|f| {
+        f["regions"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo_image.part", "format": "demo_image", "layouts": ["image"], "offset": 4,
+            "size": 4, "kind": "unknown", "name": "Part", "parent": "demo_image.body"})));
+        f["fields"][3]["length_of"] =
+            json!(["demo_image.body", "demo_image.part", "demo_image.body_big"]);
+    });
+    assert!(
+        m.contains("demo.head.count") && m.contains("exactly one"),
+        "{m}"
+    );
+    // a region of 300 bytes does not fit a u8
+    let m = container_err(|f| {
+        f["regions"][2]["size"] = json!(300);
+        f["formats"][0]["layouts"][1]["size"] = json!(304);
+    });
+    assert!(
+        m.contains("demo.head.count") && m.contains("does not fit"),
+        "{m}"
+    );
+}
+
+#[test]
+fn a_bad_value_policy_is_refused_and_names_the_field() {
+    let m = container_err(|f| {
+        f["fields"][1].as_object_mut().unwrap().remove("default");
+    });
+    assert!(
+        m.contains("demo.head.mode") && m.contains("needs a default"),
+        "{m}"
+    );
+    let m = container_err(|f| {
+        f["fields"][3]["value_policy"] = json!("accept");
+    });
+    assert!(
+        m.contains("demo.head.count") && m.contains("together with length_of"),
+        "{m}"
+    );
+    let m = container_err(|f| f["fields"][1]["kind"] = json!("zero"));
+    assert!(
+        m.contains("demo.head.mode") && m.contains("zero or unused"),
+        "{m}"
+    );
+    let m = container_err(|f| f["fields"][3]["derived"] = json!(true));
+    assert!(
+        m.contains("demo.head.count") && m.contains("derived"),
+        "{m}"
+    );
+}

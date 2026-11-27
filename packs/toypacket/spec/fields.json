@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.5",
+ "schema_version": "0.1.6",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -124,10 +124,24 @@
      "variable": true
     }
    ],
+   "checksums": [
+    {
+     "key": "container_sum",
+     "kind": "sum16",
+     "field": "tp.container_header.checksum",
+     "start": 16,
+     "suffix_hex": "a55a0f",
+     "doc": "u16 sum of the stored (obfuscated) body, from the end of the header to the end of the file, plus the three constant bytes of suffix_hex. The suffix is not stored in the file.",
+     "evidence": "E",
+     "source": [
+      "capture"
+     ]
+    }
+   ],
    "params": {
     "xor_key_hex": "5ac3179e2d",
     "rle": "control byte c: below 0x80 = c+1 literal bytes follow; 0x80..0xFE = (c-0x80+3) copies of the next byte; 0xFF is invalid. Canonical: greedy, a run of 3 or more equal bytes (at most 129) is a repeat, everything else is literal (at most 128 per token)",
-    "checksum": "u16 sum of the stored (obfuscated) body bytes"
+    "checksum": "declared in checksums (container_sum): the u16 sum of the stored (obfuscated) body bytes plus a constant suffix"
    },
    "evidence": "E",
    "source": [
@@ -669,7 +683,7 @@
    "size": 2,
    "type": "u16le",
    "kind": "decoded",
-   "doc": "u16 sum of the stored body; derived on build.",
+   "doc": "u16 sum of the stored body plus the declared suffix (checksums, container_sum); derived on build.",
    "evidence": "E",
    "source": [
     "capture"

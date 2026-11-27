@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.5",
+ "schema_version": "0.1.6",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -290,6 +290,8 @@
    "type": "u8",
    "kind": "decoded",
    "doc_key": "version",
+   "default": 1,
+   "value_policy": "regenerate",
    "evidence": "E",
    "source": [
     "capture"

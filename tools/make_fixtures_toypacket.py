@@ -21,7 +21,8 @@ The facts (the same as packs/toypacket/spec/, written down a second time on purp
                  (8 bytes, space padded)
       The size of a record in a file may differ from the spec's. A field that does not lie completely inside the
       size is not decoded; the bytes of it that exist, and the bytes behind the spec's record, stay in unknown_hex.
-    container (.tpc): header (16): TPKC, u16le version, u32le body length, u32le image length, u16le sum of the body;
+    container (.tpc): header (16): TPKC, u16le version, u32le body length, u32le image length, u16le sum of the body plus a
+      constant suffix of 3 bytes that is not stored (declared in the pack's fields dictionary);
       body: the image compressed (control byte c: below 0x80 = c+1 literal bytes follow; 0x80 to 0xFE = c-0x80+3
       copies of the next byte; the canonical encoding is greedy with repeats of 3 to 129 bytes and literals of at most
       128), then XORed with the repeating key 5a c3 17 9e 2d.
@@ -129,10 +130,19 @@ def xor(data):
     return bytes(b ^ KEY[i % len(KEY)] for i, b in enumerate(data))
 
 
+def container_suffix():
+    """The constant bytes the container sum adds after the body: read from the pack's fields dictionary, where the
+    format declares them (`checksums`, `suffix_hex`); the file does not store them."""
+    fields = json.loads((ROOT / 'packs' / PACK / 'spec' / 'fields.json').read_text(encoding='utf-8'))
+    fmt = next(f for f in fields['formats'] if f['key'] == 'tp_container')
+    return bytes.fromhex(fmt['checksums'][0]['suffix_hex'])
+
+
 def container_bytes(image, version, stream=None, checksum_delta=0):
     stream = compress(image) if stream is None else stream
     body = xor(stream)
-    head = b'TPKC' + struct.pack('<HIIH', version, len(body), len(image), (sum(body) + checksum_delta) & 0xFFFF)
+    total = sum(body) + sum(container_suffix()) + checksum_delta
+    head = b'TPKC' + struct.pack('<HIIH', version, len(body), len(image), total & 0xFFFF)
     return head + body
 
 

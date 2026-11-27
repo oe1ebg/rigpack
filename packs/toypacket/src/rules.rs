@@ -5,6 +5,7 @@
 
 use rigpack_codec::check::accounting::{account, known_versions, spec_regions, Mount};
 use rigpack_codec::check::{codes, CheckRule, Ctx, Finding, Severity};
+use rigpack_codec::format::container::verify_checksums;
 use rigpack_codec::format::walker::stored_int;
 
 use crate::image::{self, IMAGE, LAYOUT};
@@ -57,20 +58,13 @@ impl CheckRule for TpChecksum {
     }
 
     fn run(&self, ctx: &Ctx) -> Vec<Finding> {
-        let spec = ctx.spec;
-        let head = seal::header_size(spec);
-        let at = seal::checksum_at(spec);
-        let Some(stored) = ctx.bytes.get(at..at + 2) else {
+        let Ok(Some(m)) = verify_checksums(ctx.spec, CONTAINER, LAYOUT, ctx.bytes) else {
             return Vec::new();
         };
-        let body = ctx.bytes.get(head..).unwrap_or_default();
-        if u16::from_le_bytes([stored[0], stored[1]]) == seal::checksum(body) {
-            return Vec::new();
-        }
         ctx.finding(
             "tp_checksum",
-            Some(at),
-            "tp_container.header",
+            Some(m.offset),
+            &m.region,
             "the stored sum does not match the body",
         )
         .into_iter()

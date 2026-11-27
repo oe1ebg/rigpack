@@ -36,7 +36,7 @@ The file traits (`Pack`, `Format`, `FieldType`, `CheckRule`) are in `rigpack_cod
 | `Pack` | `id`, `display_name`, `spec`, `formats`; optional `field_types`, `check_rules` | `ToyClone`, the static `TOYCLONE` |
 | `Format` | `key`, `detect`, `parse(Detected, &[u8])`; optional `build`, `import`, `identify_loose`, `regions`, `views` | `TcImage`, `TcContainer` |
 | `FieldType` | `name`, `decode`, `encode` for one element of a field | `TcDigits` (`tc_digits`) |
-| `CheckRule` | `key`, `code`, `run(&Ctx)`; optional `formats`, `input` | `TcAccounting`, `TcCopy`, `TcChecksum`, `TcBitmap` |
+| `CheckRule` | `key`, `code`, `run(&Ctx)`; optional `formats`, `input` | `TcAccounting`, `TcCopy`, `TcChecksum`, `TcLoadLength`, `TcBitmap` |
 
 A product builds a `Kit` from a static list: `static KIT: Kit = Kit::new(&[&TOYCLONE]);`. `Kit::validate()` checks that
 pack ids are unique, that every field type of every spec is built in or registered, that every format of the spec has
@@ -198,7 +198,7 @@ usually lists:
   regions of the detected format from `Format::regions` (`Ctx::format`), so a format whose record sizes are known only
   at run time (toypacket) gets run-time strides (`record_stride`): a field that does not lie wholly inside the stride
   is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
-- Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bitmap-inconsistent` (a skipped slot
+- Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bad-load-length` (the stored load length), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
 
 A check of a radio document (JSON or YAML) runs only the rules with `input() == Document`. A pack without such a rule
@@ -687,7 +687,7 @@ lossless export and handled on import as for toyclone (secrets document, origina
 
 `tp_container` (`.tpc`) is a plain 16-byte header (magic, version, body length, image length, checksum) and a body.
 The body is the image **compressed** with a made-up run-length scheme (F4) and then **obfuscated** by XOR with a repeating
-key (F3). The key is one fact, `params.xor_key_hex` of the format. The scheme has exactly one canonical encoding: a
+key (F3). The header checksum is declared in the spec, not coded (F24, section 13). The key is one fact, `params.xor_key_hex` of the format. The scheme has exactly one canonical encoding: a
 control byte below `0x80` starts that many plus one literal bytes, `0x80` to `0xFE` repeats the next byte three to 129
 times, `0xFF` is invalid; the encoder is greedy. The decoder accepts any valid stream. A stream that is valid but not
 canonical keeps its bytes: the lossless document has `container.stream_hex` only then, and a build uses it (it must
@@ -814,6 +814,47 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   A pack's integration tier calls `rigpack_conformance::edits::run(&KIT, &root)`; toyclone has a slot table
   (`conformance/toyclone/edits/`), toypacket positions, ids, sorting, every policy and every derived kind
   (`conformance/toypacket/edits/`).
+
+## 13. Container fields: checksums, load length, value policy (schema 0.1.6)
+
+Three optional items of `fields.json` describe what a container build has to write, so that a pack holds no sum, no
+offset and no suffix in code. They are an additive change of the fields schema (0.1.5 to 0.1.6); every dictionary that
+does not use them stays valid. The Rust loader (`rigpack-spec`) runs the semantic checks, and the generic module
+`rigpack_codec::format::container` applies them. `tools/spec_check.py` only checks the schema.
+
+- **Format checksums** (`checksums` of a format; F24). Each entry has a `key` (unique in the format), a `kind`, the
+  `field` that stores the sum, a `start` (file offset of the first summed byte) and optionally an `end` (zero or
+  negative: the end of the range relative to the end of the file, absent or 0 = the end of the file) and a `suffix_hex`.
+  The kind `sum16` is the u16 wrapping sum of the bytes; the field must be an integer of exactly two bytes (`u16le` or
+  `u16be`) of a record that a region of the format places. The `suffix_hex` is a constant that is added to the sum after
+  the range. **It is not stored in the file**: the file holds only the sum, so a sum over the body alone is wrong.
+  `compute`, `apply` (write the sum with the byte order of the field) and `verify` (the offset and region name of the
+  first mismatch) are the operations of the module; a buffer that is too short is an error with an offset and a region
+  name. toypacket declares `container_sum` for `tp_container`; its sealing, unsealing and the `tp_checksum` rule call the
+  module.
+- **`length_of`** (a field; F27). A non-empty list of region keys of an integer field. A build writes the size in bytes of
+  the one listed region that the layout places, whatever the document holds. The loader checks that exactly one listed
+  region is placed in every layout that uses the record and that its size fits the field. toyclone's
+  `tc.container_info.load_len` names the embedded image of layout a and of layout b.
+- **`value_policy`** (a field; F28). `accept` (also when the policy is absent) writes the value of the document as
+  given. `regenerate` ignores the document and writes the field's declared `default`; it needs a `default`, and it is
+  exclusive with `length_of`. Neither property is allowed on a field of kind zero or unused or on a derived field.
+  toyclone's `save_count` is `accept`, the codec's demo dictionary has a `regenerate` field.
+- **A state marker** (F25, codec part) needs no new item: it is an enum field (`tc.container_info.state` over the enum
+  `tc_container_state`, `radio_read` or `new_file`), parsed, exported and built like any enum. A stored value outside the
+  enum keeps its bytes and gets the usual enum finding. The refusal of a backup by the marker follows in a later work
+  package; nothing in the driver or the gate reads it yet.
+
+Container fields are applied before the checksums, so a sum covers the written load length. toyclone keeps its own
+trailing container sum and applies the container fields before it.
+
+**The lossless exception.** `parse -> build` and `export(lossless) -> import -> build` are byte-identical for every round
+trip fixture. Two things are rebuilt by design and so are *not* byte-identical through a rebuild: a `regenerate` field
+(the default is written, not the stored value) and a `length_of` field whose stored value is wrong. The owner accepted the
+second exception for the declared field only, and always with a finding: toyclone's check rule `tc_load_length` (code
+`bad-load-length`) reports a stored load length that differs from the embedded image, so the rewrite is never silent.
+The wrong-length file `conformance/toyclone/check/load_length_wrong.tcx` is a check case only; every round-trip fixture
+holds the right length.
 
 ## The reference packs
 

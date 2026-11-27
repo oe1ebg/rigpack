@@ -46,6 +46,9 @@ fn blank_container(model: &[u8; 4]) -> Vec<u8> {
     c[4] = 1;
     c[6..10].copy_from_slice(model);
     c[10..20].copy_from_slice(b"TCW 2.1.0 ");
+    // the info: the load length is the size of the image, the state marker is new_file
+    c[20..22].copy_from_slice(&(img.len() as u16).to_le_bytes());
+    c[24] = 2;
     c[212..212 + img.len()].copy_from_slice(&img);
     let n = c.len() - 2;
     let sum = container_sum(&c);
@@ -76,7 +79,7 @@ fn the_kit_accepts_the_pack() {
     assert_eq!(d["id"], "toyclone");
     assert_eq!(d["field_types"], json!(["tc_digits"]));
     assert_eq!(TOYCLONE.display_name(), "TC-1 (toyclone, synthetic)");
-    assert_eq!(d["check_rules"].as_array().unwrap().len(), 4);
+    assert_eq!(d["check_rules"].as_array().unwrap().len(), 5);
 }
 
 #[test]
@@ -181,6 +184,103 @@ fn a_valid_blank_image_checks_clean_and_the_mutants_show_up() {
     let mut k = a.clone();
     k[74 + 2] = 5;
     assert_eq!(codes(&k), [("structure".to_owned(), Some(76))]);
+}
+
+// ------------------------------------------------------------------------------------ container info (WP1)
+
+fn container_doc(bytes: &[u8]) -> Value {
+    export(&KIT.parse(bytes).unwrap())
+}
+
+fn rebuild(doc: &Value, original: &[u8]) -> Vec<u8> {
+    let p = KIT.parse(original).unwrap();
+    KIT.import(
+        doc,
+        &ImportOptions {
+            secrets: SecretsSource::Original(p.secrets()),
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_container_info_is_parsed_exported_and_built_from_the_spec() {
+    for (model, load) in [(b"TC1A", 1734u64), (b"TC1B", 3334)] {
+        let c = blank_container(model);
+        let doc = container_doc(&c);
+        assert_eq!(doc["container"]["load_len"], load);
+        assert_eq!(doc["container"]["save_count"], 0);
+        assert_eq!(doc["container"]["state"], "new_file");
+        assert_eq!(KIT.build(&KIT.parse(&c).unwrap()).unwrap(), c);
+    }
+}
+
+#[test]
+fn a_wrong_stored_load_length_is_rebuilt_from_the_layout() {
+    for (model, load) in [(b"TC1A", 1734u16), (b"TC1B", 3334)] {
+        let c = blank_container(model);
+        for wrong in [0u64, 9999] {
+            let mut doc = container_doc(&c);
+            doc["container"]["load_len"] = json!(wrong);
+            let out = rebuild(&doc, &c);
+            assert_eq!(u16::from_le_bytes([out[20], out[21]]), load, "{model:?}");
+            // the checksum covers the rewritten value
+            assert_eq!(out, c);
+            assert!(codes(&out).is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_load_length_rule_reports_a_wrong_stored_length_and_the_rebuild_is_right() {
+    let c = blank_container(b"TC1A");
+    let mut wrong = c.clone();
+    wrong[20..22].copy_from_slice(&9999u16.to_le_bytes());
+    let n = wrong.len() - 2;
+    let sum = container_sum(&wrong);
+    wrong[n..].copy_from_slice(&sum.to_le_bytes());
+    assert_eq!(codes(&wrong), [("bad-load-length".to_owned(), Some(20))]);
+    let f = &KIT.check(&wrong).unwrap().findings[0];
+    assert_eq!(f.region, "tc_container.info");
+    // the rebuild carries the correct length, so the wrong file is a check case only
+    let p = KIT.parse(&wrong).unwrap();
+    assert_eq!(KIT.build(&p).unwrap(), c);
+    // the good containers have no such finding
+    for m in [b"TC1A", b"TC1B"] {
+        assert!(!codes(&blank_container(m))
+            .iter()
+            .any(|(c, _)| c == "bad-load-length"));
+    }
+}
+
+#[test]
+fn the_save_count_is_written_as_given_and_survives_a_round_trip() {
+    let c = blank_container(b"TC1A");
+    let mut doc = container_doc(&c);
+    doc["container"]["save_count"] = json!(258);
+    let out = rebuild(&doc, &c);
+    assert_eq!(&out[22..24], &258u16.to_le_bytes());
+    assert_eq!(KIT.build(&KIT.parse(&out).unwrap()).unwrap(), out);
+    assert_eq!(container_doc(&out)["container"]["save_count"], 258);
+}
+
+#[test]
+fn the_state_marker_is_an_enum_and_a_stranger_keeps_its_bytes() {
+    let c = blank_container(b"TC1A");
+    let mut doc = container_doc(&c);
+    doc["container"]["state"] = json!("radio_read");
+    assert_eq!(rebuild(&doc, &c)[24], 1);
+    doc["container"]["state"] = json!("new_file");
+    assert_eq!(rebuild(&doc, &c)[24], 2);
+    let mut odd = c.clone();
+    odd[24] = 7;
+    let n = odd.len() - 2;
+    let sum = container_sum(&odd);
+    odd[n..].copy_from_slice(&sum.to_le_bytes());
+    assert_eq!(KIT.build(&KIT.parse(&odd).unwrap()).unwrap(), odd);
+    let found = codes(&odd);
+    assert_eq!(found, [("value".to_owned(), Some(24))]);
 }
 
 #[test]
@@ -1541,6 +1641,19 @@ mod build_and_convert {
         assert!(spec.format(IMAGE).unwrap().build_from_defaults);
         assert!(spec.format(CONTAINER).unwrap().build_from_defaults);
         assert_eq!(spec.region_fill("tc_container.blob"), Some((0, "0x00")));
+    }
+
+    #[test]
+    fn a_container_built_from_defaults_has_the_right_load_length_and_state() {
+        for (m, load) in [("TC1A", 1734u16), ("TC1B", 3334)] {
+            let (bytes, _) = KIT
+                .build_from_defaults("toyclone", CONTAINER, m, &model(m), &json!({}))
+                .unwrap();
+            assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), load);
+            assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 0);
+            assert_eq!(bytes[24], 2, "the state of a new file");
+            assert!(KIT.check(&bytes).unwrap().findings.is_empty());
+        }
     }
 
     #[test]

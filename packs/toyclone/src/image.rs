@@ -16,7 +16,7 @@ fn section(record: &str) -> &'static str {
         "tc.header" => "header",
         "tc.bitmaps" => "slots",
         "tc.settings" => "settings",
-        "tc.container_header" => "container",
+        "tc.container_header" | "tc.container_info" => "container",
         _ => "channels",
     }
 }
@@ -98,7 +98,13 @@ pub fn decode_part(
         } else {
             items.pop().unwrap_or(Value::Null)
         };
-        out.doc.insert(sec.to_owned(), value);
+        // two records of the container (the header and the info) share one document section
+        match (out.doc.get_mut(sec), value) {
+            (Some(Value::Object(have)), Value::Object(more)) => have.extend(more),
+            (_, value) => {
+                out.doc.insert(sec.to_owned(), value);
+            }
+        }
     }
     Ok(())
 }
@@ -155,7 +161,15 @@ pub fn encode_part(
         for (i, entry) in entries.into_iter().enumerate() {
             let at = base + r.offset + i * size;
             codec.encode_record(rec, entry, buf, at, EncodeOptions::STRICT)?;
-            let unknown = entry.get("unknown_hex").and_then(Value::as_str);
+            // records that share a section (the container) must not both take the section's `unknown_hex`
+            let has_residual = codec
+                .spec
+                .residual_mask(rec)
+                .is_some_and(|m| m.iter().any(|&b| b != 0));
+            let unknown = entry
+                .get("unknown_hex")
+                .and_then(Value::as_str)
+                .filter(|_| has_residual || sec != "container");
             codec.apply_residual(rec, &mut buf[at..at + size], unknown)?;
         }
     }

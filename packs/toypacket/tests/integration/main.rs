@@ -56,6 +56,43 @@ fn the_shared_runner_passes_over_every_toypacket_fixture() {
     );
 }
 
+/// WP1 (capability row F24): the container sum of every container fixture is the sum of the stored body plus the
+/// suffix that the spec declares (and the file does not store). The shared runner checks parse -> build and
+/// export -> import -> build for every fixture; this adds the fact of the row.
+#[test]
+fn the_container_sum_includes_the_declared_suffix_over_the_container_fixtures() {
+    let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.files >= 5 && s.documents > 0, "{s:?}");
+    let decl = &tp_spec().format("tp_container").unwrap().checksums[0];
+    let suffix =
+        rigpack_codec::format::walker::from_hex(decl.suffix_hex.as_deref().unwrap()).unwrap();
+    assert!(!suffix.is_empty());
+    let sum = |b: &[u8]| b.iter().fold(0u16, |a, &x| a.wrapping_add(u16::from(x)));
+    let head = seal::header_size(tp_spec());
+    let mut seen = 0;
+    for entry in fs::read_dir(root().join("files")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("tpc") {
+            continue;
+        }
+        let bytes = fs::read(&path).unwrap();
+        let stored = u16::from_le_bytes([bytes[14], bytes[15]]);
+        assert_eq!(
+            stored,
+            sum(&bytes[head..]).wrapping_add(sum(&suffix)),
+            "{path:?}"
+        );
+        assert_ne!(stored, sum(&bytes[head..]), "{path:?}");
+        let parsed = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{path:?}");
+        let doc = export(&parsed, ExportMode::Lossless);
+        let secrets = SecretsSource::Original(parsed.secrets());
+        assert_eq!(import_with(&KIT, &doc, secrets).unwrap(), bytes, "{path:?}");
+        seen += 1;
+    }
+    assert!(seen >= 2, "{seen} container fixtures");
+}
+
 /// No output but the secrets document holds the pin: not the documents (JSON or YAML), an error, the debug text of
 /// the secrets or a finding.
 /// The results of every toypacket fixture (detect, info, regions, dump, diff) follow their kit schemas, through the

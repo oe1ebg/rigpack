@@ -80,8 +80,18 @@ def test_image_sizes_and_magic(files):
     assert (len(a), len(b)) == (1734, 3334) == (mf.layout_geometry('a')['size'], mf.layout_geometry('b')['size'])
     assert a[:8] == b'TCIMTC1A' and b[:8] == b'TCIMTC1B'
     c = files['toyclone/files/container_a.tcx']
-    assert c[:4] == b'TOYC' and len(c) == 20 + 192 + 1734 + 2
+    assert c[:4] == b'TOYC' and len(c) == 20 + 8 + 184 + 1734 + 2
     assert struct.unpack('<H', c[-2:])[0] == sum(c[:-2]) & 0xFFFF
+
+
+def test_the_container_info_holds_the_load_length_the_save_count_and_the_state(files):
+    for name, load, save, state in (('container_a', 1734, 7, 1), ('container_b', 3334, 258, 2)):
+        c = files['toyclone/files/%s.tcx' % name]
+        assert struct.unpack('<HHB', c[20:25]) == (load, save, state) and c[25:28] == bytes(3)
+        assert load == len(c) - 20 - 8 - 184 - 2
+    bad = files['toyclone/check/load_length_wrong.tcx']
+    assert struct.unpack('<H', bad[20:22])[0] == 9999
+    assert struct.unpack('<H', bad[-2:])[0] == sum(bad[:-2]) & 0xFFFF
 
 
 def test_the_settings_are_stored_twice(files):
@@ -125,8 +135,8 @@ def test_the_fixtures_cover_both_bitmap_orders_and_layout_b_fields(files):
 def test_the_blob_is_b64z_in_the_lossless_container_document(files):
     doc = json.loads(files['toyclone/files/container_a.lossless.json'])
     blob = next(e for e in doc['unknown_hex'] if e['name'] == 'blob')
-    assert zlib.decompress(mf.binascii.a2b_base64(blob['b64z'])) == mf.blob_pattern(192)
-    assert 'unknown_hex' not in blob and doc['container']['version'] == 1
+    assert zlib.decompress(mf.binascii.a2b_base64(blob['b64z'])) == mf.blob_pattern(184)
+    assert 'unknown_hex' not in blob and blob['offset'] == 28 and doc['container']['version'] == 1
     assert [e['offset'] for e in doc['unknown_hex']] == sorted(e['offset'] for e in doc['unknown_hex'])
 
 

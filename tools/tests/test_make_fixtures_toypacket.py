@@ -62,7 +62,9 @@ def test_the_container_is_header_plus_obfuscated_stream():
     version, body_len, image_len, checksum = struct.unpack('<HIIH', c[4:16])
     assert c[:4] == b'TPKC' and version == 3 and image_len == len(image)
     body = c[16:]
-    assert body_len == len(body) and checksum == sum(body) & 0xFFFF
+    suffix = tp.container_suffix()
+    assert len(suffix) == 3 and suffix.hex() in (ROOT / 'packs/toypacket/spec/fields.json').read_text(encoding='utf-8')
+    assert body_len == len(body) and checksum == (sum(body) + sum(suffix)) & 0xFFFF != sum(body) & 0xFFFF
     assert body != tp.compress(image) and tp.decompress(tp.xor(body)) == image
     assert tp.container_bytes(image, 3, checksum_delta=1)[14:16] != c[14:16]
 
