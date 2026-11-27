@@ -28,7 +28,7 @@ use crate::gate::{locked_zones, TpGate};
 use crate::image;
 use crate::proto::{
     self, announce_message, cmd, entry_message, message, mode, packet, protocol, read_entries,
-    read_image, write_image, PASSWORD,
+    read_image, read_sized, write_image, PASSWORD,
 };
 use crate::seal::{compress, decompress};
 use crate::tp_codec;
@@ -1817,5 +1817,102 @@ mod through_the_driver {
         assert_eq!(p.missing, ["live flag"]);
         assert_eq!(line.opens.get(), 0);
         assert_eq!(line.radio.borrow().packets(), 0);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the sized read
+
+/// The image of the fake radio with `total` in the size field of its header (offset 18, 4 bytes, little endian).
+fn sized(total: u32) -> Vec<u8> {
+    let mut b = base();
+    b[18..22].copy_from_slice(&total.to_le_bytes());
+    b
+}
+
+#[test]
+fn the_normal_image_declares_its_own_size_in_the_header() {
+    assert_eq!(&base()[18..22], &172u32.to_le_bytes());
+}
+
+#[test]
+fn a_sized_read_ends_with_the_image_of_the_grown_size_whole_and_byte_by_byte() {
+    for chunk in [0, 1] {
+        let mut m = read_sized().unwrap();
+        let out = run_with(&mut m, &mut radio(base()), chunk);
+        assert_eq!(out.end(), &Action::Done(Outcome::Image(base())), "{chunk}");
+        // enter, ident, three blocks, leave
+        assert_eq!(out.sent().len(), 6, "{chunk}");
+        let progress: Vec<_> = out
+            .acts()
+            .into_iter()
+            .filter_map(|a| match a {
+                Action::Progress { step, done, total } => Some((step.as_str(), *done, *total)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            progress,
+            vec![
+                ("read_block_sized", 1, 3),
+                ("read_block_sized", 2, 3),
+                ("read_block_sized", 3, 3)
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_sized_read_of_every_total_in_the_limits_reads_exactly_that_many_bytes() {
+    for total in 64..=172u32 {
+        let image = sized(total);
+        let mut m = read_sized().unwrap();
+        let out = run(&mut m, &mut radio(image.clone()));
+        let want = Action::Done(Outcome::Image(image[..total as usize].to_vec()));
+        assert_eq!(out.end(), &want, "{total}");
+        let reads = if total <= 64 {
+            1
+        } else {
+            1 + (total as usize - 64).div_ceil(64)
+        };
+        assert_eq!(out.sent().len(), 3 + reads, "{total}");
+    }
+}
+
+#[test]
+fn every_frame_of_a_grown_plan_is_admitted_on_the_read_path_by_the_block_read_entry() {
+    let growth = protocol().block_plan().unwrap().growth.unwrap();
+    let g = session_gate(GatePath::Read, &[], Some("TP1A"), None).unwrap();
+    for total in growth.min_size..=growth.max_size {
+        let image = sized(total as u32);
+        let plan = growth.plan(&image[..growth.block_size]).unwrap();
+        assert_eq!(plan.total, total);
+        for b in &plan.blocks {
+            let f = message(
+                cmd::READ,
+                mode::NORMAL,
+                b.address as u16,
+                b.length as u16,
+                &[],
+            );
+            let got = g
+                .check(&f)
+                .unwrap_or_else(|r| panic!("{total} at {}: {r}", b.address));
+            assert_eq!((got.entry(), got.path()), ("rd_block", GatePath::Read));
+        }
+    }
+}
+
+#[test]
+fn a_header_outside_the_limits_sends_no_frame_after_the_first_block_read() {
+    for total in [4096u32, 173, 63, 0] {
+        let mut m = read_sized().unwrap();
+        let out = run(&mut m, &mut radio(sized(total)));
+        assert_eq!(
+            out.end(),
+            &failed(Reason::ImageSize, "read_block_sized", Some(0)),
+            "{total}"
+        );
+        // enter, ident, one block read: nothing else reached the radio, not even a leave
+        assert_eq!(out.sent().len(), 3, "{total}");
     }
 }

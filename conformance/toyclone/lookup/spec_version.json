@@ -47,7 +47,7 @@
     "normalisation_case.schema.json": "0.1.0",
     "pack.schema.json": "0.1.0",
     "port_case.schema.json": "0.1.0",
-    "protocol.schema.json": "0.3.5",
+    "protocol.schema.json": "0.3.6",
     "transcript.schema.json": "0.1.0",
     "ui_e2e_case.schema.json": "0.1.0",
     "undecoded.schema.json": "0.1.0",

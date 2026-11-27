@@ -793,7 +793,11 @@ PROGRAMMING, MAINTENANCE, NORMAL, UNSAFE_LEAVE = 0x50, 0x4D, 0x00, 0xEE
 PASSWORD = b'tp-pw1'
 IMAGE_SIZE, BLOCK = 172, 64
 STEP_TIMEOUT = {'enter': 500, 'ident': 500, 'read_block': 800, 'read_entry': 800, 'announce': 800,
-                'write_block': 800, 'leave': 1500}
+                'write_block': 800, 'leave': 1500, 'read_block_sized': 800}
+# the padded answer framing of the sized read (schema 0.3.6): the radio is idle this long before a frame is released
+PAD_IDLE_MS, PAD_MAX = 20, 16
+SIZE_AT = 18            # the total-size field of the image header: 4 bytes, little endian
+SIZE_MIN, SIZE_MAX = 64, 172
 PROTO_SCHEMA_VERSION = '0.1.0'
 
 
@@ -850,6 +854,10 @@ class Recorder:
         self.now += 5
         self.events.append({'recv': bytes(data).hex(), 'at': self.now})
 
+    def idle(self):
+        """The line stays quiet for the idle gap of a padded answer (no event: the clock moves on)."""
+        self.now += PAD_IDLE_MS
+
     def tick(self, at):
         self.now = at
         self.events.append({'tick': at})
@@ -879,6 +887,28 @@ def read_events(rec, image, upto=None):
             return a
         rec.recv(answer(READ, struct.pack('>HH', a, n) + image[a:a + n]))
     return None
+
+
+def sized_events(rec, image, total, pads):
+    """enter, ident, then the blocks of a sized read of `total` bytes whose header says `total`. Every answer is
+    padded as `pads` says, round-robin: None (no padding), ('with', bytes) (the padding follows the answer in the same
+    receive) or ('after', bytes) (the padding is a receive of its own). The line idles after every answer."""
+    head_events(rec, image)
+    for i, a in enumerate(range(0, total, BLOCK)):
+        n = min(BLOCK, total - a)
+        rec.send(message(READ, NORMAL, a, n))
+        frame = answer(READ, struct.pack('>HH', a, n) + image[a:a + n])
+        pad = pads[i % len(pads)]
+        if pad is None:
+            rec.recv(frame)
+        elif pad[0] == 'with':
+            assert len(pad[1]) <= PAD_MAX
+            rec.recv(frame + pad[1])
+        else:
+            assert len(pad[1]) <= PAD_MAX
+            rec.recv(frame)
+            rec.recv(pad[1])
+        rec.idle()
 
 
 def seq(name, description, machine, inputs, rec, outcome):
@@ -937,6 +967,27 @@ def radio_sequences(normal, edited, maint, maint_edited):
                              'backup read, announce, the compressed stream in blocks, leave.', 'write_image',
                              {'image': f_edit, 'radio_holds': f_normal}, rec,
                              {'save_backup': f_normal, 'done': {'completed': True}})
+
+    # the sized read: the total size comes from the header (offset 18, 4 bytes, little endian); the block answers
+    # carry made-up padding of varying length
+    pads = [None, ('with', bytes([0xA5, 0x00, 0x7A, 0xFF, 0x01])), ('after', bytes([0x00, 0x00, 0x41]))]
+    rec = Recorder()
+    sized_events(rec, normal, IMAGE_SIZE, pads)
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    out['read_sized'] = seq('read_sized', 'Sized read: the header declares 172 bytes; the first answer has no padding, '
+                            'the second carries padding in the same receive, the third a padding receive of its own.',
+                            'read_sized', {'radio_holds': f_normal}, rec, {'done': {'image': f_normal}})
+    for name, size, text in (('read_sized_over', 4096, 'above the maximum'), ('read_sized_under', 63, 'below the minimum')):
+        bad = edit(normal, SIZE_AT, struct.pack('<I', size))
+        rec = Recorder()
+        head_events(rec, bad)
+        rec.send(message(READ, NORMAL, 0, BLOCK))
+        rec.recv(answer(READ, struct.pack('>HH', 0, BLOCK) + bad[:BLOCK]))
+        rec.idle()
+        out[name] = seq(name, 'Sized read whose first block declares %d bytes, %s: the run fails at the first block, '
+                        'nothing more is sent.' % (size, text), 'read_sized', {}, rec,
+                        failed('image-size', 'read_block_sized', 0))
 
     rec = Recorder()
     head_events(rec, maint, maintenance=True)

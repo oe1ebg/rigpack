@@ -18,8 +18,8 @@ use rigpack_io::{
 };
 use rigpack_pack_toypacket::driver::worst_case_stream;
 use rigpack_pack_toypacket::proto::{
-    announce_message, cmd, message, mode, protocol, read_entries, read_image, write_image,
-    IMAGE_LENGTH, PASSWORD, TRANSFER_LENGTH,
+    announce_message, cmd, message, mode, protocol, read_entries, read_image, read_sized,
+    write_image, IMAGE_LENGTH, PASSWORD, TRANSFER_LENGTH,
 };
 use rigpack_pack_toypacket::seal::compress;
 use rigpack_pack_toypacket::TpGate;
@@ -136,6 +136,7 @@ fn build(seq: &Value) -> Built {
     };
     match seq["machine"].as_str().unwrap() {
         "read_image" => read(Box::new(read_image().unwrap())),
+        "read_sized" => read(Box::new(read_sized().unwrap())),
         "read_entries" => {
             let list: Vec<(u8, u16)> = inputs["entries"]
                 .as_array()
@@ -355,6 +356,9 @@ fn every_recorded_sequence_replays_as_recorded_and_one_byte_at_a_time() {
         "read_image",
         "read_entries",
         "write_image",
+        "read_sized",
+        "read_sized_over",
+        "read_sized_under",
         "maintenance_read",
         "maintenance_write",
         "error_password",
@@ -384,6 +388,63 @@ fn every_recorded_sequence_replays_as_recorded_and_one_byte_at_a_time() {
                 Some(p) => assert_eq!(r.backup, Some(image_at(p)), "{name}"),
                 None => assert!(r.backup.is_none(), "{name}"),
             }
+        }
+    }
+}
+
+#[test]
+fn the_sized_read_reaches_the_recorded_image_with_the_recorded_frames() {
+    let all: Vec<(String, Value)> = sequences();
+    let (_, seq) = all.iter().find(|(n, _)| n == "read_sized").unwrap();
+    // enter, ident, three block reads, leave
+    let recorded = 6;
+    for chunk in [0, 1] {
+        let r = replay(seq, chunk);
+        assert_eq!(r.outcome, expected(seq), "chunk {chunk}");
+        assert_eq!(r.sent, recorded, "chunk {chunk}");
+        assert!(
+            matches!(&r.outcome, Action::Done(Outcome::Image(i)) if i.len() == 172),
+            "chunk {chunk}"
+        );
+    }
+    // the recording has an answer without padding and a padding receive of its own
+    let recvs: Vec<Vec<u8>> = seq["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get("recv").and_then(Value::as_str).map(unhex))
+        .collect();
+    let packet_len = |b: &[u8]| 4 + u16::from_be_bytes([b[1], b[2]]) as usize;
+    assert!(recvs
+        .iter()
+        .any(|b| b[0] == 0xA5 && b.len() == packet_len(b)));
+    assert!(recvs.iter().any(|b| b.len() > packet_len(b)));
+    assert!(
+        recvs.iter().any(|b| b[0] != 0xA5),
+        "a receive that is only padding"
+    );
+}
+
+#[test]
+fn a_header_outside_the_limits_fails_at_the_first_block_after_three_frames() {
+    for name in ["read_sized_over", "read_sized_under"] {
+        let all = sequences();
+        let (_, seq) = all.iter().find(|(n, _)| n == name).unwrap();
+        for chunk in [0, 1] {
+            let r = replay(seq, chunk);
+            let Action::Failed(f) = &r.outcome else {
+                panic!("{name}: {:?}", r.outcome)
+            };
+            assert_eq!(
+                (f.reason, f.step.as_str(), f.address),
+                (
+                    rigpack_proto::Reason::ImageSize,
+                    "read_block_sized",
+                    Some(0)
+                ),
+                "{name}"
+            );
+            assert_eq!(r.sent, 3, "{name} (chunk {chunk})");
         }
     }
 }

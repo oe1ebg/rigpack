@@ -174,10 +174,10 @@ def test_the_recorded_sequences_have_the_documented_layout(files):
     seqs = sequences(files)
     assert set(seqs) == {'read_image', 'read_entries', 'write_image', 'maintenance_read', 'maintenance_write',
                          'error_password', 'error_timeout', 'error_short_answer', 'error_checksum', 'error_nak',
-                         'error_disconnect'}
+                         'error_disconnect', 'read_sized', 'read_sized_over', 'read_sized_under'}
     for name, seq in seqs.items():
         assert set(seq) == {'name', 'description', 'schema_version', 'machine', 'inputs', 'events', 'outcome'}, name
-        assert seq['name'] == name and seq['machine'] in ('read_image', 'read_entries', 'write_image')
+        assert seq['name'] == name and seq['machine'] in ('read_image', 'read_entries', 'write_image', 'read_sized')
         assert set(seq['outcome']) <= {'done', 'failed', 'save_backup'}
         last = 0
         for e in seq['events']:
@@ -188,7 +188,7 @@ def test_the_recorded_sequences_have_the_documented_layout(files):
             if 'send' in e:
                 assert valid_packet(bytes.fromhex(e['send'])), (name, e)
         for e in seq['events']:
-            if 'recv' in e and e['recv'] and name not in ('error_short_answer', 'error_checksum'):
+            if 'recv' in e and e['recv'] and name not in ('error_short_answer', 'error_checksum', 'read_sized'):
                 assert valid_packet(bytes.fromhex(e['recv'])), (name, e)
 
 
@@ -501,3 +501,45 @@ def test_the_link_settings_twin_reads_the_dictionary():
     s = tp.twin_link_settings('toyclone')
     assert s['default_baud'] == 19200 and s['allowed_bauds'] == [19200, 25000, 12500] and s['pack'] == 'toyclone'
     assert s['details'] == {'inter_frame_ms': 10}
+
+
+def test_the_sized_read_recordings_carry_made_up_padding_and_the_header_cases_fail_at_the_first_block(files):
+    seqs = sequences(files)
+    sized = seqs['read_sized']
+    assert sized['machine'] == 'read_sized' and sized['outcome'] == {'done': {'image': 'proto/radio_normal.tpimg'}}
+    frames = frames_of(sized)
+    assert [struct.unpack('>H', f[3:5])[0] for f in frames] == [tp.ENTER, tp.IDENT, tp.READ, tp.READ, tp.READ, tp.LEAVE]
+    assert [struct.unpack('>HH', f[7:11]) for f in frames[2:5]] == [(0, 64), (64, 64), (128, 44)]
+    recvs = [bytes.fromhex(e['recv']) for e in sized['events'] if 'recv' in e]
+    plain = [r for r in recvs if valid_packet(r)]
+    with_padding = [r for r in recvs if r[0] == tp.SYNC and not valid_packet(r) and len(r) > 4
+                    and len(r) == struct.unpack('>H', r[1:3])[0] + 4 + len(r[struct.unpack('>H', r[1:3])[0] + 4:])]
+    apart = [r for r in recvs if r[:1] != bytes([tp.SYNC])]
+    assert plain and with_padding and apart
+    for r in with_padding + apart:
+        pad = r[struct.unpack('>H', r[1:3])[0] + 4:] if r[0] == tp.SYNC else r
+        assert 0 < len(pad) <= tp.PAD_MAX
+    # every event is answered after the line idled: the recorded clock moves on by the idle gap
+    ats = [e['at'] for e in sized['events'] if 'recv' in e]
+    assert ats == sorted(set(ats))
+    assert max(len(r) for r in recvs) <= 128 + tp.PAD_MAX
+    for name, size in (('read_sized_over', 4096), ('read_sized_under', 63)):
+        seq = seqs[name]
+        assert seq['outcome'] == {'failed': {'reason': 'image-size', 'step': 'read_block_sized', 'address': 0,
+                                             'key': None}}
+        assert len(frames_of(seq)) == 3 and not [e for e in seq['events'] if 'tick' in e or 'disconnect' in e]
+        first = bytes.fromhex([e for e in seq['events'] if 'recv' in e][-1]['recv'])
+        assert struct.unpack('<I', first[3 + 8 + 18:3 + 8 + 22])[0] == size
+        assert not tp.SIZE_MIN <= size <= tp.SIZE_MAX
+    normal = tp.radio_images()[0]
+    assert struct.unpack('<I', normal[tp.SIZE_AT:tp.SIZE_AT + 4])[0] == tp.IMAGE_SIZE
+
+
+def test_the_padded_framing_of_the_sized_read_matches_the_generator_constants():
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    framing = {f['key']: f for f in proto['framings']}['packet_answer_padded']
+    assert framing['padding'] == {'idle_ms': tp.PAD_IDLE_MS, 'max_padding': tp.PAD_MAX}
+    growth = proto['block_plan']['read_growth']
+    assert (growth['size_offset'], growth['size_width'], growth['byte_order']) == (tp.SIZE_AT, 4, 'le')
+    assert (growth['min_size'], growth['max_size'], growth['block_size']) == (tp.SIZE_MIN, tp.SIZE_MAX, tp.BLOCK)
+    assert tp.PAD_IDLE_MS < tp.STEP_TIMEOUT['read_block_sized']

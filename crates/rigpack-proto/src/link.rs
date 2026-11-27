@@ -134,7 +134,7 @@ fn spec_err(step: &str, message: String) -> ProtoError {
     }
 }
 
-fn version_of(v: &Value) -> Option<(u64, u64, u64)> {
+pub(crate) fn version_of(v: &Value) -> Option<(u64, u64, u64)> {
     let mut it = v.get("schema_version")?.as_str()?.split('.');
     let mut n = || it.next()?.parse::<u64>().ok();
     Some((n()?, n()?, n()?))

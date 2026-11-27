@@ -49,12 +49,42 @@ pub enum FramingKind {
         adjust: i64,
         /// Longest frame.
         max_length: usize,
+        /// The radio pads its answer after the frame (schema 0.3.6, capability P27).
+        #[serde(default)]
+        padding: Option<Padding>,
     },
     /// Every frame has this size.
     FixedSize {
         /// The size.
         size: usize,
     },
+}
+
+/// The padding of a length-prefixed answer (schema 0.3.6): the frame is released when the line has been idle for
+/// `idle_ms`, and at most `max_padding` bytes follow the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Padding {
+    /// The idle gap that releases the frame, in milliseconds.
+    pub idle_ms: Millis,
+    /// The most padding bytes after the frame.
+    pub max_padding: usize,
+}
+
+/// A read whose total size comes from a size field in the first block (schema 0.3.6, capability P28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct ReadGrowth {
+    /// Offset of the size field in the first block.
+    pub size_offset: usize,
+    /// Width of the size field: 1, 2 or 4.
+    pub size_width: usize,
+    /// Byte order of the size field.
+    pub byte_order: ByteOrder,
+    /// The smallest total size that is accepted.
+    pub min_size: usize,
+    /// The largest total size that is accepted.
+    pub max_size: usize,
+    /// The size of every block, and of the first block.
+    pub block_size: usize,
 }
 
 pub(crate) fn hex_bytes<'de, D: serde::Deserializer<'de>>(
@@ -151,6 +181,8 @@ pub struct BlockPlan {
     pub write: Vec<Block>,
     /// The pack sends only the changed write blocks (schema 0.3.4, capability P8).
     pub partial_write: bool,
+    /// A read whose total size comes from the first block (schema 0.3.6, capability P28).
+    pub growth: Option<ReadGrowth>,
 }
 
 impl BlockPlan {
@@ -187,6 +219,8 @@ struct PlanDef {
     write: Vec<RangeDef>,
     #[serde(default)]
     partial_write: bool,
+    #[serde(default)]
+    read_growth: Option<ReadGrowth>,
 }
 
 /// A serial rate search (schema 0.3.2): the candidate rates, tried in order, the probe sequence, the probes per
@@ -339,6 +373,67 @@ fn check_rates(f: &File) -> Result<()> {
     Ok(())
 }
 
+/// The schema version that introduced `padding` and `read_growth`.
+const PADDING_SINCE: (u64, u64, u64) = (0, 3, 6);
+
+/// The checks of the 0.3.6 members, once: the schema version, `idle_ms` below the timeout of every step that uses the
+/// framing, and the limits of `read_growth`.
+fn check_0_3_6(v: &Value, f: &File) -> Result<()> {
+    let old = crate::link::version_of(v).is_some_and(|x| x < PADDING_SINCE);
+    for d in &f.framings {
+        let FramingKind::LengthPrefixed {
+            padding: Some(p), ..
+        } = &d.kind
+        else {
+            continue;
+        };
+        if old {
+            return Err(spec_err(
+                &d.key,
+                "padding needs a schema_version of 0.3.6 or above".to_string(),
+            ));
+        }
+        if let Some(s) = f
+            .steps
+            .iter()
+            .find(|s| s.framing == d.key && p.idle_ms >= s.timeout_ms)
+        {
+            return Err(spec_err(
+                &s.key,
+                format!(
+                    "framing {:?}: padding idle_ms {} is not below the timeout_ms {} of the step",
+                    d.key, p.idle_ms, s.timeout_ms
+                ),
+            ));
+        }
+    }
+    let Some(p) = &f.block_plan else {
+        return Ok(());
+    };
+    let Some(g) = &p.read_growth else {
+        return Ok(());
+    };
+    let bad = |message: String| spec_err("block_plan.read_growth", message);
+    if old {
+        return Err(bad(
+            "read_growth needs a schema_version of 0.3.6 or above".to_string()
+        ));
+    }
+    if !(g.block_size <= g.min_size && g.min_size <= g.max_size && g.max_size <= p.image_size) {
+        return Err(bad(format!(
+            "block_size {} <= min_size {} <= max_size {} <= image_size {} must hold",
+            g.block_size, g.min_size, g.max_size, p.image_size
+        )));
+    }
+    if g.size_offset + g.size_width > g.block_size {
+        return Err(bad(format!(
+            "the size field (offset {}, width {}) ends past the first block of {} bytes",
+            g.size_offset, g.size_width, g.block_size
+        )));
+    }
+    Ok(())
+}
+
 /// `protocol.json`, parsed and checked.
 #[derive(Debug, Clone)]
 pub struct Protocol {
@@ -408,6 +503,7 @@ impl Protocol {
             }
         }
         check_rates(&f)?;
+        check_0_3_6(v, &f)?;
         let plan = match &f.block_plan {
             None => None,
             Some(p) => Some(BlockPlan {
@@ -415,6 +511,7 @@ impl Protocol {
                 read: blocks("block_plan.read", &p.read, p.block_size, p.image_size)?,
                 write: blocks("block_plan.write", &p.write, p.block_size, p.image_size)?,
                 partial_write: p.partial_write,
+                growth: p.read_growth,
             }),
         };
         let usb = UsbSettings::from_protocol(v)?;

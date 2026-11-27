@@ -1,7 +1,7 @@
 //! The [`Machine`] trait and what the two machine kinds share ([`Core`]).
 
 use crate::action::{Action, Failure, Millis, Outcome, Reason, TransportSettings};
-use crate::error::Result;
+use crate::error::{ProtoError, Result};
 use crate::framer::{framer_for, Framer};
 use crate::plan::{FramingDef, Protocol};
 
@@ -180,6 +180,15 @@ impl Core {
         }));
     }
 
+    /// The failure reason of a framing error: a short frame at an idle gap is `short-answer`, any other is
+    /// `unexpected-answer`.
+    fn reason_of(e: &ProtoError) -> Reason {
+        match e {
+            ProtoError::ShortFrame { .. } => Reason::ShortAnswer,
+            _ => Reason::UnexpectedAnswer,
+        }
+    }
+
     fn end(&mut self) {
         self.done = true;
         self.framer = None;
@@ -208,11 +217,16 @@ impl<T: Flow> Machine for T {
         let Some(framer) = c.framer.as_mut() else {
             return out;
         };
-        match framer.push(bytes) {
-            Err(_) => c.fail(&mut out, Reason::UnexpectedAnswer),
+        let pushed = framer.push_at(bytes, now);
+        let wake = framer.wake_at();
+        let deadline = c.deadline;
+        match pushed {
+            Err(e) => c.fail(&mut out, Core::reason_of(&e)),
             Ok(frames) => {
                 if let Some(first) = frames.into_iter().next() {
                     self.answer(first, now, &mut out);
+                } else if let (Some(w), Some(d)) = (wake, deadline) {
+                    out.push(Action::Wait(w.min(d)));
                 }
             }
         }
@@ -225,14 +239,36 @@ impl<T: Flow> Machine for T {
         if c.done || !c.started {
             return out;
         }
+        let polled = match c.framer.as_mut() {
+            Some(f) => f.poll(now),
+            None => Ok(Vec::new()),
+        };
+        match polled {
+            Err(e) => {
+                c.fail(&mut out, Core::reason_of(&e));
+                return out;
+            }
+            Ok(frames) => {
+                if let Some(first) = frames.into_iter().next() {
+                    self.answer(first, now, &mut out);
+                    return out;
+                }
+            }
+        }
+        let c = self.core();
         if c.deadline.is_some_and(|d| now >= d) {
             let partial = c.framer.as_ref().is_some_and(|f| f.pending_len() > 0);
-            let reason = if partial {
+            let reason = if c.framer.as_ref().is_some_and(|f| f.waiting_for_gap()) {
+                Reason::UnexpectedAnswer
+            } else if partial {
                 Reason::ShortAnswer
             } else {
                 Reason::Timeout
             };
             c.fail(&mut out, reason);
+        } else if let (Some(w), Some(d)) = (c.framer.as_ref().and_then(|f| f.wake_at()), c.deadline)
+        {
+            out.push(Action::Wait(w.min(d)));
         }
         out
     }
