@@ -1116,7 +1116,7 @@ def test_a_full_restore_runs_write_then_silent_probes_then_one_answer_then_the_l
     for silent in probes[:-1]:
         assert any('tick' in e for e in silent['events']) and not any('recv' in e for e in silent['events'])
     answered = [bytes.fromhex(e['recv']) for e in probes[-1]['events'] if 'recv' in e]
-    assert answered and answered[0].startswith(b'TCOK2 TC1C ')
+    assert answered and answered[0].startswith(b'TCOK2 TC1F ')
     sends = dict(restore_sessions(files, 'full'))
     # the request lists the link item first; the squelch is set first, put back, and the link item is last
     assert docs[0]['restore']['items'][0][0] == 'backlight'
@@ -1149,7 +1149,7 @@ def test_the_new_file_scenario_has_no_transcript_line_and_names_its_refusal(file
 def test_the_restore_containers_hold_their_state_and_the_same_embedded_image(files):
     read = files['toyclone/restore/inputs/container_radio_read.tcx']
     new = files['toyclone/restore/inputs/container_new_file.tcx']
-    assert read[:4] == new[:4] == b'TOYC' and read[6:10] == b'TC1C'
+    assert read[:4] == new[:4] == b'TOYC' and read[6:10] == b'TC1F'
     assert read[24] == mf.STATE['radio_read'] and new[24] == mf.STATE['new_file']
     base = 20 + 8 + 184
     assert read[base:-2] == new[base:-2] == mf.image_bytes(mf.restore_image(mf.fixture_images()))

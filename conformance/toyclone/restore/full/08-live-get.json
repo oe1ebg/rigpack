@@ -40,7 +40,7 @@
   ],
   "path": "toyclone/restore/inputs/container_radio_read.tcx",
   "path_of_line": "read",
-  "radio_model": "TC1C",
+  "radio_model": "TC1F",
   "scenario": "full",
   "session": "live-get"
  },

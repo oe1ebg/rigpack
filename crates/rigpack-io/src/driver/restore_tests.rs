@@ -609,6 +609,50 @@ fn an_interrupt_during_the_write_or_the_wait_sends_no_live_set_frame() {
     assert!(live_frames(&b).is_empty());
 }
 
+fn no_write_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<GateFn, ProtoError> {
+    match path {
+        GatePath::Write => Err(ProtoError::Spec {
+            step: "gate".into(),
+            message: "test".into(),
+        }),
+        _ => (Driver::<TcGate>::fns().gate)(path, identity, narrowed),
+    }
+}
+
+fn no_probe_gate() -> Result<GateFn, ProtoError> {
+    Err(ProtoError::Spec {
+        step: "probe_gate".into(),
+        message: "test".into(),
+    })
+}
+
+#[test]
+fn a_live_restore_whose_write_gate_cannot_be_built_is_refused_before_any_line() {
+    let mut pack = declared_pack();
+    pack.gate = no_write_gate;
+    let b = bench(|r| r.restarts_after(0));
+    let e = run_with(&pack, &b, "no-write-gate", true, &backup_c(), &items()).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert_eq!(failed_step(&e), None);
+    assert!(b.opens().is_empty());
+}
+
+#[test]
+fn a_probe_gate_that_cannot_be_built_ends_the_restart_step_before_a_probe() {
+    let mut pack = declared_pack();
+    pack.probe_gate = no_probe_gate;
+    let b = bench(|r| r.restarts_after(0));
+    let e = run_with(&pack, &b, "no-probe-gate", true, &backup_c(), &items()).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert_eq!(failed_step(&e), Some("restart"));
+    assert_eq!(b.opens().len(), 3, "the write step is done, no probe line");
+    assert!(live_frames(&b).is_empty());
+}
+
 #[test]
 fn the_clock_leaf_takes_only_a_tick() {
     use super::step::{Core, Event, Output, Step};

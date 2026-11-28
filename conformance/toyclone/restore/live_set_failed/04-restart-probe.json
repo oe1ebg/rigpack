@@ -15,7 +15,7 @@
   },
   {
    "at": 5,
-   "recv": "54434f4b32205443314320312e31300d0a"
+   "recv": "54434f4b32205443314620322e31300d0a"
   }
  ],
  "restore": {
@@ -33,7 +33,7 @@
   ],
   "path": "toyclone/restore/inputs/container_radio_read.tcx",
   "path_of_line": "read",
-  "radio_model": "TC1C",
+  "radio_model": "TC1F",
   "scenario": "live_set_failed",
   "session": "restart-probe"
  },

@@ -234,7 +234,8 @@ def test_a_live_restore_on_the_fake_succeeds_and_sets_the_items_in_the_declared_
         backup_dir=str(tmp_path), stream=restore_sessions("full"))
     assert result["kind"] == "restore" and opens > 0
     assert [s["step"] for s in result["steps"]] == ["write", "restart", "live-set"]
-    sets = [bytes(f[1]) for f in sent if bytes(f[1]).startswith((b"SQL ", b"BL "))]
+    frames = [bytes.fromhex(f[1]) for f in sent]
+    sets = [f for f in frames if f.startswith((b"SQL ", b"BL "))]
     assert sets == [b"SQL 4\r", b"SQL 2\r", b"BL 2\r"]
 
 

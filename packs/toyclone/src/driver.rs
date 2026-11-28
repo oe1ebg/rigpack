@@ -152,7 +152,12 @@ fn generation_key(identity: &Identity) -> Result<&'static str, ProtoError> {
 
 /// The gate targets of generation 2 sessions: the model code of the identity with the suffix of its generation. The
 /// `targets` of the generation 2 entries of `protocol.json` list them.
-const TARGETS_G2: [(&str, &str); 3] = [("TC1A", "TC1A/2"), ("TC1B", "TC1B/2"), ("TC1C", "TC1C/2")];
+const TARGETS_G2: [(&str, &str); 4] = [
+    ("TC1A", "TC1A/2"),
+    ("TC1B", "TC1B/2"),
+    ("TC1C", "TC1C/2"),
+    ("TC1F", "TC1F/2"),
+];
 
 /// The gate target of a session of `identity`: the model code in generation 1, the model code with `/2` in generation 2.
 /// A model that has no generation 2 target keeps its model code, so no generation 2 entry admits it.

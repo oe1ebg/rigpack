@@ -65,7 +65,7 @@ fn image_of(file: &str) -> Vec<u8> {
 }
 
 fn radio_identity() -> Identity {
-    identity(&fs::read(root().join("toyclone/files/image_b_unverified.tcimg")).unwrap()).unwrap()
+    identity(&image_of("container_radio_read.tcx")).unwrap()
 }
 
 fn sends(t: &Transcript) -> Vec<String> {
@@ -126,7 +126,7 @@ fn replay(machine: &mut dyn Machine, t: &Transcript, path: GatePath) -> Ran {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let saved = (path == GatePath::Write).then(|| {
-        let image = fs::read(root().join("toyclone/files/image_b_unverified.tcimg")).unwrap();
+        let image = image_of("container_radio_read.tcx");
         save_backup::<TcGate>(&dir, &id, &image).unwrap()
     });
     let session_path = saved.as_ref().map_or(SessionPath::Read, SessionPath::Write);
@@ -194,7 +194,7 @@ fn every_restart_probe_and_live_session_replays_with_the_recorded_frames_and_the
                 probes += 1;
                 if let Ok(Ok(Outcome::Identity(i))) = ran.result.as_ref().map(|e| e.outcome.clone())
                 {
-                    assert_eq!(i.model, "TC1C", "{scenario}/{name}");
+                    assert_eq!(i.model, "TC1F", "{scenario}/{name}");
                     answered += 1;
                 }
             }

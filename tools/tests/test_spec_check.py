@@ -691,7 +691,7 @@ def test_toyclone_declares_the_live_set_options_of_one_model_at_0_3_17(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
     assert doc['schema_version'] == '0.3.17'
     assert [(e['models'], [t['item'] for t in e['temporary']], [(l['item'], l['opt_in']) for l in e['link']])
-            for e in doc['live_set']] == [(['TC1C'], ['squelch'], [('backlight', True)])]
+            for e in doc['live_set']] == [(['TC1C', 'TC1F'], ['squelch'], [('backlight', True)])]
     assert problems_of(tree) == []
 
 
@@ -708,7 +708,7 @@ def test_a_live_set_entry_without_its_link_opt_in_flag_is_refused_by_the_schema(
 def test_toyclone_declares_one_restore_entry_for_its_live_set_model(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
     assert [(e['models'], e['items'], e['restart']) for e in doc['restore']] == [
-        (['TC1C'], ['squelch', 'backlight'], {'limit_ms': 2000, 'poll_ms': 100})]
+        (['TC1C', 'TC1F'], ['squelch', 'backlight'], {'limit_ms': 2000, 'poll_ms': 100})]
     assert problems_of(tree) == []
 
 

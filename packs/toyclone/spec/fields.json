@@ -50,7 +50,8 @@
      "models": [
       "TC1A",
       "TC1D",
-      "TC1E"
+      "TC1E",
+      "TC1F"
      ],
      "doc": "16-byte channel records"
     },
@@ -124,7 +125,8 @@
      "models": [
       "TC1A",
       "TC1D",
-      "TC1E"
+      "TC1E",
+      "TC1F"
      ]
     },
     {
