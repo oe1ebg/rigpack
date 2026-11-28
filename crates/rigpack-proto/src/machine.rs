@@ -278,6 +278,28 @@ impl Core {
         out.push(Action::Wait(deadline));
     }
 
+    /// Wait for a frame without sending one (the radio-started read, schema 0.3.10): the framer and the deadline of
+    /// `step` apply, but the wait is `wait` milliseconds. A timeout is reported at `label`. Emits only a `Wait`.
+    pub fn expect(
+        &mut self,
+        out: &mut Vec<Action>,
+        now: Millis,
+        step: &Resolved,
+        wait: Millis,
+        label: &str,
+        address: Option<u32>,
+    ) {
+        self.framer = Some(framer_for(&step.framing));
+        let deadline = now.saturating_add(wait);
+        self.deadline = Some(deadline);
+        self.ctx = Context {
+            step: label.to_string(),
+            address,
+            key: None,
+        };
+        out.push(Action::Wait(deadline));
+    }
+
     /// End the run with `Done`.
     pub fn finish(&mut self, out: &mut Vec<Action>, outcome: Outcome) {
         self.end();

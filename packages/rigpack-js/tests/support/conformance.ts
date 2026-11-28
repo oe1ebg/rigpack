@@ -140,8 +140,16 @@ export function sessions(pack: string, scenario: string): Record<string, unknown
 }
 
 /** The `driver` metadata of the first session of a scenario. */
-export function firstSession(pack: string, scenario: string): { image?: string; expect?: string; identity?: unknown } {
-  return (sessions(pack, scenario)[0]?.['driver'] ?? {}) as { image?: string; expect?: string; identity?: unknown };
+export function firstSession(
+  pack: string,
+  scenario: string,
+): { image?: string; expect?: string; identity?: unknown; mode?: string } {
+  return (sessions(pack, scenario)[0]?.['driver'] ?? {}) as {
+    image?: string;
+    expect?: string;
+    identity?: unknown;
+    mode?: string;
+  };
 }
 
 export interface ApiEditCase {

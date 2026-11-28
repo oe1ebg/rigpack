@@ -22,10 +22,16 @@
      "doc": "Block read answers: kind byte, address, data length, data, checksum. The frame is the data length plus 6 bytes.",
      "key": "block_answer",
      "section": "framings"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. The acknowledgement of a block in a radio-started read (kind 0x4B); it is a read-path frame and no write_set entry admits it.",
+     "key": "rd_block_ack",
+     "section": "read_allowlist"
     }
    ],
-   "shown": 1,
-   "total": 1
+   "shown": 2,
+   "total": 2
   }
  },
  "name": "search_words",

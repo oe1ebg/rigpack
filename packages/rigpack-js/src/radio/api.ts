@@ -50,6 +50,8 @@ export interface ReadOptions {
   radio: string;
   /** The model code whose image to read. */
   model: string;
+  /** How the read runs: `plan` (the default), `radio-started` or `grown`. Another text is a request error. */
+  mode?: 'plan' | 'radio-started' | 'grown';
   transport: Transport;
   backup?: BackupOption;
   /** Told of the plain progress of the read; it changes nothing that is sent. */
@@ -79,7 +81,7 @@ const isNode =
 export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
-  read(radio: string, model: string, backupDir?: string): SessionLike;
+  read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
   write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
@@ -161,7 +163,9 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       checkTransport(radio, options.transport);
       const backup = backupOf(m, options.backup, node);
       const model = typeof options.model === 'string' ? options.model : '';
-      const session = guard(() => m.read(radio.id, model, backup.dir === '' ? undefined : backup.dir));
+      const dir = backup.dir === '' ? undefined : backup.dir;
+      // a call without a mode is the call of before: the module sees no fourth argument
+      const session = guard(() => (options.mode === undefined ? m.read(radio.id, model, dir) : m.read(radio.id, model, dir, options.mode)));
       const end = await pump(session, options.transport, {
         link: radio.link,
         backup: backup.target,

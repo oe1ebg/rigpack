@@ -291,8 +291,8 @@ def test_the_lcg_and_the_frame_builders_are_stable():
 
 # ---- the driver transcripts
 
-DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'identify', 'maintenance_identity',
-                    'read_back_mismatch', 'reconnect_then_read_back', 'success']
+DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'grown_read', 'grown_read_over_max', 'identify',
+                    'maintenance_identity', 'read_back_mismatch', 'reconnect_then_read_back', 'success']
 
 
 def driver_scenario(files, name):
@@ -543,3 +543,18 @@ def test_the_padded_framing_of_the_sized_read_matches_the_generator_constants():
     assert (growth['size_offset'], growth['size_width'], growth['byte_order']) == (tp.SIZE_AT, 4, 'le')
     assert (growth['min_size'], growth['max_size'], growth['block_size']) == (tp.SIZE_MIN, tp.SIZE_MAX, tp.BLOCK)
     assert tp.PAD_IDLE_MS < tp.STEP_TIMEOUT['read_block_sized']
+
+
+def test_the_grown_read_scenarios_hold_the_grown_plan_and_the_out_of_limit_stop(files):
+    inside = json.loads(files['toypacket/driver/grown_read/01-read.json'])
+    over = json.loads(files['toypacket/driver/grown_read_over_max/01-read.json'])
+    assert inside['driver']['mode'] == over['driver']['mode'] == 'grown'
+    assert inside['driver']['total'] == tp.GROWN_TOTAL < tp.IMAGE_SIZE
+    sends = [bytes.fromhex(e['send']) for e in inside['events'] if 'send' in e]
+    reads = [m for m in sends if m[3:5] == tp.READ.to_bytes(2, 'big')]
+    assert len(reads) == -(-tp.GROWN_TOTAL // tp.BLOCK)
+    # the out-of-limit recording holds exactly one block read and nothing after the answer to it
+    events = over['events']
+    sends = [e for e in events if 'send' in e]
+    assert len(sends) == 3 and events[-1].get('recv') is not None
+    assert over['driver']['expect'] == 'machine-failed'

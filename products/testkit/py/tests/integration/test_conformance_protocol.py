@@ -21,10 +21,12 @@ from support import validate
 fake = _testkit._fake
 SCENARIOS = driver_scenarios()
 NO_SHELL_PATH = {"rate_change", "rate_search_found", "rate_search_none"}
+# the grown reads are read scenarios of the grown mode: a write never runs them
+GROWN = {"grown_read", "grown_read_over_max"}
 # an identity read has no image: it is checked by its own test below, not as a write or an image read
 NO_IMAGE = {"identify"}
-SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE]
-READS = [c for c in SHELL_WRITE if first_session(*c)["image"]]
+SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GROWN]
+READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE and first_session(*c)["image"]]
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4}
@@ -83,6 +85,8 @@ def test_a_read_of_the_first_session(case, tmp_path):
     image = (CORPUS / meta["image"]).read_bytes()
     model = rk.detect(image)["model"]
     args = dict(model=model, out=str(tmp_path / "image"), backup_dir=str(tmp_path / "bk"), **feed(pack, name))
+    if meta.get("mode"):
+        args["mode"] = meta["mode"]
     if pack == "toyclone":
         args["port"] = "fake-port"
     try:

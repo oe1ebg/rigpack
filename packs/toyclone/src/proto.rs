@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use rigpack_proto::{
     AnswerError, ApprovedImage, Block, BlockClone, BlockHooks, ItemDef, ItemHooks, LiveMemory,
-    ProtoError, Protocol,
+    ProtoError, Protocol, RadioStarted, RadioStartedHooks,
 };
 
 use crate::toyclone_spec;
@@ -27,6 +27,8 @@ const ANSWER: u8 = 0x41;
 const WRITE: u8 = 0x57;
 const ACK: u8 = 0x06;
 const NAK: u8 = 0x15;
+/// The kind byte of the host's acknowledgement of a block in a radio-started read (made up).
+pub const BLOCK_ACK: u8 = 0x4B;
 
 /// The sum of the bytes, modulo 256.
 pub fn checksum(data: &[u8]) -> u8 {
@@ -133,6 +135,17 @@ impl BlockHooks for TcHooks {
     }
 }
 
+impl RadioStartedHooks for TcHooks {
+    fn data_answer(&self, block: &Block, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        BlockHooks::read_answer(self, block, frame)
+    }
+
+    fn acknowledgement(&self, block: &Block) -> Vec<u8> {
+        let a = block.address as u16;
+        sealed(vec![BLOCK_ACK, (a >> 8) as u8, a as u8])
+    }
+}
+
 /// The answer to an accepted rate-change request (made up).
 pub const RATE_ACK: &[u8] = b"TCRATE OK\r\n";
 
@@ -182,6 +195,12 @@ pub fn clone_read() -> Result<BlockClone<TcHooks>, ProtoError> {
 /// the sequence (a port reset, then a drain after the line opens). Its values are made up.
 pub fn clone_read_purge() -> Result<BlockClone<TcHooks>, ProtoError> {
     BlockClone::read(protocol(), "clone_read_purge", TcHooks)
+}
+
+/// A clone read that the radio starts (the `clone_read_radio_started` sequence, schema 0.3.10): the machine sends nothing
+/// until the radio's first block arrives and acknowledges each block with `4B addr(2) chk`. Its values are made up.
+pub fn clone_read_radio_started() -> Result<RadioStarted<TcHooks>, ProtoError> {
+    RadioStarted::read(protocol(), "clone_read_radio_started", TcHooks)
 }
 
 /// The probe of the rate search: the ident of the `probe` sequence only, with no `Configure`.

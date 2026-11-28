@@ -1918,3 +1918,70 @@ fn a_header_outside_the_limits_sends_no_frame_after_the_first_block_read() {
         assert_eq!(out.sent().len(), 3, "{total}");
     }
 }
+
+// ---------------------------------------------------------------------------------------------- the grown identity
+
+/// The image shortened to `total` bytes, its header declaring `total`.
+fn shortened(total: usize) -> Vec<u8> {
+    let mut b = sized(total as u32);
+    b.truncate(total);
+    b
+}
+
+#[test]
+fn the_grown_identity_of_the_normal_image_equals_its_plan_identity() {
+    assert_eq!(driver::grown_identity(&base()), identity(&base()));
+    assert_eq!(
+        <TpGate as DriverPack>::grown_identity(&base()),
+        identity(&base())
+    );
+}
+
+#[test]
+fn the_grown_identity_of_a_shortened_image_has_its_length_and_the_plan_identity_is_none() {
+    let image = shortened(100);
+    let grown = driver::grown_identity(&image).unwrap();
+    assert_eq!(grown.size, 100);
+    assert_eq!(grown.model, "TP1A");
+    assert!(identity(&image).is_none());
+}
+
+#[test]
+fn a_grown_identity_needs_the_magic_a_listed_model_the_limits_and_a_matching_header() {
+    // the header declares another total than the length
+    let mut wrong = shortened(100);
+    wrong[18..22].copy_from_slice(&101u32.to_le_bytes());
+    assert!(driver::grown_identity(&wrong).is_none());
+    // outside the limits
+    assert!(driver::grown_identity(&shortened(63)).is_none());
+    let mut long = sized(173);
+    long.resize(173, 0);
+    assert!(driver::grown_identity(&long).is_none());
+    // no magic, an unknown model
+    let mut no_magic = shortened(100);
+    no_magic[0] ^= 0xFF;
+    assert!(driver::grown_identity(&no_magic).is_none());
+    let mut model = shortened(100);
+    model[4..8].copy_from_slice(b"ZZZZ");
+    assert!(driver::grown_identity(&model).is_none());
+    // a 100-byte prefix of the normal image: the header declares 172
+    assert!(driver::grown_identity(&base()[..100]).is_none());
+    assert!(identity(&base()[..100]).is_none());
+}
+
+#[test]
+fn the_fake_radio_serves_a_sized_read_of_a_declared_total_and_stops_after_the_first_block_outside_the_limits(
+) {
+    let mut m = <TpGate as DriverPack>::growing_machine(&identity(&base()).unwrap()).unwrap();
+    let out = run(&mut *m, &mut radio(base()).with_declared_size(100));
+    assert_eq!(out.end(), &Action::Done(Outcome::Image(shortened(100))));
+    // enter, ident, the blocks of the grown plan (64 + 36), leave
+    assert_eq!(out.sent().len(), 5);
+    let mut m = read_sized().unwrap();
+    let out = run(&mut m, &mut radio(base()).with_declared_size(4096));
+    assert_eq!(
+        out.end(),
+        &failed(Reason::ImageSize, "read_block_sized", Some(0))
+    );
+    assert_eq!(out.sent().len(), 3);
+}

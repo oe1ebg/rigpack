@@ -451,14 +451,21 @@ pub fn identify(radio: &str) -> Result<Session, JsValue> {
     })
 }
 
-/// A read of the registered radio of this model code; `backup_dir` is the folder the pump named.
+/// A read of the registered radio of this model code; `backup_dir` is the folder the pump named. `mode` is `plan` (the
+/// default), `radio-started` or `grown`; another text is a request error.
 #[wasm_bindgen]
-pub fn read(radio: &str, model: &str, backup_dir: Option<String>) -> Result<Session, JsValue> {
+pub fn read(
+    radio: &str,
+    model: &str,
+    backup_dir: Option<String>,
+    mode: Option<String>,
+) -> Result<Session, JsValue> {
     Ok(Session {
-        inner: run(radio::RadioSession::read(
+        inner: run(radio::RadioSession::read_mode(
             radio,
             model,
             backup_dir.as_deref(),
+            mode.as_deref(),
         ))?,
     })
 }

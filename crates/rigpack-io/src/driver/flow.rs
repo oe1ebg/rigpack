@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use rigpack_proto::{
-    ApprovedImage, BlockPlan, GatePath, Identity, Millis, ProtoError, RateSearch,
+    ApprovedImage, BlockPlan, GatePath, Identity, Millis, ProtoError, RateSearch, ReadMode,
     TransportSettings, VendorRequest,
 };
 use serde_json::Value;
@@ -19,7 +19,8 @@ use super::readback;
 use super::rules::{
     backup_files, block_plan_of, check_id, check_identity, check_keys, check_model, check_size,
     compare_live, declared_rates, gate_requests, identity_of, image_of, live_record, live_sessions,
-    missing, packet_size, plan, protocol_of, saved_backup, values_of, BackupFiles, SavedBackup,
+    missing, packet_size, plan, protocol_of, read_rule, saved_backup, values_of, BackupFiles,
+    SavedBackup,
 };
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
@@ -279,13 +280,20 @@ pub(crate) fn session<'a>(
 
 /// A read session on the open link: the image the read machine of `identity` reads over the read path.
 fn read_session<'a>(pack: PackFns, identity: Identity, name: &'static str) -> BoxFlow<'a, Vec<u8>> {
-    and(
-        (pack.read)(&identity).map_err(DriverError::Pack),
-        move |m| {
-            session_on(pack, name, None, identity, Held::Owned(m))
-                .then(move |end| done(failed(name, end).map(image_of)))
-        },
-    )
+    machine_session(pack, pack.read, identity, name)
+}
+
+/// A read session on the open link with the machine that `factory` builds for `identity`, on the read path.
+fn machine_session<'a>(
+    pack: PackFns,
+    factory: fn(&Identity) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError>,
+    identity: Identity,
+    name: &'static str,
+) -> BoxFlow<'a, Vec<u8>> {
+    and(factory(&identity).map_err(DriverError::Pack), move |m| {
+        session_on(pack, name, None, identity, Held::Owned(m))
+            .then(move |end| done(failed(name, end).map(image_of)))
+    })
 }
 
 /// The write session of an approved image on the open link, with the saved backup's digest.
@@ -524,32 +532,36 @@ pub(crate) fn read_packets<'a>(
     pack: PackFns,
     options: DriverOptions,
     identity: Identity,
+    mode: ReadMode,
 ) -> BoxFlow<'a, ReadImage> {
     and(packet_size(pack.protocol), move |n| {
-        read(pack, options, identity, Some(n))
+        read(pack, options, identity, Some(n), mode)
     })
 }
 
-/// The read entry: the id, the backup directory, one read-path session, the identity read, the save.
+/// The read entry: the id, the rule of the read mode (a grown read needs the pack's `read_growth`), the backup
+/// directory, one read-path session with the machine of the mode, the identity read, the save. No mode builds a
+/// write-path gate or calls the write factory or the image policy.
 pub(crate) fn read<'a>(
     pack: PackFns,
     options: DriverOptions,
     identity: Identity,
     receive: Option<usize>,
+    mode: ReadMode,
 ) -> BoxFlow<'a, ReadImage> {
-    and(check_id(pack.id), move |()| {
+    let checked = check_id(pack.id).and_then(|()| read_rule(pack.protocol, mode));
+    and(checked, move |rule| {
         backup_dir(&options).then(move |dir| {
             let id = identity.clone();
             open(receive)
-                .then(move |()| read_session(pack, id, "read"))
+                .then(move |()| machine_session(pack, rule.factory(&pack), id, "read"))
                 .then(move |image| {
-                    let radio = (pack.identity)(&image)
-                        .ok_or(DriverError::BackupUnknown)
-                        .and_then(|radio| {
-                            check_model(&identity, &radio)?;
-                            check_size(&identity, &radio, image.len())?;
-                            Ok(radio)
-                        });
+                    let (radio, expected) = rule.radio(&pack, &identity, &image);
+                    let radio = radio.ok_or(DriverError::BackupUnknown).and_then(|radio| {
+                        check_model(&identity, &radio)?;
+                        check_size(&expected, &radio, image.len())?;
+                        Ok(radio)
+                    });
                     and(radio, move |radio| {
                         save(&dir, pack.id, &radio, &image).then(move |saved| {
                             let (backup, sidecar, sha256) = saved.into_parts();

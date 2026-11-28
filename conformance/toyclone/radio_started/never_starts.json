@@ -1,0 +1,25 @@
+{
+ "description": "A radio that never starts its send: the host sends nothing and the wait for the first frame ends with timeout after 30000 ms.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "tick": 30000
+  }
+ ],
+ "radio_started": {
+  "first_frame_ms": 30000,
+  "image": "toyclone/files/image_a_basic.tcimg",
+  "outcome": "timeout",
+  "scenario": "never_starts",
+  "sequence": "clone_read_radio_started"
+ },
+ "schema_version": "0.1.1"
+}

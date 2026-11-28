@@ -805,6 +805,53 @@ fn a_radio_the_product_does_not_declare_is_a_tool_error_and_opens_nothing() {
 }
 
 #[test]
+fn the_read_tool_lists_an_optional_mode_enum_in_the_read_only_tier() {
+    let tools = table(&PLAIN, false).unwrap();
+    let t = tools.iter().find(|t| t.name == "radio_read").unwrap();
+    assert!(t.tier.starts_with("read-only"));
+    assert_eq!(
+        t.schema["properties"]["mode"]["enum"],
+        json!(["plan", "radio-started", "grown"])
+    );
+    let required: Vec<&str> = t.schema["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(!required.contains(&"mode"));
+}
+
+#[test]
+fn an_unknown_read_mode_is_a_tool_error_and_opens_nothing() {
+    let (c, mut io) = Counted::new();
+    let dir = Tmp::new("mode");
+    let tools = table(&PLAIN, false).unwrap();
+    let mut ctx = Ctx {
+        product: &PLAIN,
+        io: &mut io,
+        write: None,
+    };
+    let a = args(json!({"radio": "r", "model": "m", "output": dir.path("img"), "mode": "other"}));
+    let e = call(&mut ctx, &tools, "radio_read", &a).unwrap_err();
+    assert!(e.contains("mode"), "{e}");
+    assert_eq!(c.opens.get(), 0);
+    assert!(!dir.0.join("img").exists());
+}
+
+#[test]
+fn a_read_mode_becomes_the_mode_option_of_the_read_command() {
+    let a = args(json!({"radio": "r", "model": "m", "mode": "radio-started"}));
+    let v = read_argv(&a, "out").unwrap();
+    assert!(v.contains(&"--mode=radio-started".to_string()));
+    let a = args(json!({"radio": "r", "model": "m"}));
+    assert!(!read_argv(&a, "out")
+        .unwrap()
+        .iter()
+        .any(|x| x.starts_with("--mode=")));
+}
+
+#[test]
 fn the_instructions_name_the_product_and_the_tier() {
     let ro = instructions(&PLAIN, false);
     let rw = instructions(&PLAIN, true);

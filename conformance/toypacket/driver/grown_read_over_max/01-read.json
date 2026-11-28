@@ -1,0 +1,37 @@
+{
+ "description": "A grown read of a radio whose header declares 4096 bytes, above the maximum of the limits: the run ends after the first block read, nothing else is sent and nothing is saved. Session 1: read.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "machine-failed",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "mode": "grown",
+  "path": "read",
+  "scenario": "grown_read_over_max",
+  "session": "read",
+  "total": 4096
+ },
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a00f4"
+  },
+  {
+   "send": "a5000850037a00000000007a"
+  },
+  {
+   "at": 10,
+   "recv": "a50011d0037a000154503141312e3031202020205a"
+  },
+  {
+   "send": "a5000851017a0000000040b9"
+  },
+  {
+   "at": 15,
+   "recv": "a50048d1017a000000004054504b5454503141312e30312020202003000010000000000000000000000000010038001000040002007800140002000300a0000c00010036ce060048006f0073"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

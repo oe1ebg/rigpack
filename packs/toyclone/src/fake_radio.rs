@@ -21,6 +21,11 @@
 //! ([`FakeRadio::lose_block_answer`]) and the ident answer can follow itself ([`FakeRadio::repeat_ident`], the copies
 //! come from [`FakeRadio::take_copies`]). Without them the radio answers at once, completely and once.
 //!
+//! Radio-started read (opt-in, schema 0.3.10): a radio that [`FakeRadio::starts_send`] sends the first block of its
+//! plan when the line opens ([`FakeRadio::open_bytes`]) and the next block as the answer to the acknowledgement of the
+//! previous one; without that acknowledgement it sends nothing more. A radio that [`FakeRadio::never_starts`] sends
+//! nothing unprompted. The default radio sends nothing unprompted either.
+//!
 //! Injections: a set that is acknowledged but not applied ([`FakeRadio::ack_set_without_apply`]), a refusal (`ERR`) of
 //! the get or the set of an item ([`FakeRadio::nak_get`], [`FakeRadio::nak_set`]), a drop at the n-th live set frame
 //! ([`DropAt::LiveSet`]), a different model code or firmware in the header, a byte changed before a given ident, a byte
@@ -30,7 +35,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rigpack_proto::{Block, BlockHooks, Millis};
+use rigpack_proto::{Block, BlockHooks, Millis, RadioStartedHooks};
 
 use crate::driver::regions_of_model;
 use crate::proto::{checksum, protocol, TcHooks, IDENT_MODEL, RATE_ACK};
@@ -54,6 +59,17 @@ pub enum DropAt {
 struct Line {
     base: u32,
     current: u32,
+}
+
+/// Whether the radio starts a clone send by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// Sends nothing unprompted (the default).
+    Off,
+    /// Sends the first block at open and each next block after an acknowledgement.
+    Sends,
+    /// A radio-started session whose operator never starts the send.
+    Never,
 }
 
 /// The fake radio.
@@ -86,6 +102,9 @@ pub struct FakeRadio {
     reads: usize,
     ident_copies: usize,
     copies_due: usize,
+    start: Start,
+    sent: usize,
+    first_due: bool,
 }
 
 const ANSWER: u8 = 0x41;
@@ -143,7 +162,39 @@ impl FakeRadio {
             reads: 0,
             ident_copies: 0,
             copies_due: 0,
+            start: Start::Off,
+            sent: 0,
+            first_due: false,
         }
+    }
+
+    /// The radio starts a clone send by itself: its first block comes when the line opens, each next block after the
+    /// acknowledgement of the previous one (the radio-started read).
+    pub fn starts_send(mut self) -> FakeRadio {
+        self.start = Start::Sends;
+        self.first_due = true;
+        self
+    }
+
+    /// The radio never starts a send (its operator does not press the key): it sends nothing unprompted.
+    pub fn never_starts(mut self) -> FakeRadio {
+        self.start = Start::Never;
+        self
+    }
+
+    /// The number of blocks the radio has sent by itself since the line opened.
+    pub fn blocks_sent(&self) -> usize {
+        self.sent
+    }
+
+    /// The data frame of the `i`-th block of the read plan, as a block read answers it.
+    fn data_frame(&self, i: usize) -> Option<Vec<u8>> {
+        let b = protocol().block_plan().ok()?.read.get(i).copied()?;
+        let (a, n) = (b.address as usize, b.length);
+        let data = self.image.get(a..a + n)?;
+        let mut f = vec![ANSWER, (a >> 8) as u8, a as u8, (n >> 8) as u8, n as u8];
+        f.extend_from_slice(data);
+        Some(sealed(f))
     }
 
     /// The first answer of the radio comes `ms` milliseconds after the request on the bench's fake clock.
@@ -191,11 +242,17 @@ impl FakeRadio {
     /// The bytes the radio sends when the line has just opened: the stray bytes, once per open; empty when the radio
     /// has none or they were taken already.
     pub fn open_bytes(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
         if self.connected && std::mem::take(&mut self.stray_due) {
-            self.stray.clone()
-        } else {
-            Vec::new()
+            out.extend_from_slice(&self.stray);
         }
+        if self.connected && self.start == Start::Sends && std::mem::take(&mut self.first_due) {
+            if let Some(f) = self.data_frame(0) {
+                out.extend(f);
+                self.sent = 1;
+            }
+        }
+        out
     }
 
     /// The radio listens at the line rate `rate` only (and at the declared rate after a rate change).
@@ -320,6 +377,8 @@ impl FakeRadio {
     pub fn reopen(&mut self) -> bool {
         self.heard = None;
         self.stray_due = !self.stray.is_empty();
+        self.first_due = self.start == Start::Sends;
+        self.sent = 0;
         if let Some(l) = &mut self.line {
             l.current = l.base;
         }
@@ -356,6 +415,19 @@ impl FakeRadio {
             return None;
         }
         let hooks = TcHooks;
+        if self.start == Start::Sends && self.sent > 0 {
+            let previous = protocol()
+                .block_plan()
+                .ok()?
+                .read
+                .get(self.sent - 1)
+                .copied()?;
+            if frame == hooks.acknowledgement(&previous) {
+                let next = self.data_frame(self.sent)?;
+                self.sent += 1;
+                return Some(next);
+            }
+        }
         let declared = protocol().rate_change.as_ref().map_or(0, |c| c.rate);
         if Some(frame.to_vec()) == hooks.rate_change_request(declared) {
             self.rate_changes += 1;

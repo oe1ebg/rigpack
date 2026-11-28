@@ -68,6 +68,8 @@ fn every_packet_driver_transcript_validates_and_names_its_scenario() {
         [
             "disconnect_during_write",
             "firmware_mismatch",
+            "grown_read",
+            "grown_read_over_max",
             "maintenance_identity",
             "read_back_mismatch",
             "reconnect_then_read_back",

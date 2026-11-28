@@ -128,6 +128,8 @@ pub enum SequenceKind {
     LiveMemory,
     /// A packet sequence of a pack's own machines (schema 0.3.1). The kit's two machines refuse it.
     Packet,
+    /// A radio-started clone read (schema 0.3.10): the radio sends first, the machine acknowledges.
+    RadioStartedClone,
 }
 
 /// An ordered list of steps.
@@ -153,6 +155,9 @@ pub struct SequenceDef {
     /// The retry of the sequence (schema 0.3.9).
     #[serde(default)]
     pub retry: Option<crate::timing::RetryDecl>,
+    /// The radio-started declaration (schema 0.3.10).
+    #[serde(default)]
+    pub radio_started: Option<crate::radio_clone::RadioStartedDecl>,
 }
 
 /// A live item.
@@ -520,6 +525,7 @@ impl Protocol {
             f.rate_change.as_ref().map(|c| c.step.as_str()),
         )?;
         crate::timing::check(v, &f.sequences, f.transport.is_some(), &f.steps)?;
+        crate::radio_clone::check(v, &f.sequences, &f.steps)?;
         let plan = match &f.block_plan {
             None => None,
             Some(p) => Some(BlockPlan {

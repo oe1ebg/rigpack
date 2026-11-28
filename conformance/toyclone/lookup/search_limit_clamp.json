@@ -218,6 +218,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. The host's acknowledgement of a block in a radio-started read: kind byte, address (big endian), checksum over everything before it.",
+     "key": "tc_block_ack",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Text lines of the ident and end frames end with CR LF.",
      "key": "ident_line",
      "section": "framings"
@@ -284,6 +290,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. The acknowledgement of a block in a radio-started read (kind 0x4B); it is a read-path frame and no write_set entry admits it.",
+     "key": "rd_block_ack",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "The live get forms.",
      "key": "rd_live_get",
      "section": "read_allowlist"
@@ -293,6 +305,12 @@
      "doc": "A made-up diagnostic read, only with the opt-in tc_diagnostics.",
      "key": "rd_diagnostics",
      "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Synthetic. A clone read that the toy radio starts: it sends each block after the host's acknowledgement of the previous one.",
+     "key": "clone_read_radio_started",
+     "section": "sequences"
     },
     {
      "dictionary": "toyclone/protocol",
@@ -379,8 +397,8 @@
      "section": "rules"
     }
    ],
-   "shown": 60,
-   "total": 60
+   "shown": 63,
+   "total": 63
   }
  },
  "name": "search_limit_clamp",

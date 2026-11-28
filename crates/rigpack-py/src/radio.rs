@@ -38,6 +38,7 @@ mod opt {
     pub const OUT: &str = "--out";
     pub const BACKUP_DIR: &str = "--backup-dir";
     pub const FORCE: &str = "--force";
+    pub const MODE: &str = "--mode";
     pub const LIVE: &str = "--live";
     pub const ALL_BLOCKS: &str = "--all-blocks";
 }
@@ -134,6 +135,9 @@ pub struct ReadArgs<'a> {
     pub out: Option<&'a std::path::Path>,
     pub backup_dir: Option<&'a std::path::Path>,
     pub force: bool,
+    /// How the read runs: `plan` (the default), `radio-started` or `grown`. The CLI refuses another text as a usage
+    /// error, which this binding raises as its request error.
+    pub mode: Option<&'a str>,
 }
 
 fn text<'a>(py: Python<'_>, p: &'a std::path::Path, what: &str) -> PyResult<&'a str> {
@@ -170,6 +174,9 @@ pub fn read_with<'py>(
     }
     if a.force {
         tail.push(opt::FORCE.into());
+    }
+    if let Some(m) = a.mode {
+        tail.push(format!("{}={m}", opt::MODE));
     }
     let ran = execute(py, tail, io)?;
     one(py, ran)
@@ -261,7 +268,8 @@ pub fn ports(py: Python<'_>, include_all: bool) -> PyResult<Bound<'_, PyAny>> {
 /// Read the radio `radio` (model `model`) into the file `out`; its backup goes to `backup_dir` or the product's
 /// default folder.
 #[pyfunction]
-#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn read<'py>(
     py: Python<'py>,
     radio: &str,
@@ -270,6 +278,7 @@ pub fn read<'py>(
     out: Option<PathBuf>,
     backup_dir: Option<PathBuf>,
     force: bool,
+    mode: Option<&str>,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let args = ReadArgs {
@@ -279,6 +288,7 @@ pub fn read<'py>(
             out: out.as_deref(),
             backup_dir: backup_dir.as_deref(),
             force,
+            mode,
         };
         read_with(py, &mut RadioIo::system(), &args)
     })

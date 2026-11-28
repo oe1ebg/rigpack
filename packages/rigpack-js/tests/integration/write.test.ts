@@ -99,7 +99,9 @@ const imageOf = (pack: string, scenario: string): Uint8Array =>
 
 // the JS API has no rate change and no rate search (as in radio.test.ts), so those scenarios do not apply
 const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none']);
-const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name));
+// the grown reads are read scenarios of the grown mode: a write never runs them
+const GROWN = new Set(['grown_read', 'grown_read_over_max']);
+const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
 const REFUSED = new Set(['gate-refused', 'model-mismatch', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);

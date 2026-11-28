@@ -190,7 +190,7 @@ fn ports(
 
 /// `read` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn read<'py>(
     py: Python<'py>,
@@ -200,6 +200,7 @@ fn read<'py>(
     out: Option<PathBuf>,
     backup_dir: Option<PathBuf>,
     force: bool,
+    mode: Option<&str>,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -212,6 +213,7 @@ fn read<'py>(
         out: out.as_deref(),
         backup_dir: backup_dir.as_deref(),
         force,
+        mode,
     };
     let r = rigpack_py::guard(py, || read_with(py, &mut rig.io(), &args));
     rig.finish(py, r)

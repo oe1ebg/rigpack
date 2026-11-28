@@ -1241,6 +1241,47 @@ def d_gone():
     return rec
 
 
+# the grown reads of the driver (schema 0.3.6, ADR 0032): the header's size field is at offset 18, 4 bytes, little endian
+GROWN_TOTAL = 100          # made up: a total inside the limits (64 to 172) and below the plan's 172 bytes
+GROWN_OVER_MAX = 4096      # made up: a total above the maximum of the limits
+
+
+def d_grown(image, total):
+    """The grown read of a radio whose header declares `total`: enter, ident, the blocks of the grown plan, leave. A total
+    outside the limits stops the run after the first block read: nothing else is sent."""
+    rec = Recorder()
+    declared = edit(image, 18, struct.pack('<I', total))
+    if 64 <= total <= IMAGE_SIZE:
+        sized_events(rec, declared, total, [None])
+        rec.send(message(LEAVE, NORMAL))
+        rec.recv(answer(LEAVE))
+    else:
+        head_events(rec, declared)
+        rec.send(message(READ, NORMAL, 0, 64))
+        rec.recv(answer(READ, struct.pack('>HH', 0, 64) + declared[:64]))
+    return rec
+
+
+def grown_fixtures():
+    """-> {'<scenario>/01-read.json': transcript} of the grown read scenarios of the driver."""
+    normal = radio_images()[0]
+    f_normal = 'toypacket/proto/radio_normal.tpimg'
+    out = {}
+    for name, text, total, expect in (
+            ('grown_read', 'A grown read of a radio whose header declares a made-up total of %d bytes, inside the '
+             'limits and below the plan size of %d: the blocks of the grown plan are read, then leave.'
+             % (GROWN_TOTAL, IMAGE_SIZE), GROWN_TOTAL, 'ok'),
+            ('grown_read_over_max', 'A grown read of a radio whose header declares %d bytes, above the maximum of '
+             'the limits: the run ends after the first block read, nothing else is sent and nothing is saved.'
+             % GROWN_OVER_MAX, GROWN_OVER_MAX, 'machine-failed')):
+        driver = {'scenario': name, 'session': 'read', 'path': 'read', 'image': f_normal, 'expect': expect,
+                  'corrupt_at': None, 'mode': 'grown', 'total': total}
+        out['%s/01-read.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: read.' % text,
+            'events': d_grown(normal, total).events, 'driver': driver}
+    return out
+
+
 def driver_fixtures():
     """-> {'<scenario>/<NN>-<session>.json': transcript} of the driver scenarios."""
     normal, edited, maint, _ = radio_images()
@@ -1281,6 +1322,7 @@ def driver_fixtures():
                 'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
                 'events': rec.events, 'driver': driver,
             }
+    out.update(grown_fixtures())
     return out
 
 

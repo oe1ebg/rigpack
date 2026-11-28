@@ -51,7 +51,7 @@
 use std::path::PathBuf;
 
 use rigpack_proto::{
-    DriverPack, GatedFrame, GatedVendorRequest, Identity, Machine, Millis, VendorRequest,
+    DriverPack, GatedFrame, GatedVendorRequest, Identity, Machine, Millis, ReadMode, VendorRequest,
 };
 use serde_json::Value;
 
@@ -304,11 +304,21 @@ pub fn read<P: DriverPack + 'static>(
     options: &DriverOptions,
     identity: &Identity,
 ) -> Core<'static, ReadImage> {
+    read_with::<P>(options, identity, ReadMode::Plan)
+}
+
+/// [`read`] in a read mode ([`super::Driver::read_with`]).
+pub fn read_with<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
     Core::new(flow::read(
         Driver::<P>::fns(),
         options.clone(),
         identity.clone(),
         None,
+        mode,
     ))
 }
 
@@ -317,10 +327,20 @@ pub fn read_packets<P: DriverPack + 'static>(
     options: &DriverOptions,
     identity: &Identity,
 ) -> Core<'static, ReadImage> {
+    read_packets_with::<P>(options, identity, ReadMode::Plan)
+}
+
+/// [`read_with`] over packet links.
+pub fn read_packets_with<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
     Core::new(flow::read_packets(
         Driver::<P>::fns(),
         options.clone(),
         identity.clone(),
+        mode,
     ))
 }
 

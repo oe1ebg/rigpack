@@ -7,6 +7,9 @@
 //!   only an [`ApprovedImage`]. The only way to one is `ImagePolicy::<TpGate>::load()?.approve(backup, image)`: a
 //!   change outside the writable ranges, in a preserved part or in a record the backup marks as radio-owned is
 //!   refused there, before any machine or frame exists.
+//! * The grown identity ([`grown_identity`], ADR 0032) is the identity of an image whose length the header declares
+//!   within the limits of `read_growth`; the growing read machine is [`crate::proto::read_sized`]. The plan identity
+//!   keeps its size rule, so a write of a shortened image is refused.
 //! * The gate session targets the identity's model and carries two static session bounds: `image_length`, the size of
 //!   the image, and `transfer_length`, the worst-case size of its compressed stream. A write run narrows
 //!   `transfer_length` to the announced length: [`announced`] reads it from the announce frame, and the driver
@@ -25,7 +28,8 @@ use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, identify, protocol, read_image, write_image, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
+    cmd, identify, protocol, read_image, read_sized, write_image, IMAGE_LENGTH, SELECTOR, SYNC,
+    TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -62,6 +66,37 @@ pub fn identity(image: &[u8]) -> Option<Identity> {
         model: model.to_string(),
         firmware: firmware.trim_end().to_string(),
         size: image_size(),
+    })
+}
+
+/// The identity of a grown image (schema 0.3.6, ADR 0032): the magic, a listed model code, a length inside the limits of
+/// `read_growth` and a header size field equal to that length. Its size is the length. For the image of the plan's size
+/// it equals [`identity`]. An image of another length that the header does not declare, or outside the limits, has none.
+pub fn grown_identity(image: &[u8]) -> Option<Identity> {
+    let growth = protocol().block_plan().ok()?.growth?;
+    let len = image.len();
+    if !image.starts_with(IMAGE_MAGIC) || !(growth.min_size..=growth.max_size).contains(&len) {
+        return None;
+    }
+    let f = tp_spec().field("tp.header.total_size")?;
+    let declared = image.get(f.offset..f.offset + f.size)?;
+    if declared
+        .iter()
+        .rev()
+        .fold(0usize, |a, &b| (a << 8) | usize::from(b))
+        != len
+    {
+        return None;
+    }
+    let model = header_text(image, "tp.header.model_code")?;
+    if tp_spec().model_status(model) == ModelStatus::Unknown {
+        return None;
+    }
+    let firmware = header_text(image, "tp.header.firmware")?;
+    Some(Identity {
+        model: model.to_string(),
+        firmware: firmware.trim_end().to_string(),
+        size: len,
     })
 }
 
@@ -135,6 +170,14 @@ impl DriverPack for TpGate {
 
     fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         read_image().map(|m| Box::new(m) as _)
+    }
+
+    fn growing_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        read_sized().map(|m| Box::new(m) as _)
+    }
+
+    fn grown_identity(image: &[u8]) -> Option<Identity> {
+        grown_identity(image)
     }
 
     fn write_machine(

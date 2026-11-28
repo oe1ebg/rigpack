@@ -557,7 +557,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.9");
+        assert_eq!(spec["schema_version"], "0.3.10");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -2032,5 +2032,227 @@ mod timing {
         assert_eq!(echo.answer(&ident), Some(a.clone()));
         assert_eq!(echo.take_copies(), vec![a.clone(), a]);
         assert!(echo.take_copies().is_empty());
+    }
+}
+
+// ------------------------------------------------------------------------- radio-started read (schema 0.3.10, P25)
+
+mod radio_started {
+    use rigpack_proto::{
+        Action, Block, DriverPack, Gate, GatePath, Machine, Millis, Outcome, ReadMode, Reason,
+        Refusal, SequenceKind, Session,
+    };
+
+    use super::blank;
+    use crate::driver::identity;
+    use crate::fake_radio::FakeRadio;
+    use crate::gate::TcGate;
+    use crate::proto::{clone_read_radio_started, protocol, TcHooks, BLOCK_ACK, IMAGE_LENGTH};
+
+    /// A link that hands the session what the radio sends by itself at open, then answers each frame.
+    struct Link<'a> {
+        radio: &'a mut FakeRadio,
+        now: Millis,
+        pending: Option<Vec<u8>>,
+        sent: Vec<(GatePath, String, Vec<u8>)>,
+    }
+
+    impl rigpack_io::SessionLink for Link<'_> {
+        fn send(&mut self, frame: rigpack_proto::GatedFrame) -> Result<(), rigpack_io::IoError> {
+            self.sent.push((
+                frame.path(),
+                frame.entry().to_string(),
+                frame.bytes().to_vec(),
+            ));
+            self.pending = self.radio.answer(frame.bytes());
+            Ok(())
+        }
+        fn recv(&mut self, deadline: Millis) -> Result<Vec<u8>, rigpack_io::IoError> {
+            match self.pending.take() {
+                Some(a) => {
+                    self.now += 1;
+                    Ok(a)
+                }
+                None => {
+                    self.now = self.now.max(deadline);
+                    Err(rigpack_io::IoError::Timeout)
+                }
+            }
+        }
+        fn now(&self) -> Millis {
+            self.now
+        }
+        fn apply(&mut self, _control: rigpack_io::Control) -> Result<(), rigpack_io::IoError> {
+            Ok(())
+        }
+    }
+
+    struct NoWait;
+
+    impl rigpack_io::Clock for NoWait {
+        fn sleep(&mut self, _ms: Millis) {}
+    }
+
+    fn link(radio: &mut FakeRadio) -> Link<'_> {
+        let open = radio.open_bytes();
+        Link {
+            radio,
+            now: 0,
+            pending: Some(open).filter(|o| !o.is_empty()),
+            sent: Vec::new(),
+        }
+    }
+
+    /// What a session ended with, the frames its link saw (path, entry, bytes) and the clock at the end.
+    type Ran = (
+        rigpack_io::SessionEnd,
+        Vec<(GatePath, String, Vec<u8>)>,
+        Millis,
+    );
+
+    fn run(radio: &mut FakeRadio) -> Ran {
+        use rigpack_io::{run_session, SessionPath};
+        let backup = blank(b"TC1A");
+        let id = TcGate::identity(&backup).unwrap();
+        let mut l = link(radio);
+        let mut m = TcGate::radio_started_machine(&id).unwrap();
+        let end =
+            run_session::<TcGate>("read", SessionPath::Read, &id, &mut *m, &mut l, &mut NoWait)
+                .unwrap();
+        (end, l.sent, l.now)
+    }
+
+    #[test]
+    fn the_sequence_loads_with_hints_and_made_up_values() {
+        let q = protocol()
+            .sequence("clone_read_radio_started", SequenceKind::RadioStartedClone)
+            .unwrap();
+        assert!(!q.hints.is_empty());
+        assert_eq!(TcGate::radio_started_hints(), q.hints);
+        let d = q.radio_started.as_ref().unwrap();
+        assert_eq!(
+            (d.first_frame_ms, d.data_step.as_str()),
+            (30000, "read_block")
+        );
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
+        let seq = spec["sequences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == "clone_read_radio_started")
+            .unwrap();
+        assert_eq!(seq["evidence"], "?");
+        assert_eq!(seq["radio_started"]["evidence"], "?");
+        assert!(seq["radio_started"]["doc"]
+            .as_str()
+            .unwrap()
+            .contains("Made-up"));
+    }
+
+    #[test]
+    fn the_radio_started_machine_reads_the_image_and_acknowledges_every_block_on_the_read_path() {
+        let image = blank(b"TC1A");
+        let mut radio = FakeRadio::new(image.clone()).starts_send();
+        let (end, sent, _) = run(&mut radio);
+        assert_eq!(end.outcome, Ok(Outcome::Image(image)));
+        let plan = protocol().block_plan().unwrap();
+        assert_eq!(sent.len(), plan.read.len());
+        assert!(sent
+            .iter()
+            .all(|(p, e, _)| *p == GatePath::Read && e == "rd_block_ack"));
+        for (b, (_, _, f)) in plan.read.iter().zip(&sent) {
+            assert_eq!(
+                f,
+                &rigpack_proto::RadioStartedHooks::acknowledgement(&TcHooks, b)
+            );
+            assert_eq!(f[0], BLOCK_ACK);
+        }
+        assert_eq!(radio.blocks_sent(), plan.read.len());
+    }
+
+    #[test]
+    fn a_radio_that_never_starts_ends_with_a_timeout_after_first_frame_ms_and_nothing_is_sent() {
+        let mut radio = FakeRadio::new(blank(b"TC1A")).never_starts();
+        let (end, sent, now) = run(&mut radio);
+        let f = end.outcome.unwrap_err();
+        assert_eq!(f.reason, Reason::Timeout);
+        assert!(sent.is_empty());
+        assert!(now <= 30000 + 1, "{now}");
+    }
+
+    #[test]
+    fn the_default_radio_sends_nothing_unprompted_and_the_starting_radio_waits_for_the_acknowledgement(
+    ) {
+        let mut plain = FakeRadio::new(blank(b"TC1A"));
+        assert!(plain.open_bytes().is_empty());
+        let mut radio = FakeRadio::new(blank(b"TC1A")).starts_send();
+        let first = radio.open_bytes();
+        assert_eq!(first[0], 0x41);
+        assert!(radio.open_bytes().is_empty());
+        assert_eq!(radio.blocks_sent(), 1);
+        // no acknowledgement: nothing more; a wrong one too
+        assert_eq!(radio.answer(b"TC?\r\n").map(|a| a[0]), Some(b'T'));
+        assert_eq!(radio.blocks_sent(), 1);
+        let plan = protocol().block_plan().unwrap();
+        let ack = rigpack_proto::RadioStartedHooks::acknowledgement(&TcHooks, &plan.read[0]);
+        let second = radio.answer(&ack).unwrap();
+        let b1 = plan.read[1];
+        assert_eq!(second, {
+            let img = blank(b"TC1A");
+            let (a, n) = (b1.address as usize, b1.length);
+            let mut d = vec![0x41, (a >> 8) as u8, a as u8, (n >> 8) as u8, n as u8];
+            d.extend_from_slice(&img[a..a + n]);
+            d.push(crate::proto::checksum(&d));
+            d
+        });
+        // a reopened line starts the send again
+        assert!(radio.reopen());
+        assert_eq!(radio.open_bytes()[0], 0x41);
+    }
+
+    #[test]
+    fn the_acknowledgement_is_a_read_path_frame_and_no_write_set_entry_admits_it() {
+        let size = protocol().block_plan().unwrap().image_size as u64;
+        let session = Session {
+            opt_ins: &[],
+            target: None,
+            bounds: &[(IMAGE_LENGTH, size)],
+        };
+        let read = Gate::<TcGate>::new(GatePath::Read, &session).unwrap();
+        let write = Gate::<TcGate>::new(GatePath::Write, &session).unwrap();
+        let plan = protocol().block_plan().unwrap();
+        for b in &plan.read {
+            let ack = rigpack_proto::RadioStartedHooks::acknowledgement(&TcHooks, b);
+            assert_eq!(read.check(&ack).unwrap().entry(), "rd_block_ack");
+            // the write path admits the read path's entries too, but through no write_set entry
+            assert_eq!(write.check(&ack).unwrap().entry(), "rd_block_ack");
+        }
+        let mut bad = rigpack_proto::RadioStartedHooks::acknowledgement(
+            &TcHooks,
+            &Block {
+                address: 0,
+                length: 1,
+            },
+        );
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(matches!(
+            read.check(&bad),
+            Err(Refusal::NotAdmitted { .. }) | Err(_)
+        ));
+    }
+
+    #[test]
+    fn the_machine_and_the_identity_of_its_image_agree() {
+        let image = blank(b"TC1A");
+        let id = identity(&image).unwrap();
+        let mut m = clone_read_radio_started().unwrap();
+        let start = m.start(0);
+        assert!(!start.iter().any(|a| matches!(a, Action::Send(_))));
+        assert_eq!(
+            ReadMode::parse("radio-started"),
+            Some(ReadMode::RadioStarted)
+        );
+        assert_eq!(id.model, "TC1A");
     }
 }
