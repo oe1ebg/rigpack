@@ -995,6 +995,94 @@ def timing_fixtures(images):
     return out
 
 
+# ---- the generation scenarios (conformance/toyclone/generation/, SPEC R8, R10, capability P29, schema 0.3.11)
+# Made-up radios of the two protocol generations of toyclone and the variant query of the identify exchange. Generation 1
+# is the command set the kit has always spoken (firmware below 2.00); generation 2 starts at 2.00 with its own ident
+# request TC2? (answered TCOK2 <model> <firmware>) and its own end frame TC2END. The minimum firmware is 0.90. The
+# identify exchange asks TCVAR? of a TC1B only: the declared error reply TCVAR ERR 7 means the sub-model TC1C. Each
+# transcript is what one session sees; the scenarios that end below the minimum show the sessions that are refused.
+GENERATION_SCHEMA_VERSION = '0.1.1'
+GENERATION_MINIMUM = '0.90'
+IDENT_G2_REQ, END_G2_REQ = b'TC2?\r\n', b'TC2END\r\n'
+VARIANT_REQ, VARIANT_ERR = b'TCVAR?\r\n', b'TCVAR ERR 7\r\n'
+FIRMWARE_AT = 8        # the firmware field of the image header: offset and size
+FIRMWARE_SIZE = 8
+
+
+def g2_ident_answer(model, firmware):
+    return ('TCOK2 %s %s\r\n' % (model, firmware)).encode()
+
+
+def with_firmware(data, firmware):
+    out = bytearray(data)
+    out[FIRMWARE_AT:FIRMWARE_AT + FIRMWARE_SIZE] = ascii_field(firmware, FIRMWARE_SIZE, 0x20)
+    return bytes(out)
+
+
+def generation_fixtures(images):
+    """-> {'<scenario>.json': transcript} of the generation scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    b_basic = image_bytes(images['image_b_basic'])
+    out = {}
+
+    def doc(name, description, rec, **info):
+        info.update(scenario=name)
+        return {'schema_version': GENERATION_SCHEMA_VERSION, 'description': description, 'events': rec.events,
+                'generation': info}
+
+    def identify(model, firmware, query=None):
+        rec = d_session()
+        rec.send(IDENT_REQ)
+        rec.recv(g2_ident_answer(model, firmware))
+        if query is not None:
+            rec.send(VARIANT_REQ)
+            rec.recv(query)
+        return rec
+
+    def read_g2(radio):
+        rec = d_read(radio)
+        for e in rec.events:
+            if e.get('send') == IDENT_REQ.hex():
+                e['send'] = IDENT_G2_REQ.hex()
+            if e.get('recv') == IDENT_ANS.hex():
+                e['recv'] = g2_ident_answer('TC1A', FIRMWARE_G2).hex()
+        return rec
+
+    FIRMWARE_G2 = '2.10'
+    image = 'toyclone/files/image_a_basic.tcimg'
+    f_edit = 'toyclone/files/image_a_edit.tcimg'
+    g1 = {'model': 'TC1A', 'firmware': '1.01', 'size': len(basic)}
+    g2 = dict(g1, firmware=FIRMWARE_G2)
+    out['read_g1.json'] = doc(
+        'read_g1', 'A clone read of a generation 1 radio (firmware 1.01): the ident TC?, answered TCOK TC1A, and the '
+        'block frames; no frame of generation 2.', d_read(basic), image=image, firmware='1.01', identity=g1,
+        expect='ok')
+    out['read_g2.json'] = doc(
+        'read_g2', 'A clone read of a generation 2 radio (firmware %s): its own ident TC2?, answered TCOK2 TC1A %s, '
+        'and the block frames.' % (FIRMWARE_G2, FIRMWARE_G2), read_g2(with_firmware(basic, FIRMWARE_G2)), image=image,
+        firmware=FIRMWARE_G2, identity=g2, expect='ok')
+    out['identify_g2.json'] = doc(
+        'identify_g2', 'An identity read of a generation 2 radio: the ident TC?, answered TCOK2 TC1A %s, which names '
+        'the firmware; TC1A has no variant query.' % FIRMWARE_G2, identify('TC1A', FIRMWARE_G2), image=image,
+        identity=g2, expect='ok')
+    out['identify_variant.json'] = doc(
+        'identify_variant', 'An identity read of a TC1B: the ident, then the variant query TCVAR?, answered with the '
+        'declared error reply TCVAR ERR 7, which selects the sub-model TC1C.',
+        identify('TC1B', FIRMWARE_G2, VARIANT_ERR), image='toyclone/files/image_b_basic.tcimg',
+        identity={'model': 'TC1C', 'firmware': FIRMWARE_G2, 'size': len(b_basic)}, expect='ok')
+    low = '0.50'
+    out['identify_below_minimum.json'] = doc(
+        'identify_below_minimum', 'An identity read of a radio whose answer names the firmware %s, below the minimum '
+        '%s: refused with firmware-below-minimum.' % (low, GENERATION_MINIMUM), identify('TC1A', low), image=image,
+        identity=dict(g1, firmware=low), expect='firmware-below-minimum', minimum=GENERATION_MINIMUM)
+    out['write_below_minimum.json'] = doc(
+        'write_below_minimum', 'A live write of image_a_edit to a radio whose backup holds the firmware %s, below the '
+        'minimum %s: the backup read ends the session and nothing is written, so no write-path frame is sent.'
+        % (low, GENERATION_MINIMUM), d_read(with_firmware(basic, low)), image=image, edit=f_edit, firmware=low,
+        identity=dict(g1, firmware=low), expect='firmware-below-minimum', minimum=GENERATION_MINIMUM)
+    return out
+
+
 # ---- the differential gate corpus (conformance/toyclone/gate/corpus.json, ADR 0012)
 # Frames are built from the protocol facts above and the made-up live commands; the decisions come from the reference
 # twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus (crates/rigpack-proto/tests/integration).
@@ -1696,6 +1784,8 @@ def build_fixtures():
         put_json('toyclone/purge/' + rel, doc)
     for rel, doc in timing_fixtures(images).items():
         put_json('toyclone/timing/' + rel, doc)
+    for rel, doc in generation_fixtures(images).items():
+        put_json('toyclone/generation/' + rel, doc)
     for rel, doc in radio_started_fixtures(images).items():
         put_json('toyclone/radio_started/' + rel, doc)
     files.update(edit_cases(images))

@@ -1,12 +1,14 @@
 //! Live get and live set through the driver (SPEC G3, R10, ADR 0017): the single items of a pack's protocol, on the
 //! session core ([`super::step`]), behind the gate of [`super::pack_gate`].
 //!
-//! [`get`] reads live items on the read path: the pack id, the keys, the pack's live-get machine, one line, one
-//! read-path session. It needs no live flag and no backup directory, builds no write-path gate and saves nothing.
+//! [`get`] reads live items on the read path: the pack id, a given firmware below the pack's declared minimum
+//! (`firmware-below-minimum`), the keys, the pack's live-get machine, one line, one read-path session. It needs no
+//! live flag and no backup directory, builds no write-path gate and saves nothing.
 //!
 //! [`set`] keeps this rule order:
 //!
-//! 1. the pack id (`pack`);
+//! 1. the pack id (`pack`), then a given firmware below the pack's declared minimum, or not known while the pack
+//!    declares one (`firmware-below-minimum`), before anything is opened;
 //! 2. the keys: an empty request or a key twice is `live-keys`, before any machine factory and before anything is
 //!    opened;
 //! 3. the machine factories (a key the pack does not list or a value its hooks cannot encode is `pack`), then the dry
@@ -14,8 +16,8 @@
 //! 4. the live flag and an existing backup directory (`backup-dir-missing`);
 //! 5. the pre-flight gate: each pair on its own, its set machine started and its first action batch gated with the
 //!    write-path gate, before any line opens (`gate-refused`); the gated frames are dropped and never reach a link;
-//! 6. a full backup on its own read-path session, checked in the order `backup-unknown`, `model-mismatch`,
-//!    `firmware-mismatch`, `size-mismatch`;
+//! 6. a full backup on its own read-path session, checked in the order `backup-unknown`, `firmware-below-minimum`,
+//!    `model-mismatch`, `firmware-mismatch`, `size-mismatch`;
 //! 7. the backup is saved under the backup rules (`backup-exists-different`);
 //! 8. the old values of the keys, on a read-path live-get session;
 //! 9. the live record `<id>-live-<sha256 of the record>.json` (pack id, model, firmware, the backup's SHA-256, the old

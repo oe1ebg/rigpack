@@ -5,6 +5,7 @@ mod clone;
 mod explain;
 mod framer;
 mod gate;
+mod generation;
 mod growing_read;
 mod link;
 mod live;

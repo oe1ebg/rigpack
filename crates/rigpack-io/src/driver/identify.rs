@@ -13,6 +13,7 @@
 //!    disconnect rules and the read-path `SaveBackup` rule (`backup-digest`) apply unchanged.
 //! 6. A `Failed` ends the identify with `machine-failed`, session `identify`. A `Done` whose outcome is not an
 //!    identity is a `pack` error.
+//! 7. An identity whose firmware is below the pack's declared minimum is `firmware-below-minimum`.
 //!
 //! The identify takes no session, opt-in, allowlist or target from its caller, needs no live flag and no backup
 //! directory, builds no write-path gate, never calls the write factory, the image policy or the live factories, and

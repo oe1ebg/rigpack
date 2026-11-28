@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use rigpack_proto::{
-    AnswerError, ApprovedImage, Block, BlockClone, BlockHooks, ItemDef, ItemHooks, LiveMemory,
-    ProtoError, Protocol, RadioStarted, RadioStartedHooks,
+    AnswerError, ApprovedImage, Block, BlockClone, BlockHooks, Identify, IdentifyHooks, ItemDef,
+    ItemHooks, LiveMemory, ProtoError, Protocol, RadioStarted, RadioStartedHooks,
 };
 
 use crate::toyclone_spec;
@@ -256,3 +256,108 @@ pub fn live_set_paced(pairs: &[(&str, Value)]) -> Result<LiveMemory<TcHooks>, Pr
 
 /// The session bound every toyclone driver session carries: the image size of the block plan caps block addresses.
 pub const IMAGE_LENGTH: &str = "image_length";
+
+/// The ident request of generation 2 (made up).
+pub const IDENT_G2: &[u8] = b"TC2?\r\n";
+/// The end frame of a generation 2 write (made up).
+pub const END_G2: &[u8] = b"TC2END\r\n";
+/// The variant query of the identify exchange (made up).
+pub const VARIANT_QUERY: &[u8] = b"TCVAR?\r\n";
+/// The normal answer to the variant query (made up).
+pub const VARIANT_NORMAL: &[u8] = b"TCVAR OK\r\n";
+/// The declared error reply to the variant query: the radio is the sub-model `TC1C` (made up).
+pub const VARIANT_ERROR: &[u8] = b"TCVAR ERR 7\r\n";
+
+/// The model and the firmware that a generation 2 ident answer `TCOK2 <model> <firmware>` names.
+pub fn parse_ident_g2(answer: &[u8]) -> Option<(String, String)> {
+    let text = std::str::from_utf8(answer).ok()?.strip_suffix("\r\n")?;
+    let mut words = text.strip_prefix("TCOK2 ")?.split(' ');
+    let (model, firmware) = (words.next()?, words.next()?);
+    let known = toyclone_spec().info.models.iter().any(|m| m.code == model);
+    (known && words.next().is_none() && !firmware.is_empty())
+        .then(|| (model.to_string(), firmware.to_string()))
+}
+
+/// The hooks of the generation 2 protocol: its own ident request and end frame; the block frames are those of
+/// [`TcHooks`].
+pub struct Tc2Hooks;
+
+impl BlockHooks for Tc2Hooks {
+    fn ident_request(&self) -> Vec<u8> {
+        IDENT_G2.to_vec()
+    }
+
+    fn check_ident(&self, answer: &[u8]) -> Result<(), AnswerError> {
+        parse_ident_g2(answer)
+            .map(|_| ())
+            .ok_or(AnswerError::Unexpected)
+    }
+
+    fn read_request(&self, block: &Block) -> Vec<u8> {
+        TcHooks.read_request(block)
+    }
+
+    fn read_answer(&self, block: &Block, answer: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcHooks.read_answer(block, answer)
+    }
+
+    fn write_frame(&self, block: &Block, data: &[u8]) -> Vec<u8> {
+        TcHooks.write_frame(block, data)
+    }
+
+    fn check_write_ack(&self, block: &Block, answer: &[u8]) -> Result<(), AnswerError> {
+        TcHooks.check_write_ack(block, answer)
+    }
+
+    fn end_frame(&self) -> Option<Vec<u8>> {
+        Some(END_G2.to_vec())
+    }
+
+    fn check_end(&self, answer: &[u8]) -> Result<(), AnswerError> {
+        TcHooks.check_end(answer)
+    }
+}
+
+/// A clone read of generation 2 (the `clone_read_g2` sequence). Its values are made up.
+pub fn clone_read_g2() -> Result<BlockClone<Tc2Hooks>, ProtoError> {
+    BlockClone::read(protocol(), "clone_read_g2", Tc2Hooks)
+}
+
+/// A clone write of generation 2 (the `clone_write_g2` sequence) of an approved image.
+pub fn clone_write_g2(image: ApprovedImage) -> Result<BlockClone<Tc2Hooks>, ProtoError> {
+    BlockClone::write(protocol(), "clone_write_g2", Tc2Hooks, image)
+}
+
+/// The hooks of the identify exchange: the ident `TC?`, answered `TCOK TC1A` (generation 1, no firmware) or
+/// `TCOK2 <model> <firmware>`, and the variant query.
+pub struct TcIdentify;
+
+impl IdentifyHooks for TcIdentify {
+    fn ident_request(&self) -> Vec<u8> {
+        BlockHooks::ident_request(&TcHooks)
+    }
+
+    fn check_ident(&self, answer: &[u8]) -> Result<(String, String), AnswerError> {
+        if BlockHooks::check_ident(&TcHooks, answer).is_ok() {
+            return Ok((IDENT_MODEL.to_string(), String::new()));
+        }
+        parse_ident_g2(answer).ok_or(AnswerError::Unexpected)
+    }
+
+    fn size_of(&self, model: &str) -> usize {
+        crate::driver::expected_identity(model).map_or(0, |i| i.size)
+    }
+
+    fn query_request(&self) -> Vec<u8> {
+        VARIANT_QUERY.to_vec()
+    }
+
+    fn normal_answer(&self, answer: &[u8]) -> bool {
+        answer == VARIANT_NORMAL
+    }
+}
+
+/// The identify machine: the ident, then the variant query for the models the protocol declares.
+pub fn identify_machine() -> Result<Identify<TcIdentify>, ProtoError> {
+    Identify::new(protocol(), TcIdentify)
+}

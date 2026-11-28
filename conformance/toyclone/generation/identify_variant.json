@@ -1,0 +1,39 @@
+{
+ "description": "An identity read of a TC1B: the ident, then the variant query TCVAR?, answered with the declared error reply TCVAR ERR 7, which selects the sub-model TC1C.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "at": 5,
+   "recv": "54434f4b32205443314220322e31300d0a"
+  },
+  {
+   "send": "54435641523f0d0a"
+  },
+  {
+   "at": 10,
+   "recv": "54435641522045525220370d0a"
+  }
+ ],
+ "generation": {
+  "expect": "ok",
+  "identity": {
+   "firmware": "2.10",
+   "model": "TC1C",
+   "size": 3334
+  },
+  "image": "toyclone/files/image_b_basic.tcimg",
+  "scenario": "identify_variant"
+ },
+ "schema_version": "0.1.1"
+}

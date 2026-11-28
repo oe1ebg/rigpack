@@ -159,8 +159,13 @@ pub fn error_json(e: &DriverError) -> Value {
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
         "readback-mismatch" | "live-readback-mismatch" => 3,
-        "gate-refused" | "model-mismatch" | "firmware-mismatch" | "size-mismatch"
-        | "policy-refused" | "image-size-plan" => 4,
+        "gate-refused"
+        | "model-mismatch"
+        | "firmware-mismatch"
+        | "firmware-below-minimum"
+        | "size-mismatch"
+        | "policy-refused"
+        | "image-size-plan" => 4,
         _ => 1,
     }
 }
@@ -178,6 +183,7 @@ mod exit_tests {
             "gate-refused",
             "model-mismatch",
             "firmware-mismatch",
+            "firmware-below-minimum",
             "size-mismatch",
             "policy-refused",
             "image-size-plan",

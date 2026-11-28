@@ -13,6 +13,7 @@ mod capture_import;
 pub(crate) mod doubles;
 mod driver;
 mod fake;
+mod generation;
 mod hex;
 mod packet_stream;
 mod purge;

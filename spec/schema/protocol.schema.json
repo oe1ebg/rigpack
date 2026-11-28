@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.10",
+  "x-schema-version": "0.3.11",
   "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset), and (0.3.9, capability P23 and P24) the optional sequence timing (a first-answer wait, answer timeouts scaled to the time on the line, pauses before the end frame and between live sets) and retry (a bounded block-read retry in a read run and a bounded acceptance of a repeated start answer), and (0.3.10, capability P25) the sequence kind radio_started_clone with its radio_started object (the bound of the wait for the radio's first frame). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
@@ -126,6 +126,19 @@
     },
     "rate_change": {
       "$ref": "#/$defs/rate_change"
+    },
+    "minimum_firmware": {
+      "$ref": "#/$defs/minimum_firmware"
+    },
+    "generations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/generation"
+      }
+    },
+    "variant_query": {
+      "$ref": "#/$defs/variant_query"
     }
   },
   "$defs": {
@@ -1784,6 +1797,145 @@
         "rate": {
           "type": "integer",
           "minimum": 1
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "minimum_firmware": {
+      "description": "Schema 0.3.11. The lowest firmware a session may run against: dot-separated unsigned decimal components, compared numerically, a missing component counting as 0. A known firmware below it is refused (firmware-below-minimum) before any write-path frame. The loader checks that the version parses.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "generation": {
+      "description": "Schema 0.3.11. A protocol generation: the command set of the radios whose firmware is at or above `threshold` and below the next generation's threshold. `sequences` lists the sequences (keys of `sequences`) that make up the command set. The gate rules of a generation are its entries whose targets only that generation's sessions carry (the pack's session derives the target from the identity); a generation adds no gate rule of its own.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "threshold",
+        "sequences",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "threshold": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequences": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/key"
+          }
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        },
+        "doc": {
+          "type": "string"
+        }
+      }
+    },
+    "variant_query": {
+      "description": "Schema 0.3.11. A query that the identify exchange sends after the identity answer, for the listed models only. `entry` is the id of a read_allowlist entry that admits the query frame (no write_set entry may admit it). `step` is the step the query runs in. A reply listed in `error_replies` (the whole frame, hex) selects its `variant`, a model code of the pack; the normal answer keeps the model; any other reply ends the run with a failure.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry",
+        "models",
+        "step",
+        "error_replies",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "entry": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "error_replies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reply",
+              "variant"
+            ],
+            "properties": {
+              "reply": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{2})+$"
+              },
+              "variant": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         },
         "evidence": {
           "$ref": "common.schema.json#/$defs/evidence"

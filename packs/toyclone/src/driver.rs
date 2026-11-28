@@ -12,23 +12,27 @@
 //! * The live machines are the `live_get` and `live_set` sequences ([`crate::proto::live_get`], [`crate::proto::live_set`],
 //!   ADR 0017).
 //! * The probe machine of the rate search is [`crate::proto::probe`] (the ident of the `probe` sequence).
-//! * The identify machine (ADR 0023) runs that same ident and nothing else: a block read names the session bound
-//!   `image_length`, which the empty session of an identify lacks, so its gate would refuse it. The ident answer names
-//!   the model only, so the identity has the model, the firmware `""` (unknown) and the size of the model's layout.
+//! * The identify machine (ADR 0023) runs the ident and the variant query and nothing else: a block read names the
+//!   session bound `image_length`, which the empty session of an identify lacks, so its gate would refuse it. The
+//!   generation 1 ident answer names the model only, so the identity has the model, the firmware `""` (unknown) and the
+//!   size of the model's layout; the generation 2 answer names the firmware too.
+//! * Two generations (schema 0.3.11, capability P29): firmware from 2.00 on is generation 2, which has its own ident
+//!   request and end frame (the `clone_read_g2` and `clone_write_g2` sequences). The generation of an identity picks the
+//!   machines and the gate target: the model code in generation 1, the model code and `/2` in generation 2. The entries
+//!   of `protocol.json` that carry such targets are the only rules of a generation. The minimum firmware is 0.90.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use rigpack_proto::{
-    Action, ApprovedImage, DriverPack, Identity, Machine, Millis, Outcome, ProtoError,
-    SequenceKind, Session,
+    ApprovedImage, Choice, DriverPack, Identity, Machine, ProtoError, SequenceKind, Session,
 };
 use rigpack_spec::Region;
 
 use crate::gate::TcGate;
 use crate::proto::{
-    clone_read, clone_read_radio_started, clone_write, live_get, live_set, probe, protocol,
-    IDENT_MODEL, IMAGE_LENGTH,
+    clone_read, clone_read_g2, clone_read_radio_started, clone_write, clone_write_g2,
+    identify_machine, live_get, live_set, probe, protocol, IMAGE_LENGTH,
 };
 use crate::{layout_of, toyclone_spec, IMAGE};
 
@@ -116,58 +120,43 @@ fn write_machine(image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
     clone_write(image).map(|m| Box::new(m) as _)
 }
 
-/// The identify machine: the ident exchange of the probe machine, whose end carries the identity.
-struct Identify {
-    inner: Box<dyn Machine>,
-    identity: Identity,
-}
-
-impl Identify {
-    /// The inner machine's actions, with its plain end replaced by the identity.
-    fn mapped(&self, actions: Vec<Action>) -> Vec<Action> {
-        actions
-            .into_iter()
-            .map(|a| match a {
-                Action::Done(_) => Action::Done(Outcome::Identity(self.identity.clone())),
-                other => other,
-            })
-            .collect()
-    }
-}
-
-impl Machine for Identify {
-    fn start(&mut self, now: Millis) -> Vec<Action> {
-        // the line of the spec's serial settings first, as every session of the pack does (the probe leaves it to the
-        // rate search, which has set the line itself)
-        let line = protocol().transport.clone().map(Action::Configure);
-        let actions = line.into_iter().chain(self.inner.start(now)).collect();
-        self.mapped(actions)
-    }
-
-    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
-        let actions = self.inner.feed(bytes, now);
-        self.mapped(actions)
-    }
-
-    fn tick(&mut self, now: Millis) -> Vec<Action> {
-        let actions = self.inner.tick(now);
-        self.mapped(actions)
-    }
-
-    fn disconnected(&mut self) -> Vec<Action> {
-        let actions = self.inner.disconnected();
-        self.mapped(actions)
-    }
-}
-
-/// The identify machine of the TC-1: the ident of the probe sequence, ending with the identity of the ident's model.
+/// The identify machine of the TC-1 (ADR 0023): the ident of the probe sequence, answered `TCOK TC1A` (no firmware) or
+/// `TCOK2 <model> <firmware>`, and the variant query for the models the protocol declares (schema 0.3.11).
 pub fn identify() -> Result<Box<dyn Machine>, ProtoError> {
-    let identity = expected_identity(IDENT_MODEL).ok_or_else(|| ProtoError::Spec {
-        step: "identify".to_string(),
-        message: "the ident model has no layout".to_string(),
-    })?;
-    let inner = probe().map(|m| Box::new(m) as Box<dyn Machine>)?;
-    Ok(Box::new(Identify { inner, identity }))
+    identify_machine().map(|m| Box::new(m) as _)
+}
+
+/// The key of the generation a firmware selects, or the refusal of a firmware below the minimum. A protocol that
+/// declares generations always yields one for a firmware at or above the minimum.
+fn generation_key(identity: &Identity) -> Result<&'static str, ProtoError> {
+    match protocol().generations().choose(&identity.firmware) {
+        Choice::Generation(g) if g.key == "g2" => Ok("g2"),
+        Choice::Generation(_) => Ok("g1"),
+        Choice::BelowMinimum(minimum) => Err(ProtoError::Spec {
+            step: "generations".to_string(),
+            message: format!(
+                "the firmware {:?} is below the minimum {minimum}",
+                identity.firmware
+            ),
+        }),
+        Choice::None => Ok("g1"),
+    }
+}
+
+/// The gate targets of generation 2 sessions: the model code of the identity with the suffix of its generation. The
+/// `targets` of the generation 2 entries of `protocol.json` list them.
+const TARGETS_G2: [(&str, &str); 3] = [("TC1A", "TC1A/2"), ("TC1B", "TC1B/2"), ("TC1C", "TC1C/2")];
+
+/// The gate target of a session of `identity`: the model code in generation 1, the model code with `/2` in generation 2.
+/// A model that has no generation 2 target keeps its model code, so no generation 2 entry admits it.
+fn target_of(identity: &Identity) -> &str {
+    match generation_key(identity) {
+        Ok("g2") => TARGETS_G2
+            .iter()
+            .find(|(m, _)| *m == identity.model)
+            .map_or(identity.model.as_str(), |(_, t)| t),
+        _ => identity.model.as_str(),
+    }
 }
 
 impl DriverPack for TcGate {
@@ -175,8 +164,15 @@ impl DriverPack for TcGate {
         identity(image)
     }
 
-    fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
-        clone_read().map(|m| Box::new(m) as _)
+    fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        match generation_key(identity)? {
+            "g2" => clone_read_g2().map(|m| Box::new(m) as _),
+            _ => clone_read().map(|m| Box::new(m) as _),
+        }
+    }
+
+    fn minimum_firmware() -> Option<String> {
+        protocol().generations().minimum().map(str::to_string)
     }
 
     fn radio_started_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
@@ -191,16 +187,19 @@ impl DriverPack for TcGate {
     }
 
     fn write_machine(
-        _identity: &Identity,
+        identity: &Identity,
         image: ApprovedImage,
     ) -> Result<Box<dyn Machine>, ProtoError> {
-        write_machine(image)
+        match generation_key(identity)? {
+            "g2" => clone_write_g2(image).map(|m| Box::new(m) as _),
+            _ => write_machine(image),
+        }
     }
 
     fn session(identity: &Identity) -> Session<'_> {
         Session {
             opt_ins: &[],
-            target: Some(&identity.model),
+            target: Some(target_of(identity)),
             bounds: bounds(),
         }
     }

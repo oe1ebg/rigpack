@@ -296,7 +296,7 @@ def with_usb(tree, edit=lambda u: None):
 
 def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.10'
+    assert doc['schema_version'] == '0.3.11'
     purged = [q for q in doc['sequences'] if 'purge' in q]
     assert [q['key'] for q in purged] == ['clone_read_purge']
     assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.10' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.11' in x
                for x in problems_of(tree))
 
 
@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.7'
+    assert versions['fields.schema.json']['version'] == '0.1.8'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -577,7 +577,7 @@ def edit_packet(tree, fn):
 
 def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.10' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '0.3.11' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 
@@ -662,3 +662,26 @@ def test_a_damaged_usb_capture_or_expected_result_is_refused(tree):
     doc['compare']['rows'][0]['verdict'] = 'maybe'
     save(exp, doc)
     assert any('full_read.wire.expected.json' in x for x in problems_of(tree))
+
+
+def test_toyclone_declares_generations_a_minimum_and_a_variant_query_and_the_schema_refuses_unknown_members(tree):
+    doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
+    assert doc['minimum_firmware']['version'] == '0.90'
+    assert [(g['key'], g['threshold']) for g in doc['generations']] == [('g1', '0.90'), ('g2', '2.00')]
+    q = doc['variant_query']
+    assert q['entry'] == 'rd_variant' and q['models'] == ['TC1B'] and len(q['error_replies']) == 1
+    assert all(x['evidence'] == '?' for x in [doc['minimum_firmware'], q, *doc['generations']])
+    assert problems_of(tree) == []
+    for key, edit in {
+        'minimum_firmware': lambda d: d['minimum_firmware'].update(bogus=1),
+        'generations': lambda d: d['generations'][0].update(bogus=1),
+        'variant_query': lambda d: d['variant_query'].update(bogus=1),
+        'error_replies': lambda d: d['variant_query']['error_replies'][0].update(bogus=1),
+    }.items():
+        edit_dictionary(tree, 'protocol.json', edit)
+        assert any('bogus' in x for x in problems_of(tree)), key
+        edit_dictionary(tree, 'protocol.json', lambda d: [
+            o.pop('bogus', None) for o in (d['minimum_firmware'], d['generations'][0], d['variant_query'],
+                                           d['variant_query']['error_replies'][0])])
+    edit_dictionary(tree, 'protocol.json', lambda d: d['variant_query']['error_replies'][0].update(reply='zz'))
+    assert any('reply' in x for x in problems_of(tree))

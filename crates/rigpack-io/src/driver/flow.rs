@@ -17,10 +17,10 @@ use super::exchange::{Exchange, GateFn, Held, Setup};
 use super::live::{LivePlan, LiveReport, LiveSet, LiveValues};
 use super::readback;
 use super::rules::{
-    backup_files, block_plan_of, check_id, check_identity, check_keys, check_model, check_size,
-    compare_live, declared_rates, gate_requests, identity_of, image_of, live_record, live_sessions,
-    missing, packet_size, plan, protocol_of, read_rule, saved_backup, values_of, BackupFiles,
-    SavedBackup,
+    backup_files, block_plan_of, check_backup, check_id, check_keys, check_minimum, check_model,
+    check_size, compare_live, declared_rates, gate_requests, identity_of, image_of, live_record,
+    live_sessions, missing, packet_size, plan, protocol_of, read_rule, saved_backup, values_of,
+    BackupFiles, SavedBackup,
 };
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
@@ -402,6 +402,7 @@ pub(crate) fn write<'a>(
                 plan: identity.size,
             });
         }
+        check_minimum((pack.minimum)(), &identity.firmware, true)?;
         Ok(identity)
     });
     and(checked, move |identity| {
@@ -453,7 +454,12 @@ impl Live {
         open(self.receive)
             .then(move |()| read_session(pack, id, "backup"))
             .then(move |backup| {
-                let checked = check_identity(&identity, (pack.identity)(&backup), backup.len());
+                let checked = check_backup(
+                    (pack.minimum)(),
+                    &identity,
+                    (pack.identity)(&backup),
+                    backup.len(),
+                );
                 and(checked, move |()| {
                     save(&self.dir, pack.id, &identity, &backup).then(move |saved| {
                         and((pack.approve)(&backup, image), move |approved| {
@@ -549,7 +555,9 @@ pub(crate) fn read<'a>(
     receive: Option<usize>,
     mode: ReadMode,
 ) -> BoxFlow<'a, ReadImage> {
-    let checked = check_id(pack.id).and_then(|()| read_rule(pack.protocol, mode));
+    let checked = check_id(pack.id)
+        .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
+        .and_then(|()| read_rule(pack.protocol, mode));
     and(checked, move |rule| {
         backup_dir(&options).then(move |dir| {
             let id = identity.clone();
@@ -614,7 +622,16 @@ pub(crate) fn identify<'a>(pack: PackFns, receive: Option<usize>) -> BoxFlow<'a,
                     false,
                 )
             })
-            .then(|end| done(failed(IDENTIFY, end).and_then(|o| identity_of(o, IDENTIFY))))
+            .then(move |end| {
+                done(
+                    failed(IDENTIFY, end)
+                        .and_then(|o| identity_of(o, IDENTIFY))
+                        .and_then(|identity| {
+                            check_minimum((pack.minimum)(), &identity.firmware, false)
+                                .map(|()| identity)
+                        }),
+                )
+            })
     })
 }
 
@@ -751,7 +768,9 @@ pub(crate) fn live_get<'a>(
     identity: Identity,
     keys: Vec<String>,
 ) -> BoxFlow<'a, LiveValues> {
-    let checked = check_id(pack.id).and_then(|()| check_keys(keys.iter().map(String::as_str)));
+    let checked = check_id(pack.id)
+        .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
+        .and_then(|()| check_keys(keys.iter().map(String::as_str)));
     and(checked, move |()| {
         get_session(pack, identity.clone(), keys, "live-get")
             .then(move |values| done(Ok(LiveValues { identity, values })))
@@ -783,6 +802,7 @@ pub(crate) fn live_set<'a>(
 ) -> BoxFlow<'a, LiveReport> {
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
     let checked = check_id(pack.id)
+        .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, true))
         .and_then(|()| check_keys(keys.iter().map(String::as_str)))
         .and_then(|()| {
             (pack.live_set)(&identity, &pair_refs(&pairs))
@@ -845,7 +865,12 @@ fn live_run<'a>(
         .then({
             let (dir, identity) = (dir.clone(), identity.clone());
             move |image| {
-                let checked = check_identity(&identity, (pack.identity)(&image), image.len());
+                let checked = check_backup(
+                    (pack.minimum)(),
+                    &identity,
+                    (pack.identity)(&image),
+                    image.len(),
+                );
                 and(checked, move |()| save(&dir, pack.id, &identity, &image))
             }
         });

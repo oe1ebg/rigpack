@@ -23,7 +23,7 @@ use crate::tables::{DerivedDef, Identity, RefDef, TableDef};
 // ---------------------------------------------------------------------------------------------- fields.json
 
 /// One layout of a format: its name and size (a minimum when `variable`).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Layout {
     pub name: String,
     pub size: usize,
@@ -32,6 +32,102 @@ pub struct Layout {
     /// Model names or codes this layout belongs to (layout variants per model).
     #[serde(default)]
     pub models: Vec<String>,
+    /// The firmware range this layout belongs to (schema 0.1.8): an inclusive lower and an exclusive upper bound, either
+    /// one optional. Absent: every firmware.
+    #[serde(default)]
+    pub firmware: Option<FirmwareRange>,
+}
+
+/// A firmware range of a layout: `from` is inclusive, `until` is exclusive.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FirmwareRange {
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+}
+
+/// A firmware version: dot-separated unsigned decimal components, compared numerically. A missing component counts as 0
+/// (`2.1` equals `2.1.0`), so `2.10` is above `2.9`.
+#[derive(Debug, Clone)]
+pub struct FirmwareVersion(Vec<u64>);
+
+impl PartialEq for FirmwareVersion {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for FirmwareVersion {}
+
+impl FirmwareVersion {
+    /// The version of a text, or `None` when a component is not an unsigned decimal number or the text is empty.
+    pub fn parse(text: &str) -> Option<FirmwareVersion> {
+        let parts: Option<Vec<u64>> = text
+            .split('.')
+            .map(|c| {
+                if c.is_empty() || !c.bytes().all(|b| b.is_ascii_digit()) {
+                    None
+                } else {
+                    c.parse().ok()
+                }
+            })
+            .collect();
+        parts.map(FirmwareVersion)
+    }
+}
+
+impl Ord for FirmwareVersion {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let n = self.0.len().max(other.0.len());
+        for i in 0..n {
+            let a = self.0.get(i).copied().unwrap_or(0);
+            let b = other.0.get(i).copied().unwrap_or(0);
+            if a != b {
+                return a.cmp(&b);
+            }
+        }
+        std::cmp::Ordering::Equal
+    }
+}
+
+impl PartialOrd for FirmwareVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl FirmwareRange {
+    /// The bounds as versions, or the text of the first one that does not parse.
+    fn bounds(
+        &self,
+    ) -> std::result::Result<(Option<FirmwareVersion>, Option<FirmwareVersion>), String> {
+        let one = |t: &Option<String>| match t {
+            None => Ok(None),
+            Some(t) => FirmwareVersion::parse(t)
+                .map(Some)
+                .ok_or_else(|| format!("firmware version {t:?} does not parse")),
+        };
+        Ok((one(&self.from)?, one(&self.until)?))
+    }
+
+    /// Whether `v` lies in the range (a range that does not parse holds nothing; the loader refuses it).
+    pub fn contains(&self, v: &FirmwareVersion) -> bool {
+        match self.bounds() {
+            Ok((lo, hi)) => lo.is_none_or(|l| *v >= l) && hi.is_none_or(|h| *v < h),
+            Err(_) => false,
+        }
+    }
+}
+
+/// The layouts chosen for a model and a firmware.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutChoice<'a> {
+    /// The layouts that apply (the same as the choice by model when no layout of the model has a firmware range).
+    Chosen(Vec<&'a Layout>),
+    /// A layout of the model has a firmware range and the firmware is empty or does not parse: it is not known which
+    /// layout applies.
+    Unknown,
 }
 
 /// A present key is a value, also `null` (a `default` of null is a default).
@@ -99,6 +195,70 @@ impl FormatDef {
         self.layouts
             .iter()
             .filter(move |l| l.models.is_empty() || l.models.iter().any(|m| m == model))
+    }
+
+    /// The layouts of `model` at `firmware` (schema 0.1.8, capability P29). A layout without a firmware range applies to
+    /// every firmware, so for a format whose layouts for the model have no range this is the choice by model. An empty
+    /// or unparsable firmware is [`LayoutChoice::Unknown`] when a layout of the model has a range.
+    pub fn choose_layouts<'a>(&'a self, model: &'a str, firmware: &str) -> LayoutChoice<'a> {
+        let all: Vec<&Layout> = self.layouts_for_model(model).collect();
+        if all.iter().all(|l| l.firmware.is_none()) {
+            return LayoutChoice::Chosen(all);
+        }
+        match FirmwareVersion::parse(firmware.trim()) {
+            None => LayoutChoice::Unknown,
+            Some(v) => LayoutChoice::Chosen(
+                all.into_iter()
+                    .filter(|l| l.firmware.as_ref().is_none_or(|r| r.contains(&v)))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The firmware ranges of the layouts: each parses, the lower bound is below the upper one, and no two layouts of
+    /// one model (a layout without models belongs to every model) have ranges that overlap.
+    fn check_firmware(&self) -> Result<()> {
+        let bad = |m: String| {
+            Err(Error::Spec(format!(
+                "fields.json: format {}: {m}",
+                self.key
+            )))
+        };
+        let mut ranged = Vec::new();
+        for l in &self.layouts {
+            let Some(r) = &l.firmware else { continue };
+            let (lo, hi) = match r.bounds() {
+                Ok(b) => b,
+                Err(e) => return bad(format!("layout {}: {e}", l.name)),
+            };
+            if lo.is_none() && hi.is_none() {
+                return bad(format!("layout {}: a firmware range has no bound", l.name));
+            }
+            if let (Some(a), Some(b)) = (&lo, &hi) {
+                if a >= b {
+                    return bad(format!(
+                        "layout {}: the lower firmware bound is not below the upper bound",
+                        l.name
+                    ));
+                }
+            }
+            ranged.push((l, lo, hi));
+        }
+        for (i, (a, alo, ahi)) in ranged.iter().enumerate() {
+            for (b, blo, bhi) in &ranged[i + 1..] {
+                let share = a.models.is_empty()
+                    || b.models.is_empty()
+                    || a.models.iter().any(|m| b.models.contains(m));
+                let below = |hi: &Option<FirmwareVersion>, lo: &Option<FirmwareVersion>| matches!((hi, lo), (Some(h), Some(l)) if h <= l);
+                if share && !below(ahi, blo) && !below(bhi, alo) {
+                    return bad(format!(
+                        "layouts {} and {} of one model have overlapping firmware ranges",
+                        a.name, b.name
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -877,6 +1037,7 @@ impl Spec {
                     return bad(format!("format {}: unknown embedded format {e}", f.key));
                 }
             }
+            f.check_firmware()?;
             if !self.info.models.is_empty() {
                 for m in f
                     .layouts

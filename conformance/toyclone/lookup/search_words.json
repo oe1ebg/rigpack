@@ -28,10 +28,16 @@
      "doc": "Made up. The acknowledgement of a block in a radio-started read (kind 0x4B); it is a read-path frame and no write_set entry admits it.",
      "key": "rd_block_ack",
      "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "A clone read of a generation 2 radio: its own ident request TC2?, then the shared block frames.",
+     "key": "clone_read_g2",
+     "section": "sequences"
     }
    ],
-   "shown": 2,
-   "total": 2
+   "shown": 3,
+   "total": 3
   }
  },
  "name": "search_words",

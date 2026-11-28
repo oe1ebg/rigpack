@@ -22,6 +22,7 @@
 //! | `configure-rate` | `tests/integration/rate.rs` | `a_configure_with_an_undeclared_rate_after_an_admitted_request_ends_with_configure_rate` |
 //! | `model-mismatch` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
 //! | `firmware-mismatch` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
+//! | `firmware-below-minimum` | `src/tests/generation.rs` | `a_firmware_below_the_minimum_is_refused_at_each_point_before_any_write_path_frame` |
 //! | `size-mismatch` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
 //! | `backup-unknown` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
 //! | `backup-exists-different` | `src/tests/driver.rs` | `an_existing_backup_file_is_kept_when_equal_and_never_overwritten` |
@@ -628,6 +629,7 @@ fn every_rule_code_maps_to_a_passing_test_that_exists() {
             "configure-rate",
             "model-mismatch",
             "firmware-mismatch",
+            "firmware-below-minimum",
             "size-mismatch",
             "backup-unknown",
             "backup-exists-different",

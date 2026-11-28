@@ -314,6 +314,7 @@ fn every_driver_error_code_has_its_exit_code() {
         "gate-refused",
         "model-mismatch",
         "firmware-mismatch",
+        "firmware-below-minimum",
         "size-mismatch",
         "policy-refused",
         "image-size-plan",
