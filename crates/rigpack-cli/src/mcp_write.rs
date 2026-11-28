@@ -329,7 +329,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         .radios
         .iter()
         .find(|r| r.id() == radio)
-        .is_some_and(|r| matches!(r.link(), Ok(crate::radio::Link::Stream(_))));
+        .is_some_and(|r| matches!(r.link(), Ok(crate::radio::Link::Stream(..))));
     if serial && port.is_none() {
         return Err(format!(
             "`port` is required for a serial radio: a write never picks a port (radio_list_ports lists them). {NOTHING}"

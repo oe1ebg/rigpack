@@ -387,6 +387,9 @@ impl StreamTransport for StreamFake {
         if control == Control::Reset {
             return Err(IoError::Unsupported("reset on a stream transport".into()));
         }
+        if control == Control::Purge {
+            self.pending = None;
+        }
         self.script.apply(control)
     }
 }

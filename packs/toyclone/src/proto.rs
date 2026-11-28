@@ -178,6 +178,12 @@ pub fn clone_read() -> Result<BlockClone<TcHooks>, ProtoError> {
     BlockClone::read(protocol(), "clone_read", TcHooks)
 }
 
+/// A clone read of the `clone_read_purge` sequence: the same frames as [`clone_read`], with the purge declaration of
+/// the sequence (a port reset, then a drain after the line opens). Its values are made up.
+pub fn clone_read_purge() -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::read(protocol(), "clone_read_purge", TcHooks)
+}
+
 /// The probe of the rate search: the ident of the `probe` sequence only, with no `Configure`.
 pub fn probe() -> Result<BlockClone<TcHooks>, ProtoError> {
     BlockClone::probe(protocol(), "probe", TcHooks)

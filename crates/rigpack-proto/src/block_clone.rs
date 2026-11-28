@@ -22,6 +22,7 @@ use crate::action::{Action, Millis, Outcome, Reason};
 use crate::error::{ProtoError, Result};
 use crate::machine::{AnswerError, Core, Flow, Resolved};
 use crate::plan::{Block, BlockPlan, Protocol, SequenceKind};
+use crate::purge::PurgeDecl;
 use crate::write_policy::ApprovedImage;
 
 /// What the pack supplies in code: frames and answer checks.
@@ -90,6 +91,8 @@ pub struct BlockClone<H: BlockHooks> {
     /// The rate-change step, its request and the new rate.
     rate: Option<(Resolved, Vec<u8>, u32)>,
     probe: bool,
+    /// The purge declaration of the sequence (schema 0.3.8).
+    purge: Option<PurgeDecl>,
 }
 
 /// What a run does.
@@ -159,6 +162,7 @@ impl<H: BlockHooks> BlockClone<H> {
                     end: None,
                     rate: None,
                     probe: true,
+                    purge: None,
                 })
             }
             Mode::Read => (false, None),
@@ -194,6 +198,7 @@ impl<H: BlockHooks> BlockClone<H> {
             rate,
             hooks,
             probe,
+            purge: seq.purge,
         })
     }
 
@@ -319,6 +324,10 @@ impl<H: BlockHooks> BlockClone<H> {
 }
 
 impl<H: BlockHooks> Flow for BlockClone<H> {
+    fn purge_decl(&self) -> Option<PurgeDecl> {
+        self.purge
+    }
+
     fn core(&mut self) -> &mut Core {
         &mut self.core
     }

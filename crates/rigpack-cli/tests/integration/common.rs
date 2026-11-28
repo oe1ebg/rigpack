@@ -162,6 +162,8 @@ pub struct Rig {
     pub usb: bool,
     /// The serial line paths the shell asked an opener for.
     pub asked: Rc<RefCell<Vec<String>>>,
+    /// The flow control each serial opener was asked for, in order.
+    pub flows: Rc<RefCell<Vec<rigpack_proto::FlowControl>>>,
     pub listed: Rc<Cell<usize>>,
     /// The data base the run reports (ADR 0022): a folder of the rig's own, or an error a test sets.
     pub data_base: Rc<RefCell<Result<PathBuf, String>>>,
@@ -202,6 +204,7 @@ impl Rig {
             list_error: None,
             usb: true,
             asked: Rc::default(),
+            flows: Rc::default(),
             listed: Rc::default(),
         }
     }
@@ -230,6 +233,7 @@ impl Rig {
     pub fn io(&self) -> RadioIo {
         let (stream, asked, listed) =
             (self.stream.clone(), self.asked.clone(), self.listed.clone());
+        let flows = self.flows.clone();
         let ports = self.ports.clone();
         let list_error = self.list_error.clone();
         let packet = self.packet.clone();
@@ -249,8 +253,9 @@ impl Rig {
                     None => Ok(ports.clone()),
                 }
             }),
-            stream: Box::new(move |port, _| {
+            stream: Box::new(move |port, _, flow| {
                 asked.borrow_mut().push(port.to_owned());
+                flows.borrow_mut().push(flow);
                 Box::new(SharedStream(stream.clone()))
             }),
             packet: maker,
@@ -315,4 +320,14 @@ pub fn excluded_port(name: &str) -> Value {
 /// A fake port description that no rule matches.
 pub fn plain_port(name: &str) -> Value {
     json!({"name": name, "kind": "pci", "usb_vendor": "0001", "usb_product": "0002"})
+}
+
+#[test]
+fn the_system_serial_opener_of_toyclone_is_made_with_its_declared_flow_control() {
+    let rig = Rig::none();
+    let _ = rig.run(&["identify", "--radio", "toyclone", "--port", "/dev/fake"]);
+    assert_eq!(
+        rig.flows.borrow().as_slice(),
+        [rigpack_proto::FlowControl::None]
+    );
 }

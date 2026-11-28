@@ -15,6 +15,7 @@ export interface NodeSerialPortLike {
   open(callback: (error?: Error | null) => void): unknown;
   write(data: Uint8Array, callback: (error?: Error | null) => void): unknown;
   drain(callback: (error?: Error | null) => void): unknown;
+  flush(callback: (error?: Error | null) => void): unknown;
   update(options: { baudRate: number }, callback: (error?: Error | null) => void): unknown;
   set(options: { dtr?: boolean; rts?: boolean }, callback: (error?: Error | null) => void): unknown;
   close(callback: (error?: Error | null) => void): unknown;
@@ -181,6 +182,11 @@ class NodeSerialTransport implements Transport {
           return;
         case 'reset':
           throw new TransportFailure('unsupported', 'a serial port has no reset', 'control');
+        case 'purge':
+          // the core has drained and kept the pending bytes; this drops what is still held and writes nothing
+          this.#chunks = [];
+          await promisify((cb) => port.flush(cb));
+          return;
       }
     } catch (e) {
       if (e instanceof TransportFailure) throw e;

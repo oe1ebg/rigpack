@@ -104,7 +104,7 @@ impl Rig {
                 listed.set(listed.get() + 1);
                 Ok(ports.clone())
             }),
-            stream: Box::new(move |_, _| Box::new(SharedStream(stream.clone()))),
+            stream: Box::new(move |_, _, _| Box::new(SharedStream(stream.clone()))),
             packet: maker,
             clock: Box::new(NoClock),
             progress_out: None,

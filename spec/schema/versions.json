@@ -106,12 +106,12 @@
       "sha256": "a12dceafd7ee43316e20f3faec7b9d05e725c1292de4bf5bd9e5afe63eb03aa8"
     },
     "protocol.schema.json": {
-      "version": "0.3.7",
-      "sha256": "cfaf8836d1167525e0d84e984ecc8eebc90b48dbb213ae7d129106793c0cd1fc"
+      "version": "0.3.8",
+      "sha256": "a7e657932f86acefa045affbe3b82409060dc34ca3cf77f7bd45876479700e15"
     },
     "transcript.schema.json": {
-      "version": "0.1.0",
-      "sha256": "198b7503aab486125edcecc3478fd3b9a7143225e46ca161ac879e9e498fa285"
+      "version": "0.1.1",
+      "sha256": "dd06a338d3b6c79b7c3fa335767d27469446880e47be6af85d6e569c50b95fb6"
     },
     "ui_e2e_case.schema.json": {
       "version": "0.1.0",

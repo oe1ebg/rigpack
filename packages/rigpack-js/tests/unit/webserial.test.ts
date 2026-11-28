@@ -2,10 +2,27 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { issueFrame } from '../../src/radio/frame.js';
 import { requestPort, webSerial } from '../../src/radio/webserial.js';
 import { packetLink, streamLink } from '../support/radio.js';
-import { FakeWebSerialPort } from '../support/ports.js';
+import { webUsb } from '../../src/radio/webusb.js';
+import { FakeUsbDevice, FakeWebSerialPort } from '../support/ports.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('the purge control', () => {
+  it('is accepted by a WebSerial port without a write, and refused as unsupported by a WebUSB device', async () => {
+    const port = new FakeWebSerialPort();
+    const t = webSerial(port);
+    await t.open(streamLink, null);
+    await t.apply({ kind: 'purge' });
+    expect(port.written).toEqual([]);
+    await t.close();
+    const device = new FakeUsbDevice();
+    const usb = webUsb(device);
+    await usb.open(packetLink, 32);
+    await expect(usb.apply({ kind: 'purge' })).rejects.toMatchObject({ reason: 'unsupported' });
+    expect(device.out).toEqual([]);
+  });
 });
 
 describe('the WebSerial transport', () => {

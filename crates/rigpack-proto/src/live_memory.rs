@@ -11,6 +11,7 @@ use crate::action::{Action, Millis, Outcome, Reason};
 use crate::error::{ProtoError, Result};
 use crate::machine::{AnswerError, Core, Flow, Resolved};
 use crate::plan::{FramingKind, ItemDef, Protocol, SequenceKind};
+use crate::purge::PurgeDecl;
 
 /// What the pack supplies in code: the value codec of an item.
 pub trait ItemHooks {
@@ -38,6 +39,7 @@ pub struct LiveMemory<H: ItemHooks> {
     index: usize,
     values: Vec<(String, Value)>,
     setting: bool,
+    purge: Option<PurgeDecl>,
 }
 
 impl<H: ItemHooks> LiveMemory<H> {
@@ -127,6 +129,7 @@ impl<H: ItemHooks> LiveMemory<H> {
             index: 0,
             values: Vec::new(),
             setting,
+            purge: seq.purge,
         })
     }
 
@@ -147,6 +150,10 @@ impl<H: ItemHooks> LiveMemory<H> {
 }
 
 impl<H: ItemHooks> Flow for LiveMemory<H> {
+    fn purge_decl(&self) -> Option<PurgeDecl> {
+        self.purge
+    }
+
     fn core(&mut self) -> &mut Core {
         &mut self.core
     }

@@ -357,7 +357,7 @@ fn dead_io(ports: Result<Vec<Value>, String>) -> crate::RadioIo {
     }
     crate::RadioIo {
         list_ports: Box::new(move || ports.clone()),
-        stream: Box::new(|_, _| panic!("a unit test opens no serial line")),
+        stream: Box::new(|_, _, _| panic!("a unit test opens no serial line")),
         packet: None,
         clock: Box::new(Never),
         progress_out: None,

@@ -46,6 +46,8 @@ pub struct SessionEnd {
     pub outcome: std::result::Result<Outcome, Failure>,
     /// The frames sent.
     pub frames: usize,
+    /// The byte runs a drain of a purge received and kept from the machine, in order (none without a purge).
+    pub discarded: Vec<Vec<u8>>,
 }
 
 /// Run `machine` to its end on one gate path for `identity`, over `link`, waiting on `clock` (SPEC G3, R10): one
@@ -234,7 +236,10 @@ impl Pump<'_, '_> {
             },
             Step::Send { frame, not_before } => {
                 let link = held(link);
-                clock.sleep(not_before.saturating_sub(link.now()));
+                let wait = not_before.saturating_sub(link.now());
+                if wait > 0 {
+                    clock.sleep(wait);
+                }
                 answer(link.send(frame).map(|()| Event::Sent { now: link.now() }))
             }
             Step::Receive { deadline } => {

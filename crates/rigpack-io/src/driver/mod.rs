@@ -101,6 +101,8 @@ mod flow;
 pub(crate) mod identify;
 pub(crate) mod link;
 pub mod live;
+#[cfg(test)]
+mod purge_tests;
 mod readback;
 mod rules;
 mod search;

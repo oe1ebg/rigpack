@@ -16,12 +16,18 @@
 //!   write path ends with `write-disconnected`; on a read path a machine that answers with frames ends it with
 //!   `send-after-disconnect`, one that answers with its failure with `machine-failed`.
 //! * A probe session ends on a batch with a `Configure` before anything of it is emitted (`probe-configure`).
+//! * A machine's purge declaration (schema 0.3.8) adds chores that send no frame and gate nothing: a port reset (the
+//!   modem lines off and on, then `settle_ms` on the pump's clock) before the machine starts, and a purge (a drain
+//!   receive of at most `window_ms` on the link's clock, then [`Control::Purge`]) before the first frame
+//!   (`after_open`), before the next frame after a later line setting (`after_rate_change`) or before every frame
+//!   (`before_send`). Their controls take the map, gate and apply path of every control. The drained bytes never reach
+//!   the machine; they are kept in the session end. A machine without a declaration runs exactly as before.
 
 use std::collections::VecDeque;
 
 use rigpack_proto::{
     Action, Failure, Gate, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, Machine,
-    Millis, Outcome, Reason, Refusal, TransportSettings, VendorRequest,
+    Millis, Outcome, PurgeDecl, Reason, Refusal, TransportSettings, VendorRequest,
 };
 
 use super::rules::{check_digest, gate_requests};
@@ -76,6 +82,23 @@ enum Ready {
     Configure(TransportSettings, Vec<GatedVendorRequest>),
 }
 
+/// A step of a purge declaration that sends no frame: a control (map, gate, apply), a wait, or a drain.
+#[derive(Debug, Clone, PartialEq)]
+enum Chore {
+    Control(Control),
+    Sleep(Millis),
+    Drain(Millis),
+}
+
+/// Where the session goes on once its chores are done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum After {
+    /// Start the machine (after a reset).
+    Start,
+    /// Go on with the gated batch (after a purge before a frame).
+    Perform,
+}
+
 /// What the session waits for.
 enum State {
     /// The link's clock, to start the machine.
@@ -92,6 +115,16 @@ enum State {
     Receiving,
     /// The link's clock after a timeout, to tick the machine.
     Ticking,
+    /// The link's vendor requests of a chore's control.
+    ChoreMapping(Control),
+    /// The confirmation of a chore's control or vendor request.
+    ChoreApplying,
+    /// The end of a chore's wait.
+    ChoreSleeping,
+    /// The link's clock, to set the deadline of a drain of this window.
+    DrainClock(Millis),
+    /// What a drain received by this deadline.
+    Draining(Millis),
     /// Nothing more.
     Over,
 }
@@ -121,10 +154,17 @@ pub(crate) struct Exchange<'a> {
     ready: VecDeque<Ready>,
     vendor: VecDeque<GatedVendorRequest>,
     state: State,
+    purge: Option<PurgeDecl>,
+    purge_due: bool,
+    chores: VecDeque<Chore>,
+    after: After,
+    discarded: Vec<Vec<u8>>,
 }
 
 impl<'a> Exchange<'a> {
-    pub(crate) fn new(setup: Setup<'a>) -> Exchange<'a> {
+    pub(crate) fn new(mut setup: Setup<'a>) -> Exchange<'a> {
+        let purge = setup.machine.get().purge();
+        let purge_due = purge.is_some_and(|p| p.after_open || p.before_send);
         Exchange {
             setup,
             narrowed: Vec::new(),
@@ -136,6 +176,95 @@ impl<'a> Exchange<'a> {
             ready: VecDeque::new(),
             vendor: VecDeque::new(),
             state: State::Start,
+            purge,
+            purge_due,
+            chores: VecDeque::new(),
+            after: After::Start,
+            discarded: Vec::new(),
+        }
+    }
+
+    /// The first step: the port reset of the purge declaration, or the link's clock to start the machine.
+    fn begin(&mut self) -> Poll<SessionEnd> {
+        if let Some(reset) = self.purge.and_then(|p| p.reset) {
+            self.chores = VecDeque::from([
+                Chore::Control(Control::ModemLines {
+                    dtr: false,
+                    rts: false,
+                }),
+                Chore::Control(Control::ModemLines {
+                    dtr: true,
+                    rts: true,
+                }),
+                Chore::Sleep(reset.settle_ms),
+            ]);
+            self.after = After::Start;
+            return self.chore();
+        }
+        self.state = State::Start;
+        Poll::Emit(Step::Clock)
+    }
+
+    /// The next chore; when none is left, go on where the chores began.
+    fn chore(&mut self) -> Poll<SessionEnd> {
+        if let Some(request) = self.vendor.pop_front() {
+            self.state = State::ChoreApplying;
+            return Poll::Emit(Step::Vendor(request));
+        }
+        match self.chores.pop_front() {
+            Some(Chore::Control(control)) => {
+                self.state = State::ChoreMapping(control.clone());
+                Poll::Emit(Step::Map(control))
+            }
+            Some(Chore::Sleep(ms)) => {
+                self.state = State::ChoreSleeping;
+                Poll::Emit(Step::Sleep(ms))
+            }
+            Some(Chore::Drain(window)) => {
+                self.state = State::DrainClock(window);
+                Poll::Emit(Step::Clock)
+            }
+            None => match self.after {
+                After::Start => {
+                    self.state = State::Start;
+                    Poll::Emit(Step::Clock)
+                }
+                After::Perform => self.perform(),
+            },
+        }
+    }
+
+    /// The link's vendor requests of a chore's control: every one gated, then performed in order; with none, the link
+    /// applies the control itself.
+    fn chore_mapped(&mut self, control: Control, requests: Vec<VendorRequest>) -> Poll<SessionEnd> {
+        match gate_requests(&*self.setup.gate, self.setup.path, &requests) {
+            Ok(gated) if gated.is_empty() => {
+                self.state = State::ChoreApplying;
+                Poll::Emit(Step::Control(GatedControl::new(control)))
+            }
+            Ok(gated) => {
+                self.vendor = gated.into();
+                self.chore()
+            }
+            Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+
+    /// What a drain received: kept, never fed to the machine. The drain goes on until nothing arrives or its deadline
+    /// has passed.
+    fn drained(&mut self, bytes: Vec<u8>, now: Millis, deadline: Millis) -> Poll<SessionEnd> {
+        let done = bytes.is_empty() || now >= deadline;
+        self.keep(bytes);
+        if done {
+            return self.chore();
+        }
+        self.state = State::Draining(deadline);
+        Poll::Emit(Step::Receive { deadline })
+    }
+
+    fn keep(&mut self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.discarded.push(bytes);
         }
     }
 
@@ -253,6 +382,9 @@ impl<'a> Exchange<'a> {
         while let Some(ready) = self.ready.pop_front() {
             let action = match ready {
                 Ready::Configure(settings, vendor) => {
+                    if self.frames > 0 && self.purge.is_some_and(|p| p.after_rate_change) {
+                        self.purge_due = true;
+                    }
                     self.spacing = settings.inter_frame_ms;
                     self.state = State::Applying;
                     self.vendor = vendor.into();
@@ -267,6 +399,17 @@ impl<'a> Exchange<'a> {
             };
             match action {
                 GatedAction::Send(frame) => {
+                    if let (true, Some(p)) = (self.purge_due, self.purge) {
+                        self.purge_due = false;
+                        self.ready
+                            .push_front(Ready::Action(GatedAction::Send(frame)));
+                        self.chores = VecDeque::from([
+                            Chore::Drain(p.window_ms),
+                            Chore::Control(Control::Purge),
+                        ]);
+                        self.after = After::Perform;
+                        return self.chore();
+                    }
                     self.state = State::Sending;
                     return Poll::Emit(Step::Send {
                         frame,
@@ -306,6 +449,7 @@ impl<'a> Exchange<'a> {
         Poll::Ready(Ok(SessionEnd {
             outcome,
             frames: self.frames,
+            discarded: std::mem::take(&mut self.discarded),
         }))
     }
 
@@ -357,10 +501,7 @@ impl Flow<SessionEnd> for Exchange<'_> {
     fn resume(&mut self, event: Option<Event>) -> Poll<SessionEnd> {
         let state = std::mem::replace(&mut self.state, State::Over);
         match (state, event) {
-            (State::Start, None) => {
-                self.state = State::Start;
-                Poll::Emit(Step::Clock)
-            }
+            (State::Start, None) => self.begin(),
             (State::Start, Some(Event::Tick { now })) => {
                 let actions = self.setup.machine.get().start(now);
                 self.batch(actions)
@@ -372,6 +513,7 @@ impl Flow<SessionEnd> for Exchange<'_> {
                 Poll::Ready(Err(DriverError::Io(error)))
             }
             (State::Sending, Some(Event::Sent { now })) => {
+                self.purge_due = self.purge.is_some_and(|p| p.before_send);
                 self.frames += 1;
                 self.next_send = now.saturating_add(self.spacing);
                 self.perform()
@@ -391,9 +533,29 @@ impl Flow<SessionEnd> for Exchange<'_> {
                 let actions = self.setup.machine.get().tick(now);
                 self.batch(actions)
             }
-            (State::Sending | State::Applying | State::Receiving, Some(Event::Failed(error))) => {
-                self.failed(error)
+            (State::ChoreMapping(control), Some(Event::Requests(requests))) => {
+                self.chore_mapped(control, requests)
             }
+            (State::ChoreApplying, Some(Event::Applied))
+            | (State::ChoreSleeping, Some(Event::Slept)) => self.chore(),
+            (State::DrainClock(window), Some(Event::Tick { now })) => {
+                let deadline = now.saturating_add(window);
+                self.state = State::Draining(deadline);
+                Poll::Emit(Step::Receive { deadline })
+            }
+            (State::Draining(deadline), Some(Event::Received { bytes, now })) => {
+                self.drained(bytes, now, deadline)
+            }
+            (State::Draining(_), Some(Event::Failed(IoError::Timeout))) => self.chore(),
+            (
+                State::Sending
+                | State::Applying
+                | State::Receiving
+                | State::ChoreMapping(_)
+                | State::ChoreApplying
+                | State::Draining(_),
+                Some(Event::Failed(error)),
+            ) => self.failed(error),
             (_, event) => Poll::Ready(Err(unexpected(event))),
         }
     }

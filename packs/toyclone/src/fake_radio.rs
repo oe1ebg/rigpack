@@ -72,6 +72,8 @@ pub struct FakeRadio {
     unapplied: BTreeSet<String>,
     nak_gets: BTreeSet<String>,
     nak_sets: BTreeSet<String>,
+    stray: Vec<u8>,
+    stray_due: bool,
 }
 
 const ANSWER: u8 = 0x41;
@@ -120,6 +122,26 @@ impl FakeRadio {
             unapplied: BTreeSet::new(),
             nak_gets: BTreeSet::new(),
             nak_sets: BTreeSet::new(),
+            stray: Vec::new(),
+            stray_due: false,
+        }
+    }
+
+    /// The radio sends these made-up stray bytes when the line opens, before any answer (a cable that is noisy at
+    /// open). Without this option the radio sends nothing until it is asked.
+    pub fn with_stray_bytes(mut self, bytes: &[u8]) -> FakeRadio {
+        self.stray = bytes.to_vec();
+        self.stray_due = !bytes.is_empty();
+        self
+    }
+
+    /// The bytes the radio sends when the line has just opened: the stray bytes, once per open; empty when the radio
+    /// has none or they were taken already.
+    pub fn open_bytes(&mut self) -> Vec<u8> {
+        if self.connected && std::mem::take(&mut self.stray_due) {
+            self.stray.clone()
+        } else {
+            Vec::new()
         }
     }
 
@@ -244,6 +266,7 @@ impl FakeRadio {
     /// An attempt to open the line to the radio: true when the radio is there (again).
     pub fn reopen(&mut self) -> bool {
         self.heard = None;
+        self.stray_due = !self.stray.is_empty();
         if let Some(l) = &mut self.line {
             l.current = l.base;
         }

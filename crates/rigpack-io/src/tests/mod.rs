@@ -15,6 +15,7 @@ mod driver;
 mod fake;
 mod hex;
 mod packet_stream;
+mod purge;
 mod report;
 mod serial;
 mod transcript;

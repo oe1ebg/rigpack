@@ -55,6 +55,7 @@ pub mod link;
 pub mod live_memory;
 pub mod machine;
 pub mod plan;
+pub mod purge;
 pub mod usb_settings;
 pub mod write_policy;
 
@@ -78,6 +79,7 @@ pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
     ReadGrowth, RATE_CHANGE_STEP,
 };
+pub use purge::{PurgeDecl, ResetDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 

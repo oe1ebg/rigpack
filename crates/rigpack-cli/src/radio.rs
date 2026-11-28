@@ -25,8 +25,8 @@ use rigpack_io::{
     Report, SerialOpener, SystemClock,
 };
 use rigpack_proto::{
-    classify_ports, DriverPack, GatePath, Identity, LinkPack, Protocol, TransportSettings,
-    UsbSettings,
+    classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol,
+    TransportSettings, UsbSettings,
 };
 use serde_json::Value;
 
@@ -215,7 +215,7 @@ impl RadioEntry {
         let v: Value = serde_json::from_str(self.protocol).map_err(|e| e.to_string())?;
         let p = Protocol::from_value(&v).map_err(|e| e.to_string())?;
         match (p.transport.clone(), p.usb().cloned()) {
-            (Some(t), _) => Ok(Link::Stream(t)),
+            (Some(t), _) => Ok(Link::Stream(t, p.flow_control)),
             (None, Some(u)) => Ok(Link::Packet(u)),
             (None, None) => Err(format!("{}: the pack declares no transport", self.id)),
         }
@@ -224,7 +224,8 @@ impl RadioEntry {
 
 /// How a radio is reached.
 pub(crate) enum Link {
-    Stream(TransportSettings),
+    /// The line settings and the flow control the pack declares.
+    Stream(TransportSettings, FlowControl),
     Packet(UsbSettings),
 }
 
@@ -274,8 +275,8 @@ pub(crate) fn pick<'a>(
     }
 }
 
-/// Makes the opener of a serial line from its port name and the pack's line settings.
-pub type StreamMaker = Box<dyn FnMut(&str, &TransportSettings) -> Box<dyn Opener>>;
+/// Makes the opener of a serial line from its port name, the pack's line settings and the pack's flow control.
+pub type StreamMaker = Box<dyn FnMut(&str, &TransportSettings, FlowControl) -> Box<dyn Opener>>;
 
 /// Makes the opener of a USB device from the pack's USB settings, when this build has a USB transport.
 pub type PacketMaker = Option<Box<dyn FnMut(&UsbSettings) -> Box<dyn PacketOpener>>>;
@@ -306,8 +307,8 @@ impl RadioIo {
     pub fn system() -> RadioIo {
         RadioIo {
             list_ports: Box::new(|| rigpack_io::describe_ports().map_err(|e| e.to_string())),
-            stream: Box::new(|port, settings| {
-                Box::new(SerialOpener::new(port, settings.clone())) as Box<dyn Opener>
+            stream: Box::new(|port, settings, flow| {
+                Box::new(SerialOpener::with_flow(port, settings.clone(), flow)) as Box<dyn Opener>
             }),
             packet: system_packet(),
             clock: Box::new(SystemClock),
@@ -416,7 +417,7 @@ pub(crate) fn resolve_port(
     refusal: u8,
 ) -> Result<Option<String>> {
     let named = call.values.one("port").map(str::to_string);
-    if named.is_some() || !matches!(entry.link(), Ok(Link::Stream(_))) {
+    if named.is_some() || !matches!(entry.link(), Ok(Link::Stream(..))) {
         return Ok(named);
     }
     let (found, problem) = match classified(call.kit, io, Some(entry.id)) {
@@ -759,12 +760,12 @@ pub(crate) fn openers(
             let inner: Box<dyn PacketOpener> = if dry { Box::new(NoOpener) } else { make(&u) };
             Ok(Opened::Packet(watch.packet(inner)))
         }
-        (Link::Stream(_), _, None) if !dry => {
+        (Link::Stream(..), _, None) if !dry => {
             Err(refuse(call, entry, "a serial radio needs --port"))
         }
-        (Link::Stream(s), _, port) => {
+        (Link::Stream(s, flow), _, port) => {
             let inner: Box<dyn Opener> = match (dry, port) {
-                (false, Some(p)) => (io.stream)(p, &s),
+                (false, Some(p)) => (io.stream)(p, &s, flow),
                 _ => Box::new(NoOpener),
             };
             Ok(Opened::Stream(watch.stream(inner)))

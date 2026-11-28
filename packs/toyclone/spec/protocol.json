@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.5",
+ "schema_version": "0.3.8",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -244,6 +244,36 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "clone_read_purge",
+   "kind": "block_clone",
+   "steps": [
+    "ident",
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy clone cable.",
+    "Switch the toy radio to clone mode.",
+    "Wait until the transfer ends."
+   ],
+   "purge": {
+    "after_open": true,
+    "window_ms": 20,
+    "reset": {
+     "settle_ms": 40
+    },
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made-up values: the toy cable may send stray bytes when the line opens, so the session resets the port, settles for 40 ms and drains for 20 ms before the ident."
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "A clone read of a toy cable that sends stray bytes at open."
   },
   {
    "key": "clone_write",

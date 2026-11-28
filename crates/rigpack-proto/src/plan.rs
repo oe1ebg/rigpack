@@ -144,6 +144,9 @@ pub struct SequenceDef {
     /// Operator hints: what the person at the radio does, in order, while the sequence runs.
     #[serde(default)]
     pub hints: Vec<String>,
+    /// Where the session core purges stray serial input before and during the sequence (schema 0.3.8).
+    #[serde(default)]
+    pub purge: Option<crate::purge::PurgeDecl>,
 }
 
 /// A live item.
@@ -504,6 +507,12 @@ impl Protocol {
         }
         check_rates(&f)?;
         check_0_3_6(v, &f)?;
+        crate::purge::check(
+            v,
+            &f.sequences,
+            f.transport.is_some(),
+            f.rate_change.as_ref().map(|c| c.step.as_str()),
+        )?;
         let plan = match &f.block_plan {
             None => None,
             Some(p) => Some(BlockPlan {

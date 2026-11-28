@@ -832,6 +832,38 @@ def driver_fixtures(images):
     return out
 
 
+# ---- the purge scenario (conformance/toyclone/purge/, SPEC R10, capability P21 and P22)
+# A made-up cable that sends stray bytes when the line opens. The transcript is what a session of the sequence
+# clone_read_purge (schema 0.3.8: port reset, then a drain after the open) sees: the reset's modem lines, the line
+# settings, the stray bytes of the drain, the purge control, then the ordinary clone read. It lives apart from
+# conformance/toyclone/driver/, whose scenarios the plain driver replays. The transcript schema is 0.1.1 (the purge
+# control kind).
+PURGE_SCHEMA_VERSION = '0.1.1'
+PURGE_STRAY = bytes([0xDE, 0xAD, 0x00, 0x7F])      # made-up noise at open
+
+
+def purge_fixtures(images):
+    """-> {'<scenario>.json': transcript} of the purge scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    rec = Recorder()
+    rec.events.append({'control': {'kind': 'modem', 'dtr': False, 'rts': False}})
+    rec.events.append({'control': {'kind': 'modem', 'dtr': True, 'rts': True}})
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.recv(PURGE_STRAY)
+    rec.events.append({'control': {'kind': 'purge'}})
+    clone_read_events(basic, rec)
+    doc = {
+        'schema_version': PURGE_SCHEMA_VERSION,
+        'description': 'A clone read of a cable that sends %d stray bytes when the line opens, with the sequence '
+                       'clone_read_purge: the port is reset, the stray bytes are drained and purged, then the '
+                       'ident and the blocks are read.' % len(PURGE_STRAY),
+        'events': rec.events,
+        'purge': {'sequence': 'clone_read_purge', 'plain_sequence': 'clone_read', 'image': 'toyclone/files/image_a_basic.tcimg',
+                  'stray': PURGE_STRAY.hex(), 'discarded': [PURGE_STRAY.hex()], 'settle_ms': 40, 'window_ms': 20},
+    }
+    return {'stray_bytes.json': doc}
+
+
 # ---- the differential gate corpus (conformance/toyclone/gate/corpus.json, ADR 0012)
 # Frames are built from the protocol facts above and the made-up live commands; the decisions come from the reference
 # twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus (crates/rigpack-proto/tests/integration).
@@ -1529,6 +1561,8 @@ def build_fixtures():
     put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
+    for rel, doc in purge_fixtures(images).items():
+        put_json('toyclone/purge/' + rel, doc)
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
     files.update(make_fixtures_toypacket.lookup_cases('toyclone', {

@@ -163,11 +163,11 @@ impl Client {
 fn counted(rig: &Rig) -> (RadioIo, Arc<AtomicUsize>) {
     let n = Arc::new(AtomicUsize::new(0));
     let mut io = rig.io();
-    let mut stream = std::mem::replace(&mut io.stream, Box::new(|_, _| unreachable!()));
+    let mut stream = std::mem::replace(&mut io.stream, Box::new(|_, _, _| unreachable!()));
     let k = n.clone();
-    io.stream = Box::new(move |p, set| {
+    io.stream = Box::new(move |p, set, flow| {
         k.fetch_add(1, Ordering::SeqCst);
-        stream(p, set)
+        stream(p, set, flow)
     });
     if let Some(mut packet) = io.packet.take() {
         let k = n.clone();
