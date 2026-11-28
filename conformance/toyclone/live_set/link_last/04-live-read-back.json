@@ -1,0 +1,41 @@
+{
+ "description": "The link item is the first of the request and the last frame of the run, on its own session after the read-back, with no read-back of its own. Session 4: live-read-back.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "564f4c3f0d"
+  },
+  {
+   "at": 5,
+   "recv": "564f4c3d390d"
+  }
+ ],
+ "live_set": {
+  "expect": "ok",
+  "interrupt": null,
+  "pairs": [
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "volume",
+    9
+   ]
+  ],
+  "path": "read",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "link_last",
+  "session": "live-read-back"
+ },
+ "schema_version": "0.1.1"
+}

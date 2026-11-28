@@ -14,7 +14,8 @@ use crate::driver::{
     Unchanged, Written,
 };
 use crate::report::{
-    error_json, identify_json, live_report_json, live_values_json, read_json, report_json,
+    error_json, identify_json, live_detail_json, live_report_json, live_set_detail_json,
+    live_values_json, read_json, report_json, LiveDetail, LiveItemStatus,
 };
 use crate::{DriverError, IoError};
 
@@ -274,6 +275,16 @@ fn every_variant() -> Vec<DriverError> {
             expected: json!(1),
             read: json!(2),
         },
+        DriverError::LiveLinkNotOptedIn {
+            key: "tc.link".into(),
+        },
+        DriverError::LiveInterrupted {
+            restored: vec![("tc.a".into(), json!(1))],
+        },
+        DriverError::LiveRestoreFailed {
+            not_restored: vec!["tc.a".into()],
+            original: "live-interrupted".into(),
+        },
         DriverError::Pack(ProtoError::Spec {
             step: "s".into(),
             message: "m".into(),
@@ -319,6 +330,10 @@ fn every_variant_is_listed() {
             | DriverError::UndeclaredRate { .. }
             | DriverError::LiveKeys(_)
             | DriverError::LiveReadbackMismatch { .. }
+            | DriverError::LiveLinkNotOptedIn { .. }
+            | DriverError::LiveInterrupted { .. }
+            | DriverError::LiveRestoreFailed { .. }
+            | DriverError::LiveRestored { .. }
             | DriverError::Pack(_)
             | DriverError::Io(_)
             | DriverError::BackupIo { .. } => {}
@@ -374,4 +389,74 @@ fn the_tolerance_list_is_json_in_declaration_order() {
         ])
     );
     assert_eq!(crate::report::tolerance_json(&[]), serde_json::json!([]));
+}
+
+#[test]
+fn a_live_set_with_a_refused_an_unchanged_a_restored_and_a_link_item_lists_each_in_its_place() {
+    let set = LiveSet {
+        identity: id(),
+        backup: PathBuf::from("b.bin"),
+        sidecar: PathBuf::from("b.json"),
+        sha256: SHA.into(),
+        record: PathBuf::from("live.json"),
+        old: pairs(),
+        read_back: pairs(),
+    };
+    let detail = LiveDetail {
+        items: vec![
+            ("tc.a".into(), LiveItemStatus::Refused),
+            ("tc.b".into(), LiveItemStatus::Unchanged),
+            ("tc.c".into(), LiveItemStatus::UnansweredInBackup),
+            ("tc.t".into(), LiveItemStatus::Set),
+            ("tc.link".into(), LiveItemStatus::Set),
+        ],
+        restored: vec![("tc.t".into(), json!(2))],
+        not_read_back: vec!["tc.link".into()],
+    };
+    let j = live_set_detail_json(&set, &detail);
+    ok("live_set", &j);
+    ok("live_report", &j);
+    let statuses: Vec<&str> = j["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        ["refused", "unchanged", "unanswered-in-backup", "set", "set"]
+    );
+    assert_eq!(j["restored"][0], json!({"key": "tc.t", "value": 2}));
+    assert_eq!(j["not_read_back"], json!(["tc.link"]));
+    assert_eq!(live_detail_json(&detail)["items"][4]["key"], "tc.link");
+    // a status outside the list is refused
+    let mut bad = j.clone();
+    bad["items"][0]["status"] = json!("skipped");
+    assert!(validate_def("machine_results.schema.json", "live_set", &bad, "x").is_err());
+}
+
+#[test]
+fn the_errors_of_a_live_set_that_ran_restores_carry_the_restored_and_the_not_restored_items() {
+    let restored = vec![("tc.t".to_string(), json!(2))];
+    let wrapped = DriverError::LiveRestored {
+        error: Box::new(DriverError::LiveKeys("x".into())),
+        restored: restored.clone(),
+    };
+    assert_eq!(wrapped.code(), "live-keys");
+    let j = error_json(&wrapped);
+    ok("driver_error", &j);
+    assert_eq!(j["restored"][0]["key"], "tc.t");
+    let i = error_json(&DriverError::LiveInterrupted { restored });
+    ok("driver_error", &i);
+    assert_eq!(i["code"], "live-interrupted");
+    let f = error_json(&DriverError::LiveRestoreFailed {
+        not_restored: vec!["tc.t".into()],
+        original: "live-interrupted".into(),
+    });
+    ok("driver_error", &f);
+    assert_eq!(f["not_restored"], json!(["tc.t"]));
+    assert_eq!(f["original_code"], "live-interrupted");
+    assert!(f.get("restored").is_none());
+    let n = error_json(&DriverError::LiveInterrupted { restored: vec![] });
+    assert!(n["message"].as_str().unwrap().contains("none"));
 }

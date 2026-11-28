@@ -929,6 +929,118 @@ def driver_fixtures(images):
     return out
 
 
+# ---- the live-set scenarios (conformance/toyclone/live_set/<scenario>/NN-<session>.json, SPEC R10, capability P30,
+# schema 0.3.16). One directory per scenario, one transcript per line the driver opens for a live set of the made-up
+# model TC1C, which declares the temporary item `squelch` and the link-changing item `backlight` (opted in): the backup
+# read, the old-value get, the live set, the restore of the changed temporary items, the read-back and, last, the link
+# item. The radio holds volume 5, squelch 2 and backlight 1 (the fake radio's defaults). Each transcript names its
+# request (`pairs`, in request order), the result the scenario ends with and, for an interrupt, after how many set
+# frames the caller interrupts.
+LIVE_SET_SCHEMA_VERSION = '0.1.1'
+LIVE_OLD = {'volume': 5, 'squelch': 2, 'backlight': 1}
+LIVE_GET = {'volume': b'VOL?\r', 'squelch': b'SQL?\r', 'backlight': b'BL?\r'}
+LIVE_ANSWER = {'volume': b'VOL=%d\r', 'squelch': b'SQL=%d\r', 'backlight': b'BL=%d\r'}
+LIVE_SET = {'volume': b'VOL %d\r', 'squelch': b'SQL %d\r', 'backlight': b'BL %d\r'}
+LIVE_SET_ANSWER = {'volume': b'VOL %d\r', 'squelch': b'OK\r', 'backlight': b'OK\r'}
+LIVE_NAK = b'ERR\r'
+LIVE_HIGH = 2      # the code of the backlight value "high"
+
+
+def l_get(items):
+    """A read-path live-get session. `items`: (key, answer) with the answer bytes, or None for an unanswered item."""
+    rec = d_session()
+    for key, answer in items:
+        rec.send(LIVE_GET[key])
+        if answer is None:
+            rec.tick(rec.now + PROTO_TIMEOUT['live'])
+        else:
+            rec.recv(answer)
+    return rec
+
+
+def l_old(key, late=b''):
+    return key, late + LIVE_ANSWER[key] % LIVE_OLD[key]
+
+
+def l_set(items, drop_at=None):
+    """A write-path live-set session. `items`: (key, value, answer) with the answer bytes; the radio is gone after the
+    request of the item at index `drop_at`."""
+    rec = d_session()
+    for i, (key, value, answer) in enumerate(items):
+        rec.send(LIVE_SET[key] % value)
+        if i == drop_at:
+            rec.disconnect()
+            return rec
+        rec.recv(answer)
+    return rec
+
+
+def l_ok(key, value):
+    return key, value, LIVE_SET_ANSWER[key] % value if b'%d' in LIVE_SET_ANSWER[key] else LIVE_SET_ANSWER[key]
+
+
+def live_set_fixtures(images):
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the live-set scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    radio = bytearray(basic)
+    radio[4:8] = b'TC1C'
+    radio = bytes(radio)
+    held = 'toyclone/files/image_a_basic.tcimg'
+    backup = ('backup', 'read', d_read(radio))
+    restore = ('live-restore', 'write', l_set([l_ok('squelch', 2)]))
+    back_sq = ('live-read-back', 'read', l_get([l_old('squelch')]))
+    link = ('live-link', 'write', l_set([l_ok('backlight', LIVE_HIGH)]))
+    refused_pairs = [['volume', 9], ['squelch', 4], ['backlight', 'high']]
+    scenarios = [
+        ('refused', 'The radio refuses the first of three requested items: the second is set and restored, the link '
+         'item goes last, with no read-back.', refused_pairs, 'ok', None,
+         [backup, ('live-get', 'read', l_get([l_old('volume'), l_old('squelch'), l_old('backlight')])),
+          ('live-set', 'write', l_set([('volume', 9, LIVE_NAK), l_ok('squelch', 4)])), restore, back_sq, link]),
+        ('stray_answer', 'The radio sends a late answer of the previous item before the answer to the squelch get: it '
+         'is skipped and no value shifts.', [['volume', 9], ['squelch', 4]], 'ok', None,
+         [backup, ('live-get', 'read', l_get([l_old('volume'), l_old('squelch', late=LIVE_ANSWER['volume'] % 5)])),
+          ('live-set', 'write', l_set([l_ok('volume', 9), l_ok('squelch', 4)])), restore,
+          ('live-read-back', 'read', l_get([('volume', LIVE_ANSWER['volume'] % 9), l_old('squelch')])), ]),
+        ('unchanged', 'The requested volume equals the old value: it is reported unchanged, no frame is sent, and it '
+         'is neither restored nor read back.', [['volume', 5], ['squelch', 4]], 'ok', None,
+         [backup, ('live-get', 'read', l_get([l_old('volume'), l_old('squelch')])),
+          ('live-set', 'write', l_set([l_ok('squelch', 4)])), restore, back_sq]),
+        ('unanswered_in_backup', 'The radio does not answer the volume get before the set: the item is skipped, no '
+         'set frame is sent for it.', [['volume', 9], ['squelch', 4]], 'ok', None,
+         [backup, ('live-get', 'read', l_get([('volume', None), l_old('squelch')])),
+          ('live-set', 'write', l_set([l_ok('squelch', 4)])), restore, back_sq]),
+        ('link_last', 'The link item is the first of the request and the last frame of the run, on its own session '
+         'after the read-back, with no read-back of its own.', [['backlight', 'high'], ['volume', 9]], 'ok', None,
+         [backup, ('live-get', 'read', l_get([l_old('backlight'), l_old('volume')])),
+          ('live-set', 'write', l_set([l_ok('volume', 9)])),
+          ('live-read-back', 'read', l_get([('volume', LIVE_ANSWER['volume'] % 9)])), link]),
+        ('restore_after_error', 'The radio is gone at the volume set after the squelch was changed: the squelch is '
+         'restored on its own line, read back, and the run ends with the original error.',
+         [['squelch', 4], ['volume', 9]], 'write-disconnected', None,
+         [backup, ('live-get', 'read', l_get([l_old('squelch'), l_old('volume')])),
+          ('live-set', 'write', l_set([l_ok('squelch', 4), l_ok('volume', 9)], drop_at=1)), restore, back_sq]),
+        ('interrupt', 'The caller interrupts after the first set frame: no further set frame is sent, the squelch is '
+         'restored and read back, the link item is never sent, and the run ends with the interrupt code.',
+         refused_pairs[1:] + [['volume', 9]], 'live-interrupted', {'after_set_frames': 1},
+         [backup, ('live-get', 'read', l_get([l_old('squelch'), l_old('backlight'), l_old('volume')])),
+          ('live-set', 'write', l_set([l_ok('squelch', 4)])), restore, back_sq]),
+        ('interrupt_before_set', 'The caller interrupts before the first set frame: no write-path frame is sent and '
+         'nothing is restored.', [['squelch', 4]], 'live-interrupted', {'after_set_frames': 0},
+         [backup, ('live-get', 'read', l_get([l_old('squelch')]))]),
+    ]
+    out = {}
+    for name, text, pairs, expect, interrupt, sessions in scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            driver = {'scenario': name, 'session': session, 'path': path, 'radio_holds': held, 'radio_model': 'TC1C',
+                      'pairs': pairs, 'expect': expect, 'interrupt': interrupt}
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': LIVE_SET_SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': rec.events, 'live_set': driver,
+            }
+    return out
+
+
+
 # ---- the purge scenario (conformance/toyclone/purge/, SPEC R10, capability P21 and P22)
 # A made-up cable that sends stray bytes when the line opens. The transcript is what a session of the sequence
 # clone_read_purge (schema 0.3.8: port reset, then a drain after the open) sees: the reset's modem lines, the line
@@ -1872,6 +1984,8 @@ def build_fixtures():
     put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
+    for rel, doc in live_set_fixtures(images).items():
+        put_json('toyclone/live_set/' + rel, doc)
     for rel, doc in purge_fixtures(images).items():
         put_json('toyclone/purge/' + rel, doc)
     for rel, doc in timing_fixtures(images).items():

@@ -31,6 +31,7 @@ mod generation;
 mod grown_read;
 mod harness;
 mod identify;
+mod live_set;
 mod packet_driver;
 mod purge;
 mod radio_started;

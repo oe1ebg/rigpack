@@ -1,6 +1,6 @@
 # 0032. Capability rows for 1.0
 
-**Status:** accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approvals (b) and (c) were given on 2026-11-28; approval (a) given on 2026-11-28 in the form of ADR 0026 option 2 (driver check before the gate; gate and twin unchanged)
+**Status:** accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approvals (b) and (c) were given on 2026-11-28; approval (a) given on 2026-11-28 in the form of ADR 0026 option 2 (driver check before the gate; gate and twin unchanged); approval (d) given on 2026-11-28
 **Date:** 2026-11-27
 
 ## Context

@@ -4,10 +4,17 @@
 //! `protocol.json`; the value codec is the pack's [`ItemHooks`]. The framing's terminator (when the step's framing
 //! is a terminator framing) is appended to every command. The steps are `live_get` and `live_set` (the sequences of
 //! the same name by convention: the caller names the sequence).
+//!
+//! A machine made [`LiveMemory::tolerant`] is for a model with live-set options (schema 0.3.16, P30). The radio's
+//! refusal of an item does not end the run: the item is `Refused` and the next one is sent. An answer that is neither
+//! the current item's answer form nor the refusal is a stray (a late answer of an earlier item, say): it is skipped
+//! while the machine waits for the current item's answer, and a value is never assigned to another item. An item that
+//! gets no right answer within its timeout is `Unanswered` and the next one is sent. The run ends with
+//! [`Outcome::Items`], the result of every item in request order. Without `tolerant` nothing changes.
 
 use serde_json::Value;
 
-use crate::action::{Action, Millis, Outcome, Reason};
+use crate::action::{Action, ItemResult, Millis, Outcome, Reason};
 use crate::error::{ProtoError, Result};
 use crate::machine::{AnswerError, Core, Flow, Resolved};
 use crate::plan::{FramingKind, ItemDef, Protocol, SequenceKind};
@@ -42,6 +49,9 @@ pub struct LiveMemory<H: ItemHooks> {
     purge: Option<PurgeDecl>,
     /// The pause between two sets (schema 0.3.9).
     between_sets: Millis,
+    /// Whether the machine is tolerant (schema 0.3.16).
+    tolerant: bool,
+    results: Vec<(String, ItemResult)>,
 }
 
 impl<H: ItemHooks> LiveMemory<H> {
@@ -135,12 +145,23 @@ impl<H: ItemHooks> LiveMemory<H> {
             values: Vec::new(),
             setting,
             purge: seq.purge,
+            tolerant: false,
+            results: Vec::new(),
         })
+    }
+
+    /// Make the machine tolerant (schema 0.3.16, P30): refused items, stray answers and unanswered items are results of
+    /// the run, not its end. The pack asks for it only for a model with live-set options.
+    pub fn tolerant(mut self) -> LiveMemory<H> {
+        self.tolerant = true;
+        self
     }
 
     fn next(&mut self, now: Millis, out: &mut Vec<Action>) {
         let Some(c) = self.commands.get(self.index) else {
-            let outcome = if self.setting {
+            let outcome = if self.tolerant {
+                Outcome::Items(std::mem::take(&mut self.results))
+            } else if self.setting {
                 Outcome::Completed
             } else {
                 Outcome::Values(std::mem::take(&mut self.values))
@@ -173,11 +194,48 @@ impl<H: ItemHooks> Flow for LiveMemory<H> {
         self.next(now, out);
     }
 
+    fn all_frames(&self) -> bool {
+        self.tolerant
+    }
+
+    fn retry_failure(&mut self, reason: Reason, now: Millis, out: &mut Vec<Action>) -> bool {
+        if !self.tolerant || !matches!(reason, Reason::Timeout | Reason::ShortAnswer) {
+            return false;
+        }
+        let Some(c) = self.commands.get(self.index) else {
+            return false;
+        };
+        self.results
+            .push((c.item.key.clone(), ItemResult::Unanswered));
+        self.index += 1;
+        Self::progress(out, &self.step.key, self.index, self.commands.len());
+        self.next(now, out);
+        true
+    }
+
     fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
         let body = frame
             .strip_suffix(self.terminator.as_slice())
             .unwrap_or(&frame);
         let c = &self.commands[self.index];
+        if self.tolerant {
+            let result = if self.nak.as_deref().is_some_and(|n| body.starts_with(n)) {
+                Some(ItemResult::Refused)
+            } else if let Some(expect) = &c.expect {
+                (body == expect.as_slice()).then_some(ItemResult::Set)
+            } else {
+                body.strip_prefix(c.item.answer_prefix.as_bytes())
+                    .and_then(|payload| self.hooks.decode(&c.item, payload).ok())
+                    .map(ItemResult::Value)
+            };
+            // a stray answer is skipped: the deadline of the current item stays in force
+            let Some(result) = result else { return };
+            self.results.push((c.item.key.clone(), result));
+            self.index += 1;
+            Self::progress(out, &self.step.key, self.index, self.commands.len());
+            self.next(now, out);
+            return;
+        }
         let verdict = if self.nak.as_deref().is_some_and(|n| body.starts_with(n)) {
             Err(AnswerError::Nak)
         } else if let Some(expect) = &c.expect {

@@ -20,6 +20,7 @@
 //!   identify exchange (schema 0.3.11).
 //! * [`generated`]: the values a write generates and lays into the image before the policy (schema 0.3.14, P33).
 //! * [`request_write`]: the request-driven write, the slice helper and the machine shape (schema 0.3.15, P26).
+//! * [`live_set`]: the live-set options, the temporary and the link items (schema 0.3.16, P30).
 //! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
 //! * [`live_memory`]: the live-memory machine (one command per item).
@@ -63,6 +64,7 @@ pub mod generation;
 pub mod growing_read;
 pub mod link;
 pub mod live_memory;
+pub mod live_set;
 pub mod machine;
 pub mod plan;
 pub mod purge;
@@ -77,7 +79,9 @@ pub mod write_policy;
 #[cfg(test)]
 pub mod testkit;
 
-pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, Served, TransportSettings};
+pub use action::{
+    Action, Failure, ItemResult, Millis, Outcome, Parity, Reason, Served, TransportSettings,
+};
 pub use block_clone::{BlockClone, BlockHooks};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
@@ -97,6 +101,7 @@ pub use generation::{
 pub use growing_read::GrownPlan;
 pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, PortRule};
 pub use live_memory::{ItemHooks, LiveMemory};
+pub use live_set::{LinkItem, LiveSetOptions, LiveSetSet};
 pub use machine::{AnswerError, Machine};
 pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
@@ -128,3 +133,8 @@ mod generated_tests;
 #[cfg(test)]
 #[path = "tests/request_write.rs"]
 mod request_write_tests;
+
+// the unit tests of the live-set options and the tolerant live machines sit in `tests/live_set.rs`
+#[cfg(test)]
+#[path = "tests/live_set.rs"]
+mod live_set_tests;

@@ -128,6 +128,22 @@ pub enum Outcome {
     /// An identity read: the model, and the firmware and size when the exchange tells them. Where the pack cannot
     /// tell the firmware, it is `""`; where it cannot tell the size, it is 0.
     Identity(Identity),
+    /// A live get or live set of a model with live-set options (schema 0.3.16, P30): the result of every requested
+    /// item, in request order. A refused or an unanswered item does not end the run.
+    Items(Vec<(String, ItemResult)>),
+}
+
+/// What became of one item of a live get or live set of a model with live-set options (schema 0.3.16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemResult {
+    /// A get answered with this value.
+    Value(Value),
+    /// A set the radio acknowledged.
+    Set,
+    /// The radio refused the item (its declared refusal answer).
+    Refused,
+    /// No right answer came within the item's timeout. A stray answer never fills the item.
+    Unanswered,
 }
 
 /// The data frame a request-driven machine serves, with the radio's request it answers (schema 0.3.15).

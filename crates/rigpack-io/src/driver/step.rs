@@ -17,9 +17,14 @@
 //! | [`Step::Map`]                | [`Event::Requests`] or [`Event::Failed`]: the link's vendor requests      |
 //! | [`Step::Control`], [`Step::Vendor`] | [`Event::Applied`], [`Event::Disconnected`] or [`Event::Failed`]   |
 //! | [`Step::Store`]              | [`Event::Stored`] or [`Event::StoreFailed`]                               |
-//! | [`Step::Progress`]           | [`Event::Noted`]                                                          |
+//! | [`Step::Progress`]           | [`Event::Noted`], or [`Event::Interrupted`] (see below)                   |
 //!
 //! An event that does not answer the pending step ends the run with `io`; after its end a core emits nothing more.
+//!
+//! A native pump that holds the caller's interrupt handle ([`super::Interrupt`], schema 0.3.16, P30) answers a
+//! [`Step::Progress`] with [`Event::Interrupted`] while the handle is raised. The core takes it only at the interrupt
+//! points of a live set of a model with live-set options (before each set item and before the link session); at every
+//! other progress step it reads it as [`Event::Noted`]. A pump without a handle never sends it.
 //!
 //! The rules live here, in this order and with these codes, never in a pump: the pack id, the image checks, the dry
 //! run, the backup folder (asked before anything is opened), the gate of every action batch (built with
@@ -56,6 +61,7 @@ use rigpack_proto::{
 use serde_json::Value;
 
 use super::exchange::Held;
+use super::flow::FlowExt;
 use super::{
     flow, Driver, DriverOptions, LiveReport, LiveValues, RateFound, ReadImage, Report, SessionEnd,
     SessionPath,
@@ -187,6 +193,9 @@ pub enum Event {
     StoreFailed(StoreFailure),
     /// The progress was shown.
     Noted,
+    /// The progress was shown, and the caller's interrupt handle is raised (schema 0.3.16, P30): the answer of a native
+    /// pump with an interrupt handle to a [`Step::Progress`].
+    Interrupted,
     /// The link is gone (as [`Event::Failed`] with [`IoError::Disconnected`]).
     Disconnected,
     /// The link, the opener or the transport failed (a timeout, a disconnect, a fault).
@@ -393,12 +402,15 @@ pub fn live_set<P: DriverPack + 'static>(
     identity: &Identity,
     pairs: &[(&str, Value)],
 ) -> Core<'static, LiveReport> {
-    Core::new(flow::live_set(
-        Driver::<P>::fns(),
-        options.clone(),
-        identity.clone(),
-        owned_pairs(pairs),
-    ))
+    Core::new(
+        flow::live_set(
+            Driver::<P>::fns(),
+            options.clone(),
+            identity.clone(),
+            owned_pairs(pairs),
+        )
+        .then(|o| flow::done(Ok(o.report))),
+    )
 }
 
 /// The serial rate search ([`super::Driver::search_rate`]).

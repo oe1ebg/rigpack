@@ -887,6 +887,14 @@ file side and a packet protocol over USB (the radio side, the last subsection of
 session). Its dictionaries are in `packs/toypacket/spec/` (`fields.json`, `enums.json`, `undecoded.json`,
 `check.json`, `version.json`, `protocol.json`), every statement with an evidence mark.
 
+### Live-set options (schema 0.3.16, capability P30)
+
+A protocol dictionary may declare one optional `live_set` array (ADR 0032 approval (d)), checked once by the Rust loader of `rigpack-proto`. Every entry has a `key`, the `models` it applies to (a model appears in one entry only), the `temporary` items and the `link` items. A temporary item names its `item` (a key of `items`, which has a set command) and its `restore`, which is `set`: the item's own declared set command filled with the value read before the set, nothing else. A link item names its `item` and an `opt_in` flag. The loader refuses, naming the entry: a dictionary below 0.3.16 that carries the array, an unknown item key, an item listed twice, an item that is both temporary and link-changing, a duplicate or unknown model scope, and a restore other than `set`.
+
+`DriverPack::live_set_options(identity)` returns the declaration of the identity's model; it is compiled in and empty by default, and no file, environment variable, option, client or binding call adds or widens one. A pack with a declaration for a model builds the tolerant machines for that model: `LiveMemory::tolerant()` makes a refusal of an item, a stray answer and an unanswered item results instead of the end of the run (`Outcome::Items` with an `ItemResult` per item in request order); without it the machine fails as before, so a model without a declaration keeps today's behaviour. For a declared model the driver sets only the items whose requested value differs from the old value, restores the temporary items it changed, and sets a link item last (see `docs/SAFETY.md`).
+
+toyclone declares, for its model `TC1C` only (made up, `[?]`): the temporary item `squelch` and the link item `backlight` with the opt-in set, using its existing live items. Its gate rules do not change, and its fake radio can refuse one item (`nak_set`), send a late answer (`late_answer_before`), stay silent (`silent_get`) and raise an interrupt flag at the n-th set frame (`interrupt_at_live_set`).
+
 ### The image and its directory
 
 `tp_image` has one variable layout, `main`. Its spec has the header region only; everything else is found at run time:

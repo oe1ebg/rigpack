@@ -1,0 +1,39 @@
+{
+ "description": "The caller interrupts before the first set frame: no write-path frame is sent and nothing is restored. Session 2: live-get.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "53514c3f0d"
+  },
+  {
+   "at": 5,
+   "recv": "53514c3d320d"
+  }
+ ],
+ "live_set": {
+  "expect": "live-interrupted",
+  "interrupt": {
+   "after_set_frames": 0
+  },
+  "pairs": [
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "read",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "interrupt_before_set",
+  "session": "live-get"
+ },
+ "schema_version": "0.1.1"
+}

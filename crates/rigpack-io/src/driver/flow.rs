@@ -14,14 +14,15 @@ use rigpack_proto::{
 use serde_json::Value;
 
 use super::exchange::{Exchange, GateFn, Held, Setup};
-use super::live::{LivePlan, LiveReport, LiveSet, LiveValues};
+use super::live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
+use super::live_declared;
 use super::readback;
 use super::rules::{
     backup_files, block_plan_of, check_backup, check_backup_variants, check_id, check_keys,
-    check_minimum, check_model, check_size, compare_live, declared_rates, drift_of, gate_requests,
-    identity_of, image_of, live_record, live_sessions, missing, overlay, packet_size, plan,
-    plan_drift, protocol_of, read_rule, saved_backup, values_of, BackupFiles, ReadRule,
-    SavedBackup, DRIFT_CHECK,
+    check_link_opt_in, check_minimum, check_model, check_size, compare_live, declared_rates,
+    drift_of, gate_requests, identity_of, image_of, live_record, live_sessions, missing, overlay,
+    packet_size, plan, plan_drift, protocol_of, read_rule, saved_backup, values_of, BackupFiles,
+    ReadRule, SavedBackup, DRIFT_CHECK,
 };
 use super::served::{ServedCheck, Serving};
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
@@ -70,7 +71,7 @@ impl<T> Flow<T> for Ask<'_, T> {
     }
 }
 
-fn ask<'a, T: 'a>(
+pub(super) fn ask<'a, T: 'a>(
     step: Step,
     decode: impl FnOnce(Event) -> Result<Result<T, DriverError>, Event> + 'a,
 ) -> BoxFlow<'a, T> {
@@ -120,7 +121,7 @@ impl<'a, A: 'a> FlowExt<'a, A> for BoxFlow<'a, A> {
 }
 
 /// The flow `next` builds from a rule's result; an error ends it.
-fn and<'a, A, B: 'a>(
+pub(super) fn and<'a, A, B: 'a>(
     result: Result<A, DriverError>,
     next: impl FnOnce(A) -> BoxFlow<'a, B>,
 ) -> BoxFlow<'a, B> {
@@ -141,7 +142,7 @@ fn folder<'a>(path: PathBuf) -> BoxFlow<'a, bool> {
 }
 
 /// Open the link; a failure is `io`.
-fn open<'a>(receive: Option<usize>) -> BoxFlow<'a, ()> {
+pub(super) fn open<'a>(receive: Option<usize>) -> BoxFlow<'a, ()> {
     ask(Step::Open { receive }, |event| match event {
         Event::Opened => Ok(Ok(())),
         Event::Failed(error) => Ok(Err(DriverError::Io(error))),
@@ -168,7 +169,7 @@ fn sleep<'a>(ms: Millis) -> BoxFlow<'a, ()> {
 
 /// Store a file under the store rules: a different existing file is `backup-exists-different`, a write or flush
 /// failure `backup-io`.
-fn store<'a>(path: PathBuf, bytes: Vec<u8>) -> BoxFlow<'a, ()> {
+pub(super) fn store<'a>(path: PathBuf, bytes: Vec<u8>) -> BoxFlow<'a, ()> {
     let named = path.clone();
     ask(Step::Store { path, bytes }, move |event| match event {
         Event::Stored => Ok(Ok(())),
@@ -204,7 +205,10 @@ fn apply<'a>(step: Step) -> BoxFlow<'a, ()> {
 // ------------------------------------------------------------------ sessions
 
 /// A machine failure of a session `name` as a driver error.
-fn failed(name: &'static str, end: SessionEnd) -> Result<rigpack_proto::Outcome, DriverError> {
+pub(super) fn failed(
+    name: &'static str,
+    end: SessionEnd,
+) -> Result<rigpack_proto::Outcome, DriverError> {
     end.outcome.map_err(|failure| DriverError::MachineFailed {
         session: name,
         failure,
@@ -251,7 +255,7 @@ fn exchange<'a>(
 
 /// A session on the gate of its path ([`super::pack_gate`]); the write path has the saved backup's digest. With
 /// `serving` on, a request-driven write of the identity checks its frames before the gate ([`super::served`]).
-fn session_on<'a>(
+pub(super) fn session_on<'a>(
     pack: PackFns,
     name: &'static str,
     digest: Option<String>,
@@ -896,12 +900,12 @@ fn probe<'a>(pack: PackFns) -> BoxFlow<'a, bool> {
 // ------------------------------------------------------------------ live get and live set
 
 /// The keys as the factories take them.
-fn key_refs(keys: &[String]) -> Vec<&str> {
+pub(super) fn key_refs(keys: &[String]) -> Vec<&str> {
     keys.iter().map(String::as_str).collect()
 }
 
 /// The pairs as the factories take them.
-fn pair_refs(pairs: &[(String, Value)]) -> Vec<(&str, Value)> {
+pub(super) fn pair_refs(pairs: &[(String, Value)]) -> Vec<(&str, Value)> {
     pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect()
 }
 
@@ -936,17 +940,20 @@ fn get_session<'a>(
     })
 }
 
-/// The live set entry, in the rule order of [`super::live`].
+/// The live set entry, in the rule order of [`super::live`]. A model with live-set options (schema 0.3.16) runs the
+/// steps after the backup in [`live_declared`].
 pub(crate) fn live_set<'a>(
     pack: PackFns,
     options: DriverOptions,
     identity: Identity,
     pairs: Vec<(String, Value)>,
-) -> BoxFlow<'a, LiveReport> {
+) -> BoxFlow<'a, LiveOutcome> {
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
+    let declared = (pack.live_set_options)(&identity);
     let checked = check_id(pack.id)
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, true))
         .and_then(|()| check_keys(keys.iter().map(String::as_str)))
+        .and_then(|()| check_link_opt_in(&declared, &keys))
         .and_then(|()| {
             (pack.live_set)(&identity, &pair_refs(&pairs))
                 .and_then(|_| (pack.live_get)(&identity, &key_refs(&keys)))
@@ -954,16 +961,20 @@ pub(crate) fn live_set<'a>(
         });
     and(checked, move |_| match options.live {
         false => usable_dir(options.backup_dir.clone()).then(move |dir| {
-            done(Ok(LiveReport::DryRun(LivePlan {
-                identity,
-                pairs,
-                sessions: live_sessions(pack.protocol),
-                missing: missing(false, dir.is_some()),
-            })))
+            let sessions = live_sessions(pack.protocol, &declared, &keys);
+            done(Ok(LiveOutcome {
+                report: LiveReport::DryRun(LivePlan {
+                    identity,
+                    pairs,
+                    sessions,
+                    missing: missing(false, dir.is_some()),
+                }),
+                detail: Default::default(),
+            }))
         }),
         true => backup_dir(&options).then(move |dir| {
             and(preflight(pack, &identity, &pairs), move |()| {
-                live_run(pack, dir, identity, keys, pairs)
+                live_run(pack, dir, identity, keys, pairs, declared)
             })
         }),
     })
@@ -971,7 +982,7 @@ pub(crate) fn live_set<'a>(
 
 /// Step 5: every pair on its own, its set machine started and its first batch gated on the write path. The gated
 /// frames are dropped here.
-fn preflight(
+pub(super) fn preflight(
     pack: PackFns,
     identity: &Identity,
     pairs: &[(String, Value)],
@@ -994,14 +1005,16 @@ fn preflight(
         })
 }
 
-/// Steps 6 to 11 of a live set.
+/// Steps 6 to 11 of a live set: the backup, then the steps of a model without options, or those of
+/// [`live_declared`].
 fn live_run<'a>(
     pack: PackFns,
     dir: PathBuf,
     identity: Identity,
     keys: Vec<String>,
     pairs: Vec<(String, Value)>,
-) -> BoxFlow<'a, LiveReport> {
+    declared: rigpack_proto::LiveSetOptions,
+) -> BoxFlow<'a, LiveOutcome> {
     let id = identity.clone();
     let backup = open(None)
         .then(move |()| full_read(pack, pack.read, id, "backup"))
@@ -1017,7 +1030,22 @@ fn live_run<'a>(
                 and(checked, move |()| save(&dir, pack.id, &identity, &image))
             }
         });
-    backup.then(move |saved| {
+    backup.then(move |saved| match declared.is_empty() {
+        true => live_plain(pack, dir, identity, keys, pairs, saved),
+        false => live_declared::run(pack, dir, identity, pairs, declared, saved),
+    })
+}
+
+/// Steps 8 to 11 of a live set of a model without live-set options.
+fn live_plain<'a>(
+    pack: PackFns,
+    dir: PathBuf,
+    identity: Identity,
+    keys: Vec<String>,
+    pairs: Vec<(String, Value)>,
+    saved: SavedBackup,
+) -> BoxFlow<'a, LiveOutcome> {
+    {
         get_session(pack, identity.clone(), keys.clone(), "live-get").then(move |old| {
             let (record, text) =
                 live_record(&dir, pack.id, &identity, saved.sha256(), &old, &pairs);
@@ -1046,17 +1074,20 @@ fn live_run<'a>(
                 .then(move |read_back| {
                     and(compare_live(&pairs, &read_back), move |()| {
                         let (backup, sidecar, sha256) = saved.into_parts();
-                        done(Ok(LiveReport::Set(LiveSet {
-                            identity,
-                            backup,
-                            sidecar,
-                            sha256,
-                            record,
-                            old,
-                            read_back,
-                        })))
+                        done(Ok(LiveOutcome {
+                            report: LiveReport::Set(LiveSet {
+                                identity,
+                                backup,
+                                sidecar,
+                                sha256,
+                                record,
+                                old,
+                                read_back,
+                            }),
+                            detail: Default::default(),
+                        }))
                     })
                 })
         })
-    })
+    }
 }

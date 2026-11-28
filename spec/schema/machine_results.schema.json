@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.6",
+  "x-schema-version": "0.1.7",
   "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
   "oneOf": [
     {
@@ -64,7 +64,9 @@
             "drift-check",
             "live-get",
             "live-set",
-            "live-read-back"
+            "live-read-back",
+            "live-restore",
+            "live-link"
           ]
         },
         "path": {
@@ -471,6 +473,45 @@
           "items": {
             "$ref": "#/$defs/pair"
           }
+        },
+        "items": {
+          "description": "Schema 0.1.7. What became of every requested item of a live set of a model with live-set options, in request order. `set`: the item was set (the link item too); `unchanged`: the requested value equals the old value, no frame was sent; `unanswered-in-backup`: the radio did not answer the item in the old-value read, no frame was sent; `refused`: the radio refused the set.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "status"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "set",
+                  "unchanged",
+                  "unanswered-in-backup",
+                  "refused"
+                ]
+              }
+            }
+          }
+        },
+        "restored": {
+          "description": "Schema 0.1.7. The temporary items this session changed and restored, with the values they were restored to (their old values).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pair"
+          }
+        },
+        "not_read_back": {
+          "description": "Schema 0.1.7. The keys that were set and are not in the read-back: the link item, which is set last on its own session.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -511,12 +552,33 @@
             "configure-rate",
             "live-keys",
             "live-readback-mismatch",
+            "live-link-not-opted-in",
+            "live-interrupted",
+            "live-restore-failed",
             "pack",
             "io",
             "backup-io"
           ]
         },
         "message": {
+          "type": "string"
+        },
+        "restored": {
+          "description": "Schema 0.1.7. The temporary items of a live set that were put back before the run ended with this error, with the values they were put back to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pair"
+          }
+        },
+        "not_restored": {
+          "description": "Schema 0.1.7. The temporary items that were not put back (live-restore-failed).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "original_code": {
+          "description": "Schema 0.1.7. The code of the error the run had ended with before the failed restore (live-restore-failed).",
           "type": "string"
         }
       }

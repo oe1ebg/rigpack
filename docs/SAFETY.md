@@ -23,7 +23,7 @@ A rule change is a change in the product's spec. It needs the owner's approval i
 4. **Live write needs the explicit flag and a usable backup folder.** The full backup is read and stored before any write frame, in the folder the user names or, without one, in the product's default backup folder (ADR 0022). The folder must accept files; otherwise the write is refused before any frame is sent. The backup never goes to a temporary directory.
 5. **Backup first.** A full backup is read immediately before every write and saved to the backup folder. Backups are content-addressed (an equal image is stored once) and are never deleted by the kit.
 6. **Refusal on mismatch.** The driver refuses to write on an image-size or firmware mismatch with the file, and on a model mismatch unless the models differ only in variant fields that the compiled-in pack declares and the operator confirmed that difference explicitly for this write.
-7. **Read back and compare.** After every write the driver reads the image back and compares it. The compare first leaves out the volatile ranges of the layout (F23). It then leaves out only the bits inside per-bit masks, and the bytes inside commit-rewritten ranges, that the compiled-in pack declares for the model (schema 0.3.13, capability P32, ADR 0032 approval (c)); they come only from compile-time pack data, never from a file, an environment variable, an option, a client or a binding call, and they are distinct from the volatile ranges. Every tolerated byte is counted per declared entry, zero included, and the write report lists every entry with its count. At a position of a value that the driver generated for this write (schema 0.3.14, capability P33, same approval), the read-back expects exactly the bytes generated and written in this run, never the bytes from before; each generated entry is counted and reported apart from the tolerated ones, and the report never carries the value. Any other difference, secret ranges included, ends with the documented error and a non-zero exit.
+7. **Read back and compare.** After every write the driver reads the image back and compares it. The compare first leaves out the volatile ranges of the layout (F23). It then leaves out only the bits inside per-bit masks, and the bytes inside commit-rewritten ranges, that the compiled-in pack declares for the model (schema 0.3.13, capability P32, ADR 0032 approval (c)); they come only from compile-time pack data, never from a file, an environment variable, an option, a client or a binding call, and they are distinct from the volatile ranges. Every tolerated byte is counted per declared entry, zero included, and the write report lists every entry with its count. At a position of a value that the driver generated for this write (schema 0.3.14, capability P33, same approval), the read-back expects exactly the bytes generated and written in this run, never the bytes from before; each generated entry is counted and reported apart from the tolerated ones, and the report never carries the value. A live set of a model whose pack declares live-set options (schema 0.3.16, capability P30, ADR 0032 approval (d)) reads back, on a fresh read-path session, every item it set or restored except the link item: a set item against the requested value, a restored item against its old value. The temporary items and the link items come only from compile-time pack data (`DriverPack::live_set_options`), never from a file, an environment variable, an option, a client or a binding call. The link item is set last, on its own write-path session after the read-back and after every restore, gets no read-back, and the result lists it as not read back. Any other difference, secret ranges included, ends with the documented error and a non-zero exit.
 8. **Nothing at run time widens a gate.** No configuration, environment variable, MCP client, binding call or UI can add a pack, a spec, an allowlist entry or a matcher. Packs are compiled in: the gate and the policy are generic over the pack type (`GatePack`), whose dictionary is a compile-time constant. No public API accepts a spec, a pack, an allowlist, a matcher or a refinement at run time. The run-time inputs (enabled opt-ins, a target identity, session bounds such as an announced length) only narrow: enabling an undeclared opt-in is an error, a target removes entries, a missing or low bound refuses. A bound never lifts a deny.
 10. **Differential reference.** The Python twin `tools/protocol_gate.py` decides from the dictionary alone. The fixed-seed corpus in `conformance/toyclone/gate/` must give the same decisions in Rust for every case without a refinement, and Rust admits must be a subset of twin admits. Its vendor corpus must give exactly the same vendor decisions in Rust. The gate and the write policy keep 100 % line and region coverage, the twin 100 % branch coverage (`tools/coverage_floors.json`).
 9. **No radio in CI.** CI uses the fake radios in `conformance/`. A live session against a real radio needs the owner's go in that session.
@@ -301,12 +301,37 @@ Its rule order:
 11. a fresh read-path get of the same keys, compared as JSON values (`live-readback-mismatch`).
 
 A live set that fails after its first item leaves the earlier items set; the live record holds their old values for a
-manual restore. Every session runs on `run_session` with the gate of `pack_gate`; no gate rule changed.
+manual restore, except for a model whose pack declares live-set options (schema 0.3.16, capability P30, ADR 0032
+approval (d)). For such a model the rule order above is extended:
+
+- a refused item (the radio's declared refusal answer) is reported per item and the next item is sent; a late or stray
+  answer is skipped while the machine waits for the current item's answer, and a value is never assigned to another
+  item; an item with no right answer within its timeout is unanswered;
+- only items whose requested value differs, as a JSON value, from the old value read in step 8 are set; an item the
+  radio left unanswered in that read, by refusal or timeout, is skipped. Both are reported per item and send no frame;
+  with nothing left to set no write-path session opens;
+- a request that names a link-changing item whose declaration lacks the opt-in is refused with
+  `live-link-not-opted-in` before anything is opened, also in a dry run;
+- at the end of the set, on success, on error or on interrupt, the driver restores each temporary item that this
+  session changed, and only those, to its old value. The restore runs on a write-path session on its own line, and
+  every restore frame is the item's own declared set command filled with the old value, a gated frame of the pack's
+  write-path gate; a refused or failed restore ends with `live-restore-failed`, naming the items not restored and the
+  original error code. The set and the restore are read back on a fresh read-path session;
+- the link item goes last, on its own write-path session after the read-back and after every restore, with no
+  read-back; the result lists it as not read back. An interrupt or error before that session means it is never sent;
+- a caller can interrupt through the interrupt handle of the driver entry that takes one: the native pump delivers it
+  to the session core as an event, no further set or link frame is sent, the restore and its read-back run, and the run
+  ends with `live-interrupted`. An interrupt during the restore takes effect only after it. The existing live-set entry
+  is never interrupted, and the wasm session has no interrupt. Every other difference still ends with the documented
+  error and a non-zero exit. Every session runs on `run_session` with the gate of `pack_gate`; no gate rule changed.
 
 | Error code | Meaning |
 | --- | --- |
 | `live-keys` | A live request has no key or names a key twice; nothing was opened |
-| `live-readback-mismatch` | A fresh read after the set gave another value than the one set; names the key, the value set and the value read |
+| `live-readback-mismatch` | A fresh read after the set gave another value than the one set (or, for a restored item, than its old value); names the key, the value set and the value read |
+| `live-link-not-opted-in` | A live set names a link-changing item (schema 0.3.16) whose declaration lacks the opt-in; nothing was opened, also in a dry run; exit code 4 |
+| `live-interrupted` | The caller interrupted a live set (schema 0.3.16): no further set or link frame was sent, the temporary items this session changed were restored and read back, and the result lists them |
+| `live-restore-failed` | A restore at the end of a live set was refused or failed (schema 0.3.16): the error names the items not restored and the code of the error the run had ended with before |
 
 ### The JavaScript pump and the browser backup (ADR 0028, steps 2 and 3)
 

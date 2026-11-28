@@ -1,0 +1,41 @@
+{
+ "description": "The requested volume equals the old value: it is reported unchanged, no frame is sent, and it is neither restored nor read back. Session 4: live-restore.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "53514c20320d"
+  },
+  {
+   "at": 5,
+   "recv": "4f4b0d"
+  }
+ ],
+ "live_set": {
+  "expect": "ok",
+  "interrupt": null,
+  "pairs": [
+   [
+    "volume",
+    5
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "write",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "unchanged",
+  "session": "live-restore"
+ },
+ "schema_version": "0.1.1"
+}

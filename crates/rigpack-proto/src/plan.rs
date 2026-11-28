@@ -472,6 +472,7 @@ pub struct Protocol {
     readback: crate::readback::ReadbackSet,
     generated: crate::generated::GeneratedSet,
     request_write: crate::request_write::RequestWriteSet,
+    live_set: crate::live_set::LiveSetSet,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -546,6 +547,7 @@ impl Protocol {
         let readback = crate::readback::load(v)?;
         let generated = crate::generated::load(v, &readback)?;
         let request_write = crate::request_write::load(v)?;
+        let live_set = crate::live_set::load(v)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -565,6 +567,7 @@ impl Protocol {
             readback,
             generated,
             request_write,
+            live_set,
         })
     }
 
@@ -595,6 +598,11 @@ impl Protocol {
     /// declares none.
     pub fn request_write(&self) -> &crate::request_write::RequestWriteSet {
         &self.request_write
+    }
+
+    /// The live-set options (schema 0.3.16): each scoped by model; empty when the spec declares none.
+    pub fn live_set(&self) -> &crate::live_set::LiveSetSet {
+        &self.live_set
     }
 
     /// The USB settings, when the spec has a `usb` object.
