@@ -209,6 +209,7 @@ fn options(dir: &Path, live: bool) -> DriverOptions {
         reconnect_attempts: 3,
         reconnect_delay_ms: 100,
         all_blocks: false,
+        sources: None,
     }
 }
 

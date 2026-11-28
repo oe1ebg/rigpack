@@ -163,6 +163,7 @@ pub struct RadioEntry {
     verdict: VerdictFn,
     describe: DescribeFn,
     import: ImportFn,
+    hosts: fn(&Identity, &rigpack_proto::Snapshot) -> Vec<rigpack_proto::HostValue>,
 }
 
 impl RadioEntry {
@@ -184,6 +185,7 @@ impl RadioEntry {
             verdict: verdict_of::<P>,
             describe: rigpack_io::explain::gate_verdicts::<P>,
             import: rigpack_io::capture_import::import_text::<P>,
+            hosts: hosts_of::<P>,
         }
     }
 
@@ -199,6 +201,17 @@ impl RadioEntry {
 
     pub(crate) fn expected(&self, model: &str) -> Option<Identity> {
         (self.expected)(model)
+    }
+
+    /// The host values (host name, adapter address, local time) of the identity's generated values under `snapshot`:
+    /// what a capture of the run replaces with the placeholder (P33). Empty for a model that declares none, or when a
+    /// value is missing (the driver refuses that run before any line opens).
+    pub(crate) fn hosts(
+        &self,
+        identity: &Identity,
+        snapshot: &rigpack_proto::Snapshot,
+    ) -> Vec<rigpack_proto::HostValue> {
+        (self.hosts)(identity, snapshot)
     }
 
     pub(crate) fn image_identity(&self, image: &[u8]) -> Option<Identity> {
@@ -319,7 +332,13 @@ pub struct RadioIo {
     /// The data base of the user, under which the product's default backup folder lies (ADR 0022). A test supplies
     /// a folder of its own or an error here; no option and no environment variable does.
     pub data_base: Box<dyn FnMut() -> std::result::Result<PathBuf, String>>,
+    /// The sources of a live write (schema 0.3.14, P33): from the caller's host name and adapter address, one
+    /// snapshot. [`RadioIo::system`] takes the system time and a random nonce; a test supplies the fixed sources.
+    pub sources: Sources,
 }
+
+/// The sources of a live write: the snapshot for the caller's host name and adapter address (values only).
+pub type Sources = Box<dyn FnMut(Option<Vec<u8>>, Option<Vec<u8>>) -> rigpack_proto::Snapshot>;
 
 impl RadioIo {
     /// The system transports: the serial ports of the machine and, with the `usb` feature, USB.
@@ -334,6 +353,7 @@ impl RadioIo {
             progress_out: Some(Box::new(std::io::stderr())),
             progress_terminal: std::io::stderr().is_terminal(),
             data_base: Box::new(crate::backup_dir::system_data_base),
+            sources: Box::new(rigpack_io::sources::system),
         }
     }
 }
@@ -581,18 +601,30 @@ impl Sink {
     }
 }
 
+fn hosts_of<P: DriverPack>(
+    identity: &Identity,
+    snapshot: &rigpack_proto::Snapshot,
+) -> Vec<rigpack_proto::HostValue> {
+    P::generated(identity)
+        .host_values(snapshot)
+        .unwrap_or_default()
+}
+
 /// An opener that hands out the transports of another opener, each with a capture tap on it: the tap feeds the
-/// capture file and the progress.
+/// capture file and the progress. The tap replaces the host values of the run with the placeholder (P33).
 struct Watched<O> {
     inner: O,
     sink: Sink,
+    hosts: Vec<rigpack_proto::HostValue>,
 }
 
 impl Opener for Watched<Box<dyn Opener>> {
     fn open(&mut self) -> std::result::Result<Box<dyn StreamTransport>, IoError> {
         let t = self.inner.open()?;
         self.sink.opened();
-        Ok(Box::new(Tap::capture(DynStream(t), self.sink.clone())))
+        Ok(Box::new(
+            Tap::capture(DynStream(t), self.sink.clone()).redacting(self.hosts.clone()),
+        ))
     }
 }
 
@@ -600,7 +632,9 @@ impl PacketOpener for Watched<Box<dyn PacketOpener>> {
     fn open(&mut self) -> std::result::Result<Box<dyn PacketTransport>, IoError> {
         let t = self.inner.open()?;
         self.sink.opened();
-        Ok(Box::new(Tap::capture(DynPacket(t), self.sink.clone())))
+        Ok(Box::new(
+            Tap::capture(DynPacket(t), self.sink.clone()).redacting(self.hosts.clone()),
+        ))
     }
 }
 
@@ -625,6 +659,8 @@ pub(crate) struct Watch {
     sink: Sink,
     /// The progress, when no live stream takes it.
     buffered: Option<SharedBuf>,
+    /// The host values of this run, replaced with the placeholder in the capture (P33).
+    hosts: Vec<rigpack_proto::HostValue>,
 }
 
 impl Watch {
@@ -665,13 +701,21 @@ impl Watch {
             capture_to: capture.map(str::to_owned),
             sink,
             buffered,
+            hosts: Vec::new(),
         }
+    }
+
+    /// The host values of the run: every capture of this watch replaces them with the placeholder.
+    pub(crate) fn redacting(mut self, hosts: Vec<rigpack_proto::HostValue>) -> Watch {
+        self.hosts = hosts;
+        self
     }
 
     pub(crate) fn stream(&self, inner: Box<dyn Opener>) -> Box<dyn Opener> {
         Box::new(Watched {
             inner,
             sink: self.sink.clone(),
+            hosts: self.hosts.clone(),
         })
     }
 
@@ -679,6 +723,7 @@ impl Watch {
         Box::new(Watched {
             inner,
             sink: self.sink.clone(),
+            hosts: self.hosts.clone(),
         })
     }
 

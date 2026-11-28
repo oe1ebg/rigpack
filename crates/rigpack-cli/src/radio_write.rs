@@ -4,7 +4,7 @@
 //! driver's; this module only parses, refuses what is missing before anything is opened, and prints the report.
 
 use rigpack_io::report::report_json;
-use rigpack_io::{DriverOptions, Report};
+use rigpack_io::{DriverError, DriverOptions, Report};
 
 use crate::backup_dir;
 use crate::radio::{driver_failed, openers, overwrite_ok, pick, RadioEntry, RadioIo, Watch};
@@ -51,17 +51,41 @@ fn write_run(
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force-capture"), "--force-capture")?;
     }
+    // the sources of this run (schema 0.3.14, P33): a dry run uses the fixed ones and needs no host value; a live write
+    // takes the real ones with the caller's host name and adapter address as values only
+    let sources = if live {
+        let host = v.one("host-name").map(|s| s.as_bytes().to_vec());
+        let adapter = match v.one("adapter-address").map(parse_hex).transpose() {
+            Ok(a) => a,
+            Err(message) => {
+                let e = DriverError::GeneratedSourceMissing(rigpack_proto::SourceError {
+                    key: "adapter-address".to_string(),
+                    message,
+                });
+                return Ok(driver_failed(call, &e));
+            }
+        };
+        (io.sources)(host, adapter)
+    } else {
+        rigpack_io::sources::fixed()
+    };
     let size = entry.image_identity(&image).map_or(image.len(), |i| i.size);
+    let hosts = entry
+        .image_identity(&image)
+        .map(|i| entry.hosts(&i, &sources))
+        .unwrap_or_default();
     let watch = Watch::new(
         io,
         v.one("capture"),
         v.flag("progress").then_some((WRITE_PHASES, size)),
-    );
+    )
+    .redacting(hosts);
     let mut opened = openers(call, io, entry, v.one("port"), &watch, !live)?;
     let options = DriverOptions {
         live,
         backup_dir: folder.as_ref().ok().cloned(),
         all_blocks: v.flag("all-blocks"),
+        sources: Some(sources),
         ..DriverOptions::default()
     };
     let result = opened.write(
@@ -82,6 +106,18 @@ fn write_run(
         print_report(call, &report, &folder);
     }
     Ok(if saved { OK } else { FAILED })
+}
+
+/// The bytes of hex digits (an optional `:` or `-` between bytes is ignored), or why the text is not hex.
+fn parse_hex(text: &str) -> Result<Vec<u8>, String> {
+    let digits: Vec<char> = text.chars().filter(|c| !matches!(c, ':' | '-')).collect();
+    if !digits.len().is_multiple_of(2) || !digits.iter().all(char::is_ascii_hexdigit) {
+        return Err("the adapter address is not hex digits".to_string());
+    }
+    Ok(digits
+        .chunks(2)
+        .map(|p| u8::from_str_radix(&p.iter().collect::<String>(), 16).unwrap_or_default())
+        .collect())
 }
 
 fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::PathBuf, String>) {
@@ -159,6 +195,20 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                         t.offset,
                         t.size,
                         t.count
+                    ),
+                );
+            }
+            // P33: every generated value of the pack: key, kind, position and count, never the value
+            for g in &w.generated {
+                line(
+                    call.out,
+                    &format!(
+                        "  generated {} {} (offset {}, {} bytes): {} changed",
+                        g.kind.name(),
+                        g.key,
+                        g.offset,
+                        g.size,
+                        g.count
                     ),
                 );
             }

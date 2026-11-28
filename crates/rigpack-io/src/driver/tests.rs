@@ -37,6 +37,7 @@ fn run<P: DriverPack + 'static>(bench: &Bench, name: &str) -> Result<Report, Dri
         reconnect_delay_ms: 100,
         // these tests count the frames of a full write
         all_blocks: true,
+        sources: None,
     };
     let mut opener = bench.clone();
     let r = Driver::<P>::new(options).write(edited(), &mut opener, &mut bench.clock());

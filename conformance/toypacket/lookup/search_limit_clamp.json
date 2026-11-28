@@ -296,6 +296,36 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. A random value of four bytes in the table area.",
+     "key": "tp_gen_random",
+     "section": "generated"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The clock in unsigned seconds, four bytes, little endian.",
+     "key": "tp_gen_clock",
+     "section": "generated"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The wall-clock date and time in packed BCD: year (two digits), month, day, hour, minute, second.",
+     "key": "tp_gen_local_time",
+     "section": "generated"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The host name the caller supplies, ten bytes, padded with a space.",
+     "key": "tp_gen_host_name",
+     "section": "generated"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The adapter address the caller supplies, six bytes.",
+     "key": "tp_gen_adapter",
+     "section": "generated"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "A write-only opt-in: it never opens on the read path.",
      "key": "tp_clock",
      "section": "opt_ins"
@@ -361,8 +391,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 57,
-   "total": 57
+   "shown": 62,
+   "total": 62
   }
  },
  "name": "search_limit_clamp",

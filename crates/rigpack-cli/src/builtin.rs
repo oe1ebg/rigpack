@@ -319,6 +319,16 @@ static WRITE: CommandSpec = CommandSpec {
             "confirm-variant",
             "Confirm, for this write only, that the radio is a declared variant of the image's model (the dry run lists them)",
         ),
+        ArgSpec::option(
+            "host-name",
+            ValueType::Text,
+            "The host name a live write lays into the image where the pack declares one (a value only; never truncated)",
+        ),
+        ArgSpec::option(
+            "adapter-address",
+            ValueType::Text,
+            "The adapter address as hex digits, for a live write of a pack that declares one (a value only)",
+        ),
         ArgSpec::flag("progress", "Show the progress on stderr"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
         ArgSpec::flag("force-capture", "Overwrite an existing capture file"),

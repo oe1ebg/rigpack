@@ -143,6 +143,7 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 reconnect_attempts: 3,
                 reconnect_delay_ms: 100,
                 all_blocks: first["all_blocks"] == true,
+                sources: Some(rigpack_proto::Snapshot::fixed()),
             })
             .confirm_variant(first["confirm_variant"] == true);
             let mut clock = Counted(0);

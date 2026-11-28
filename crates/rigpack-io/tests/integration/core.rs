@@ -83,7 +83,8 @@ impl Scenario {
     fn transcripts(&self) -> Vec<Transcript> {
         self.files
             .iter()
-            .map(|d| Transcript::from_json(d).unwrap())
+            // a recorded write holds placeholders for its host values: a replay puts the fixed sources' back
+            .map(|d| Transcript::from_json(d).unwrap().restored_fixed())
             .collect()
     }
 
@@ -110,6 +111,7 @@ impl Scenario {
             reconnect_attempts: 3,
             reconnect_delay_ms: 100,
             all_blocks: self.meta()["all_blocks"] == true,
+            sources: Some(rigpack_proto::Snapshot::fixed()),
         }
     }
 
@@ -537,14 +539,14 @@ fn matches_expect(s: &Scenario, run: &Run) -> bool {
 fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
     let all = scenarios();
     let count = |pack: &str| all.iter().filter(|s| s.pack == pack).count();
-    assert_eq!((count("toyclone"), count("toypacket")), (21, 11));
+    assert_eq!((count("toyclone"), count("toypacket")), (21, 15));
     let files = |pack: &str| -> usize {
         all.iter()
             .filter(|s| s.pack == pack)
             .map(|s| s.files.len())
             .sum()
     };
-    assert_eq!((files("toyclone"), files("toypacket")), (49, 24));
+    assert_eq!((files("toyclone"), files("toypacket")), (49, 36));
     // the manifest is the list: its driver files are exactly the ones the scenarios hold
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
@@ -557,7 +559,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 49 + 24);
+    assert_eq!(listed, 49 + 36);
 }
 
 #[test]
@@ -583,13 +585,21 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
                 assert_eq!(got, want, "{what}: the tolerance counts");
             }
         }
+        // P33: the generated-value counts come out of the pump and the core alike
+        if let Some(want) = s.meta().get("generated") {
+            for run in [&pump, &core] {
+                if let Ok(v) = run.outcome.as_ref() {
+                    assert_eq!(&v["generated"], want, "{what}: the generated counts");
+                }
+            }
+        }
         if s.pack == "toyclone" {
             replayed.0 += 1;
         } else {
             replayed.1 += 1;
         }
     }
-    assert_eq!(replayed, (21, 11), "a skipped scenario fails the test");
+    assert_eq!(replayed, (21, 15), "a skipped scenario fails the test");
 }
 
 #[test]

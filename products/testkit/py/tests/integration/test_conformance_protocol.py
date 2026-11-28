@@ -61,6 +61,9 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
                 confirm_variant=bool(meta.get("confirm_variant")), **feed(pack, name))
     if pack == "toyclone":
         args["port"] = "fake-port"
+    if "generated" in meta:
+        # the caller's host values: the fixed sources' (the transcripts were recorded with them)
+        args.update(host_name="fixed-host", adapter_address="02005e000001")
     expect = meta["expect"]
     if expect in ("ok", "unchanged"):
         result, opens, sent = fake.write(str(image), **args)
@@ -70,6 +73,12 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
         # P32: a written report lists every declared entry; the scenario records the counts it ends with
         if expect == "ok" and "tolerance" in meta:
             assert result["readback_tolerance"] == meta["tolerance"]
+        # P33: one entry per declaration with the recorded counts, never a host value
+        if expect == "ok" and "generated" in meta:
+            assert result["generated"] == meta["generated"]
+            assert "fixed-host" not in str(result)
+        elif expect == "ok":
+            assert result["generated"] == []
         # the backup is read before the first write frame
         paths = [p for p, _ in sent]
         if "write" in paths:
@@ -179,3 +188,24 @@ def test_the_dry_run_reports_the_variants_and_the_confirmation(tmp_path):
         assert result["variants"] == [{"model": "TC1D", "fields": ["output_stage", "front_panel"]}]
         assert result["variant_confirmed"] is confirmed
         validate("machine_results.schema.json#/$defs/dry_run", result)
+
+
+@pytest.mark.parametrize("extra", [
+    {"adapter_address": "02005e000001"},
+    {"host_name": "fixed-host"},
+    {"host_name": "a-host-name-that-is-too-long", "adapter_address": "02005e000001"},
+    {"host_name": "fixed-host", "adapter_address": "02005e0000"},
+    {"host_name": "bad\x7fhost", "adapter_address": "02005e000001"},
+])
+def test_a_live_write_without_a_fitting_host_value_is_refused_before_any_line_opens(extra, tmp_path):
+    meta = first_session("toypacket", "generated_write")
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(CORPUS / meta["image"]), live=True, backup_dir=str(backup), **extra,
+                   **feed("toypacket", "generated_write"))
+    assert e.value.code == "generated-source-missing"
+    assert e.value.exit_code == 2
+    assert e.value.opens == 0
+    assert not list(backup.iterdir())
+    assert "fixed-host" not in str(e.value)

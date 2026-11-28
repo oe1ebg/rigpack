@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use rigpack_proto::{Identity, Tolerance};
+use rigpack_proto::{GeneratedEntry, Identity, Tolerance};
 use serde_json::{json, Value};
 
 use crate::driver::{
@@ -86,6 +86,24 @@ pub fn tolerance_json(list: &[Tolerance]) -> Value {
     )
 }
 
+/// The JSON of the generated-value list (schema 0.3.14, P33): every declared entry in declaration order with its key,
+/// kind, position and count. Never the value.
+pub fn generated_json(list: &[GeneratedEntry]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|g| {
+                json!({
+                    "key": g.key,
+                    "kind": g.kind.name(),
+                    "offset": g.offset,
+                    "size": g.size,
+                    "count": g.count,
+                })
+            })
+            .collect(),
+    )
+}
+
 fn written(w: &Written) -> Value {
     json!({
         "kind": "written",
@@ -96,6 +114,7 @@ fn written(w: &Written) -> Value {
         "reconnect_attempts": w.reconnect_attempts,
         "blocks_written": w.blocks_written,
         "readback_tolerance": tolerance_json(&w.readback_tolerance),
+        "generated": generated_json(&w.generated),
     })
 }
 
@@ -184,10 +203,12 @@ pub fn error_json(e: &DriverError) -> Value {
     json!({"code": e.code(), "message": e.to_string()})
 }
 
-/// The exit code of a driver error code, defined once for every front end: 3 for a read-back that differs, 4 for a
+/// The exit code of a driver error code, defined once for every front end: 2 for a generated value the caller did not
+/// supply or that does not fit (`generated-source-missing`), 3 for a read-back that differs, 4 for a
 /// refusal (gate, model, variant confirmation, drift, firmware, size, policy, image-size plan), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
+        "generated-source-missing" => 2,
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
@@ -224,6 +245,7 @@ mod exit_tests {
         ] {
             assert_eq!(exit_of_code(c), 4, "{c}");
         }
+        assert_eq!(exit_of_code("generated-source-missing"), 2);
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
         assert_eq!(exit_of_code("something-unknown"), 1);
     }

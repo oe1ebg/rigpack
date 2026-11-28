@@ -185,7 +185,8 @@ use step::Core;
 pub(crate) use exchange::GateFn;
 #[cfg(test)]
 pub(crate) use rules::{
-    block_plan_of, check_identity, check_identity_variants, narrow_bounds, packet_size, plan,
+    block_plan_of, check_identity, check_identity_variants, narrow_bounds, overlay, packet_size,
+    plan,
 };
 
 /// The reconnect attempts of the kit default options.
@@ -224,6 +225,10 @@ pub struct DriverOptions {
     /// Write every write block of the plan, even when the pack's plan has `partial_write`. Without it such a pack
     /// writes only the changed blocks.
     pub all_blocks: bool,
+    /// The sources of the generated values of a live write (schema 0.3.14, P33), taken once by the caller
+    /// ([`crate::sources`]). A live write of a model that declares generated values needs them
+    /// (`generated-source-missing` otherwise); a model without declarations ignores them. A dry run never uses them.
+    pub sources: Option<rigpack_proto::Snapshot>,
 }
 
 impl Default for DriverOptions {
@@ -234,6 +239,7 @@ impl Default for DriverOptions {
             reconnect_attempts: DEFAULT_RECONNECT_ATTEMPTS,
             reconnect_delay_ms: DEFAULT_RECONNECT_DELAY_MS,
             all_blocks: false,
+            sources: None,
         }
     }
 }
@@ -291,6 +297,10 @@ pub struct Written {
     /// in declaration order, with the number of read-back bytes it tolerated (0 included). Empty for a pack that
     /// declares none. Volatile ranges are never listed.
     pub readback_tolerance: Vec<Tolerance>,
+    /// Every generated value the pack declares for the identity (P33), in declaration order, with the number of bytes
+    /// whose generated value differs from the image before the overlay (0 included). Never the value. Empty for a
+    /// model that declares none.
+    pub generated: Vec<rigpack_proto::GeneratedEntry>,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
@@ -387,6 +397,8 @@ pub(crate) struct PackFns {
     pub(crate) variants: fn() -> VariantSet,
     /// The compiled-in read-back declarations of an identity ([`DriverPack::readback`], P32).
     pub(crate) readback: fn(&Identity) -> Readback,
+    /// The compiled-in generated values of an identity ([`DriverPack::generated`], P33).
+    pub(crate) generated: fn(&Identity) -> rigpack_proto::GeneratedValues,
     /// The privileged read machine of a model with a secret view ([`DriverPack::privileged_read_machine`]).
     pub(crate) privileged_read: fn(&Identity) -> MachineResult,
     /// The drift-check machine of a model with a drift check ([`DriverPack::drift_machine`]).
@@ -531,6 +543,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             minimum: P::minimum_firmware,
             variants: P::variants,
             readback: P::readback,
+            generated: P::generated,
             privileged_read: P::privileged_read_machine,
             drift: P::drift_machine,
             opt_in_gate: opt_in_gate_of::<P>,

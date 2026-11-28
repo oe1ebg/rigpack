@@ -470,6 +470,7 @@ pub struct Protocol {
     generations: crate::generation::Generations,
     variants: crate::variant::VariantSet,
     readback: crate::readback::ReadbackSet,
+    generated: crate::generated::GeneratedSet,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -542,6 +543,7 @@ impl Protocol {
         let generations = crate::generation::load(v, &f.sequences, &f.steps)?;
         let variants = crate::variant::load(v)?;
         let readback = crate::readback::load(v)?;
+        let generated = crate::generated::load(v, &readback)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -559,6 +561,7 @@ impl Protocol {
             generations,
             variants,
             readback,
+            generated,
         })
     }
 
@@ -578,6 +581,11 @@ impl Protocol {
     /// scoped by model; empty when the spec declares none.
     pub fn readback(&self) -> &crate::readback::ReadbackSet {
         &self.readback
+    }
+
+    /// The generated values (schema 0.3.14): each scoped by model; empty when the spec declares none.
+    pub fn generated(&self) -> &crate::generated::GeneratedSet {
+        &self.generated
     }
 
     /// The USB settings, when the spec has a `usb` object.

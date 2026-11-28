@@ -110,7 +110,7 @@ const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -133,6 +133,8 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           live: true,
           allBlocks: (meta as { all_blocks?: boolean }).all_blocks === true,
           confirmVariant: (meta as { confirm_variant?: boolean }).confirm_variant === true,
+          // the caller's host values: the fixed sources' (the transcripts were recorded with them)
+          ...((meta as { generated?: unknown }).generated === undefined ? {} : { hostName: 'fixed-host', adapterAddress: '02005e000001' }),
           backup: { dir },
         });
       } catch (e) {
@@ -156,6 +158,12 @@ describe('a live write over the fake radios, scenario by scenario', () => {
       expect(validateResult(result.kind, result)).toEqual([]);
       expect(t.fake.unconsumed()).toBe(0);
       expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
+      // P33: one entry per declaration with the recorded counts, and never a host value
+      const generated = (meta as { generated?: unknown }).generated;
+      if (want === 'ok') {
+        expect((result as unknown as { generated?: unknown }).generated).toEqual(generated ?? []);
+        expect(JSON.stringify(result)).not.toContain('fixed-host');
+      }
       const tolerance = (meta as { tolerance?: unknown }).tolerance;
       if (tolerance !== undefined) {
         // P32: the written report lists every declared entry with the recorded count
@@ -328,5 +336,32 @@ describe('every refusal of a live write', () => {
     const end = session.step({ kind: 'sent', now: 0 });
     expect(end).toMatchObject({ kind: 'end', ok: false });
     expect(session.step({ kind: 'sent', now: 0 })).toMatchObject({ kind: 'end', ok: false });
+  });
+});
+
+describe('the host values of a live write (P33)', () => {
+  const refused = async (extra: { hostName?: string; adapterAddress?: string }) => {
+    const dir = path.join(tempDir(), 'backups');
+    const t = fakeFor('toypacket', 'generated_write', dir);
+    const e = await api
+      .write({ radio: radioOf('toypacket'), image: imageOf('toypacket', 'generated_write'), transport: t, live: true, backup: { dir }, ...extra })
+      .catch((x: unknown) => x);
+    return { e, t };
+  };
+
+  it('are refused before any line opens when missing or unfit, and a value is never truncated', async () => {
+    for (const extra of [
+      { adapterAddress: '02005e000001' },
+      { hostName: 'fixed-host' },
+      { hostName: 'a-host-name-that-is-too-long', adapterAddress: '02005e000001' },
+      { hostName: 'fixed-host', adapterAddress: '02005e0000' },
+      { hostName: 'bad\x7fhost', adapterAddress: '02005e000001' },
+    ]) {
+      const { e, t } = await refused(extra);
+      expect(e, JSON.stringify(extra)).toBeInstanceOf(RigpackError);
+      expect(e).toMatchObject({ kind: 'driver', code: 'generated-source-missing', exitCode: 2 });
+      expect(t.fake.opens()).toBe(0);
+      expect((e as RigpackError).message).not.toContain('fixed-host');
+    }
   });
 });

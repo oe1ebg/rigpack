@@ -77,6 +77,14 @@ export interface WriteOptions {
    * not. Nothing is stored: a second write needs its own confirmation.
    */
   confirmVariant?: boolean;
+  /**
+   * The host name a live write lays into the image where the product declares one (schema 0.3.14). A value only: it
+   * selects, moves or adds no position. A name that does not fit the declared size or encoding ends the write with
+   * the driver error `generated-source-missing` (exit code 2) before any line opens; it is never truncated.
+   */
+  hostName?: string;
+  /** The adapter address, as hex digits (`:` and `-` between bytes are ignored), for a product that declares one. A value only. */
+  adapterAddress?: string;
   onProgress?: (progress: Progress) => void;
 }
 
@@ -88,7 +96,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -198,6 +206,9 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           ...(backup.dir === '' ? {} : { backupDir: backup.dir }),
           allBlocks,
           confirmVariant,
+          // the host values are values only; the core refuses one that does not fit
+          ...(typeof options.hostName === 'string' ? { hostName: options.hostName } : {}),
+          ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),
         }),
       );
       const end = await pump(session, options.transport, {

@@ -284,6 +284,11 @@ pub enum DriverError {
         /// The byte read back.
         read: u8,
     },
+    /// A live write needs a generated value (schema 0.3.14, P33) that the caller did not supply, or a caller value does
+    /// not fit its declared size or encoding. Nothing was opened; a value is never truncated, and the message never
+    /// carries it.
+    #[error("generated-source-missing: {0}")]
+    GeneratedSourceMissing(rigpack_proto::SourceError),
     /// No candidate rate of the pack's rate search answered the probe: every candidate was tried, in order, with
     /// the declared attempts.
     #[error(
@@ -363,6 +368,7 @@ impl DriverError {
             DriverError::AnnouncedBound { .. } => "announced-bound",
             DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
+            DriverError::GeneratedSourceMissing(_) => "generated-source-missing",
             DriverError::RateNotFound { .. } => "rate-not-found",
             DriverError::ProbeConfigure => "probe-configure",
             DriverError::UndeclaredRate { .. } => "configure-rate",

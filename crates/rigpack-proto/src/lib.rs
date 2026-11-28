@@ -18,6 +18,7 @@
 //!   acknowledges each data frame.
 //! * [`generation`]: protocol generations chosen from the firmware, the minimum firmware and the variant query of the
 //!   identify exchange (schema 0.3.11).
+//! * [`generated`]: the values a write generates and lays into the image before the policy (schema 0.3.14, P33).
 //! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
 //! * [`live_memory`]: the live-memory machine (one command per item).
@@ -56,6 +57,7 @@ pub mod driver_pack;
 pub mod error;
 pub mod framer;
 pub mod gate;
+pub mod generated;
 pub mod generation;
 pub mod growing_read;
 pub mod link;
@@ -82,6 +84,10 @@ pub use gate::{
     Explanation, FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame,
     GatedVendorRequest, Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,
 };
+pub use generated::{
+    fixed_host_bytes, Encoding, Generated, GeneratedEntry, GeneratedKind, GeneratedSet,
+    GeneratedValues, HostValue, LocalTime, Snapshot, SourceError,
+};
 pub use generation::{
     standing, Choice, Generation, Generations, Identify, IdentifyHooks, Standing, VariantQuery,
     VariantReply,
@@ -106,3 +112,8 @@ pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 
 #[cfg(test)]
 mod tests;
+
+// the unit tests of the generated values sit in `tests/generated.rs`
+#[cfg(test)]
+#[path = "tests/generated.rs"]
+mod generated_tests;

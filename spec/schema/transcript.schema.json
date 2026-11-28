@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/transcript.schema.json",
   "title": "A transport transcript",
-  "x-schema-version": "0.1.1",
+  "x-schema-version": "0.1.2",
   "description": "What a transport saw, event by event (SPEC R10): frames sent, bytes or packets received at a time on the transport's clock, time passing, a disconnect and typed control settings. A fake transport replays it; a recorder writes it; a debug capture parses back into it. Other top-level keys are allowed, so a recorded protocol sequence with its outcome is a valid transcript.",
   "type": "object",
   "required": [
@@ -27,6 +27,46 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/event"
+      }
+    },
+    "redactions": {
+      "description": "(0.1.2) The spans of host values (host name, adapter address, local time) that the recorder replaced with the placeholder byte in the frames of the events: `event` is the index into events, `offset` the byte offset in that event's frame, `key` the key of the generated value and `kind` its kind. A replay with the fixed sources puts back the fixed host name (padded with a space), adapter address and local time. A replay puts the injected fixed values back into the spans before it compares. Random and clock values are never redacted. A transcript without the list loads and replays as before.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "kind",
+          "event",
+          "offset",
+          "size"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "host_name",
+              "adapter_address",
+              "local_time"
+            ]
+          },
+          "event": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
       }
     }
   },

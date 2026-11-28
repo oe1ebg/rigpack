@@ -291,7 +291,9 @@ def test_the_lcg_and_the_frame_builders_are_stable():
 
 # ---- the driver transcripts
 
-DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'grown_read', 'grown_read_over_max', 'identify',
+DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'generated_readback_before_overlay',
+                    'generated_readback_outside', 'generated_readback_wrong', 'generated_write',
+                    'grown_read', 'grown_read_over_max', 'identify',
                     'maintenance_identity', 'read_back_mismatch', 'readback_outside_range', 'readback_tolerated',
                     'reconnect_then_read_back', 'success']
 
@@ -559,3 +561,60 @@ def test_the_grown_read_scenarios_hold_the_grown_plan_and_the_out_of_limit_stop(
     sends = [e for e in events if 'send' in e]
     assert len(sends) == 3 and events[-1].get('recv') is not None
     assert over['driver']['expect'] == 'machine-failed'
+
+
+# ---- the generated values (schema 0.3.14, P33)
+GENERATED_EXPECT = {'generated_write': 'ok', 'generated_readback_wrong': 'readback-mismatch',
+                    'generated_readback_before_overlay': 'readback-mismatch',
+                    'generated_readback_outside': 'readback-mismatch'}
+
+
+def test_the_generated_scenarios_end_as_recorded(files):
+    for name, expect in GENERATED_EXPECT.items():
+        docs = driver_scenario(files, name)
+        assert [d['driver']['session'] for _, d in docs] == ['backup', 'write', 'read-back']
+        assert {d['driver']['expect'] for _, d in docs} == {expect}
+        assert docs[0][1]['driver']['image'] == 'toypacket/proto/radio_edit_b.tpimg'
+        assert len(docs[0][1]['driver']['generated']) == 5
+    ok = driver_scenario(files, 'generated_write')[0][1]['driver']
+    assert ok['tolerance'] == [dict(t, count=0) for t in ok['tolerance']]
+    wrong = driver_scenario(files, 'generated_readback_wrong')[0][1]['driver']
+    assert wrong['corrupt_at'] == 128
+    outside = driver_scenario(files, 'generated_readback_outside')[0][1]['driver']
+    assert outside['corrupt_at'] == 126
+
+
+def test_the_generated_report_lists_every_declaration_in_order_without_a_value(files):
+    d = driver_scenario(files, 'generated_write')[0][1]['driver']
+    assert [(g['key'], g['kind'], g['offset'], g['size']) for g in d['generated']] == [
+        ('tp_gen_random', 'random', 104, 4), ('tp_gen_clock', 'clock', 108, 4),
+        ('tp_gen_local_time', 'local_time', 112, 6), ('tp_gen_host_name', 'host_name', 128, 10),
+        ('tp_gen_adapter', 'adapter_address', 162, 6)]
+    assert all(set(g) == {'key', 'kind', 'offset', 'size', 'count'} for g in d['generated'])
+    assert b'fixed-host' not in json.dumps(d).encode()
+
+
+def test_the_twin_encodes_the_fixed_sources_independently_of_the_code_under_test():
+    from make_fixtures_toypacket import FIXED_CLOCK, gen_value, generated_decls
+    by_key = {g['key']: gen_value(g) for g in generated_decls()}
+    assert by_key['tp_gen_clock'] == FIXED_CLOCK.to_bytes(4, 'little')
+    assert by_key['tp_gen_local_time'] == bytes([0x23, 0x11, 0x14, 0x22, 0x13, 0x20])
+    assert by_key['tp_gen_host_name'] == b'fixed-host'
+    assert by_key['tp_gen_adapter'] == bytes([2, 0, 0x5E, 0, 0, 1])
+    assert len(by_key['tp_gen_random']) == 4
+
+
+def test_the_transcripts_redact_every_host_value_and_keep_random_and_clock(files):
+    from make_fixtures_toypacket import FIXED_ADAPTER, FIXED_HOST, FIXED_CLOCK, redact
+    for _, doc in driver_scenario(files, 'generated_write'):
+        frames = b''.join(bytes.fromhex(e.get('send') or e.get('recv') or '') for e in doc['events'])
+        assert FIXED_HOST not in frames and FIXED_ADAPTER not in frames and bytes([0x23, 0x11, 0x14]) not in frames
+        for r in doc.get('redactions', []):
+            ev = doc['events'][r['event']]
+            data = bytes.fromhex(ev.get('send') or ev.get('recv'))
+            assert data[r['offset']:r['offset'] + r['size']] == bytes([0x2A]) * r['size']
+    write = driver_scenario(files, 'generated_write')[1][1]
+    assert {r['key'] for r in write['redactions']} == {'tp_gen_local_time', 'tp_gen_host_name', 'tp_gen_adapter'}
+    assert FIXED_CLOCK.to_bytes(4, 'little') in b''.join(bytes.fromhex(e.get('send', '')) for e in write['events'])
+    assert 'redactions' not in driver_scenario(files, 'generated_write')[0][1]
+    assert redact([{'tick': 3}]) == ([{'tick': 3}], [])

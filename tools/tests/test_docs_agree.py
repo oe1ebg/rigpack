@@ -58,8 +58,8 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
-VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P27, P28, P29, P32, P34, P35, P36 and P37 covered; '
-                 '5 rows added by the K2 oracle check are planned')
+VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P27, P28, P29, P32, P33, P34, P35, P36 and P37 covered; '
+                 '4 rows added by the K2 oracle check are planned')
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -108,7 +108,7 @@ def _capability_shape_errors(caps, spec):
                 planned += 1
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 5:
+    if planned != 4:
         errors.append(('planned count', planned))
     return errors
 
@@ -570,3 +570,11 @@ def test_capability_row_p32_is_covered_and_names_its_tests_and_scenarios():
                  'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'toypacket'):
         assert name in row, name
     assert row.count('| planned |') == 0
+
+
+def test_capability_row_p33_is_covered_and_names_its_tests_and_scenarios():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P33 |'))
+    assert row.endswith('| covered |')
+    for name in ('tests::generated', 'tests::generated_driver', 'generated_write', 'generated_readback_wrong',
+                 'generated_readback_outside', 'packet_driver.rs', 'write.test.ts', 'toypacket'):
+        assert name in row, name

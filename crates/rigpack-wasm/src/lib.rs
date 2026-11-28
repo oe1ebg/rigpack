@@ -472,10 +472,11 @@ pub fn read(
 
 /// The write options `{live, backupDir, allBlocks}` of a JavaScript object: `live` and `allBlocks` are true only for the
 /// boolean true, `backupDir` is a string (empty or any other value leaves the folder to the core). A value that is not
-/// an object (or no value) gives the defaults: a dry run.
-fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool) {
+/// an object (or no value) gives the defaults: a dry run. The host values `hostName` (text) and `adapterAddress` (hex
+/// digits, `:` and `-` ignored) are values only: they reach a live write of a pack that declares them and nothing else.
+fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, Hosts) {
     if !options.is_object() {
-        return (false, None, false, false);
+        return (false, None, false, false, Hosts::default());
     }
     let get = |k: &str| Reflect::get(options, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED);
     (
@@ -483,22 +484,101 @@ fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool) {
         get("backupDir").as_string(),
         get("allBlocks").as_bool() == Some(true),
         get("confirmVariant").as_bool() == Some(true),
+        Hosts {
+            name: get("hostName").as_string().map(String::into_bytes),
+            // a text that is not hex digits gives an empty value, which does not fit any declared size
+            adapter: get("adapterAddress")
+                .as_string()
+                .map(|t| hex_digits(&t).unwrap_or_default()),
+        },
     )
+}
+
+/// The caller's host values of a write.
+#[derive(Default)]
+struct Hosts {
+    name: Option<Vec<u8>>,
+    adapter: Option<Vec<u8>>,
+}
+
+/// The bytes of hex digits (`:` and `-` between bytes ignored), or `None` when the text is not hex.
+fn hex_digits(text: &str) -> Option<Vec<u8>> {
+    let digits: Vec<char> = text.chars().filter(|c| !matches!(c, ':' | '-')).collect();
+    if !digits.len().is_multiple_of(2) || !digits.iter().all(char::is_ascii_hexdigit) {
+        return None;
+    }
+    digits
+        .chunks(2)
+        .map(|p| u8::from_str_radix(&p.iter().collect::<String>(), 16).ok())
+        .collect()
+}
+
+/// The sources of a live write (schema 0.3.14, P33), taken once before the session starts: `crypto.getRandomValues` for
+/// the random value, `Date` for the clock and the local time (the local zone), and the caller's host values. A dry run
+/// uses the fixed sources and no host value. The test module (feature `fake-radios`) uses the fixed sources with the
+/// caller's host values, so that a recorded transcript replays; no release build has that path.
+fn sources(live: bool, hosts: Hosts) -> rigpack_proto::Snapshot {
+    if !live {
+        return rigpack_io::sources::fixed();
+    }
+    #[cfg(feature = "fake-radios")]
+    {
+        rigpack_io::sources::fixed().with_host(hosts.name, hosts.adapter)
+    }
+    #[cfg(not(feature = "fake-radios"))]
+    {
+        real_sources(hosts)
+    }
+}
+
+#[cfg(all(not(feature = "fake-radios"), target_arch = "wasm32"))]
+fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
+    let mut nonce = [0u8; 8];
+    let crypto =
+        Reflect::get(&js_sys::global(), &JsValue::from_str("crypto")).unwrap_or(JsValue::UNDEFINED);
+    if let Ok(f) = Reflect::get(&crypto, &JsValue::from_str("getRandomValues")) {
+        let array = Uint8Array::new_with_length(8);
+        if let Ok(f) = f.dyn_into::<js_sys::Function>() {
+            let _ = f.call1(&crypto, &array);
+        }
+        array.copy_to(&mut nonce);
+    }
+    let now = js_sys::Date::new_0();
+    rigpack_proto::Snapshot {
+        random: u64::from_le_bytes(nonce),
+        clock_secs: (now.get_time() / 1000.0).max(0.0) as u64,
+        local: rigpack_proto::LocalTime {
+            year: now.get_full_year() as u16,
+            month: now.get_month() as u8 + 1,
+            day: now.get_date() as u8,
+            hour: now.get_hours() as u8,
+            minute: now.get_minutes() as u8,
+            second: now.get_seconds() as u8,
+        },
+        host_name: hosts.name,
+        adapter_address: hosts.adapter,
+    }
+}
+
+#[cfg(all(not(feature = "fake-radios"), not(target_arch = "wasm32")))]
+fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
+    rigpack_io::sources::system(hosts.name, hosts.adapter)
 }
 
 /// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant}`; only the boolean `true` confirms a variant difference.
 /// The image is the core's input file; no argument is bytes to send, a pack or a rule.
 #[wasm_bindgen]
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
-    let (live, backup_dir, all_blocks, confirm_variant) = write_options(&options);
+    let (live, backup_dir, all_blocks, confirm_variant, hosts) = write_options(&options);
     Ok(Session {
-        inner: run(radio::RadioSession::write_confirming(
+        inner: run(radio::RadioSession::write_sourced(
             radio,
             image.to_vec(),
             live,
             backup_dir.as_deref(),
             all_blocks,
             confirm_variant,
+            Some(sources(live, hosts)),
         ))?,
     })
 }

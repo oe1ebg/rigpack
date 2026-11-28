@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.13",
+ "schema_version": "0.3.14",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -1114,5 +1114,98 @@
     ]
    }
   ]
- }
+ },
+ "generated": [
+  {
+   "key": "tp_gen_random",
+   "models": [
+    "TP1B"
+   ],
+   "offset": 104,
+   "size": 4,
+   "kind": "random",
+   "encoding": "raw",
+   "entries": [
+    "wr_block"
+   ],
+   "doc": "Made up. A random value of four bytes in the table area.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_gen_clock",
+   "models": [
+    "TP1B"
+   ],
+   "offset": 108,
+   "size": 4,
+   "kind": "clock",
+   "encoding": "u32_le",
+   "entries": [
+    "wr_block"
+   ],
+   "doc": "Made up. The clock in unsigned seconds, four bytes, little endian.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_gen_local_time",
+   "models": [
+    "TP1B"
+   ],
+   "offset": 112,
+   "size": 6,
+   "kind": "local_time",
+   "encoding": "bcd_datetime",
+   "entries": [
+    "wr_block"
+   ],
+   "doc": "Made up. The wall-clock date and time in packed BCD: year (two digits), month, day, hour, minute, second.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_gen_host_name",
+   "models": [
+    "TP1B"
+   ],
+   "offset": 128,
+   "size": 10,
+   "kind": "host_name",
+   "encoding": "text",
+   "pad": 32,
+   "entries": [
+    "wr_block"
+   ],
+   "doc": "Made up. The host name the caller supplies, ten bytes, padded with a space.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_gen_adapter",
+   "models": [
+    "TP1B"
+   ],
+   "offset": 162,
+   "size": 6,
+   "kind": "adapter_address",
+   "encoding": "raw",
+   "entries": [
+    "wr_block"
+   ],
+   "doc": "Made up. The adapter address the caller supplies, six bytes.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
 }

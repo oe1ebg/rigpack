@@ -1179,7 +1179,8 @@ def radio_files():
     files = {}
     normal, edited, maint, maint_edited = radio_images()
     for name, blob in (('radio_normal', normal), ('radio_edit', edited), ('radio_maint', maint),
-                       ('radio_maint_edit', maint_edited)):
+                       ('radio_maint_edit', maint_edited), ('radio_normal_b', edit(normal, 4, GEN_MODEL.encode('ascii'))),
+                       ('radio_edit_b', edit(edited, 4, GEN_MODEL.encode('ascii')))):
         files['toypacket/proto/%s.tpimg' % name] = blob
     for name, doc in radio_sequences(normal, edited, maint, maint_edited).items():
         files['toypacket/proto/%s.json' % name] = (json.dumps(doc, indent=1, sort_keys=True) + '\n').encode('utf-8')
@@ -1202,6 +1203,7 @@ RB_MASK_AT, RB_MASK = 100, (0x0F, 0x80)        # tp_status_bits: two bytes
 RB_STAMP_AT, RB_STAMP_SIZE = 120, 4            # tp_commit_stamp: rewritten at commit
 RB_SPARE_AT, RB_SPARE_SIZE = 124, 2            # tp_commit_spare: declared, never rewritten
 RB_OUTSIDE_RANGE_AT = 126                      # the byte just after the last declared range
+GEN_HOST_AT = 128                              # tp_gen_host_name (schema 0.3.14)
 
 
 def rb_tolerance(mask, stamp, spare=0):
@@ -1223,6 +1225,97 @@ def d_read(image, maintenance=False):
     rec.send(message(LEAVE, NORMAL))
     rec.recv(answer(LEAVE))
     return rec
+
+
+# ---- the generated values of toypacket (packs/toypacket/spec/protocol.json, generated, schema 0.3.14, P33)
+# An independent twin of the encoding of rigpack-proto: the fixed sources of dry runs, replays and tests, the made-up
+# declarations read from the dictionary, the overlay, the counts and the redaction of host values.
+FIXED_RANDOM = 0x0123456789ABCDEF
+FIXED_CLOCK = 1700000000
+FIXED_LOCAL = (2023, 11, 14, 22, 13, 20)
+FIXED_HOST = b'fixed-host'
+FIXED_ADAPTER = bytes([0x02, 0x00, 0x5E, 0x00, 0x00, 0x01])
+PLACEHOLDER = 0x2A
+GEN_MODEL = 'TP1B'
+MASK64 = (1 << 64) - 1
+
+
+def splitmix(state):
+    state = (state + 0x9E3779B97F4A7C15) & MASK64
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK64
+    return state, z ^ (z >> 31)
+
+
+def bcd(n):
+    return ((n // 10 % 10) << 4) | (n % 10)
+
+
+def generated_decls():
+    doc = json.loads((ROOT / 'packs/toypacket/spec/protocol.json').read_text(encoding='utf-8'))
+    return [g for g in doc['generated'] if GEN_MODEL in g['models']]
+
+
+def gen_value(g):
+    kind, size = g['kind'], g['size']
+    if kind == 'random':
+        state = FIXED_RANDOM
+        for b in g['key'].encode('ascii'):
+            state = (((state << 5) | (state >> 59)) & MASK64) ^ b
+        out = bytearray()
+        while len(out) < size:
+            state, word = splitmix(state)
+            out += word.to_bytes(8, 'little')
+        return bytes(out[:size])
+    if kind == 'clock':
+        order = 'little' if g['encoding'].endswith('le') else 'big'
+        return FIXED_CLOCK.to_bytes(size, order)
+    if kind == 'local_time':
+        y, mo, d, h, mi, s = FIXED_LOCAL
+        return bytes(bcd(x) for x in (y, mo, d, h, mi, s))
+    if kind == 'adapter_address':
+        assert len(FIXED_ADAPTER) == size
+        return FIXED_ADAPTER
+    assert kind == 'host_name' and len(FIXED_HOST) <= size
+    return FIXED_HOST.ljust(size, bytes([g['pad']]))
+
+
+def overlay(image):
+    out = bytearray(image)
+    for g in generated_decls():
+        out[g['offset']:g['offset'] + g['size']] = gen_value(g)
+    return bytes(out)
+
+
+def generated_report(before, approved):
+    return [{'key': g['key'], 'kind': g['kind'], 'offset': g['offset'], 'size': g['size'],
+             'count': sum(1 for a, b in zip(before[g['offset']:g['offset'] + g['size']],
+                                            approved[g['offset']:g['offset'] + g['size']]) if a != b)}
+            for g in generated_decls()]
+
+
+def redact(events):
+    """-> (events, redactions): every host value in a sent or received frame replaced with the placeholder."""
+    hosts = [(g['key'], g['kind'], gen_value(g)) for g in generated_decls()
+             if g['kind'] in ('host_name', 'adapter_address', 'local_time')]
+    out, spans = [], []
+    for i, ev in enumerate(events):
+        name = 'send' if 'send' in ev else 'recv' if 'recv' in ev else None
+        if name is None:
+            out.append(ev)
+            continue
+        data = bytearray.fromhex(ev[name])
+        found = []
+        for key, kind, value in hosts:
+            at = bytes(data).find(value)
+            while at >= 0:
+                found.append((at, key, kind, len(value)))
+                data[at:at + len(value)] = bytes([PLACEHOLDER]) * len(value)
+                at = bytes(data).find(value, at + len(value))
+        spans += [{'key': k, 'kind': kind, 'event': i, 'offset': at, 'size': n} for at, k, kind, n in sorted(found)]
+        out.append(dict(ev, **{name: bytes(data).hex()}))
+    return out, spans
 
 
 def d_write(radio, new, drop_at=None):
@@ -1334,10 +1427,48 @@ def driver_fixtures():
          'declared commit-rewritten range: the read-back names it.' % RB_OUTSIDE_RANGE_AT, 'readback-mismatch',
          ok + [('read-back', 'read', d_read(outside_range))]),
     ]
+    # the generated values (schema 0.3.14, P33): the model TP1B declares a random value, the clock, the local time, a host
+    # name and an adapter address; the driver lays them into the image before the policy, so the write sends and the
+    # read-back holds exactly the overlaid bytes
+    radio_b, edit_b = edit(normal, 4, GEN_MODEL.encode('ascii')), edit(edited, 4, GEN_MODEL.encode('ascii'))
+    approved = overlay(edit_b)
+    gen_ok = [('backup', 'read', d_read(radio_b)), ('write', 'write', d_write(radio_b, approved))]
+    first = next(i for i, (a, b) in enumerate(zip(edit_b, approved)) if a != b)
+    wrong_host = edit(approved, GEN_HOST_AT, bytes([approved[GEN_HOST_AT] ^ 0x01]))
+    generated_scenarios = [
+        ('generated_write', 'A live write of radio_edit_b (model TP1B) to a radio that holds radio_normal_b: the '
+         'driver lays the random value, the clock, the local time, the host name and the adapter address of the fixed '
+         'sources into the image, the policy approves it, the write sends it and the read-back holds it.', 'ok',
+         gen_ok + [('read-back', 'read', d_read(approved))], None),
+        ('generated_readback_wrong', 'After the write the radio holds another byte at the declared host name position '
+         '%d: the read-back names it.' % GEN_HOST_AT, 'readback-mismatch',
+         gen_ok + [('read-back', 'read', d_read(wrong_host))], GEN_HOST_AT),
+        ('generated_readback_before_overlay', 'After the write the radio holds the image from before the overlay: the '
+         'read-back names the first generated byte that differs, %d.' % first, 'readback-mismatch',
+         gen_ok + [('read-back', 'read', d_read(edit_b))], first),
+        ('generated_readback_outside', 'After the write the radio holds byte %d changed, outside every declared '
+         'position, mask and range: the read-back names it.' % RB_OUTSIDE_RANGE_AT, 'readback-mismatch',
+         gen_ok + [('read-back', 'read', d_read(edit(approved, RB_OUTSIDE_RANGE_AT,
+                                                     bytes([approved[RB_OUTSIDE_RANGE_AT] ^ 0x01]))))],
+         RB_OUTSIDE_RANGE_AT),
+    ]
     scenarios.append(
         ('identify', 'An identity read of radio_normal: enter, ident and leave; no block is read.', 'ok',
          [('identify', 'read', d_identify(normal))]))
     out = {}
+    for name, text, expect, sessions, corrupt in generated_scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            events, spans = redact(rec.events)
+            doc = {'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                   'events': events,
+                   'driver': {'scenario': name, 'session': session, 'path': path,
+                              'image': 'toypacket/proto/radio_edit_b.tpimg', 'expect': expect, 'corrupt_at': corrupt,
+                              'generated': generated_report(edit_b, approved)}}
+            if expect == 'ok':
+                doc['driver']['tolerance'] = rb_tolerance(0, 0)
+            if spans:
+                doc['redactions'] = spans
+            out['%s/%02d-%s.json' % (name, i, session)] = doc
     for name, text, expect, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
             driver = {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,

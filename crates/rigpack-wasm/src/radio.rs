@@ -435,6 +435,30 @@ impl RadioSession {
         all_blocks: bool,
         variant_confirmed: bool,
     ) -> Result<RadioSession, BindError> {
+        Self::write_sourced(
+            radio,
+            image,
+            live,
+            backup_dir,
+            all_blocks,
+            variant_confirmed,
+            None,
+        )
+    }
+
+    /// [`RadioSession::write_confirming`] with the sources of this run (schema 0.3.14, P33): one snapshot, taken by
+    /// the caller before the session starts (`crypto.getRandomValues` and `Date` in a browser or Node, with the
+    /// caller's host name and adapter address as values only). `None` is no sources: a live write of a model that
+    /// declares generated values is then refused with `generated-source-missing`.
+    pub fn write_sourced(
+        radio: &str,
+        image: Vec<u8>,
+        live: bool,
+        backup_dir: Option<&str>,
+        all_blocks: bool,
+        variant_confirmed: bool,
+        sources: Option<rigpack_proto::Snapshot>,
+    ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
             &REGISTRY,
             radio,
@@ -443,6 +467,7 @@ impl RadioSession {
             backup_dir,
             all_blocks,
             variant_confirmed,
+            sources,
         )
     }
 
@@ -455,9 +480,12 @@ impl RadioSession {
         backup_dir: Option<&str>,
         all_blocks: bool,
     ) -> Result<RadioSession, BindError> {
-        Self::write_in_confirming(cell, radio, image, live, backup_dir, all_blocks, false)
+        Self::write_in_confirming(
+            cell, radio, image, live, backup_dir, all_blocks, false, None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn write_in_confirming(
         cell: &OnceLock<Registry>,
         radio: &str,
@@ -466,12 +494,14 @@ impl RadioSession {
         backup_dir: Option<&str>,
         all_blocks: bool,
         variant_confirmed: bool,
+        sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
         let options = DriverOptions {
             live,
             backup_dir: backup_dir.filter(|d| !d.is_empty()).map(PathBuf::from),
             all_blocks,
+            sources,
             ..DriverOptions::default()
         };
         let core = match e.link()? {
