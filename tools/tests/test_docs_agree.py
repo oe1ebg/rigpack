@@ -59,7 +59,7 @@ def test_status_lives_in_the_spec_verdict_only():
 
 
 VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P27, P28, P29, P34, P35, P36 and P37 covered; '
-                 '10 rows added by the K2 oracle check are planned')
+                 '6 rows added by the K2 oracle check are planned')
 
 
 def test_verdict_pins_the_capability_row_claim():
