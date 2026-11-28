@@ -687,5 +687,13 @@ fn every_new_tool_is_read_only_with_a_closed_schema() {
         .filter(|t| !ro.iter().any(|r| r.name == t.name))
         .map(|t| t.name.as_str())
         .collect();
-    assert_eq!(only_write, ["radio_write_plan", "radio_write"]);
+    assert_eq!(
+        only_write,
+        [
+            "radio_write_plan",
+            "radio_write",
+            "radio_restore_plan",
+            "radio_restore"
+        ]
+    );
 }

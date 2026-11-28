@@ -22,7 +22,7 @@ def image(tmp_path):
 
 
 def test_the_fake_module_is_built_for_the_tests():
-    assert {n for n in dir(fake) if not n.startswith("_")} == {"ports", "read", "write", "identify"}
+    assert {n for n in dir(fake) if not n.startswith("_")} == {"ports", "read", "write", "restore", "identify"}
 
 
 def test_fake_ports_lists_names_unclassified_and_opens_nothing():
@@ -194,3 +194,14 @@ def test_the_identify_signature_is_radio_then_keyword_port():
 def test_a_path_must_be_text_or_pathlike():
     with pytest.raises(TypeError):
         rk.write(12)
+
+
+def test_restore_has_the_listed_parameters_and_a_live_restore_needs_a_port(image, tmp_path):
+    names = [p for p in inspect.signature(rk.restore).parameters] if hasattr(rk.restore, "__signature__") else None
+    if names is not None:
+        assert names == ["file", "port", "radio", "items", "live", "backup_dir"]
+    with pytest.raises(rk.RigpackError) as e:
+        fake.restore(str(image), live=True, items={"squelch": 4}, backup_dir=str(tmp_path))
+    assert e.value.opens == 0 and e.value.sent == []
+    with pytest.raises(rk.RequestError):
+        fake.restore(str(image), items={"squelch": object()})

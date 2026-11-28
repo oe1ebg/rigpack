@@ -22,7 +22,7 @@ use rigpack_io::report::{error_json, identify_json, read_json};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::{
     pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, IoError, ReadImage,
-    Report, SerialOpener, SystemClock,
+    Report, RestoreError, RestoreReport, SerialOpener, SystemClock,
 };
 use rigpack_proto::{
     classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol, ReadMode,
@@ -68,6 +68,15 @@ type WritePacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
 ) -> std::result::Result<Report, DriverError>;
+type RestoreFn = fn(
+    DriverOptions,
+    Vec<u8>,
+    Vec<(String, Value)>,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<RestoreReport, RestoreError>;
+/// The backup-file hook of a pack: the embedded image and whether the state marker is radio-read.
+type BackupStateFn = fn(&[u8]) -> Option<(Vec<u8>, bool)>;
 type VerdictFn = fn(GatePath, &Identity, &[u8]) -> std::result::Result<String, String>;
 /// The gate verdicts of `command_describe` for a frame: `(read, write)` (the glue of `rigpack_io::explain`).
 type DescribeFn = fn(&[u8]) -> std::result::Result<(Value, Value), String>;
@@ -120,6 +129,18 @@ fn write_of<P: DriverPack + 'static>(
         .write(image, op, c)
 }
 
+fn restore_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    file: Vec<u8>,
+    items: Vec<(String, Value)>,
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<RestoreReport, RestoreError> {
+    let pairs: Vec<(&str, Value)> = items.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    Driver::<P>::new(o).restore(&file, &pairs, op, c, &mut never)
+}
+
 fn write_packets_of<P: DriverPack + 'static>(
     o: DriverOptions,
     variant_confirmed: bool,
@@ -160,6 +181,8 @@ pub struct RadioEntry {
     identify_packets: IdentifyPacketsFn,
     write: WriteFn,
     write_packets: WritePacketsFn,
+    restore: RestoreFn,
+    backup_state: BackupStateFn,
     verdict: VerdictFn,
     describe: DescribeFn,
     import: ImportFn,
@@ -182,6 +205,8 @@ impl RadioEntry {
             identify_packets: identify_packets_of::<P>,
             write: write_of::<P>,
             write_packets: write_packets_of::<P>,
+            restore: restore_of::<P>,
+            backup_state: P::backup_state,
             verdict: verdict_of::<P>,
             describe: rigpack_io::explain::gate_verdicts::<P>,
             import: rigpack_io::capture_import::import_text::<P>,
@@ -212,6 +237,11 @@ impl RadioEntry {
         snapshot: &rigpack_proto::Snapshot,
     ) -> Vec<rigpack_proto::HostValue> {
         (self.hosts)(identity, snapshot)
+    }
+
+    /// The embedded image of a backup file of the pack's container format, when the file has one (the hook of F25).
+    pub(crate) fn backup_image(&self, file: &[u8]) -> Option<Vec<u8>> {
+        (self.backup_state)(file).map(|(image, _)| image)
     }
 
     pub(crate) fn image_identity(&self, image: &[u8]) -> Option<Identity> {
@@ -785,6 +815,25 @@ impl Opened {
     }
 
     /// Write (or plan) over the transport kind of the radio.
+    pub(crate) fn restore(
+        &mut self,
+        entry: &RadioEntry,
+        options: DriverOptions,
+        file: Vec<u8>,
+        items: Vec<(String, Value)>,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<RestoreReport, RestoreError> {
+        match self {
+            Opened::Stream(o) => (entry.restore)(options, file, items, &mut **o, clock),
+            Opened::Packet(_) => Err(RestoreError {
+                step: None,
+                error: DriverError::RestoreNotDeclared(
+                    "the restore run is stream only".to_string(),
+                ),
+            }),
+        }
+    }
+
     pub(crate) fn write(
         &mut self,
         entry: &RadioEntry,

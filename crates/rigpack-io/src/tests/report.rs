@@ -9,6 +9,7 @@ use rigpack_proto::{
 use rigpack_spec::schema::{schema, validate_def};
 use serde_json::{json, Value};
 
+use crate::driver::LiveOutcome;
 use crate::driver::{
     DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSession, ReadImage, Report,
     Unchanged, Written,
@@ -17,7 +18,10 @@ use crate::report::{
     error_json, identify_json, live_detail_json, live_report_json, live_set_detail_json,
     live_values_json, read_json, report_json, LiveDetail, LiveItemStatus,
 };
-use crate::{DriverError, IoError};
+use crate::report::{
+    restore_error_json, restore_json, RestartWait, RestoreDone, RestorePlan, RestoreReport,
+};
+use crate::{DriverError, IoError, RestoreError, RestoreStep};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -285,6 +289,14 @@ fn every_variant() -> Vec<DriverError> {
             not_restored: vec!["tc.a".into()],
             original: "live-interrupted".into(),
         },
+        DriverError::BackupNotRadioRead {
+            state: "other".into(),
+        },
+        DriverError::RestoreNotDeclared("the model TC1A".into()),
+        DriverError::RestoreRestartTimeout {
+            limit_ms: 600,
+            probes: 6,
+        },
         DriverError::Pack(ProtoError::Spec {
             step: "s".into(),
             message: "m".into(),
@@ -334,6 +346,9 @@ fn every_variant_is_listed() {
             | DriverError::LiveInterrupted { .. }
             | DriverError::LiveRestoreFailed { .. }
             | DriverError::LiveRestored { .. }
+            | DriverError::BackupNotRadioRead { .. }
+            | DriverError::RestoreNotDeclared(_)
+            | DriverError::RestoreRestartTimeout { .. }
             | DriverError::Pack(_)
             | DriverError::Io(_)
             | DriverError::BackupIo { .. } => {}
@@ -459,4 +474,127 @@ fn the_errors_of_a_live_set_that_ran_restores_carry_the_restored_and_the_not_res
     assert!(f.get("restored").is_none());
     let n = error_json(&DriverError::LiveInterrupted { restored: vec![] });
     assert!(n["message"].as_str().unwrap().contains("none"));
+}
+
+fn restore_plan() -> RestorePlan {
+    RestorePlan {
+        write: DryRunPlan {
+            identity: id(),
+            image_size: 64,
+            sessions: vec![session("backup", GatePath::Read)],
+            missing: vec!["live flag"],
+            partial_write: false,
+            variants: vec![],
+            variant_confirmed: false,
+        },
+        limit_ms: 600,
+        poll_ms: 100,
+        live_set: LivePlan {
+            identity: id(),
+            pairs: pairs(),
+            sessions: vec![session("live-set", GatePath::Write)],
+            missing: vec!["live flag"],
+        },
+        temporary: vec!["tc.a".into()],
+    }
+}
+
+#[test]
+fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
+    let j = restore_json(&RestoreReport::DryRun(restore_plan()));
+    ok("restore_report", &j);
+    let names: Vec<&str> = j["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["step"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["write", "restart", "live-set"]);
+    assert_eq!(j["steps"][1]["limit_ms"], 600);
+    assert_eq!(j["steps"][2]["temporary"], json!(["tc.a"]));
+
+    let set = LiveSet {
+        identity: id(),
+        backup: PathBuf::from("b.bin"),
+        sidecar: PathBuf::from("b.json"),
+        sha256: SHA.into(),
+        record: PathBuf::from("live.json"),
+        old: pairs(),
+        read_back: pairs(),
+    };
+    let done = RestoreDone {
+        write: Report::Unchanged(Unchanged {
+            identity: id(),
+            backup: PathBuf::from("b.bin"),
+            sidecar: PathBuf::from("b.json"),
+            sha256: SHA.into(),
+        }),
+        restart: RestartWait {
+            probes: 3,
+            waited_ms: 200,
+        },
+        live_set: LiveOutcome {
+            report: LiveReport::Set(set),
+            detail: LiveDetail {
+                items: vec![("tc.a".into(), LiveItemStatus::Set)],
+                restored: vec![],
+                not_read_back: vec![],
+            },
+        },
+    };
+    let j = restore_json(&RestoreReport::Done(done.clone()));
+    ok("restore_report", &j);
+    assert_eq!(j["kind"], "restore");
+    assert_eq!(
+        j["steps"][1],
+        json!({"step": "restart", "probes": 3, "waited_ms": 200})
+    );
+    let mut dry = done;
+    dry.live_set.report = LiveReport::DryRun(restore_plan().live_set);
+    ok("restore_report", &restore_json(&RestoreReport::Done(dry)));
+}
+
+#[test]
+fn the_failure_of_each_step_is_a_driver_error_that_names_the_step() {
+    let failures = [
+        (
+            Some(RestoreStep::Write),
+            DriverError::ReadbackMismatch {
+                offset: 1,
+                region: "r".into(),
+                expected: 1,
+                read: 2,
+            },
+        ),
+        (
+            Some(RestoreStep::Restart),
+            DriverError::RestoreRestartTimeout {
+                limit_ms: 600,
+                probes: 6,
+            },
+        ),
+        (
+            Some(RestoreStep::LiveSet),
+            DriverError::LiveInterrupted { restored: vec![] },
+        ),
+        (
+            None,
+            DriverError::BackupNotRadioRead {
+                state: "other".into(),
+            },
+        ),
+    ];
+    for (step, error) in failures {
+        let code = error.code();
+        let e = RestoreError { step, error };
+        assert_eq!(e.code(), code);
+        let j = restore_error_json(&e);
+        ok("driver_error", &j);
+        assert_eq!(j["code"], code);
+        assert_eq!(
+            j.get("step").and_then(Value::as_str),
+            step.map(RestoreStep::name)
+        );
+        assert!(e.to_string().starts_with(code));
+    }
 }

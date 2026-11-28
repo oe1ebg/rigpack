@@ -1080,3 +1080,76 @@ def test_the_live_set_scenarios_hold_their_made_up_frames(files):
     early = live_set_sessions(files, 'interrupt_before_set')
     assert [s for s, _ in early] == ['backup', 'live-get']
     assert live_set_docs(files, 'interrupt_before_set')[0]['live_set']['interrupt'] == {'after_set_frames': 0}
+
+
+# ---- the restore scenarios (schema 0.3.17, P31 and F25)
+
+RESTORE_SCENARIOS = ['full', 'restart_timeout', 'write_failed', 'live_set_failed', 'new_file_refused']
+
+
+def restore_docs(files, scenario):
+    names = sorted(n for n in files if n.startswith('toyclone/restore/%s/' % scenario))
+    return [json.loads(files[n]) for n in names]
+
+
+def restore_sessions(files, scenario):
+    return [(d['restore']['session'], live_set_sends(d)) for d in restore_docs(files, scenario) if 'session' in d['restore']]
+
+
+def test_the_restore_scenarios_are_generated_and_listed_in_the_manifest(files):
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    for scenario in RESTORE_SCENARIOS:
+        docs = restore_docs(files, scenario)
+        assert docs and all(d['restore']['scenario'] == scenario for d in docs)
+        assert all(d['schema_version'] == mf.RESTORE_SCHEMA_VERSION for d in docs)
+    mine = [n for n in files if n.startswith('toyclone/restore/')]
+    assert mine and all(n in manifest and manifest[n]['sha256'] == mf.sha(files[n]) for n in mine)
+
+
+def test_a_full_restore_runs_write_then_silent_probes_then_one_answer_then_the_live_sets_in_declared_order(files):
+    names = [s for s, _ in restore_sessions(files, 'full')]
+    assert names == ['backup', 'write', 'read-back'] + ['restart-probe'] * 3 + [
+        'live-backup', 'live-get', 'live-set', 'live-restore', 'live-read-back', 'live-link']
+    docs = restore_docs(files, 'full')
+    probes = [d for d in docs if d['restore']['session'] == 'restart-probe']
+    assert len(probes) == mf.RESTORE_SILENT_PROBES + 1
+    for silent in probes[:-1]:
+        assert any('tick' in e for e in silent['events']) and not any('recv' in e for e in silent['events'])
+    answered = [bytes.fromhex(e['recv']) for e in probes[-1]['events'] if 'recv' in e]
+    assert answered and answered[0].startswith(b'TCOK2 TC1C ')
+    sends = dict(restore_sessions(files, 'full'))
+    # the request lists the link item first; the squelch is set first, put back, and the link item is last
+    assert docs[0]['restore']['items'][0][0] == 'backlight'
+    assert sends['live-set'] == [b'SQL 4\r'] and sends['live-restore'] == [b'SQL 2\r'] and sends['live-link'] == [b'BL 2\r']
+    assert sends['live-get'] == [b'SQL?\r', b'BL?\r'] and names[-1] == 'live-link'
+    assert all(not f.startswith(b'BL') for f in sends['live-read-back'])
+
+
+def test_a_failed_step_ends_the_scenario_and_no_later_step_has_a_line(files):
+    timeout = restore_sessions(files, 'restart_timeout')
+    assert [s for s, _ in timeout] == ['backup', 'write', 'read-back'] + ['restart-probe'] * mf.RESTORE_TIMEOUT_PROBES
+    assert all(d['restore']['expect'] == 'restore-restart-timeout' and d['restore']['failed_step'] == 'restart'
+               for d in restore_docs(files, 'restart_timeout'))
+    failed = restore_sessions(files, 'write_failed')
+    assert [s for s, _ in failed] == ['backup', 'write', 'read-back']
+    assert restore_docs(files, 'write_failed')[0]['restore']['failed_step'] == 'write'
+    live = restore_sessions(files, 'live_set_failed')
+    assert [s for s, _ in live] == ['backup', 'write', 'read-back', 'restart-probe', 'live-backup']
+    assert restore_docs(files, 'live_set_failed')[0]['restore']['failed_step'] == 'live-set'
+    assert not any(s.startswith('live-') for s, _ in failed + timeout)
+
+
+def test_the_new_file_scenario_has_no_transcript_line_and_names_its_refusal(files):
+    docs = restore_docs(files, 'new_file_refused')
+    assert len(docs) == 1 and 'session' not in docs[0]['restore'] and 'events' not in docs[0]
+    assert docs[0]['restore']['expect'] == 'backup-not-radio-read'
+    assert docs[0]['restore']['path'].endswith('container_new_file.tcx')
+
+
+def test_the_restore_containers_hold_their_state_and_the_same_embedded_image(files):
+    read = files['toyclone/restore/inputs/container_radio_read.tcx']
+    new = files['toyclone/restore/inputs/container_new_file.tcx']
+    assert read[:4] == new[:4] == b'TOYC' and read[6:10] == b'TC1C'
+    assert read[24] == mf.STATE['radio_read'] and new[24] == mf.STATE['new_file']
+    base = 20 + 8 + 184
+    assert read[base:-2] == new[base:-2] == mf.image_bytes(mf.restore_image(mf.fixture_images()))

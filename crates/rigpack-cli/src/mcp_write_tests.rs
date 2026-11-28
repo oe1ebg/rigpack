@@ -387,3 +387,46 @@ fn the_token_never_reaches_a_file() {
     assert_eq!(std::fs::read_dir(&backup.0).unwrap().count(), 0);
     assert!(!format!("{:?}", tier.refusal(&TokenError::Unknown)).contains(&token));
 }
+
+#[test]
+fn the_restore_command_line_passes_every_value_as_an_option_and_the_file_after_dashes() {
+    use super::{restore_argv, WriteOptions};
+    let items = vec![
+        ("squelch".to_owned(), serde_json::json!(4)),
+        ("backlight".to_owned(), serde_json::json!("high")),
+    ];
+    let dry = restore_argv(
+        Some("/dev/x"),
+        "toyclone",
+        &items,
+        &WriteOptions::default(),
+        None,
+        "f.bin",
+    );
+    assert_eq!(
+        dry,
+        [
+            "restore",
+            "--port=/dev/x",
+            "--radio=toyclone",
+            "--set=squelch=4",
+            "--set=backlight=\"high\"",
+            "--",
+            "f.bin"
+        ]
+    );
+    let options = WriteOptions {
+        host_name: Some("h".into()),
+        ..WriteOptions::default()
+    };
+    let live = restore_argv(
+        None,
+        "toyclone",
+        &[],
+        &options,
+        Some(std::path::Path::new("/bk")),
+        "f.bin",
+    );
+    assert!(live.contains(&"--live".to_owned()) && live.contains(&"--backup-dir=/bk".to_owned()));
+    assert!(live.contains(&"--host-name=h".to_owned()));
+}

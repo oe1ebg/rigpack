@@ -55,7 +55,12 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The names of the write tools, whether or not the tier is enabled (an extension may not use them).
 pub(crate) fn all_builtin_names() -> Vec<String> {
-    vec!["radio_write_plan".to_owned(), "radio_write".to_owned()]
+    vec![
+        "radio_write_plan".to_owned(),
+        "radio_write".to_owned(),
+        "radio_restore_plan".to_owned(),
+        "radio_restore".to_owned(),
+    ]
 }
 
 /// Everything a write is bound to besides the port, the radio and the image.
@@ -93,6 +98,15 @@ pub(crate) enum PlanKind {
         radio: String,
         file: String,
         sha256: String,
+        options: WriteOptions,
+    },
+    /// A restore run of a backup file (schema 0.3.17, P31): one token covers the whole run.
+    Restore {
+        port: Option<String>,
+        radio: String,
+        file: String,
+        sha256: String,
+        items: Vec<(String, Value)>,
         options: WriteOptions,
     },
     /// A write-tier extension tool: its name, its canonical arguments and the sha256 of each existing input file.
@@ -248,6 +262,30 @@ pub(crate) fn tools() -> Vec<ToolDef> {
             about: "Write the radio with the plan of a plan token from radio_write_plan or a write-tier tool; the token is the confirmation. Refused without a valid token (unknown, used, expired), when another write runs and when the file changed since the plan. Then the live flow of the `write` command: a full backup read into the server's backup directory, the identity and size checks, the write, the read-back and the comparison.".to_owned(),
             schema: props(vec![("token", st("The plan token."))], &["token"]),
             run: Run::Builtin(radio_write),
+        },
+        ToolDef {
+            name: "radio_restore_plan".to_owned(),
+            tier: WRITE,
+            about: "Plan a restore of a backup file: the dry run of the `restore` command (the image write, the bounded wait for the radio's restart and the live sets of `items` in the order the pack declares; the file must be a radio-read container or a raw image of a radio of the product). Opens no port and sends nothing. Returns the three-step plan and a single-use plan token (valid 10 minutes, bound to the port, the radio, the sha256 of the file, the items and every option), which radio_restore needs; radio_write does not accept it.".to_owned(),
+            schema: props(
+                vec![
+                    ("port", st("Serial port of the radio (never picked for you; radio_list_ports lists the ports).")),
+                    ("file", st("Path of the backup file to restore (a radio-read container, or a raw image).")),
+                    ("radio", st("The radio id of the product (default: the one radio whose file this is).")),
+                    ("items", json!({"type": "object", "description": "The live items to set after the restart, key to value; the pack declares the order they are set in.", "additionalProperties": true})),
+                    ("host_name", st("The host name a live restore lays into the image where the pack declares one (a value only).")),
+                    ("adapter_address", st("The adapter address, as hex digits, a live restore lays into the image where the pack declares one (a value only).")),
+                ],
+                &["file", "port"],
+            ),
+            run: Run::Builtin(radio_restore_plan),
+        },
+        ToolDef {
+            name: "radio_restore".to_owned(),
+            tier: WRITE,
+            about: "Run the whole restore of the plan of a token from radio_restore_plan; the token is the confirmation. Refused without a valid token (unknown, used, expired, or a write token), when another write runs and when the file changed since the plan. Then the live flow of the `restore` command on the server's backup directory: the write step with every rule of a write, the wait for the restart and the live sets.".to_owned(),
+            schema: props(vec![("token", st("The plan token."))], &["token"]),
+            run: Run::Builtin(radio_restore),
         },
     ]
 }
@@ -405,6 +443,154 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     Ok(v)
 }
 
+/// The command line of `restore` for a plan: every value as `--option=value`, the file after `--`.
+pub(crate) fn restore_argv(
+    port: Option<&str>,
+    radio: &str,
+    items: &[(String, Value)],
+    options: &WriteOptions,
+    live: Option<&Path>,
+    target: &str,
+) -> Vec<String> {
+    let mut v = vec!["restore".to_owned()];
+    if let Some(p) = port {
+        v.push(format!("--port={p}"));
+    }
+    v.push(format!("--radio={radio}"));
+    for (k, value) in items {
+        v.push(format!("--set={k}={value}"));
+    }
+    if let Some(dir) = live {
+        v.push("--live".into());
+        v.push(format!("--backup-dir={}", dir.display()));
+        if let Some(h) = &options.host_name {
+            v.push(format!("--host-name={h}"));
+        }
+        if let Some(a) = &options.adapter_address {
+            v.push(format!("--adapter-address={a}"));
+        }
+    }
+    v.push("--".into());
+    v.push(target.to_owned());
+    v
+}
+
+fn radio_restore_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let tier = tier(c)?;
+    let file = req_s(a, "file")?;
+    let port = opt_s(a, "port").map(str::to_owned);
+    if port.as_deref().is_none_or(|p| p.trim().is_empty()) {
+        return Err(format!(
+            "`port` is required: a restore never picks a port (radio_list_ports lists them). {NOTHING}"
+        ));
+    }
+    let bytes = read_file(file).map_err(|e| format!("{e}. {NOTHING}"))?;
+    let sha256 = sha256_hex(&bytes);
+    let image = c
+        .product
+        .radios
+        .iter()
+        .find_map(|r| r.backup_image(&bytes))
+        .unwrap_or_else(|| bytes.clone());
+    let radio = resolve_radio(c, &image, opt_s(a, "radio"))?;
+    let items: Vec<(String, Value)> = a
+        .get("items")
+        .and_then(Value::as_object)
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let options = WriteOptions {
+        host_name: opt_s(a, "host_name").map(str::to_owned),
+        adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
+        ..WriteOptions::default()
+    };
+    let (_scratch, copy) = private_copy(&bytes)?;
+    let ran = c.cli(&restore_argv(
+        port.as_deref(),
+        &radio,
+        &items,
+        &options,
+        None,
+        &copy,
+    ));
+    if ran.code != OK {
+        return Err(format!(
+            "{}. {NOTHING}",
+            failure(&ran).replace(&copy, file).trim_end_matches('.')
+        ));
+    }
+    let plan = parse_out(&ran.out);
+    if plan.get("kind").and_then(Value::as_str) != Some("restore-dry-run") {
+        return Err(format!(
+            "the dry run did not complete, so there is no plan to restore: {}. {NOTHING}",
+            ran.out.trim()
+        ));
+    }
+    let token = tier.issue(PlanKind::Restore {
+        port,
+        radio,
+        file: file.to_owned(),
+        sha256: sha256.clone(),
+        items,
+        options,
+    })?;
+    let mut v = with_token(plan, token, tier.lifetime);
+    if let Some(m) = v.as_object_mut() {
+        m.insert("file_sha256".into(), sha256.into());
+    }
+    Ok(v)
+}
+
+fn radio_restore(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let tier = tier(c)?;
+    let token = req_s(a, "token")?;
+    let _running = match tier.running.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            return Err(format!(
+                "another write is running on this server; wait for it to end. {NOTHING}"
+            ))
+        }
+    };
+    let plan = tier.take(token).map_err(|e| tier.refusal(&e))?;
+    let PlanKind::Restore {
+        port,
+        radio,
+        file,
+        sha256,
+        items,
+        options,
+    } = plan.kind
+    else {
+        return Err(format!(
+            "the token is not a restore plan token; radio_restore takes only a token of radio_restore_plan, and this token is void now. {NOTHING}"
+        ));
+    };
+    let bytes = read_file(&file).map_err(|e| format!("{e}; the plan token is void. {NOTHING}"))?;
+    if sha256_hex(&bytes) != sha256 {
+        return Err(format!(
+            "{file} has changed since the plan (its sha256 is not the planned one); the plan token is void, plan again. {NOTHING}"
+        ));
+    }
+    let (_scratch, copy) = private_copy(&bytes)?;
+    let ran = c.cli(&restore_argv(
+        port.as_deref(),
+        &radio,
+        &items,
+        &options,
+        Some(&tier.backup_dir),
+        &copy,
+    ));
+    if ran.code != OK {
+        return Err(format!(
+            "{} (exit code {})",
+            failure(&ran).replace(&copy, &file),
+            ran.code
+        ));
+    }
+    Ok(parse_out(&ran.out))
+}
+
 /// A call of a write-tier extension tool: its dry run, and when that passes, a plan token.
 pub(crate) fn ext_plan(c: &mut Ctx, index: usize, a: &Args) -> Result<Value, String> {
     let tier = tier(c)?;
@@ -448,6 +634,9 @@ fn radio_write(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     // (3) from here the token is gone, whatever happens next
     let plan = tier.take(token).map_err(|e| tier.refusal(&e))?;
     match plan.kind {
+        PlanKind::Restore { .. } => Err(format!(
+            "the token is a restore plan token; radio_write does not take it, and the token is void now. {NOTHING}"
+        )),
         PlanKind::Image {
             port,
             radio,

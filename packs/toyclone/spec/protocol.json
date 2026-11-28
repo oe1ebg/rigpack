@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.16",
+ "schema_version": "0.3.17",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1499,6 +1499,27 @@
     }
    ],
    "doc": "Made up: on a TC1C the squelch level is a temporary item that a live set puts back to its old value when it ends, and the backlight code stands for a link-changing item (it is set last, on its own session, with no read-back) that a request may set only because the pack opts in.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "restore": [
+  {
+   "key": "restore_tc1c",
+   "models": [
+    "TC1C"
+   ],
+   "items": [
+    "squelch",
+    "backlight"
+   ],
+   "restart": {
+    "limit_ms": 2000,
+    "poll_ms": 100
+   },
+   "doc": "Made up: after the image write a TC1C restarts. The restore run probes it with the identify machine every 100 ms for at most 2000 ms, then sets the squelch level (a temporary item) and last the backlight code (the opted-in link item).",
    "evidence": "?",
    "source": [
     "capture"

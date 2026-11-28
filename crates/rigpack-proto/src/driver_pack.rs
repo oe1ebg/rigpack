@@ -42,6 +42,10 @@
 //! A pack with live-set options (schema 0.3.16, [`crate::live_set`]) returns those of an identity from
 //! [`DriverPack::live_set_options`]; it defaults to none.
 //!
+//! A pack with a restore declaration (schema 0.3.17, [`crate::restore`]) returns that of an identity from
+//! [`DriverPack::restore`], and tells the driver the embedded image and the state marker of a backup file through
+//! [`DriverPack::backup_state`]; both default to none.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -57,6 +61,7 @@ use crate::live_set::LiveSetOptions;
 use crate::machine::Machine;
 use crate::readback::Readback;
 use crate::request_write::RequestWrite;
+use crate::restore::Restore;
 use crate::variant::VariantSet;
 use crate::write_policy::ApprovedImage;
 
@@ -202,6 +207,21 @@ pub trait DriverPack: GatePack {
     /// the live set keeps the rules it had before.
     fn live_set_options(_identity: &Identity) -> LiveSetOptions {
         LiveSetOptions::default()
+    }
+
+    /// The restore declaration of the identity's model (schema 0.3.17, P31): the order of the live items a restore run
+    /// sets after the image write and the bounds of the restart wait. The declaration is compiled in. The default is
+    /// none: the model has no restore run.
+    fn restore(_identity: &Identity) -> Option<Restore> {
+        None
+    }
+
+    /// The backup-file hook (F25): for a file of the pack's container format, the embedded image and the value of its
+    /// state marker (`Some(true)` when the state is radio-read, `Some(false)` for any other state, including a stored
+    /// value outside the enum). `None` for a file without a marker (a raw image). The default is none: every file is
+    /// taken as a raw image.
+    fn backup_state(_file: &[u8]) -> Option<(Vec<u8>, bool)> {
+        None
     }
 
     /// The machine of the privileged read of a model with a secret view: it reads the whole image like

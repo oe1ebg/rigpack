@@ -13,7 +13,7 @@ use crate::driver::{
     DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSession, ReadImage, Report,
     Unchanged, Written,
 };
-use crate::error::DriverError;
+use crate::error::{DriverError, RestoreError};
 
 fn path(p: &Path) -> String {
     p.display().to_string()
@@ -278,6 +278,84 @@ pub fn error_json(e: &DriverError) -> Value {
     v
 }
 
+/// The wait for the radio's restart (schema 0.3.17, P31): how many probes it took and the time waited on the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartWait {
+    /// The probe sessions that were opened, the answering one included.
+    pub probes: u32,
+    /// The time from the start of the wait to the answer, in milliseconds.
+    pub waited_ms: u64,
+}
+
+/// The plan of a restore run without the live flag: the three steps in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorePlan {
+    /// The write step's own dry-run plan.
+    pub write: DryRunPlan,
+    /// The declared limit of the restart wait, in milliseconds.
+    pub limit_ms: u64,
+    /// The declared spacing of the probes, in milliseconds.
+    pub poll_ms: u64,
+    /// The live-set step's plan: the items in the order they would be set (the link item last).
+    pub live_set: LivePlan,
+    /// The items of the live-set step that are temporary (put back when it ends).
+    pub temporary: Vec<String>,
+}
+
+/// What a finished restore run did: the result of each step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreDone {
+    /// The write step's report.
+    pub write: Report,
+    /// The restart wait.
+    pub restart: RestartWait,
+    /// The live-set step's outcome with its per-item part.
+    pub live_set: crate::driver::LiveOutcome,
+}
+
+/// The result of a restore run (schema 0.3.17, P31).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreReport {
+    /// A dry run.
+    DryRun(RestorePlan),
+    /// A live run, all three steps done.
+    Done(RestoreDone),
+}
+
+/// The JSON form of a restore result (`restore` of the schema): the three steps in order, each with its own result.
+pub fn restore_json(r: &RestoreReport) -> Value {
+    match r {
+        RestoreReport::DryRun(p) => json!({
+            "kind": "restore-dry-run",
+            "steps": [
+                {"step": "write", "plan": dry_run(&p.write)},
+                {"step": "restart", "limit_ms": p.limit_ms, "poll_ms": p.poll_ms},
+                {"step": "live-set", "plan": live_plan(&p.live_set), "temporary": p.temporary},
+            ],
+        }),
+        RestoreReport::Done(d) => json!({
+            "kind": "restore",
+            "steps": [
+                {"step": "write", "result": report_json(&d.write)},
+                {"step": "restart", "probes": d.restart.probes, "waited_ms": d.restart.waited_ms},
+                {"step": "live-set", "result": match &d.live_set.report {
+                    LiveReport::Set(s) => live_set_detail_json(s, &d.live_set.detail),
+                    LiveReport::DryRun(p) => live_plan(p),
+                }},
+            ],
+        }),
+    }
+}
+
+/// The JSON form of the error of a restore run: the driver error's members and, when a step ran, its name (`step`).
+pub fn restore_error_json(e: &RestoreError) -> Value {
+    let mut v = error_json(&e.error);
+    if let (Some(o), Some(step)) = (v.as_object_mut(), e.step) {
+        o.insert("step".to_string(), json!(step.name()));
+    }
+    v
+}
+
 /// The exit code of a driver error code, defined once for every front end: 2 for a generated value the caller did not
 /// supply or that does not fit (`generated-source-missing`), 3 for a read-back that differs, 4 for a
 /// refusal (gate, model, variant confirmation, drift, firmware, size, policy, served bytes, image-size plan, a link item without its opt-in), 1 for every other code.
@@ -295,6 +373,8 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "policy-refused"
         | "served-bytes-differ"
         | "live-link-not-opted-in"
+        | "backup-not-radio-read"
+        | "restore-not-declared"
         | "image-size-plan" => 4,
         _ => 1,
     }
@@ -320,6 +400,8 @@ mod exit_tests {
             "policy-refused",
             "served-bytes-differ",
             "live-link-not-opted-in",
+            "backup-not-radio-read",
+            "restore-not-declared",
             "image-size-plan",
         ] {
             assert_eq!(exit_of_code(c), 4, "{c}");
@@ -328,6 +410,7 @@ mod exit_tests {
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
         assert_eq!(exit_of_code("live-interrupted"), 1);
         assert_eq!(exit_of_code("live-restore-failed"), 1);
+        assert_eq!(exit_of_code("restore-restart-timeout"), 1);
         assert_eq!(exit_of_code("something-unknown"), 1);
     }
 }

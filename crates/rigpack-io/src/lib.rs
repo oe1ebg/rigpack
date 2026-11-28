@@ -52,17 +52,18 @@ pub mod usb;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
-    pack_gate, run_session, save_backup, Clock, Driver, DriverOptions, DryRunPlan, PacketLink,
-    PlannedSession, RateFound, ReadImage, Report, SavedBackup, SessionEnd, SessionLink,
+    pack_gate, run_session, save_backup, Clock, Driver, DriverOptions, DryRunPlan, Interrupt,
+    PacketLink, PlannedSession, RateFound, ReadImage, Report, SavedBackup, SessionEnd, SessionLink,
     SessionPath, StreamLink, SystemClock, Unchanged, Written,
 };
-pub use error::{DriverError, IoError, Result};
+pub use error::{DriverError, IoError, RestoreError, RestoreStep, Result};
 pub use fake::{
     Delivery, FakeOpener, FakePacketOpener, Injection, InjectionKind, PacketFake, SentFrame,
     SharedFake, SharedPacketFake, StreamFake,
 };
 pub use hex::HexError;
 pub use packet_stream::PacketStream;
+pub use report::{RestartWait, RestoreDone, RestorePlan, RestoreReport};
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Redaction, Transcript};

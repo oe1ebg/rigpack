@@ -38,6 +38,7 @@ mod radio_started;
 mod rate;
 mod read;
 mod request_write;
+mod restore;
 mod timing;
 #[cfg(feature = "usb")]
 mod usb;

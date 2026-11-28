@@ -32,7 +32,7 @@ use std::sync::OnceLock;
 
 use rigpack_proto::{
     ApprovedImage, Choice, DriverPack, Identity, LiveSetOptions, Machine, ProtoError, Readback,
-    SequenceKind, Session, VariantSet,
+    Restore, SequenceKind, Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -272,6 +272,23 @@ impl DriverPack for TcGate {
 
     fn live_set_options(identity: &Identity) -> LiveSetOptions {
         protocol().live_set().for_model(&identity.model)
+    }
+
+    fn restore(identity: &Identity) -> Option<Restore> {
+        protocol().restore().for_model(&identity.model)
+    }
+
+    fn backup_state(file: &[u8]) -> Option<(Vec<u8>, bool)> {
+        if !file.starts_with(b"TOYC") {
+            return None;
+        }
+        let base = toyclone_spec()
+            .region("tc_container.image")
+            .map_or(0, |r| r.offset);
+        let end = file.len().saturating_sub(2);
+        let image = file.get(base..end).map(<[u8]>::to_vec).unwrap_or_default();
+        let state = file.get(crate::CONTAINER_STATE_AT).copied();
+        Some((image, state == Some(crate::STATE_RADIO_READ)))
     }
 
     fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {

@@ -1022,8 +1022,8 @@
    "size": 347
   },
   "toyclone/lookup/search_limit_clamp.json": {
-   "sha256": "8fdcf4a2ad9601a0936f2f3d14ea376886f3f1d4525106ff67a45737bfea1063",
-   "size": 14911
+   "sha256": "1a3c405eb0060ad8bf12c3829ae24e3187b984bc6d480ad5e9e66aa815a7c907",
+   "size": 15268
   },
   "toyclone/lookup/search_no_words.json": {
    "sha256": "93e45db12237a8f8adc5ade325ba46cc9f0d375902ebc6eebcce8a0e93dbbb87",
@@ -1038,7 +1038,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "d8f29473720b4be920a98eaca654703c12b2f50a3afcd8c8edeefb7a9ef56ddf",
+   "sha256": "0a9f401737416d7ce2ebd7482948d76c678bd5e789263f6d5ce70e69bb330b0a",
    "size": 1779
   },
   "toyclone/normalisation/step_above.json": {
@@ -1140,6 +1140,126 @@
   "toyclone/radio_started/radio_started.json": {
    "sha256": "a310ae8d011c1ccd138095949662df6fea5a85f9f2b94b3c3e6997d22a0d7790",
    "size": 5084
+  },
+  "toyclone/restore/full/01-backup.json": {
+   "sha256": "53583962dd7eb0c4a240ff40c0f533e9e7b01c405f77a12fbce39c01a47860dd",
+   "size": 5338
+  },
+  "toyclone/restore/full/02-write.json": {
+   "sha256": "01482d9f931f55590bc84f9d01939101bde471501173a47143ca9bf842a05b35",
+   "size": 6023
+  },
+  "toyclone/restore/full/03-read-back.json": {
+   "sha256": "b3aeed33f95946beba1a1fb3a36c8e64d5f9dd613504ec47b4d56361c062a2f8",
+   "size": 5344
+  },
+  "toyclone/restore/full/04-restart-probe.json": {
+   "sha256": "ef4a79f7df0a52a03629108117af64b5aceca038e5db450dbe81a8446dd9696c",
+   "size": 763
+  },
+  "toyclone/restore/full/05-restart-probe.json": {
+   "sha256": "ef4a79f7df0a52a03629108117af64b5aceca038e5db450dbe81a8446dd9696c",
+   "size": 763
+  },
+  "toyclone/restore/full/06-restart-probe.json": {
+   "sha256": "b53279cd253045c08bd82fd64b4fd8fb7b7029690eab66d75526112cf599384c",
+   "size": 808
+  },
+  "toyclone/restore/full/07-live-backup.json": {
+   "sha256": "b4180c0c0e556466e172b60cee23976a860712f9fb37b0b9728971eb914a9a39",
+   "size": 5348
+  },
+  "toyclone/restore/full/08-live-get.json": {
+   "sha256": "b1dd7238f5ec52a562f703414b492d464ad9334263a6466cb1040f07503626ce",
+   "size": 853
+  },
+  "toyclone/restore/full/09-live-set.json": {
+   "sha256": "3e41564401560e19a5016a3f75f6f8b7cbed7dd9c26b80ef4d0aea920a86aca7",
+   "size": 773
+  },
+  "toyclone/restore/full/10-live-restore.json": {
+   "sha256": "cb1fbe93454f3a9a739a4bf99f54b9e4992b7274ea0dfc6e9a27b6b793bbff1f",
+   "size": 781
+  },
+  "toyclone/restore/full/11-live-read-back.json": {
+   "sha256": "67ef58cc633dc3682e325a9aadabe746510b73c1b88b2ce650ee6372953639d0",
+   "size": 788
+  },
+  "toyclone/restore/full/12-live-link.json": {
+   "sha256": "cd4c84ac8fe9dbd0d0daca5fd198412f147388d6e475353a2324d4584f809169",
+   "size": 773
+  },
+  "toyclone/restore/inputs/container_new_file.tcx": {
+   "sha256": "2b8b31cf8cfcf7e87f2d913b44798a7c8693f376b7c9454938675480406e15d0",
+   "size": 3548
+  },
+  "toyclone/restore/inputs/container_radio_read.tcx": {
+   "sha256": "5e4135690786fdb5783ced0d3c4ee02dcb48ba3e6de3c56307fc17ba90b20c43",
+   "size": 3548
+  },
+  "toyclone/restore/live_set_failed/01-backup.json": {
+   "sha256": "cdf4da6af31ee481319777c281dc6a816ad8ff5db15c6649ef2d9affbda62c0e",
+   "size": 5338
+  },
+  "toyclone/restore/live_set_failed/02-write.json": {
+   "sha256": "c3f21f59564e3b57485d4ee68752434c50360564f5b28a871e26f16b1ef11329",
+   "size": 6023
+  },
+  "toyclone/restore/live_set_failed/03-read-back.json": {
+   "sha256": "3e3c99316748077e4e9f61b268722d7df508cab92ab2da6bf3993e1f3529f7f7",
+   "size": 5344
+  },
+  "toyclone/restore/live_set_failed/04-restart-probe.json": {
+   "sha256": "ba4dcd90ac0527996c336f98e17cc97a59c9373f2c27b36c542e1c17e6ed91a9",
+   "size": 808
+  },
+  "toyclone/restore/live_set_failed/05-live-backup.json": {
+   "sha256": "3d78064f0f685a5161403a5e475aac2ee2bf0b06b1b3379d53e2c3ffe568e65e",
+   "size": 5348
+  },
+  "toyclone/restore/new_file_refused/scenario.json": {
+   "sha256": "f9ceeeba4dd75b37377256ae6da54706d07eaa32efe0f13af2e0fd285920d13f",
+   "size": 467
+  },
+  "toyclone/restore/restart_timeout/01-backup.json": {
+   "sha256": "8613e5141e93be834a02a88c3c35e39bfae88b408b583930d706d25313a11c0e",
+   "size": 5375
+  },
+  "toyclone/restore/restart_timeout/02-write.json": {
+   "sha256": "cbc409147204efce6c50f96978fe957622d5f405b9f6936dedac2785a1166498",
+   "size": 6060
+  },
+  "toyclone/restore/restart_timeout/03-read-back.json": {
+   "sha256": "d022cffcfa17595f9f46f112b3d9e39691c2f6759434bcd7584fd53c72cddb8a",
+   "size": 5381
+  },
+  "toyclone/restore/restart_timeout/04-restart-probe.json": {
+   "sha256": "3fa7e39580393e2b73611c0cb1bebd32d7af88c5ce50cafdada9d34d3daa5be0",
+   "size": 800
+  },
+  "toyclone/restore/restart_timeout/05-restart-probe.json": {
+   "sha256": "3fa7e39580393e2b73611c0cb1bebd32d7af88c5ce50cafdada9d34d3daa5be0",
+   "size": 800
+  },
+  "toyclone/restore/restart_timeout/06-restart-probe.json": {
+   "sha256": "3fa7e39580393e2b73611c0cb1bebd32d7af88c5ce50cafdada9d34d3daa5be0",
+   "size": 800
+  },
+  "toyclone/restore/restart_timeout/07-restart-probe.json": {
+   "sha256": "3fa7e39580393e2b73611c0cb1bebd32d7af88c5ce50cafdada9d34d3daa5be0",
+   "size": 800
+  },
+  "toyclone/restore/write_failed/01-backup.json": {
+   "sha256": "7cc0a58bb27c3c3dd1ed744f79b550fba828aa0790fc21224d6d7a767f5a4793",
+   "size": 5305
+  },
+  "toyclone/restore/write_failed/02-write.json": {
+   "sha256": "0664b0361345fc280a973dbe0d8993e557eea95198a63cb1247bcde4b45f3119",
+   "size": 5990
+  },
+  "toyclone/restore/write_failed/03-read-back.json": {
+   "sha256": "1329a964ab4f89904879d76af38e855e6f4c11648459486dffd3a5531f307b46",
+   "size": 5311
   },
   "toyclone/template/defaults_container_a/case.json": {
    "sha256": "08598d1ee290b2a1c77e9d831944265153cb63a349cfc980482c1e13be94d292",
@@ -2154,7 +2274,7 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "09cd2ab7ac3e0f834719fc7efe579ec5fd48c34b7b686f4c60d69dc7c49165ab",
+   "sha256": "d73a48cdd8bb05e0b7ed20d44ece86833148a3199235dedfdab9a3c57c316d6c",
    "size": 1782
   },
   "toypacket/ports/link_settings_unknown_pack.json": {

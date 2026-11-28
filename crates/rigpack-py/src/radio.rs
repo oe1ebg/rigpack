@@ -1,4 +1,4 @@
-//! The radio operations of the binding: `ports`, `read` and `write` (decision D1 of ADR 0024).
+//! The radio operations of the binding: `ports`, `read`, `write` and `restore` (decision D1 of ADR 0024).
 //!
 //! Each one runs in-process as the product's own command line command with `--json`, through `rigpack_cli::run_with`. That
 //! is the shell's path through the one public driver and its one session loop. Python gets the JSON result, and no
@@ -44,6 +44,7 @@ mod opt {
     pub const CONFIRM_VARIANT: &str = "--confirm-variant";
     pub const HOST_NAME: &str = "--host-name";
     pub const ADAPTER_ADDRESS: &str = "--adapter-address";
+    pub const SET: &str = "--set";
 }
 
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
@@ -240,6 +241,85 @@ pub fn write_with<'py>(
     tail.push(text(py, a.path, "path")?.into());
     let ran = execute(py, tail, io)?;
     one(py, ran)
+}
+
+/// What `restore` needs, as typed values.
+pub struct RestoreArgs<'a> {
+    pub path: &'a std::path::Path,
+    pub radio: Option<&'a str>,
+    pub port: Option<&'a str>,
+    /// The live items to set after the restart, key and JSON value (`--set KEY=VALUE`).
+    pub items: Vec<(String, Value)>,
+    pub live: bool,
+    pub backup_dir: Option<&'a std::path::Path>,
+}
+
+/// Restore the backup file `path` to the radio: a dry run unless `live`. The three-step run is the driver's.
+pub fn restore_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &RestoreArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec!["restore".into(), opt::JSON.into()];
+    if let Some(r) = a.radio {
+        tail.extend([opt::RADIO.into(), r.into()]);
+    }
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    for (k, v) in &a.items {
+        tail.push(format!("{}={k}={v}", opt::SET));
+    }
+    if a.live {
+        tail.push(opt::LIVE.into());
+    }
+    if let Some(d) = a.backup_dir {
+        tail.extend([opt::BACKUP_DIR.into(), text(py, d, "backup_dir")?.into()]);
+    }
+    tail.push("--".into());
+    tail.push(text(py, a.path, "file")?.into());
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// The items of a Python mapping, each value as JSON.
+pub fn items_of(items: Option<&Bound<'_, pyo3::types::PyDict>>) -> PyResult<Vec<(String, Value)>> {
+    let Some(d) = items else {
+        return Ok(Vec::new());
+    };
+    d.iter()
+        .map(|(k, v)| {
+            let key: String = k.extract()?;
+            Ok((key, crate::convert::from_py(&v, "items")?))
+        })
+        .collect()
+}
+
+/// Restore the backup file `file` to the radio: the image write, the wait for the radio's restart and the live sets of
+/// `items`, in the order the pack declares. A dry run (the three-step plan) unless `live`.
+#[pyfunction]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None))]
+pub fn restore<'py>(
+    py: Python<'py>,
+    file: PathBuf,
+    port: Option<&str>,
+    radio: Option<&str>,
+    items: Option<&Bound<'py, pyo3::types::PyDict>>,
+    live: bool,
+    backup_dir: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let items = items_of(items)?;
+    guard(py, || {
+        let args = RestoreArgs {
+            path: &file,
+            radio,
+            port,
+            items,
+            live,
+            backup_dir: backup_dir.as_deref(),
+        };
+        restore_with(py, &mut RadioIo::system(), &args)
+    })
 }
 
 /// What `identify` needs, as typed values.

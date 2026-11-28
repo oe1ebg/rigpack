@@ -286,7 +286,12 @@ fn lists_the_tools_per_flag_set() {
     let e = session(&rig, &["--allow-write", "--backup-dir", &b], |c| c.names());
     assert_eq!(e.code, 0, "{}", e.err);
     let mut want: Vec<String> = READ_ONLY.iter().map(|n| (*n).to_owned()).collect();
-    want.extend(["radio_write_plan".to_owned(), "radio_write".to_owned()]);
+    want.extend([
+        "radio_write_plan".to_owned(),
+        "radio_write".to_owned(),
+        "radio_restore_plan".to_owned(),
+        "radio_restore".to_owned(),
+    ]);
     let mut got = e.value;
     want.sort();
     got.sort();
@@ -1284,6 +1289,101 @@ fn radio_write_takes_no_confirmation_and_its_schema_stays_closed() {
             text.contains("unknown argument `confirm_variant`"),
             "{text}"
         );
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+// ---- the restore tools (schema 0.3.17, P31, F25) -------------------------------------------------------------------------
+
+fn restore_input(name: &str) -> String {
+    crate::common::conformance(&format!("toyclone/restore/inputs/{name}"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn restore_rig(scenario: &str) -> Rig {
+    let dir = crate::common::conformance("toyclone/restore").join(scenario);
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().as_encoded_bytes()[0].is_ascii_digit())
+        .collect();
+    files.sort();
+    let ts = files
+        .iter()
+        .map(|p| {
+            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            rigpack_io::Transcript::from_json(&v).unwrap()
+        })
+        .collect();
+    Rig::new(ts, vec![])
+}
+
+#[test]
+fn a_restore_token_runs_the_whole_restore_once_and_is_not_a_write_token() {
+    let backup = Dir::new("mcp-restore");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let file = restore_input("container_radio_read.tcx");
+    let rig = restore_rig("full");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let args = json!({"file": file, "port": "/dev/fake", "items": {"backlight": "high", "squelch": 4}});
+        let plan = c.ok("radio_restore_plan", args.clone());
+        assert_result(MCP_SCHEMA, Some("radio_restore_plan"), &plan, "plan");
+        assert_eq!(plan["kind"], "restore-dry-run");
+        assert_eq!(c.opened(), 0, "a plan opens nothing");
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        // a write token is not a restore token, and a restore token is not a write token
+        let write_plan = c.ok(
+            "radio_write_plan",
+            json!({"file": image_of("toyclone", "success"), "port": "/dev/fake"}),
+        );
+        let wtoken = write_plan["plan_token"].as_str().unwrap().to_owned();
+        let t = c.err("radio_restore", json!({"token": wtoken}));
+        assert!(t.contains("not a restore plan token"), "{t}");
+        let other = c.ok("radio_restore_plan", args);
+        let t = c.err("radio_write", json!({"token": other["plan_token"]}));
+        assert!(t.contains("restore plan token"), "{t}");
+        assert_eq!(c.opened(), 0);
+        let done = c.ok("radio_restore", json!({"token": token}));
+        assert_result(MCP_SCHEMA, Some("radio_restore"), &done, "restore");
+        assert_eq!(done["kind"], "restore");
+        let opened = c.opened();
+        assert!(opened > 0);
+        let again = c.err("radio_restore", json!({"token": token}));
+        assert!(again.contains("unknown plan token"), "{again}");
+        assert_eq!(c.opened(), opened);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn a_restore_plan_of_the_new_file_container_is_refused_and_a_changed_file_voids_the_token() {
+    let backup = Dir::new("mcp-restore-refused");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let new_file = restore_input("container_new_file.tcx");
+    let copy = backup.path("copy.tcx");
+    std::fs::copy(restore_input("container_radio_read.tcx"), &copy).unwrap();
+    let rig = restore_rig("full");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let t = c.err(
+            "radio_restore_plan",
+            json!({"file": new_file, "port": "/dev/fake", "items": {"squelch": 4}}),
+        );
+        assert!(t.contains("backup-not-radio-read"), "{t}");
+        let plan = c.ok(
+            "radio_restore_plan",
+            json!({"file": copy, "port": "/dev/fake", "items": {"squelch": 4}}),
+        );
+        let mut bytes = std::fs::read(&copy).unwrap();
+        bytes[100] ^= 1;
+        std::fs::write(&copy, bytes).unwrap();
+        let t = c.err("radio_restore", json!({"token": plan["plan_token"]}));
+        assert!(t.contains("has changed since the plan"), "{t}");
+        assert_eq!(c.opened(), 0);
+        let t = c.err("radio_restore_plan", json!({"file": copy}));
+        assert!(t.contains("port"), "{t}");
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }

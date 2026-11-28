@@ -160,7 +160,7 @@ fn attempt<'a>(receive: Option<usize>) -> BoxFlow<'a, bool> {
 }
 
 /// Wait on the pump's clock.
-fn sleep<'a>(ms: Millis) -> BoxFlow<'a, ()> {
+pub(super) fn sleep<'a>(ms: Millis) -> BoxFlow<'a, ()> {
     ask(Step::Sleep(ms), |event| match event {
         Event::Slept => Ok(Ok(())),
         event => Err(event),
@@ -216,7 +216,7 @@ pub(super) fn failed(
 }
 
 /// The empty identity of a session that has none (identify, probe).
-fn nobody() -> Identity {
+pub(super) fn nobody() -> Identity {
     Identity {
         model: String::new(),
         firmware: String::new(),
@@ -226,7 +226,7 @@ fn nobody() -> Identity {
 
 /// A session behind `gate`, with the declared rates of the pack.
 #[allow(clippy::too_many_arguments)]
-fn exchange<'a>(
+pub(super) fn exchange<'a>(
     pack: PackFns,
     name: &'static str,
     path: GatePath,

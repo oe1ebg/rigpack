@@ -20,6 +20,7 @@
 //!   identify exchange (schema 0.3.11).
 //! * [`generated`]: the values a write generates and lays into the image before the policy (schema 0.3.14, P33).
 //! * [`request_write`]: the request-driven write, the slice helper and the machine shape (schema 0.3.15, P26).
+//! * [`restore`]: the restore declarations, the item order and the restart wait (schema 0.3.17, P31).
 //! * [`live_set`]: the live-set options, the temporary and the link items (schema 0.3.16, P30).
 //! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
@@ -71,6 +72,7 @@ pub mod purge;
 pub mod radio_clone;
 pub mod readback;
 pub mod request_write;
+pub mod restore;
 pub mod timing;
 pub mod usb_settings;
 pub mod variant;
@@ -116,6 +118,7 @@ pub use request_write::{
     send_served, DataFrame, FrameDecl, Reply, Request, RequestServer, RequestWrite,
     RequestWriteSet, ServeRefusal, ZeroCount,
 };
+pub use restore::{Restore, RestoreSet};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use variant::{PlannedVariant, VariantPair, VariantSet};
@@ -138,3 +141,8 @@ mod request_write_tests;
 #[cfg(test)]
 #[path = "tests/live_set.rs"]
 mod live_set_tests;
+
+// the unit tests of the restore declarations sit in `tests/restore.rs`
+#[cfg(test)]
+#[path = "tests/restore.rs"]
+mod restore_tests;

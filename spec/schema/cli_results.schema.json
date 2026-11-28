@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/cli_results.schema.json",
   "title": "The JSON forms of the radio-side CLI results",
-  "x-schema-version": "0.1.3",
+  "x-schema-version": "0.1.4",
   "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, the decoded frames of `capture decode` with the pack gate's verdict for each host frame, and the result of `capture import`. The lookup subcommands (`lookup`, `search`, `describe`, `version`, `link`) and the edit subcommands (`channels`, `settings`) print the result values of the binding API (ADR 0031), one definition each. The driver results are in machine_results.schema.json.",
   "oneOf": [
     {
@@ -13,9 +13,16 @@
     },
     {
       "$ref": "#/$defs/capture_import"
+    },
+    {
+      "$ref": "#/$defs/restore"
     }
   ],
   "$defs": {
+    "restore": {
+      "description": "Schema 0.1.4. The result of `restore --json` (schema 0.3.17, capability P31): the three steps write, restart and live-set, each with its own result or plan; the failure of a step is a driver error with its `step` (see machine_results.schema.json).",
+      "$ref": "machine_results.schema.json#/$defs/restore_report"
+    },
     "ports": {
       "description": "One serial port. The class comes from the packs' port rules (`programming`, `candidate`, `excluded`, or `unclassified` when no rule matches); `offered` is true for programming and candidate; `packs` lists the packs with a matching rule. The name is all the system tells: no USB id is shown.",
       "type": "object",

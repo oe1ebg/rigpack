@@ -209,3 +209,39 @@ def test_a_live_write_without_a_fitting_host_value_is_refused_before_any_line_op
     assert e.value.opens == 0
     assert not list(backup.iterdir())
     assert "fixed-host" not in str(e.value)
+
+
+# ---- the restore run (schema 0.3.17, P31, F25): the generated scenarios of conformance/toyclone/restore/
+
+RESTORE = CORPUS / "toyclone" / "restore"
+ITEMS = {"backlight": "high", "squelch": 4}
+
+
+def restore_sessions(scenario):
+    return [str(p) for p in sorted((RESTORE / scenario).glob("[0-9]*.json"))]
+
+
+def test_a_dry_run_restore_returns_the_three_step_plan_and_opens_nothing():
+    plan, opens, sent = fake.restore(str(RESTORE / "inputs" / "container_radio_read.tcx"), items=ITEMS)
+    assert plan["kind"] == "restore-dry-run"
+    assert [s["step"] for s in plan["steps"]] == ["write", "restart", "live-set"]
+    assert (opens, sent) == (0, [])
+
+
+def test_a_live_restore_on_the_fake_succeeds_and_sets_the_items_in_the_declared_order(tmp_path):
+    result, opens, sent = fake.restore(
+        str(RESTORE / "inputs" / "container_radio_read.tcx"), port="p", items=ITEMS, live=True,
+        backup_dir=str(tmp_path), stream=restore_sessions("full"))
+    assert result["kind"] == "restore" and opens > 0
+    assert [s["step"] for s in result["steps"]] == ["write", "restart", "live-set"]
+    sets = [bytes(f[1]) for f in sent if bytes(f[1]).startswith((b"SQL ", b"BL "))]
+    assert sets == [b"SQL 4\r", b"SQL 2\r", b"BL 2\r"]
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_a_restore_of_the_new_file_container_raises_backup_not_radio_read_before_any_line(live, tmp_path):
+    extra = {"port": "p", "live": True, "backup_dir": str(tmp_path)} if live else {}
+    with pytest.raises(rk.DriverError) as e:
+        fake.restore(str(RESTORE / "inputs" / "container_new_file.tcx"), items=ITEMS, **extra)
+    assert e.value.code == "backup-not-radio-read" and e.value.exit_code == 4
+    assert e.value.opens == 0 and e.value.sent == []

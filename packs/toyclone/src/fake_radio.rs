@@ -125,6 +125,9 @@ pub struct FakeRadio {
     diagnostics: usize,
     /// The bits the radio flips at `offset` when it answers its second diagnostics request of a line.
     drift: Option<(usize, u8)>,
+    restart: Option<Option<usize>>,
+    armed: Option<usize>,
+    silent: Option<Option<usize>>,
 }
 
 const ANSWER: u8 = 0x41;
@@ -196,7 +199,25 @@ impl FakeRadio {
             privileged: false,
             diagnostics: 0,
             drift: None,
+            restart: None,
+            armed: None,
+            silent: None,
         }
+    }
+
+    /// Restart mode (P31): after a write, once the read-back has read the whole image, the radio restarts. It stays
+    /// silent to `silent_probes` ident requests (the restart probes of a restore run), then answers the next one with
+    /// the identity of its image (`TCOK2 <model> <firmware>`, the made-up identify answer that names the model) and
+    /// takes live sets.
+    pub fn restarts_after(mut self, silent_probes: usize) -> FakeRadio {
+        self.restart = Some(Some(silent_probes));
+        self
+    }
+
+    /// Restart mode (P31) of a radio that never comes back: after the read-back every ident request stays unanswered.
+    pub fn never_restarts(mut self) -> FakeRadio {
+        self.restart = Some(None);
+        self
     }
 
     /// When the radio commits a write, it flips the bits `bits` of the byte at `offset` (P32: a masked bit or one outside
@@ -531,6 +552,22 @@ impl FakeRadio {
             return Some(RATE_ACK.to_vec());
         }
         if frame == hooks.ident_request() || (self.gen2 && frame == IDENT_G2) {
+            if let Some(left) = self.silent {
+                match left {
+                    None => return None,
+                    Some(0) => {
+                        self.silent = None;
+                        let id = crate::driver::identity(&self.image)?;
+                        return Some(
+                            format!("TCOK2 {} {}\r\n", id.model, id.firmware).into_bytes(),
+                        );
+                    }
+                    Some(n) => {
+                        self.silent = Some(Some(n - 1));
+                        return None;
+                    }
+                }
+            }
             self.idents += 1;
             self.copies_due = self.ident_copies;
             if let Some((_, at, value)) = self.change.filter(|c| c.0 == self.idents) {
@@ -569,6 +606,15 @@ impl FakeRadio {
         let data = self.image.get(a..a + n)?.to_vec();
         if frame == hooks.read_request(&block) {
             self.reads += 1;
+            if let Some(n) = self.armed {
+                let all = protocol().block_plan().ok()?.read.len();
+                if n + 1 >= all {
+                    self.armed = None;
+                    self.silent = self.restart;
+                } else {
+                    self.armed = Some(n + 1);
+                }
+            }
             if self.lose_read == Some(self.reads) {
                 return None;
             }
@@ -701,5 +747,6 @@ impl FakeRadio {
             self.image[at] = self.image[at].wrapping_add(1);
         }
         self.go_away(DropAt::AfterWrite);
+        self.armed = self.restart.map(|_| 0);
     }
 }

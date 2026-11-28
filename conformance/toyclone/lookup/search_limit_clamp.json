@@ -344,6 +344,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up: after the image write a TC1C restarts. The restore run probes it with the identify machine every 100 ms for at most 2000 ms, then sets the squelch level (a temporary item) and last the backlight code (the opted-in link item).",
+     "key": "restore_tc1c",
+     "section": "restore"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Synthetic. A clone read that the toy radio starts: it sends each block after the host's acknowledgement of the previous one.",
      "key": "clone_read_radio_started",
      "section": "sequences"
@@ -457,8 +463,8 @@
      "section": "rules"
     }
    ],
-   "shown": 73,
-   "total": 73
+   "shown": 74,
+   "total": 74
   }
  },
  "name": "search_limit_clamp",

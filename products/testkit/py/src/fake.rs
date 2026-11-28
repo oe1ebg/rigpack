@@ -1,6 +1,6 @@
 //! The fake radios of the Python tests (feature `fake-radios`, off by default; ADR 0024 decision D6).
 //!
-//! The submodule `_fake` has `ports`, `read`, `write` and `identify` with the parameters of the real ones plus the recorded
+//! The submodule `_fake` has `ports`, `read`, `write`, `restore` and `identify` with the parameters of the real ones plus the recorded
 //! sessions to play (`stream` for a serial radio, `packet` for a USB radio) and a `data_base` folder. They run the same
 //! path as the real ones, `rigpack_cli::run_with`, with a `RadioIo` whose openers play the transcripts. They return the
 //! result with the number of opens and the frames the fakes were sent. A failure is raised with the attributes `opens`
@@ -18,7 +18,8 @@ use rigpack_io::{
     StreamTransport, Transcript,
 };
 use rigpack_py::radio::{
-    identify_with, ports_with, read_with, write_with, IdentifyArgs, ReadArgs, WriteArgs,
+    identify_with, items_of, ports_with, read_with, restore_with, write_with, IdentifyArgs,
+    ReadArgs, RestoreArgs, WriteArgs,
 };
 use serde_json::Value;
 
@@ -255,6 +256,36 @@ fn write<'py>(
     rig.finish(py, r)
 }
 
+/// `restore` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, stream=None, packet=None, data_base=None))]
+#[allow(clippy::too_many_arguments)]
+fn restore<'py>(
+    py: Python<'py>,
+    file: PathBuf,
+    port: Option<&str>,
+    radio: Option<&str>,
+    items: Option<&Bound<'py, pyo3::types::PyDict>>,
+    live: bool,
+    backup_dir: Option<PathBuf>,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let items = items_of(items)?;
+    let args = RestoreArgs {
+        path: &file,
+        radio,
+        port,
+        items,
+        live,
+        backup_dir: backup_dir.as_deref(),
+    };
+    let r = rigpack_py::guard(py, || restore_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
 /// `identify` over the fakes.
 #[pyfunction]
 #[pyo3(signature = (radio=None, *, port=None, stream=None, packet=None, data_base=None))]
@@ -279,6 +310,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(ports, &sub)?)?;
     sub.add_function(wrap_pyfunction!(read, &sub)?)?;
     sub.add_function(wrap_pyfunction!(write, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(restore, &sub)?)?;
     sub.add_function(wrap_pyfunction!(identify, &sub)?)?;
     m.add_submodule(&sub)?;
     Ok(())

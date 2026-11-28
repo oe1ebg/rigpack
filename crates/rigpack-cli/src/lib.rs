@@ -37,6 +37,7 @@ mod mcp;
 mod mcp_write;
 mod progress;
 mod radio;
+mod radio_restore;
 mod radio_write;
 mod util;
 mod verify;

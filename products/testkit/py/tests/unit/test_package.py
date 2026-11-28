@@ -14,7 +14,7 @@ PY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
-RADIO = {"ports", "read", "write", "identify"}
+RADIO = {"ports", "read", "write", "restore", "identify"}
 LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings", "channel_lists"}
 
 
@@ -235,8 +235,8 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--host-name", "--adapter-address"}
-    assert set(re.findall(r'"(ports|read|write|identify)"\.into\(\)', radio)) == {"ports", "read", "write", "identify"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--host-name", "--adapter-address", "--set"}
+    assert set(re.findall(r'"(ports|read|write|restore|identify)"\.into\(\)', radio)) == {"ports", "read", "write", "restore", "identify"}
 
 
 def test_every_fake_item_is_behind_the_feature_and_no_feature_is_on_by_default():
