@@ -22,6 +22,13 @@
 //!   the compressed stream in blocks (an address and a length of a write block address the stream, not the image)
 //!   and leaves; the radio installs the image when it leaves.
 //!
+//! * [`write_requested`] (schema 0.3.15, P26): the request-driven write of an identity the protocol's `request_write`
+//!   declares. It reads and saves the full backup like [`write_image`], then the radio asks for slices of the image: a
+//!   request with an address and a count. The machine answers each with one data frame (a write block whose address and
+//!   length are the request's and whose data are those bytes of the approved image), in the radio's order and size, and
+//!   serves a repeated request again. A request for zero bytes ends the data phase and the machine leaves. A data frame
+//!   is the action `Serve`, never a plain `Send`: the driver checks it against the approved image before the gate.
+//!
 //! * [`identify`]: enter, ident and leave only; the outcome is `Identity` with the model code and the firmware of the
 //!   ident answer and the size of the read plan.
 //!
@@ -35,8 +42,8 @@ use serde_json::Value;
 use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
 use rigpack_proto::{
-    Action, AnswerError, ApprovedImage, Block, Identity, Millis, Outcome, ProtoError, Protocol,
-    Reason,
+    send_served, Action, AnswerError, ApprovedImage, Block, Identity, Millis, Outcome, ProtoError,
+    Protocol, Reason, Reply, RequestServer, RequestWrite,
 };
 
 use crate::driver::ident_identity;
@@ -81,6 +88,9 @@ pub mod cmd {
     pub const ANNOUNCE: u16 = 0x5201;
     /// Write a block of the compressed stream.
     pub const WRITE: u16 = 0x5202;
+    /// The radio asks for a slice of the image in a request-driven write (radio to host; no gate rule: the host never
+    /// sends it).
+    pub const REQUEST: u16 = 0x5203;
     /// Set the clock (needs the opt-in `tp_clock`).
     pub const CLOCK: u16 = 0x5301;
 }
@@ -185,6 +195,7 @@ enum Job {
     Sized,
     Entries(Vec<(u8, u16)>),
     Write(ApprovedImage),
+    Served(Box<RequestServer>),
     Identify,
 }
 
@@ -196,6 +207,8 @@ enum Phase {
     Entry(usize),
     Announce,
     Stream(usize),
+    Request,
+    Served,
     Leave,
 }
 
@@ -216,6 +229,9 @@ pub struct TpMachine {
     entry: Option<Resolved>,
     announce: Option<Resolved>,
     write: Option<Resolved>,
+    request: Option<Resolved>,
+    served_at: (u16, u16),
+    served: usize,
     leave: Resolved,
 }
 
@@ -275,11 +291,17 @@ impl TpMachine {
             } else {
                 None
             },
-            write: if matches!(job, Job::Write(_)) {
+            write: if matches!(job, Job::Write(_) | Job::Served(_)) {
                 Some(need("write_block")?)
             } else {
                 None
             },
+            request: match &job {
+                Job::Served(s) => Some(need(&s.decl().request_step)?),
+                _ => None,
+            },
+            served_at: (0, 0),
+            served: 0,
             job,
             phase: Phase::Enter,
             stream: Vec::new(),
@@ -328,6 +350,10 @@ impl TpMachine {
                     }
                 }
                 None => match &self.job {
+                    Job::Served(s) => {
+                        out.push(Action::SaveBackup(s.backup().to_vec()));
+                        self.go(Phase::Request, now, out);
+                    }
                     Job::Write(a) => {
                         out.push(Action::SaveBackup(a.backup().to_vec()));
                         self.compressed = compress(a.image());
@@ -359,7 +385,13 @@ impl TpMachine {
                 }
                 None => self.go(Phase::Leave, now, out),
             },
-            Phase::Announce => {}
+            Phase::Announce | Phase::Served => {}
+            Phase::Request => {
+                if let Some(step) = &self.request {
+                    self.core
+                        .expect(out, now, step, step.timeout_ms, &step.key, None);
+                }
+            }
             Phase::Stream(i) => match self.stream.get(i).copied() {
                 Some(b) => {
                     let a = b.address as usize;
@@ -379,6 +411,48 @@ impl TpMachine {
             Phase::Leave => {
                 let f = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
                 self.core.send(out, now, &self.leave, f, (None, None));
+            }
+        }
+    }
+
+    /// The radio's request arrived: serve the slice it asks for, end the data phase or fail on a frame that is none.
+    fn requested(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
+        let Job::Served(server) = &self.job else {
+            return;
+        };
+        let reply = server.on_request(&frame, |address, bytes| {
+            message(
+                cmd::WRITE,
+                mode::NORMAL,
+                address as u16,
+                bytes.len() as u16,
+                bytes,
+            )
+        });
+        match reply {
+            Reply::End => self.go(Phase::Leave, now, out),
+            Reply::Unexpected => self.core.fail(out, Reason::UnexpectedAnswer),
+            Reply::Serve(served) => {
+                // a served request always decoded; the zero request keeps the type total
+                let at = server
+                    .decl()
+                    .decode_request(&frame)
+                    .unwrap_or(rigpack_proto::Request {
+                        address: 0,
+                        count: 0,
+                    });
+                self.served_at = (at.address as u16, at.count as u16);
+                if let Some(step) = &self.write {
+                    send_served(
+                        &mut self.core,
+                        out,
+                        now,
+                        step,
+                        served,
+                        (Some(at.address), None),
+                    );
+                }
+                self.phase = Phase::Served;
             }
         }
     }
@@ -436,8 +510,13 @@ impl TpMachine {
                 if body.len() != 4 + b.length || body[..4] != head {
                     return Err(AnswerError::Unexpected);
                 }
-                if let Job::Write(approved) = &self.job {
-                    if approved.backup()[a..a + b.length] != body[4..] {
+                let backup = match &self.job {
+                    Job::Write(approved) => Some(approved.backup()),
+                    Job::Served(server) => Some(server.backup()),
+                    _ => None,
+                };
+                if let Some(backup) = backup {
+                    if backup[a..a + b.length] != body[4..] {
                         return Err(AnswerError::Unexpected);
                     }
                 }
@@ -471,6 +550,16 @@ impl TpMachine {
                     Err(AnswerError::Unexpected)
                 }
             }
+            Phase::Served => {
+                let body = check_answer(cmd::WRITE, frame)?;
+                if body == message_head(self.served_at.0, self.served_at.1) {
+                    Ok(())
+                } else {
+                    Err(AnswerError::Unexpected)
+                }
+            }
+            // a request is no answer: `request` judges it
+            Phase::Request => Ok(()),
             Phase::Leave => match check_answer(cmd::LEAVE, frame)? {
                 [] => Ok(()),
                 _ => Err(AnswerError::Unexpected),
@@ -490,8 +579,13 @@ impl Flow for TpMachine {
     }
 
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
-        if let Job::Write(a) = &self.job {
-            if a.image().len() != self.image.len() {
+        let approved = match &self.job {
+            Job::Write(a) => Some(a.image()),
+            Job::Served(s) => Some(s.approved()),
+            _ => None,
+        };
+        if let Some(a) = approved {
+            if a.len() != self.image.len() {
                 self.core
                     .fail_at(out, Reason::ImageSize, "image_size", None, None);
                 return;
@@ -502,6 +596,10 @@ impl Flow for TpMachine {
     }
 
     fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
+        if self.phase == Phase::Request {
+            self.requested(frame, now, out);
+            return;
+        }
         if let Err(e) = self.judge(&frame) {
             self.core.fail(out, Reason::from(e));
             return;
@@ -525,6 +623,11 @@ impl Flow for TpMachine {
                 Self::progress(out, "write_block", i + 1, self.stream.len());
                 Phase::Stream(i + 1)
             }
+            Phase::Request => return,
+            Phase::Served => {
+                self.served += 1;
+                Phase::Request
+            }
             Phase::Leave => {
                 let outcome = match &self.job {
                     Job::Read => Outcome::Image(std::mem::take(&mut self.image)),
@@ -538,7 +641,7 @@ impl Flow for TpMachine {
                         Outcome::Image(image)
                     }
                     Job::Entries(_) => Outcome::Values(std::mem::take(&mut self.values)),
-                    Job::Write(_) => Outcome::Completed,
+                    Job::Write(_) | Job::Served(_) => Outcome::Completed,
                     Job::Identify => match self.identity.take() {
                         Some(identity) => Outcome::Identity(identity),
                         None => Outcome::Completed,
@@ -575,6 +678,17 @@ pub fn read_entries(entries: &[(u8, u16)]) -> Result<TpMachine, ProtoError> {
 /// ([`crate::driver::approve`]).
 pub fn write_image(image: ApprovedImage) -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_write_image", Job::Write(image))
+}
+
+/// A machine that writes an approved image to the radio at the radio's requests (the sequence of the declaration `decl`,
+/// schema 0.3.15, P26). Like [`write_image`] it takes only an [`ApprovedImage`]: the server inside holds no other image
+/// to serve from.
+pub fn write_requested(decl: RequestWrite, image: ApprovedImage) -> Result<TpMachine, ProtoError> {
+    let sequence = decl.sequence.clone();
+    TpMachine::build(
+        &sequence,
+        Job::Served(Box::new(RequestServer::new(decl, image))),
+    )
 }
 
 /// A machine that asks the radio who it is (sequence `tp_identify`: enter, ident, leave). The outcome is `Identity`,

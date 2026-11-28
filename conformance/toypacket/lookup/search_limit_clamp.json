@@ -362,6 +362,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. Only the model TP1A with the made-up firmware RQ-1.0 writes at the radio's requests; every other identity writes as before. The request is a plain message (command, selector, mode, address, length); the data frame is a write block the wr_block rule admits.",
+     "key": "tp_request_write",
+     "section": "request_write"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "A read whose total size comes from the image header; the block answers are padded.",
      "key": "tp_read_sized",
      "section": "sequences"
@@ -371,6 +377,18 @@
      "doc": "The identity read: enter, ident, leave; no block is read.",
      "key": "tp_identify",
      "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "The request-driven write (schema 0.3.15): after the backup read the radio asks for slices of the image and the host answers each with a write block of exactly that slice.",
+     "key": "tp_write_requested",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The radio's request for a slice of the image in a request-driven write.",
+     "key": "request_block",
+     "section": "steps"
     },
     {
      "dictionary": "toypacket/protocol",
@@ -391,8 +409,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 62,
-   "total": 62
+   "shown": 65,
+   "total": 65
   }
  },
  "name": "search_limit_clamp",

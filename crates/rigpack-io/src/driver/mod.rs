@@ -35,6 +35,13 @@
 //!    the static session lacks, ends it before that frame is sent (`announced-bound`). The driver ends the write on any disconnect
 //!    (`write-disconnected`), whatever the machine answers; nothing is retried, reopened or sent again. On a read
 //!    path a machine that answers a disconnect with frames ends the session with `send-after-disconnect`.
+//!    For an identity whose pack declares a request-driven write ([`DriverPack::request_write`], schema 0.3.15, P26),
+//!    the radio asks for slices and the machine serves them from the approved image. Before the gate the driver
+//!    finds each request in what the session received, decodes it and the data frame by the compiled-in declaration
+//!    and compares the frame with the approved image; a plain frame must be a control frame that the read path
+//!    admits ([`served`]). A difference, a request outside the image or any other frame ends the write with
+//!    `served-bytes-differ` (offset and region) before that frame is sent; a checked frame still goes through the
+//!    write-path gate.
 //! 9. The driver reconnects through the [`Opener`] (or the [`PacketOpener`]), a bounded number of attempts spaced
 //!    on the injected [`Clock`] (`reconnect-exhausted`). This is the only reopen of a run.
 //! 10. A fresh read-path session reads the whole image back, after a partial write too; it is compared with the
@@ -152,6 +159,9 @@ mod readback;
 mod readback_tests;
 mod rules;
 mod search;
+mod served;
+#[cfg(test)]
+mod served_tests;
 pub(crate) mod session;
 pub mod step;
 #[cfg(test)]
@@ -406,6 +416,9 @@ pub(crate) struct PackFns {
     /// The read-path gate of the pack's session for an identity with one more read-only opt-in enabled: the gate of
     /// the privileged read and of the drift check. It is never a write-path gate.
     pub(crate) opt_in_gate: fn(&Identity, &str) -> Result<GateFn, ProtoError>,
+    /// The compiled-in request-driven write of an identity ([`DriverPack::request_write`], P26): the declaration the
+    /// write session checks every data frame with before the gate ([`served`]).
+    pub(crate) request_write: fn(&Identity) -> Option<rigpack_proto::RequestWrite>,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -547,6 +560,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             privileged_read: P::privileged_read_machine,
             drift: P::drift_machine,
             opt_in_gate: opt_in_gate_of::<P>,
+            request_write: P::request_write,
         }
     }
 

@@ -289,6 +289,18 @@ pub enum DriverError {
     /// carries it.
     #[error("generated-source-missing: {0}")]
     GeneratedSourceMissing(rigpack_proto::SourceError),
+    /// A frame of a request-driven write (schema 0.3.15, P26) differs from the approved image, or the radio asked for a
+    /// range outside the image: the driver's check before the gate refused it. Neither that frame nor any later frame
+    /// was sent.
+    #[error("served-bytes-differ: byte {offset:#06x} in {region}: {detail}")]
+    ServedBytesDiffer {
+        /// The offset of the first differing byte, or of the first byte of the request outside the image.
+        offset: usize,
+        /// The region that holds it (`image` for an offset outside every region of the pack).
+        region: String,
+        /// What differs: the payload, the address, the count, or the request itself.
+        detail: String,
+    },
     /// No candidate rate of the pack's rate search answered the probe: every candidate was tried, in order, with
     /// the declared attempts.
     #[error(
@@ -369,6 +381,7 @@ impl DriverError {
             DriverError::ReconnectExhausted { .. } => "reconnect-exhausted",
             DriverError::ReadbackMismatch { .. } => "readback-mismatch",
             DriverError::GeneratedSourceMissing(_) => "generated-source-missing",
+            DriverError::ServedBytesDiffer { .. } => "served-bytes-differ",
             DriverError::RateNotFound { .. } => "rate-not-found",
             DriverError::ProbeConfigure => "probe-configure",
             DriverError::UndeclaredRate { .. } => "configure-rate",

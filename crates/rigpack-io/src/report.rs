@@ -205,7 +205,7 @@ pub fn error_json(e: &DriverError) -> Value {
 
 /// The exit code of a driver error code, defined once for every front end: 2 for a generated value the caller did not
 /// supply or that does not fit (`generated-source-missing`), 3 for a read-back that differs, 4 for a
-/// refusal (gate, model, variant confirmation, drift, firmware, size, policy, image-size plan), 1 for every other code.
+/// refusal (gate, model, variant confirmation, drift, firmware, size, policy, served bytes, image-size plan), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
         "generated-source-missing" => 2,
@@ -218,6 +218,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "firmware-below-minimum"
         | "size-mismatch"
         | "policy-refused"
+        | "served-bytes-differ"
         | "image-size-plan" => 4,
         _ => 1,
     }
@@ -241,6 +242,7 @@ mod exit_tests {
             "firmware-below-minimum",
             "size-mismatch",
             "policy-refused",
+            "served-bytes-differ",
             "image-size-plan",
         ] {
             assert_eq!(exit_of_code(c), 4, "{c}");

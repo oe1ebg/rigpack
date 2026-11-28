@@ -23,6 +23,7 @@ use super::rules::{
     plan_drift, protocol_of, read_rule, saved_backup, values_of, BackupFiles, ReadRule,
     SavedBackup, DRIFT_CHECK,
 };
+use super::served::{ServedCheck, Serving};
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
     DriverOptions, DryRunPlan, PackFns, RateFound, ReadImage, Report, SessionEnd, SessionPath,
@@ -230,6 +231,7 @@ fn exchange<'a>(
     machine: Held<'a>,
     gate: GateFn,
     probe: bool,
+    served: Option<ServedCheck>,
 ) -> BoxFlow<'a, SessionEnd> {
     and(declared_rates(pack.protocol), move |rates| {
         Box::new(Exchange::new(Setup {
@@ -242,26 +244,33 @@ fn exchange<'a>(
             gate,
             rates,
             probe,
+            served,
         })) as BoxFlow<'a, SessionEnd>
     })
 }
 
-/// A session on the gate of its path ([`super::pack_gate`]); the write path has the saved backup's digest.
+/// A session on the gate of its path ([`super::pack_gate`]); the write path has the saved backup's digest. With
+/// `serving` on, a request-driven write of the identity checks its frames before the gate ([`super::served`]).
 fn session_on<'a>(
     pack: PackFns,
     name: &'static str,
     digest: Option<String>,
     identity: Identity,
     machine: Held<'a>,
+    serving: Serving,
 ) -> BoxFlow<'a, SessionEnd> {
     let (path, digest) = match digest {
         None => (GatePath::Read, String::new()),
         Some(digest) => (GatePath::Write, digest),
     };
-    and(
-        (pack.gate)(path, &identity, &[]).map_err(DriverError::Pack),
-        move |gate| exchange(pack, name, path, digest, identity, machine, gate, false),
-    )
+    let built = (pack.gate)(path, &identity, &[])
+        .map_err(DriverError::Pack)
+        .and_then(|gate| ServedCheck::of(&pack, &identity, serving).map(|check| (gate, check)));
+    and(built, move |(gate, check)| {
+        exchange(
+            pack, name, path, digest, identity, machine, gate, false, check,
+        )
+    })
 }
 
 /// The session of [`super::run_session`].
@@ -272,11 +281,12 @@ pub(crate) fn session<'a>(
     identity: &Identity,
     machine: Held<'a>,
 ) -> BoxFlow<'a, SessionEnd> {
-    let digest = match path {
-        SessionPath::Read => None,
-        SessionPath::Write(saved) => Some(saved.sha256().to_string()),
+    // a write-path session of the caller has no approved image: a request-driven write refuses every served frame
+    let (digest, serving) = match path {
+        SessionPath::Read => (None, Serving::Off),
+        SessionPath::Write(saved) => (Some(saved.sha256().to_string()), Serving::Write(None)),
     };
-    session_on(*pack, name, digest, identity.clone(), machine)
+    session_on(*pack, name, digest, identity.clone(), machine, serving)
 }
 
 /// A read session on the open link with the machine that `factory` builds for `identity`, on the read path.
@@ -287,7 +297,7 @@ fn machine_session<'a>(
     name: &'static str,
 ) -> BoxFlow<'a, Vec<u8>> {
     and(factory(&identity).map_err(DriverError::Pack), move |m| {
-        session_on(pack, name, None, identity, Held::Owned(m))
+        session_on(pack, name, None, identity, Held::Owned(m), Serving::Off)
             .then(move |end| done(failed(name, end).map(image_of)))
     })
 }
@@ -332,6 +342,7 @@ fn opt_in_session<'a>(
             machine,
             gate,
             false,
+            None,
         )
     })
 }
@@ -356,11 +367,20 @@ fn write_session<'a>(
     image: ApprovedImage,
     digest: String,
 ) -> BoxFlow<'a, ()> {
+    let approved = image.image().to_vec();
     and(
         (pack.write)(&identity, image).map_err(DriverError::Pack),
         move |m| {
-            session_on(pack, "write", Some(digest), identity, Held::Owned(m))
-                .then(|end| done(failed("write", end).map(drop)))
+            let serving = Serving::Write(Some(approved));
+            session_on(
+                pack,
+                "write",
+                Some(digest),
+                identity,
+                Held::Owned(m),
+                serving,
+            )
+            .then(|end| done(failed("write", end).map(drop)))
         },
     )
 }
@@ -741,6 +761,7 @@ pub(crate) fn identify<'a>(pack: PackFns, receive: Option<usize>) -> BoxFlow<'a,
                     machine,
                     gate,
                     false,
+                    None,
                 )
             })
             .then(move |end| {
@@ -866,6 +887,7 @@ fn probe<'a>(pack: PackFns) -> BoxFlow<'a, bool> {
             machine,
             gate,
             true,
+            None,
         )
         .then(|end| done(Ok(end.outcome.is_ok())))
     })
@@ -909,7 +931,7 @@ fn get_session<'a>(
     let machine = (pack.live_get)(&identity, &key_refs(&keys)).map_err(DriverError::Pack);
     and(machine, move |m| {
         open(None)
-            .then(move |()| session_on(pack, name, None, identity, Held::Owned(m)))
+            .then(move |()| session_on(pack, name, None, identity, Held::Owned(m), Serving::Off))
             .then(move |end| done(failed(name, end).and_then(|o| values_of(o, &keys))))
     })
 }
@@ -1008,7 +1030,14 @@ fn live_run<'a>(
                     and(machine, move |m| {
                         open(None)
                             .then(move |()| {
-                                session_on(pack, "live-set", Some(digest), id, Held::Owned(m))
+                                session_on(
+                                    pack,
+                                    "live-set",
+                                    Some(digest),
+                                    id,
+                                    Held::Owned(m),
+                                    Serving::Off,
+                                )
                             })
                             .then(|end| done(failed("live-set", end).map(drop)))
                     })

@@ -254,6 +254,11 @@ fn every_variant() -> Vec<DriverError> {
             key: "stamp".to_string(),
             message: "the host name is missing".to_string(),
         }),
+        DriverError::ServedBytesDiffer {
+            offset: 6,
+            region: "tc.settings".into(),
+            detail: "the payload differs from the approved image".into(),
+        },
         DriverError::RateNotFound {
             rates: vec![9600],
             attempts: 2,
@@ -308,6 +313,7 @@ fn every_variant_is_listed() {
             | DriverError::ReconnectExhausted { .. }
             | DriverError::ReadbackMismatch { .. }
             | DriverError::GeneratedSourceMissing(_)
+            | DriverError::ServedBytesDiffer { .. }
             | DriverError::RateNotFound { .. }
             | DriverError::ProbeConfigure
             | DriverError::UndeclaredRate { .. }

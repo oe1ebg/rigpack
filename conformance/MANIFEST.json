@@ -886,7 +886,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "aa102a02ffcf4cd21dbf626d4dc60f34a8d9848328821caf68fc4384106c0fa9",
+   "sha256": "17b0ad49e01324c3c1c7be08b9a33a7cfcf244350931098949f02e2c95064ed8",
    "size": 1779
   },
   "toyclone/normalisation/step_above.json": {
@@ -1986,8 +1986,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "6ba510e47214f942d797f1a8da90229e1677f331d99b0c4a390ec5d8073bf419",
-   "size": 12313
+   "sha256": "a5b493dd21750e7c70d7dd28d61fcdedf09b3c5fa825a49295a628c23b9d0ccb",
+   "size": 13217
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -2002,7 +2002,7 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "ef6e6d5adb9e07d112aeab87acbfe69ce798b67b41f9889261f091ba0b395143",
+   "sha256": "78a45e3d8805baee8694c2f1bf2833b0306d82f434bbd293b0eefd50e61dd7c6",
    "size": 1782
   },
   "toypacket/ports/link_settings_unknown_pack.json": {
@@ -2120,6 +2120,34 @@
   "toypacket/proto/write_image.json": {
    "sha256": "40c4a941690eab69db12b3e2f841a8b1b53965e0c98fce342cce901884a91cdc",
    "size": 2197
+  },
+  "toypacket/request_write/out_of_image/01-backup.json": {
+   "sha256": "50cbe95f91c1e67bee3bb45ec452eba7a7ab381df5cbcb7acf7e09b5e05ebfd5",
+   "size": 1469
+  },
+  "toypacket/request_write/out_of_image/02-write.json": {
+   "sha256": "1c820af85206e619c7452a8651b7bb353675729ed8f27bbcc17aa111aa93026d",
+   "size": 1429
+  },
+  "toypacket/request_write/radio_rq_edit.tpimg": {
+   "sha256": "0db0bf7e32f68abc88532fa0a68ffc6a2434321c149faf2ecad9a02f0b35711c",
+   "size": 172
+  },
+  "toypacket/request_write/radio_rq_normal.tpimg": {
+   "sha256": "a4228f803e6087637bf5120117f2bfdba55051742e1e1f6d2d33a2f892b84909",
+   "size": 172
+  },
+  "toypacket/request_write/success/01-backup.json": {
+   "sha256": "f2946cd42eb1bdf4a95cf8ac8d9be727c7ed7d6680a794047fc9604c43dcb728",
+   "size": 1588
+  },
+  "toypacket/request_write/success/02-write.json": {
+   "sha256": "543d4a4207dba377293cb883935d403fafd3848970a0ab50906f2a46b18b35e5",
+   "size": 2473
+  },
+  "toypacket/request_write/success/03-read-back.json": {
+   "sha256": "90c00e227dd33aa2f0168f98ee7624ee8b2b8b14ab5fc87bbc4259d5923aba2a",
+   "size": 1594
   }
  },
  "generator": "tools/make_fixtures.py"

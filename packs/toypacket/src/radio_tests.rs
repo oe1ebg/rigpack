@@ -2004,3 +2004,250 @@ fn the_fake_radio_serves_a_sized_read_of_a_declared_total_and_stops_after_the_fi
     );
     assert_eq!(out.sent().len(), 3);
 }
+
+// ---------------------------------------------------------------------------------------------- request-driven write
+
+/// The request-driven write (schema 0.3.15, P26): the machine against the fake radio that asks for slices, without the
+/// session loop (the loop and the driver's check have their own tests in rigpack-io).
+mod request_driven {
+    use super::*;
+
+    use rigpack_proto::{Served, ZeroCount};
+
+    fn rq_doc(name: &str) -> Value {
+        let mut d = doc(two_zones(), name);
+        d["header"]["firmware"] = json!("RQ-1.0");
+        d
+    }
+
+    fn rq_base() -> Vec<u8> {
+        image::encode(&tp_codec(), &rq_doc("Dor1")).unwrap()
+    }
+
+    fn rq_edited() -> Vec<u8> {
+        image::encode(&tp_codec(), &rq_doc("Xyz9")).unwrap()
+    }
+
+    fn rq_identity() -> Identity {
+        identity(&rq_base()).unwrap()
+    }
+
+    fn machine(approved: ApprovedImage) -> Box<dyn Machine> {
+        <TpGate as DriverPack>::write_machine(&rq_identity(), approved).unwrap()
+    }
+
+    /// What a drive saw, in order.
+    #[derive(Debug, Clone, PartialEq)]
+    enum Seen {
+        Send(Vec<u8>),
+        Serve(Served),
+        Saved(Vec<u8>),
+        Done,
+        Failed(Reason),
+    }
+
+    /// Run `m` against `radio`: every `Send` and every `Serve` goes to the radio, and whenever the machine only waits,
+    /// the radio's next request is fed to it.
+    fn drive(m: &mut dyn Machine, radio: &mut FakeRadio, stop_on_empty: bool) -> Vec<Seen> {
+        let mut seen = Vec::new();
+        let mut pending = m.start(0);
+        for _ in 0..400 {
+            let mut feeds = Vec::new();
+            for a in pending.drain(..) {
+                match a {
+                    Action::Send(f) => {
+                        seen.push(Seen::Send(f.clone()));
+                        if let Reply::Packet(r) = radio.handle(&f) {
+                            feeds.push(r);
+                        }
+                    }
+                    Action::Serve(s) => {
+                        seen.push(Seen::Serve(s.clone()));
+                        if s.frame.is_empty() && stop_on_empty {
+                            return seen;
+                        }
+                        if let Reply::Packet(r) = radio.handle(&s.frame) {
+                            feeds.push(r);
+                        }
+                    }
+                    Action::SaveBackup(b) => seen.push(Seen::Saved(b)),
+                    Action::Done(_) => {
+                        seen.push(Seen::Done);
+                        return seen;
+                    }
+                    Action::Failed(f) => {
+                        seen.push(Seen::Failed(f.reason));
+                        return seen;
+                    }
+                    _ => {}
+                }
+            }
+            if feeds.is_empty() {
+                match radio.next_request() {
+                    Some(r) => feeds.push(r),
+                    None => return seen,
+                }
+            }
+            for f in feeds {
+                pending.extend(m.feed(&f, 1));
+            }
+        }
+        seen
+    }
+
+    fn serves(seen: &[Seen]) -> Vec<&Served> {
+        seen.iter()
+            .filter_map(|s| match s {
+                Seen::Serve(x) => Some(x),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The first and the last byte that differ between the backup and the approved image.
+    fn changed(a: &[u8], b: &[u8]) -> (usize, usize) {
+        let d: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+        (d[0], *d.last().unwrap())
+    }
+
+    fn data_frame(image: &[u8], a: u16, n: u16) -> Vec<u8> {
+        message(
+            cmd::WRITE,
+            mode::NORMAL,
+            a,
+            n,
+            &image[a as usize..(a + n) as usize],
+        )
+    }
+
+    fn approved() -> ApprovedImage {
+        approve(&rq_base(), rq_edited()).unwrap()
+    }
+
+    #[test]
+    fn only_the_declared_identity_gets_the_request_driven_machine() {
+        let decl = <TpGate as DriverPack>::request_write(&rq_identity()).expect("in scope");
+        assert_eq!(decl.sequence, "tp_write_requested");
+        assert_eq!(decl.zero_count, ZeroCount::End);
+        assert!(<TpGate as DriverPack>::request_write(&tp1a()).is_none());
+        let other = Identity {
+            model: "TP1B".into(),
+            ..rq_identity()
+        };
+        assert!(<TpGate as DriverPack>::request_write(&other).is_none());
+        // every other identity still writes host driven: an announce follows the backup
+        let mut radio = FakeRadio::new(base(), Who::Normal);
+        let a = approve(&base(), edited()).unwrap();
+        let mut m = <TpGate as DriverPack>::write_machine(&tp1a(), a).unwrap();
+        let seen = drive(m.as_mut(), &mut radio, false);
+        assert!(serves(&seen).is_empty());
+        assert!(seen.contains(&Seen::Done));
+        assert_eq!(radio.image(), edited());
+    }
+
+    #[test]
+    fn slices_come_in_the_radios_order_and_size_with_a_repeat_and_a_skip() {
+        let (backup, want) = (rq_base(), rq_edited());
+        let (lo, hi) = changed(&backup, &want);
+        let mid = (lo + hi) / 2;
+        let asks: Vec<(u16, u16)> = vec![
+            (mid as u16 + 1, (hi - mid) as u16),
+            (lo as u16, (mid + 1 - lo) as u16),
+            (lo as u16, (mid + 1 - lo) as u16), // a repeated request
+            (lo as u16, 1),                     // another size at the same address
+        ];
+        let mut radio = FakeRadio::new(backup.clone(), Who::Normal).requesting(&asks);
+        let mut m = machine(approved());
+        let seen = drive(m.as_mut(), &mut radio, false);
+        assert_eq!(seen.last(), Some(&Seen::Done), "{seen:?}");
+        let got: Vec<Vec<u8>> = serves(&seen).iter().map(|s| s.frame.clone()).collect();
+        let expect: Vec<Vec<u8>> = asks.iter().map(|&(a, n)| data_frame(&want, a, n)).collect();
+        assert_eq!(
+            got, expect,
+            "exactly the requested slices, in the radio's order"
+        );
+        assert_eq!(got[1], got[2], "a repeated request is served again");
+        for (s, &(a, n)) in serves(&seen).iter().zip(&asks) {
+            assert_eq!(s.request, message(cmd::REQUEST, mode::NORMAL, a, n, &[]));
+        }
+        // the slices the radio skipped equal the backup, so the radio now holds the approved image
+        assert_eq!(radio.image(), want);
+        assert!(!seen.iter().any(|s| matches!(s, Seen::Send(f) if f[3..5] == cmd::WRITE.to_be_bytes() || f[3..5] == cmd::ANNOUNCE.to_be_bytes())));
+    }
+
+    #[test]
+    fn the_backup_is_saved_before_the_first_data_frame_and_never_sent_as_one() {
+        let backup = rq_base();
+        let mut radio = FakeRadio::new(backup.clone(), Who::Normal).requesting(&[(56, 8)]);
+        let mut m = machine(approved());
+        let seen = drive(m.as_mut(), &mut radio, false);
+        let saved = seen
+            .iter()
+            .position(|s| *s == Seen::Saved(backup.clone()))
+            .expect("the backup is saved");
+        let first = seen
+            .iter()
+            .position(|s| matches!(s, Seen::Serve(_)))
+            .expect("a data frame");
+        assert!(saved < first);
+        // the first frames are the enter, the ident and the backup reads
+        assert!(matches!(&seen[0], Seen::Send(f) if f[3..5] == cmd::ENTER.to_be_bytes()));
+    }
+
+    #[test]
+    fn a_request_outside_the_image_is_a_serve_with_no_frame() {
+        let mut radio = FakeRadio::new(rq_base(), Who::Normal).requesting(&[(168, 10)]);
+        let mut m = machine(approved());
+        let seen = drive(m.as_mut(), &mut radio, true);
+        let s = serves(&seen);
+        assert_eq!(s.len(), 1);
+        assert!(s[0].frame.is_empty());
+        assert_eq!(
+            s[0].request,
+            message(cmd::REQUEST, mode::NORMAL, 168, 10, &[])
+        );
+    }
+
+    #[test]
+    fn a_frame_that_is_no_request_ends_the_run_and_a_changed_backup_ends_it_before_the_request() {
+        let mut m = machine(approved());
+        let mut radio = FakeRadio::new(rq_base(), Who::Normal);
+        let _ = drive(m.as_mut(), &mut radio, false); // no asks: ends with the zero request only after the backup
+        let mut m = machine(approved());
+        let mut radio = FakeRadio::new(rq_base(), Who::Normal).requesting(&[]);
+        let _ = radio.next_request(); // the zero-count request is consumed: the machine waits for a request
+        let mut pending = m.start(0);
+        let mut guard = 0;
+        while !pending.iter().any(|a| matches!(a, Action::Failed(_))) && guard < 100 {
+            guard += 1;
+            let mut feeds = Vec::new();
+            for a in pending.drain(..) {
+                if let Action::Send(f) = a {
+                    if let Reply::Packet(r) = radio.handle(&f) {
+                        feeds.push(r);
+                    }
+                }
+            }
+            if feeds.is_empty() {
+                feeds.push(ans(cmd::READ, &[1, 2, 3]));
+            }
+            for f in feeds {
+                pending.extend(m.feed(&f, 1));
+            }
+        }
+        assert!(pending
+            .iter()
+            .any(|a| matches!(a, Action::Failed(f) if f.reason == Reason::UnexpectedAnswer)));
+        // a changed backup: the radio holds another image than the approved backup
+        let mut other = rq_base();
+        other[60] ^= 0xFF;
+        let mut radio = FakeRadio::new(other, Who::Normal).requesting(&[(56, 8)]);
+        let mut m = machine(approved());
+        let seen = drive(m.as_mut(), &mut radio, false);
+        assert!(serves(&seen).is_empty(), "{seen:?}");
+        assert!(matches!(
+            seen.last(),
+            Some(Seen::Failed(Reason::UnexpectedAnswer))
+        ));
+    }
+}

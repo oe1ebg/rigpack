@@ -7,6 +7,10 @@
 //!   only an [`ApprovedImage`]. The only way to one is `ImagePolicy::<TpGate>::load()?.approve(backup, image)`: a
 //!   change outside the writable ranges, in a preserved part or in a record the backup marks as radio-owned is
 //!   refused there, before any machine or frame exists.
+//! * A request-driven write (schema 0.3.15, P26): for an identity that the protocol's `request_write` declares (the model
+//!   TP1A with the made-up firmware RQ-1.0), `write_machine` is [`crate::proto::write_requested`] and
+//!   [`DriverPack::request_write`] returns the declaration the driver checks each data frame with. Every other identity
+//!   keeps the host-driven [`crate::proto::write_image`].
 //! * The grown identity ([`grown_identity`], ADR 0032) is the identity of an image whose length the header declares
 //!   within the limits of `read_growth`; the growing read machine is [`crate::proto::read_sized`]. The plan identity
 //!   keeps its size rule, so a write of a shortened image is refused.
@@ -24,14 +28,15 @@
 use std::sync::OnceLock;
 
 use rigpack_proto::{
-    ApprovedImage, DriverPack, GeneratedValues, Identity, Machine, ProtoError, Readback, Session,
+    ApprovedImage, DriverPack, GeneratedValues, Identity, Machine, ProtoError, Readback,
+    RequestWrite, Session,
 };
 use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, identify, protocol, read_image, read_sized, write_image, IMAGE_LENGTH, SELECTOR, SYNC,
-    TRANSFER_LENGTH,
+    cmd, identify, protocol, read_image, read_sized, write_image, write_requested, IMAGE_LENGTH,
+    SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -190,11 +195,18 @@ impl DriverPack for TpGate {
         grown_identity(image)
     }
 
+    fn request_write(identity: &Identity) -> Option<RequestWrite> {
+        protocol().request_write().for_identity(identity)
+    }
+
     fn write_machine(
-        _identity: &Identity,
+        identity: &Identity,
         image: ApprovedImage,
     ) -> Result<Box<dyn Machine>, ProtoError> {
-        write_image(image).map(|m| Box::new(m) as _)
+        match protocol().request_write().for_identity(identity) {
+            Some(decl) => write_requested(decl, image).map(|m| Box::new(m) as _),
+            None => write_image(image).map(|m| Box::new(m) as _),
+        }
     }
 
     fn session(identity: &Identity) -> Session<'_> {

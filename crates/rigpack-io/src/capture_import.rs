@@ -239,6 +239,11 @@ impl Replay {
                     self.finished = true;
                     self.failure = Some(f.reason.code().to_string());
                 }
+                Action::Serve(_) => {
+                    // a capture import replays read machines only: a served frame is no read frame
+                    self.finished = true;
+                    self.failure = Some("serve_in_import".to_string());
+                }
                 Action::Configure(_) | Action::SaveBackup(_) => {}
             }
             moved = true;

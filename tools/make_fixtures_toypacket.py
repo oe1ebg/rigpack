@@ -782,6 +782,7 @@ def build_fixtures():
     files.update(port_cases('toypacket'))
     files.update(radio_files())
     files.update(driver_files())
+    files.update(request_write_files())
     return files
 
 
@@ -789,6 +790,7 @@ def build_fixtures():
 
 SYNC, SEL = 0xA5, 0x7A
 ENTER, LEAVE, IDENT, READ, RENTRY, ANNOUNCE, WRITE, CLOCK = 0x5001, 0x5002, 0x5003, 0x5101, 0x5102, 0x5201, 0x5202, 0x5301
+REQUEST = 0x5203       # the radio's request for a slice of the image (request-driven write, schema 0.3.15)
 PROGRAMMING, MAINTENANCE, NORMAL, UNSAFE_LEAVE = 0x50, 0x4D, 0x00, 0xEE
 PASSWORD = b'tp-pw1'
 IMAGE_SIZE, BLOCK = 172, 64
@@ -1492,6 +1494,99 @@ def driver_fixtures():
 def driver_files():
     return {'toypacket/driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in driver_fixtures().items()}
+
+
+# ---- the request-driven write (schema 0.3.15, P26): conformance/toypacket/request_write/<scenario>/NN-<session>.json
+# The model TP1A with the made-up firmware RQ-1.0 (declared in packs/toypacket/spec/protocol.json, request_write) writes at
+# the radio's requests: after the backup read the radio asks for slices of the image, in its own order and size, and the
+# host answers each with a write block of exactly that slice. The radio repeats one request, skips the slices whose bytes
+# equal the backup (so the read-back still matches) and ends with a request for zero bytes. The refused scenario asks for a
+# range that is not inside the image: the driver ends the session before any data frame is sent.
+RQ_FIRMWARE = b'RQ-1.0'.ljust(8, b' ')
+RQ_FLIPS = (60, 61, 110, 111)             # bytes of the channel table the request-driven image changes besides byte 98
+RQ_OUT_OF_IMAGE = (IMAGE_SIZE - 2, 8)    # made up: starts inside the image and ends 6 bytes beyond it
+
+
+def request_message(address, count):
+    return message(REQUEST, NORMAL, address, count)
+
+
+def request_images():
+    """(normal, edited): the radio's image before and after the write, both with the firmware RQ-1.0."""
+    normal, edited, _, _ = radio_images()
+    for at in RQ_FLIPS:       # more changed bytes in the writable table area, so that several slices differ
+        edited = edit(edited, at, bytes([edited[at] ^ 0x01]))
+    return edit(normal, 8, RQ_FIRMWARE), edit(edited, 8, RQ_FIRMWARE)
+
+
+def request_asks(old, new):
+    """The slices the fake radio asks for: the second half of the changed range first, then the first half, that half
+    again (a repeat), and one byte of it (another size). Nothing outside the changed range is asked (a skipped slice)."""
+    changed = [i for i in range(len(old)) if old[i] != new[i]]
+    lo, hi = changed[0], changed[-1]
+    mid = (lo + hi) // 2
+    asks = [(mid + 1, hi - mid), (lo, mid + 1 - lo), (lo, mid + 1 - lo), (lo, 1)]
+    assert all(1 <= n <= BLOCK for _, n in asks) and hi > mid and lo > 0 and hi + 1 < len(old)
+    return asks
+
+
+def d_request_write(radio, new, asks):
+    """The write session of a request-driven write: enter, ident, the backup read, then per request one data frame."""
+    rec = Recorder()
+    read_events(rec, radio)
+    for a, n in asks:
+        rec.recv(request_message(a, n))
+        rec.send(message(WRITE, NORMAL, a, n, new[a:a + n]))
+        rec.recv(answer(WRITE, struct.pack('>HH', a, n)))
+    rec.recv(request_message(0, 0))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def d_request_refused(radio, ask):
+    """The radio asks for a range outside the image: nothing is sent after the backup read."""
+    rec = Recorder()
+    read_events(rec, radio)
+    rec.recv(request_message(*ask))
+    return rec
+
+
+def request_write_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the request-driven write scenarios."""
+    normal, edited = request_images()
+    f_edit = 'toypacket/request_write/radio_rq_edit.tpimg'
+    asks = request_asks(normal, edited)
+    scenarios = [
+        ('success', 'A live request-driven write of radio_rq_edit to a radio that holds radio_rq_normal (TP1A, firmware '
+         'RQ-1.0): the radio asks for %d slices in its own order and sizes, the second one twice, and skips every byte '
+         'that equals the backup; the host answers each with a write block of exactly that slice, then the read-back is '
+         'equal.' % len(asks), 'ok',
+         [('backup', 'read', d_read(normal)), ('write', 'write', d_request_write(normal, edited, asks)),
+          ('read-back', 'read', d_read(edited))]),
+        ('out_of_image', 'The radio asks for %d bytes at %d, which ends beyond the image of %d bytes: the driver ends the '
+         'write session with served-bytes-differ and sends no data frame; nothing is read back.'
+         % (RQ_OUT_OF_IMAGE[1], RQ_OUT_OF_IMAGE[0], IMAGE_SIZE), 'served-bytes-differ',
+         [('backup', 'read', d_read(normal)), ('write', 'write', d_request_refused(normal, RQ_OUT_OF_IMAGE))]),
+    ]
+    out = {}
+    for name, text, expect, sessions in scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': rec.events,
+                'driver': {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,
+                           'corrupt_at': None}}
+    return out
+
+
+def request_write_files():
+    files = {'toypacket/request_write/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in request_write_fixtures().items()}
+    normal, edited = request_images()
+    files['toypacket/request_write/radio_rq_normal.tpimg'] = normal
+    files['toypacket/request_write/radio_rq_edit.tpimg'] = edited
+    return files
 
 
 # ---------------------------------------------------------------------------------------------- lookup cases

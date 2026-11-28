@@ -1,6 +1,6 @@
 # 0026. Request-driven write
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-28)
 **Date:** 2026-11-25
 
 ## Context

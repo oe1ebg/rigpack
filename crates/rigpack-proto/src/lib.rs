@@ -19,6 +19,7 @@
 //! * [`generation`]: protocol generations chosen from the firmware, the minimum firmware and the variant query of the
 //!   identify exchange (schema 0.3.11).
 //! * [`generated`]: the values a write generates and lays into the image before the policy (schema 0.3.14, P33).
+//! * [`request_write`]: the request-driven write, the slice helper and the machine shape (schema 0.3.15, P26).
 //! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
 //! * [`live_memory`]: the live-memory machine (one command per item).
@@ -67,6 +68,7 @@ pub mod plan;
 pub mod purge;
 pub mod radio_clone;
 pub mod readback;
+pub mod request_write;
 pub mod timing;
 pub mod usb_settings;
 pub mod variant;
@@ -75,7 +77,7 @@ pub mod write_policy;
 #[cfg(test)]
 pub mod testkit;
 
-pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, TransportSettings};
+pub use action::{Action, Failure, Millis, Outcome, Parity, Reason, Served, TransportSettings};
 pub use block_clone::{BlockClone, BlockHooks};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
@@ -105,6 +107,10 @@ pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
 pub use readback::{
     DriftCheck, Mask, Readback, ReadbackSet, Rewritten, SecretView, Span, Tolerance, ToleranceKind,
 };
+pub use request_write::{
+    send_served, DataFrame, FrameDecl, Reply, Request, RequestServer, RequestWrite,
+    RequestWriteSet, ServeRefusal, ZeroCount,
+};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use variant::{PlannedVariant, VariantPair, VariantSet};
@@ -117,3 +123,8 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/generated.rs"]
 mod generated_tests;
+
+// the unit tests of the request-driven write sit in `tests/request_write.rs`
+#[cfg(test)]
+#[path = "tests/request_write.rs"]
+mod request_write_tests;

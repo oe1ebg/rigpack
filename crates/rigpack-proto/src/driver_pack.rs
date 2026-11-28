@@ -36,6 +36,9 @@
 //! A pack with generated values (schema 0.3.14, [`crate::generated`]) returns those of an identity from
 //! [`DriverPack::generated`]; it defaults to none.
 //!
+//! A pack with a request-driven write (schema 0.3.15, [`crate::request_write`]) returns the declaration of an identity from
+//! [`DriverPack::request_write`]; it defaults to none.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -49,6 +52,7 @@ use crate::gate::{GatePack, Session};
 use crate::generated::GeneratedValues;
 use crate::machine::Machine;
 use crate::readback::Readback;
+use crate::request_write::RequestWrite;
 use crate::variant::VariantSet;
 use crate::write_policy::ApprovedImage;
 
@@ -179,6 +183,13 @@ pub trait DriverPack: GatePack {
     /// switches off one. The default declares nothing.
     fn generated(_identity: &Identity) -> GeneratedValues {
         GeneratedValues::default()
+    }
+
+    /// The request-driven write of the identity (schema 0.3.15, P26): `Some` when the pack's [`DriverPack::write_machine`]
+    /// for this identity is request driven. The declaration is compiled in; the driver checks every data frame of such a
+    /// write against the approved image before the gate. The default is none: the write is host driven.
+    fn request_write(_identity: &Identity) -> Option<RequestWrite> {
+        None
     }
 
     /// The machine of the privileged read of a model with a secret view: it reads the whole image like
