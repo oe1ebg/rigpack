@@ -20,6 +20,9 @@
 //!   request and end frame (the `clone_read_g2` and `clone_write_g2` sequences). The generation of an identity picks the
 //!   machines and the gate target: the model code in generation 1, the model code and `/2` in generation 2. The entries
 //!   of `protocol.json` that carry such targets are the only rules of a generation. The minimum firmware is 0.90.
+//! * Read-back declarations (schema 0.3.13, capability P32): masks and commit-rewritten ranges of `TC1A`, a secret view
+//!   and a drift check of the made-up model `TC1E` (layout a, read only: no write-set rule names it). The pack hands
+//!   them to the driver ([`DriverPack::readback`]).
 //! * One declared variant pair (schema 0.3.12, capability P34): `TC1A` and the made-up model `TC1D`, which share layout
 //!   a and its size and differ only in the made-up variant fields of the protocol's `variant_set`. The pack hands that
 //!   set to the driver ([`DriverPack::variants`]); nothing else declares a pair.
@@ -28,8 +31,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use rigpack_proto::{
-    ApprovedImage, Choice, DriverPack, Identity, Machine, ProtoError, SequenceKind, Session,
-    VariantSet,
+    ApprovedImage, Choice, DriverPack, Identity, Machine, ProtoError, Readback, SequenceKind,
+    Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -181,6 +184,10 @@ impl DriverPack for TcGate {
 
     fn variants() -> VariantSet {
         protocol().variants().clone()
+    }
+
+    fn readback(identity: &Identity) -> Readback {
+        protocol().readback().for_model(&identity.model)
     }
 
     fn radio_started_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {

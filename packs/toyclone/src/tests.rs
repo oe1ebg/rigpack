@@ -557,7 +557,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.12");
+        assert_eq!(spec["schema_version"], "0.3.13");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -2646,5 +2646,65 @@ mod variants {
         image[8..16].copy_from_slice(b"1.00    ");
         let id = identity(&image).unwrap();
         assert_eq!((id.model.as_str(), id.size), ("TC1D", 1734));
+    }
+}
+
+mod readback {
+    use rigpack_codec::volatile_spans;
+    use rigpack_proto::DriverPack;
+
+    use crate::driver::{expected_identity, regions_of_model};
+    use crate::gate::TcGate;
+    use crate::proto::protocol;
+
+    #[test]
+    fn the_declared_masks_and_ranges_are_disjoint_from_the_volatile_ranges_of_every_model_they_name(
+    ) {
+        let set = protocol().readback();
+        assert!(!set.is_empty());
+        for model in set.models() {
+            let spans = volatile_spans(regions_of_model(&model));
+            let one = set.for_model(&model);
+            let declared = one
+                .masks()
+                .iter()
+                .map(|m| (m.offset, m.mask.len()))
+                .chain(one.rewritten().iter().map(|r| (r.span.offset, r.span.size)));
+            for (offset, size) in declared {
+                for v in &spans {
+                    assert!(
+                        offset + size <= v.offset || v.offset + v.size <= offset,
+                        "{model}: {offset}+{size} overlaps the volatile range at {}",
+                        v.offset
+                    );
+                }
+            }
+        }
+        // the volatile range exists, so the test is not vacuous
+        assert!(!volatile_spans(regions_of_model("TC1A")).is_empty());
+    }
+
+    #[test]
+    fn the_pack_hands_each_model_its_own_declarations() {
+        let tc1a = expected_identity("TC1A").unwrap();
+        let a = TcGate::readback(&tc1a);
+        assert_eq!(a.masks().len(), 1);
+        assert_eq!(a.rewritten().len(), 2);
+        assert!(a.secret_view().is_none() && a.drift_check().is_none());
+        let e = TcGate::readback(&expected_identity("TC1E").unwrap());
+        assert!(e.masks().is_empty() && e.rewritten().is_empty());
+        let s = e.secret_view().unwrap();
+        assert_eq!((s.fill, s.opt_in.as_str()), (255, "tc_diagnostics"));
+        assert_eq!(e.drift_check().unwrap().entry, "rd_diagnostics");
+        for other in ["TC1B", "TC1C", "TC1D"] {
+            assert!(TcGate::readback(&expected_identity(other).unwrap()).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_secret_model_is_in_layout_a_with_its_size() {
+        assert_eq!(expected_identity("TC1E").unwrap().size, 1734);
+        assert!(TcGate::privileged_read_machine(&expected_identity("TC1A").unwrap()).is_err());
+        assert!(TcGate::drift_machine(&expected_identity("TC1A").unwrap()).is_err());
     }
 }

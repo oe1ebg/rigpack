@@ -203,6 +203,11 @@ fn every_variant() -> Vec<DriverError> {
             image: "b".into(),
             fields: vec!["f".into(), "g".into()],
         },
+        DriverError::DriftDetected {
+            offset: 7,
+            before: 1,
+            after: 2,
+        },
         DriverError::FirmwareMismatch {
             radio: "1".into(),
             image: "2".into(),
@@ -281,6 +286,7 @@ fn every_variant_is_listed() {
             | DriverError::GateRefused { .. }
             | DriverError::ModelMismatch { .. }
             | DriverError::VariantConfirmationRequired { .. }
+            | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
             | DriverError::SizeMismatch { .. }
@@ -323,4 +329,34 @@ fn every_variant_is_listed() {
 fn an_unknown_code_is_refused() {
     let bad = json!({"code": "no-such-code", "message": "m"});
     assert!(validate_def("machine_results.schema.json", "driver_error", &bad, "x").is_err());
+}
+
+#[test]
+fn the_tolerance_list_is_json_in_declaration_order() {
+    use rigpack_proto::{Tolerance, ToleranceKind};
+    let list = [
+        Tolerance {
+            kind: ToleranceKind::Mask,
+            key: "m".into(),
+            offset: 4,
+            size: 2,
+            count: 1,
+        },
+        Tolerance {
+            kind: ToleranceKind::CommitRewritten,
+            key: "r".into(),
+            offset: 10,
+            size: 4,
+            count: 0,
+        },
+    ];
+    let v = crate::report::tolerance_json(&list);
+    assert_eq!(
+        v,
+        serde_json::json!([
+            {"kind": "mask", "key": "m", "offset": 4, "size": 2, "count": 1},
+            {"kind": "commit-rewritten", "key": "r", "offset": 10, "size": 4, "count": 0},
+        ])
+    );
+    assert_eq!(crate::report::tolerance_json(&[]), serde_json::json!([]));
 }

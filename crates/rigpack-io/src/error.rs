@@ -178,6 +178,17 @@ pub enum DriverError {
         /// The variant fields the two models differ in.
         fields: Vec<String>,
     },
+    /// The drift check (schema 0.3.13, P32) read different bytes before and after its command: the radio changed on
+    /// its own. The run ends before any write-path frame.
+    #[error("drift-detected: the radio's byte at offset {offset} was {before:#04x} before the drift check and {after:#04x} after it; nothing was written")]
+    DriftDetected {
+        /// The first differing image offset.
+        offset: usize,
+        /// The byte before the command.
+        before: u8,
+        /// The byte after the command.
+        after: u8,
+    },
     /// The radio's backup has another firmware.
     #[error("firmware-mismatch: the radio has firmware {radio}, the image firmware {image}")]
     FirmwareMismatch {
@@ -339,6 +350,7 @@ impl DriverError {
             DriverError::GateRefused { .. } => "gate-refused",
             DriverError::ModelMismatch { .. } => "model-mismatch",
             DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
+            DriverError::DriftDetected { .. } => "drift-detected",
             DriverError::FirmwareMismatch { .. } => "firmware-mismatch",
             DriverError::FirmwareBelowMinimum { .. } => "firmware-below-minimum",
             DriverError::SizeMismatch { .. } => "size-mismatch",

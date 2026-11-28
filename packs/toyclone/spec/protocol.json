@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.12",
+ "schema_version": "0.3.13",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1380,6 +1380,99 @@
      "front_panel"
     ],
     "doc": "Made up. TC1D is a variant of TC1A in layout a: the same image layout and size, a different output stage and front panel.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ]
+ },
+ "readback": {
+  "masks": [
+   {
+    "key": "tc_status_bits",
+    "models": [
+     "TC1A"
+    ],
+    "offset": 120,
+    "mask": [
+     15,
+     128
+    ],
+    "doc": "Made up. The low nibble and the top bit of two channel record bytes may differ after a write: the toy radio flips them at commit.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "rewritten": [
+   {
+    "key": "tc_commit_stamp",
+    "models": [
+     "TC1A"
+    ],
+    "offset": 1698,
+    "size": 4,
+    "doc": "Made up. The toy radio rewrites these four reserved bytes when it commits a write.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   {
+    "key": "tc_commit_spare",
+    "models": [
+     "TC1A"
+    ],
+    "offset": 1702,
+    "size": 2,
+    "doc": "Made up. A declared range that the toy radio does not rewrite: it is listed with count 0.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "secret_views": [
+   {
+    "key": "tc_secret_keys",
+    "models": [
+     "TC1E"
+    ],
+    "ranges": [
+     {
+      "offset": 300,
+      "size": 4
+     }
+    ],
+    "fill": 255,
+    "opt_in": "tc_diagnostics",
+    "entries": [
+     "rd_diagnostics"
+    ],
+    "doc": "Made up. The normal read of a TC1E returns 0xFF in these four bytes; the privileged read with the read-only diagnostics opt-in returns them.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "drift_checks": [
+   {
+    "key": "tc_drift_probe",
+    "models": [
+     "TC1E"
+    ],
+    "ranges": [
+     {
+      "offset": 64,
+      "size": 8
+     }
+    ],
+    "opt_in": "tc_diagnostics",
+    "entry": "rd_diagnostics",
+    "doc": "Made up. A TC1E may change these eight bytes on its own when it is asked for diagnostics: a write is refused when it does.",
     "evidence": "?",
     "source": [
      "capture"

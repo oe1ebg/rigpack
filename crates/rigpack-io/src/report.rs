@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use rigpack_proto::Identity;
+use rigpack_proto::{Identity, Tolerance};
 use serde_json::{json, Value};
 
 use crate::driver::{
@@ -68,6 +68,24 @@ fn dry_run(p: &DryRunPlan) -> Value {
     })
 }
 
+/// The JSON of the read-back tolerance list (schema 0.3.13, P32): every declared mask and commit-rewritten range in
+/// declaration order, with its count.
+pub fn tolerance_json(list: &[Tolerance]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|t| {
+                json!({
+                    "kind": t.kind.name(),
+                    "key": t.key,
+                    "offset": t.offset,
+                    "size": t.size,
+                    "count": t.count,
+                })
+            })
+            .collect(),
+    )
+}
+
 fn written(w: &Written) -> Value {
     json!({
         "kind": "written",
@@ -77,6 +95,8 @@ fn written(w: &Written) -> Value {
         "sha256": w.sha256,
         "reconnect_attempts": w.reconnect_attempts,
         "blocks_written": w.blocks_written,
+        // WP11: the driver's `Written` has no tolerance list yet; it replaces this empty list with its own.
+        "readback_tolerance": tolerance_json(&[]),
     })
 }
 
@@ -166,13 +186,14 @@ pub fn error_json(e: &DriverError) -> Value {
 }
 
 /// The exit code of a driver error code, defined once for every front end: 3 for a read-back that differs, 4 for a
-/// refusal (gate, model, variant confirmation, firmware, size, policy, image-size plan), 1 for every other code.
+/// refusal (gate, model, variant confirmation, drift, firmware, size, policy, image-size plan), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
         | "variant-confirmation-required"
+        | "drift-detected"
         | "firmware-mismatch"
         | "firmware-below-minimum"
         | "size-mismatch"
@@ -195,6 +216,7 @@ mod exit_tests {
             "gate-refused",
             "model-mismatch",
             "variant-confirmation-required",
+            "drift-detected",
             "firmware-mismatch",
             "firmware-below-minimum",
             "size-mismatch",

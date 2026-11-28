@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
-    standing, BlockPlan, GatePath, Identity, Machine, Outcome, ProtoError, Protocol, ReadGrowth,
-    ReadMode, Standing, VariantSet, VendorRequest,
+    standing, BlockPlan, DriftCheck, GatePath, Identity, Machine, Outcome, ProtoError, Protocol,
+    ReadGrowth, ReadMode, Span, Standing, VariantSet, VendorRequest,
 };
 use serde_json::{json, Value};
 
@@ -216,6 +216,73 @@ pub(crate) fn plan(
         partial_write: block_plan.partial_write & !all_blocks,
         variants: Vec::new(),
         variant_confirmed: false,
+    }
+}
+
+/// The session name of a drift check (P32).
+pub(crate) const DRIFT_CHECK: &str = "drift-check";
+
+/// `sessions` of a dry-run plan with the read-path `drift-check` session after the backup when the model declares a
+/// drift check (P32). Its read blocks are the read blocks of the plan that hold a byte of a declared range, read twice
+/// (before and after the command); it writes none. Without a drift check the sessions are unchanged.
+pub(crate) fn plan_drift(
+    mut sessions: Vec<PlannedSession>,
+    block_plan: &BlockPlan,
+    check: Option<&DriftCheck>,
+) -> Vec<PlannedSession> {
+    if let Some(check) = check {
+        let blocks = block_plan
+            .read
+            .iter()
+            .filter(|b| {
+                let block = Span {
+                    offset: b.address as usize,
+                    size: b.length,
+                };
+                check.ranges.iter().any(|s| {
+                    s.offset < block.offset + block.size && block.offset < s.offset + s.size
+                })
+            })
+            .count();
+        sessions.insert(
+            1,
+            PlannedSession {
+                name: DRIFT_CHECK,
+                path: GatePath::Read,
+                read_blocks: 2 * blocks,
+                write_blocks: 0,
+            },
+        );
+    }
+    sessions
+}
+
+/// The verdict of a drift-check session (P32): its outcome is the image of the declared `ranges` read before the
+/// command followed by the same ranges read after it. Equal halves pass; the first differing byte is
+/// `drift-detected` with its image offset and both bytes. Another outcome, or an image of another length, is a `pack`
+/// error.
+pub(crate) fn drift_of(ranges: &[Span], outcome: Outcome) -> Result<(), DriverError> {
+    let total: usize = ranges.iter().map(|s| s.size).sum();
+    let bytes = match outcome {
+        Outcome::Image(bytes) if bytes.len() == 2 * total => bytes,
+        _ => {
+            return Err(DriverError::Pack(ProtoError::Spec {
+                step: DRIFT_CHECK.to_string(),
+                message: format!(
+                    "a drift-check machine ends with an image of {} bytes (the ranges twice)",
+                    2 * total
+                ),
+            }))
+        }
+    };
+    let (before, after) = bytes.split_at(total);
+    match rigpack_proto::readback::first_drift(ranges, before, after) {
+        None => Ok(()),
+        Some(d) => Err(DriverError::DriftDetected {
+            offset: d.offset,
+            before: d.expected,
+            after: d.read,
+        }),
     }
 }
 

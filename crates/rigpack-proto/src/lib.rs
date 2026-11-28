@@ -18,6 +18,7 @@
 //!   acknowledges each data frame.
 //! * [`generation`]: protocol generations chosen from the firmware, the minimum firmware and the variant query of the
 //!   identify exchange (schema 0.3.11).
+//! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
@@ -63,6 +64,7 @@ pub mod machine;
 pub mod plan;
 pub mod purge;
 pub mod radio_clone;
+pub mod readback;
 pub mod timing;
 pub mod usb_settings;
 pub mod variant;
@@ -94,6 +96,9 @@ pub use plan::{
 };
 pub use purge::{PurgeDecl, ResetDecl};
 pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
+pub use readback::{
+    DriftCheck, Mask, Readback, ReadbackSet, Rewritten, SecretView, Span, Tolerance, ToleranceKind,
+};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use variant::{PlannedVariant, VariantPair, VariantSet};

@@ -469,6 +469,7 @@ pub struct Protocol {
     pub flow_control: crate::link::FlowControl,
     generations: crate::generation::Generations,
     variants: crate::variant::VariantSet,
+    readback: crate::readback::ReadbackSet,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -540,6 +541,7 @@ impl Protocol {
         };
         let generations = crate::generation::load(v, &f.sequences, &f.steps)?;
         let variants = crate::variant::load(v)?;
+        let readback = crate::readback::load(v)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -556,6 +558,7 @@ impl Protocol {
             flow_control: blocks.flow_control,
             generations,
             variants,
+            readback,
         })
     }
 
@@ -569,6 +572,12 @@ impl Protocol {
     /// none.
     pub fn variants(&self) -> &crate::variant::VariantSet {
         &self.variants
+    }
+
+    /// The read-back declarations (schema 0.3.13): masks, commit-rewritten ranges, secret views and drift checks, each
+    /// scoped by model; empty when the spec declares none.
+    pub fn readback(&self) -> &crate::readback::ReadbackSet {
+        &self.readback
     }
 
     /// The USB settings, when the spec has a `usb` object.
