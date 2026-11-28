@@ -218,5 +218,22 @@ pub fn live_set(pairs: &[(&str, Value)]) -> Result<LiveMemory<TcHooks>, ProtoErr
     LiveMemory::set(protocol(), "live_set", TcHooks, pairs)
 }
 
+/// A clone read of the `clone_read_timed` sequence (schema 0.3.9): the frames of [`clone_read`], with a slow first
+/// answer, scaled timeouts, a bounded block-read retry and a bounded repeated start answer. Its values are made up.
+pub fn clone_read_timed() -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::read(protocol(), "clone_read_timed", TcHooks)
+}
+
+/// A clone write of the `clone_write_timed` sequence: the frames of [`clone_write`], with the timing of the timed read,
+/// a pause before the end frame and a retry declaration that the write path ignores. Its values are made up.
+pub fn clone_write_timed(image: ApprovedImage) -> Result<BlockClone<TcHooks>, ProtoError> {
+    BlockClone::write(protocol(), "clone_write_timed", TcHooks, image)
+}
+
+/// A machine that sets the live items of `pairs` with the pause between sets of the `live_set_paced` sequence.
+pub fn live_set_paced(pairs: &[(&str, Value)]) -> Result<LiveMemory<TcHooks>, ProtoError> {
+    LiveMemory::set(protocol(), "live_set_paced", TcHooks, pairs)
+}
+
 /// The session bound every toyclone driver session carries: the image size of the block plan caps block addresses.
 pub const IMAGE_LENGTH: &str = "image_length";

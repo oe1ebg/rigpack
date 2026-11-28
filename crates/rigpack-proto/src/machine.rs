@@ -5,6 +5,7 @@ use crate::error::{ProtoError, Result};
 use crate::framer::{framer_for, Framer};
 use crate::plan::{FramingDef, Protocol};
 use crate::purge::PurgeDecl;
+use crate::timing::{self, Repeat, TimingDecl};
 
 /// A sans-IO protocol machine: events in, [`Action`]s out. Nothing in it opens a port, sleeps or reads a clock; the
 /// caller owns the transport and the timers and passes the time in (`now`, milliseconds on its monotonic clock).
@@ -26,6 +27,16 @@ pub trait Machine {
     /// Where the session core purges stray serial input around this run (schema 0.3.8). The default is none: the run
     /// has no purge point, and a purge never changes the frames the machine sends.
     fn purge(&self) -> Option<PurgeDecl> {
+        None
+    }
+    /// The pause (schema 0.3.9) that the session core keeps between the last answer and the frame that the last call
+    /// asked to send. The default is none. A pause only delays the frame; the machine has put it in the deadline.
+    fn pause_before_send(&mut self) -> Millis {
+        0
+    }
+    /// Takes the repeat that the last call asked for (schema 0.3.9): the session core drains the line for the window and
+    /// waits the pause before it sends the repeated frame. The default is none. A repeated frame is gated like any other.
+    fn take_repeat(&mut self) -> Option<Repeat> {
         None
     }
 }
@@ -86,6 +97,20 @@ pub trait Flow {
     fn purge_decl(&self) -> Option<PurgeDecl> {
         None
     }
+    /// A run failed with `reason` at the step in force (schema 0.3.9). A machine that repeats the frame answers `true`
+    /// after it has emitted the repeated `Send` and its `Wait`; the default does not repeat.
+    fn retry_failure(&mut self, _reason: Reason, _now: Millis, _out: &mut Vec<Action>) -> bool {
+        false
+    }
+}
+
+/// The copies of the start answer a run accepts (schema 0.3.9).
+#[derive(Debug, Default)]
+struct StartCopies {
+    limit: u32,
+    seen: u32,
+    answer: Option<Vec<u8>>,
+    held: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -103,13 +128,27 @@ pub struct Core {
     framer: Option<Box<dyn Framer>>,
     deadline: Option<Millis>,
     ctx: Context,
+    timing: Option<TimingDecl>,
+    /// The line rate in force, for scaled deadlines.
+    rate: u32,
+    sent: bool,
+    pause: Millis,
+    repeat: Option<Repeat>,
+    copies: StartCopies,
 }
 
 impl Core {
     /// A core for a protocol.
     pub fn new(protocol: Protocol) -> Core {
+        let rate = protocol.transport.as_ref().map_or(0, |t| t.rate);
         Core {
             protocol,
+            timing: None,
+            rate,
+            sent: false,
+            pause: 0,
+            repeat: None,
+            copies: StartCopies::default(),
             started: false,
             done: false,
             framer: None,
@@ -133,10 +172,57 @@ impl Core {
 
     /// Emit `Configure` with the protocol's serial settings and `rate` (after an accepted rate change). A protocol
     /// without a serial transport emits nothing; the block-clone machine refuses a rate change without one.
-    pub fn configure_rate(&self, out: &mut Vec<Action>, rate: u32) {
+    pub fn configure_rate(&mut self, out: &mut Vec<Action>, rate: u32) {
+        self.rate = rate;
         if let Some(t) = &self.protocol.transport {
             out.push(Action::Configure(TransportSettings { rate, ..t.clone() }));
         }
+    }
+
+    /// Declare the timing of the sequence the machine runs (schema 0.3.9).
+    pub fn set_timing(&mut self, timing: Option<TimingDecl>) {
+        self.timing = timing;
+    }
+
+    /// Accept up to `limit` copies of the start answer once it is armed (schema 0.3.9).
+    pub fn accept_start_copies(&mut self, limit: u32) {
+        self.copies.limit = limit;
+    }
+
+    /// The start answer was accepted: copies of it are dropped until [`Core::disarm_start`].
+    pub fn arm_start(&mut self, answer: Vec<u8>) {
+        if self.copies.limit > 0 {
+            self.copies.answer = Some(answer);
+        }
+    }
+
+    /// The first answer of a later step was accepted: copies of the start answer are no longer dropped.
+    pub fn disarm_start(&mut self) {
+        self.copies.answer = None;
+        self.copies.held.clear();
+    }
+
+    /// Drop the copies of the start answer at the front of `bytes`. `None`: one copy too many. A tail that is only
+    /// the beginning of a copy is held back until the next bytes tell.
+    fn drop_copies(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let c = &mut self.copies;
+        let Some(answer) = c.answer.as_ref() else {
+            return Some(bytes.to_vec());
+        };
+        let mut data = std::mem::take(&mut c.held);
+        data.extend_from_slice(bytes);
+        while data.starts_with(answer) {
+            c.seen += 1;
+            if c.seen > c.limit {
+                return None;
+            }
+            data.drain(..answer.len());
+        }
+        if !data.is_empty() && answer.starts_with(&data) {
+            c.held = data;
+            return Some(Vec::new());
+        }
+        Some(data)
     }
 
     /// Emit a `Send` and its `Wait`, and expect the answer of `step`.
@@ -148,8 +234,40 @@ impl Core {
         frame: Vec<u8>,
         at: (Option<u32>, Option<&str>),
     ) {
+        self.send_delayed(out, now, step, frame, at, 0, None);
+    }
+
+    /// [`Core::send`] with the session core's delays (schema 0.3.9): `pause` before the frame, or a repeat (a drain
+    /// and a pause) before it. The deadline starts after the delays. The first frame of a run waits `first_answer_ms`
+    /// when the sequence declares it, and with `scale_timeouts` every deadline adds the time on the line.
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_delayed(
+        &mut self,
+        out: &mut Vec<Action>,
+        now: Millis,
+        step: &Resolved,
+        frame: Vec<u8>,
+        at: (Option<u32>, Option<&str>),
+        pause: Millis,
+        repeat: Option<Repeat>,
+    ) {
         self.framer = Some(framer_for(&step.framing));
-        let deadline = now.saturating_add(step.timeout_ms);
+        self.pause = pause;
+        self.repeat = repeat;
+        let delay =
+            pause.saturating_add(repeat.map_or(0, |r| r.window_ms.saturating_add(r.pause_ms)));
+        let mut wait = step.timeout_ms;
+        if let Some(t) = self.timing {
+            if !self.sent {
+                wait = t.first_answer_ms.unwrap_or(wait);
+            }
+            if let (true, Some(settings)) = (t.scale_timeouts, &self.protocol.transport) {
+                let bytes = frame.len() + timing::largest_answer(&step.framing.kind);
+                wait = wait.saturating_add(timing::line_time_ms(settings, self.rate, bytes));
+            }
+        }
+        self.sent = true;
+        let deadline = now.saturating_add(delay).saturating_add(wait);
         self.deadline = Some(deadline);
         self.ctx = Context {
             step: step.key.clone(),
@@ -211,6 +329,14 @@ impl<T: Flow> Machine for T {
         self.purge_decl()
     }
 
+    fn pause_before_send(&mut self) -> Millis {
+        self.core().pause
+    }
+
+    fn take_repeat(&mut self) -> Option<Repeat> {
+        self.core().repeat.take()
+    }
+
     fn start(&mut self, now: Millis) -> Vec<Action> {
         let mut out = Vec::new();
         let c = self.core();
@@ -228,14 +354,29 @@ impl<T: Flow> Machine for T {
         if c.done || !c.started {
             return out;
         }
+        if c.framer.is_none() {
+            return out;
+        }
+        let Some(bytes) = c.drop_copies(bytes) else {
+            c.fail(&mut out, Reason::UnexpectedAnswer);
+            return out;
+        };
+        if bytes.is_empty() && c.copies.answer.is_some() {
+            return out;
+        }
         let Some(framer) = c.framer.as_mut() else {
             return out;
         };
-        let pushed = framer.push_at(bytes, now);
+        let pushed = framer.push_at(&bytes, now);
         let wake = framer.wake_at();
         let deadline = c.deadline;
         match pushed {
-            Err(e) => c.fail(&mut out, Core::reason_of(&e)),
+            Err(e) => {
+                let reason = Core::reason_of(&e);
+                if !self.retry_failure(reason, now, &mut out) {
+                    self.core().fail(&mut out, reason);
+                }
+            }
             Ok(frames) => {
                 if let Some(first) = frames.into_iter().next() {
                     self.answer(first, now, &mut out);
@@ -259,7 +400,10 @@ impl<T: Flow> Machine for T {
         };
         match polled {
             Err(e) => {
-                c.fail(&mut out, Core::reason_of(&e));
+                let reason = Core::reason_of(&e);
+                if !self.retry_failure(reason, now, &mut out) {
+                    self.core().fail(&mut out, reason);
+                }
                 return out;
             }
             Ok(frames) => {
@@ -279,7 +423,9 @@ impl<T: Flow> Machine for T {
             } else {
                 Reason::Timeout
             };
-            c.fail(&mut out, reason);
+            if !self.retry_failure(reason, now, &mut out) {
+                self.core().fail(&mut out, reason);
+            }
         } else if let (Some(w), Some(d)) = (c.framer.as_ref().and_then(|f| f.wake_at()), c.deadline)
         {
             out.push(Action::Wait(w.min(d)));

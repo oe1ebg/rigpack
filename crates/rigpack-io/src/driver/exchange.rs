@@ -22,12 +22,17 @@
 //!   (`after_open`), before the next frame after a later line setting (`after_rate_change`) or before every frame
 //!   (`before_send`). Their controls take the map, gate and apply path of every control. The drained bytes never reach
 //!   the machine; they are kept in the session end. A machine without a declaration runs exactly as before.
+//! * A machine's timing (schema 0.3.9) only delays frames. A declared pause ([`Machine::pause_before_send`]) keeps the
+//!   frames of the batch at least that long after the event that produced it, on the pump's clock; with
+//!   `inter_frame_ms` the longer wait is kept. A repeat ([`Machine::take_repeat`]) is a drain of its window (the bytes
+//!   are kept like those of a purge drain) and its pause before the repeated frame, which the gate has checked again
+//!   with its batch like every other frame. Nothing is added, removed or reordered.
 
 use std::collections::VecDeque;
 
 use rigpack_proto::{
     Action, Failure, Gate, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, Machine,
-    Millis, Outcome, PurgeDecl, Reason, Refusal, TransportSettings, VendorRequest,
+    Millis, Outcome, PurgeDecl, Reason, Refusal, Repeat, TransportSettings, VendorRequest,
 };
 
 use super::rules::{check_digest, gate_requests};
@@ -159,6 +164,10 @@ pub(crate) struct Exchange<'a> {
     chores: VecDeque<Chore>,
     after: After,
     discarded: Vec<Vec<u8>>,
+    /// The earliest time of the next frame by the machine's declared pause (schema 0.3.9).
+    paused_until: Millis,
+    /// The drain and pause the machine asked for before the next frame (schema 0.3.9).
+    repeat: Option<Repeat>,
 }
 
 impl<'a> Exchange<'a> {
@@ -181,6 +190,8 @@ impl<'a> Exchange<'a> {
             chores: VecDeque::new(),
             after: After::Start,
             discarded: Vec::new(),
+            paused_until: 0,
+            repeat: None,
         }
     }
 
@@ -268,10 +279,19 @@ impl<'a> Exchange<'a> {
         }
     }
 
-    /// A new batch of the machine: the probe rule, then the gate of the whole batch, then its steps.
-    fn batch(&mut self, actions: Vec<Action>) -> Poll<SessionEnd> {
+    /// A new batch of the machine, produced at `now`: the probe rule, then the gate of the whole batch, then its
+    /// steps. A batch with a frame takes the machine's declared pause and repeat along (schema 0.3.9).
+    fn batch(&mut self, actions: Vec<Action>, now: Millis) -> Poll<SessionEnd> {
         if self.setup.probe && actions.iter().any(|a| matches!(a, Action::Configure(_))) {
             return Poll::Ready(Err(DriverError::ProbeConfigure));
+        }
+        if actions.iter().any(|a| matches!(a, Action::Send(_))) {
+            let machine = self.setup.machine.get();
+            self.paused_until = match machine.pause_before_send() {
+                0 => 0,
+                pause => now.saturating_add(pause),
+            };
+            self.repeat = machine.take_repeat();
         }
         self.queue = actions.into();
         self.gate_next()
@@ -399,6 +419,16 @@ impl<'a> Exchange<'a> {
             };
             match action {
                 GatedAction::Send(frame) => {
+                    if let Some(r) = self.repeat.take() {
+                        self.ready
+                            .push_front(Ready::Action(GatedAction::Send(frame)));
+                        self.chores = VecDeque::from([Chore::Drain(r.window_ms)]);
+                        if r.pause_ms > 0 {
+                            self.chores.push_back(Chore::Sleep(r.pause_ms));
+                        }
+                        self.after = After::Perform;
+                        return self.chore();
+                    }
                     if let (true, Some(p)) = (self.purge_due, self.purge) {
                         self.purge_due = false;
                         self.ready
@@ -413,7 +443,7 @@ impl<'a> Exchange<'a> {
                     self.state = State::Sending;
                     return Poll::Emit(Step::Send {
                         frame,
-                        not_before: self.next_send,
+                        not_before: self.next_send.max(self.paused_until),
                     });
                 }
                 GatedAction::Other(Action::Wait(deadline)) => self.deadline = deadline,
@@ -504,7 +534,7 @@ impl Flow<SessionEnd> for Exchange<'_> {
             (State::Start, None) => self.begin(),
             (State::Start, Some(Event::Tick { now })) => {
                 let actions = self.setup.machine.get().start(now);
-                self.batch(actions)
+                self.batch(actions, now)
             }
             (State::Mapping(settings), Some(Event::Requests(requests))) => {
                 self.mapped(settings, requests)
@@ -523,7 +553,7 @@ impl Flow<SessionEnd> for Exchange<'_> {
             }
             (State::Receiving, Some(Event::Received { bytes, now })) => {
                 let actions = self.setup.machine.get().feed(&bytes, now);
-                self.batch(actions)
+                self.batch(actions, now)
             }
             (State::Receiving, Some(Event::Failed(IoError::Timeout))) => {
                 self.state = State::Ticking;
@@ -531,7 +561,7 @@ impl Flow<SessionEnd> for Exchange<'_> {
             }
             (State::Ticking, Some(Event::Tick { now })) => {
                 let actions = self.setup.machine.get().tick(now);
-                self.batch(actions)
+                self.batch(actions, now)
             }
             (State::ChoreMapping(control), Some(Event::Requests(requests))) => {
                 self.chore_mapped(control, requests)

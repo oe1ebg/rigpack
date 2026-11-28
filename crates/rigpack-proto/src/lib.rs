@@ -56,6 +56,7 @@ pub mod live_memory;
 pub mod machine;
 pub mod plan;
 pub mod purge;
+pub mod timing;
 pub mod usb_settings;
 pub mod write_policy;
 
@@ -80,6 +81,7 @@ pub use plan::{
     ReadGrowth, RATE_CHANGE_STEP,
 };
 pub use purge::{PurgeDecl, ResetDecl};
+pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 

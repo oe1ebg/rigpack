@@ -9,6 +9,7 @@
 //! scenario of `conformance/toypacket/driver/` (`packet_driver.rs`); a disconnect during a write or before the
 //! read-back is covered by those recorded scenarios, and whatever a machine answers to it by the driver's unit tests.
 //! The purge of stray input and the port reset replay the generated scenario `stray_bytes` of `conformance/toyclone/purge/` (`purge.rs`).
+//! The declared timing and the bounded block-read retry replay the generated scenarios of `conformance/toyclone/timing/` (`timing.rs`).
 //! The identity read replays the `identify` scenarios of both packs (`identify.rs`). The rate search and the rate change inside a session replay the
 //! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). The read entry reads every backup
 //! transcript of both driver directories (`read.rs`). The pack doubles of `rate.rs` and `read.rs` are the
@@ -30,6 +31,7 @@ mod packet_driver;
 mod purge;
 mod rate;
 mod read;
+mod timing;
 #[cfg(feature = "usb")]
 mod usb;
 #[cfg(feature = "usb")]

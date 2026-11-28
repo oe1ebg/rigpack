@@ -40,6 +40,8 @@ pub struct LiveMemory<H: ItemHooks> {
     values: Vec<(String, Value)>,
     setting: bool,
     purge: Option<PurgeDecl>,
+    /// The pause between two sets (schema 0.3.9).
+    between_sets: Millis,
 }
 
 impl<H: ItemHooks> LiveMemory<H> {
@@ -119,8 +121,11 @@ impl<H: ItemHooks> LiveMemory<H> {
                 expect,
             });
         }
+        let mut core = Core::new(protocol.clone());
+        core.set_timing(seq.timing);
         Ok(LiveMemory {
-            core: Core::new(protocol.clone()),
+            core,
+            between_sets: seq.timing.and_then(|t| t.between_sets_ms).unwrap_or(0),
             hooks,
             step,
             terminator,
@@ -144,8 +149,13 @@ impl<H: ItemHooks> LiveMemory<H> {
             return;
         };
         let (frame, key) = (c.frame.clone(), c.item.key.clone());
+        let pause = if self.setting && self.index > 0 {
+            self.between_sets
+        } else {
+            0
+        };
         self.core
-            .send(out, now, &self.step, frame, (None, Some(&key)));
+            .send_delayed(out, now, &self.step, frame, (None, Some(&key)), pause, None);
     }
 }
 
