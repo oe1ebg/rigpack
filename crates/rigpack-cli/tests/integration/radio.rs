@@ -842,15 +842,21 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         "firmware_mismatch",
         "size_mismatch",
         "disconnect_during_write",
+        "readback_tolerated",
+        "readback_outside_mask",
+        "readback_outside_range",
+        "drift_refused",
     ] {
         let sessions = scenario("toyclone", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
         let want = match expect {
             "ok" | "unchanged" => 0,
             "readback-mismatch" => 3,
-            "model-mismatch" | "firmware-mismatch" | "firmware-below-minimum" | "size-mismatch" => {
-                4
-            }
+            "model-mismatch"
+            | "firmware-mismatch"
+            | "firmware-below-minimum"
+            | "size-mismatch"
+            | "drift-detected" => 4,
             _ => 1,
         };
         let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
@@ -876,6 +882,26 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
                     "written"
                 };
                 assert_eq!(j["kind"], kind, "{name}");
+                // P32: the tolerance list is the scenario's recorded one, and the text report names each entry
+                if let Some(want) = sessions[0].0["driver"].get("tolerance") {
+                    assert_eq!(&j["readback_tolerance"], want, "{name}");
+                    let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+                    let mut text = args.clone();
+                    text.retain(|a| *a != "--json");
+                    let o = rig.run(&text);
+                    assert_eq!(o.code, 0, "{name}: {}", o.err);
+                    for t in want.as_array().unwrap() {
+                        let line = format!(
+                            "read-back {} {} (offset {}, {} bytes): {} tolerated",
+                            t["kind"].as_str().unwrap(),
+                            t["key"].as_str().unwrap(),
+                            t["offset"],
+                            t["size"],
+                            t["count"]
+                        );
+                        assert!(o.out.contains(&line), "{name}: {}", o.out);
+                    }
+                }
             }
             _ => {
                 machine_schema("driver_error", &j);
@@ -893,6 +919,8 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
         "read_back_mismatch",
         "firmware_mismatch",
         "disconnect_during_write",
+        "readback_tolerated",
+        "readback_outside_range",
     ] {
         let sessions = scenario("toypacket", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -919,6 +947,9 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
         if want == 0 {
             machine_schema("report", &j);
             assert_eq!(j["kind"], "written");
+            if let Some(want) = sessions[0].0["driver"].get("tolerance") {
+                assert_eq!(&j["readback_tolerance"], want, "{name}");
+            }
         } else {
             machine_schema("driver_error", &j);
         }

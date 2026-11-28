@@ -30,7 +30,7 @@ READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE and first_
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4,
-        "variant-confirmation-required": 4, "policy-refused": 4}
+        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4}
 
 
 def feed(pack, scenario):
@@ -67,6 +67,9 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
         assert result["kind"] == ("unchanged" if expect == "unchanged" else "written")
         validate("machine_results.schema.json#/$defs/report", result)
         assert opens >= 1 and sent
+        # P32: a written report lists every declared entry; the scenario records the counts it ends with
+        if expect == "ok" and "tolerance" in meta:
+            assert result["readback_tolerance"] == meta["tolerance"]
         # the backup is read before the first write frame
         paths = [p for p, _ in sent]
         if "write" in paths:
@@ -78,6 +81,10 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     assert e.value.code == expect
     assert e.value.exit_code == EXIT.get(expect, 1)
     assert e.value.opens >= 1
+    if expect == "drift-detected":
+        # a refusal before the write session: the backup is stored, no frame went out on the write path
+        assert [p.name for p in backup.iterdir()]
+        assert f"offset {meta['drift_at']} " in str(e.value)
 
 
 @pytest.mark.parametrize("case", READS, ids=lambda c: f"{c[0]}/{c[1]}")

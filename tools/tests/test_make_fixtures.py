@@ -63,7 +63,7 @@ def test_the_manifest_has_a_hash_for_every_other_file(files):
 
 def test_every_fixture_has_its_expectations(files):
     names = [p for p in files if p.startswith('toyclone/files/') and p.endswith(('.tcimg', '.tcx'))]
-    assert len(names) == 9
+    assert len(names) == 10
     for p in names:
         stem = p.rsplit('.', 1)[0]
         for ext in ('plain', 'lossless', 'secrets', 'detect', 'findings'):
@@ -348,6 +348,10 @@ DRIVER_EXPECT = {
     'rate_search_none': ('rate-not-found', ['probe', 'probe', 'probe']),
     'rate_change': ('ok', ['backup', 'write', 'read-back']),
     'identify': ('ok', ['identify']),
+    'readback_tolerated': ('ok', ['backup', 'write', 'read-back']),
+    'readback_outside_mask': ('readback-mismatch', ['backup', 'write', 'read-back']),
+    'readback_outside_range': ('readback-mismatch', ['backup', 'write', 'read-back']),
+    'drift_refused': ('drift-detected', ['backup', 'drift-check']),
 }
 
 
@@ -405,7 +409,9 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
             else:
                 # a line control first, then the ident
                 assert d['events'][0] == {'control': mf.DRIVER_LINE}
-                assert d['events'][1] == {'send': mf.IDENT_REQ.hex()}
+                # a TC1E (schema 0.3.13) opens its sessions with the diagnostics request in the place of the ident
+                first = mf.DIAG_REQ if d['driver']['scenario'] == 'drift_refused' else mf.IDENT_REQ
+                assert d['events'][1] == {'send': first.hex()}
 
 
 def test_the_variant_scenarios_record_the_declared_variant_model_and_the_confirmation(files):
@@ -596,7 +602,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 38
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 49
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
@@ -970,3 +976,40 @@ def test_the_missing_answer_case_ends_after_the_last_request(files):
     assert e['compare']['summary']['plan_complete'] is False
     last = json.loads(files[CAP + 'missing_answer.usb.json'])['records'][-1]
     assert last['direction'] == 'out' and last['kind'] == 'bulk'
+
+
+def test_the_read_back_tolerance_scenarios_record_the_counts_their_transcripts_hold(files):
+    docs = driver_docs(files)
+    edit = mf.image_bytes(mf.fixture_images()['image_a_edit'])
+    tolerated = blocks_of(dict(docs['readback_tolerated'])['03-read-back.json']['events'])
+    diff = [i for i in range(len(edit)) if tolerated[i] != edit[i]]
+    assert diff == [120, 121, 1698, 1699]
+    recorded = dict(docs['readback_tolerated'])['01-backup.json']['driver']['tolerance']
+    # every declared entry is listed, in declaration order, masks first, with the count of differing bytes in it
+    assert [(t['kind'], t['key'], t['offset'], t['size']) for t in recorded] == [
+        ('mask', 'tc_status_bits', 120, 2), ('commit-rewritten', 'tc_commit_stamp', 1698, 4),
+        ('commit-rewritten', 'tc_commit_spare', 1702, 2)]
+    assert [t['count'] for t in recorded] == [
+        len([i for i in diff if t['offset'] <= i < t['offset'] + t['size']]) for t in recorded] == [2, 2, 0]
+    # the masked bits are inside the mask byte, one bit outside it fails
+    assert tolerated[120] ^ edit[120] == 0x05 and tolerated[121] ^ edit[121] == 0x80
+    outside = blocks_of(dict(docs['readback_outside_mask'])['03-read-back.json']['events'])
+    assert [i for i in range(len(edit)) if outside[i] != edit[i]] == [120] and outside[120] ^ edit[120] == 0x10
+    beyond = blocks_of(dict(docs['readback_outside_range'])['03-read-back.json']['events'])
+    assert [i for i in range(len(edit)) if beyond[i] != edit[i]] == [1704]
+    for name, at in (('readback_outside_mask', 120), ('readback_outside_range', 1704)):
+        assert dict(docs[name])['01-backup.json']['driver']['corrupt_at'] == at
+
+
+def test_the_drift_scenario_reads_the_declared_range_twice_and_one_byte_differs(files):
+    docs = dict(driver_docs(files)['drift_refused'])
+    assert docs['01-backup.json']['driver']['drift_at'] == 66
+    session = docs['02-drift-check.json']['events']
+    sends = [bytes.fromhex(e['send']) for e in session if 'send' in e]
+    # the diagnostics request, the block that holds the range, the request again, the block again; no write frame
+    assert sends[0] == sends[2] == mf.DIAG_REQ and sends[1] == sends[3] and sends[1][0] == 0x52
+    assert not any(f[0] == 0x57 for f in sends)
+    got = b''.join(bytes.fromhex(e['recv']) for e in session if 'recv' in e)
+    _, before, after = got.split(mf.DIAG_ANS)
+    assert len(before) == len(after)
+    assert sum(1 for x, y in zip(before[5:-1], after[5:-1]) if x != y) == 1

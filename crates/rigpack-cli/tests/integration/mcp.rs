@@ -861,6 +861,64 @@ fn a_driver_refusal_in_the_live_write_is_a_tool_error_and_the_token_is_gone() {
     assert_eq!(e.code, 0, "{}", e.err);
 }
 
+/// A live write over the scenario `name` of the pack, through the plan and its token: the call result of the write
+/// (`Ok`) or the tool error text (`Err`).
+fn mcp_write_of(pack: &str, name: &str, tag: &str) -> Result<serde_json::Value, String> {
+    let backup = Dir::new(tag);
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let sessions: Vec<_> = scenario(pack, name).into_iter().map(|(_, t)| t).collect();
+    let rig = if pack == "toyclone" {
+        Rig::new(sessions, vec![])
+    } else {
+        Rig::new(vec![], sessions)
+    };
+    let image = image_of(pack, name);
+    let out = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = out.clone();
+    let port = (pack == "toyclone").then_some("/dev/fake");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let mut args = json!({"file": image});
+        if let Some(p) = port {
+            args["port"] = json!(p);
+        }
+        let plan = c.ok("radio_write_plan", args);
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        let r = c.raw("radio_write", json!({"token": token}));
+        // a refusal is a tool error; a written report is the result
+        *slot.lock().unwrap() = Some(if r["isError"] == true {
+            Err(r["content"][0]["text"].as_str().unwrap_or("").to_owned())
+        } else {
+            let text = r["content"][0]["text"].as_str().unwrap();
+            Ok(serde_json::from_str(text).unwrap())
+        });
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    let r = out.lock().unwrap().take().unwrap();
+    r
+}
+
+#[test]
+fn the_mcp_write_returns_the_tolerance_list_the_scenario_records() {
+    for pack in ["toyclone", "toypacket"] {
+        let want = scenario(pack, "readback_tolerated")[0].0["driver"]["tolerance"].clone();
+        let done = mcp_write_of(pack, "readback_tolerated", &format!("mcp-tol-{pack}")).unwrap();
+        assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+        assert_eq!(done["kind"], "written", "{pack}");
+        assert_eq!(done["readback_tolerance"], want, "{pack}");
+    }
+}
+
+#[test]
+fn a_drift_refusal_in_the_live_write_is_a_tool_error_with_exit_code_4() {
+    let t = mcp_write_of("toyclone", "drift_refused", "mcp-drift").unwrap_err();
+    assert!(
+        t.contains("drift-detected") && t.contains("exit code 4"),
+        "{t}"
+    );
+    assert!(t.contains("offset 66"), "{t}");
+}
+
 #[test]
 fn at_most_16_plans_wait_and_the_17th_is_refused() {
     let backup = Dir::new("mcp-plans");

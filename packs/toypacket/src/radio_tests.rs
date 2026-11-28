@@ -523,6 +523,25 @@ fn a_write_installs_the_approved_image_after_a_backup_and_an_announce() {
 }
 
 #[test]
+fn a_commit_flips_and_rewrites_the_declared_bytes_only_when_asked_to() {
+    let (backup, new) = (base(), edited());
+    let mut m = write_image(approve(&backup, new.clone()).unwrap()).unwrap();
+    let mut r = radio(backup.clone())
+        .flip_at_commit(100, 0x05)
+        .rewrite_at_commit(120, 2);
+    let out = run_as::<TpGate>(&mut m, &mut r, GatePath::Write, &backup, 0);
+    assert_eq!(out.end(), &Action::Done(Outcome::Completed));
+    let mut want = new.clone();
+    want[100] ^= 0x05;
+    want[120] = want[120].wrapping_add(1);
+    want[121] = want[121].wrapping_add(1);
+    assert_eq!(r.image(), &want[..]);
+    // without the injections the radio installs the image as it is
+    let (_, plain) = write_run(backup.clone(), new.clone(), backup, 0);
+    assert_eq!(plain.image(), &new[..]);
+}
+
+#[test]
 fn a_changed_backup_ends_the_write_before_any_write_frame() {
     let backup = base();
     let mut other = backup.clone();

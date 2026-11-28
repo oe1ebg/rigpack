@@ -2708,3 +2708,146 @@ mod readback {
         assert!(TcGate::drift_machine(&expected_identity("TC1A").unwrap()).is_err());
     }
 }
+
+mod diagnostics {
+    //! The privileged read and the drift check of the made-up `TC1E` (P32), run against the fake radio with every sent
+    //! frame checked by the read-path gate with the diagnostics opt-in.
+
+    use rigpack_proto::{Action, DriverPack, Gate, GatePath, Identity, Machine, Outcome, Session};
+
+    use crate::driver::expected_identity;
+    use crate::fake_radio::FakeRadio;
+    use crate::gate::TcGate;
+    use crate::proto::IMAGE_LENGTH;
+
+    fn tc1e() -> Vec<u8> {
+        let mut b = vec![0u8; 1734];
+        b[..4].copy_from_slice(b"TCIM");
+        b[4..8].copy_from_slice(b"TC1E");
+        b[8..16].copy_from_slice(b"1.00    ");
+        b[300..304].copy_from_slice(&[1, 2, 3, 4]);
+        b
+    }
+
+    fn id() -> Identity {
+        expected_identity("TC1E").unwrap()
+    }
+
+    /// Run `m` against `radio`; every frame must pass the read-path gate (with the opt-in) and name its entry.
+    fn run(m: &mut dyn Machine, radio: &mut FakeRadio) -> (Action, Vec<String>) {
+        let bounds = [(IMAGE_LENGTH, 1734)];
+        let session = Session {
+            opt_ins: &["tc_diagnostics"],
+            target: Some("TC1E"),
+            bounds: &bounds,
+        };
+        let gate = Gate::<TcGate>::new(GatePath::Read, &session).unwrap();
+        let mut entries = Vec::new();
+        let mut actions = m.start(0);
+        loop {
+            let mut next = Vec::new();
+            for a in actions {
+                match a {
+                    Action::Send(f) => {
+                        let g = gate.check(&f).expect("the read-path gate admits the frame");
+                        assert_eq!(g.path(), GatePath::Read);
+                        entries.push(g.entry().to_string());
+                        next = match radio.answer(&f) {
+                            Some(answer) => m.feed(&answer, 1),
+                            None => m.tick(u64::MAX),
+                        };
+                    }
+                    end @ (Action::Done(_) | Action::Failed(_)) => return (end, entries),
+                    _ => {}
+                }
+            }
+            actions = next;
+        }
+    }
+
+    #[test]
+    fn the_privileged_read_sends_only_read_allowlist_frames_and_returns_the_secret_bytes() {
+        let mut radio = FakeRadio::new(tc1e());
+        let mut m = TcGate::privileged_read_machine(&id()).unwrap();
+        let (end, entries) = run(&mut *m, &mut radio);
+        let Action::Done(Outcome::Image(img)) = end else {
+            panic!("{end:?}");
+        };
+        assert_eq!(img, tc1e());
+        assert_eq!(entries[0], "rd_diagnostics");
+        assert!(entries[1..].iter().all(|e| e == "rd_block"));
+    }
+
+    #[test]
+    fn the_normal_read_returns_the_fill_in_the_secret_ranges() {
+        let mut radio = FakeRadio::new(tc1e());
+        let mut m = TcGate::read_machine(&id()).unwrap();
+        let mut actions = m.start(0);
+        loop {
+            let mut next = Vec::new();
+            for a in actions {
+                match a {
+                    Action::Send(f) => next = m.feed(&radio.answer(&f).unwrap(), 1),
+                    Action::Done(Outcome::Image(b)) => return assert_masked(&b),
+                    other @ Action::Failed(_) => panic!("{other:?}"),
+                    _ => {}
+                }
+            }
+            actions = next;
+        }
+    }
+
+    fn assert_masked(b: &[u8]) {
+        assert_eq!(b[300..304], [0xff; 4]);
+        let mut want = tc1e();
+        want[300..304].copy_from_slice(&[0xff; 4]);
+        assert_eq!(b, want.as_slice());
+    }
+
+    #[test]
+    fn the_drift_check_ends_with_equal_reads_when_the_radio_does_not_drift() {
+        let mut radio = FakeRadio::new(tc1e());
+        let ranges = TcGate::readback(&id())
+            .drift_check()
+            .unwrap()
+            .ranges
+            .clone();
+        let mut m = TcGate::drift_machine(&id()).unwrap();
+        let (end, entries) = run(&mut *m, &mut radio);
+        let Action::Done(Outcome::Image(b)) = end else {
+            panic!("{end:?}");
+        };
+        assert_eq!(b.len(), 16);
+        assert_eq!(b[..8], b[8..]);
+        assert_eq!(ranges[0].size, 8);
+        assert_eq!(
+            entries,
+            ["rd_diagnostics", "rd_block", "rd_diagnostics", "rd_block"]
+        );
+    }
+
+    #[test]
+    fn the_drift_check_returns_both_reads_when_the_radio_drifts_across_the_command() {
+        let mut radio = FakeRadio::new(tc1e()).drift_on_diagnostics(66, 0x01);
+        let mut m = TcGate::drift_machine(&id()).unwrap();
+        let (end, _) = run(&mut *m, &mut radio);
+        let Action::Done(Outcome::Image(b)) = end else {
+            panic!("{end:?}");
+        };
+        assert_eq!((b[2], b[10]), (0, 1));
+        // the count restarts when the line opens again
+        radio.reopen();
+        assert!(radio.answer(b"TCDIAG?\r\n").is_some());
+    }
+
+    #[test]
+    fn a_commit_flips_and_rewrites_the_declared_bytes_only_when_asked_to() {
+        let mut radio = FakeRadio::new(tc1e())
+            .flip_at_commit(120, 0x05)
+            .rewrite_at_commit(1698, 4);
+        assert!(radio.answer(b"TCEND\r\n").is_some());
+        assert_eq!(radio.image()[120], 0x05);
+        assert_eq!(radio.image()[1698..1702], [1; 4]);
+        assert_eq!(radio.image()[1702..1704], [0; 2]);
+    }
+}

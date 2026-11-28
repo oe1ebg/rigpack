@@ -138,15 +138,31 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 &format!("  a live write also needs: {}", missing.join(", ")),
             );
         }
-        Report::Written(w) => line(
-            call.out,
-            &format!(
-                "written and read back equal: model {}, {} blocks; backup {}",
-                w.identity.model,
-                w.blocks_written,
-                w.backup.display()
-            ),
-        ),
+        Report::Written(w) => {
+            line(
+                call.out,
+                &format!(
+                    "written and read back equal: model {}, {} blocks; backup {}",
+                    w.identity.model,
+                    w.blocks_written,
+                    w.backup.display()
+                ),
+            );
+            // P32: every declared mask and commit-rewritten range of the pack, with its count (0 included)
+            for t in &w.readback_tolerance {
+                line(
+                    call.out,
+                    &format!(
+                        "  read-back {} {} (offset {}, {} bytes): {} tolerated",
+                        t.kind.name(),
+                        t.key,
+                        t.offset,
+                        t.size,
+                        t.count
+                    ),
+                );
+            }
+        }
         Report::Unchanged(u) => line(
             call.out,
             &format!(

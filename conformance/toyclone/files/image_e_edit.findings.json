@@ -1,0 +1,18 @@
+{
+ "base": "image_e_edit",
+ "case": "image_e_edit",
+ "findings": [
+  {
+   "code": "unverified-model",
+   "message": "model code is not verified",
+   "offset": 4,
+   "region": "tc_image",
+   "rule": "model_status",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

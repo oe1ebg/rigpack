@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use rigpack_codec::format::walker::Codec;
 use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, Spec};
 
+pub mod diag;
 mod digits;
 pub mod driver;
 pub mod fake_radio;

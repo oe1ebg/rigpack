@@ -190,6 +190,28 @@ impl DriverPack for TcGate {
         protocol().readback().for_model(&identity.model)
     }
 
+    fn privileged_read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        let view = protocol().readback().for_model(&identity.model);
+        match view.secret_view() {
+            Some(_) => crate::diag::privileged_read().map(|m| Box::new(m) as _),
+            None => Err(ProtoError::Spec {
+                step: "readback".to_string(),
+                message: format!("the model {:?} has no secret view", identity.model),
+            }),
+        }
+    }
+
+    fn drift_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        let check = protocol().readback().for_model(&identity.model);
+        match check.drift_check() {
+            Some(c) => crate::diag::drift(&c.ranges),
+            None => Err(ProtoError::Spec {
+                step: "readback".to_string(),
+                message: format!("the model {:?} has no drift check", identity.model),
+            }),
+        }
+    }
+
     fn radio_started_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         clone_read_radio_started().map(|m| Box::new(m) as _)
     }

@@ -72,6 +72,8 @@ fn every_packet_driver_transcript_validates_and_names_its_scenario() {
             "grown_read_over_max",
             "maintenance_identity",
             "read_back_mismatch",
+            "readback_outside_range",
+            "readback_tolerated",
             "reconnect_then_read_back",
             "success"
         ]
@@ -153,6 +155,11 @@ fn replay(
         let e = result.as_ref().unwrap_err().to_string();
         assert!(e.contains(&format!("{at:#06x}")), "{name}: {e}");
     }
+    // P32: a written report lists every declared entry with the recorded count
+    if let (Ok(Report::Written(w)), Some(want)) = (&result, first.get("tolerance")) {
+        let json = rigpack_io::report::tolerance_json(&w.readback_tolerance);
+        assert_eq!(&json, want, "{name}");
+    }
     (result, opener, clock, live)
 }
 
@@ -196,6 +203,23 @@ fn reconnect_then_read_back() {
     assert_eq!(opener.attempts(), 5);
     assert_eq!(clock.nonzero, 3 * 100);
     assert!(clock.total >= clock.nonzero);
+}
+
+#[test]
+fn readback_tolerated() {
+    let (result, opener, ..) = replay("readback_tolerated");
+    let Ok(Report::Written(w)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(opener.attempts(), 3);
+    let counts: Vec<usize> = w.readback_tolerance.iter().map(|t| t.count).collect();
+    assert_eq!(counts, [2, 2, 0]);
+}
+
+#[test]
+fn readback_outside_range() {
+    let (_, opener, ..) = replay("readback_outside_range");
+    assert_eq!(opener.attempts(), 3);
 }
 
 #[test]

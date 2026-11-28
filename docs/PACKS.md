@@ -849,6 +849,25 @@ Driver step 5 compares the model in two parts. Equal models pass. Two models tha
 
 toyclone declares, with made-up values marked `[?]`, the model `TC1D` (layout a, size 1734, as `TC1A`), the fields `output_stage` and `front_panel` and exactly one pair, `TC1A`/`TC1D`. A confirmed variant write passes step 5, saves the backup and is then refused by the unchanged image policy (`policy-refused`) before any write-path frame; the complete confirmed write with its read-back is proven in the driver unit tier.
 
+### Read-back refinements (schema 0.3.13, capability P32)
+
+A protocol dictionary may declare one optional `readback` object (ADR 0032 approval (c)), checked once by the Rust loader of `rigpack-proto`. Every entry has a `key`, the `models` it applies to (the declaration is scoped by model), a `doc`, an `evidence` mark and a `source`:
+
+- `masks`: a per-bit mask. `offset` is the image offset of the first mask byte, `mask` has one mask byte per covered byte; a set bit may differ in the read-back.
+- `rewritten`: a commit-rewritten range (`offset`, `size`) whose bytes the radio may rewrite at commit.
+- `secret_views`: secret `ranges` that the normal read returns as the byte `fill`, and a privileged read made of the read-only `opt_in` and the `entries` (ids of `read_allowlist`) it sends; the privileged read returns the ranges in full.
+- `drift_checks`: `ranges` that a read-path session reads, then the read-only `opt_in` command (`entry`, a `read_allowlist` id) is sent, then the ranges are read again.
+
+The loader refuses, naming the entry: a repeated key, a size of 0, a mask that is empty or all zero, overlapping masks or rewritten ranges, an opt-in that does not exist or is not read-path only, an entry that is not in the `read_allowlist` (an entry of the `write_set` included) and a drift range that overlaps a secret range. A pack's declared masks and ranges must not overlap the volatile ranges (F23) of the layout of any model they name; each toy pack has a unit test for that.
+
+`DriverPack` gets three items, all compiled in, none by default: `readback(identity)` (masks, rewritten ranges, the secret view and the drift check of the identity's model, empty by default), `privileged_read_machine(identity)` (a pack error by default) and `drift_machine(identity)` (a pack error by default). No file, environment variable, option, MCP argument or binding parameter can add, widen or switch off a declaration.
+
+The driver's read-back compare first leaves out the volatile ranges. It then tolerates a differing byte only inside a rewritten range, or inside a mask when every differing bit is a set bit of its mask byte; any other difference ends with `readback-mismatch` (exit 3), and a secret range is compared, never tolerated. Each tolerated byte is counted per declared entry. A written report carries `readback_tolerance`: every declared mask and rewritten range, masks first, each in declaration order, with `kind` (`mask` or `commit-rewritten`), `key`, `offset`, `size` and `count` (0 included). Volatile ranges never appear; the dry-run and unchanged reports do not carry the list. The CLI prints each entry with its count under the report line.
+
+For a model with a secret view the read, the backup and the read-back run the pack's privileged read behind the read-path gate with the view's opt-in enabled. For a model with a drift check a live write runs a read-path `drift-check` session after the backup and before the write session; two different reads end the run with `drift-detected` (exit code 4, a refusal: the first differing offset and both bytes), with no write session and no write-path frame. A dry run lists the `drift-check` session with its block counts.
+
+toyclone declares, with made-up values marked `[?]`: for `TC1A` the mask `tc_status_bits` (offset 120, bytes `0x0F 0x80`) and the rewritten ranges `tc_commit_stamp` (1698, 4) and `tc_commit_spare` (1702, 2, which the toy radio never rewrites); for the model `TC1E` (layout a, read only) the secret view `tc_secret_keys` (300, 4 bytes, fill `0xFF`, opt-in `tc_diagnostics`, entry `rd_diagnostics`) and the drift check `tc_drift_probe` (64, 8 bytes, the same opt-in and entry). toypacket declares the mask `tp_status_bits` (100) and the rewritten ranges `tp_commit_stamp` (120, 4) and `tp_commit_spare` (124, 2) for its three models. The fake radios rewrite and flip the declared bytes at commit (`flip_at_commit`, `rewrite_at_commit`), and the toyclone fake drifts across the second diagnostics request of a line (`drift_on_diagnostics`). The driver scenarios `readback_tolerated`, `readback_outside_mask`, `readback_outside_range` and `drift_refused` (toyclone) and `readback_tolerated` and `readback_outside_range` (toypacket) record the expected result and, for the tolerated one, the tolerance counts in the `driver` block.
+
 ## 11. The toypacket pack: run-time tables and a sealed container
 
 `packs/toypacket` (crate `rigpack-pack-toypacket`, made-up radio TP-1) is the second reference pack. This part has the
