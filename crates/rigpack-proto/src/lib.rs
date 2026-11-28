@@ -18,6 +18,7 @@
 //!   acknowledges each data frame.
 //! * [`generation`]: protocol generations chosen from the firmware, the minimum firmware and the variant query of the
 //!   identify exchange (schema 0.3.11).
+//! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
@@ -64,6 +65,7 @@ pub mod purge;
 pub mod radio_clone;
 pub mod timing;
 pub mod usb_settings;
+pub mod variant;
 pub mod write_policy;
 
 #[cfg(test)]
@@ -94,6 +96,7 @@ pub use purge::{PurgeDecl, ResetDecl};
 pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
+pub use variant::{PlannedVariant, VariantPair, VariantSet};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 
 #[cfg(test)]

@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rigpack_proto::{Failure, GatePath, Identity, PolicyRefusal, ProtoError, Reason, Refusal};
+use rigpack_proto::{
+    Failure, GatePath, Identity, PlannedVariant, PolicyRefusal, ProtoError, Reason, Refusal,
+};
 use rigpack_spec::schema::{schema, validate_def};
 use serde_json::{json, Value};
 
@@ -55,9 +57,17 @@ fn every_kind_follows_its_definition() {
         ],
         missing: vec!["live flag", "backup directory"],
         partial_write: true,
+        variants: vec![PlannedVariant {
+            model: "B".into(),
+            fields: vec!["f".into(), "g".into()],
+        }],
+        variant_confirmed: true,
     };
     let j = report_json(&Report::DryRun(plan));
     assert_eq!(j["kind"], "dry-run");
+    assert_eq!(j["variants"][0]["model"], "B");
+    assert_eq!(j["variants"][0]["fields"], json!(["f", "g"]));
+    assert_eq!(j["variant_confirmed"], true);
     ok("dry_run", &j);
     ok("report", &j);
 
@@ -188,6 +198,11 @@ fn every_variant() -> Vec<DriverError> {
             radio: "a".into(),
             image: "b".into(),
         },
+        DriverError::VariantConfirmationRequired {
+            radio: "a".into(),
+            image: "b".into(),
+            fields: vec!["f".into(), "g".into()],
+        },
         DriverError::FirmwareMismatch {
             radio: "1".into(),
             image: "2".into(),
@@ -265,6 +280,7 @@ fn every_variant_is_listed() {
             | DriverError::MachineFailed { .. }
             | DriverError::GateRefused { .. }
             | DriverError::ModelMismatch { .. }
+            | DriverError::VariantConfirmationRequired { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
             | DriverError::SizeMismatch { .. }

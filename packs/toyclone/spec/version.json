@@ -20,6 +20,11 @@
    "code": "TC1C",
    "name": "TC-1 extended, newer",
    "verified": false
+  },
+  {
+   "code": "TC1D",
+   "name": "TC-1 small, variant",
+   "verified": false
   }
  ]
 }

@@ -296,7 +296,7 @@ def with_usb(tree, edit=lambda u: None):
 
 def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.11'
+    assert doc['schema_version'] == '0.3.12'
     purged = [q for q in doc['sequences'] if 'purge' in q]
     assert [q['key'] for q in purged] == ['clone_read_purge']
     assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.11' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.12' in x
                for x in problems_of(tree))
 
 
@@ -577,7 +577,7 @@ def edit_packet(tree, fn):
 
 def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.11' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '0.3.12' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 

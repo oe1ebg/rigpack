@@ -167,6 +167,17 @@ pub enum DriverError {
         /// The model of the image.
         image: String,
     },
+    /// The radio's model and the image's model form a pair the pack declares as variants of each other (schema
+    /// 0.3.12, P34, ADR 0027), and the operator did not confirm that difference for this write.
+    #[error("variant-confirmation-required: the radio holds model {radio}, the image is for model {image}; the models differ only in {}, and this write needs the explicit variant confirmation", fields.join(", "))]
+    VariantConfirmationRequired {
+        /// The model of the backup.
+        radio: String,
+        /// The model of the image.
+        image: String,
+        /// The variant fields the two models differ in.
+        fields: Vec<String>,
+    },
     /// The radio's backup has another firmware.
     #[error("firmware-mismatch: the radio has firmware {radio}, the image firmware {image}")]
     FirmwareMismatch {
@@ -327,6 +338,7 @@ impl DriverError {
             DriverError::MachineFailed { .. } => "machine-failed",
             DriverError::GateRefused { .. } => "gate-refused",
             DriverError::ModelMismatch { .. } => "model-mismatch",
+            DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
             DriverError::FirmwareMismatch { .. } => "firmware-mismatch",
             DriverError::FirmwareBelowMinimum { .. } => "firmware-below-minimum",
             DriverError::SizeMismatch { .. } => "size-mismatch",

@@ -58,7 +58,7 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
-VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P27, P28, P29, P35, P36 and P37 covered; '
+VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P27, P28, P29, P34, P35, P36 and P37 covered; '
                  '10 rows added by the K2 oracle check are planned')
 
 
@@ -108,7 +108,7 @@ def _capability_shape_errors(caps, spec):
                 planned += 1
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 7:
+    if planned != 6:
         errors.append(('planned count', planned))
     return errors
 
@@ -379,18 +379,20 @@ def test_packs_doc_does_not_claim_the_whole_capability_matrix():
     assert 'names its planned pack feature' in section
 
 
-def test_adr_0026_and_0027_are_proposed_and_shaped():
-    for name, title in (('0026-request-driven-write.md', '# 0026. Request-driven write'),
-                        ('0027-soft-model-mismatch.md', '# 0027. Soft model mismatch')):
+def test_adr_0026_and_0027_are_shaped_0027_accepted():
+    for name, title, status in (('0026-request-driven-write.md', '# 0026. Request-driven write', 'proposed'),
+                                ('0027-soft-model-mismatch.md', '# 0027. Soft model mismatch',
+                                 'accepted (owner, 2026-11-28)')):
         adr = read('docs/adr/' + name)
         lines = adr.split('\n')
-        assert lines[0] == title and lines[2] == '**Status:** proposed' and lines[3] == '**Date:** 2026-11-25'
+        assert lines[0] == title and lines[2] == '**Status:** ' + status and lines[3] == '**Date:** 2026-11-25'
         for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
             assert _adr_sections(adr).count(heading) == 1, (name, heading)
     index = read('docs/adr/README.md').splitlines()
-    for number, name, title in (('0026', '0026-request-driven-write.md', 'Request-driven write'),
-                                ('0027', '0027-soft-model-mismatch.md', 'Soft model mismatch')):
-        assert '| [%s](%s) | %s | proposed | 2026-11-25 |' % (number, name, title) in index
+    for number, name, title, status in (('0026', '0026-request-driven-write.md', 'Request-driven write', 'proposed'),
+                                        ('0027', '0027-soft-model-mismatch.md', 'Soft model mismatch',
+                                         'accepted (owner, 2026-11-28)')):
+        assert '| [%s](%s) | %s | %s | 2026-11-25 |' % (number, name, title, status) in index
 
 
 def test_adr_0026_names_both_options_and_the_invariants():
@@ -416,7 +418,11 @@ def test_adr_0027_names_three_options_and_quotes_invariant_6():
     assert decision.lstrip().startswith('Option 2')
     inv6 = next(line for line in read('docs/SAFETY.md').splitlines() if line.startswith('6. '))
     sentence = 'The driver refuses to write on a model, image-size or firmware mismatch with the file.'
-    assert sentence in inv6 and sentence in norm_adr
+    assert sentence in norm_adr
+    assert inv6 == ('6. **Refusal on mismatch.** The driver refuses to write on an image-size or firmware mismatch '
+                    'with the file, and on a model mismatch unless the models differ only in variant fields that '
+                    'the compiled-in pack declares and the operator confirmed that difference explicitly for this '
+                    'write.')
     for code in ('model-mismatch', 'firmware-mismatch', 'size-mismatch', 'backup-unknown'):
         assert code in adr, code
     assert 'step 5' in norm_adr.lower()
@@ -424,11 +430,12 @@ def test_adr_0027_names_three_options_and_quotes_invariant_6():
     assert 'stay hard refusals' in norm_adr and 'compile-time pack data only' in norm_adr
 
 
-def test_capability_rows_p26_and_p34_link_their_adrs_and_stay_planned():
+def test_capability_rows_p26_and_p34_link_their_adrs_p34_covered():
     caps = read('docs/CAPABILITIES.md').splitlines()
     for row_id, name in (('P26', 'adr/0026-request-driven-write.md'), ('P34', 'adr/0027-soft-model-mismatch.md')):
         row = next(line for line in caps if line.startswith('| %s |' % row_id))
-        assert name in row and row.endswith('| planned |') and 'needs an ADR' not in row
+        status = '| planned |' if row_id == 'P26' else '| covered |'
+        assert name in row and row.endswith(status) and 'needs an ADR' not in row
         assert (ROOT / 'docs' / name).is_file()
 
 

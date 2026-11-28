@@ -101,6 +101,8 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "size_mismatch",
             "success",
             "unchanged",
+            "variant_confirmed",
+            "variant_unconfirmed",
             "volatile_difference"
         ]
     );
@@ -137,7 +139,8 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 reconnect_attempts: 3,
                 reconnect_delay_ms: 100,
                 all_blocks: first["all_blocks"] == true,
-            });
+            })
+            .confirm_variant(first["confirm_variant"] == true);
             let mut clock = Counted(0);
             let result = driver.write(image.clone(), &mut opener, &mut clock);
             let got = match &result {

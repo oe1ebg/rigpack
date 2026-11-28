@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.11",
+ "schema_version": "0.3.12",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1349,5 +1349,42 @@
    "capture"
   ],
   "doc": "Made up. A radio that identifies as TC1B is asked TCVAR?; the error reply TCVAR ERR 7 means it is the sub-model TC1C, the normal answer TCVAR OK keeps TC1B."
+ },
+ "variant_set": {
+  "fields": [
+   {
+    "key": "output_stage",
+    "doc": "Made up. The radio variant has another output stage; the image layout and size are the same.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   {
+    "key": "front_panel",
+    "doc": "Made up. The radio variant has another front panel; the image layout and size are the same.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "pairs": [
+   {
+    "models": [
+     "TC1A",
+     "TC1D"
+    ],
+    "fields": [
+     "output_stage",
+     "front_panel"
+    ],
+    "doc": "Made up. TC1D is a variant of TC1A in layout a: the same image layout and size, a different output stage and front panel.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ]
  }
 }

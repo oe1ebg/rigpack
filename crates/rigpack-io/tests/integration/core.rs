@@ -21,6 +21,7 @@
 //! | `gate-refused` | `src/tests/driver.rs` | `a_refused_read_frame_ends_the_run_and_its_batch_sends_nothing` |
 //! | `configure-rate` | `tests/integration/rate.rs` | `a_configure_with_an_undeclared_rate_after_an_admitted_request_ends_with_configure_rate` |
 //! | `model-mismatch` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
+//! | `variant-confirmation-required` | `src/tests/variant.rs` | `an_unconfirmed_variant_write_names_both_models_and_the_fields_and_sends_no_write_frame` |
 //! | `firmware-mismatch` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
 //! | `firmware-below-minimum` | `src/tests/generation.rs` | `a_firmware_below_the_minimum_is_refused_at_each_point_before_any_write_path_frame` |
 //! | `size-mismatch` | `src/tests/driver.rs` | `the_backup_identity_must_match_the_image` |
@@ -68,6 +69,11 @@ struct Scenario {
 impl Scenario {
     fn meta(&self) -> &Value {
         &self.files[0]["driver"]
+    }
+
+    /// The write carries the explicit confirmation of a variant difference (the scenario's metadata records it).
+    fn confirm_variant(&self) -> bool {
+        self.meta()["confirm_variant"] == true
     }
 
     fn expect(&self) -> &str {
@@ -220,7 +226,9 @@ fn through_the_pump(s: &Scenario) -> Run {
             found_json,
         ),
         Op::Write => outcome(
-            &Driver::<TcGate>::new(options).write(s.image(), &mut stream, &mut clock),
+            &Driver::<TcGate>::new(options)
+                .confirm_variant(s.confirm_variant())
+                .write(s.image(), &mut stream, &mut clock),
             &dir,
             report_json,
         ),
@@ -475,7 +483,11 @@ fn through_the_core(s: &Scenario) -> Run {
             found_json,
         ),
         Op::Write => outcome(
-            &feeder.drive(step::write::<TcGate>(&options, s.image())),
+            &feeder.drive(step::write_variant::<TcGate>(
+                &options,
+                s.confirm_variant(),
+                s.image(),
+            )),
             &dir,
             report_json,
         ),
@@ -525,14 +537,14 @@ fn matches_expect(s: &Scenario, run: &Run) -> bool {
 fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
     let all = scenarios();
     let count = |pack: &str| all.iter().filter(|s| s.pack == pack).count();
-    assert_eq!((count("toyclone"), count("toypacket")), (15, 9));
+    assert_eq!((count("toyclone"), count("toypacket")), (17, 9));
     let files = |pack: &str| -> usize {
         all.iter()
             .filter(|s| s.pack == pack)
             .map(|s| s.files.len())
             .sum()
     };
-    assert_eq!((files("toyclone"), files("toypacket")), (36, 18));
+    assert_eq!((files("toyclone"), files("toypacket")), (38, 18));
     // the manifest is the list: its driver files are exactly the ones the scenarios hold
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
@@ -545,7 +557,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 36 + 18);
+    assert_eq!(listed, 38 + 18);
 }
 
 #[test]
@@ -570,7 +582,7 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
             replayed.1 += 1;
         }
     }
-    assert_eq!(replayed, (15, 9), "a skipped scenario fails the test");
+    assert_eq!(replayed, (17, 9), "a skipped scenario fails the test");
 }
 
 #[test]
@@ -628,6 +640,7 @@ fn every_rule_code_maps_to_a_passing_test_that_exists() {
             "gate-refused",
             "configure-rate",
             "model-mismatch",
+            "variant-confirmation-required",
             "firmware-mismatch",
             "firmware-below-minimum",
             "size-mismatch",

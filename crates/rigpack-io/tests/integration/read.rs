@@ -50,7 +50,15 @@ fn backups(pack: &str) -> BTreeMap<String, (Value, Vec<u8>, String)> {
 
 /// What a read of the scenario's radio ends with: the write's checks on model and size stay, the firmware is not
 /// compared, and every later step of a write is not part of a read.
-fn read_expect(write_expect: &str) -> &str {
+fn read_expect<'a>(doc: &Value, write_expect: &'a str) -> &'a str {
+    // the confirmation of a variant difference applies to a write only: a read of such a radio is a model mismatch
+    if doc["driver"]["scenario"]
+        .as_str()
+        .unwrap()
+        .starts_with("variant_")
+    {
+        return "model-mismatch";
+    }
     match write_expect {
         "model-mismatch" | "size-mismatch" | "backup-unknown" | "machine-failed" => write_expect,
         _ => "ok",
@@ -121,7 +129,7 @@ fn every_toyclone_backup_transcript_reads_through_the_read_entry_in_every_delive
     );
     for (name, (doc, image, expect)) in all {
         let expected = TcGate::identity(&image).unwrap();
-        let want = read_expect(&expect);
+        let want = read_expect(&doc, &expect);
         for delivery in [Delivery::AsRecorded, Delivery::ByByte, Delivery::Chunks(7)] {
             let what = format!("{name} {delivery:?}");
             let dir = temp_dir(&name);
@@ -169,7 +177,13 @@ fn every_toypacket_backup_transcript_reads_through_the_packet_read_entry() {
             &mut opener,
             &mut Counted(0),
         );
-        check::<TpGate>(&name, "toypacket", &expected, &result, read_expect(&expect));
+        check::<TpGate>(
+            &name,
+            "toypacket",
+            &expected,
+            &result,
+            read_expect(&doc, &expect),
+        );
         assert_eq!(opener.attempts(), 1, "{name}: opened once");
         let fake = opener.links()[0].borrow();
         assert!(

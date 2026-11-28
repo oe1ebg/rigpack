@@ -31,7 +31,7 @@ use crate::api::BindError;
 type Expected = fn(&str) -> Option<Identity>;
 type IdentifyFn = fn() -> Core<'static, Identity>;
 type ReadFn = fn(&DriverOptions, &Identity, ReadMode) -> Core<'static, ReadImage>;
-type WriteFn = fn(&DriverOptions, Vec<u8>) -> Core<'static, Report>;
+type WriteFn = fn(&DriverOptions, bool, Vec<u8>) -> Core<'static, Report>;
 /// The gate verdicts of `command_describe`: `(read, write)`, the shared glue of `rigpack_io::explain`.
 type DescribeFn = fn(&[u8]) -> Result<(Value, Value), String>;
 
@@ -59,15 +59,20 @@ fn read_packets_of<P: DriverPack + 'static>(
     rigpack_io::driver::step::read_packets_with::<P>(o, i, m)
 }
 
-fn write_of<P: DriverPack + 'static>(o: &DriverOptions, image: Vec<u8>) -> Core<'static, Report> {
-    rigpack_io::driver::step::write::<P>(o, image)
+fn write_of<P: DriverPack + 'static>(
+    o: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    rigpack_io::driver::step::write_variant::<P>(o, variant_confirmed, image)
 }
 
 fn write_packets_of<P: DriverPack + 'static>(
     o: &DriverOptions,
+    variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    rigpack_io::driver::step::write_packets::<P>(o, image)
+    rigpack_io::driver::step::write_packets_variant::<P>(o, variant_confirmed, image)
 }
 
 /// One radio of a product. There is no other constructor than [`RadioEntry::of`].
@@ -416,9 +421,32 @@ impl RadioSession {
         backup_dir: Option<&str>,
         all_blocks: bool,
     ) -> Result<RadioSession, BindError> {
-        Self::write_in(&REGISTRY, radio, image, live, backup_dir, all_blocks)
+        Self::write_confirming(radio, image, live, backup_dir, all_blocks, false)
     }
 
+    /// [`RadioSession::write`] with the per-write confirmation of a variant difference (P34, ADR 0027): `true` only
+    /// for the boolean true (the caller decides that). It lets a model pair the pack declares pass step 5 of this
+    /// write and nothing else.
+    pub fn write_confirming(
+        radio: &str,
+        image: Vec<u8>,
+        live: bool,
+        backup_dir: Option<&str>,
+        all_blocks: bool,
+        variant_confirmed: bool,
+    ) -> Result<RadioSession, BindError> {
+        Self::write_in_confirming(
+            &REGISTRY,
+            radio,
+            image,
+            live,
+            backup_dir,
+            all_blocks,
+            variant_confirmed,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn write_in(
         cell: &OnceLock<Registry>,
         radio: &str,
@@ -426,6 +454,18 @@ impl RadioSession {
         live: bool,
         backup_dir: Option<&str>,
         all_blocks: bool,
+    ) -> Result<RadioSession, BindError> {
+        Self::write_in_confirming(cell, radio, image, live, backup_dir, all_blocks, false)
+    }
+
+    pub(crate) fn write_in_confirming(
+        cell: &OnceLock<Registry>,
+        radio: &str,
+        image: Vec<u8>,
+        live: bool,
+        backup_dir: Option<&str>,
+        all_blocks: bool,
+        variant_confirmed: bool,
     ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
         let options = DriverOptions {
@@ -435,8 +475,8 @@ impl RadioSession {
             ..DriverOptions::default()
         };
         let core = match e.link()? {
-            Link::Stream(_) => (e.write)(&options, image),
-            Link::Packet(_) => (e.write_packets)(&options, image),
+            Link::Stream(_) => (e.write)(&options, variant_confirmed, image),
+            Link::Packet(_) => (e.write_packets)(&options, variant_confirmed, image),
         };
         Ok(RadioSession {
             run: Some(Run::Write(core)),

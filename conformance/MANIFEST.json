@@ -421,6 +421,14 @@
    "sha256": "df1fe8358192ea4bb6a2938d77801b851d689de59be3eea1adff9809902eb9e9",
    "size": 5170
   },
+  "toyclone/driver/variant_confirmed/01-backup.json": {
+   "sha256": "c1ab83613b2f8338d21956273f560145c8c88374fd950b07218b919a94e7758c",
+   "size": 5376
+  },
+  "toyclone/driver/variant_unconfirmed/01-backup.json": {
+   "sha256": "3ea6834499552e39dff5d9040aa93a8cf1a14c7457e64e19861dbdb67055dafd",
+   "size": 5297
+  },
   "toyclone/driver/volatile_difference/01-backup.json": {
    "sha256": "adce355a7851da6cd4abde4c1b743a2359565325c2d69feac883b7689a7bd604",
    "size": 5146
@@ -810,7 +818,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "8500f49f009248cf15f1ddeab967553749a1cfcd3417dface99da6430ea4d4e9",
+   "sha256": "c8a3b40b3e8b45da318bea9f56c088e6e5d1e207071a72d61d07f4012b33cb9d",
    "size": 1779
   },
   "toyclone/normalisation/step_above.json": {
@@ -1854,7 +1862,7 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "761aacded91602880036b7920d30d84a86266c0bb9c97f559259eb4562835c48",
+   "sha256": "59277af35f6fe0155a5b4c0751be1adf0f693371690a87bb182528bf0e233c91",
    "size": 1782
   },
   "toypacket/ports/link_settings_unknown_pack.json": {

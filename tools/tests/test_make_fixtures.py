@@ -342,6 +342,8 @@ DRIVER_EXPECT = {
     'partial_read_back_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'all_blocks': ('ok', ['backup', 'write', 'read-back']),
     'unchanged': ('unchanged', ['backup']),
+    'variant_unconfirmed': ('variant-confirmation-required', ['backup']),
+    'variant_confirmed': ('policy-refused', ['backup']),
     'rate_search_found': ('ok', ['probe', 'probe', 'probe']),
     'rate_search_none': ('rate-not-found', ['probe', 'probe', 'probe']),
     'rate_change': ('ok', ['backup', 'write', 'read-back']),
@@ -404,6 +406,22 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
                 # a line control first, then the ident
                 assert d['events'][0] == {'control': mf.DRIVER_LINE}
                 assert d['events'][1] == {'send': mf.IDENT_REQ.hex()}
+
+
+def test_the_variant_scenarios_record_the_declared_variant_model_and_the_confirmation(files):
+    docs = driver_docs(files)
+    for scenario in ('variant_unconfirmed', 'variant_confirmed'):
+        (name, d), = docs[scenario]
+        assert name == '01-backup.json' and d['driver']['image'] == 'toyclone/files/image_a_edit.tcimg'
+        # the radio holds the base image with the variant model code TC1D
+        got = blocks_of(d['events'])
+        assert got[4:8] == b'TC1D' and got[8:16] == b'1.01    '
+        # only the confirmed scenario records the confirmation
+        assert ('confirm_variant' in d['driver']) == (scenario == 'variant_confirmed')
+        assert d['driver'].get('confirm_variant', True) is True
+    for scenario, sessions in docs.items():
+        if scenario not in ('variant_unconfirmed', 'variant_confirmed'):
+            assert all('confirm_variant' not in d['driver'] for _, d in sessions), scenario
 
 
 def test_every_driver_transcript_follows_the_transcript_schema(files):
@@ -578,7 +596,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 36
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 38
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)

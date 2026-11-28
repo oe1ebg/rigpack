@@ -29,7 +29,8 @@ SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GR
 READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE and first_session(*c)["image"]]
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
-EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4}
+EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4,
+        "variant-confirmation-required": 4, "policy-refused": 4}
 
 
 def feed(pack, scenario):
@@ -56,7 +57,8 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     image = CORPUS / meta["image"]
     backup = tmp_path / "bk"
     backup.mkdir()
-    args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")), **feed(pack, name))
+    args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")),
+                confirm_variant=bool(meta.get("confirm_variant")), **feed(pack, name))
     if pack == "toyclone":
         args["port"] = "fake-port"
     expect = meta["expect"]
@@ -133,3 +135,40 @@ def test_the_shell_does_not_search_or_change_a_rate(name, tmp_path):
         )
     assert e.value.exit_code == 1
     assert e.value.opens == 1
+
+
+def variant_write(tmp_path, scenario, **extra):
+    meta = first_session("toyclone", scenario)
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    args = dict(live=True, backup_dir=str(backup), port="fake-port", **feed("toyclone", scenario), **extra)
+    return CORPUS / meta["image"], args, backup
+
+
+def test_the_variant_scenario_is_refused_without_the_confirmation(tmp_path):
+    image, args, backup = variant_write(tmp_path, "variant_unconfirmed")
+    for extra in ({}, {"confirm_variant": False}):
+        with pytest.raises(rk.DriverError) as e:
+            fake.write(str(image), **args, **extra)
+        assert e.value.code == "variant-confirmation-required"
+        assert e.value.exit_code == 4
+        assert "TC1A" in str(e.value) and "TC1D" in str(e.value)
+        assert not list(backup.iterdir())
+
+
+def test_the_confirmed_variant_scenario_passes_step_5_saves_the_backup_and_ends_with_policy_refused(tmp_path):
+    image, args, backup = variant_write(tmp_path, "variant_unconfirmed", confirm_variant=True)
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), **args)
+    assert e.value.code == "policy-refused"
+    assert len(list(backup.iterdir())) == 2
+
+
+def test_the_dry_run_reports_the_variants_and_the_confirmation(tmp_path):
+    image, args, _ = variant_write(tmp_path, "variant_unconfirmed")
+    for confirmed in (False, True):
+        result, opens, sent = fake.write(str(image), port="fake-port", confirm_variant=confirmed, **feed("toyclone", "variant_unconfirmed"))
+        assert result["kind"] == "dry-run" and opens == 0 and not sent
+        assert result["variants"] == [{"model": "TC1D", "fields": ["output_stage", "front_panel"]}]
+        assert result["variant_confirmed"] is confirmed
+        validate("machine_results.schema.json#/$defs/dry_run", result)

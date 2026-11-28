@@ -56,12 +56,14 @@ type IdentifyPacketsFn =
     fn(&mut dyn PacketOpener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
 type WriteFn = fn(
     DriverOptions,
+    bool,
     Vec<u8>,
     &mut dyn Opener,
     &mut dyn Clock,
 ) -> std::result::Result<Report, DriverError>;
 type WritePacketsFn = fn(
     DriverOptions,
+    bool,
     Vec<u8>,
     &mut dyn PacketOpener,
     &mut dyn Clock,
@@ -108,20 +110,26 @@ fn identify_packets_of<P: DriverPack + 'static>(
 
 fn write_of<P: DriverPack + 'static>(
     o: DriverOptions,
+    variant_confirmed: bool,
     image: Vec<u8>,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
 ) -> std::result::Result<Report, DriverError> {
-    Driver::<P>::new(o).write(image, op, c)
+    Driver::<P>::new(o)
+        .confirm_variant(variant_confirmed)
+        .write(image, op, c)
 }
 
 fn write_packets_of<P: DriverPack + 'static>(
     o: DriverOptions,
+    variant_confirmed: bool,
     image: Vec<u8>,
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
 ) -> std::result::Result<Report, DriverError> {
-    Driver::<P>::new(o).write_packets(image, op, c)
+    Driver::<P>::new(o)
+        .confirm_variant(variant_confirmed)
+        .write_packets(image, op, c)
 }
 
 /// The verdict of the pack gate of `path` for `identity` on `frame`: the admitting entry, or the refusal.
@@ -736,12 +744,15 @@ impl Opened {
         &mut self,
         entry: &RadioEntry,
         options: DriverOptions,
+        variant_confirmed: bool,
         image: Vec<u8>,
         clock: &mut dyn Clock,
     ) -> std::result::Result<Report, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.write)(options, image, &mut **o, clock),
-            Opened::Packet(o) => (entry.write_packets)(options, image, &mut **o, clock),
+            Opened::Stream(o) => (entry.write)(options, variant_confirmed, image, &mut **o, clock),
+            Opened::Packet(o) => {
+                (entry.write_packets)(options, variant_confirmed, image, &mut **o, clock)
+            }
         }
     }
 }

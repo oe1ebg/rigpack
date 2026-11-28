@@ -557,7 +557,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.11");
+        assert_eq!(spec["schema_version"], "0.3.12");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -1213,7 +1213,12 @@ mod driver_pack {
 
     #[test]
     fn the_identity_is_model_firmware_and_layout_size() {
-        let want = [(b"TC1A", 1734), (b"TC1B", 3334), (b"TC1C", 3334)];
+        let want = [
+            (b"TC1A", 1734),
+            (b"TC1B", 3334),
+            (b"TC1C", 3334),
+            (b"TC1D", 1734),
+        ];
         for (model, size) in want {
             let i = identity(&blank(model)).unwrap();
             assert_eq!(i.model.as_bytes(), model);
@@ -2578,5 +2583,68 @@ mod generation {
         };
         let err = TcGate::read_machine(&low).err().unwrap();
         assert!(err.to_string().contains("below the minimum"), "{err}");
+    }
+}
+
+mod variants {
+    //! The declared variant pair of the toy protocol (schema 0.3.12, P34): one pair, made up, evidence `[?]`.
+
+    use rigpack_proto::{DriverPack, VariantSet};
+
+    use crate::driver::{expected_identity, identity};
+    use crate::gate::TcGate;
+    use crate::proto::protocol;
+    use crate::toyclone_spec;
+
+    #[test]
+    fn the_pack_declares_exactly_the_one_pair_with_its_fields() {
+        let set = TcGate::variants();
+        assert_eq!(set.pairs().len(), 1);
+        assert_eq!(set.fields(), ["output_stage", "front_panel"]);
+        assert_eq!(
+            set.pair_fields("TC1D", "TC1A").unwrap(),
+            ["output_stage", "front_panel"]
+        );
+        assert_eq!(
+            set.pair_fields("TC1A", "TC1D"),
+            set.pair_fields("TC1D", "TC1A")
+        );
+        for other in ["TC1B", "TC1C"] {
+            assert_eq!(set.pair_fields("TC1A", other), None);
+            assert_eq!(set.pair_fields("TC1D", other), None);
+        }
+        assert_eq!(TcGate::variants(), protocol().variants().clone());
+        assert_ne!(set, VariantSet::default());
+    }
+
+    #[test]
+    fn every_statement_of_the_set_is_marked_as_a_guess() {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
+        let set = &v["variant_set"];
+        assert_eq!(set["pairs"][0]["evidence"], "?");
+        for f in set["fields"].as_array().unwrap() {
+            assert_eq!(f["evidence"], "?");
+        }
+    }
+
+    #[test]
+    fn the_variant_model_is_in_layout_a_with_its_size_and_the_others_are_unchanged() {
+        let want = [
+            ("TC1A", 1734),
+            ("TC1B", 3334),
+            ("TC1C", 3334),
+            ("TC1D", 1734),
+        ];
+        for (model, size) in want {
+            assert_eq!(expected_identity(model).unwrap().size, size, "{model}");
+        }
+        assert!(toyclone_spec().format(crate::IMAGE).unwrap().layouts[0]
+            .models
+            .contains(&"TC1D".to_string()));
+        let mut image = super::blank(b"TC1D");
+        image[8..16].copy_from_slice(b"1.00    ");
+        let id = identity(&image).unwrap();
+        assert_eq!((id.model.as_str(), id.size), ("TC1D", 1734));
     }
 }

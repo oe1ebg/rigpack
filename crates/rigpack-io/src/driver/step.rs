@@ -274,14 +274,25 @@ impl<'a, T> Core<'a, T> {
     }
 }
 
-/// A write of `image` (or its dry run) over stream links, in the rule order of [`super::Driver::write`].
+/// A write of `image` (or its dry run) over stream links, in the rule order of [`super::Driver::write`], without the
+/// variant confirmation.
 pub fn write<P: DriverPack + 'static>(
     options: &DriverOptions,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    Core::new(flow::write(
+    write_variant::<P>(options, false, image)
+}
+
+/// [`write`] with this write's confirmation of a declared variant difference (P34, [`super::Driver::confirm_variant`]).
+pub fn write_variant<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    Core::new(flow::write_variant(
         Driver::<P>::fns(),
         options.clone(),
+        variant_confirmed,
         image,
         None,
     ))
@@ -292,9 +303,19 @@ pub fn write_packets<P: DriverPack + 'static>(
     options: &DriverOptions,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    Core::new(flow::write_packets(
+    write_packets_variant::<P>(options, false, image)
+}
+
+/// [`write_variant`] over packet links.
+pub fn write_packets_variant<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    Core::new(flow::write_packets_variant(
         Driver::<P>::fns(),
         options.clone(),
+        variant_confirmed,
         image,
     ))
 }

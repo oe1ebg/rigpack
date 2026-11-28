@@ -64,7 +64,13 @@ fn write_run(
         all_blocks: v.flag("all-blocks"),
         ..DriverOptions::default()
     };
-    let result = opened.write(entry, options, image, &mut *io.clock);
+    let result = opened.write(
+        entry,
+        options,
+        v.flag("confirm-variant"),
+        image,
+        &mut *io.clock,
+    );
     let saved = watch.finish(call.err);
     let report = match result {
         Ok(r) => r,
@@ -105,6 +111,22 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 Err(m) => line(call.out, &format!("  no backup folder: {m}")),
             }
             // the default folder is created by a live write, so it is not a missing precondition
+            if !p.variants.is_empty() {
+                let list: Vec<String> = p
+                    .variants
+                    .iter()
+                    .map(|v| format!("{} ({})", v.model, v.fields.join(", ")))
+                    .collect();
+                line(
+                    call.out,
+                    &format!(
+                        "  variants of model {}: {}; variant confirmed: {}",
+                        p.identity.model,
+                        list.join("; "),
+                        p.variant_confirmed
+                    ),
+                );
+            }
             let missing: Vec<&str> = p
                 .missing
                 .iter()

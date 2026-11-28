@@ -48,7 +48,8 @@
      "name": "a",
      "size": 1734,
      "models": [
-      "TC1A"
+      "TC1A",
+      "TC1D"
      ],
      "doc": "16-byte channel records"
     },
@@ -120,7 +121,8 @@
      "name": "a",
      "size": 1948,
      "models": [
-      "TC1A"
+      "TC1A",
+      "TC1D"
      ]
     },
     {

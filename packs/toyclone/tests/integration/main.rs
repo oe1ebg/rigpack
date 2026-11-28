@@ -452,6 +452,7 @@ mod fake_radio {
         let basic = FakeRadio::new(file("image_a_basic.tcimg"));
         match scenario {
             "model_mismatch" => basic.with_model("TC1B"),
+            "variant_unconfirmed" | "variant_confirmed" => basic.with_model("TC1D"),
             "firmware_mismatch" => basic.with_firmware("1.00"),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
             "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
@@ -570,7 +571,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 15);
+        assert_eq!(all.len(), 17);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

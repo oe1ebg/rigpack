@@ -1,6 +1,6 @@
 # 0027. Soft model mismatch
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-28)
 **Date:** 2026-11-25
 
 ## Context

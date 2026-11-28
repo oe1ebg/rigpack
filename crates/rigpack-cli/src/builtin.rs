@@ -315,6 +315,10 @@ static WRITE: CommandSpec = CommandSpec {
             "Save the radio's backup here instead of the default backup folder (needs --live)",
         ),
         ArgSpec::flag("all-blocks", "Write every block, not only the changed ones"),
+        ArgSpec::flag(
+            "confirm-variant",
+            "Confirm, for this write only, that the radio is a declared variant of the image's model (the dry run lists them)",
+        ),
         ArgSpec::flag("progress", "Show the progress on stderr"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
         ArgSpec::flag("force-capture", "Overwrite an existing capture file"),

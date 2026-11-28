@@ -13,4 +13,5 @@ mod plan;
 mod purge;
 mod radio_clone;
 mod timing;
+mod variant;
 mod write_policy;

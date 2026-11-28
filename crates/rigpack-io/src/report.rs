@@ -46,6 +46,15 @@ fn sessions(s: &[PlannedSession]) -> Value {
     )
 }
 
+fn variants(p: &DryRunPlan) -> Value {
+    Value::Array(
+        p.variants
+            .iter()
+            .map(|v| json!({"model": v.model, "fields": v.fields}))
+            .collect(),
+    )
+}
+
 fn dry_run(p: &DryRunPlan) -> Value {
     json!({
         "kind": "dry-run",
@@ -54,6 +63,8 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "sessions": sessions(&p.sessions),
         "missing": p.missing,
         "partial_write": p.partial_write,
+        "variants": variants(p),
+        "variant_confirmed": p.variant_confirmed,
     })
 }
 
@@ -155,12 +166,13 @@ pub fn error_json(e: &DriverError) -> Value {
 }
 
 /// The exit code of a driver error code, defined once for every front end: 3 for a read-back that differs, 4 for a
-/// refusal (gate, model, firmware, size, policy, image-size plan), 1 for every other code.
+/// refusal (gate, model, variant confirmation, firmware, size, policy, image-size plan), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
+        | "variant-confirmation-required"
         | "firmware-mismatch"
         | "firmware-below-minimum"
         | "size-mismatch"
@@ -182,6 +194,7 @@ mod exit_tests {
         for c in [
             "gate-refused",
             "model-mismatch",
+            "variant-confirmation-required",
             "firmware-mismatch",
             "firmware-below-minimum",
             "size-mismatch",

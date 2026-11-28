@@ -221,7 +221,7 @@ fn read<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -231,6 +231,7 @@ fn write<'py>(
     live: bool,
     backup_dir: Option<PathBuf>,
     all_blocks: bool,
+    confirm_variant: bool,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -243,6 +244,7 @@ fn write<'py>(
         live,
         backup_dir: backup_dir.as_deref(),
         all_blocks,
+        confirm_variant,
     };
     let r = rigpack_py::guard(py, || write_with(py, &mut rig.io(), &args));
     rig.finish(py, r)
