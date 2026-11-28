@@ -554,14 +554,14 @@ def rate_change_events(rec, line=None):
         rec.events.append({'control': dict(line, rate=RATE_NEW)})
 
 
-def clone_read_events(image, rec, upto=None, fault=None, rate_line=False):
+def clone_read_events(image, rec, upto=None, fault=None, rate_line=False, size=PROTO_IMAGE_SIZE, ident=IDENT_ANS):
     """ident (and the rate change when `rate_line` is a line or True), then the read blocks; `fault` (kind) is
     applied to the block at index `upto`."""
     rec.send(IDENT_REQ)
-    rec.recv(IDENT_ANS)
+    rec.recv(ident)
     if rate_line:
         rate_change_events(rec, None if rate_line is True else rate_line)
-    for i, (a, n) in enumerate(p_blocks()):
+    for i, (a, n) in enumerate(p_blocks(size)):
         rec.send(p_read_req(a, n))
         if i == upto:
             return a
@@ -690,9 +690,9 @@ def d_session(rate=None):
     return rec
 
 
-def d_read(radio, rate_change=False):
+def d_read(radio, rate_change=False, size=PROTO_IMAGE_SIZE, ident=IDENT_ANS):
     rec = d_session()
-    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
+    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False, size=size, ident=ident)
     return rec
 
 
@@ -720,10 +720,10 @@ def d_identify():
     return rec
 
 
-def p_changed(radio, new, all_blocks=False):
+def p_changed(radio, new, all_blocks=False, size=PROTO_IMAGE_SIZE):
     """The write blocks a toyclone write sends (schema 0.3.4, partial_write): those where `new` differs from the
     backup `radio`, or every block with `all_blocks`."""
-    return [(a, n) for a, n in p_blocks() if all_blocks or radio[a:a + n] != new[a:a + n]]
+    return [(a, n) for a, n in p_blocks(size) if all_blocks or radio[a:a + n] != new[a:a + n]]
 
 
 def clone_write_events(rec, basic, new, all_blocks=False):
@@ -739,10 +739,10 @@ def clone_write_events(rec, basic, new, all_blocks=False):
     rec.recv(END_ANS)
 
 
-def d_write(radio, new, drop_at=None, rate_change=False, all_blocks=False):
+def d_write(radio, new, drop_at=None, rate_change=False, all_blocks=False, size=PROTO_IMAGE_SIZE, ident=IDENT_ANS):
     rec = d_session()
-    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
-    for i, (a, n) in enumerate(p_changed(radio, new, all_blocks)):
+    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False, size=size, ident=ident)
+    for i, (a, n) in enumerate(p_changed(radio, new, all_blocks, size)):
         rec.send(p_write_req(a, new[a:a + n]))
         if i == drop_at:
             rec.disconnect()
@@ -1050,6 +1050,7 @@ def live_set_fixtures(images):
 # the order the pack declares (squelch, then the link item backlight). The inputs are the two containers: the
 # radio-read one is restored, the new-file one is refused before any line opens (a scenario without a transcript).
 RESTORE_SCHEMA_VERSION = '0.1.1'
+RESTORE_IMAGE_SIZE = 3334            # the block plan of the model TC1C (layout b)
 RESTORE_SILENT_PROBES = 2        # probes the radio leaves unanswered after its read-back before it has restarted
 RESTORE_TIMEOUT_PROBES = 4       # probes of a radio that never restarts: limit 2000 ms, poll 100 ms, ident wait 500 ms
 RESTORE_PAIRS = [['backlight', 'high'], ['squelch', 4]]
@@ -1083,15 +1084,16 @@ def restore_fixtures(images):
     """-> {'<scenario>/<NN>-<session>.json': transcript} of the restore scenarios, and the inputs."""
     radio = image_bytes(images['image_b_unverified'])
     new = image_bytes(restore_image(images))
-    assert radio != new
+    assert radio != new and len(radio) == len(new) == RESTORE_IMAGE_SIZE
     firmware = images['image_b_unverified']['firmware']
     answer = ('TCOK2 TC1C %s\r\n' % firmware).encode()
     corrupt = bytearray(new)
     corrupt[DRIVER_CORRUPT_AT] ^= 0xFF
     other = image_bytes(images['image_b_basic'])       # a TC1B image: another model than the written one
-    write_step = [('backup', 'read', d_read(radio)), ('write', 'write', d_write(radio, new)),
-                  ('read-back', 'read', d_read(new))]
-    live_step = [('live-backup', 'read', d_read(new)),
+    write_step = [('backup', 'read', d_read(radio, size=RESTORE_IMAGE_SIZE, ident=answer)),
+                  ('write', 'write', d_write(radio, new, size=RESTORE_IMAGE_SIZE, ident=answer)),
+                  ('read-back', 'read', d_read(new, size=RESTORE_IMAGE_SIZE, ident=answer))]
+    live_step = [('live-backup', 'read', d_read(new, size=RESTORE_IMAGE_SIZE, ident=answer)),
                  ('live-get', 'read', l_get([l_old('squelch'), l_old('backlight')])),
                  ('live-set', 'write', l_set([l_ok('squelch', 4)])),
                  ('live-restore', 'write', l_set([l_ok('squelch', 2)])),
@@ -1110,10 +1112,10 @@ def restore_fixtures(images):
          write_step + probes(RESTORE_TIMEOUT_PROBES, last='silent')),
         ('write_failed', 'The read-back of the write step differs: the run ends with readback-mismatch at step write; '
          'no restart probe opens.', 'container_radio_read.tcx', 'readback-mismatch', 'write',
-         [write_step[0], write_step[1], ('read-back', 'read', d_read(bytes(corrupt)))]),
+         [write_step[0], write_step[1], ('read-back', 'read', d_read(bytes(corrupt), size=RESTORE_IMAGE_SIZE, ident=answer))]),
         ('live_set_failed', 'The backup read of the live-set step shows another model than the written one: the run '
          'ends with model-mismatch at step live-set; nothing is set.', 'container_radio_read.tcx', 'model-mismatch',
-         'live-set', write_step + probes(0) + [('live-backup', 'read', d_read(other))]),
+         'live-set', write_step + probes(0) + [('live-backup', 'read', d_read(other, size=RESTORE_IMAGE_SIZE, ident=answer))]),
         ('new_file_refused', 'The container is in the new-file state: refused with backup-not-radio-read before any '
          'line opens, so the scenario has no transcript.', 'container_new_file.tcx', 'backup-not-radio-read', None, []),
     ]

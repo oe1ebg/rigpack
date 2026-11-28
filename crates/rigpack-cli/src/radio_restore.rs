@@ -66,7 +66,9 @@ fn restore_run(
         line(call.err, "refused: a live restore needs an explicit --port");
         return Err(REFUSED);
     }
-    let folder = if live {
+    // a file the driver refuses before any line opens must not create the backup folder
+    let refused_by_driver = entry.backup_not_radio_read(&bytes);
+    let folder = if live && !refused_by_driver {
         let d = backup_dir::prepare(io, name, dir).map_err(|m| {
             line(call.err, &format!("refused: {m}"));
             REFUSED

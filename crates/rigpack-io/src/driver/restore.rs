@@ -39,12 +39,12 @@ use super::flow::{
 };
 use super::link::LinkOpener;
 use super::live::LivePlan;
-use super::live_declared::{interrupted, settle};
+use super::live_declared::interrupted;
 use super::rules::{
     check_id, check_keys, check_link_opt_in, check_model, identity_of, live_sessions,
 };
 use super::session::{pump_interruptible, StreamLines};
-use super::step::{owned_pairs, BoxFlow, Core, Event, Step};
+use super::step::{owned_pairs, BoxFlow, Core, Event, Flow, Poll, Step};
 use super::{Clock, DriverOptions, Interrupt, PackFns, Report};
 use crate::error::{DriverError, RestoreError, RestoreStep};
 use crate::report::{RestartWait, RestoreDone, RestorePlan, RestoreReport};
@@ -78,6 +78,22 @@ pub(crate) fn run(
         Ok(ended) => ended,
         Err(error) => Err(RestoreError { step: None, error }),
     }
+}
+
+/// A flow whose error is its result, so that the step's name can be put on it.
+struct Settle<'a, T>(BoxFlow<'a, T>);
+
+impl<T> Flow<Result<T, DriverError>> for Settle<'_, T> {
+    fn resume(&mut self, event: Option<Event>) -> Poll<Result<T, DriverError>> {
+        match self.0.resume(event) {
+            Poll::Emit(step) => Poll::Emit(step),
+            Poll::Ready(result) => Poll::Ready(Ok(result)),
+        }
+    }
+}
+
+fn settle<'a, T: 'a>(flow: BoxFlow<'a, T>) -> BoxFlow<'a, Result<T, DriverError>> {
+    Box::new(Settle(flow))
 }
 
 /// `flow` as step `step`: its error becomes the result, with the step's name.

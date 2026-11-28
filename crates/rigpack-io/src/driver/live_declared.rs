@@ -108,7 +108,7 @@ impl<T> Flow<Result<T, DriverError>> for Settle<'_, T> {
     }
 }
 
-pub(super) fn settle<'a, T: 'a>(flow: BoxFlow<'a, T>) -> BoxFlow<'a, Result<T, DriverError>> {
+fn settle<'a, T: 'a>(flow: BoxFlow<'a, T>) -> BoxFlow<'a, Result<T, DriverError>> {
     Box::new(Settle(flow))
 }
 

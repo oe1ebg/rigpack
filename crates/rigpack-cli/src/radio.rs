@@ -244,6 +244,12 @@ impl RadioEntry {
         (self.backup_state)(file).map(|(image, _)| image)
     }
 
+    /// Whether `file` is a container of the pack that is not in the radio-read state (the driver refuses it with
+    /// `backup-not-radio-read`).
+    pub(crate) fn backup_not_radio_read(&self, file: &[u8]) -> bool {
+        (self.backup_state)(file).is_some_and(|(_, radio_read)| !radio_read)
+    }
+
     pub(crate) fn image_identity(&self, image: &[u8]) -> Option<Identity> {
         (self.image_identity)(image)
     }
