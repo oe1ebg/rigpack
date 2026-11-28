@@ -42,6 +42,8 @@ mod opt {
     pub const LIVE: &str = "--live";
     pub const ALL_BLOCKS: &str = "--all-blocks";
     pub const CONFIRM_VARIANT: &str = "--confirm-variant";
+    pub const HOST_NAME: &str = "--host-name";
+    pub const ADAPTER_ADDRESS: &str = "--adapter-address";
 }
 
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
@@ -85,7 +87,9 @@ fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
         text
     };
     match ran.code {
-        USAGE => request(py, text),
+        // exit 2 is a refused request, except the driver's `generated-source-missing` (a host value the caller
+        // did not supply or that does not fit): that one is a driver error with its code and exit code 2
+        USAGE if code.as_deref() != Some("generated-source-missing") => request(py, text),
         DIFFERENT | REFUSAL => radio_error(py, "driver", text, code, ran.code),
         // exit 1: nothing was opened or the open failed (no driver code, or an I/O code), else the driver ended it
         _ => match code.as_deref() {
@@ -193,6 +197,10 @@ pub struct WriteArgs<'a> {
     pub all_blocks: bool,
     /// The per-write confirmation of a variant difference (`--confirm-variant`).
     pub confirm_variant: bool,
+    /// The host name a live write lays into the image where the pack declares one (a value only).
+    pub host_name: Option<&'a str>,
+    /// The adapter address as hex digits, for a pack that declares one (a value only).
+    pub adapter_address: Option<&'a str>,
 }
 
 /// Write the image `path` to the radio: a dry run unless `live`.
@@ -219,6 +227,13 @@ pub fn write_with<'py>(
     }
     if a.confirm_variant {
         tail.push(opt::CONFIRM_VARIANT.into());
+    }
+    // the host values: values only, they select nothing; the driver refuses one that does not fit
+    if let Some(h) = a.host_name {
+        tail.push(format!("{}={h}", opt::HOST_NAME));
+    }
+    if let Some(d) = a.adapter_address {
+        tail.push(format!("{}={d}", opt::ADAPTER_ADDRESS));
     }
     // the image comes last, after a `--`: a path that starts with a dash is still a path
     tail.push("--".into());
@@ -303,7 +318,7 @@ pub fn read<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
@@ -314,6 +329,8 @@ pub fn write<'py>(
     backup_dir: Option<PathBuf>,
     all_blocks: bool,
     confirm_variant: bool,
+    host_name: Option<&str>,
+    adapter_address: Option<&str>,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let args = WriteArgs {
@@ -324,6 +341,8 @@ pub fn write<'py>(
             backup_dir: backup_dir.as_deref(),
             all_blocks,
             confirm_variant,
+            host_name,
+            adapter_address,
         };
         write_with(py, &mut RadioIo::system(), &args)
     })

@@ -79,8 +79,10 @@ fn every_kind_follows_its_definition() {
         reconnect_attempts: 1,
         blocks_written: 3,
         readback_tolerance: Vec::new(),
+        generated: Vec::new(),
     }));
     assert_eq!(w["readback_tolerance"], json!([]));
+    assert_eq!(w["generated"], json!([]));
     ok("written", &w);
     ok("report", &w);
     assert_eq!(w["backup"], "dir/backup.bin");
@@ -248,6 +250,10 @@ fn every_variant() -> Vec<DriverError> {
             expected: 1,
             read: 2,
         },
+        DriverError::GeneratedSourceMissing(rigpack_proto::SourceError {
+            key: "stamp".to_string(),
+            message: "the host name is missing".to_string(),
+        }),
         DriverError::RateNotFound {
             rates: vec![9600],
             attempts: 2,
@@ -301,6 +307,7 @@ fn every_variant_is_listed() {
             | DriverError::AnnouncedBound { .. }
             | DriverError::ReconnectExhausted { .. }
             | DriverError::ReadbackMismatch { .. }
+            | DriverError::GeneratedSourceMissing(_)
             | DriverError::RateNotFound { .. }
             | DriverError::ProbeConfigure
             | DriverError::UndeclaredRate { .. }

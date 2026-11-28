@@ -31,6 +31,7 @@ fn live(d: &std::path::Path) -> DriverOptions {
         reconnect_attempts: 3,
         reconnect_delay_ms: 10,
         all_blocks: true,
+        sources: None,
     }
 }
 

@@ -28,7 +28,7 @@ fn sha(b: &[u8]) -> String {
 }
 
 /// A fresh, empty backup directory.
-fn backup_dir(name: &str) -> PathBuf {
+pub(super) fn backup_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("rigpack-driver-unit-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
@@ -43,6 +43,7 @@ fn live(dir: &Path) -> DriverOptions {
         reconnect_delay_ms: 250,
         // the tests of a full write; `partial` is the same without the marker
         all_blocks: true,
+        sources: None,
     }
 }
 
@@ -50,6 +51,7 @@ fn live(dir: &Path) -> DriverOptions {
 fn partial(dir: &Path) -> DriverOptions {
     DriverOptions {
         all_blocks: false,
+        sources: None,
         ..live(dir)
     }
 }

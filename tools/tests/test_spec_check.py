@@ -57,7 +57,7 @@ def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.13' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.14' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.13' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.14' in x
                for x in problems_of(tree))
 
 
@@ -584,7 +584,7 @@ def test_toyclone_without_the_0_3_6_members_still_passes(tree):
 
 def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
     doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.13'
+    assert doc['schema_version'] == '0.3.14'
     assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
     assert problems_of(packet_tree) == []
 

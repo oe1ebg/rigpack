@@ -20,11 +20,13 @@
 
 use std::io::Write;
 
-use rigpack_proto::{GatedFrame, Millis};
+use rigpack_proto::{GatedFrame, HostValue, Millis};
 
 use crate::error::{IoError, Result};
 use crate::hex;
-use crate::transcript::{control_from_json, control_to_json, Event, Kind, Transcript};
+use crate::transcript::{
+    control_from_json, control_to_json, redact_bytes, Event, Kind, Redaction, Transcript,
+};
 use crate::transport::{Control, PacketTransport, StreamTransport};
 
 mod sealed {
@@ -39,23 +41,53 @@ mod sealed {
             event: Event,
             verdict: Option<(String, String)>,
         ) -> Result<()>;
+
+        /// The host values `(key, bytes)` this sink replaces with the placeholder (P33).
+        fn redact_hosts(&mut self, values: Vec<HostValue>);
     }
 }
 use sealed::Sink;
 
 /// The sink of [`Recorder`]: the events.
 #[derive(Debug, Default)]
-pub struct Events(Vec<Event>);
+pub struct Events {
+    events: Vec<Event>,
+    hosts: Vec<HostValue>,
+    redactions: Vec<Redaction>,
+}
 
 impl Sink for Events {
-    fn event(&mut self, _: Millis, event: Event, _: Option<(String, String)>) -> Result<()> {
-        self.0.push(event);
+    fn event(&mut self, _: Millis, mut event: Event, _: Option<(String, String)>) -> Result<()> {
+        let index = self.events.len();
+        let bytes = match &mut event {
+            Event::Send(b) => Some(b),
+            Event::Recv { bytes, .. } => Some(bytes),
+            _ => None,
+        };
+        if let Some(bytes) = bytes {
+            let (red, spans) = redact_bytes(bytes, &self.hosts);
+            *bytes = red;
+            for (key, kind, offset, size) in spans {
+                self.redactions.push(Redaction {
+                    key,
+                    kind,
+                    event: index,
+                    offset,
+                    size,
+                });
+            }
+        }
+        self.events.push(event);
         Ok(())
+    }
+
+    fn redact_hosts(&mut self, values: Vec<HostValue>) {
+        self.hosts = values;
     }
 }
 
 /// The sink of [`Capture`]: a writer.
-pub struct Lines<W: Write>(W);
+pub struct Lines<W: Write>(W, Vec<HostValue>);
 
 impl<W: Write> Sink for Lines<W> {
     fn event(
@@ -64,6 +96,14 @@ impl<W: Write> Sink for Lines<W> {
         event: Event,
         verdict: Option<(String, String)>,
     ) -> Result<()> {
+        let event = match event {
+            Event::Send(b) => Event::Send(redact_bytes(&b, &self.1).0),
+            Event::Recv { at, bytes } => Event::Recv {
+                at,
+                bytes: redact_bytes(&bytes, &self.1).0,
+            },
+            other => other,
+        };
         let line = match (&event, verdict) {
             (Event::Send(b), Some((path, entry))) => {
                 format!("{time} send {} path={path} entry={entry}", hex::encode(b))
@@ -78,6 +118,10 @@ impl<W: Write> Sink for Lines<W> {
             operation: "capture".into(),
             source: e,
         })
+    }
+
+    fn redact_hosts(&mut self, values: Vec<HostValue>) {
+        self.1 = values;
     }
 }
 
@@ -103,7 +147,9 @@ impl<T> Tap<T, Events> {
 
     /// The events recorded so far, as a transcript of `kind`.
     pub fn transcript(&self, kind: Kind) -> Transcript {
-        Transcript::new(kind, self.sink.0.clone())
+        let mut t = Transcript::new(kind, self.sink.events.clone());
+        t.redactions = self.sink.redactions.clone();
+        t
     }
 }
 
@@ -112,7 +158,7 @@ impl<T, W: Write> Tap<T, Lines<W>> {
     pub fn capture(inner: T, writer: W) -> Capture<T, W> {
         Tap {
             inner,
-            sink: Lines(writer),
+            sink: Lines(writer, Vec::new()),
         }
     }
 
@@ -124,6 +170,15 @@ impl<T, W: Write> Tap<T, Lines<W>> {
 
 fn verdict(frame: &GatedFrame) -> (String, String) {
     (frame.path().to_string(), frame.entry().to_string())
+}
+
+impl<T, S: Sink> Tap<T, S> {
+    /// Replace the host values `(key, bytes)` (host name, adapter address, local time) with the placeholder in every
+    /// sent and received frame from now on. A recorder keeps each replaced span with its key.
+    pub fn redacting(mut self, values: Vec<HostValue>) -> Self {
+        self.sink.redact_hosts(values);
+        self
+    }
 }
 
 impl<T: StreamTransport, S: Sink> StreamTransport for Tap<T, S> {

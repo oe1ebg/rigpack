@@ -59,12 +59,29 @@ pub(crate) fn all_builtin_names() -> Vec<String> {
 }
 
 /// Everything a write is bound to besides the port, the radio and the image.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct WriteOptions {
     pub all_blocks: bool,
+    /// The host name and the adapter address (hex) a live write lays into the image where the pack declares them
+    /// (schema 0.3.14, P33): values only, bound to the token, never printed.
+    pub host_name: Option<String>,
+    pub adapter_address: Option<String>,
     /// The plan carried the confirmation of a variant difference (`confirm_variant`); a token of a plan without it
     /// never confirms one.
     pub confirm_variant: bool,
+}
+
+impl std::fmt::Debug for WriteOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteOptions")
+            .field("all_blocks", &self.all_blocks)
+            .field("confirm_variant", &self.confirm_variant)
+            .field(
+                "host_values",
+                &(self.host_name.is_some(), self.adapter_address.is_some()),
+            )
+            .finish()
+    }
 }
 
 /// What a plan stands for.
@@ -217,6 +234,8 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("file", st("Path of the radio image to write (the raw image as radio_read saves it; found by content).")),
                     ("radio", st("The radio id of the product (default: the one radio whose image this is).")),
                     ("all_blocks", bo("Write every planned block, also those the backup says the radio already holds.")),
+                    ("host_name", st("The host name a live write lays into the image where the pack declares one (a value only; the plan needs none, and a value that does not fit its declared size ends the write with generated-source-missing).")),
+                    ("adapter_address", st("The adapter address, as hex digits, a live write lays into the image where the pack declares one (a value only).")),
                     ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
@@ -289,6 +308,15 @@ pub(crate) fn write_argv(
     if options.all_blocks {
         v.push("--all-blocks".into());
     }
+    // the host values only matter to a live write; a dry run needs none
+    if live.is_some() {
+        if let Some(h) = &options.host_name {
+            v.push(format!("--host-name={h}"));
+        }
+        if let Some(a) = &options.adapter_address {
+            v.push(format!("--adapter-address={a}"));
+        }
+    }
     if options.confirm_variant {
         v.push("--confirm-variant".into());
     }
@@ -344,6 +372,8 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     }
     let options = WriteOptions {
         all_blocks: flag(a, "all_blocks"),
+        host_name: opt_s(a, "host_name").map(str::to_owned),
+        adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
         confirm_variant: flag(a, "confirm_variant"),
     };
     let (_scratch, copy) = private_copy(&bytes)?;

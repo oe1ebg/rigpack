@@ -921,6 +921,10 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
         "disconnect_during_write",
         "readback_tolerated",
         "readback_outside_range",
+        "generated_write",
+        "generated_readback_wrong",
+        "generated_readback_before_overlay",
+        "generated_readback_outside",
     ] {
         let sessions = scenario("toypacket", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -934,10 +938,15 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
         let d = Dir::new(&format!("live-tp-{name}"));
         std::fs::create_dir(d.0.join("bk")).unwrap();
         let image = image_of("toypacket", name);
+        // the caller's host values: the same as the fixed sources the transcripts were recorded with
         let o = rig.run(&[
             "write",
             "--json",
             "--live",
+            "--host-name",
+            "fixed-host",
+            "--adapter-address",
+            "02:00:5e:00:00:01",
             "--backup-dir",
             &d.path("bk"),
             &image,
@@ -947,6 +956,11 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
         if want == 0 {
             machine_schema("report", &j);
             assert_eq!(j["kind"], "written");
+            // P33: one entry per declaration, the recorded counts, and never a host value
+            if let Some(want) = sessions[0].0["driver"].get("generated") {
+                assert_eq!(&j["generated"], want, "{name}");
+                assert!(!o.out.contains("fixed-host"), "{name}");
+            }
             if let Some(want) = sessions[0].0["driver"].get("tolerance") {
                 assert_eq!(&j["readback_tolerance"], want, "{name}");
             }
@@ -954,6 +968,94 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
             machine_schema("driver_error", &j);
         }
     }
+}
+
+#[test]
+fn a_live_write_without_a_fitting_host_value_is_refused_before_any_line_opens() {
+    let sessions = scenario("toypacket", "generated_write");
+    let image = image_of("toypacket", "generated_write");
+    let cases: [(&[&str], &str); 5] = [
+        (
+            &["--adapter-address", "02005e000001"],
+            "host name is missing",
+        ),
+        (&["--host-name", "fixed-host"], "adapter address is missing"),
+        (
+            &[
+                "--host-name",
+                "a-host-name-that-is-too-long",
+                "--adapter-address",
+                "02005e000001",
+            ],
+            "host name has 28 bytes",
+        ),
+        (
+            &[
+                "--host-name",
+                "fixed-host",
+                "--adapter-address",
+                "02005e0000",
+            ],
+            "adapter address has 5 bytes",
+        ),
+        (
+            &[
+                "--host-name",
+                "bad\u{7f}host",
+                "--adapter-address",
+                "02005e000001",
+            ],
+            "outside the declared encoding",
+        ),
+    ];
+    for (extra, why) in cases {
+        let rig = Rig::new(vec![], sessions.iter().map(|(_, t)| t.clone()).collect());
+        let d = Dir::new("live-tp-source-missing");
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let bk = d.path("bk");
+        let mut args = vec!["write", "--json", "--live", "--backup-dir", &bk];
+        args.extend_from_slice(extra);
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 2, "{why}: {} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("driver_error", &j);
+        assert_eq!(j["code"], "generated-source-missing", "{why}");
+        assert!(j["message"].as_str().unwrap().contains(why), "{why}: {j}");
+        assert_eq!(rig.opens(), 0, "{why}: no line opened");
+        assert!(rig.sent().is_empty());
+    }
+    // a pack without host-value declarations ignores absent and present caller values alike
+    let sessions = scenario("toyclone", "success");
+    let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+    let d = Dir::new("live-tc-no-host");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&[
+        "write",
+        "--json",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("bk"),
+        "--host-name",
+        "x",
+        &image,
+    ]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    assert_eq!(one_json(&o)["generated"], serde_json::json!([]));
+}
+
+#[test]
+fn a_dry_run_of_a_pack_with_generated_values_needs_no_host_value() {
+    let rig = Rig::none();
+    let image = image_of("toypacket", "generated_write");
+    let first = rig.run(&["write", "--json", &image]);
+    assert_eq!(first.code, 0, "{}", first.err);
+    let second = rig.run(&["write", "--json", &image]);
+    assert_eq!(first.out, second.out);
+    assert_eq!(rig.opens(), 0);
 }
 
 #[test]

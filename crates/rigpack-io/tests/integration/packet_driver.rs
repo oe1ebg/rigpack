@@ -68,6 +68,10 @@ fn every_packet_driver_transcript_validates_and_names_its_scenario() {
         [
             "disconnect_during_write",
             "firmware_mismatch",
+            "generated_readback_before_overlay",
+            "generated_readback_outside",
+            "generated_readback_wrong",
+            "generated_write",
             "grown_read",
             "grown_read_over_max",
             "maintenance_identity",
@@ -118,6 +122,8 @@ fn replay(
         backup_dir: Some(dir.clone()),
         reconnect_attempts: 3,
         reconnect_delay_ms: 100,
+        // the recorded transcripts hold the fixed sources' host values (schema 0.3.14, P33)
+        sources: Some(rigpack_proto::Snapshot::fixed()),
         ..DriverOptions::default()
     });
     let mut clock = Counted {
@@ -159,6 +165,12 @@ fn replay(
     if let (Ok(Report::Written(w)), Some(want)) = (&result, first.get("tolerance")) {
         let json = rigpack_io::report::tolerance_json(&w.readback_tolerance);
         assert_eq!(&json, want, "{name}");
+    }
+    // P33: the report lists every generated value of the model with the recorded count, and never a value
+    if let (Ok(Report::Written(w)), Some(want)) = (&result, first.get("generated")) {
+        let json = rigpack_io::report::generated_json(&w.generated);
+        assert_eq!(&json, want, "{name}");
+        assert!(!json.to_string().contains("fixed-host"), "{name}");
     }
     (result, opener, clock, live)
 }
@@ -220,6 +232,29 @@ fn readback_tolerated() {
 fn readback_outside_range() {
     let (_, opener, ..) = replay("readback_outside_range");
     assert_eq!(opener.attempts(), 3);
+}
+
+#[test]
+fn generated_write() {
+    let (result, opener, ..) = replay("generated_write");
+    let Ok(Report::Written(w)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(opener.attempts(), 3);
+    assert_eq!(w.generated.len(), 5);
+    assert!(w.readback_tolerance.iter().all(|t| t.count == 0));
+}
+
+#[test]
+fn generated_readbacks_that_differ() {
+    for name in [
+        "generated_readback_wrong",
+        "generated_readback_before_overlay",
+        "generated_readback_outside",
+    ] {
+        let (_, opener, ..) = replay(name);
+        assert_eq!(opener.attempts(), 3, "{name}");
+    }
 }
 
 #[test]

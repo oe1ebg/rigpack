@@ -44,6 +44,7 @@ pub mod packet_stream;
 pub mod report;
 #[cfg(feature = "serial")]
 pub mod serial;
+pub mod sources;
 pub mod transcript;
 pub mod transport;
 #[cfg(feature = "usb")]
@@ -64,7 +65,7 @@ pub use hex::HexError;
 pub use packet_stream::PacketStream;
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
-pub use transcript::{Event, Kind, Transcript};
+pub use transcript::{Event, Kind, Redaction, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 
 /// An owned stream transport of any kind, as a transport itself: what an [`Opener`] hands out, ready to be wrapped

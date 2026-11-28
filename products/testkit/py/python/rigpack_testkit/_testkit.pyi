@@ -110,4 +110,6 @@ def write(
     backup_dir: Optional[PathLike] = None,
     all_blocks: bool = False,
     confirm_variant: bool = False,
+    host_name: Optional[str] = None,
+    adapter_address: Optional[str] = None,
 ) -> Dict[str, Any]: ...

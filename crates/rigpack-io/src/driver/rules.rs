@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
-    standing, BlockPlan, DriftCheck, GatePath, Identity, Machine, Outcome, ProtoError, Protocol,
-    ReadGrowth, ReadMode, Span, Standing, VariantSet, VendorRequest,
+    standing, BlockPlan, DriftCheck, GatePath, GeneratedValues, Identity, Machine, Outcome,
+    ProtoError, Protocol, ReadGrowth, ReadMode, Snapshot, SourceError, Span, Standing, VariantSet,
+    VendorRequest,
 };
+use rigpack_spec::Region;
 use serde_json::{json, Value};
 
 use super::{DryRunPlan, PackFns, PlannedSession};
@@ -568,6 +570,44 @@ pub(crate) fn values_of(
             message: format!("the live get did not return the values of {keys:?} in order"),
         }))
     }
+}
+
+/// The image of a live write with the identity's generated values laid in (schema 0.3.14, P33), before the image
+/// policy (rule 7). A model without declarations gets `image` back unchanged and needs no sources. A declared position
+/// on a volatile range of `regions` is a pack error; missing sources, or a source value that does not fit its
+/// declaration, are `generated-source-missing`. Pure: the caller took the sources once before.
+pub(crate) fn overlay(
+    decls: &GeneratedValues,
+    sources: Option<&Snapshot>,
+    regions: &[Region],
+    image: Vec<u8>,
+) -> Result<Vec<u8>, DriverError> {
+    let Some(first) = decls.items().first() else {
+        return Ok(image);
+    };
+    let volatile = rigpack_codec::volatile_spans(regions);
+    if let Some(g) = decls.overlapping(|i| {
+        volatile
+            .iter()
+            .any(|v| (v.offset..v.offset + v.size).contains(&i))
+    }) {
+        return Err(DriverError::Pack(ProtoError::Spec {
+            step: "generated".to_string(),
+            message: format!(
+                "the generated value {:?} has a position on a volatile range",
+                g.key
+            ),
+        }));
+    }
+    let Some(snap) = sources else {
+        return Err(DriverError::GeneratedSourceMissing(SourceError {
+            key: first.key.clone(),
+            message: "no sources were supplied".to_string(),
+        }));
+    };
+    decls
+        .overlay(&image, snap)
+        .map_err(DriverError::GeneratedSourceMissing)
 }
 
 /// The first value read back that is not the one set (`live-readback-mismatch`).

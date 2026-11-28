@@ -864,6 +864,16 @@ fn a_driver_refusal_in_the_live_write_is_a_tool_error_and_the_token_is_gone() {
 /// A live write over the scenario `name` of the pack, through the plan and its token: the call result of the write
 /// (`Ok`) or the tool error text (`Err`).
 fn mcp_write_of(pack: &str, name: &str, tag: &str) -> Result<serde_json::Value, String> {
+    mcp_write_with(pack, name, tag, json!({}))
+}
+
+/// [`mcp_write_of`] with more plan arguments (the host values of a write).
+fn mcp_write_with(
+    pack: &str,
+    name: &str,
+    tag: &str,
+    extra: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let backup = Dir::new(tag);
     std::fs::create_dir(backup.0.join("bk")).unwrap();
     let b = backup.path("bk");
@@ -881,6 +891,9 @@ fn mcp_write_of(pack: &str, name: &str, tag: &str) -> Result<serde_json::Value, 
         let mut args = json!({"file": image});
         if let Some(p) = port {
             args["port"] = json!(p);
+        }
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
         }
         let plan = c.ok("radio_write_plan", args);
         let token = plan["plan_token"].as_str().unwrap().to_owned();
@@ -907,6 +920,22 @@ fn the_mcp_write_returns_the_tolerance_list_the_scenario_records() {
         assert_eq!(done["kind"], "written", "{pack}");
         assert_eq!(done["readback_tolerance"], want, "{pack}");
     }
+}
+
+#[test]
+fn the_mcp_write_returns_the_generated_list_and_refuses_a_missing_host_value() {
+    let want = scenario("toypacket", "generated_write")[0].0["driver"]["generated"].clone();
+    let host = json!({"host_name": "fixed-host", "adapter_address": "02005e000001"});
+    let done = mcp_write_with("toypacket", "generated_write", "mcp-gen", host).unwrap();
+    assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+    assert_eq!(done["generated"], want);
+    assert!(!done.to_string().contains("fixed-host"));
+    let t = mcp_write_with("toypacket", "generated_write", "mcp-gen-no", json!({})).unwrap_err();
+    assert!(
+        t.contains("generated-source-missing") && t.contains("exit code 2"),
+        "{t}"
+    );
+    assert!(!t.contains("fixed-host"));
 }
 
 #[test]

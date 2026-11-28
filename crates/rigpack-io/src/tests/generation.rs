@@ -28,6 +28,7 @@ fn live(d: &Path) -> DriverOptions {
         reconnect_attempts: 5,
         reconnect_delay_ms: 250,
         all_blocks: true,
+        sources: None,
     }
 }
 

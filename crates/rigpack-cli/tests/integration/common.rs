@@ -263,6 +263,7 @@ impl Rig {
             progress_out: None,
             progress_terminal: false,
             data_base: Box::new(move || data_base.borrow().clone()),
+            sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
         }
     }
 

@@ -33,6 +33,9 @@
 //! [`DriverPack::readback`] and supplies the machines of its privileged read and of its drift check; all three default
 //! to none.
 //!
+//! A pack with generated values (schema 0.3.14, [`crate::generated`]) returns those of an identity from
+//! [`DriverPack::generated`]; it defaults to none.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -43,6 +46,7 @@ use rigpack_spec::Region;
 
 use crate::error::{ProtoError, Result};
 use crate::gate::{GatePack, Session};
+use crate::generated::GeneratedValues;
 use crate::machine::Machine;
 use crate::readback::Readback;
 use crate::variant::VariantSet;
@@ -168,6 +172,13 @@ pub trait DriverPack: GatePack {
     /// volatile-only compare.
     fn readback(_identity: &Identity) -> Readback {
         Readback::default()
+    }
+
+    /// The generated values of the identity's model (schema 0.3.14, P33): values the driver lays into the image before
+    /// the image policy from one snapshot of the sources. They are compiled in: nothing at run time adds, moves or
+    /// switches off one. The default declares nothing.
+    fn generated(_identity: &Identity) -> GeneratedValues {
+        GeneratedValues::default()
     }
 
     /// The machine of the privileged read of a model with a secret view: it reads the whole image like

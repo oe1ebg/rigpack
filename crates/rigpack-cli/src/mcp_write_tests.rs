@@ -104,6 +104,23 @@ fn the_write_argv_carries_the_variant_confirmation_only_when_the_plan_did() {
 }
 
 #[test]
+fn the_host_values_reach_a_live_write_only_and_never_a_debug_print() {
+    let o = WriteOptions {
+        host_name: Some("secret-host".to_owned()),
+        adapter_address: Some("02005e000001".to_owned()),
+        ..WriteOptions::default()
+    };
+    let dry = write_argv(None, "r", &o, None, "t");
+    assert!(!dry
+        .iter()
+        .any(|a| a.contains("host") || a.contains("adapter")));
+    let live = write_argv(None, "r", &o, Some(std::path::Path::new("d")), "t");
+    assert!(live.contains(&"--host-name=secret-host".to_owned()));
+    assert!(live.contains(&"--adapter-address=02005e000001".to_owned()));
+    assert!(!format!("{o:?}").contains("secret-host"));
+}
+
+#[test]
 fn the_write_argv_is_dry_without_live_and_keeps_values_apart() {
     let o = WriteOptions {
         all_blocks: true,

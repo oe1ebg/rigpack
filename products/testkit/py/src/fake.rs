@@ -113,6 +113,7 @@ impl Rig {
                 base.clone()
                     .ok_or_else(|| "no data folder; name a folder with backup_dir".to_owned())
             }),
+            sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
         }
     }
 
@@ -221,7 +222,7 @@ fn read<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -232,6 +233,8 @@ fn write<'py>(
     backup_dir: Option<PathBuf>,
     all_blocks: bool,
     confirm_variant: bool,
+    host_name: Option<&str>,
+    adapter_address: Option<&str>,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -245,6 +248,8 @@ fn write<'py>(
         backup_dir: backup_dir.as_deref(),
         all_blocks,
         confirm_variant,
+        host_name,
+        adapter_address,
     };
     let r = rigpack_py::guard(py, || write_with(py, &mut rig.io(), &args));
     rig.finish(py, r)

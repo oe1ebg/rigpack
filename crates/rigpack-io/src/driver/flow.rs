@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use rigpack_proto::{
-    ApprovedImage, BlockPlan, GatePath, Identity, Millis, ProtoError, RateSearch, ReadMode,
-    TransportSettings, VendorRequest,
+    ApprovedImage, BlockPlan, GatePath, GeneratedValues, Identity, Millis, ProtoError, RateSearch,
+    ReadMode, TransportSettings, VendorRequest,
 };
 use serde_json::Value;
 
@@ -19,9 +19,9 @@ use super::readback;
 use super::rules::{
     backup_files, block_plan_of, check_backup, check_backup_variants, check_id, check_keys,
     check_minimum, check_model, check_size, compare_live, declared_rates, drift_of, gate_requests,
-    identity_of, image_of, live_record, live_sessions, missing, packet_size, plan, plan_drift,
-    protocol_of, read_rule, saved_backup, values_of, BackupFiles, ReadRule, SavedBackup,
-    DRIFT_CHECK,
+    identity_of, image_of, live_record, live_sessions, missing, overlay, packet_size, plan,
+    plan_drift, protocol_of, read_rule, saved_backup, values_of, BackupFiles, ReadRule,
+    SavedBackup, DRIFT_CHECK,
 };
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
@@ -501,15 +501,29 @@ pub(crate) fn write_variant<'a>(
                         path: options.backup_dir.clone(),
                     })),
                     (true, Some(dir)) => {
-                        let live = Live {
-                            pack,
-                            options,
-                            variant_confirmed,
-                            dir,
-                            block_plan,
-                            receive,
-                        };
-                        live.write(identity, image)
+                        // P33: the generated values are laid in once, before any line opens and before the backup
+                        // read, so a refusal sends nothing; the image policy (rule 7) then sees the overlaid image
+                        let decls = (pack.generated)(&identity);
+                        let before = image.clone();
+                        let overlaid = overlay(
+                            &decls,
+                            options.sources.as_ref(),
+                            (pack.regions)(&identity),
+                            image,
+                        );
+                        and(overlaid, move |image| {
+                            let live = Live {
+                                pack,
+                                options,
+                                variant_confirmed,
+                                dir,
+                                block_plan,
+                                receive,
+                                decls,
+                                before,
+                            };
+                            live.write(identity, image)
+                        })
                     }
                 }
             })
@@ -527,6 +541,10 @@ struct Live {
     /// The pack's block plan: it picks the blocks the write sends.
     block_plan: BlockPlan,
     receive: Option<usize>,
+    /// The generated values the pack declares for the identity (P33).
+    decls: GeneratedValues,
+    /// The image before the overlay: the counts of the write report compare against it.
+    before: Vec<u8>,
 }
 
 impl Live {
@@ -568,6 +586,8 @@ impl Live {
             options,
             block_plan,
             receive,
+            decls,
+            before,
             ..
         } = self;
         let approved = match options.all_blocks {
@@ -587,6 +607,7 @@ impl Live {
             })));
         }
         let expected = approved.image().to_vec();
+        let generated = decls.entries(&before, &expected);
         let digest = saved.sha256().to_string();
         let (id, id2) = (identity.clone(), identity.clone());
         drift_check(pack, identity.clone(), receive)
@@ -617,6 +638,7 @@ impl Live {
                             reconnect_attempts: attempts,
                             blocks_written: blocks,
                             readback_tolerance,
+                            generated,
                         })))
                     })
                 })

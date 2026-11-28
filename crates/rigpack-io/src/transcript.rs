@@ -3,7 +3,7 @@
 //! A transcript is loaded and validated, saved, replayed into a fake ([`Transcript::stream_fake`],
 //! [`Transcript::packet_fake`]; replay has no path to a real transport), or recorded by a [`crate::Recorder`].
 
-use rigpack_proto::{Millis, Parity, TransportSettings};
+use rigpack_proto::{GeneratedKind, HostValue, Millis, Parity, TransportSettings};
 use serde_json::{json, Map, Value};
 
 use crate::error::{IoError, Result};
@@ -44,6 +44,54 @@ pub enum Event {
     Control(Control),
 }
 
+/// The byte that replaces a redacted host value in a transcript or a debug capture (schema 0.1.2).
+pub const PLACEHOLDER: u8 = 0x2a;
+
+/// A span of a host value (host name, adapter address, local time) that a recorder replaced with [`PLACEHOLDER`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redaction {
+    /// The key of the generated value.
+    pub key: String,
+    /// The kind of the generated value (a host kind).
+    pub kind: GeneratedKind,
+    /// The index of the event.
+    pub event: usize,
+    /// The byte offset in the frame of that event.
+    pub offset: usize,
+    /// The number of bytes.
+    pub size: usize,
+}
+
+/// A redacted span: the key and the kind of the value, the offset and the size.
+pub type Span = (String, GeneratedKind, usize, usize);
+
+/// `bytes` with every occurrence of each host value replaced by [`PLACEHOLDER`] bytes, and the spans that were replaced
+/// as `(key, kind, offset, size)`. An empty value is never searched. Occurrences do not overlap; the first value in the
+/// list wins. A value that a frame carries split across two frames is not found.
+pub fn redact_bytes(bytes: &[u8], values: &[HostValue]) -> (Vec<u8>, Vec<Span>) {
+    let mut out = bytes.to_vec();
+    let mut spans: Vec<Span> = Vec::new();
+    for v in values {
+        let (value, n) = (&v.bytes, v.bytes.len());
+        if n == 0 || n > bytes.len() {
+            continue;
+        }
+        let mut i = 0;
+        while i + n <= bytes.len() {
+            let free = !spans.iter().any(|(_, _, o, s)| i < o + s && *o < i + n);
+            if free && bytes[i..i + n] == value[..] {
+                out[i..i + n].fill(PLACEHOLDER);
+                spans.push((v.key.clone(), v.kind, i, n));
+                i += n;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    spans.sort_by_key(|(_, _, o, _)| *o);
+    (out, spans)
+}
+
 /// A transcript. Top-level keys the kit does not define (a recorded outcome, say) are not kept.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Transcript {
@@ -53,6 +101,9 @@ pub struct Transcript {
     pub description: Option<String>,
     /// The events, in order.
     pub events: Vec<Event>,
+    /// The spans of host values that were replaced with the placeholder (schema 0.1.2); empty for a transcript
+    /// without redactions.
+    pub redactions: Vec<Redaction>,
 }
 
 fn parity_name(p: Parity) -> &'static str {
@@ -131,7 +182,70 @@ impl Transcript {
             kind,
             description: None,
             events,
+            redactions: Vec::new(),
         }
+    }
+
+    /// The transcript with the host values `(key, value)` redacted in every sent and received frame, each span
+    /// recorded with its key. Random and clock values are not passed here and stay as they are.
+    pub fn redacted(&self, values: &[HostValue]) -> Transcript {
+        let mut t = self.clone();
+        for (i, e) in t.events.iter_mut().enumerate() {
+            let bytes = match e {
+                Event::Send(b) => b,
+                Event::Recv { bytes, .. } => bytes,
+                _ => continue,
+            };
+            let (red, spans) = redact_bytes(bytes, values);
+            *bytes = red;
+            t.redactions.extend(
+                spans
+                    .into_iter()
+                    .map(|(key, kind, offset, size)| Redaction {
+                        key,
+                        kind,
+                        event: i,
+                        offset,
+                        size,
+                    }),
+            );
+        }
+        t
+    }
+
+    /// The transcript with the injected values put back into the recorded spans, so that a replay compares exactly the
+    /// frames that were sent. A span whose key has no value, or whose size is not the value's, is refused; a value
+    /// that differs from the recorded one makes the replay fail at the first frame that carries it.
+    pub fn restored(&self, values: &[HostValue]) -> Result<Transcript> {
+        let mut t = self.clone();
+        for r in &self.redactions {
+            let value = values
+                .iter()
+                .find(|v| v.key == r.key)
+                .map(|v| &v.bytes)
+                .ok_or_else(|| {
+                    IoError::transcript(r.event, format!("redaction: no value for {:?}", r.key))
+                })?;
+            let bytes = match t.events.get_mut(r.event) {
+                Some(Event::Send(b)) => b,
+                Some(Event::Recv { bytes, .. }) => bytes,
+                _ => {
+                    return Err(IoError::transcript(
+                        r.event,
+                        "redaction: the event holds no frame",
+                    ))
+                }
+            };
+            let slot = bytes
+                .get_mut(r.offset..r.offset + r.size)
+                .filter(|_| value.len() == r.size)
+                .ok_or_else(|| {
+                    IoError::transcript(r.event, format!("redaction: {:?} does not fit", r.key))
+                })?;
+            slot.copy_from_slice(value);
+        }
+        t.redactions.clear();
+        Ok(t)
     }
 
     /// Load a transcript from JSON text. It is validated against the kit schema; a refusal names the event.
@@ -157,10 +271,27 @@ impl Transcript {
         for (i, ev) in value["events"].as_array().into_iter().flatten().enumerate() {
             events.push(event_from_json(ev, i)?);
         }
+        let redactions = value["redactions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| Redaction {
+                key: r["key"].as_str().unwrap_or_default().to_string(),
+                kind: match r["kind"].as_str() {
+                    Some("adapter_address") => GeneratedKind::AdapterAddress,
+                    Some("local_time") => GeneratedKind::LocalTime,
+                    _ => GeneratedKind::HostName,
+                },
+                event: r["event"].as_u64().unwrap_or_default() as usize,
+                offset: r["offset"].as_u64().unwrap_or_default() as usize,
+                size: r["size"].as_u64().unwrap_or_default() as usize,
+            })
+            .collect();
         Ok(Transcript {
             kind,
             description,
             events,
+            redactions,
         })
     }
 
@@ -179,6 +310,12 @@ impl Transcript {
         }
         let events: Vec<Value> = self.events.iter().map(event_to_json).collect();
         m.insert("events".into(), Value::Array(events));
+        if !self.redactions.is_empty() {
+            let list = self.redactions.iter().map(|r| {
+                json!({"key": r.key, "kind": r.kind.name(), "event": r.event, "offset": r.offset, "size": r.size})
+            });
+            m.insert("redactions".into(), Value::Array(list.collect()));
+        }
         Value::Object(m)
     }
 
@@ -187,14 +324,36 @@ impl Transcript {
         serde_json::to_string_pretty(&self.to_json()).unwrap_or_default()
     }
 
+    /// The transcript with the fixed sources' host values put back into every redacted span ([`Snapshot::fixed`]; a
+    /// span that no fixed value fits stays as recorded). Replays use this, so a recorded write replays exactly when
+    /// the run's sources are the fixed ones.
+    pub fn restored_fixed(&self) -> Transcript {
+        let mut t = self.clone();
+        for r in &self.redactions {
+            let slot = match t.events.get_mut(r.event) {
+                Some(Event::Send(b)) => Some(b),
+                Some(Event::Recv { bytes, .. }) => Some(bytes),
+                _ => None,
+            };
+            let fixed = rigpack_proto::fixed_host_bytes(r.kind, r.size);
+            if let (Some(b), Some(v)) = (slot, fixed) {
+                if let Some(s) = b.get_mut(r.offset..r.offset + r.size) {
+                    s.copy_from_slice(&v);
+                }
+            }
+        }
+        t.redactions.clear();
+        t
+    }
+
     /// Replay as a stream fake (frames as recorded; see [`StreamFake`] for the delivery modes and injections).
     pub fn stream_fake(&self) -> StreamFake {
-        StreamFake::from_events(self.events.clone())
+        StreamFake::from_events(self.restored_fixed().events)
     }
 
     /// Replay as a packet fake: each `recv` event is one packet.
     pub fn packet_fake(&self) -> PacketFake {
-        PacketFake::from_events(self.events.clone())
+        PacketFake::from_events(self.restored_fixed().events)
     }
 }
 
