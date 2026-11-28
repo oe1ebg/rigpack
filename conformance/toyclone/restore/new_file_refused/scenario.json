@@ -1,0 +1,21 @@
+{
+ "description": "The container is in the new-file state: refused with backup-not-radio-read before any line opens, so the scenario has no transcript.",
+ "restore": {
+  "expect": "backup-not-radio-read",
+  "failed_step": null,
+  "items": [
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "toyclone/restore/inputs/container_new_file.tcx",
+  "radio_model": "TC1F",
+  "scenario": "new_file_refused"
+ },
+ "schema_version": "0.1.1"
+}

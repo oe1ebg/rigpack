@@ -25,6 +25,12 @@ const CONTAINER_MAGIC: &[u8] = b"TOYC";
 pub const IMAGE_MODEL_AT: usize = 4;
 pub const CONTAINER_MODEL_AT: usize = 6;
 
+/// Offset of the state marker byte in the container (the field `tc.container_info.state`, the enum `tc_container_state`).
+pub const CONTAINER_STATE_AT: usize = 24;
+
+/// The stored value of the state `radio_read` of the enum `tc_container_state`.
+pub const STATE_RADIO_READ: u8 = 1;
+
 /// The printable-ASCII model code at `at`, if the bytes hold one.
 fn model_at(bytes: &[u8], at: usize) -> Option<&str> {
     let s = bytes.get(at..at + 4)?;

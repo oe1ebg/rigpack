@@ -69,7 +69,7 @@ TONE_MODES = ['off', 'tone', 'tsql', 'dcs']
 TONES = ['none', '67.0', '71.9', '74.4', '77.0', '88.5', '100.0', '123.0']
 BACKLIGHTS = ['off', 'low', 'high']
 MODELS = {'TC1A': ('a', 'verified'), 'TC1B': ('b', 'verified'), 'TC1C': ('b', 'unverified'),
-          'TC1E': ('a', 'unverified')}
+          'TC1E': ('a', 'unverified'), 'TC1F': ('a', 'unverified')}
 FIRMWARES = ('1.00', '1.01', '1.10')
 # the made-up container info of the fixtures: (save count, state)
 CONTAINER_INFO = {'container_a': (7, 'radio_read'), 'container_b': (258, 'new_file')}
@@ -554,14 +554,14 @@ def rate_change_events(rec, line=None):
         rec.events.append({'control': dict(line, rate=RATE_NEW)})
 
 
-def clone_read_events(image, rec, upto=None, fault=None, rate_line=False):
+def clone_read_events(image, rec, upto=None, fault=None, rate_line=False, size=PROTO_IMAGE_SIZE, ident=IDENT_ANS):
     """ident (and the rate change when `rate_line` is a line or True), then the read blocks; `fault` (kind) is
     applied to the block at index `upto`."""
     rec.send(IDENT_REQ)
-    rec.recv(IDENT_ANS)
+    rec.recv(ident)
     if rate_line:
         rate_change_events(rec, None if rate_line is True else rate_line)
-    for i, (a, n) in enumerate(p_blocks()):
+    for i, (a, n) in enumerate(p_blocks(size)):
         rec.send(p_read_req(a, n))
         if i == upto:
             return a
@@ -690,9 +690,9 @@ def d_session(rate=None):
     return rec
 
 
-def d_read(radio, rate_change=False):
+def d_read(radio, rate_change=False, size=PROTO_IMAGE_SIZE, ident=IDENT_ANS):
     rec = d_session()
-    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
+    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False, size=size, ident=ident)
     return rec
 
 
@@ -720,10 +720,10 @@ def d_identify():
     return rec
 
 
-def p_changed(radio, new, all_blocks=False):
+def p_changed(radio, new, all_blocks=False, size=PROTO_IMAGE_SIZE):
     """The write blocks a toyclone write sends (schema 0.3.4, partial_write): those where `new` differs from the
     backup `radio`, or every block with `all_blocks`."""
-    return [(a, n) for a, n in p_blocks() if all_blocks or radio[a:a + n] != new[a:a + n]]
+    return [(a, n) for a, n in p_blocks(size) if all_blocks or radio[a:a + n] != new[a:a + n]]
 
 
 def clone_write_events(rec, basic, new, all_blocks=False):
@@ -739,10 +739,10 @@ def clone_write_events(rec, basic, new, all_blocks=False):
     rec.recv(END_ANS)
 
 
-def d_write(radio, new, drop_at=None, rate_change=False, all_blocks=False):
+def d_write(radio, new, drop_at=None, rate_change=False, all_blocks=False, size=PROTO_IMAGE_SIZE, ident=IDENT_ANS):
     rec = d_session()
-    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False)
-    for i, (a, n) in enumerate(p_changed(radio, new, all_blocks)):
+    clone_read_events(radio, rec, rate_line=DRIVER_LINE if rate_change else False, size=size, ident=ident)
+    for i, (a, n) in enumerate(p_changed(radio, new, all_blocks, size)):
         rec.send(p_write_req(a, new[a:a + n]))
         if i == drop_at:
             rec.disconnect()
@@ -1039,6 +1039,117 @@ def live_set_fixtures(images):
             }
     return out
 
+
+
+# ---- the restore scenarios (conformance/toyclone/restore/<scenario>/NN-<session>.json, SPEC R10, capability P31 and
+# F25, schema 0.3.17). One directory per scenario, one transcript per line the driver opens for a restore run of the
+# made-up model TC1F: the write step (the backup read, the write, the read-back), the restart probes (the identify
+# machine on its own read-path line: silent until the radio has restarted, then answered with the model of the written
+# image) and the live-set step (as in the live-set scenarios). The radio holds the unverified layout a image, the file restores
+# the same image with another channel, both with the model code TC1F. The request lists the items in reverse order; the driver sets them in
+# the order the pack declares (squelch, then the link item backlight). The inputs are the two containers: the
+# radio-read one is restored, the new-file one is refused before any line opens (a scenario without a transcript).
+RESTORE_SCHEMA_VERSION = '0.1.1'
+RESTORE_IMAGE_SIZE = PROTO_IMAGE_SIZE   # the block plan of the model TC1F (layout a)
+RESTORE_FIRMWARE = '2.10'          # generation 2 (firmware from 2.00 on): the machines accept the `TCOK2` ident answer
+RESTORE_SILENT_PROBES = 2        # probes the radio leaves unanswered after its read-back before it has restarted
+RESTORE_TIMEOUT_PROBES = 4       # probes of a radio that never restarts: limit 2000 ms, poll 100 ms, ident wait 500 ms
+RESTORE_PAIRS = [['backlight', 'high'], ['squelch', 4]]
+
+
+def r_probe(answer=None):
+    """A restart probe: one read-path line with the ident only, silent (None) or answered `answer`."""
+    rec = d_session()
+    rec.send(IDENT_REQ)
+    if answer is None:
+        rec.tick(rec.now + PROTO_TIMEOUT['ident'])
+    else:
+        rec.recv(answer)
+    return rec
+
+
+def restore_radio(images):
+    """The image the radio holds in the restore scenarios: layout a with the model code TC1F (made up, unverified)."""
+    return dict(images['image_a_basic'], model='TC1F', firmware=RESTORE_FIRMWARE)
+
+
+def restore_image(images):
+    """The image the restore scenarios write: the TC1F image of layout a with another channel (the title is in the
+    preserved header)."""
+    return dict(images['image_a_edit'], model='TC1F', firmware=RESTORE_FIRMWARE)
+
+
+def r_g2(rec):
+    """A session of generation 2 (the firmware of the restore image): its own ident request and end frame."""
+    for e in rec.events:
+        if e.get('send') == IDENT_REQ.hex():
+            e['send'] = b'TC2?\r\n'.hex()
+        if e.get('send') == END_REQ.hex():
+            e['send'] = b'TC2END\r\n'.hex()
+    return rec
+
+
+def restore_inputs(images):
+    """-> {'<name>': bytes} of the restore inputs: the two containers of the made-up model TC1F."""
+    edit = restore_image(images)
+    blob = blob_pattern(BLOB)
+    return {'container_radio_read.tcx': container_bytes(edit, 2, 'TCW 2.2.0', blob, 3, 'radio_read'),
+            'container_new_file.tcx': container_bytes(edit, 2, 'TCW 2.2.0', blob, 0, 'new_file')}
+
+
+def restore_fixtures(images):
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the restore scenarios, and the inputs."""
+    radio = image_bytes(restore_radio(images))
+    new = image_bytes(restore_image(images))
+    assert radio != new and len(radio) == len(new) == RESTORE_IMAGE_SIZE
+    firmware = RESTORE_FIRMWARE
+    answer = ('TCOK2 TC1F %s\r\n' % firmware).encode()
+    corrupt = bytearray(new)
+    corrupt[DRIVER_CORRUPT_AT] ^= 0xFF
+    other = image_bytes(images['image_a_basic'])       # a TC1A image: another model than the written one
+    write_step = [('backup', 'read', r_g2(d_read(radio, ident=answer))),
+                  ('write', 'write', r_g2(d_write(radio, new, size=RESTORE_IMAGE_SIZE, ident=answer))),
+                  ('read-back', 'read', r_g2(d_read(new, size=RESTORE_IMAGE_SIZE, ident=answer)))]
+    live_step = [('live-backup', 'read', r_g2(d_read(new, size=RESTORE_IMAGE_SIZE, ident=answer))),
+                 ('live-get', 'read', l_get([l_old('squelch'), l_old('backlight')])),
+                 ('live-set', 'write', l_set([l_ok('squelch', 4)])),
+                 ('live-restore', 'write', l_set([l_ok('squelch', 2)])),
+                 ('live-read-back', 'read', l_get([l_old('squelch')])),
+                 ('live-link', 'write', l_set([l_ok('backlight', LIVE_HIGH)]))]
+    probes = lambda silent, last='answer': (
+        [('restart-probe', 'read', r_probe()) for _ in range(silent)] +
+        ([('restart-probe', 'read', r_probe(answer))] if last == 'answer' else []))
+    scenarios = [
+        ('full', 'A complete run: the write step, two silent restart probes, one answered probe, then the live sets in '
+         'the declared order (squelch, restored and read back; the link item last).', 'container_radio_read.tcx', 'ok',
+         None, write_step + probes(RESTORE_SILENT_PROBES) + live_step),
+        ('restart_timeout', 'The radio never answers after the write step: the probes run until the declared limit, '
+         'then the run ends with restore-restart-timeout at step restart; no live-set line opens.',
+         'container_radio_read.tcx', 'restore-restart-timeout', 'restart',
+         write_step + probes(RESTORE_TIMEOUT_PROBES, last='silent')),
+        ('write_failed', 'The read-back of the write step differs: the run ends with readback-mismatch at step write; '
+         'no restart probe opens.', 'container_radio_read.tcx', 'readback-mismatch', 'write',
+         [write_step[0], write_step[1], ('read-back', 'read', r_g2(d_read(bytes(corrupt), size=RESTORE_IMAGE_SIZE, ident=answer)))]),
+        ('live_set_failed', 'The backup read of the live-set step shows another model than the written one: the run '
+         'ends with model-mismatch at step live-set; nothing is set.', 'container_radio_read.tcx', 'model-mismatch',
+         'live-set', write_step + probes(0) + [('live-backup', 'read', r_g2(d_read(other, size=RESTORE_IMAGE_SIZE, ident=answer)))]),
+        ('new_file_refused', 'The container is in the new-file state: refused with backup-not-radio-read before any '
+         'line opens, so the scenario has no transcript.', 'container_new_file.tcx', 'backup-not-radio-read', None, []),
+    ]
+    out = {}
+    for name, text, file, expect, step, sessions in scenarios:
+        info = {'scenario': name, 'path': 'toyclone/restore/inputs/' + file, 'radio_model': 'TC1F',
+                'items': RESTORE_PAIRS, 'expect': expect, 'failed_step': step}
+        if not sessions:
+            out['%s/scenario.json' % name] = {'schema_version': RESTORE_SCHEMA_VERSION, 'description': text,
+                                              'restore': info}
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            driver = dict(info, session=session, path_of_line=path)
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': RESTORE_SCHEMA_VERSION, 'description': '%s Session: %s.' % (text, session),
+                'events': rec.events, 'restore': driver,
+            }
+    return out
 
 
 # ---- the purge scenario (conformance/toyclone/purge/, SPEC R10, capability P21 and P22)
@@ -1986,6 +2097,10 @@ def build_fixtures():
         put_json('toyclone/driver/' + rel, doc)
     for rel, doc in live_set_fixtures(images).items():
         put_json('toyclone/live_set/' + rel, doc)
+    for rel, doc in restore_fixtures(images).items():
+        put_json('toyclone/restore/' + rel, doc)
+    for name, data in restore_inputs(images).items():
+        files['toyclone/restore/inputs/' + name] = data
     for rel, doc in purge_fixtures(images).items():
         put_json('toyclone/purge/' + rel, doc)
     for rel, doc in timing_fixtures(images).items():

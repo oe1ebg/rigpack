@@ -1,0 +1,41 @@
+{
+ "description": "A complete run: the write step, two silent restart probes, one answered probe, then the live sets in the declared order (squelch, restored and read back; the link item last). Session: live-restore.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "53514c20320d"
+  },
+  {
+   "at": 5,
+   "recv": "4f4b0d"
+  }
+ ],
+ "restore": {
+  "expect": "ok",
+  "failed_step": null,
+  "items": [
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "toyclone/restore/inputs/container_radio_read.tcx",
+  "path_of_line": "write",
+  "radio_model": "TC1F",
+  "scenario": "full",
+  "session": "live-restore"
+ },
+ "schema_version": "0.1.1"
+}

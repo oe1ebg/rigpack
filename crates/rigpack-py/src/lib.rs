@@ -6,7 +6,7 @@
 //! a check finds, which frames may be sent) is taken in the kit's crates, from the specs the product compiled in.
 //!
 //! * The file functions run the codec of the product's kit ([`api`]).
-//! * `ports`, `read` and `write` run as the product's command line commands, in process ([`radio`]). Python gets their
+//! * `ports`, `read`, `write` and `restore` run as the product's command line commands, in process ([`radio`]). Python gets their
 //!   JSON results. It gets no machine and no frame, and there is no second session loop.
 //! * Nothing is loaded at run time: no function, environment variable, file or Python argument supplies a pack, a
 //!   spec, a dictionary, an allowlist or a gate rule.
@@ -60,6 +60,7 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         radio::ports,
         radio::read,
         radio::write,
+        radio::restore,
         radio::identify,
     );
     errors::register(m)?;

@@ -96,6 +96,15 @@
 //! [`Driver::live_set_interruptible`] takes the caller's [`Interrupt`] handle, which the native pump turns into a core
 //! event; [`Driver::live_set`] is never interrupted. A model without options keeps the order above unchanged.
 //!
+//! [`Driver::restore`] runs a restore of a backup file over stream transports ([`restore`], schema 0.3.17, P31, F25):
+//! a file whose state marker is not radio-read is refused (`backup-not-radio-read`), and a model without a restore
+//! declaration or an item outside its declared order is `restore-not-declared`, both before anything is opened and
+//! also in a dry run. Then three steps, each on the gated sessions it uses today: the write (steps 1 to 10 above,
+//! unchanged), the restart wait (the run's own bounded reopen: one read-path identify session per probe behind the
+//! gate of the empty session, `restore-restart-timeout` when the declared limit runs out) and the live set of the
+//! caller's items in the declared order. A failed step ends the run with its own error and names the step. Rule 9
+//! stays the only reopen of the write step.
+//!
 //! [`Driver::read`] and [`Driver::read_packets`] read the whole image of a radio of an expected identity over a
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
 //! (`backup-dir-missing`), the pack must tell the identity of what it read (`backup-unknown`), and its model and size
@@ -169,6 +178,9 @@ mod read_mode_tests;
 mod readback;
 #[cfg(test)]
 mod readback_tests;
+mod restore;
+#[cfg(test)]
+mod restore_tests;
 mod rules;
 mod search;
 mod served;
@@ -392,6 +404,9 @@ pub struct Driver<P: DriverPack + 'static> {
 pub(crate) type GateOf =
     fn(GatePath, &Identity, &[(&'static str, u64)]) -> Result<GateFn, ProtoError>;
 
+/// The embedded image of a backup file and whether its state marker is radio-read ([`DriverPack::backup_state`]).
+type BackupState = Option<(Vec<u8>, bool)>;
+
 /// A machine factory of a pack.
 type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
@@ -449,6 +464,11 @@ pub(crate) struct PackFns {
     /// The compiled-in live-set options of an identity ([`DriverPack::live_set_options`], schema 0.3.16, P30): the
     /// temporary items a live set puts back, and the link items with their opt-ins.
     pub(crate) live_set_options: fn(&Identity) -> rigpack_proto::LiveSetOptions,
+    /// The compiled-in restore declaration of an identity ([`DriverPack::restore`], schema 0.3.17, P31).
+    pub(crate) restore: fn(&Identity) -> Option<rigpack_proto::Restore>,
+    /// The backup-file hook of the pack ([`DriverPack::backup_state`], F25): the embedded image of a container and
+    /// whether its state marker is radio-read.
+    pub(crate) backup_state: fn(&[u8]) -> BackupState,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -592,6 +612,8 @@ impl<P: DriverPack + 'static> Driver<P> {
             opt_in_gate: opt_in_gate_of::<P>,
             request_write: P::request_write,
             live_set_options: P::live_set_options,
+            restore: P::restore,
+            backup_state: P::backup_state,
         }
     }
 
@@ -775,6 +797,31 @@ impl<P: DriverPack + 'static> Driver<P> {
             &self.options,
             identity,
             pairs,
+            &mut Streams(opener),
+            clock,
+            interrupt,
+        )
+    }
+
+    /// The restore run of a backup `file` over stream transports (schema 0.3.17, P31, F25; [`restore`]): the image
+    /// write with every rule of [`Driver::write`], the bounded wait for the radio's restart on read-path identify
+    /// probes, then the live set of the caller's `items` in the pack's declared order, with the rules of
+    /// [`Driver::live_set_interruptible`]. Without the live flag it is a dry run that opens nothing. A failed step
+    /// ends the run with its own error and names the step.
+    pub fn restore(
+        &self,
+        file: &[u8],
+        items: &[(&str, serde_json::Value)],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
+        restore::run(
+            &Self::fns(),
+            &self.options,
+            self.variant_confirmed,
+            file,
+            items,
             &mut Streams(opener),
             clock,
             interrupt,

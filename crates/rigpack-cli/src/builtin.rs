@@ -10,7 +10,7 @@ use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
     capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
-    radio_write, Call, Extension, Product, NOT_IMPLEMENTED,
+    radio_restore, radio_write, Call, Extension, Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -336,6 +336,42 @@ static WRITE: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static RESTORE: CommandSpec = CommandSpec {
+    name: "restore",
+    help: "Restore a backup file to the radio: the image write, the wait for the restart and the live sets (a dry run unless --live)",
+    args: &[
+        ArgSpec::positional("file", FILE, "The backup file: a radio-read container or a raw image"),
+        ArgSpec::option("port", ValueType::Text, "The serial port (never picked for a restore)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
+        ArgSpec::option(
+            "set",
+            ValueType::Text,
+            "A live item to set after the restart, KEY=VALUE (VALUE as JSON, else text)",
+        )
+        .repeatable(),
+        ArgSpec::flag("live", "Restore to the radio (the backup goes into the default backup folder unless --backup-dir names one)"),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "Save the radio's backup here instead of the default backup folder (needs --live)",
+        ),
+        ArgSpec::option(
+            "host-name",
+            ValueType::Text,
+            "The host name a live restore lays into the image where the pack declares one (a value only; never truncated)",
+        ),
+        ArgSpec::option(
+            "adapter-address",
+            ValueType::Text,
+            "The adapter address as hex digits, for a live restore of a pack that declares one (a value only)",
+        ),
+        ArgSpec::flag("progress", "Show the progress on stderr"),
+        ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::flag("force-capture", "Overwrite an existing capture file"),
+    ],
+    rest: false,
+};
+
 static CAPTURE: CommandSpec = CommandSpec {
     name: "capture",
     help: "Work with a capture: `capture decode FILE` lists the host frames of a debug capture with the gate verdicts; `capture import FILE` analyses a foreign capture offline",
@@ -377,9 +413,10 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 21] = [
+static BUILTINS: [&CommandSpec; 22] = [
     &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &LOOKUP, &SEARCH, &DESCRIBE,
-    &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE, &CAPTURE, &MCP,
+    &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE, &RESTORE, &CAPTURE,
+    &MCP,
 ];
 
 /// The reason the product's extensions cannot be used, if so.
@@ -503,6 +540,7 @@ pub(crate) fn run(
         "identify" => radio::identify(&mut call, io, product.radios),
         "read" => radio::read(&mut call, io, product.name, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
+        "restore" => radio_restore::restore(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),
         _ => convert_cmd::convert(&mut call),
     }

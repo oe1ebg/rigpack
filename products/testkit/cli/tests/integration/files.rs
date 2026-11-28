@@ -33,7 +33,7 @@ fn version_and_help_name_the_product() {
         .collect();
     for want in [
         "detect", "check", "info", "dump", "diff", "export", "import", "convert", "ports",
-        "identify", "read", "write", "capture", "mcp",
+        "identify", "read", "write", "restore", "capture", "mcp",
     ] {
         assert!(names.contains(&want), "{want} is not in {names:?}");
     }

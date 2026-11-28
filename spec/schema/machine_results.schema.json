@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.7",
+  "x-schema-version": "0.1.8",
   "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
   "oneOf": [
     {
@@ -19,6 +19,9 @@
     },
     {
       "$ref": "#/$defs/live_report"
+    },
+    {
+      "$ref": "#/$defs/restore_report"
     },
     {
       "$ref": "#/$defs/driver_error"
@@ -555,6 +558,9 @@
             "live-link-not-opted-in",
             "live-interrupted",
             "live-restore-failed",
+            "backup-not-radio-read",
+            "restore-not-declared",
+            "restore-restart-timeout",
             "pack",
             "io",
             "backup-io"
@@ -580,6 +586,14 @@
         "original_code": {
           "description": "Schema 0.1.7. The code of the error the run had ended with before the failed restore (live-restore-failed).",
           "type": "string"
+        },
+        "step": {
+          "description": "Schema 0.1.8. The step of a restore run that failed; absent for a refusal before the first step.",
+          "enum": [
+            "write",
+            "restart",
+            "live-set"
+          ]
         }
       }
     },
@@ -595,6 +609,89 @@
           "$ref": "#/$defs/unchanged"
         }
       ]
+    },
+    "restore_step": {
+      "description": "Schema 0.1.8. One step of a restore run, with its own result. `write`: `plan` (dry run) or `result` (the write report). `restart`: `limit_ms` and `poll_ms` (dry run) or `probes` and `waited_ms`. `live-set`: `plan` (with the temporary items) or `result`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step"
+      ],
+      "properties": {
+        "step": {
+          "enum": [
+            "write",
+            "restart",
+            "live-set"
+          ]
+        },
+        "plan": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/dry_run"
+            },
+            {
+              "$ref": "#/$defs/live_dry_run"
+            }
+          ]
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/report"
+            },
+            {
+              "$ref": "#/$defs/live_report"
+            }
+          ]
+        },
+        "temporary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "poll_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "probes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waited_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "restore_report": {
+      "description": "Schema 0.1.8. The result of a restore run (schema 0.3.17, capability P31): the three steps write, restart and live-set in this order. A failed step is a driver_error with its `step`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "steps"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "restore-dry-run",
+            "restore"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "$ref": "#/$defs/restore_step"
+          }
+        }
+      }
     },
     "live_report": {
       "oneOf": [

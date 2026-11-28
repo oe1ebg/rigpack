@@ -30,6 +30,11 @@
    "code": "TC1E",
    "name": "TC-1 small, secret view",
    "verified": false
+  },
+  {
+   "code": "TC1F",
+   "name": "TC-1 small, restart",
+   "verified": false
   }
  ]
 }

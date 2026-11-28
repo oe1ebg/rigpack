@@ -58,8 +58,8 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
-VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P32, P33, P34, P35, P36 and P37 covered; '
-                 '2 rows added by the K2 oracle check are planned')
+VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36 and P37 covered; '
+                 'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies')
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -108,7 +108,7 @@ def _capability_shape_errors(caps, spec):
                 planned += 1
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 2:
+    if planned != 0:
         errors.append(('planned count', planned))
     return errors
 
@@ -620,7 +620,7 @@ def test_capability_row_p30_is_covered_and_names_its_tests_and_scenarios():
                  'restore_after_error', 'DriverPack::live_set_options', 'TC1C'):
         assert name in row, name
     verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
-    assert 'P29, P30, P32' in verdict and '2 rows added by the K2 oracle check are planned' in verdict
+    assert 'P29, P30, P31, P32' in verdict and 'no capability row of ADR 0032 stays planned' in verdict
 
 
 def test_safety_names_the_restore_the_link_item_and_the_new_codes_and_adr_0032_notes_approval_d():
@@ -637,3 +637,23 @@ def test_safety_names_the_restore_the_link_item_and_the_new_codes_and_adr_0032_n
     assert 'approval (d) given on 2026-11-28' in adr[2]
     # the decision text is unchanged: the safety changes stay listed as they were
     assert '(d)' in read('docs/adr/0032-capability-rows-for-1-0.md')
+
+
+def test_capability_rows_p31_and_f25_are_covered_and_name_their_tests_and_scenarios():
+    rows = {line.split(' | ')[0]: line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith(('| P31 |', '| F25 |'))}
+    assert set(rows) == {'| P31', '| F25'}
+    for row in rows.values():
+        assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('restore_tests', 'tests/integration/restore.rs', 'conformance/toyclone/restore/', 'restore-restart-timeout',
+                 'restore-not-declared', 'backup-not-radio-read', 'DriverPack::restore', 'new_file_refused', 'TC1C'):
+        assert name in rows['| P31'] + rows['| F25'], name
+
+
+def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unchanged():
+    safety = read('docs/SAFETY.md')
+    row = next(line for line in safety.splitlines() if line.startswith('| 10a |'))
+    assert "the restore run's own bounded reopen: one line open per probe" in norm(row) and 'read path' in row
+    assert 'rule 9 and its only reopen stay as they are for the write step' in norm(row)
+    assert next(line for line in safety.splitlines() if line.startswith('| 9 |')).endswith('| `reconnect-exhausted` |')
+    for code in ('backup-not-radio-read', 'restore-not-declared', 'restore-restart-timeout'):
+        assert any(line.startswith('| `%s` |' % code) for line in safety.splitlines()), code

@@ -374,6 +374,25 @@ pub enum DriverError {
         /// The temporary items put back, with their values.
         restored: Vec<(String, serde_json::Value)>,
     },
+    /// A restore run was given a file whose state marker is not radio-read (schema 0.3.17, F25): a file made without
+    /// a radio is no backup. Nothing was opened, also in a dry run.
+    #[error("backup-not-radio-read: the file's state marker is {state}, not radio-read; only a file the radio was read into is accepted as a backup")]
+    BackupNotRadioRead {
+        /// The state the file names, as the pack tells it ("other").
+        state: String,
+    },
+    /// A restore run has no declaration for the model, or the request names an item outside the declared order
+    /// (schema 0.3.17, P31). Nothing was opened, also in a dry run.
+    #[error("restore-not-declared: {0}")]
+    RestoreNotDeclared(String),
+    /// The radio did not answer an identify probe within the declared limit after the image write (schema 0.3.17, P31).
+    #[error("restore-restart-timeout: no answer within {limit_ms} ms after {probes} probes")]
+    RestoreRestartTimeout {
+        /// The declared limit of the wait.
+        limit_ms: u64,
+        /// The number of probes that were sent.
+        probes: u32,
+    },
     /// The pack could not build a machine, a gate or its image policy, or its id is not a lower-case dotted key.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
@@ -446,9 +465,52 @@ impl DriverError {
             DriverError::LiveInterrupted { .. } => "live-interrupted",
             DriverError::LiveRestoreFailed { .. } => "live-restore-failed",
             DriverError::LiveRestored { error, .. } => error.code(),
+            DriverError::BackupNotRadioRead { .. } => "backup-not-radio-read",
+            DriverError::RestoreNotDeclared(_) => "restore-not-declared",
+            DriverError::RestoreRestartTimeout { .. } => "restore-restart-timeout",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",
         }
+    }
+}
+
+/// The steps of a restore run, in order (schema 0.3.17, P31).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreStep {
+    /// The image write, with every rule of the plain write.
+    Write,
+    /// The bounded wait for the radio's restart.
+    Restart,
+    /// The live set of the caller's items in the declared order.
+    LiveSet,
+}
+
+impl RestoreStep {
+    /// The name in the results.
+    pub fn name(self) -> &'static str {
+        match self {
+            RestoreStep::Write => "write",
+            RestoreStep::Restart => "restart",
+            RestoreStep::LiveSet => "live-set",
+        }
+    }
+}
+
+/// Why a restore run ended: the error of its step, unchanged. `step` is `None` for a refusal before the first step
+/// (no declaration, an item outside the declared order, a backup file that is not radio-read, a request error).
+#[derive(Debug, Error)]
+#[error("{error}")]
+pub struct RestoreError {
+    /// The step that failed, when a step ran.
+    pub step: Option<RestoreStep>,
+    /// The error of the step.
+    pub error: DriverError,
+}
+
+impl RestoreError {
+    /// The stable code of the step's error.
+    pub fn code(&self) -> &'static str {
+        self.error.code()
     }
 }

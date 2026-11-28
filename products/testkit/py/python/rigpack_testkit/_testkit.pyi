@@ -101,6 +101,14 @@ def read(
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None
 ) -> Dict[str, Any]: ...
+def restore(
+    file: PathLike,
+    port: Optional[str] = None,
+    radio: Optional[str] = None,
+    items: Optional[Dict[str, Any]] = None,
+    live: bool = False,
+    backup_dir: Optional[PathLike] = None,
+) -> Dict[str, Any]: ...
 def write(
     path: PathLike,
     *,

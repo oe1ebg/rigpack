@@ -34,7 +34,12 @@ const READ_ONLY: [&str; 22] = [
     "radio_read",
 ];
 
-const WRITE: [&str; 2] = ["radio_write_plan", "radio_write"];
+const WRITE: [&str; 4] = [
+    "radio_write_plan",
+    "radio_write",
+    "radio_restore_plan",
+    "radio_restore",
+];
 
 /// The read timeout of every response and of the exit (SPEC R16).
 const TIMEOUT: Duration = Duration::from_secs(30);

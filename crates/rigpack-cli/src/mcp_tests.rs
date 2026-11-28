@@ -385,7 +385,12 @@ fn the_tables_hold_exactly_the_tools_of_their_tier() {
     assert_eq!(names(&ro), READ_ONLY);
     let rw = table(&PLAIN, true).unwrap();
     let mut want = READ_ONLY.to_vec();
-    want.extend(["radio_write_plan", "radio_write"]);
+    want.extend([
+        "radio_write_plan",
+        "radio_write",
+        "radio_restore_plan",
+        "radio_restore",
+    ]);
     assert_eq!(names(&rw), want);
     for gone in [
         "spec_version",

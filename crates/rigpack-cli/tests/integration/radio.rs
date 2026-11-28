@@ -1598,3 +1598,155 @@ fn a_read_of_a_variant_radio_is_still_a_model_mismatch() {
     assert_eq!(o.code, 4, "{} {}", o.out, o.err);
     assert_eq!(one_json(&o)["code"], "model-mismatch");
 }
+
+// --- the restore run (schema 0.3.17, P31, F25) ------------------------------------------------------------------
+
+fn restore_transcripts(scenario: &str) -> Vec<rigpack_io::Transcript> {
+    let dir = conformance("toyclone/restore").join(scenario);
+    let mut files: Vec<std::path::PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().as_encoded_bytes()[0].is_ascii_digit())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|p| {
+            let v: Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+            rigpack_io::Transcript::from_json(&v).unwrap()
+        })
+        .collect()
+}
+
+fn restore_file(name: &str) -> String {
+    path(&format!("toyclone/restore/inputs/{name}"))
+}
+
+fn step_names(j: &Value) -> Vec<&str> {
+    j["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["step"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_dry_run_restore_prints_the_three_steps_and_opens_nothing() {
+    let rig = Rig::new(restore_transcripts("full"), vec![]);
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&[
+        "restore",
+        "--json",
+        "--set",
+        "backlight=high",
+        "--set",
+        "squelch=4",
+        &file,
+    ]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("restore_report", &j);
+    assert_eq!(j["kind"], "restore-dry-run");
+    assert_eq!(step_names(&j), ["write", "restart", "live-set"]);
+    assert_eq!(j["steps"][2]["plan"]["pairs"][0]["key"], "squelch");
+    assert_eq!(j["steps"][2]["plan"]["pairs"][1]["key"], "backlight");
+    assert_eq!(j["steps"][2]["temporary"], json!(["squelch"]));
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    let t = rig.run(&["restore", "--set", "squelch=4", &file]);
+    assert_eq!(t.code, 0, "{}", t.err);
+    for word in ["step 1 write", "step 2 restart", "step 3 live-set"] {
+        assert!(t.out.contains(word), "{}", t.out);
+    }
+}
+
+#[test]
+fn a_live_restore_on_the_fake_succeeds_and_returns_the_three_step_result() {
+    let rig = Rig::new(restore_transcripts("full"), vec![]);
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&[
+        "restore",
+        "--json",
+        "--live",
+        "--port",
+        "p",
+        "--set",
+        "backlight=high",
+        "--set",
+        "squelch=4",
+        &file,
+    ]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("restore_report", &j);
+    assert_eq!(j["kind"], "restore");
+    assert_eq!(step_names(&j), ["write", "restart", "live-set"]);
+    assert_eq!(j["steps"][1]["probes"], 3);
+    let sent: Vec<String> = rig
+        .sent()
+        .iter()
+        .map(|f| String::from_utf8_lossy(&f.1).into_owned())
+        .collect();
+    let sets: Vec<&String> = sent
+        .iter()
+        .filter(|f| f.starts_with("SQL ") || f.starts_with("BL "))
+        .collect();
+    assert_eq!(sets, ["SQL 4\r", "SQL 2\r", "BL 2\r"]);
+}
+
+#[test]
+fn a_restore_of_the_new_file_container_ends_with_backup_not_radio_read_before_any_line() {
+    let file = restore_file("container_new_file.tcx");
+    for live in [false, true] {
+        let rig = Rig::new(vec![], vec![]);
+        let mut args = vec!["restore", "--json", "--set", "squelch=4"];
+        if live {
+            args.extend(["--live", "--port", "p"]);
+        }
+        args.push(&file);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("driver_error", &j);
+        assert_eq!(j["code"], "backup-not-radio-read");
+        assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+        assert!(!rig.default_backups().exists());
+    }
+}
+
+#[test]
+fn a_live_restore_without_a_port_is_refused_before_any_line() {
+    let rig = Rig::new(restore_transcripts("full"), vec![]);
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&["restore", "--live", "--set", "squelch=4", &file]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert!(o.err.contains("--port"), "{}", o.err);
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    // a malformed --set is refused as well
+    let o = rig.run(&["restore", "--set", "squelch", &file]);
+    assert_eq!(o.code, 4, "{}", o.err);
+    assert_eq!(rig.opens(), 0);
+}
+
+#[test]
+fn a_failed_restart_names_its_step_and_exits_with_the_code_of_its_error() {
+    let rig = Rig::new(restore_transcripts("restart_timeout"), vec![]);
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&[
+        "restore",
+        "--json",
+        "--live",
+        "--port",
+        "p",
+        "--set",
+        "squelch=4",
+        &file,
+    ]);
+    assert_eq!(o.code, 1, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("driver_error", &j);
+    assert_eq!(
+        (j["code"].as_str(), j["step"].as_str()),
+        (Some("restore-restart-timeout"), Some("restart"))
+    );
+}

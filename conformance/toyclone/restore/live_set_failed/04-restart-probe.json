@@ -1,0 +1,41 @@
+{
+ "description": "The backup read of the live-set step shows another model than the written one: the run ends with model-mismatch at step live-set; nothing is set. Session: restart-probe.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "at": 5,
+   "recv": "54434f4b32205443314620322e31300d0a"
+  }
+ ],
+ "restore": {
+  "expect": "model-mismatch",
+  "failed_step": "live-set",
+  "items": [
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "toyclone/restore/inputs/container_radio_read.tcx",
+  "path_of_line": "read",
+  "radio_model": "TC1F",
+  "scenario": "live_set_failed",
+  "session": "restart-probe"
+ },
+ "schema_version": "0.1.1"
+}

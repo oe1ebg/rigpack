@@ -473,6 +473,7 @@ pub struct Protocol {
     generated: crate::generated::GeneratedSet,
     request_write: crate::request_write::RequestWriteSet,
     live_set: crate::live_set::LiveSetSet,
+    restore: crate::restore::RestoreSet,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -488,7 +489,16 @@ impl Protocol {
         let v = spec
             .dictionary("protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
-        Protocol::from_value(v)
+        let p = Protocol::from_value(v)?;
+        for m in p.restore.models() {
+            if matches!(spec.model_status(&m), rigpack_spec::ModelStatus::Unknown) {
+                return Err(spec_err(
+                    "restore",
+                    format!("the model {m:?} is not a model of the pack"),
+                ));
+            }
+        }
+        Ok(p)
     }
 
     /// The protocol from a `protocol.json` value: validated against the kit schema, references resolved, the block
@@ -548,6 +558,7 @@ impl Protocol {
         let generated = crate::generated::load(v, &readback)?;
         let request_write = crate::request_write::load(v)?;
         let live_set = crate::live_set::load(v)?;
+        let restore = crate::restore::load(v, &live_set)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -568,6 +579,7 @@ impl Protocol {
             generated,
             request_write,
             live_set,
+            restore,
         })
     }
 
@@ -603,6 +615,11 @@ impl Protocol {
     /// The live-set options (schema 0.3.16): each scoped by model; empty when the spec declares none.
     pub fn live_set(&self) -> &crate::live_set::LiveSetSet {
         &self.live_set
+    }
+
+    /// The restore declarations (schema 0.3.17): each scoped by model; empty when the spec declares none.
+    pub fn restore(&self) -> &crate::restore::RestoreSet {
+        &self.restore
     }
 
     /// The USB settings, when the spec has a `usb` object.

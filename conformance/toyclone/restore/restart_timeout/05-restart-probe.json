@@ -1,0 +1,40 @@
+{
+ "description": "The radio never answers after the write step: the probes run until the declared limit, then the run ends with restore-restart-timeout at step restart; no live-set line opens. Session: restart-probe.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "tick": 500
+  }
+ ],
+ "restore": {
+  "expect": "restore-restart-timeout",
+  "failed_step": "restart",
+  "items": [
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "toyclone/restore/inputs/container_radio_read.tcx",
+  "path_of_line": "read",
+  "radio_model": "TC1F",
+  "scenario": "restart_timeout",
+  "session": "restart-probe"
+ },
+ "schema_version": "0.1.1"
+}

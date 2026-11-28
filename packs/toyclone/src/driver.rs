@@ -32,7 +32,7 @@ use std::sync::OnceLock;
 
 use rigpack_proto::{
     ApprovedImage, Choice, DriverPack, Identity, LiveSetOptions, Machine, ProtoError, Readback,
-    SequenceKind, Session, VariantSet,
+    Restore, SequenceKind, Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -152,7 +152,12 @@ fn generation_key(identity: &Identity) -> Result<&'static str, ProtoError> {
 
 /// The gate targets of generation 2 sessions: the model code of the identity with the suffix of its generation. The
 /// `targets` of the generation 2 entries of `protocol.json` list them.
-const TARGETS_G2: [(&str, &str); 3] = [("TC1A", "TC1A/2"), ("TC1B", "TC1B/2"), ("TC1C", "TC1C/2")];
+const TARGETS_G2: [(&str, &str); 4] = [
+    ("TC1A", "TC1A/2"),
+    ("TC1B", "TC1B/2"),
+    ("TC1C", "TC1C/2"),
+    ("TC1F", "TC1F/2"),
+];
 
 /// The gate target of a session of `identity`: the model code in generation 1, the model code with `/2` in generation 2.
 /// A model that has no generation 2 target keeps its model code, so no generation 2 entry admits it.
@@ -272,6 +277,23 @@ impl DriverPack for TcGate {
 
     fn live_set_options(identity: &Identity) -> LiveSetOptions {
         protocol().live_set().for_model(&identity.model)
+    }
+
+    fn restore(identity: &Identity) -> Option<Restore> {
+        protocol().restore().for_model(&identity.model)
+    }
+
+    fn backup_state(file: &[u8]) -> Option<(Vec<u8>, bool)> {
+        if !file.starts_with(b"TOYC") {
+            return None;
+        }
+        let base = toyclone_spec()
+            .region("tc_container.image")
+            .map_or(0, |r| r.offset);
+        let end = file.len().saturating_sub(2);
+        let image = file.get(base..end).map(<[u8]>::to_vec).unwrap_or_default();
+        let state = file.get(crate::CONTAINER_STATE_AT).copied();
+        Some((image, state == Some(crate::STATE_RADIO_READ)))
     }
 
     fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {

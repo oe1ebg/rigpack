@@ -33,7 +33,8 @@ mod rules;
 
 pub use digits::TcDigits;
 pub use formats::{
-    container_sum, image_base, layout_of, resolve_layout, TcContainer, TcImage, CONTAINER, IMAGE,
+    container_sum, image_base, layout_of, resolve_layout, TcContainer, TcImage, CONTAINER,
+    CONTAINER_STATE_AT, IMAGE, STATE_RADIO_READ,
 };
 pub use rules::{TcAccounting, TcBitmap, TcChecksum, TcCopy, TcLoadLength};
 
@@ -115,3 +116,6 @@ mod tests;
 
 #[cfg(test)]
 mod live_set_tests;
+
+#[cfg(test)]
+mod restore_tests;
