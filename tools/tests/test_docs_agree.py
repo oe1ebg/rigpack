@@ -58,8 +58,8 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
-VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P27, P28, P29, P32, P33, P34, P35, P36 and P37 covered; '
-                 '4 rows added by the K2 oracle check are planned')
+VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P32, P33, P34, P35, P36 and P37 covered; '
+                 '3 rows added by the K2 oracle check are planned')
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -108,7 +108,7 @@ def _capability_shape_errors(caps, spec):
                 planned += 1
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 4:
+    if planned != 3:
         errors.append(('planned count', planned))
     return errors
 
@@ -380,7 +380,7 @@ def test_packs_doc_does_not_claim_the_whole_capability_matrix():
 
 
 def test_adr_0026_and_0027_are_shaped_0027_accepted():
-    for name, title, status in (('0026-request-driven-write.md', '# 0026. Request-driven write', 'proposed'),
+    for name, title, status in (('0026-request-driven-write.md', '# 0026. Request-driven write', 'accepted (owner, 2026-11-28)'),
                                 ('0027-soft-model-mismatch.md', '# 0027. Soft model mismatch',
                                  'accepted (owner, 2026-11-28)')):
         adr = read('docs/adr/' + name)
@@ -389,7 +389,7 @@ def test_adr_0026_and_0027_are_shaped_0027_accepted():
         for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
             assert _adr_sections(adr).count(heading) == 1, (name, heading)
     index = read('docs/adr/README.md').splitlines()
-    for number, name, title, status in (('0026', '0026-request-driven-write.md', 'Request-driven write', 'proposed'),
+    for number, name, title, status in (('0026', '0026-request-driven-write.md', 'Request-driven write', 'accepted (owner, 2026-11-28)'),
                                         ('0027', '0027-soft-model-mismatch.md', 'Soft model mismatch',
                                          'accepted (owner, 2026-11-28)')):
         assert '| [%s](%s) | %s | %s | 2026-11-25 |' % (number, name, title, status) in index
@@ -434,7 +434,7 @@ def test_capability_rows_p26_and_p34_link_their_adrs_p34_covered():
     caps = read('docs/CAPABILITIES.md').splitlines()
     for row_id, name in (('P26', 'adr/0026-request-driven-write.md'), ('P34', 'adr/0027-soft-model-mismatch.md')):
         row = next(line for line in caps if line.startswith('| %s |' % row_id))
-        status = '| planned |' if row_id == 'P26' else '| covered |'
+        status = '| covered |'
         assert name in row and row.endswith(status) and 'needs an ADR' not in row
         assert (ROOT / 'docs' / name).is_file()
 
@@ -570,6 +570,38 @@ def test_capability_row_p32_is_covered_and_names_its_tests_and_scenarios():
                  'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'toypacket'):
         assert name in row, name
     assert row.count('| planned |') == 0
+
+
+def test_capability_row_p26_is_covered_and_says_the_driver_checks_before_the_gate():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P26 |'))
+    assert row.endswith('| covered |')
+    norm_row = norm(row)
+    assert 'the driver checks each data frame against the approved image before the gate' in norm_row
+    assert 'the gate admits a data frame only if its bytes equal' not in norm_row
+    # unit and integration tests are named
+    for name in ('tests::request_write', 'radio_tests::request_driven', 'request_write_tests', 'served-bytes-differ',
+                 'tests/integration/request_write.rs', 'success', 'out_of_image', 'toypacket'):
+        assert name in row, name
+    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    assert 'P25, P26, P27' in verdict
+
+
+def test_adr_0026_is_accepted_and_adr_0032_notes_approval_a():
+    adr = read('docs/adr/0026-request-driven-write.md').split('\n')
+    assert adr[2] == '**Status:** accepted (owner, 2026-11-28)'
+    note = ('approval (a) given on 2026-11-28 in the form of ADR 0026 option 2 (driver check before the gate; '
+            'gate and twin unchanged)')
+    assert note in read('docs/adr/0032-capability-rows-for-1-0.md').split('\n')[2]
+    assert note in read('docs/adr/README.md')
+
+
+def test_safety_names_the_data_frame_check_the_error_code_and_the_serving_rule():
+    safety = read('docs/SAFETY.md')
+    assert safety.count('served-bytes-differ') == 2
+    assert 'A request-driven machine (schema 0.3.15) serves slices only from the `ApprovedImage`.' in safety
+    row = next(line for line in safety.splitlines() if line.startswith('| 8a |'))
+    assert row.endswith('| `served-bytes-differ` |') and 'before the gate' in row
+    assert any(line.startswith('| `served-bytes-differ` |') for line in safety.splitlines())
 
 
 def test_capability_row_p33_is_covered_and_names_its_tests_and_scenarios():

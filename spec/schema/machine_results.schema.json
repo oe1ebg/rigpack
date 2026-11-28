@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.5",
+  "x-schema-version": "0.1.6",
   "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
   "oneOf": [
     {
@@ -505,6 +505,7 @@
             "reconnect-exhausted",
             "readback-mismatch",
             "generated-source-missing",
+            "served-bytes-differ",
             "rate-not-found",
             "probe-configure",
             "configure-rate",

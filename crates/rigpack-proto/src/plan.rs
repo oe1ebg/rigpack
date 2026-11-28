@@ -471,6 +471,7 @@ pub struct Protocol {
     variants: crate::variant::VariantSet,
     readback: crate::readback::ReadbackSet,
     generated: crate::generated::GeneratedSet,
+    request_write: crate::request_write::RequestWriteSet,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -544,6 +545,7 @@ impl Protocol {
         let variants = crate::variant::load(v)?;
         let readback = crate::readback::load(v)?;
         let generated = crate::generated::load(v, &readback)?;
+        let request_write = crate::request_write::load(v)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -562,6 +564,7 @@ impl Protocol {
             variants,
             readback,
             generated,
+            request_write,
         })
     }
 
@@ -586,6 +589,12 @@ impl Protocol {
     /// The generated values (schema 0.3.14): each scoped by model; empty when the spec declares none.
     pub fn generated(&self) -> &crate::generated::GeneratedSet {
         &self.generated
+    }
+
+    /// The request-driven write declarations (schema 0.3.15): each scoped by model and firmware; empty when the spec
+    /// declares none.
+    pub fn request_write(&self) -> &crate::request_write::RequestWriteSet {
+        &self.request_write
     }
 
     /// The USB settings, when the spec has a `usb` object.

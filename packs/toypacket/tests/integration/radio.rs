@@ -682,3 +682,95 @@ fn the_gate_corpus_replays_against_the_toypacket_gate() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------- the request-driven write
+
+/// The recorded request-driven write sessions of `conformance/toypacket/request_write/` (schema 0.3.15, P26) against
+/// the request-driven machine of the pack: the machine sends the recorded frames, in the recorded order, answering the
+/// radio's recorded requests with exactly the recorded slices of the approved image. Every data frame is the action
+/// `Serve`, never a plain `Send`. (The kit's driver check and gate on top of this have their own replay in rigpack-io.)
+fn replay_request_write(scenario: &str) -> (Vec<Vec<u8>>, Vec<Action>) {
+    let dir = conformance().join("toypacket/request_write").join(scenario);
+    let backup_doc = json_file(&dir.join("01-backup.json"));
+    let write_doc = json_file(&dir.join("02-write.json"));
+    let image = image_at(
+        backup_doc["driver"]["image"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("toypacket/"),
+    );
+    let backup = image_at("request_write/radio_rq_normal.tpimg");
+    let identity = rigpack_pack_toypacket::driver::identity(&backup).unwrap();
+    let decl = protocol()
+        .request_write()
+        .for_identity(&identity)
+        .expect("the identity is in the scope of the declaration");
+    let approved = approve(&backup, image).unwrap();
+    let mut m = rigpack_pack_toypacket::proto::write_requested(decl, approved).unwrap();
+    let mut queue: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut acts: Vec<Action> = Vec::new();
+    let take = |actions: Vec<Action>, queue: &mut VecDeque<Vec<u8>>, acts: &mut Vec<Action>| {
+        for a in actions {
+            match &a {
+                Action::Send(f) => queue.push_back(f.clone()),
+                Action::Serve(s) => queue.push_back(s.frame.clone()),
+                _ => {}
+            }
+            acts.push(a);
+        }
+    };
+    take(m.start(0), &mut queue, &mut acts);
+    let mut sent = Vec::new();
+    for e in write_doc["events"].as_array().unwrap() {
+        if let Some(h) = e.get("send").and_then(Value::as_str) {
+            let want = unhex(h);
+            let got = queue.pop_front().expect("the machine sends a frame");
+            assert_eq!(got, want, "{scenario}: the frame the recording sends");
+            sent.push(got);
+        } else if let Some(h) = e.get("recv").and_then(Value::as_str) {
+            take(m.feed(&unhex(h), 1), &mut queue, &mut acts);
+        }
+    }
+    // what the machine still wants to send after the last recorded event
+    (queue.into_iter().collect(), acts)
+}
+
+#[test]
+fn the_request_driven_write_serves_exactly_the_recorded_slices() {
+    let (left, acts) = replay_request_write("success");
+    assert!(left.is_empty(), "no frame beyond the recording");
+    assert!(matches!(
+        acts.last(),
+        Some(Action::Done(Outcome::Completed))
+    ));
+    let served: Vec<&rigpack_proto::Served> = acts
+        .iter()
+        .filter_map(|a| match a {
+            Action::Serve(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(served.len(), 4, "four requests, one of them repeated");
+    assert_eq!(served[1].frame, served[2].frame);
+    // a data frame is never a plain Send: no Send of the session carries the write command
+    let writes = |f: &Vec<u8>| f[3..5] == cmd::WRITE.to_be_bytes();
+    assert!(!acts
+        .iter()
+        .any(|a| matches!(a, Action::Send(f) if writes(f))));
+    assert!(acts.iter().any(|a| matches!(a, Action::SaveBackup(_))));
+}
+
+#[test]
+fn a_request_outside_the_image_is_served_as_no_data_frame() {
+    let (left, acts) = replay_request_write("out_of_image");
+    let served: Vec<&rigpack_proto::Served> = acts
+        .iter()
+        .filter_map(|a| match a {
+            Action::Serve(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(served.len(), 1);
+    assert!(served[0].frame.is_empty());
+    assert_eq!(left, vec![Vec::<u8>::new()], "only the empty serve is left");
+}

@@ -27,6 +27,10 @@
 //!   `inter_frame_ms` the longer wait is kept. A repeat ([`Machine::take_repeat`]) is a drain of its window (the bytes
 //!   are kept like those of a purge drain) and its pause before the repeated frame, which the gate has checked again
 //!   with its batch like every other frame. Nothing is added, removed or reordered.
+//! * A request-driven write session (schema 0.3.15, P26) checks every frame before its gate ([`super::served`]): a
+//!   served data frame must be the approved image's slice of a request the session received, and a plain frame must
+//!   be a control frame the read path admits. Anything else ends the session with `served-bytes-differ`; nothing of
+//!   that batch is emitted. A served frame in any other session ends it the same way.
 
 use std::collections::VecDeque;
 
@@ -36,6 +40,7 @@ use rigpack_proto::{
 };
 
 use super::rules::{check_digest, gate_requests};
+use super::served::{outside, CheckedFrame, ServedCheck};
 use super::step::{unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
 use super::{PackFns, SessionEnd};
 use crate::error::{DriverError, IoError};
@@ -145,6 +150,8 @@ pub(crate) struct Setup<'a> {
     pub(crate) gate: GateFn,
     pub(crate) rates: Vec<u32>,
     pub(crate) probe: bool,
+    /// The driver's check of a request-driven write session (P26); none in every other session.
+    pub(crate) served: Option<ServedCheck>,
 }
 
 /// One session.
@@ -285,7 +292,10 @@ impl<'a> Exchange<'a> {
         if self.setup.probe && actions.iter().any(|a| matches!(a, Action::Configure(_))) {
             return Poll::Ready(Err(DriverError::ProbeConfigure));
         }
-        if actions.iter().any(|a| matches!(a, Action::Send(_))) {
+        if actions
+            .iter()
+            .any(|a| matches!(a, Action::Send(_) | Action::Serve(_)))
+        {
             let machine = self.setup.machine.get();
             self.paused_until = match machine.pause_before_send() {
                 0 => 0,
@@ -310,6 +320,7 @@ impl<'a> Exchange<'a> {
         let path = self.setup.path;
         while let Some(action) = self.queue.pop_front() {
             self.check_rate(&action)?;
+            let action = self.check_served(action)?;
             if let Action::Configure(settings) = action {
                 let control = Control::Line(settings.clone());
                 self.state = State::Mapping(settings);
@@ -338,6 +349,20 @@ impl<'a> Exchange<'a> {
                 self.gate_next()
             }
             Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+
+    /// The driver's check before the gate (P26): a served frame becomes the gate input only as a [`CheckedFrame`]; in
+    /// a request-driven write session a plain frame must be a control frame. A served frame outside such a session is
+    /// refused.
+    fn check_served(&mut self, action: Action) -> Result<Action, DriverError> {
+        match (action, self.setup.served.as_mut()) {
+            (Action::Serve(served), Some(check)) => {
+                check.check(served).map(CheckedFrame::into_gate_input)
+            }
+            (Action::Serve(_), None) => Err(outside()),
+            (Action::Send(frame), Some(check)) => check.plain(&frame).map(|()| Action::Send(frame)),
+            (action, _) => Ok(action),
         }
     }
 
@@ -499,7 +524,7 @@ impl<'a> Exchange<'a> {
         let answer = self.setup.machine.get().disconnected();
         let frames = answer
             .iter()
-            .filter(|a| matches!(a, Action::Send(_)))
+            .filter(|a| matches!(a, Action::Send(_) | Action::Serve(_)))
             .count();
         let failure = answer
             .into_iter()
@@ -552,6 +577,9 @@ impl Flow<SessionEnd> for Exchange<'_> {
                 self.perform()
             }
             (State::Receiving, Some(Event::Received { bytes, now })) => {
+                if let Some(check) = self.setup.served.as_mut() {
+                    check.hear(&bytes);
+                }
                 let actions = self.setup.machine.get().feed(&bytes, now);
                 self.batch(actions, now)
             }

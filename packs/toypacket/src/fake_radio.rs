@@ -9,13 +9,20 @@
 //! * `leave` decompresses the stream and installs the image only when exactly the announced length arrived and the
 //!   result has the announced image length; otherwise it is refused and the image stays as it was.
 //!
+//! * A radio that asks (schema 0.3.15, P26): [`FakeRadio::requesting`] gives it a list of slices it asks for, in its own
+//!   order and size, and [`FakeRadio::next_request`] hands out the next request packet (a repeat and a skipped slice are
+//!   just entries or gaps of the list; the last request asks for zero bytes). A `write` block then lands at its image
+//!   address in a copy of the image; the leave installs the copy.
+//!
 //! Error injection: no answer, a short answer, a wrong checksum, a refusal or a disconnect, at the packet with a
 //! given index. The fake holds no clock and does no I/O.
 
+use std::collections::VecDeque;
+
 use crate::image::read_layout;
 use crate::proto::{
-    answer, checksum, cmd, mode, CLASS_MAINTENANCE, CLASS_NORMAL, PASSWORD, SELECTOR, STATUS_NAK,
-    STATUS_OK, SYNC,
+    answer, checksum, cmd, message, mode, CLASS_MAINTENANCE, CLASS_NORMAL, PASSWORD, SELECTOR,
+    STATUS_NAK, STATUS_OK, SYNC,
 };
 use crate::seal::decompress;
 use crate::tp_spec;
@@ -74,6 +81,12 @@ pub struct FakeRadio {
     commit_flips: Vec<(usize, u8)>,
     /// Ranges of the image the radio rewrites when it commits a write: every byte grows by one.
     commit_rewrites: Vec<(usize, usize)>,
+    /// The slices a requesting radio still asks for (address, count), then the zero-count request that ends it.
+    asks: VecDeque<(u16, u16)>,
+    /// The copy of the image a requested write fills; installed at the leave.
+    pending: Option<Vec<u8>>,
+    /// Whether the radio sent the zero-count request.
+    asked_end: bool,
 }
 
 fn word(b: &[u8]) -> usize {
@@ -101,7 +114,32 @@ impl FakeRadio {
             clock: None,
             commit_flips: Vec::new(),
             commit_rewrites: Vec::new(),
+            asks: VecDeque::new(),
+            pending: None,
+            asked_end: false,
         }
+    }
+
+    /// A radio that writes at its own requests: it asks for these slices (address, count) in this order, then for zero
+    /// bytes. The write blocks it gets land at their image addresses in a copy of its image, which the leave installs.
+    pub fn requesting(mut self, asks: &[(u16, u16)]) -> FakeRadio {
+        self.asks = asks.iter().copied().collect();
+        self.pending = Some(self.image.clone());
+        self.asked_end = false;
+        self
+    }
+
+    /// The next request packet of a requesting radio: a slice, then the request for zero bytes, then none.
+    pub fn next_request(&mut self) -> Option<Vec<u8>> {
+        self.pending.as_ref()?;
+        if let Some((a, n)) = self.asks.pop_front() {
+            return Some(message(cmd::REQUEST, mode::NORMAL, a, n, &[]));
+        }
+        if self.asked_end {
+            return None;
+        }
+        self.asked_end = true;
+        Some(message(cmd::REQUEST, mode::NORMAL, 0, 0, &[]))
     }
 
     /// When the radio commits a write (the leave that installs the image), it flips the bits `bits` of the byte at
@@ -260,6 +298,16 @@ impl FakeRadio {
                 self.received = 0;
                 ok(&[])
             }
+            cmd::WRITE if self.pending.is_some() && p.len() == 8 + word(&p[6..8]) => {
+                let (a, l) = (word(&p[4..6]), word(&p[6..8]));
+                match self.pending.as_mut().and_then(|im| im.get_mut(a..a + l)) {
+                    Some(at) if l > 0 => {
+                        at.copy_from_slice(&p[8..]);
+                        ok(&p[4..8])
+                    }
+                    _ => Self::nak(command),
+                }
+            }
             cmd::WRITE if p.len() >= 8 && p.len() == 8 + word(&p[6..8]) => {
                 let (a, l) = (word(&p[4..6]), word(&p[6..8]));
                 match self.announced {
@@ -272,6 +320,10 @@ impl FakeRadio {
                 }
             }
             cmd::LEAVE if p.len() == 8 && md == mode::NORMAL => {
+                if let Some(image) = self.pending.take() {
+                    self.image = image;
+                    self.commit();
+                }
                 if let Some((t, i)) = self.announced.take() {
                     let image = decompress(&self.stream, i).ok().filter(|im| im.len() == i);
                     match image {

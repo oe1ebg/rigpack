@@ -130,6 +130,16 @@ pub enum Outcome {
     Identity(Identity),
 }
 
+/// The data frame a request-driven machine serves, with the radio's request it answers (schema 0.3.15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Served {
+    /// The radio's request frame, as the machine received it.
+    pub request: Vec<u8>,
+    /// The data frame bytes. Empty when the request cannot be served from the approved image: an empty frame decodes as
+    /// no data frame, so the driver's check refuses it.
+    pub frame: Vec<u8>,
+}
+
 /// One thing the caller has to do. A call into a machine returns these in order.
 ///
 /// Order rules: a run starts with at most one `Configure`, before the first `Send`; after the first `Send` a
@@ -147,6 +157,13 @@ pub enum Action {
     /// Only the gate may turn frame bytes into transport values (SPEC R9): [`crate::Gate::gate_actions`] turns every
     /// `Send` into a [`crate::GatedFrame`] on the path of the run, or refuses it.
     Send(Vec<u8>),
+    /// A data frame of a request-driven write (schema 0.3.15, P26): the frame the machine serves for the radio's request.
+    ///
+    /// It is a distinct typed action, never a plain [`Action::Send`]. A request-driven machine emits it in place of a
+    /// `Send`, so the order rules of `Send` apply (a `Wait` follows). The gate does not turn it into a transport value on
+    /// its own: only the driver's check of the frame against the approved image, which comes before the gate, lets it on
+    /// to the write-path gate. A caller that does not know the action sends nothing.
+    Serve(Served),
     /// From now on the machine waits for input until this deadline, on the caller's monotonic clock in
     /// milliseconds. If nothing completes by then, the caller calls `tick`. Only the last `Wait` is in force.
     Wait(Millis),

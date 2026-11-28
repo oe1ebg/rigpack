@@ -23,7 +23,7 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/edits/',
+                                                      'toypacket/driver/', 'toypacket/request_write/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/'))
                          for p in files)
 
@@ -618,3 +618,73 @@ def test_the_transcripts_redact_every_host_value_and_keep_random_and_clock(files
     assert FIXED_CLOCK.to_bytes(4, 'little') in b''.join(bytes.fromhex(e.get('send', '')) for e in write['events'])
     assert 'redactions' not in driver_scenario(files, 'generated_write')[0][1]
     assert redact([{'tick': 3}]) == ([{'tick': 3}], [])
+
+
+# ---- the request-driven write (schema 0.3.15, P26)
+
+def rq_scenario(files, name):
+    prefix = 'toypacket/request_write/%s/' % name
+    return [(k[len(prefix):], json.loads(v)) for k, v in sorted(files.items()) if k.startswith(prefix)]
+
+
+def test_the_request_driven_scenarios_exist_with_their_sessions_and_results(files):
+    names = sorted({k.split('/')[2] for k in files
+                    if k.startswith('toypacket/request_write/') and k.endswith('.json')})
+    assert names == ['out_of_image', 'success']
+    ok = rq_scenario(files, 'success')
+    assert [d['driver']['session'] for _, d in ok] == ['backup', 'write', 'read-back']
+    assert ok[0][1]['driver']['expect'] == 'ok'
+    refused = rq_scenario(files, 'out_of_image')
+    assert [d['driver']['session'] for _, d in refused] == ['backup', 'write']
+    assert refused[0][1]['driver']['expect'] == 'served-bytes-differ'
+    for _, doc in ok + refused:
+        assert doc['driver']['image'] == 'toypacket/request_write/radio_rq_edit.tpimg'
+        assert not any('control' in e for e in doc['events'])
+
+
+def test_the_success_write_serves_the_requested_slices_in_the_radios_order_with_a_repeat_and_a_skip(files):
+    normal, edited = tp.request_images()
+    asks = tp.request_asks(normal, edited)
+    (_, doc) = rq_scenario(files, 'success')[1]
+    events = doc['events']
+    requests = [bytes.fromhex(e['recv']) for e in events if 'recv' in e and bytes.fromhex(e['recv'])[3:5] == b'\x52\x03']
+    assert requests == [tp.request_message(a, n) for a, n in asks] + [tp.request_message(0, 0)]
+    data = [bytes.fromhex(e['send']) for e in events if 'send' in e and bytes.fromhex(e['send'])[3:5] == b'\x52\x02']
+    assert data == [tp.message(tp.WRITE, tp.NORMAL, a, n, edited[a:a + n]) for a, n in asks]
+    assert data[1] == data[2], 'a repeated request is served again'
+    asked = {i for a, n in asks for i in range(a, a + n)}
+    changed = {i for i in range(len(normal)) if normal[i] != edited[i]}
+    assert changed <= asked, 'every changed byte is asked'
+    skipped = set(range(len(normal))) - asked
+    assert skipped and all(normal[i] == edited[i] for i in skipped), 'a skipped slice equals the backup'
+    assert len({a for a, _ in asks}) < len(asks) and len({n for _, n in asks}) > 1, 'a repeat and varying sizes'
+    # the backup read is the host's own, before any request
+    first_request = next(i for i, e in enumerate(events) if 'recv' in e and bytes.fromhex(e['recv'])[3:5] == b'\x52\x03')
+    assert sum(1 for e in events[:first_request] if 'send' in e) == 2 + 3
+
+
+def test_the_refused_scenario_asks_outside_the_image_and_sends_no_data_frame(files):
+    (_, doc) = rq_scenario(files, 'out_of_image')[1]
+    sent = [bytes.fromhex(e['send']) for e in doc['events'] if 'send' in e]
+    assert not any(f[3:5] == b'\x52\x02' for f in sent)
+    last = bytes.fromhex(doc['events'][-1]['recv'])
+    assert last == tp.request_message(*tp.RQ_OUT_OF_IMAGE)
+    start, count = tp.RQ_OUT_OF_IMAGE
+    assert start < tp.IMAGE_SIZE < start + count
+
+
+def test_the_request_driven_images_carry_the_made_up_firmware_and_the_files_are_in_the_manifest(files):
+    normal, edited = tp.request_images()
+    assert normal[8:16] == b'RQ-1.0  ' and edited[8:16] == b'RQ-1.0  '
+    assert files['toypacket/request_write/radio_rq_normal.tpimg'] == normal
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    mine = [k for k in files if k.startswith('toypacket/request_write/')]
+    assert len(mine) == 2 + 5
+    for k in mine:
+        assert k in manifest and tp.sha(files[k]) == manifest[k]['sha256']
+    decl = json.loads((ROOT / 'packs/toypacket/spec/protocol.json').read_text(encoding='utf-8'))['request_write'][0]
+    assert decl['firmware'] == ['RQ-1.0'] and decl['models'] == ['TP1A']
+    other = {d['driver']['image'] for k, v in files.items() if k.startswith('toypacket/driver/')
+             for d in [json.loads(v)] if d.get('driver')}
+    assert not any(normal[8:16] == fw for fw in (b'1.01     ',)), 'no existing image has this firmware'
+    assert 'toypacket/request_write/radio_rq_edit.tpimg' not in other

@@ -30,10 +30,10 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0023](0023-identify-through-the-driver.md) | Identify through the driver | accepted (owner, 2026-11-25) | 2026-11-25 |
 | [0024](0024-python-binding-product-wheel-and-radio-access.md) | Python binding: a library over a product, the test product's wheel and radio access | accepted (owner, 2026-11-27), the line that the 11 available functions are exported and the planned functions are absent superseded in part by 0030 and 0031 | 2026-11-25 |
 | [0025](0025-wasm-binding-kit-library-and-test-product-package.md) | WebAssembly binding: a library over a kit, the test product's package and no radio access in 5e1 | accepted (owner, 2026-11-27), the No radio access line and the Split dependency list superseded in part by 0028, the line that the 11 available functions are exported and the planned functions and machines are absent superseded in part by 0030 and 0031, the open point on the npm package name and scope answered by 0029 | 2026-11-25 |
-| [0026](0026-request-driven-write.md) | Request-driven write | proposed | 2026-11-25 |
+| [0026](0026-request-driven-write.md) | Request-driven write | accepted (owner, 2026-11-28) | 2026-11-25 |
 | [0027](0027-soft-model-mismatch.md) | Soft model mismatch | accepted (owner, 2026-11-28) | 2026-11-25 |
 | [0028](0028-radio-sessions-in-the-js-binding.md) | Radio sessions in the JS binding | accepted (owner, 2026-11-25) | 2026-11-25 |
 | [0029](0029-releases.md) | Releases of the kit | accepted | 2026-11-26 |
 | [0030](0030-ui-shell.md) | UI shell | accepted | 2026-11-26 |
 | [0031](0031-binding-api-completion.md) | Binding API completion | accepted (owner, 2026-11-27) | 2026-11-27 |
-| [0032](0032-capability-rows-for-1-0.md) | Capability rows for 1.0 | accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approvals (b) and (c) were given on 2026-11-28 | 2026-11-27 |
+| [0032](0032-capability-rows-for-1-0.md) | Capability rows for 1.0 | accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approvals (b) and (c) were given on 2026-11-28; approval (a) given on 2026-11-28 in the form of ADR 0026 option 2 (driver check before the gate; gate and twin unchanged) | 2026-11-27 |

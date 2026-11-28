@@ -58,7 +58,9 @@ pub struct SessionEnd {
 ///
 /// Returns the machine's outcome or failure and the frames sent, or the error of the rule that ended the session:
 /// `gate-refused`, `configure-rate`, `announced-bound`, `backup-digest`, `write-disconnected`,
-/// `send-after-disconnect`, `machine-failed` (a read-path disconnect), `io`, `pack`.
+/// `send-after-disconnect`, `machine-failed` (a read-path disconnect), `io`, `pack`, and `served-bytes-differ` for a
+/// served frame (this entry has no approved image to check one against) or, on the write path of an identity with a
+/// request-driven write, a plain frame that the read path does not admit.
 pub fn run_session<P: DriverPack + 'static>(
     name: &'static str,
     path: SessionPath<'_>,

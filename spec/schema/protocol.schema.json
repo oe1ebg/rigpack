@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.14",
-  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset), and (0.3.9, capability P23 and P24) the optional sequence timing (a first-answer wait, answer timeouts scaled to the time on the line, pauses before the end frame and between live sets) and retry (a bounded block-read retry in a read run and a bounded acceptance of a repeated start answer), and (0.3.10, capability P25) the sequence kind radio_started_clone with its radio_started object (the bound of the wait for the radio's first frame), and (0.3.13, capability P32) the optional readback object (per-bit read-back masks, commit-rewritten ranges, secret views with a privileged read, and drift checks, each scoped by model). and (0.3.14, capability P33) the optional generated array (values the driver generates at write time and lays into the image before the image policy: random, clock, host name, adapter address, local time, each scoped by model). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
+  "x-schema-version": "0.3.15",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset), and (0.3.9, capability P23 and P24) the optional sequence timing (a first-answer wait, answer timeouts scaled to the time on the line, pauses before the end frame and between live sets) and retry (a bounded block-read retry in a read run and a bounded acceptance of a repeated start answer), and (0.3.10, capability P25) the sequence kind radio_started_clone with its radio_started object (the bound of the wait for the radio's first frame), and (0.3.13, capability P32) the optional readback object (per-bit read-back masks, commit-rewritten ranges, secret views with a privileged read, and drift checks, each scoped by model). and (0.3.14, capability P33) the optional generated array (values the driver generates at write time and lays into the image before the image policy: random, clock, host name, adapter address, local time, each scoped by model), and (0.3.15, capability P26) the optional request_write array (a write in which the radio requests an address and a count and the host answers with the data frame of exactly that slice of the approved image, scoped by model and firmware). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -148,6 +148,9 @@
     },
     "generated": {
       "$ref": "#/$defs/generated"
+    },
+    "request_write": {
+      "$ref": "#/$defs/request_write"
     }
   },
   "$defs": {
@@ -2432,6 +2435,118 @@
             "$ref": "common.schema.json#/$defs/source"
           }
         }
+      }
+    },
+    "request_write_frame": {
+      "description": "Schema 0.3.15. A frame of a request-driven write: the key of its frame layout and the names of its address and count fields. A field is `name`, or `layout.name` when the name is not unique along the payload layouts (the first layout of the chain that has it holds it otherwise). The fields are unsigned integer fields of that layout or of a layout reached through its payload spans, and both are in the same layout.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layout",
+        "address",
+        "count"
+      ],
+      "properties": {
+        "layout": {
+          "type": "string",
+          "minLength": 1
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "request_write_value": {
+      "description": "Schema 0.3.15. One request-driven write (capability P26, ADR 0026 option 2), scoped by a list of model codes and a list of firmware strings (an identity matches when its model and its firmware are listed). `sequence` is the write sequence that runs it and `request_step` the step of that sequence whose framing and timeout apply to the radio's requests. `request` is the frame layout of the radio's request with its address and count fields; `data` is the frame layout of the host's data frame with its address and count fields, and `payload_offset` is where the payload (the bytes of the approved image) starts, counted from the start of the layout that holds the address and count fields; it runs to the end of that layout. `zero_count` says what a request for zero bytes does: end the data phase, or be refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "models",
+        "firmware",
+        "sequence",
+        "request_step",
+        "request",
+        "data",
+        "payload_offset",
+        "zero_count",
+        "doc",
+        "evidence",
+        "source"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "firmware": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sequence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_step": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request": {
+          "$ref": "#/$defs/request_write_frame"
+        },
+        "data": {
+          "$ref": "#/$defs/request_write_frame"
+        },
+        "payload_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "zero_count": {
+          "enum": [
+            "end",
+            "refuse"
+          ]
+        },
+        "doc": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        }
+      }
+    },
+    "request_write": {
+      "description": "Schema 0.3.15. The request-driven writes of the pack (capability P26, ADR 0026 option 2). They only exist in this dictionary: the driver gets them from the compiled-in pack, and no file, environment variable, option or client adds, widens, moves or switches off one. The machine serves a slice only from the approved image; before the gate, the driver decodes the radio's request and the host's data frame with these declarations and compares the frame with the approved image (served-bytes-differ). The loader checks that keys are unique, that models and firmware are not empty and that every model is a target of a write_set entry (unless an entry has no targets), that the sequence exists and has the request step, that both layouts exist and are binary, that the address and count fields exist (in the layout or through its payload layouts) in one layout, that the payload offset lies behind them and that zero_count is end or refuse.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/request_write_value"
       }
     }
   }

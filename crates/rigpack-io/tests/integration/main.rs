@@ -12,7 +12,7 @@
 //! The declared timing and the bounded block-read retry replay the generated scenarios of `conformance/toyclone/timing/` (`timing.rs`).
 //! The radio-started clone read replays the generated scenarios of `conformance/toyclone/radio_started/` (`radio_started.rs`), the grown read the scenarios `grown_read` and `grown_read_over_max` of `conformance/toypacket/driver/` (`grown_read.rs`).
 //! Protocol generations, the minimum firmware and the variant query replay the generated scenarios of `conformance/toyclone/generation/` (`generation.rs`).
-//! The identity read replays the `identify` scenarios of both packs (`identify.rs`). The rate search and the rate change inside a session replay the
+//! The request-driven write replays the scenarios of `conformance/toypacket/request_write/` (`request_write.rs`). The identity read replays the `identify` scenarios of both packs (`identify.rs`). The rate search and the rate change inside a session replay the
 //! scenarios `rate_search_found`, `rate_search_none` and `rate_change` (`rate.rs`). The read entry reads every backup
 //! transcript of both driver directories (`read.rs`). The pack doubles of `rate.rs` and `read.rs` are the
 //! unit tier's (`src/tests/doubles.rs`, included through `#[path]`). With the `usb` feature, the USB packet transport and its
@@ -36,6 +36,7 @@ mod purge;
 mod radio_started;
 mod rate;
 mod read;
+mod request_write;
 mod timing;
 #[cfg(feature = "usb")]
 mod usb;

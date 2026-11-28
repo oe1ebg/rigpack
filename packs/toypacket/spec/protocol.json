@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.14",
+ "schema_version": "0.3.15",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -153,6 +153,16 @@
    ]
   },
   {
+   "key": "request_block",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The radio's request for a slice of the image in a request-driven write."
+  },
+  {
    "key": "read_block_sized",
    "framing": "packet_answer_padded",
    "timeout_ms": 800,
@@ -271,6 +281,27 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_write_requested",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_block",
+    "request_block",
+    "write_block",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable.",
+    "Keep the cable in place until the radio has restarted."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The request-driven write (schema 0.3.15): after the backup read the radio asks for slices of the image and the host answers each with a write block of exactly that slice."
   }
  ],
  "frame_layouts": [
@@ -1202,6 +1233,36 @@
     "wr_block"
    ],
    "doc": "Made up. The adapter address the caller supplies, six bytes.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "request_write": [
+  {
+   "key": "tp_request_write",
+   "models": [
+    "TP1A"
+   ],
+   "firmware": [
+    "RQ-1.0"
+   ],
+   "sequence": "tp_write_requested",
+   "request_step": "request_block",
+   "request": {
+    "layout": "tp_packet",
+    "address": "tp_msg.address",
+    "count": "tp_msg.length"
+   },
+   "data": {
+    "layout": "tp_packet_data",
+    "address": "tp_data_msg.address",
+    "count": "tp_data_msg.length"
+   },
+   "payload_offset": 8,
+   "zero_count": "end",
+   "doc": "Made up. Only the model TP1A with the made-up firmware RQ-1.0 writes at the radio's requests; every other identity writes as before. The request is a plain message (command, selector, mode, address, length); the data frame is a write block the wr_block rule admits.",
    "evidence": "?",
    "source": [
     "capture"
