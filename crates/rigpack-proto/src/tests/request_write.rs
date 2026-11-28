@@ -295,5 +295,8 @@ fn a_field_may_be_named_with_its_layout_and_a_wrong_layout_is_refused() {
     let r = rw.decode_request(&request(6, 3)).unwrap();
     assert_eq!((r.address, r.count), (6, 3));
     // `env` has no field `addr`: naming it there is refused
-    refused(|d| d["request"]["address"] = json!("env.addr"), "address field");
+    refused(
+        |d| d["request"]["address"] = json!("env.addr"),
+        "address field",
+    );
 }
