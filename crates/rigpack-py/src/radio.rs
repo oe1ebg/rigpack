@@ -41,6 +41,7 @@ mod opt {
     pub const MODE: &str = "--mode";
     pub const LIVE: &str = "--live";
     pub const ALL_BLOCKS: &str = "--all-blocks";
+    pub const CONFIRM_VARIANT: &str = "--confirm-variant";
 }
 
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
@@ -190,6 +191,8 @@ pub struct WriteArgs<'a> {
     pub live: bool,
     pub backup_dir: Option<&'a std::path::Path>,
     pub all_blocks: bool,
+    /// The per-write confirmation of a variant difference (`--confirm-variant`).
+    pub confirm_variant: bool,
 }
 
 /// Write the image `path` to the radio: a dry run unless `live`.
@@ -213,6 +216,9 @@ pub fn write_with<'py>(
     }
     if a.all_blocks {
         tail.push(opt::ALL_BLOCKS.into());
+    }
+    if a.confirm_variant {
+        tail.push(opt::CONFIRM_VARIANT.into());
     }
     // the image comes last, after a `--`: a path that starts with a dash is still a path
     tail.push("--".into());
@@ -297,7 +303,8 @@ pub fn read<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false))]
+#[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
     path: PathBuf,
@@ -306,6 +313,7 @@ pub fn write<'py>(
     live: bool,
     backup_dir: Option<PathBuf>,
     all_blocks: bool,
+    confirm_variant: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let args = WriteArgs {
@@ -315,6 +323,7 @@ pub fn write<'py>(
             live,
             backup_dir: backup_dir.as_deref(),
             all_blocks,
+            confirm_variant,
         };
         write_with(py, &mut RadioIo::system(), &args)
     })

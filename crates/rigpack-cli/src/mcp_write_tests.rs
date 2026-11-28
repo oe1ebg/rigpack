@@ -81,8 +81,34 @@ fn at_most_16_plans_wait_and_a_used_or_expired_one_makes_room() {
 }
 
 #[test]
+fn the_write_argv_carries_the_variant_confirmation_only_when_the_plan_did() {
+    let plain = write_argv(None, "r", &WriteOptions::default(), None, "t");
+    assert!(!plain.iter().any(|a| a.contains("confirm")));
+    let o = WriteOptions {
+        confirm_variant: true,
+        ..WriteOptions::default()
+    };
+    let confirmed = write_argv(None, "r", &o, Some(std::path::Path::new("d")), "t");
+    assert_eq!(
+        confirmed,
+        [
+            "write",
+            "--radio=r",
+            "--live",
+            "--backup-dir=d",
+            "--confirm-variant",
+            "--",
+            "t"
+        ]
+    );
+}
+
+#[test]
 fn the_write_argv_is_dry_without_live_and_keeps_values_apart() {
-    let o = WriteOptions { all_blocks: true };
+    let o = WriteOptions {
+        all_blocks: true,
+        ..WriteOptions::default()
+    };
     assert_eq!(
         write_argv(Some("--p"), "r", &o, None, "t"),
         [

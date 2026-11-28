@@ -1117,3 +1117,86 @@ fn the_doc_tools_write_no_file_and_take_exactly_one_input() {
     assert_eq!(e.value, 0);
     assert_eq!(std::fs::read(d.path("base.bin")).unwrap(), before);
 }
+
+fn variant_rig() -> Rig {
+    Rig::new(
+        scenario("toyclone", "variant_unconfirmed")
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect(),
+        vec![],
+    )
+}
+
+#[test]
+fn a_plan_with_confirm_variant_confirms_its_token_and_a_plan_without_it_never_does() {
+    for confirm in [true, false] {
+        let backup = Dir::new(&format!("mcp-variant-{confirm}"));
+        std::fs::create_dir(backup.0.join("bk")).unwrap();
+        let b = backup.path("bk");
+        let rig = variant_rig();
+        let image = image_of("toyclone", "variant_unconfirmed");
+        let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+            let mut args = json!({"file": image, "port": "/dev/fake"});
+            if confirm {
+                args["confirm_variant"] = json!(true);
+            }
+            let plan = c.ok("radio_write_plan", args);
+            assert_eq!(plan["variant_confirmed"], confirm);
+            assert_eq!(plan["variants"][0]["model"], "TC1D");
+            let token = plan["plan_token"].as_str().unwrap().to_owned();
+            let t = c.err("radio_write", json!({"token": token}));
+            assert!(t.contains("exit code 4"), "{t}");
+            let want = if confirm {
+                "policy-refused"
+            } else {
+                "variant-confirmation-required"
+            };
+            assert!(t.contains(want), "{confirm}: {t}");
+        });
+        assert_eq!(e.code, 0, "{}", e.err);
+        assert_eq!(dir_len(&backup, "bk"), if confirm { 2 } else { 0 });
+        assert!(rig
+            .sent()
+            .iter()
+            .all(|f| f.0 == rigpack_proto::GatePath::Read));
+    }
+}
+
+#[test]
+fn radio_write_takes_no_confirmation_and_its_schema_stays_closed() {
+    let backup = Dir::new("mcp-variant-closed");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let rig = variant_rig();
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let tools = c.request("tools/list", json!({}));
+        let find = |n: &str| {
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        let write = &find("radio_write")["inputSchema"];
+        assert_eq!(write["additionalProperties"], false);
+        assert_eq!(write["properties"].as_object().unwrap().len(), 1);
+        let plan = &find("radio_write_plan")["inputSchema"];
+        assert_eq!(plan["additionalProperties"], false);
+        assert_eq!(plan["properties"]["confirm_variant"]["type"], "boolean");
+        // a confirmation given to radio_write is an invalid argument, not a confirmation
+        let r = c.request(
+            "tools/call",
+            json!({"name": "radio_write", "arguments": {"token": "x", "confirm_variant": true}}),
+        );
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("unknown argument `confirm_variant`"),
+            "{text}"
+        );
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}

@@ -109,4 +109,5 @@ def write(
     live: bool = False,
     backup_dir: Optional[PathLike] = None,
     all_blocks: bool = False,
+    confirm_variant: bool = False,
 ) -> Dict[str, Any]: ...

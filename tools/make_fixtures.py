@@ -797,6 +797,14 @@ def driver_fixtures(images):
         ('all_blocks', 'A live write of image_a_edit with all_blocks: every write block is sent, not only the changed '
          'ones; read back equal.', f_edit, 'ok',
          [ok[0], ('write', 'write', d_write(basic, edit, all_blocks=True)), ('read-back', 'read', d_read(edit))]),
+        ('variant_unconfirmed', 'The radio holds image_a_basic with the model code TC1D, a declared variant of TC1A '
+         '(schema 0.3.12): without the confirmation of this write the run ends after the backup read, before any '
+         'write-path frame.', f_edit, 'variant-confirmation-required',
+         [('backup', 'read', d_read(edited(basic, 4, b'TC1D')))]),
+        ('variant_confirmed', 'The same radio as variant_unconfirmed, with the explicit confirmation of the variant '
+         'difference for this write: the model check passes, the backup is saved, and the unchanged image policy '
+         'refuses the image (its header differs from the radio\'s) before any write-path frame.', f_edit,
+         'policy-refused', [('backup', 'read', d_read(edited(basic, 4, b'TC1D')))]),
         ('unchanged', 'A live write of image_a_basic to a radio that holds it: the backup is read and saved, nothing '
          'is written.', f_basic_img, 'unchanged', [ok[0]]),
         ('volatile_difference', 'After the write the idle counter of the spare region changed: not a difference.',
@@ -824,6 +832,8 @@ def driver_fixtures(images):
         for i, (session, path, rec) in enumerate(sessions, 1):
             driver = {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
                       'corrupt_at': None, 'all_blocks': name == 'all_blocks'}
+            if name == 'variant_confirmed':
+                driver['confirm_variant'] = True
             if name == 'identify':
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':

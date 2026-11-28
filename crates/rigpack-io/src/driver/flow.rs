@@ -17,15 +17,15 @@ use super::exchange::{Exchange, GateFn, Held, Setup};
 use super::live::{LivePlan, LiveReport, LiveSet, LiveValues};
 use super::readback;
 use super::rules::{
-    backup_files, block_plan_of, check_backup, check_id, check_keys, check_minimum, check_model,
-    check_size, compare_live, declared_rates, gate_requests, identity_of, image_of, live_record,
-    live_sessions, missing, packet_size, plan, protocol_of, read_rule, saved_backup, values_of,
-    BackupFiles, SavedBackup,
+    backup_files, block_plan_of, check_backup, check_backup_variants, check_id, check_keys,
+    check_minimum, check_model, check_size, compare_live, declared_rates, gate_requests,
+    identity_of, image_of, live_record, live_sessions, missing, packet_size, plan, protocol_of,
+    read_rule, saved_backup, values_of, BackupFiles, SavedBackup,
 };
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
-    DriverOptions, PackFns, RateFound, ReadImage, Report, SessionEnd, SessionPath, Unchanged,
-    Written,
+    DriverOptions, DryRunPlan, PackFns, RateFound, ReadImage, Report, SessionEnd, SessionPath,
+    Unchanged, Written,
 };
 use crate::error::DriverError;
 use crate::transport::Control;
@@ -375,21 +375,35 @@ fn retry<'a>(n: u32, attempts: u32, delay: Millis, receive: Option<usize>) -> Bo
 
 // ------------------------------------------------------------------ write
 
-/// The packet write: the receive size from the pack's USB settings, then [`write`].
-pub(crate) fn write_packets<'a>(
+/// The packet write: the receive size from the pack's USB settings, then [`write_variant`].
+pub(crate) fn write_packets_variant<'a>(
     pack: PackFns,
     options: DriverOptions,
+    variant_confirmed: bool,
     image: Vec<u8>,
 ) -> BoxFlow<'a, Report> {
     and(packet_size(pack.protocol), move |n| {
-        write(pack, options, image, Some(n))
+        write_variant(pack, options, variant_confirmed, image, Some(n))
     })
 }
 
-/// Steps 1 to 3, then the live write (steps 4 to 10).
+/// [`write_variant`] without the variant confirmation.
+#[cfg(test)]
 pub(crate) fn write<'a>(
     pack: PackFns,
     options: DriverOptions,
+    image: Vec<u8>,
+    receive: Option<usize>,
+) -> BoxFlow<'a, Report> {
+    write_variant(pack, options, false, image, receive)
+}
+
+/// Steps 1 to 3, then the live write (steps 4 to 10). `variant_confirmed` is this write's confirmation of a declared
+/// variant difference (P34): it reaches only the dry-run plan and the model comparison of step 5.
+pub(crate) fn write_variant<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    variant_confirmed: bool,
     image: Vec<u8>,
     receive: Option<usize>,
 ) -> BoxFlow<'a, Report> {
@@ -410,13 +424,17 @@ pub(crate) fn write<'a>(
             let missing = missing(options.live, dir.is_some());
             and(block_plan_of(pack.protocol), move |block_plan| {
                 match (options.live, dir) {
-                    (false, _) => done(Ok(Report::DryRun(plan(
-                        &block_plan,
-                        identity,
-                        image.len(),
-                        missing,
-                        options.all_blocks,
-                    )))),
+                    (false, _) => done(Ok(Report::DryRun(DryRunPlan {
+                        variants: (pack.variants)().variants_of(&identity.model),
+                        variant_confirmed,
+                        ..plan(
+                            &block_plan,
+                            identity,
+                            image.len(),
+                            missing,
+                            options.all_blocks,
+                        )
+                    }))),
                     (true, None) => done(Err(DriverError::BackupDirMissing {
                         path: options.backup_dir.clone(),
                     })),
@@ -424,6 +442,7 @@ pub(crate) fn write<'a>(
                         let live = Live {
                             pack,
                             options,
+                            variant_confirmed,
                             dir,
                             block_plan,
                             receive,
@@ -440,6 +459,8 @@ pub(crate) fn write<'a>(
 struct Live {
     pack: PackFns,
     options: DriverOptions,
+    /// This write's confirmation of a declared variant difference: it reaches only step 5.
+    variant_confirmed: bool,
     dir: PathBuf,
     /// The pack's block plan: it picks the blocks the write sends.
     block_plan: BlockPlan,
@@ -450,11 +471,14 @@ impl Live {
     /// Steps 4 to 7: the backup read, checked, saved, and the image approved.
     fn write<'a>(self, identity: Identity, image: Vec<u8>) -> BoxFlow<'a, Report> {
         let pack = self.pack;
+        let confirmed = self.variant_confirmed;
         let id = identity.clone();
         open(self.receive)
             .then(move |()| read_session(pack, id, "backup"))
             .then(move |backup| {
-                let checked = check_backup(
+                let checked = check_backup_variants(
+                    &(pack.variants)(),
+                    confirmed,
                     (pack.minimum)(),
                     &identity,
                     (pack.identity)(&backup),

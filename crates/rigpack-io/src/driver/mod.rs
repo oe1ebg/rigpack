@@ -9,8 +9,11 @@
 //! 3. A live write needs the live flag and a backup directory that exists (`backup-dir-missing`).
 //! 4. A full backup is read over a read-path session, with the read machine of the image's identity.
 //! 5. The backup's identity is compared with the image's: `backup-unknown`, then a backup firmware below the pack's
-//!    declared minimum (`firmware-below-minimum`), then `model-mismatch`, `firmware-mismatch`, `size-mismatch` (each
-//!    names both values).
+//!    declared minimum (`firmware-below-minimum`), then the model comparison, `firmware-mismatch`, `size-mismatch`
+//!    (each names both values). Equal models pass. A pair of models that the pack's compiled-in variant set declares
+//!    ([`DriverPack::variants`], P34) passes only with this write's confirmation ([`Driver::confirm_variant`]);
+//!    without it the run ends with `variant-confirmation-required`, which names both models and the variant fields
+//!    (after the firmware and size checks, so those keep their codes). Any other difference is `model-mismatch`.
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //! 7. The pack's image policy approves the image against the backup (`policy-refused`). With
@@ -140,8 +143,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rigpack_proto::{
-    ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis, ProtoError,
-    ReadMode, Session,
+    ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis,
+    PlannedVariant, ProtoError, ReadMode, Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -158,7 +161,9 @@ use step::Core;
 
 pub(crate) use exchange::GateFn;
 #[cfg(test)]
-pub(crate) use rules::{block_plan_of, check_identity, narrow_bounds, packet_size, plan};
+pub(crate) use rules::{
+    block_plan_of, check_identity, check_identity_variants, narrow_bounds, packet_size, plan,
+};
 
 /// The reconnect attempts of the kit default options.
 pub const DEFAULT_RECONNECT_ATTEMPTS: u32 = 10;
@@ -237,6 +242,11 @@ pub struct DryRunPlan {
     /// A live write would send only the changed blocks (the pack's plan has `partial_write` and
     /// [`DriverOptions::all_blocks`] is not set). The write session's `write_blocks` is then the most it may send.
     pub partial_write: bool,
+    /// The models the pack declares as variants of the image's model, each with its variant fields (P34). The dry run
+    /// opens nothing, so these are the differences a confirmation of this write would cover.
+    pub variants: Vec<PlannedVariant>,
+    /// This write carries the operator's confirmation of a declared variant difference.
+    pub variant_confirmed: bool,
 }
 
 /// The result of a live write that was read back and compared.
@@ -299,6 +309,8 @@ pub enum Report {
 /// The driver of the pack type `P`.
 pub struct Driver<P: DriverPack + 'static> {
     options: DriverOptions,
+    /// The operator's confirmation of a declared variant difference for a write ([`Driver::confirm_variant`]).
+    variant_confirmed: bool,
     pack: PhantomData<fn() -> P>,
 }
 
@@ -344,6 +356,8 @@ pub(crate) struct PackFns {
     pub(crate) identify: fn() -> MachineResult,
     /// The minimum firmware the pack declares ([`DriverPack::minimum_firmware`]).
     pub(crate) minimum: fn() -> Option<String>,
+    /// The pack's compiled-in variant set ([`DriverPack::variants`], P34).
+    pub(crate) variants: fn() -> VariantSet,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -421,7 +435,20 @@ impl<P: DriverPack + 'static> Driver<P> {
     pub fn new(options: DriverOptions) -> Driver<P> {
         Driver {
             options,
+            variant_confirmed: false,
             pack: PhantomData,
+        }
+    }
+
+    /// This driver with the operator's confirmation of a declared variant difference set to `confirmed` (P34, ADR
+    /// 0027). A new driver is unconfirmed. The confirmation applies only to [`Driver::write`] and
+    /// [`Driver::write_packets`]: in step 5 a model pair that the pack's [`DriverPack::variants`] declares passes only
+    /// with it (otherwise `variant-confirmation-required`), and the dry run reports it. It widens no gate and changes no
+    /// image policy decision, backup or read-back; every other refusal keeps its code.
+    pub fn confirm_variant(self, confirmed: bool) -> Driver<P> {
+        Driver {
+            variant_confirmed: confirmed,
+            ..self
         }
     }
 
@@ -447,6 +474,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             probe_gate: probe_gate_of::<P>,
             identify: P::identify_machine,
             minimum: P::minimum_firmware,
+            variants: P::variants,
         }
     }
 
@@ -492,9 +520,10 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
-        run(
+        run_variant(
             &Self::fns(),
             &self.options,
+            self.variant_confirmed,
             image,
             &mut Streams(opener),
             clock,
@@ -511,7 +540,14 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
-        run_packets(&Self::fns(), &self.options, image, opener, clock)
+        run_packets_variant(
+            &Self::fns(),
+            &self.options,
+            self.variant_confirmed,
+            image,
+            opener,
+            clock,
+        )
     }
 
     /// Read the whole image of a radio of `identity` over stream transports, on a read-path session, and save it
@@ -637,6 +673,7 @@ pub(crate) fn read_packets_in(
 
 /// The packet write: the core's packet write (the receive size from the pack's USB settings, then the rule order of
 /// [`run`]) over the devices of `opener`.
+#[cfg(test)]
 pub(crate) fn run_packets(
     pack: &PackFns,
     options: &DriverOptions,
@@ -644,11 +681,29 @@ pub(crate) fn run_packets(
     opener: &mut dyn PacketOpener,
     clock: &mut dyn Clock,
 ) -> Result<Report, DriverError> {
-    let core = Core::new(flow::write_packets(*pack, options.clone(), image));
+    run_packets_variant(pack, options, false, image, opener, clock)
+}
+
+/// [`run_packets`] with this write's variant confirmation.
+pub(crate) fn run_packets_variant(
+    pack: &PackFns,
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+) -> Result<Report, DriverError> {
+    let core = Core::new(flow::write_packets_variant(
+        *pack,
+        options.clone(),
+        variant_confirmed,
+        image,
+    ));
     pump(core, &mut PacketLines(opener), clock)
 }
 
-/// The write: the core's write (steps 1 to 10) over the lines of `opener`.
+/// The write: the core's write (steps 1 to 10) over the lines of `opener`, without the variant confirmation.
+#[cfg(test)]
 pub(crate) fn run(
     pack: &PackFns,
     options: &DriverOptions,
@@ -656,6 +711,24 @@ pub(crate) fn run(
     opener: &mut dyn LinkOpener,
     clock: &mut dyn Clock,
 ) -> Result<Report, DriverError> {
-    let core = Core::new(flow::write(*pack, options.clone(), image, None));
+    run_variant(pack, options, false, image, opener, clock)
+}
+
+/// [`run`] with this write's variant confirmation (P34): it reaches only the dry-run plan and step 5.
+pub(crate) fn run_variant(
+    pack: &PackFns,
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+    opener: &mut dyn LinkOpener,
+    clock: &mut dyn Clock,
+) -> Result<Report, DriverError> {
+    let core = Core::new(flow::write_variant(
+        *pack,
+        options.clone(),
+        variant_confirmed,
+        image,
+        None,
+    ));
     pump(core, &mut StreamLines(opener), clock)
 }

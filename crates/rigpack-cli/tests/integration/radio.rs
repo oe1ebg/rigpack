@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use rigpack_io::{parse_capture, Kind};
 use rigpack_pack_toyclone::driver::identity as tc_identity;
@@ -1354,4 +1354,114 @@ fn capture_decode_refuses_what_it_cannot_decode() {
         assert_eq!(o.code, want, "{args:?}: {}", o.err);
     }
     assert_eq!(rig.opens(), 0);
+}
+
+/// The variant scenario (P34): the radio holds the base image with the declared variant model code.
+fn variant_write(live: bool, flag: bool, name: &str) -> (Out, Dir, Rig) {
+    let sessions = scenario("toyclone", "variant_unconfirmed");
+    let rig = Rig::new(sessions.into_iter().map(|(_, t)| t).collect(), vec![]);
+    let d = Dir::new(name);
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let bk = d.path("bk");
+    let image = image_of("toyclone", "variant_unconfirmed");
+    let mut args = vec!["write", "--json", "--port", "p"];
+    if live {
+        args.extend(["--live", "--backup-dir", &bk]);
+    }
+    if flag {
+        args.push("--confirm-variant");
+    }
+    args.push(&image);
+    let o = rig.run(&args);
+    (o, d, rig)
+}
+
+#[test]
+fn a_variant_write_without_the_flag_ends_with_the_identity_refusal_code_and_saves_nothing() {
+    let (o, d, rig) = variant_write(true, false, "variant-cli-unconfirmed");
+    assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("driver_error", &j);
+    assert_eq!(j["code"], "variant-confirmation-required");
+    let m = j["message"].as_str().unwrap();
+    assert!(
+        m.contains("TC1A") && m.contains("TC1D") && m.contains("output_stage"),
+        "{m}"
+    );
+    // the same exit code as a model mismatch
+    assert_eq!(rigpack_io::report::exit_of_code("model-mismatch"), 4);
+    assert_eq!(std::fs::read_dir(d.0.join("bk")).unwrap().count(), 0);
+    assert!(rig.sent().iter().all(|f| f.0 == GatePath::Read));
+}
+
+#[test]
+fn a_variant_write_with_the_flag_passes_step_5_saves_the_backup_and_the_policy_refuses() {
+    let (o, d, rig) = variant_write(true, true, "variant-cli-confirmed");
+    assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("driver_error", &j);
+    assert_eq!(j["code"], "policy-refused");
+    assert_eq!(std::fs::read_dir(d.0.join("bk")).unwrap().count(), 2);
+    assert!(rig.sent().iter().all(|f| f.0 == GatePath::Read));
+}
+
+#[test]
+fn the_variant_dry_run_lists_the_variants_and_whether_the_flag_was_given() {
+    for flag in [false, true] {
+        let (o, _d, rig) = variant_write(false, flag, "variant-cli-dry");
+        assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("dry_run", &j);
+        assert_eq!(j["variants"][0]["model"], "TC1D");
+        assert_eq!(
+            j["variants"][0]["fields"],
+            json!(["output_stage", "front_panel"])
+        );
+        assert_eq!(j["variant_confirmed"], flag);
+        assert_eq!(rig.opens(), 0);
+    }
+    // an image whose model has no pair lists none
+    let rig = Rig::none();
+    let image = image_of("toyclone", "size_mismatch");
+    let o = rig.run(&["write", "--json", &image]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    assert_eq!(j["variants"], json!([]));
+    assert_eq!(j["variant_confirmed"], false);
+    // the text form names the variants
+    let (o, _d, _) = variant_write(false, true, "variant-cli-text");
+    assert_eq!(o.code, 0);
+    let rig = Rig::none();
+    let image = image_of("toyclone", "variant_unconfirmed");
+    let t = rig.run(&["write", "--confirm-variant", &image]);
+    assert!(
+        t.out.contains("TC1D (output_stage, front_panel)")
+            && t.out.contains("variant confirmed: true"),
+        "{}",
+        t.out
+    );
+}
+
+#[test]
+fn a_read_of_a_variant_radio_is_still_a_model_mismatch() {
+    let sessions = scenario("toyclone", "variant_unconfirmed");
+    let rig = Rig::new(sessions.into_iter().map(|(_, t)| t).collect(), vec![]);
+    let d = Dir::new("variant-cli-read");
+    let (bk, out) = (d.path("bk"), d.path("out.bin"));
+    let o = rig.run(&[
+        "read",
+        "--json",
+        "--radio",
+        "toyclone",
+        "--out",
+        &out,
+        "--port",
+        "p",
+        "--model",
+        "TC1A",
+        "--backup-dir",
+        &bk,
+    ]);
+    assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+    assert_eq!(one_json(&o)["code"], "model-mismatch");
 }

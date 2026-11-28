@@ -137,13 +137,24 @@ def test_every_stub_signature_has_the_parameters_of_the_native_function():
 def test_read_and_write_have_the_listed_parameters():
     # `model` is not in the specification's list: the shell's read command requires it (see the notes of the change)
     assert [p[0] for p in native_signature(pkg.read)] == ["radio", "model", "port", "out", "backup_dir", "force", "mode"]
-    assert [p[0] for p in native_signature(pkg.write)] == ["path", "radio", "port", "live", "backup_dir", "all_blocks"]
+    assert [p[0] for p in native_signature(pkg.write)] == [
+        "path", "radio", "port", "live", "backup_dir", "all_blocks", "confirm_variant"
+    ]
     assert native_signature(pkg.ports) == [("include_all", "KEYWORD_ONLY", False)]
     assert [p[0] for p in native_signature(pkg.identify)] == ["radio", "port"]
     assert native_signature(pkg.identify) == [
         ("radio", "POSITIONAL_OR_KEYWORD", None),
         ("port", "KEYWORD_ONLY", None),
     ]
+
+
+def test_confirm_variant_is_keyword_only_and_false_by_default():
+    sig = {n: (k, d) for n, k, d in native_signature(pkg.write)}
+    assert sig["confirm_variant"] == ("KEYWORD_ONLY", False)
+    with pytest.raises(TypeError):
+        pkg.write("image.bin", None, None, False, None, False, True)
+    stub = [f for f in stub_tree().body if isinstance(f, ast.FunctionDef) and f.name == "write"][0]
+    assert "confirm_variant" in [a.arg for a in stub.args.kwonlyargs]
 
 
 def test_the_dictionary_arguments_are_the_arguments_of_the_functions():
@@ -224,7 +235,7 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant"}
     assert set(re.findall(r'"(ports|read|write|identify)"\.into\(\)', radio)) == {"ports", "read", "write", "identify"}
 
 

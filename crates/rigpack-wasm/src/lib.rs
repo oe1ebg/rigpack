@@ -473,30 +473,32 @@ pub fn read(
 /// The write options `{live, backupDir, allBlocks}` of a JavaScript object: `live` and `allBlocks` are true only for the
 /// boolean true, `backupDir` is a string (empty or any other value leaves the folder to the core). A value that is not
 /// an object (or no value) gives the defaults: a dry run.
-fn write_options(options: &JsValue) -> (bool, Option<String>, bool) {
+fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool) {
     if !options.is_object() {
-        return (false, None, false);
+        return (false, None, false, false);
     }
     let get = |k: &str| Reflect::get(options, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED);
     (
         get("live").as_bool() == Some(true),
         get("backupDir").as_string(),
         get("allBlocks").as_bool() == Some(true),
+        get("confirmVariant").as_bool() == Some(true),
     )
 }
 
-/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks}`.
+/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant}`; only the boolean `true` confirms a variant difference.
 /// The image is the core's input file; no argument is bytes to send, a pack or a rule.
 #[wasm_bindgen]
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
-    let (live, backup_dir, all_blocks) = write_options(&options);
+    let (live, backup_dir, all_blocks, confirm_variant) = write_options(&options);
     Ok(Session {
-        inner: run(radio::RadioSession::write(
+        inner: run(radio::RadioSession::write_confirming(
             radio,
             image.to_vec(),
             live,
             backup_dir.as_deref(),
             all_blocks,
+            confirm_variant,
         ))?,
     })
 }

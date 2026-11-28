@@ -22,6 +22,7 @@ mod serial;
 mod transcript;
 #[cfg(feature = "usb")]
 mod usb;
+mod variant;
 
 /// A frame the toyclone read gate admits (the ident request).
 pub(crate) fn ident() -> GatedFrame {

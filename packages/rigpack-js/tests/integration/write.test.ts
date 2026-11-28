@@ -103,14 +103,14 @@ const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none'])
 const GROWN = new Set(['grown_read', 'grown_read_over_max']);
 const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
-const REFUSED = new Set(['gate-refused', 'model-mismatch', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan']);
+const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
 const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
 
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -132,6 +132,7 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           transport: t,
           live: true,
           allBlocks: (meta as { all_blocks?: boolean }).all_blocks === true,
+          confirmVariant: (meta as { confirm_variant?: boolean }).confirm_variant === true,
           backup: { dir },
         });
       } catch (e) {
@@ -159,6 +160,58 @@ describe('a live write over the fake radios, scenario by scenario', () => {
       }
     });
   }
+});
+
+describe('a variant difference of the model (P34)', () => {
+  const live = async (confirmVariant: unknown, scenario = 'variant_unconfirmed') => {
+    const dir = path.join(tempDir(), 'backups');
+    const t = fakeFor('toyclone', scenario, dir);
+    const e = await api
+      .write({
+        radio: radioOf('toyclone'),
+        image: imageOf('toyclone', scenario),
+        transport: t,
+        live: true,
+        ...(confirmVariant === undefined ? {} : { confirmVariant: confirmVariant as boolean }),
+        backup: { dir },
+      })
+      .catch((x: unknown) => x);
+    return { e, t };
+  };
+
+  it('is refused without confirmVariant, and a non-boolean value does not confirm', async () => {
+    for (const value of [undefined, false, 'true', 1, {}]) {
+      const { e, t } = await live(value);
+      expect(e, String(value)).toBeInstanceOf(RigpackError);
+      expect(e).toMatchObject({ kind: 'driver', code: 'variant-confirmation-required', exitCode: 4 });
+      expect((e as RigpackError).message).toContain('TC1D');
+      expect(pathsOf(t)).not.toContain('write');
+    }
+  });
+
+  it('passes step 5 with confirmVariant true: the backup is saved and the image policy refuses', async () => {
+    const { e, t } = await live(true);
+    expect(e).toMatchObject({ kind: 'driver', code: 'policy-refused', exitCode: 4 });
+    expect(pathsOf(t)).not.toContain('write');
+    expect(t.fake.opens()).toBe(1);
+  });
+
+  it('the dry run lists the variants of the image model and whether the write is confirmed', async () => {
+    for (const confirmVariant of [false, true]) {
+      const t = fakeFor('toyclone', 'success');
+      const result = (await api.write({
+        radio: radioOf('toyclone'),
+        image: imageOf('toyclone', 'success'),
+        transport: t,
+        confirmVariant,
+        backup: { dir: path.join(tempDir(), 'never-made') },
+      })) as unknown as { variants: { model: string; fields: string[] }[]; variant_confirmed: boolean };
+      expect(validateResult('dry_run', result)).toEqual([]);
+      expect(result.variants).toEqual([{ model: 'TC1D', fields: ['output_stage', 'front_panel'] }]);
+      expect(result.variant_confirmed).toBe(confirmVariant);
+      expect(t.fake.opens()).toBe(0);
+    }
+  });
 });
 
 describe('a dry run', () => {

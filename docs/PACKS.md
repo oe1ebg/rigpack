@@ -834,6 +834,21 @@ A layout of `fields.json` may declare a `firmware` range (`from` inclusive, `unt
 
 toyclone declares, with made-up values marked `[?]`, the minimum 0.90, generation `g1` (from 0.90: the ident `TC?` answered `TCOK TC1A`, the end frame `TCEND`) and generation `g2` (from 2.00: the ident `TC2?` answered `TCOK2 <model> <firmware>`, the end frame `TC2END`), and a variant query `TCVAR?` for `TC1B`: the error reply `TCVAR ERR 7` selects `TC1C`, `TCVAR OK` keeps `TC1B`. Its fake radio answers as either generation (`as_generation_2`), holds any firmware, and answers the query with a chosen reply (`with_variant_reply`). The generated scenarios are in `conformance/toyclone/generation/`.
 
+### The variant set (schema 0.3.12, capability P34)
+
+A protocol dictionary may declare one optional `variant_set` (ADR 0027), checked once by the Rust loader of `rigpack-proto`:
+
+- `fields`: the variant fields, each with a unique `key`, a `doc`, an `evidence` mark and a `source`.
+- `pairs`: each with `models` (two model codes, unordered), `fields` (the keys of the variant fields in which the two models differ), a `doc`, an `evidence` mark and a `source`.
+
+The loader refuses a repeated field key, a pair that names the same model twice, the same pair twice (in either order), a pair with no field and a pair that names an undeclared field key.
+
+`DriverPack::variants()` returns the set. It is compiled in and empty by default; nothing at run time (no file, environment variable, configuration, binding call or MCP client) adds to it.
+
+Driver step 5 compares the model in two parts. Equal models pass. Two models that form a declared pair pass only when the operator confirmed the difference for this write; without it the run ends with `variant-confirmation-required` (exit code 4, the message names both models and the variant fields), reported after the firmware and size checks, so a firmware or size mismatch keeps its own code, confirmed or not. Any other model difference is `model-mismatch`, confirmed or not. The confirmation widens no gate and changes no image policy decision. It applies to writes only: read, identify and live get or set still say `model-mismatch`. It is per write and never stored. It is given as `--confirm-variant` on the CLI `write`, `confirm_variant=True` (keyword-only) in Python, `confirmVariant: true` in JS (only the boolean `true` counts) and the optional boolean `confirm_variant` of the MCP tool `radio_write_plan`, which is bound into the plan token; `radio_write` takes only the token, and a token from a plan without it never confirms. The dry run JSON always has the members `variants` (a list of `{model, fields}`) and `variant_confirmed` (a boolean).
+
+toyclone declares, with made-up values marked `[?]`, the model `TC1D` (layout a, size 1734, as `TC1A`), the fields `output_stage` and `front_panel` and exactly one pair, `TC1A`/`TC1D`. A confirmed variant write passes step 5, saves the backup and is then refused by the unchanged image policy (`policy-refused`) before any write-path frame; the complete confirmed write with its read-back is proven in the driver unit tier.
+
 ## 11. The toypacket pack: run-time tables and a sealed container
 
 `packs/toypacket` (crate `rigpack-pack-toypacket`, made-up radio TP-1) is the second reference pack. This part has the

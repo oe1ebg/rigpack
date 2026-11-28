@@ -1,6 +1,6 @@
 # 0032. Capability rows for 1.0
 
-**Status:** accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start
+**Status:** accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approval (b) was given on 2026-11-28
 **Date:** 2026-11-27
 
 ## Context

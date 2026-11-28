@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
     standing, BlockPlan, GatePath, Identity, Machine, Outcome, ProtoError, Protocol, ReadGrowth,
-    ReadMode, Standing, VendorRequest,
+    ReadMode, Standing, VariantSet, VendorRequest,
 };
 use serde_json::{json, Value};
 
@@ -214,24 +214,55 @@ pub(crate) fn plan(
         ],
         missing,
         partial_write: block_plan.partial_write & !all_blocks,
+        variants: Vec::new(),
+        variant_confirmed: false,
     }
 }
 
-/// Step 5: the backup's identity against the image's.
+/// Step 5 without a variant set: the backup's identity against the image's, every model difference a
+/// `model-mismatch`.
+#[cfg(test)]
 pub(crate) fn check_identity(
     image: &Identity,
     backup: Option<Identity>,
     backup_len: usize,
 ) -> Result<(), DriverError> {
+    check_identity_variants(&VariantSet::default(), false, image, backup, backup_len)
+}
+
+/// Step 5 with the pack's variant set (P34, ADR 0027): the backup's identity against the image's. Equal models pass. A
+/// pair that `variants` declares passes when the write is `confirmed`; when it is not, the run ends with
+/// `variant-confirmation-required`, reported after the firmware and size checks so that those refusals keep their codes
+/// for a declared pair too. Any other model difference is a `model-mismatch` at once, confirmed or not. The
+/// confirmation changes nothing else.
+pub(crate) fn check_identity_variants(
+    variants: &VariantSet,
+    confirmed: bool,
+    image: &Identity,
+    backup: Option<Identity>,
+    backup_len: usize,
+) -> Result<(), DriverError> {
     let radio = backup.ok_or(DriverError::BackupUnknown)?;
-    check_model(image, &radio)?;
+    let held = match radio.model == image.model {
+        true => None,
+        false => match variants.pair_fields(&image.model, &radio.model) {
+            Some(fields) if !confirmed => Some(DriverError::VariantConfirmationRequired {
+                radio: radio.model.clone(),
+                image: image.model.clone(),
+                fields: fields.to_vec(),
+            }),
+            Some(_) => None,
+            None => return check_model(image, &radio),
+        },
+    };
     if radio.firmware != image.firmware {
         return Err(DriverError::FirmwareMismatch {
             radio: radio.firmware,
             image: image.firmware.clone(),
         });
     }
-    check_size(image, &radio, backup_len)
+    check_size(image, &radio, backup_len)?;
+    held.map_or(Ok(()), Err)
 }
 
 /// A firmware against the pack's declared `minimum`: a known firmware below it is `firmware-below-minimum`; a firmware
@@ -263,8 +294,29 @@ pub(crate) fn check_minimum(
 }
 
 /// Step 5 with the minimum: `backup-unknown`, then a backup firmware below the pack's `minimum`
-/// (`firmware-below-minimum`), then [`check_identity`].
+/// (`firmware-below-minimum`), then the identity check without a variant set: every model difference is a
+/// `model-mismatch` (the live set).
 pub(crate) fn check_backup(
+    minimum: Option<String>,
+    image: &Identity,
+    backup: Option<Identity>,
+    backup_len: usize,
+) -> Result<(), DriverError> {
+    check_backup_variants(
+        &VariantSet::default(),
+        false,
+        minimum,
+        image,
+        backup,
+        backup_len,
+    )
+}
+
+/// Step 5 of a write: `backup-unknown`, then a backup firmware below the pack's `minimum` (`firmware-below-minimum`),
+/// then [`check_identity_variants`] with the pack's variant set and this write's confirmation.
+pub(crate) fn check_backup_variants(
+    variants: &VariantSet,
+    confirmed: bool,
     minimum: Option<String>,
     image: &Identity,
     backup: Option<Identity>,
@@ -272,7 +324,7 @@ pub(crate) fn check_backup(
 ) -> Result<(), DriverError> {
     let radio = backup.ok_or(DriverError::BackupUnknown)?;
     check_minimum(minimum, &radio.firmware, false)?;
-    check_identity(image, Some(radio), backup_len)
+    check_identity_variants(variants, confirmed, image, Some(radio), backup_len)
 }
 
 /// The rule of a read mode, decided before anything is opened.

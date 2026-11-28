@@ -71,6 +71,12 @@ export interface WriteOptions {
   backup?: BackupOption;
   /** Write every write block of the plan (the core's `all_blocks`); exactly `true` counts. */
   allBlocks?: boolean;
+  /**
+   * Confirm, for this write only, that the radio may be a variant of the image's model that the product declares (the
+   * dry run lists them in `variants`). Exactly `true` confirms; any other value, such as the string `'true'`, does
+   * not. Nothing is stored: a second write needs its own confirmation.
+   */
+  confirmVariant?: boolean;
   onProgress?: (progress: Progress) => void;
 }
 
@@ -82,7 +88,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -185,11 +191,13 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       // a dry run creates no folder
       const backup = backupOf(m, options.backup, node, live);
       const allBlocks = options.allBlocks === true;
+      const confirmVariant = options.confirmVariant === true;
       const session = guard(() =>
         m.write(radio.id, image, {
           live,
           ...(backup.dir === '' ? {} : { backupDir: backup.dir }),
           allBlocks,
+          confirmVariant,
         }),
       );
       const end = await pump(session, options.transport, {

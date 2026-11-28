@@ -46,14 +46,15 @@ and `model` (with `params`).
 image and returns the read result with an `image` (`Uint8Array`). Both run the one session core of rigpack-io through an
 async pump that holds no rule; there is no live get or set and no capture.
 
-`write({ radio, image, transport, live, backup, allBlocks, onProgress? })` writes an image (a `Uint8Array`, the core's input
+`write({ radio, image, transport, live, backup, allBlocks, confirmVariant, onProgress? })` writes an image (a `Uint8Array`, the core's input
 file; no function takes bytes to send). It is a dry run unless `live === true` (any other value, `1` or `'true'` included, is a
 dry run). The core's order of rules decides everything: pack id, image checks, dry run, backup folder, a full backup read and
 stored before any write frame, identity, size and firmware, the image policy, the gated write, then the read-back. A live write
 needs a backup target as a read does (Node: `backup.dir` or the default folder; browser: only a granted directory handle that is
 not in the origin-private file system, everything else ends with `backup-dir-missing` before anything is opened). The result is
 the `dry-run`, `written` or `unchanged` report; a refusal throws a `RigpackError` of kind `driver` with the core's `code` and an
-`exitCode` (3 read-back differs, 4 refused by the gate, model, firmware, size or policy, otherwise 1: the CLI's table).
+`exitCode` (3 read-back differs, 4 refused by the gate, model, variant confirmation, firmware, size or policy, otherwise 1: the CLI's table).
+A radio whose model differs from the image's only in the variant fields that the product declares ends with `variant-confirmation-required` unless `confirmVariant === true` (any other value, `'true'` included, does not confirm); the dry run lists the declared `variants` of the image's model and `variant_confirmed`. The confirmation is per write and widens no gate.
 
 Transports: `nodeSerial(path, options?)` (Node; the optional peer dependency `serialport` >= 12, which this workspace does
 not install), `webSerial(port)` and `webUsb(device)` (browsers), with `requestPort()` and `requestUsbDevice(radio)`. A transport

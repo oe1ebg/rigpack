@@ -62,6 +62,9 @@ pub(crate) fn all_builtin_names() -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct WriteOptions {
     pub all_blocks: bool,
+    /// The plan carried the confirmation of a variant difference (`confirm_variant`); a token of a plan without it
+    /// never confirms one.
+    pub confirm_variant: bool,
 }
 
 /// What a plan stands for.
@@ -214,6 +217,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("file", st("Path of the radio image to write (the raw image as radio_read saves it; found by content).")),
                     ("radio", st("The radio id of the product (default: the one radio whose image this is).")),
                     ("all_blocks", bo("Write every planned block, also those the backup says the radio already holds.")),
+                    ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
             ),
@@ -285,6 +289,9 @@ pub(crate) fn write_argv(
     if options.all_blocks {
         v.push("--all-blocks".into());
     }
+    if options.confirm_variant {
+        v.push("--confirm-variant".into());
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -337,6 +344,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     }
     let options = WriteOptions {
         all_blocks: flag(a, "all_blocks"),
+        confirm_variant: flag(a, "confirm_variant"),
     };
     let (_scratch, copy) = private_copy(&bytes)?;
     let ran = c.cli(&write_argv(port.as_deref(), &radio, &options, None, &copy));

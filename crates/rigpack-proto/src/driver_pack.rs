@@ -27,6 +27,8 @@
 //! session of a run from the identity in its factories and in [`DriverPack::session`], and tells the driver its
 //! minimum firmware through [`DriverPack::minimum_firmware`].
 //!
+//! A pack with a variant set (schema 0.3.12, [`crate::variant`]) returns it from [`DriverPack::variants`].
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -38,6 +40,7 @@ use rigpack_spec::Region;
 use crate::error::{ProtoError, Result};
 use crate::gate::{GatePack, Session};
 use crate::machine::Machine;
+use crate::variant::VariantSet;
 use crate::write_policy::ApprovedImage;
 
 fn no_live_items() -> ProtoError {
@@ -144,6 +147,14 @@ pub trait DriverPack: GatePack {
     /// image firmware is not known. The default is none.
     fn minimum_firmware() -> Option<String> {
         None
+    }
+
+    /// The variant set the pack declares (schema 0.3.12, P34, ADR 0027): the unordered model pairs that differ only in
+    /// declared variant fields. The driver passes such a model difference of a write only when the operator confirmed
+    /// it for that write; every other difference is a `model-mismatch`. The set is compiled in: nothing at run time
+    /// adds to it. The default is empty.
+    fn variants() -> VariantSet {
+        VariantSet::default()
     }
 
     /// The gate session (opt-ins, target, bounds) of a run for this identity. It only narrows the gate. A pack with

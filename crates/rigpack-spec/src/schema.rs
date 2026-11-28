@@ -565,6 +565,8 @@ mod tests {
             "sessions": [{"name": "backup", "path": "read", "read_blocks": 1, "write_blocks": 0}],
             "missing": ["live flag"],
             "partial_write": false,
+            "variants": [],
+            "variant_confirmed": false,
             "plan_token": "abc",
             "token_valid_seconds": 300,
             "file_sha256": "1".repeat(64),
