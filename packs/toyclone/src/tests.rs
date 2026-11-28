@@ -557,7 +557,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.13");
+        assert_eq!(spec["schema_version"], "0.3.16");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,

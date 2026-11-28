@@ -266,6 +266,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up: on a TC1C the squelch level is a temporary item that a live set puts back to its old value when it ends, and the backlight code stands for a link-changing item (it is set last, on its own session, with no read-back) that a request may set only because the pack opts in.",
+     "key": "live_set_tc1c",
+     "section": "live_set"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "A read-only opt-in: it never opens on the write path.",
      "key": "tc_diagnostics",
      "section": "opt_ins"
@@ -451,8 +457,8 @@
      "section": "rules"
     }
    ],
-   "shown": 72,
-   "total": 72
+   "shown": 73,
+   "total": 73
   }
  },
  "name": "search_limit_clamp",

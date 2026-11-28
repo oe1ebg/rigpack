@@ -34,6 +34,8 @@
 //! change that is acknowledged without a switch.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use rigpack_proto::{Block, BlockHooks, Millis, RadioStartedHooks};
 
@@ -96,6 +98,10 @@ pub struct FakeRadio {
     unapplied: BTreeSet<String>,
     nak_gets: BTreeSet<String>,
     nak_sets: BTreeSet<String>,
+    silent_gets: BTreeSet<String>,
+    late: BTreeMap<String, Vec<u8>>,
+    interrupt_at: Option<usize>,
+    interrupt: Arc<AtomicBool>,
     stray: Vec<u8>,
     stray_due: bool,
     first_delay: Millis,
@@ -167,6 +173,10 @@ impl FakeRadio {
             unapplied: BTreeSet::new(),
             nak_gets: BTreeSet::new(),
             nak_sets: BTreeSet::new(),
+            silent_gets: BTreeSet::new(),
+            late: BTreeMap::new(),
+            interrupt_at: None,
+            interrupt: Arc::new(AtomicBool::new(false)),
             stray: Vec::new(),
             stray_due: false,
             first_delay: 0,
@@ -365,6 +375,31 @@ impl FakeRadio {
         self
     }
 
+    /// The radio does not answer the get of the live item `key` (the answer times out).
+    pub fn silent_get(mut self, key: &str) -> FakeRadio {
+        self.silent_gets.insert(key.to_string());
+        self
+    }
+
+    /// The radio sends `bytes` (a late answer of an earlier item, say) right before its answer to the get or the set
+    /// of the live item `key`.
+    pub fn late_answer_before(mut self, key: &str, bytes: &[u8]) -> FakeRadio {
+        self.late.insert(key.to_string(), bytes.to_vec());
+        self
+    }
+
+    /// The radio raises its interrupt flag ([`FakeRadio::interrupt_flag`]) when it receives the n-th live set frame
+    /// (1 for the first), after it has answered it: the caller's interrupt in the middle of a live set.
+    pub fn interrupt_at_live_set(mut self, n: usize) -> FakeRadio {
+        self.interrupt_at = Some(n);
+        self
+    }
+
+    /// The flag [`FakeRadio::interrupt_at_live_set`] raises; the caller's interrupt handle shares it.
+    pub fn interrupt_flag(&self) -> Arc<AtomicBool> {
+        self.interrupt.clone()
+    }
+
     /// The image the radio holds now.
     pub fn image(&self) -> &[u8] {
         &self.image
@@ -558,19 +593,36 @@ impl FakeRadio {
     /// The answer to a live frame: `None` when the frame is not a live frame, `Some(None)` when the radio does not
     /// answer it, `Some(Some(answer))` otherwise. A frame counts only when it equals the one the pack's items build.
     fn live_answer(&mut self, frame: &[u8]) -> Option<Option<Vec<u8>>> {
+        let (key, answer) = self.live_answer_of(frame)?;
+        let Some(mut bytes) = answer else {
+            return Some(None);
+        };
+        if let Some(late) = self.late.get(&key) {
+            let mut all = late.clone();
+            all.extend_from_slice(&bytes);
+            bytes = all;
+        }
+        Some(Some(bytes))
+    }
+
+    /// The item a live frame is for, and the answer to it (see [`FakeRadio::live_answer`]).
+    fn live_answer_of(&mut self, frame: &[u8]) -> Option<(String, Option<Vec<u8>>)> {
         const CR: &[u8] = b"\r";
         let text = std::str::from_utf8(frame.strip_suffix(CR)?).ok()?;
         let nak = b"ERR\r".to_vec();
         let keys: Vec<String> = self.live.keys().cloned().collect();
         for item in keys.iter().filter_map(|k| protocol().item(k)) {
+            let key = item.key.clone();
             if text == item.get {
-                if self.nak_gets.contains(&item.key) {
-                    return Some(Some(nak));
+                if self.silent_gets.contains(&key) {
+                    return Some((key, None));
                 }
-                let value = self.live.get(&item.key)?;
-                return Some(Some(
-                    format!("{}{value}\r", item.answer_prefix).into_bytes(),
-                ));
+                if self.nak_gets.contains(&key) {
+                    return Some((key, Some(nak)));
+                }
+                let value = self.live.get(&key)?;
+                let answer = format!("{}{value}\r", item.answer_prefix).into_bytes();
+                return Some((key, Some(answer)));
             }
             let Some((head, tail)) = item.set.split_once("{value}") else {
                 continue;
@@ -583,22 +635,25 @@ impl FakeRadio {
                 continue;
             };
             self.live_sets += 1;
+            if self.interrupt_at == Some(self.live_sets) {
+                self.interrupt.store(true, Ordering::SeqCst);
+            }
             self.go_away(DropAt::LiveSet(self.live_sets));
             if !self.connected {
-                return Some(None);
+                return Some((key, None));
             }
-            if self.nak_sets.contains(&item.key) {
-                return Some(Some(nak));
+            if self.nak_sets.contains(&key) {
+                return Some((key, Some(nak)));
             }
-            if !self.unapplied.contains(&item.key) {
-                self.live.insert(item.key.clone(), value.to_string());
+            if !self.unapplied.contains(&key) {
+                self.live.insert(key.clone(), value.to_string());
             }
             let set_answer = if item.set_answer == "echo" {
                 text.to_string()
             } else {
                 item.set_answer.clone()
             };
-            return Some(Some(format!("{set_answer}\r").into_bytes()));
+            return Some((key, Some(format!("{set_answer}\r").into_bytes())));
         }
         None
     }

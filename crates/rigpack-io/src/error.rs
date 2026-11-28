@@ -339,6 +339,41 @@ pub enum DriverError {
         /// The value read back.
         read: serde_json::Value,
     },
+    /// A live set names a link-changing item (schema 0.3.16, P30) whose declaration lacks the opt-in. Nothing was
+    /// opened, also in a dry run.
+    #[error("live-link-not-opted-in: the item {key:?} changes the link and the pack does not opt in to setting it")]
+    LiveLinkNotOptedIn {
+        /// The key of the link item.
+        key: String,
+    },
+    /// A live set was interrupted by the caller (schema 0.3.16, P30): no further set or link frame was sent, and the
+    /// temporary items this session had changed were restored and read back.
+    #[error(
+        "live-interrupted: the live set was interrupted; restored: {}",
+        keys_of(restored)
+    )]
+    LiveInterrupted {
+        /// The temporary items put back, with their values.
+        restored: Vec<(String, serde_json::Value)>,
+    },
+    /// A restore at the end of a live set (schema 0.3.16, P30) was refused or failed: the items that were not put
+    /// back, and the code of the error the run ended with before.
+    #[error("live-restore-failed: not restored: {}; the run had ended with {original}", not_restored.join(", "))]
+    LiveRestoreFailed {
+        /// The temporary items that were not put back.
+        not_restored: Vec<String>,
+        /// The code of the original error (`live-interrupted` for an interrupt).
+        original: String,
+    },
+    /// An error of a live set that ran restores (schema 0.3.16, P30): the original error, with the temporary items that
+    /// were put back. Its code is the original's.
+    #[error("{error}; restored: {}", keys_of(restored))]
+    LiveRestored {
+        /// The original error.
+        error: Box<DriverError>,
+        /// The temporary items put back, with their values.
+        restored: Vec<(String, serde_json::Value)>,
+    },
     /// The pack could not build a machine, a gate or its image policy, or its id is not a lower-case dotted key.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
@@ -356,7 +391,27 @@ pub enum DriverError {
     },
 }
 
+fn keys_of(pairs: &[(String, serde_json::Value)]) -> String {
+    if pairs.is_empty() {
+        return "none".to_string();
+    }
+    pairs
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl DriverError {
+    /// The temporary items a live set put back before it ended with this error, with their values (schema 0.3.16).
+    pub fn restored(&self) -> Option<&[(String, serde_json::Value)]> {
+        match self {
+            DriverError::LiveInterrupted { restored }
+            | DriverError::LiveRestored { restored, .. } => Some(restored),
+            _ => None,
+        }
+    }
+
     /// The stable code of the error.
     pub fn code(&self) -> &'static str {
         match self {
@@ -387,6 +442,10 @@ impl DriverError {
             DriverError::UndeclaredRate { .. } => "configure-rate",
             DriverError::LiveKeys(_) => "live-keys",
             DriverError::LiveReadbackMismatch { .. } => "live-readback-mismatch",
+            DriverError::LiveLinkNotOptedIn { .. } => "live-link-not-opted-in",
+            DriverError::LiveInterrupted { .. } => "live-interrupted",
+            DriverError::LiveRestoreFailed { .. } => "live-restore-failed",
+            DriverError::LiveRestored { error, .. } => error.code(),
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",

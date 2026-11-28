@@ -6,7 +6,9 @@
 //! the clock, sends a gated frame (after sleeping until the step's `not_before` on the link's clock), receives until
 //! the step's deadline, asks the link for the vendor requests of a control, applies a gated control or performs a
 //! gated vendor request, tells whether the backup folder is usable, and stores a file under the store rules
-//! ([`super::backup`]). The rules of a session (the gate of every batch, the declared rates, the announced bounds, the
+//! ([`super::backup`]). A pump that holds the caller's interrupt handle ([`super::Interrupt`]) answers a progress step
+//! with [`Event::Interrupted`] while the handle is raised, and with [`Event::Noted`] otherwise; what an interrupt does
+//! is the core's. The rules of a session (the gate of every batch, the declared rates, the announced bounds, the
 //! backup digest, the disconnect rules, the probe rule) are the core's ([`super::exchange`]). There is no second
 //! loop: every radio session of rigpack runs on the core, with this pump as its native driver.
 
@@ -19,7 +21,7 @@ use super::backup;
 use super::link::{LinkOpener, Packets, SessionLink};
 use super::rules::SavedBackup;
 use super::step::{self, Core, Event, Output, Step};
-use super::Clock;
+use super::{Clock, Interrupt};
 use crate::error::{DriverError, Result};
 use crate::transport::{Control, PacketOpener};
 
@@ -73,6 +75,7 @@ pub fn run_session<P: DriverPack + 'static>(
         lines: None,
         link: Some(Box::new(Lent(link))),
         clock,
+        interrupt: None,
     };
     pump.run(step::session::<P>(name, path, identity, machine))
 }
@@ -91,6 +94,7 @@ pub(crate) fn reconnect(
         lines: Some(&mut lines),
         link: None,
         clock,
+        interrupt: None,
     };
     let n = pump.run(Core::new(super::flow::reconnect(attempts, delay, None)))?;
     Ok((
@@ -111,6 +115,24 @@ pub(crate) fn pump<T>(
         lines: Some(lines),
         link: None,
         clock,
+        interrupt: None,
+    };
+    pump.run(core)
+}
+
+/// [`pump`] with the caller's interrupt handle: a progress step is answered with [`Event::Interrupted`] while it is
+/// raised.
+pub(crate) fn pump_interruptible<T>(
+    core: Core<'_, T>,
+    lines: &mut dyn Lines,
+    clock: &mut dyn Clock,
+    interrupt: &mut dyn Interrupt,
+) -> std::result::Result<T, DriverError> {
+    let mut pump = Pump {
+        lines: Some(lines),
+        link: None,
+        clock,
+        interrupt: Some(interrupt),
     };
     pump.run(core)
 }
@@ -121,6 +143,7 @@ pub(crate) fn pump_files<T>(core: Core<'_, T>) -> std::result::Result<T, DriverE
         lines: None,
         link: None,
         clock: &mut super::SystemClock,
+        interrupt: None,
     };
     pump.run(core)
 }
@@ -181,11 +204,12 @@ impl SessionLink for Lent<'_> {
     }
 }
 
-/// The pump: the opener, the link it holds, the clock.
+/// The pump: the opener, the link it holds, the clock, the caller's interrupt handle.
 struct Pump<'p, 'l> {
     lines: Option<&'p mut dyn Lines>,
     link: Option<Box<dyn SessionLink + 'l>>,
     clock: &'p mut dyn Clock,
+    interrupt: Option<&'p mut dyn Interrupt>,
 }
 
 /// A link result as the core's event.
@@ -208,7 +232,12 @@ impl Pump<'_, '_> {
 
     /// Carry out one step and answer it.
     fn perform(&mut self, step: Step) -> Event {
-        let Pump { lines, link, clock } = self;
+        let Pump {
+            lines,
+            link,
+            clock,
+            interrupt,
+        } = self;
         match step {
             Step::Folder(path) => Event::Folder {
                 usable: path.is_dir(),
@@ -232,7 +261,10 @@ impl Pump<'_, '_> {
             Step::Store { path, bytes } => {
                 backup::store(&path, &bytes).map_or_else(Event::StoreFailed, |()| Event::Stored)
             }
-            Step::Progress(_) => Event::Noted,
+            Step::Progress(_) => match interrupt.as_mut().is_some_and(|i| i.interrupted()) {
+                true => Event::Interrupted,
+                false => Event::Noted,
+            },
             Step::Clock => Event::Tick {
                 now: held(link).now(),
             },

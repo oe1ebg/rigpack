@@ -87,6 +87,15 @@
 //! on one write-path session and a fresh read-path get compares every value (`live-readback-mismatch`). An empty
 //! request or a key twice is `live-keys`. A live set does not reconnect.
 //!
+//! For a model whose pack declares live-set options ([`DriverPack::live_set_options`], schema 0.3.16, P30) the live
+//! set keeps that order and adds the rules of [`live`]: a link item without its opt-in is refused before anything is
+//! opened (`live-link-not-opted-in`, also in a dry run); a refused item is reported and the next one sent; only items
+//! that differ from the old values are set; the temporary items this session changed are put back to their old values
+//! on a gated write-path session (`live-restore`) on success, error or interrupt; what was set or put back is read
+//! back; an opted-in link item goes last on its own write-path session (`live-link`), with no read-back.
+//! [`Driver::live_set_interruptible`] takes the caller's [`Interrupt`] handle, which the native pump turns into a core
+//! event; [`Driver::live_set`] is never interrupted. A model without options keeps the order above unchanged.
+//!
 //! [`Driver::read`] and [`Driver::read_packets`] read the whole image of a radio of an expected identity over a
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
 //! (`backup-dir-missing`), the pack must tell the identity of what it read (`backup-unknown`), and its model and size
@@ -150,6 +159,9 @@ mod flow;
 pub(crate) mod identify;
 pub(crate) mod link;
 pub mod live;
+mod live_declared;
+#[cfg(test)]
+mod live_set_tests;
 #[cfg(test)]
 mod purge_tests;
 #[cfg(test)]
@@ -185,7 +197,7 @@ use crate::error::DriverError;
 use crate::transport::{Opener, PacketOpener};
 use link::{LinkOpener, Streams};
 pub use link::{PacketLink, SessionLink, StreamLink};
-pub use live::{LivePlan, LiveReport, LiveSet, LiveValues};
+pub use live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
 pub use rules::SavedBackup;
 pub use search::RateFound;
 use session::{pump, pump_files, PacketLines, StreamLines};
@@ -218,6 +230,21 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn sleep(&mut self, ms: Millis) {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
+/// The caller's interrupt handle of a live set ([`Driver::live_set_interruptible`], schema 0.3.16, P30). The native
+/// pump asks it at each progress step and turns a raised handle into the core's [`step::Event::Interrupted`]. What the
+/// interrupt does is the core's rule: no further set or link frame, the restore and its read-back, then
+/// `live-interrupted`. An interrupt during the restore takes effect after it.
+pub trait Interrupt {
+    /// Whether the caller has interrupted.
+    fn interrupted(&mut self) -> bool;
+}
+
+impl Interrupt for std::sync::Arc<std::sync::atomic::AtomicBool> {
+    fn interrupted(&mut self) -> bool {
+        self.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -419,6 +446,9 @@ pub(crate) struct PackFns {
     /// The compiled-in request-driven write of an identity ([`DriverPack::request_write`], P26): the declaration the
     /// write session checks every data frame with before the gate ([`served`]).
     pub(crate) request_write: fn(&Identity) -> Option<rigpack_proto::RequestWrite>,
+    /// The compiled-in live-set options of an identity ([`DriverPack::live_set_options`], schema 0.3.16, P30): the
+    /// temporary items a live set puts back, and the link items with their opt-ins.
+    pub(crate) live_set_options: fn(&Identity) -> rigpack_proto::LiveSetOptions,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -561,6 +591,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             drift: P::drift_machine,
             opt_in_gate: opt_in_gate_of::<P>,
             request_write: P::request_write,
+            live_set_options: P::live_set_options,
         }
     }
 
@@ -724,6 +755,29 @@ impl<P: DriverPack + 'static> Driver<P> {
             pairs,
             &mut Streams(opener),
             clock,
+        )
+    }
+
+    /// [`Driver::live_set`] with the caller's `interrupt` handle (schema 0.3.16, P30), with the per-item results of a
+    /// model with live-set options ([`LiveOutcome`]). On an interrupt no further set or link frame is sent, the
+    /// temporary items this session changed are put back and read back, and the run ends with `live-interrupted`,
+    /// which lists them. An interrupt during the restore takes effect after it.
+    pub fn live_set_interruptible(
+        &self,
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<LiveOutcome, DriverError> {
+        live::set_interruptible(
+            &Self::fns(),
+            &self.options,
+            identity,
+            pairs,
+            &mut Streams(opener),
+            clock,
+            interrupt,
         )
     }
 }

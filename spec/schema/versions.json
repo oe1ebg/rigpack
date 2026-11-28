@@ -82,8 +82,8 @@
       "sha256": "24db8113a410629fd1610da0d6ad76c45ad0e647b3f4462856185b6a6431ca46"
     },
     "machine_results.schema.json": {
-      "version": "0.1.6",
-      "sha256": "a33bbc5537f007b7d79a363198243194b20a8ddc5160952fe656fe1eb666733b"
+      "version": "0.1.7",
+      "sha256": "60539bfec59858752deedddd13261800902ac152551d05267f74cc62d60101ee"
     },
     "mcp_results.schema.json": {
       "version": "0.1.5",
@@ -106,8 +106,8 @@
       "sha256": "a12dceafd7ee43316e20f3faec7b9d05e725c1292de4bf5bd9e5afe63eb03aa8"
     },
     "protocol.schema.json": {
-      "version": "0.3.15",
-      "sha256": "c0d4af04580e62edd51019e56b0dea487b927e8fc8b07d5ab765e06924b5e5c4"
+      "version": "0.3.16",
+      "sha256": "89a0c8f7e6bddb08bad3ca14940e0cce7eb1f3278a0389d5c04d94f4563b4459"
     },
     "transcript.schema.json": {
       "version": "0.1.2",

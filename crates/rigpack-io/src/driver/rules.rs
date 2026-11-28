@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::{
-    standing, BlockPlan, DriftCheck, GatePath, GeneratedValues, Identity, Machine, Outcome,
-    ProtoError, Protocol, ReadGrowth, ReadMode, Snapshot, SourceError, Span, Standing, VariantSet,
-    VendorRequest,
+    standing, BlockPlan, DriftCheck, GatePath, GeneratedValues, Identity, ItemResult,
+    LiveSetOptions, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode, Snapshot,
+    SourceError, Span, Standing, VariantSet, VendorRequest,
 };
 use rigpack_spec::Region;
 use serde_json::{json, Value};
@@ -572,6 +572,44 @@ pub(crate) fn values_of(
     }
 }
 
+/// The per-item results of a tolerant live machine (schema 0.3.16, P30), when they are those of exactly `keys` in order;
+/// another outcome is `pack`.
+pub(crate) fn items_of(
+    outcome: Outcome,
+    keys: &[String],
+) -> Result<Vec<(String, ItemResult)>, DriverError> {
+    let items = match outcome {
+        Outcome::Items(items) => items,
+        _ => Vec::new(),
+    };
+    let same = items.len() == keys.len() && items.iter().zip(keys).all(|((k, _), want)| k == want);
+    if same {
+        Ok(items)
+    } else {
+        Err(DriverError::Pack(ProtoError::Spec {
+            step: "live".to_string(),
+            message: format!(
+                "the tolerant live machine did not return the results of {keys:?} in order"
+            ),
+        }))
+    }
+}
+
+/// Refuse a requested link item whose declaration lacks the opt-in (`live-link-not-opted-in`, schema 0.3.16). Without
+/// options nothing is refused.
+pub(crate) fn check_link_opt_in(
+    options: &LiveSetOptions,
+    keys: &[String],
+) -> Result<(), DriverError> {
+    match keys
+        .iter()
+        .find(|k| options.link_item(k).is_some_and(|l| !l.opt_in))
+    {
+        Some(key) => Err(DriverError::LiveLinkNotOptedIn { key: key.clone() }),
+        None => Ok(()),
+    }
+}
+
 /// The image of a live write with the identity's generated values laid in (schema 0.3.14, P33), before the image
 /// policy (rule 7). A model without declarations gets `image` back unchanged and needs no sources. A declared position
 /// on a volatile range of `regions` is a pack error; missing sources, or a source value that does not fit its
@@ -629,16 +667,27 @@ pub(crate) fn compare_live(
     }
 }
 
-/// The planned sessions of a live set. The backup reads the blocks of the pack's plan (none when it has no plan).
-pub(crate) fn live_sessions(protocol: &str) -> Vec<PlannedSession> {
+/// The planned sessions of a live set. The backup reads the blocks of the pack's plan (none when it has no plan). With
+/// live-set options (schema 0.3.16), `live-restore` follows `live-set` when a requested key is temporary, and
+/// `live-link` comes last when one is a link item.
+pub(crate) fn live_sessions(
+    protocol: &str,
+    options: &LiveSetOptions,
+    keys: &[String],
+) -> Vec<PlannedSession> {
     let read = block_plan_of(protocol).map_or(0, |p| p.read.len());
+    let restore = keys.iter().any(|k| options.is_temporary(k));
+    let link = keys.iter().any(|k| options.link_item(k).is_some());
     [
-        ("backup", GatePath::Read, read),
-        ("live-get", GatePath::Read, 0),
-        ("live-set", GatePath::Write, 0),
-        ("live-read-back", GatePath::Read, 0),
+        Some(("backup", GatePath::Read, read)),
+        Some(("live-get", GatePath::Read, 0)),
+        Some(("live-set", GatePath::Write, 0)),
+        restore.then_some(("live-restore", GatePath::Write, 0)),
+        Some(("live-read-back", GatePath::Read, 0)),
+        link.then_some(("live-link", GatePath::Write, 0)),
     ]
     .into_iter()
+    .flatten()
     .map(|(name, path, read_blocks)| PlannedSession {
         name,
         path,

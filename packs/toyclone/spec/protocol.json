@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.13",
+ "schema_version": "0.3.16",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1479,5 +1479,30 @@
     ]
    }
   ]
- }
+ },
+ "live_set": [
+  {
+   "key": "live_set_tc1c",
+   "models": [
+    "TC1C"
+   ],
+   "temporary": [
+    {
+     "item": "squelch",
+     "restore": "set"
+    }
+   ],
+   "link": [
+    {
+     "item": "backlight",
+     "opt_in": true
+    }
+   ],
+   "doc": "Made up: on a TC1C the squelch level is a temporary item that a live set puts back to its old value when it ends, and the backlight code stands for a link-changing item (it is set last, on its own session, with no read-back) that a request may set only because the pack opts in.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
 }

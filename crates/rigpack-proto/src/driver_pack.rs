@@ -39,6 +39,9 @@
 //! A pack with a request-driven write (schema 0.3.15, [`crate::request_write`]) returns the declaration of an identity from
 //! [`DriverPack::request_write`]; it defaults to none.
 //!
+//! A pack with live-set options (schema 0.3.16, [`crate::live_set`]) returns those of an identity from
+//! [`DriverPack::live_set_options`]; it defaults to none.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -50,6 +53,7 @@ use rigpack_spec::Region;
 use crate::error::{ProtoError, Result};
 use crate::gate::{GatePack, Session};
 use crate::generated::GeneratedValues;
+use crate::live_set::LiveSetOptions;
 use crate::machine::Machine;
 use crate::readback::Readback;
 use crate::request_write::RequestWrite;
@@ -190,6 +194,14 @@ pub trait DriverPack: GatePack {
     /// write against the approved image before the gate. The default is none: the write is host driven.
     fn request_write(_identity: &Identity) -> Option<RequestWrite> {
         None
+    }
+
+    /// The live-set options of the identity's model (schema 0.3.16, P30): the temporary items a live set restores to
+    /// their backup value, and the link items with their opt-ins. The declaration is compiled in. A pack with options for
+    /// a model builds the tolerant machines of [`LiveMemory`](crate::LiveMemory) for it. The default declares nothing:
+    /// the live set keeps the rules it had before.
+    fn live_set_options(_identity: &Identity) -> LiveSetOptions {
+        LiveSetOptions::default()
     }
 
     /// The machine of the privileged read of a model with a secret view: it reads the whole image like

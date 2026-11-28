@@ -97,6 +97,12 @@ pub trait Flow {
     fn purge_decl(&self) -> Option<PurgeDecl> {
         None
     }
+    /// Whether a push or a poll that releases several frames hands every one of them to [`Flow::answer`] in order,
+    /// until one of them makes the machine send or end (schema 0.3.16). A tolerant live machine skips a stray frame and
+    /// needs the frames behind it; the default hands over the first only.
+    fn all_frames(&self) -> bool {
+        false
+    }
     /// A run failed with `reason` at the step in force (schema 0.3.9). A machine that repeats the frame answers `true`
     /// after it has emitted the repeated `Send` and its `Wait`; the default does not repeat.
     fn retry_failure(&mut self, _reason: Reason, _now: Millis, _out: &mut Vec<Action>) -> bool {
@@ -346,6 +352,23 @@ impl Core {
     }
 }
 
+/// Hand the released frames to the machine: the first one, or in order up to the first that makes it act.
+trait AnswerFrames {
+    fn answer_frames(&mut self, frames: Vec<Vec<u8>>, now: Millis, out: &mut Vec<Action>);
+}
+
+impl<T: Flow> AnswerFrames for T {
+    fn answer_frames(&mut self, frames: Vec<Vec<u8>>, now: Millis, out: &mut Vec<Action>) {
+        let all = self.all_frames();
+        for frame in frames {
+            self.answer(frame, now, out);
+            if !all || !out.is_empty() {
+                break;
+            }
+        }
+    }
+}
+
 impl<T: Flow> Machine for T {
     fn purge(&self) -> Option<PurgeDecl> {
         self.purge_decl()
@@ -400,10 +423,12 @@ impl<T: Flow> Machine for T {
                 }
             }
             Ok(frames) => {
-                if let Some(first) = frames.into_iter().next() {
-                    self.answer(first, now, &mut out);
-                } else if let (Some(w), Some(d)) = (wake, deadline) {
-                    out.push(Action::Wait(w.min(d)));
+                if frames.is_empty() {
+                    if let (Some(w), Some(d)) = (wake, deadline) {
+                        out.push(Action::Wait(w.min(d)));
+                    }
+                } else {
+                    self.answer_frames(frames, now, &mut out);
                 }
             }
         }
@@ -429,8 +454,8 @@ impl<T: Flow> Machine for T {
                 return out;
             }
             Ok(frames) => {
-                if let Some(first) = frames.into_iter().next() {
-                    self.answer(first, now, &mut out);
+                if !frames.is_empty() {
+                    self.answer_frames(frames, now, &mut out);
                     return out;
                 }
             }

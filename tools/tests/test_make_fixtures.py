@@ -1013,3 +1013,70 @@ def test_the_drift_scenario_reads_the_declared_range_twice_and_one_byte_differs(
     _, before, after = got.split(mf.DIAG_ANS)
     assert len(before) == len(after)
     assert sum(1 for x, y in zip(before[5:-1], after[5:-1]) if x != y) == 1
+
+
+# ---- the live-set scenarios (schema 0.3.16, P30)
+
+LIVE_SET_SCENARIOS = ['refused', 'stray_answer', 'unchanged', 'unanswered_in_backup', 'link_last',
+                      'restore_after_error', 'interrupt', 'interrupt_before_set']
+
+
+def live_set_docs(files, scenario):
+    names = sorted(n for n in files if n.startswith('toyclone/live_set/%s/' % scenario))
+    return [json.loads(files[n]) for n in names]
+
+
+def live_set_sends(doc):
+    return [bytes.fromhex(e['send']) for e in doc['events'] if 'send' in e]
+
+
+def live_set_sessions(files, scenario):
+    return [(d['live_set']['session'], live_set_sends(d)) for d in live_set_docs(files, scenario)]
+
+
+def test_the_live_set_scenarios_are_generated_and_listed_in_the_manifest(files):
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    for scenario in LIVE_SET_SCENARIOS:
+        docs = live_set_docs(files, scenario)
+        assert len(docs) >= 2 and docs[0]['live_set']['session'] == 'backup'
+        for d in docs:
+            assert d['live_set']['scenario'] == scenario and d['schema_version'] == mf.LIVE_SET_SCHEMA_VERSION
+            assert d['live_set']['radio_model'] == 'TC1C'
+    live = [n for n in files if n.startswith('toyclone/live_set/')]
+    assert live and all(n in manifest for n in live)
+    assert all(manifest[n]['sha256'] == mf.sha(files[n]) for n in live)
+
+
+def test_the_live_set_scenarios_hold_their_made_up_frames(files):
+    # a refused item: the next item is still sent; the old value of the squelch is restored; the link item is last
+    refused = live_set_sessions(files, 'refused')
+    assert [s for s, _ in refused] == ['backup', 'live-get', 'live-set', 'live-restore', 'live-read-back', 'live-link']
+    sends = dict(refused)
+    assert sends['live-set'] == [b'VOL 9\r', b'SQL 4\r'] and sends['live-restore'] == [b'SQL 2\r']
+    assert sends['live-link'] == [b'BL 2\r'] and sends['live-read-back'] == [b'SQL?\r']
+    doc = live_set_docs(files, 'refused')[2]
+    assert [e['recv'] for e in doc['events'] if 'recv' in e][0] == b'ERR\r'.hex()
+    # a stray answer: the late answer of the volume comes before the answer of the squelch
+    stray = live_set_docs(files, 'stray_answer')[1]
+    assert [bytes.fromhex(e['recv']) for e in stray['events'] if 'recv' in e][1] == b'VOL=5\rSQL=2\r'
+    # an unchanged item: no set frame; an unanswered item: a get that times out and no set frame
+    assert dict(live_set_sessions(files, 'unchanged'))['live-set'] == [b'SQL 4\r']
+    unanswered = live_set_docs(files, 'unanswered_in_backup')[1]
+    assert any('tick' in e for e in unanswered['events'])
+    assert dict(live_set_sessions(files, 'unanswered_in_backup'))['live-set'] == [b'SQL 4\r']
+    # the link item goes last whatever the request order, and it is not read back
+    link = live_set_sessions(files, 'link_last')
+    assert link[-1] == ('live-link', [b'BL 2\r']) and live_set_docs(files, 'link_last')[0]['live_set']['pairs'][0][0] == 'backlight'
+    assert all(not f.startswith(b'BL') for s, fs in link if s == 'live-read-back' for f in fs)
+    # an error after a changed temporary item: restore and read back, original error code
+    err = live_set_docs(files, 'restore_after_error')
+    assert err[0]['live_set']['expect'] == 'write-disconnected'
+    assert [s for s, _ in live_set_sessions(files, 'restore_after_error')][-2:] == ['live-restore', 'live-read-back']
+    assert any('disconnect' in e for e in err[2]['events'])
+    # an interrupt: one set frame, then the restore; the link item is never sent; an early one sends nothing
+    assert dict(live_set_sessions(files, 'interrupt'))['live-set'] == [b'SQL 4\r']
+    assert live_set_docs(files, 'interrupt')[0]['live_set']['interrupt'] == {'after_set_frames': 1}
+    assert not any(s.startswith('live-link') for s, _ in live_set_sessions(files, 'interrupt'))
+    early = live_set_sessions(files, 'interrupt_before_set')
+    assert [s for s, _ in early] == ['backup', 'live-get']
+    assert live_set_docs(files, 'interrupt_before_set')[0]['live_set']['interrupt'] == {'after_set_frames': 0}

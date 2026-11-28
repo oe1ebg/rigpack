@@ -1,0 +1,47 @@
+{
+ "description": "The radio is gone at the volume set after the squelch was changed: the squelch is restored on its own line, read back, and the run ends with the original error. Session 3: live-set.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "53514c20340d"
+  },
+  {
+   "at": 5,
+   "recv": "4f4b0d"
+  },
+  {
+   "send": "564f4c20390d"
+  },
+  {
+   "disconnect": true
+  }
+ ],
+ "live_set": {
+  "expect": "write-disconnected",
+  "interrupt": null,
+  "pairs": [
+   [
+    "squelch",
+    4
+   ],
+   [
+    "volume",
+    9
+   ]
+  ],
+  "path": "write",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "restore_after_error",
+  "session": "live-set"
+ },
+ "schema_version": "0.1.1"
+}

@@ -1,0 +1,47 @@
+{
+ "description": "The caller interrupts after the first set frame: no further set frame is sent, the squelch is restored and read back, the link item is never sent, and the run ends with the interrupt code. Session 4: live-restore.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "53514c20320d"
+  },
+  {
+   "at": 5,
+   "recv": "4f4b0d"
+  }
+ ],
+ "live_set": {
+  "expect": "live-interrupted",
+  "interrupt": {
+   "after_set_frames": 1
+  },
+  "pairs": [
+   [
+    "squelch",
+    4
+   ],
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "volume",
+    9
+   ]
+  ],
+  "path": "write",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "interrupt",
+  "session": "live-restore"
+ },
+ "schema_version": "0.1.1"
+}

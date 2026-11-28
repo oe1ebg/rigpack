@@ -296,7 +296,7 @@ def with_usb(tree, edit=lambda u: None):
 
 def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.13'
+    assert doc['schema_version'] == '0.3.16'
     purged = [q for q in doc['sequences'] if 'purge' in q]
     assert [q['key'] for q in purged] == ['clone_read_purge']
     assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.15' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.16' in x
                for x in problems_of(tree))
 
 
@@ -577,7 +577,7 @@ def edit_packet(tree, fn):
 
 def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.13' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '0.3.16' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 
@@ -685,3 +685,21 @@ def test_toyclone_declares_generations_a_minimum_and_a_variant_query_and_the_sch
                                            d['variant_query']['error_replies'][0])])
     edit_dictionary(tree, 'protocol.json', lambda d: d['variant_query']['error_replies'][0].update(reply='zz'))
     assert any('reply' in x for x in problems_of(tree))
+
+
+def test_toyclone_declares_the_live_set_options_of_one_model_at_0_3_16(tree):
+    doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
+    assert doc['schema_version'] == '0.3.16'
+    assert [(e['models'], [t['item'] for t in e['temporary']], [(l['item'], l['opt_in']) for l in e['link']])
+            for e in doc['live_set']] == [(['TC1C'], ['squelch'], [('backlight', True)])]
+    assert problems_of(tree) == []
+
+
+def test_a_live_set_entry_with_an_unknown_restore_or_an_extra_member_is_refused_by_the_schema(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d['live_set'][0]['temporary'][0].update(restore='reset'))
+    assert any('protocol.json' in x and 'live_set' in x for x in problems_of(tree))
+
+
+def test_a_live_set_entry_without_its_link_opt_in_flag_is_refused_by_the_schema(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: d['live_set'][0]['link'][0].pop('opt_in'))
+    assert any('protocol.json' in x and 'live_set' in x for x in problems_of(tree))

@@ -58,8 +58,8 @@ def test_status_lives_in_the_spec_verdict_only():
     assert '**Status:**' not in read('docs/ARCHITECTURE.md')
 
 
-VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P32, P33, P34, P35, P36 and P37 covered; '
-                 '3 rows added by the K2 oracle check are planned')
+VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P32, P33, P34, P35, P36 and P37 covered; '
+                 '2 rows added by the K2 oracle check are planned')
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -108,7 +108,7 @@ def _capability_shape_errors(caps, spec):
                 planned += 1
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 3:
+    if planned != 2:
         errors.append(('planned count', planned))
     return errors
 
@@ -610,3 +610,30 @@ def test_capability_row_p33_is_covered_and_names_its_tests_and_scenarios():
     for name in ('tests::generated', 'tests::generated_driver', 'generated_write', 'generated_readback_wrong',
                  'generated_readback_outside', 'packet_driver.rs', 'write.test.ts', 'toypacket'):
         assert name in row, name
+
+
+def test_capability_row_p30_is_covered_and_names_its_tests_and_scenarios():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P30 |'))
+    assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('live_set_tests', 'driver::live_set_tests', 'tests/integration/live_set.rs', 'conformance/toyclone/live_set/',
+                 'live-link-not-opted-in', 'live-interrupted', 'live-restore-failed', 'interrupt_before_set',
+                 'restore_after_error', 'DriverPack::live_set_options', 'TC1C'):
+        assert name in row, name
+    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    assert 'P29, P30, P32' in verdict and '2 rows added by the K2 oracle check are planned' in verdict
+
+
+def test_safety_names_the_restore_the_link_item_and_the_new_codes_and_adr_0032_notes_approval_d():
+    safety = norm(read('docs/SAFETY.md'))
+    assert 'restores each temporary item that this session changed' in safety
+    assert 'on success, on error or on interrupt' in safety
+    assert 'every restore frame is the item\'s own declared set command filled with the old value, a gated frame of the pack\'s write-path gate' in safety
+    assert 'the link item goes last, on its own write-path session after the read-back and after every restore, with no read-back' in safety
+    assert 'the result lists it as not read back' in safety
+    assert 'Every other difference still ends with the documented error and a non-zero exit' in safety
+    for code in ('live-link-not-opted-in', 'live-interrupted', 'live-restore-failed'):
+        assert any(line.startswith('| `%s` |' % code) for line in read('docs/SAFETY.md').splitlines()), code
+    adr = read('docs/adr/0032-capability-rows-for-1-0.md').split('\n')
+    assert 'approval (d) given on 2026-11-28' in adr[2]
+    # the decision text is unchanged: the safety changes stay listed as they were
+    assert '(d)' in read('docs/adr/0032-capability-rows-for-1-0.md')

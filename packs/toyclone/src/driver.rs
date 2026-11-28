@@ -31,8 +31,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use rigpack_proto::{
-    ApprovedImage, Choice, DriverPack, Identity, Machine, ProtoError, Readback, SequenceKind,
-    Session, VariantSet,
+    ApprovedImage, Choice, DriverPack, Identity, LiveSetOptions, Machine, ProtoError, Readback,
+    SequenceKind, Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -246,17 +246,32 @@ impl DriverPack for TcGate {
     }
 
     fn live_get_machine(
-        _identity: &Identity,
+        identity: &Identity,
         keys: &[&str],
     ) -> Result<Box<dyn Machine>, ProtoError> {
-        live_get(keys).map(|m| Box::new(m) as _)
+        let m = live_get(keys)?;
+        // a model with live-set options (schema 0.3.16) gets the tolerant machine
+        Ok(if Self::live_set_options(identity).is_empty() {
+            Box::new(m)
+        } else {
+            Box::new(m.tolerant())
+        })
     }
 
     fn live_set_machine(
-        _identity: &Identity,
+        identity: &Identity,
         pairs: &[(&str, serde_json::Value)],
     ) -> Result<Box<dyn Machine>, ProtoError> {
-        live_set(pairs).map(|m| Box::new(m) as _)
+        let m = live_set(pairs)?;
+        Ok(if Self::live_set_options(identity).is_empty() {
+            Box::new(m)
+        } else {
+            Box::new(m.tolerant())
+        })
+    }
+
+    fn live_set_options(identity: &Identity) -> LiveSetOptions {
+        protocol().live_set().for_model(&identity.model)
     }
 
     fn probe_machine() -> Result<Box<dyn Machine>, ProtoError> {

@@ -573,9 +573,9 @@ impl Flow<SessionEnd> for Exchange<'_> {
                 self.next_send = now.saturating_add(self.spacing);
                 self.perform()
             }
-            (State::Applying, Some(Event::Applied)) | (State::Noting, Some(Event::Noted)) => {
-                self.perform()
-            }
+            // an interrupt takes effect only between the sessions of a live set, never inside one
+            (State::Applying, Some(Event::Applied))
+            | (State::Noting, Some(Event::Noted | Event::Interrupted)) => self.perform(),
             (State::Receiving, Some(Event::Received { bytes, now })) => {
                 if let Some(check) = self.setup.served.as_mut() {
                     check.hear(&bytes);

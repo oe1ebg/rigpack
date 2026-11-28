@@ -1,0 +1,47 @@
+{
+ "description": "The radio does not answer the volume get before the set: the item is skipped, no set frame is sent for it. Session 2: live-get.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "564f4c3f0d"
+  },
+  {
+   "tick": 300
+  },
+  {
+   "send": "53514c3f0d"
+  },
+  {
+   "at": 305,
+   "recv": "53514c3d320d"
+  }
+ ],
+ "live_set": {
+  "expect": "ok",
+  "interrupt": null,
+  "pairs": [
+   [
+    "volume",
+    9
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "read",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "unanswered_in_backup",
+  "session": "live-get"
+ },
+ "schema_version": "0.1.1"
+}

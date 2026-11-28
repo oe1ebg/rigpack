@@ -1,0 +1,52 @@
+{
+ "description": "The radio refuses the first of three requested items: the second is set and restored, the link item goes last, with no read-back. Session 3: live-set.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "564f4c20390d"
+  },
+  {
+   "at": 5,
+   "recv": "4552520d"
+  },
+  {
+   "send": "53514c20340d"
+  },
+  {
+   "at": 10,
+   "recv": "4f4b0d"
+  }
+ ],
+ "live_set": {
+  "expect": "ok",
+  "interrupt": null,
+  "pairs": [
+   [
+    "volume",
+    9
+   ],
+   [
+    "squelch",
+    4
+   ],
+   [
+    "backlight",
+    "high"
+   ]
+  ],
+  "path": "write",
+  "radio_holds": "toyclone/files/image_a_basic.tcimg",
+  "radio_model": "TC1C",
+  "scenario": "refused",
+  "session": "live-set"
+ },
+ "schema_version": "0.1.1"
+}

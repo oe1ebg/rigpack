@@ -190,6 +190,63 @@ fn live_set(s: &LiveSet) -> Value {
     })
 }
 
+/// What became of one requested item of a live set of a model with live-set options (schema 0.3.16, P30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveItemStatus {
+    /// The item was set (the link item too: it is listed under `not_read_back`).
+    Set,
+    /// The requested value equals the old value as a JSON value: no frame was sent.
+    Unchanged,
+    /// The radio did not answer the item in the old-value read (refusal or timeout): no frame was sent.
+    UnansweredInBackup,
+    /// The radio refused the set.
+    Refused,
+}
+
+impl LiveItemStatus {
+    /// The name in the schema.
+    pub fn name(self) -> &'static str {
+        match self {
+            LiveItemStatus::Set => "set",
+            LiveItemStatus::Unchanged => "unchanged",
+            LiveItemStatus::UnansweredInBackup => "unanswered-in-backup",
+            LiveItemStatus::Refused => "refused",
+        }
+    }
+}
+
+/// The per-item part of the result of a live set of a model with live-set options: what became of each requested item
+/// in request order, the temporary items put back with the value they were put back to, and the items that were set
+/// but not read back (the link item). Only compile-time pack data decides which items are temporary or link items.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveDetail {
+    /// The key and status of every requested item, in request order.
+    pub items: Vec<(String, LiveItemStatus)>,
+    /// The temporary items this session changed and restored, with their restored (old) values.
+    pub restored: Vec<(String, Value)>,
+    /// The keys that were set and are not in the read-back (the link item).
+    pub not_read_back: Vec<String>,
+}
+
+/// The JSON of the per-item part: the `items`, `restored` and `not_read_back` members of a `live-set` result.
+pub fn live_detail_json(d: &LiveDetail) -> Value {
+    json!({
+        "items": d.items.iter().map(|(key, status)| json!({"key": key, "status": status.name()})).collect::<Vec<_>>(),
+        "restored": pairs(&d.restored),
+        "not_read_back": d.not_read_back,
+    })
+}
+
+/// The JSON form of a live set with its per-item part (schema 0.1.7): the members of [`live_report_json`] and those
+/// of [`live_detail_json`].
+pub fn live_set_detail_json(s: &LiveSet, d: &LiveDetail) -> Value {
+    let mut v = live_set(s);
+    if let (Some(o), Value::Object(extra)) = (v.as_object_mut(), live_detail_json(d)) {
+        o.extend(extra);
+    }
+    v
+}
+
 /// The JSON form of a live report (`live_report` of the schema).
 pub fn live_report_json(r: &LiveReport) -> Value {
     match r {
@@ -199,13 +256,31 @@ pub fn live_report_json(r: &LiveReport) -> Value {
 }
 
 /// The JSON form of a driver error (`driver_error` of the schema): its stable code and its message.
+///
+/// The errors of a live set that ran restores (schema 0.1.7) carry more: `restored` (the temporary items put back, with
+/// their values), `not_restored` (the items that were not) and `original_code` (the code of the error the restore
+/// followed).
 pub fn error_json(e: &DriverError) -> Value {
-    json!({"code": e.code(), "message": e.to_string()})
+    let mut v = json!({"code": e.code(), "message": e.to_string()});
+    if let Some(o) = v.as_object_mut() {
+        if let Some(restored) = e.restored() {
+            o.insert("restored".to_string(), pairs(restored));
+        }
+        if let DriverError::LiveRestoreFailed {
+            not_restored,
+            original,
+        } = e
+        {
+            o.insert("not_restored".to_string(), json!(not_restored));
+            o.insert("original_code".to_string(), json!(original));
+        }
+    }
+    v
 }
 
 /// The exit code of a driver error code, defined once for every front end: 2 for a generated value the caller did not
 /// supply or that does not fit (`generated-source-missing`), 3 for a read-back that differs, 4 for a
-/// refusal (gate, model, variant confirmation, drift, firmware, size, policy, served bytes, image-size plan), 1 for every other code.
+/// refusal (gate, model, variant confirmation, drift, firmware, size, policy, served bytes, image-size plan, a link item without its opt-in), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
         "generated-source-missing" => 2,
@@ -219,6 +294,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "size-mismatch"
         | "policy-refused"
         | "served-bytes-differ"
+        | "live-link-not-opted-in"
         | "image-size-plan" => 4,
         _ => 1,
     }
@@ -243,12 +319,15 @@ mod exit_tests {
             "size-mismatch",
             "policy-refused",
             "served-bytes-differ",
+            "live-link-not-opted-in",
             "image-size-plan",
         ] {
             assert_eq!(exit_of_code(c), 4, "{c}");
         }
         assert_eq!(exit_of_code("generated-source-missing"), 2);
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
+        assert_eq!(exit_of_code("live-interrupted"), 1);
+        assert_eq!(exit_of_code("live-restore-failed"), 1);
         assert_eq!(exit_of_code("something-unknown"), 1);
     }
 }
