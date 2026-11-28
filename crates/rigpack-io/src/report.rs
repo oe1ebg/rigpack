@@ -95,8 +95,7 @@ fn written(w: &Written) -> Value {
         "sha256": w.sha256,
         "reconnect_attempts": w.reconnect_attempts,
         "blocks_written": w.blocks_written,
-        // WP11: the driver's `Written` has no tolerance list yet; it replaces this empty list with its own.
-        "readback_tolerance": tolerance_json(&[]),
+        "readback_tolerance": tolerance_json(&w.readback_tolerance),
     })
 }
 

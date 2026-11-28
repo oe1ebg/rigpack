@@ -78,7 +78,9 @@ fn every_kind_follows_its_definition() {
         sha256: SHA.into(),
         reconnect_attempts: 1,
         blocks_written: 3,
+        readback_tolerance: Vec::new(),
     }));
+    assert_eq!(w["readback_tolerance"], json!([]));
     ok("written", &w);
     ok("report", &w);
     assert_eq!(w["backup"], "dir/backup.bin");
