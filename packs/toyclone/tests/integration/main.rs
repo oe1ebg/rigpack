@@ -460,6 +460,15 @@ mod fake_radio {
             "read_back_mismatch" => basic.corrupt_after_write(300),
             "partial_read_back_mismatch" => basic.corrupt_after_write(1000),
             "volatile_difference" => basic.alter_volatile_after_write(),
+            // P32: the bytes the radio changes at commit (the declared masks and ranges of TC1A)
+            "readback_tolerated" => basic
+                .flip_at_commit(120, 0x05)
+                .flip_at_commit(121, 0x80)
+                .rewrite_at_commit(1698, 2),
+            "readback_outside_mask" => basic.flip_at_commit(120, 0x10),
+            "readback_outside_range" => basic.flip_at_commit(1704, 0x01),
+            // the made-up TC1E: its declared drift check finds byte 66 changed across the command
+            "drift_refused" => basic.with_model("TC1E").drift_on_diagnostics(66, 0x01),
             "rate_search_found" => basic.with_line_rate(12500),
             "rate_search_none" => basic.with_line_rate(9600),
             "rate_change" => basic.with_line_rate(19200),
@@ -473,6 +482,7 @@ mod fake_radio {
             ("image_a_basic.tcimg", "TC1A", "1.01", 1734),
             ("image_a_edit.tcimg", "TC1A", "1.01", 1734),
             ("image_a_empty.tcimg", "TC1A", "1.00", 1734),
+            ("image_e_edit.tcimg", "TC1E", "1.01", 1734),
             ("image_b_basic.tcimg", "TC1B", "1.10", 3334),
             ("image_b_unverified.tcimg", "TC1C", "1.10", 3334),
         ];
@@ -571,7 +581,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 17);
+        assert_eq!(all.len(), 21);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

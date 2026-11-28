@@ -93,10 +93,14 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
         [
             "all_blocks",
             "disconnect_during_write",
+            "drift_refused",
             "firmware_mismatch",
             "model_mismatch",
             "partial_read_back_mismatch",
             "read_back_mismatch",
+            "readback_outside_mask",
+            "readback_outside_range",
+            "readback_tolerated",
             "reconnect_then_read_back",
             "size_mismatch",
             "success",
@@ -184,7 +188,26 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 );
                 assert!(!fake.sent().is_empty() && fake.now() > 0, "{what}");
             }
-            if expect == "readback-mismatch" {
+            // P32: a written report lists every declared entry with the recorded count
+            if let (Ok(Report::Written(_)), Some(want)) = (&result, first.get("tolerance")) {
+                assert_eq!(&json["readback_tolerance"], want, "{what}");
+            } else if let Ok(Report::Written(_)) = &result {
+                // no recorded counts: every declared entry of the pack is listed with count 0
+                let list = json["readback_tolerance"].as_array().unwrap();
+                assert_eq!(list.len(), 3, "{what}");
+                assert!(list.iter().all(|t| t["count"] == 0), "{what}");
+            }
+            if expect == "drift-detected" {
+                let at = first["drift_at"].as_u64().unwrap();
+                let e = result.unwrap_err();
+                assert_eq!(e.code(), "drift-detected", "{what}");
+                assert!(
+                    e.to_string().contains(&format!("offset {at}")),
+                    "{what}: {e}"
+                );
+                // the backup was stored, and no frame went out on the write path
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "{what}");
+            } else if expect == "readback-mismatch" {
                 let at = first["corrupt_at"].as_u64().unwrap() as usize;
                 let e = result.unwrap_err().to_string();
                 assert!(e.contains(&format!("{at:#06x}")), "{what}: {e}");

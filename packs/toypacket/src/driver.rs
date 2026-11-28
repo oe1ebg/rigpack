@@ -23,7 +23,7 @@
 
 use std::sync::OnceLock;
 
-use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Session};
+use rigpack_proto::{ApprovedImage, DriverPack, Identity, Machine, ProtoError, Readback, Session};
 use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
@@ -166,6 +166,10 @@ fn regions() -> &'static [Region] {
 impl DriverPack for TpGate {
     fn identity(image: &[u8]) -> Option<Identity> {
         identity(image)
+    }
+
+    fn readback(identity: &Identity) -> Readback {
+        protocol().readback().for_model(&identity.model)
     }
 
     fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {

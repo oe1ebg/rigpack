@@ -875,3 +875,49 @@ fn the_expected_identity_of_a_model_code_has_the_plan_size_and_no_firmware() {
     assert!(i.size > 0);
     assert_eq!(crate::driver::expected_identity("TP9Z"), None);
 }
+
+mod readback {
+    use rigpack_codec::volatile_spans;
+    use rigpack_proto::DriverPack;
+
+    use crate::driver::expected_identity;
+    use crate::gate::TpGate;
+    use crate::proto::protocol;
+
+    #[test]
+    fn the_declared_masks_and_ranges_are_disjoint_from_the_volatile_ranges_of_every_model_they_name(
+    ) {
+        let set = protocol().readback();
+        assert!(!set.is_empty());
+        for model in set.models() {
+            let id = expected_identity(&model).unwrap();
+            let spans = volatile_spans(TpGate::regions(&id));
+            let one = TpGate::readback(&id);
+            let declared = one
+                .masks()
+                .iter()
+                .map(|m| (m.offset, m.mask.len()))
+                .chain(one.rewritten().iter().map(|r| (r.span.offset, r.span.size)));
+            for (offset, size) in declared {
+                for v in &spans {
+                    assert!(
+                        offset + size <= v.offset || v.offset + v.size <= offset,
+                        "{model}: {offset}+{size} overlaps the volatile range at {}",
+                        v.offset
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_model_has_the_masks_and_ranges_and_no_secret_view_or_drift_check() {
+        for model in ["TP1A", "TP1B", "TP1C"] {
+            let r = TpGate::readback(&expected_identity(model).unwrap());
+            assert_eq!((r.masks().len(), r.rewritten().len()), (1, 2), "{model}");
+            assert!(r.secret_view().is_none() && r.drift_check().is_none());
+        }
+        assert!(TpGate::privileged_read_machine(&expected_identity("TP1A").unwrap()).is_err());
+        assert!(TpGate::drift_machine(&expected_identity("TP1A").unwrap()).is_err());
+    }
+}

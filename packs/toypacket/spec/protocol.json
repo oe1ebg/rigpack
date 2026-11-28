@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.7",
+ "schema_version": "0.3.13",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -1059,6 +1059,60 @@
   "evidence": "?",
   "source": [
    "capture"
+  ]
+ },
+ "readback": {
+  "masks": [
+   {
+    "key": "tp_status_bits",
+    "models": [
+     "TP1A",
+     "TP1B",
+     "TP1C"
+    ],
+    "offset": 100,
+    "mask": [
+     15,
+     128
+    ],
+    "doc": "Made up. The low nibble and the top bit of two body bytes may differ after a write: the toy radio flips them at commit.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "rewritten": [
+   {
+    "key": "tp_commit_stamp",
+    "models": [
+     "TP1A",
+     "TP1B",
+     "TP1C"
+    ],
+    "offset": 120,
+    "size": 4,
+    "doc": "Made up. The toy radio rewrites these four body bytes when it commits a write.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   {
+    "key": "tp_commit_spare",
+    "models": [
+     "TP1A",
+     "TP1B",
+     "TP1C"
+    ],
+    "offset": 124,
+    "size": 2,
+    "doc": "Made up. A declared range that the toy radio does not rewrite: it is listed with count 0.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
   ]
  }
 }

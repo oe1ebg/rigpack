@@ -1197,6 +1197,22 @@ DRIVER_CORRUPT_AT = HEAD + 3 * ENTRY + 16 + 1   # a byte of the freq of channel 
 DRIVER_FIRMWARE = '1.00'                        # not the firmware of radio_normal ('1.01')
 
 
+# the made-up read-back declarations of toypacket (packs/toypacket/spec/protocol.json, readback, schema 0.3.13)
+RB_MASK_AT, RB_MASK = 100, (0x0F, 0x80)        # tp_status_bits: two bytes
+RB_STAMP_AT, RB_STAMP_SIZE = 120, 4            # tp_commit_stamp: rewritten at commit
+RB_SPARE_AT, RB_SPARE_SIZE = 124, 2            # tp_commit_spare: declared, never rewritten
+RB_OUTSIDE_RANGE_AT = 126                      # the byte just after the last declared range
+
+
+def rb_tolerance(mask, stamp, spare=0):
+    """The tolerance list of a written report: masks first, then the rewritten ranges, in declaration order."""
+    return [{'kind': 'mask', 'key': 'tp_status_bits', 'offset': RB_MASK_AT, 'size': len(RB_MASK), 'count': mask},
+            {'kind': 'commit-rewritten', 'key': 'tp_commit_stamp', 'offset': RB_STAMP_AT, 'size': RB_STAMP_SIZE,
+             'count': stamp},
+            {'kind': 'commit-rewritten', 'key': 'tp_commit_spare', 'offset': RB_SPARE_AT, 'size': RB_SPARE_SIZE,
+             'count': spare}]
+
+
 def d_read(image, maintenance=False):
     """The backup or read-back session: enter, ident, the read blocks, leave (or only enter and ident)."""
     rec = Recorder()
@@ -1306,6 +1322,18 @@ def driver_fixtures():
         ('read_back_mismatch', 'After the write the radio holds byte %d inverted: the read-back names it.'
          % DRIVER_CORRUPT_AT, 'readback-mismatch', ok + [('read-back', 'read', d_read(corrupt))]),
     ]
+    masked = edit(edited, RB_MASK_AT, bytes([edited[RB_MASK_AT] ^ 0x05, edited[RB_MASK_AT + 1] ^ 0x80]))
+    tolerated = edit(masked, RB_STAMP_AT, bytes([(edited[RB_STAMP_AT] + 1) & 0xFF, (edited[RB_STAMP_AT + 1] + 1) & 0xFF]))
+    outside_range = edit(edited, RB_OUTSIDE_RANGE_AT, bytes([edited[RB_OUTSIDE_RANGE_AT] ^ 0x01]))
+    scenarios += [
+        ('readback_tolerated', 'After the write the radio holds a masked bit at %d and %d changed, and two bytes of '
+         'the commit-rewritten range at %d rewritten (schema 0.3.13): tolerated and counted per declared entry; the '
+         'second declared range was not rewritten and is listed with count 0.'
+         % (RB_MASK_AT, RB_MASK_AT + 1, RB_STAMP_AT), 'ok', ok + [('read-back', 'read', d_read(tolerated))]),
+        ('readback_outside_range', 'After the write the radio holds byte %d changed, the first byte after the last '
+         'declared commit-rewritten range: the read-back names it.' % RB_OUTSIDE_RANGE_AT, 'readback-mismatch',
+         ok + [('read-back', 'read', d_read(outside_range))]),
+    ]
     scenarios.append(
         ('identify', 'An identity read of radio_normal: enter, ident and leave; no block is read.', 'ok',
          [('identify', 'read', d_identify(normal))]))
@@ -1314,6 +1342,10 @@ def driver_fixtures():
         for i, (session, path, rec) in enumerate(sessions, 1):
             driver = {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,
                       'corrupt_at': DRIVER_CORRUPT_AT if expect == 'readback-mismatch' else None}
+            if name == 'readback_tolerated':
+                driver['tolerance'] = rb_tolerance(2, 2)
+            if name == 'readback_outside_range':
+                driver['corrupt_at'] = RB_OUTSIDE_RANGE_AT
             if name == 'identify':
                 driver['image'] = None
                 driver['identity'] = {'model': normal[4:8].decode('ascii'),

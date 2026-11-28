@@ -29,6 +29,10 @@
 //!
 //! A pack with a variant set (schema 0.3.12, [`crate::variant`]) returns it from [`DriverPack::variants`].
 //!
+//! A pack with read-back declarations (schema 0.3.13, [`crate::readback`]) returns those of an identity from
+//! [`DriverPack::readback`] and supplies the machines of its privileged read and of its drift check; all three default
+//! to none.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -40,6 +44,7 @@ use rigpack_spec::Region;
 use crate::error::{ProtoError, Result};
 use crate::gate::{GatePack, Session};
 use crate::machine::Machine;
+use crate::readback::Readback;
 use crate::variant::VariantSet;
 use crate::write_policy::ApprovedImage;
 
@@ -155,6 +160,36 @@ pub trait DriverPack: GatePack {
     /// adds to it. The default is empty.
     fn variants() -> VariantSet {
         VariantSet::default()
+    }
+
+    /// The read-back declarations of the identity's model (schema 0.3.13, P32): per-bit masks and commit-rewritten
+    /// ranges that the read-back compare tolerates and counts, a secret view and a drift check. They are compiled in:
+    /// nothing at run time adds, widens or switches off one. The default declares nothing, so the compare is the
+    /// volatile-only compare.
+    fn readback(_identity: &Identity) -> Readback {
+        Readback::default()
+    }
+
+    /// The machine of the privileged read of a model with a secret view: it reads the whole image like
+    /// [`DriverPack::read_machine`] and sends only frames of the pack's `read_allowlist` that the read-path gate admits
+    /// with the view's read-only opt-in enabled; its image holds the secret ranges in full. The driver runs it for the
+    /// read, the backup and the read-back of such a model. The default is a pack error.
+    fn privileged_read_machine(_identity: &Identity) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "readback".to_string(),
+            message: "the pack has no privileged read".to_string(),
+        })
+    }
+
+    /// The machine of the drift-check session of a model with a drift check: it reads the declared ranges, sends the
+    /// declared command and reads the ranges again, with read-allowlist frames only. It ends with
+    /// `Done(Outcome::Image(bytes))`, where `bytes` are the ranges read before the command followed by the ranges read
+    /// after it ([`crate::readback::gather`] order). The driver compares the two halves. The default is a pack error.
+    fn drift_machine(_identity: &Identity) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "readback".to_string(),
+            message: "the pack has no drift check".to_string(),
+        })
     }
 
     /// The gate session (opt-ins, target, bounds) of a run for this identity. It only narrows the gate. A pack with

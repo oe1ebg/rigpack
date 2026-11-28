@@ -12,6 +12,7 @@ mod live;
 mod plan;
 mod purge;
 mod radio_clone;
+mod readback;
 mod timing;
 mod variant;
 mod write_policy;

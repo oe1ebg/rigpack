@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rigpack_proto::{Block, BlockHooks, Millis, RadioStartedHooks};
 
+use crate::diag::{DIAG_MODEL, DIAG_REQUEST};
 use crate::driver::regions_of_model;
 use crate::proto::{
     checksum, protocol, TcHooks, END_G2, IDENT_G2, IDENT_MODEL, RATE_ACK, VARIANT_QUERY,
@@ -109,6 +110,15 @@ pub struct FakeRadio {
     first_due: bool,
     gen2: bool,
     variant: Option<Vec<u8>>,
+    /// Edits the radio applies to its image when it commits a write: (offset, bits to flip).
+    commit_flips: Vec<(usize, u8)>,
+    /// A range of the image the radio rewrites when it commits a write: every byte of it grows by one.
+    commit_rewrites: Vec<(usize, usize)>,
+    /// The privileged (diagnostics) mode of the line: set by the diagnostics request, cleared when the line opens.
+    privileged: bool,
+    diagnostics: usize,
+    /// The bits the radio flips at `offset` when it answers its second diagnostics request of a line.
+    drift: Option<(usize, u8)>,
 }
 
 const ANSWER: u8 = 0x41;
@@ -171,7 +181,32 @@ impl FakeRadio {
             first_due: false,
             gen2: false,
             variant: None,
+            commit_flips: Vec::new(),
+            commit_rewrites: Vec::new(),
+            privileged: false,
+            diagnostics: 0,
+            drift: None,
         }
+    }
+
+    /// When the radio commits a write, it flips the bits `bits` of the byte at `offset` (P32: a masked bit or one outside
+    /// a declared mask, depending on the arguments).
+    pub fn flip_at_commit(mut self, offset: usize, bits: u8) -> FakeRadio {
+        self.commit_flips.push((offset, bits));
+        self
+    }
+
+    /// When the radio commits a write, it rewrites the `size` bytes at `offset` (each grows by one).
+    pub fn rewrite_at_commit(mut self, offset: usize, size: usize) -> FakeRadio {
+        self.commit_rewrites.push((offset, size));
+        self
+    }
+
+    /// The radio flips the bits `bits` of the byte at `offset` when it answers the second diagnostics request of a line
+    /// (a drift across the declared command). The count restarts when the line opens again ([`FakeRadio::reopen`]).
+    pub fn drift_on_diagnostics(mut self, offset: usize, bits: u8) -> FakeRadio {
+        self.drift = Some((offset, bits));
+        self
     }
 
     /// The radio speaks generation 2 (schema 0.3.11): it answers the ident `TC?` and its own ident `TC2?` with
@@ -400,6 +435,8 @@ impl FakeRadio {
         self.stray_due = !self.stray.is_empty();
         self.first_due = self.start == Start::Sends;
         self.sent = 0;
+        self.privileged = false;
+        self.diagnostics = 0;
         if let Some(l) = &mut self.line {
             l.current = l.base;
         }
@@ -470,6 +507,14 @@ impl FakeRadio {
             }
             return Some(format!("TCOK {IDENT_MODEL}\r\n").into_bytes());
         }
+        if frame == DIAG_REQUEST && self.is_diagnostic_model() {
+            self.privileged = true;
+            self.diagnostics += 1;
+            if let Some((at, bits)) = self.drift.filter(|_| self.diagnostics == 2) {
+                self.image[at] ^= bits;
+            }
+            return Some(format!("TCOK {DIAG_MODEL}\r\n").into_bytes());
+        }
         if frame == VARIANT_QUERY {
             return self.variant.clone();
         }
@@ -494,7 +539,7 @@ impl FakeRadio {
             }
             let mut f = vec![ANSWER];
             f.extend_from_slice(&head[1..5]);
-            f.extend_from_slice(&data);
+            f.extend_from_slice(&self.masked(a, data));
             return Some(sealed(f));
         }
         let payload = frame.get(5..5 + n)?;
@@ -558,7 +603,42 @@ impl FakeRadio {
         None
     }
 
+    /// Whether the held image is that of the made-up diagnostic model.
+    fn is_diagnostic_model(&self) -> bool {
+        toyclone_spec()
+            .field("tc.header.model_code")
+            .and_then(|f| self.image.get(f.offset..f.offset + f.size))
+            .is_some_and(|b| b == DIAG_MODEL.as_bytes())
+    }
+
+    /// The bytes of a block read at `address`: a diagnostic model returns the fill in the ranges of its secret view
+    /// unless the line is privileged.
+    fn masked(&self, address: usize, mut data: Vec<u8>) -> Vec<u8> {
+        if self.privileged || !self.is_diagnostic_model() {
+            return data;
+        }
+        let view = protocol().readback().for_model(DIAG_MODEL);
+        if let Some(v) = view.secret_view() {
+            for s in &v.ranges {
+                for at in s.offset..s.offset + s.size {
+                    if (address..address + data.len()).contains(&at) {
+                        data[at - address] = v.fill;
+                    }
+                }
+            }
+        }
+        data
+    }
+
     fn after_write(&mut self) {
+        for &(at, bits) in &self.commit_flips {
+            self.image[at] ^= bits;
+        }
+        for &(at, size) in &self.commit_rewrites {
+            for b in &mut self.image[at..at + size] {
+                *b = b.wrapping_add(1);
+            }
+        }
         if let Some(at) = self.corrupt {
             self.image[at] ^= 0xff;
         }

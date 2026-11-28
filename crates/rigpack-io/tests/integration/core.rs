@@ -537,14 +537,14 @@ fn matches_expect(s: &Scenario, run: &Run) -> bool {
 fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
     let all = scenarios();
     let count = |pack: &str| all.iter().filter(|s| s.pack == pack).count();
-    assert_eq!((count("toyclone"), count("toypacket")), (17, 9));
+    assert_eq!((count("toyclone"), count("toypacket")), (21, 11));
     let files = |pack: &str| -> usize {
         all.iter()
             .filter(|s| s.pack == pack)
             .map(|s| s.files.len())
             .sum()
     };
-    assert_eq!((files("toyclone"), files("toypacket")), (38, 18));
+    assert_eq!((files("toyclone"), files("toypacket")), (49, 24));
     // the manifest is the list: its driver files are exactly the ones the scenarios hold
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
@@ -557,7 +557,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 38 + 18);
+    assert_eq!(listed, 49 + 24);
 }
 
 #[test]
@@ -576,13 +576,20 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
         assert_eq!(core.slept, pump.slept, "{what}: the time waited");
         assert_eq!(pump.attempts, s.files.len(), "{what}: every line opened");
         assert!(matches_expect(&s, &pump), "{what}: {:?}", pump.outcome);
+        // P32: the recorded tolerance counts come out of the pump and the core alike
+        if let Some(want) = s.meta().get("tolerance") {
+            for run in [&pump, &core] {
+                let got = &run.outcome.as_ref().unwrap()["readback_tolerance"];
+                assert_eq!(got, want, "{what}: the tolerance counts");
+            }
+        }
         if s.pack == "toyclone" {
             replayed.0 += 1;
         } else {
             replayed.1 += 1;
         }
     }
-    assert_eq!(replayed, (17, 9), "a skipped scenario fails the test");
+    assert_eq!(replayed, (21, 11), "a skipped scenario fails the test");
 }
 
 #[test]

@@ -103,14 +103,14 @@ const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none'])
 const GROWN = new Set(['grown_read', 'grown_read_over_max']);
 const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
-const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan']);
+const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
 const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
 
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -143,6 +143,11 @@ describe('a live write over the fake radios, scenario by scenario', () => {
         expect(err.exitCode).toBe(exitOf(want));
         if (exitOf(want) === 4) expect(pathsOf(t)).not.toContain('write');
         if (exitOf(want) === 3) expect(pathsOf(t)).toContain('write');
+        if (want === 'drift-detected') {
+          // P32: the check refuses before the write session, and names the first differing offset
+          expect(err.message).toContain(`offset ${(meta as { drift_at?: number }).drift_at}`);
+          expect(err.exitCode).toBe(4);
+        }
         expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
         return;
       }
@@ -151,6 +156,11 @@ describe('a live write over the fake radios, scenario by scenario', () => {
       expect(validateResult(result.kind, result)).toEqual([]);
       expect(t.fake.unconsumed()).toBe(0);
       expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
+      const tolerance = (meta as { tolerance?: unknown }).tolerance;
+      if (tolerance !== undefined) {
+        // P32: the written report lists every declared entry with the recorded count
+        expect((result as unknown as { readback_tolerance?: unknown }).readback_tolerance).toEqual(tolerance);
+      }
       if (want === 'ok') {
         // the backup and its sidecar were stored before the first write-path frame
         expect(t.filesAtFirstWrite).toHaveLength(2);

@@ -70,6 +70,10 @@ pub struct FakeRadio {
     stream: Vec<u8>,
     received: usize,
     clock: Option<u16>,
+    /// Edits the radio applies to its image when it commits a write (P32): bits to flip at an offset.
+    commit_flips: Vec<(usize, u8)>,
+    /// Ranges of the image the radio rewrites when it commits a write: every byte grows by one.
+    commit_rewrites: Vec<(usize, usize)>,
 }
 
 fn word(b: &[u8]) -> usize {
@@ -95,6 +99,32 @@ impl FakeRadio {
             stream: Vec::new(),
             received: 0,
             clock: None,
+            commit_flips: Vec::new(),
+            commit_rewrites: Vec::new(),
+        }
+    }
+
+    /// When the radio commits a write (the leave that installs the image), it flips the bits `bits` of the byte at
+    /// `offset` (P32: a bit inside a declared mask, or outside it).
+    pub fn flip_at_commit(mut self, offset: usize, bits: u8) -> FakeRadio {
+        self.commit_flips.push((offset, bits));
+        self
+    }
+
+    /// When the radio commits a write, it rewrites the `size` bytes at `offset` (each grows by one).
+    pub fn rewrite_at_commit(mut self, offset: usize, size: usize) -> FakeRadio {
+        self.commit_rewrites.push((offset, size));
+        self
+    }
+
+    fn commit(&mut self) {
+        for &(at, bits) in &self.commit_flips {
+            self.image[at] ^= bits;
+        }
+        for &(at, size) in &self.commit_rewrites {
+            for b in &mut self.image[at..at + size] {
+                *b = b.wrapping_add(1);
+            }
         }
     }
 
@@ -245,7 +275,10 @@ impl FakeRadio {
                 if let Some((t, i)) = self.announced.take() {
                     let image = decompress(&self.stream, i).ok().filter(|im| im.len() == i);
                     match image {
-                        Some(im) if self.received == t => self.image = im,
+                        Some(im) if self.received == t => {
+                            self.image = im;
+                            self.commit();
+                        }
                         _ => {
                             self.stream.clear();
                             return Self::nak(command);

@@ -292,7 +292,8 @@ def test_the_lcg_and_the_frame_builders_are_stable():
 # ---- the driver transcripts
 
 DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'grown_read', 'grown_read_over_max', 'identify',
-                    'maintenance_identity', 'read_back_mismatch', 'reconnect_then_read_back', 'success']
+                    'maintenance_identity', 'read_back_mismatch', 'readback_outside_range', 'readback_tolerated',
+                    'reconnect_then_read_back', 'success']
 
 
 def driver_scenario(files, name):

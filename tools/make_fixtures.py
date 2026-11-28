@@ -68,7 +68,8 @@ MODES = ['FM', 'NFM', 'AM', 'USB', 'LSB']
 TONE_MODES = ['off', 'tone', 'tsql', 'dcs']
 TONES = ['none', '67.0', '71.9', '74.4', '77.0', '88.5', '100.0', '123.0']
 BACKLIGHTS = ['off', 'low', 'high']
-MODELS = {'TC1A': ('a', 'verified'), 'TC1B': ('b', 'verified'), 'TC1C': ('b', 'unverified')}
+MODELS = {'TC1A': ('a', 'verified'), 'TC1B': ('b', 'verified'), 'TC1C': ('b', 'unverified'),
+          'TC1E': ('a', 'unverified')}
 FIRMWARES = ('1.00', '1.01', '1.10')
 # the made-up container info of the fixtures: (save count, state)
 CONTAINER_INFO = {'container_a': (7, 'radio_read'), 'container_b': (258, 'new_file')}
@@ -441,8 +442,11 @@ def fixture_images():
     full_channels = {i: chan(rx=430000000 + 12500 * i, mode=i % 4, name='Full %d' % i) for i in range(SLOTS)}
     a_full = image('a', 'TC1A', full_channels, set(range(SLOTS)), skip={0}, firmware='1.01', serial=77, build=3,
                    lock=1111, squelch=2, step_hz=12500, scan=[0, 1], timeout_s=60, title='All slots')
+    # the made-up diagnostic model TC1E (schema 0.3.13): layout a, the image of the drift scenario
+    e_edit = dict(a_edit, model='TC1E')
     return {'image_a_basic': a_basic, 'image_a_empty': a_empty, 'image_a_edit': a_edit,
-            'image_b_basic': b_basic, 'image_b_unverified': b_unver, 'image_a_full': a_full}
+            'image_b_basic': b_basic, 'image_b_unverified': b_unver, 'image_a_full': a_full,
+            'image_e_edit': e_edit}
 
 
 def blob_pattern(n):
@@ -749,6 +753,54 @@ def d_write(radio, new, drop_at=None, rate_change=False, all_blocks=False):
     return rec
 
 
+DIAG_REQ, DIAG_ANS = b'TCDIAG?\r\n', b'TCOK TC1E\r\n'
+# the made-up read-back declarations of toyclone (packs/toyclone/spec/protocol.json, readback, schema 0.3.13)
+RB_MASK_AT, RB_MASK = 120, (0x0F, 0x80)          # tc_status_bits (TC1A): two bytes
+RB_STAMP_AT, RB_STAMP_SIZE = 1698, 4             # tc_commit_stamp (TC1A): rewritten at commit
+RB_SPARE_AT, RB_SPARE_SIZE = 1702, 2             # tc_commit_spare (TC1A): declared, never rewritten
+RB_OUTSIDE_RANGE_AT = 1704                       # the byte just after the last declared range
+RB_DRIFT_AT, RB_DRIFT_SIZE = 64, 8               # tc_drift_probe (TC1E)
+RB_DRIFTED_AT = 66                               # the byte of the drift range that changes
+
+
+def rb_tolerance(mask, stamp, spare=0):
+    """The tolerance list of a written report of TC1A: masks first, then the rewritten ranges, in declaration order."""
+    return [{'kind': 'mask', 'key': 'tc_status_bits', 'offset': RB_MASK_AT, 'size': len(RB_MASK), 'count': mask},
+            {'kind': 'commit-rewritten', 'key': 'tc_commit_stamp', 'offset': RB_STAMP_AT, 'size': RB_STAMP_SIZE,
+             'count': stamp},
+            {'kind': 'commit-rewritten', 'key': 'tc_commit_spare', 'offset': RB_SPARE_AT, 'size': RB_SPARE_SIZE,
+             'count': spare}]
+
+
+def d_privileged_read(radio, secret_fill=False):
+    """The privileged read of a TC1E: the diagnostics request in the place of the ident request, then every block.
+    The privileged read returns the stored bytes, the normal read the fill (`secret_fill`)."""
+    rec = d_session()
+    rec.send(DIAG_REQ)
+    rec.recv(DIAG_ANS)
+    for a, n in p_blocks():
+        rec.send(p_read_req(a, n))
+        rec.recv(p_read_ans(a, radio[a:a + n]), PROTO_CHUNK)
+    return rec
+
+
+def d_drift_check(radio, drift_at=None):
+    """The drift-check session of a TC1E: the blocks that hold the declared range, the diagnostics request (the
+    command), the same blocks again; a drifting radio changes the byte `drift_at` across the command."""
+    rec = d_session()
+    blocks = [(a, n) for a, n in p_blocks() if a < RB_DRIFT_AT + RB_DRIFT_SIZE and RB_DRIFT_AT < a + n]
+    after = bytearray(radio)
+    if drift_at is not None:
+        after[drift_at] ^= 0x01
+    for data in (radio, bytes(after)):
+        rec.send(DIAG_REQ)
+        rec.recv(DIAG_ANS)
+        for a, n in blocks:
+            rec.send(p_read_req(a, n))
+            rec.recv(p_read_ans(a, data[a:a + n]), PROTO_CHUNK)
+    return rec
+
+
 def d_gone():
     rec = Recorder()
     rec.disconnect()
@@ -774,6 +826,13 @@ def driver_fixtures(images):
     assert all(not a <= DRIVER_PARTIAL_CORRUPT_AT < a + n for a, n in p_changed(basic, edit))
     volatile = edited(edit, DRIVER_VOLATILE_AT, bytes([(edit[DRIVER_VOLATILE_AT] + 1) & 0xFF]))
     ok = [('backup', 'read', d_read(basic)), ('write', 'write', d_write(basic, edit))]
+    # P32: the read-back of the radio after a write holds bytes that the pack declares
+    masked = edited(edit, RB_MASK_AT, bytes([edit[RB_MASK_AT] ^ 0x05, edit[RB_MASK_AT + 1] ^ 0x80]))
+    tolerated = edited(masked, RB_STAMP_AT, bytes([(edit[RB_STAMP_AT] + 1) & 0xFF, (edit[RB_STAMP_AT + 1] + 1) & 0xFF]))
+    outside_mask = edited(edit, RB_MASK_AT, bytes([edit[RB_MASK_AT] ^ 0x10]))
+    outside_range = edited(edit, RB_OUTSIDE_RANGE_AT, bytes([edit[RB_OUTSIDE_RANGE_AT] ^ 0x01]))
+    e_basic, e_edit = edited(basic, 4, b'TC1E'), image_bytes(images['image_e_edit'])
+    f_e_edit = 'toyclone/files/image_e_edit.tcimg'
     scenarios = [
         ('success', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal.', f_edit,
          'ok', ok + [('read-back', 'read', d_read(edit))]),
@@ -809,6 +868,21 @@ def driver_fixtures(images):
          'is written.', f_basic_img, 'unchanged', [ok[0]]),
         ('volatile_difference', 'After the write the idle counter of the spare region changed: not a difference.',
          f_edit, 'ok', ok + [('read-back', 'read', d_read(volatile))]),
+        ('readback_tolerated', 'After the write the radio holds a masked bit at %d and %d changed, and two bytes of '
+         'the commit-rewritten range at %d rewritten (schema 0.3.13): tolerated and counted per declared entry; the '
+         'second declared range was not rewritten and is listed with count 0.'
+         % (RB_MASK_AT, RB_MASK_AT + 1, RB_STAMP_AT), f_edit, 'ok', ok + [('read-back', 'read', d_read(tolerated))]),
+        ('readback_outside_mask', 'After the write the radio holds byte %d with a bit changed that the declared mask '
+         'does not cover: the read-back names it.' % RB_MASK_AT, f_edit, 'readback-mismatch',
+         ok + [('read-back', 'read', d_read(outside_mask))]),
+        ('readback_outside_range', 'After the write the radio holds byte %d changed, the first byte after the last '
+         'declared commit-rewritten range: the read-back names it.' % RB_OUTSIDE_RANGE_AT, f_edit,
+         'readback-mismatch', ok + [('read-back', 'read', d_read(outside_range))]),
+        ('drift_refused', 'The radio is a TC1E, whose declared drift check reads %d bytes at %d, sends the '
+         'diagnostics request and reads them again: byte %d changed across the command, so the run ends after the '
+         'backup, before any write-path frame.' % (RB_DRIFT_SIZE, RB_DRIFT_AT, RB_DRIFTED_AT), f_e_edit,
+         'drift-detected', [('backup', 'read', d_privileged_read(e_basic)),
+                            ('drift-check', 'read', d_drift_check(e_basic, RB_DRIFTED_AT))]),
     ]
     found_at = RATE_CANDIDATES[-1]
     scenarios += [
@@ -838,6 +912,14 @@ def driver_fixtures(images):
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':
                 driver['corrupt_at'] = DRIVER_PARTIAL_CORRUPT_AT if name.startswith('partial') else DRIVER_CORRUPT_AT
+            if name == 'readback_tolerated':
+                driver['tolerance'] = rb_tolerance(2, 2)
+            if name == 'readback_outside_mask':
+                driver['corrupt_at'] = RB_MASK_AT
+            if name == 'readback_outside_range':
+                driver['corrupt_at'] = RB_OUTSIDE_RANGE_AT
+            if name == 'drift_refused':
+                driver['drift_at'] = RB_DRIFTED_AT
             if name.startswith('rate_search'):
                 driver['rate_found'] = found_at if expect == 'ok' else None
             out['%s/%02d-%s.json' % (name, i, session)] = {
@@ -1670,7 +1752,7 @@ def build_fixtures():
     for name, im in images.items():
         data, plain, lossless, sec = expected_for_image(im, name)
         found = []
-        if im['model'] == 'TC1C':
+        if im['model'] in ('TC1C', 'TC1E'):
             found.append(finding('unverified-model', 'model_status', 4, 'tc_image', 'model code is not verified'))
         put_fixture(name, '.tcimg', data, plain, lossless, sec, detect_doc(data, 'tc_image', im['layout'], im['model']),
                     findings_doc(name, 'tc_image', name, 'none', found))

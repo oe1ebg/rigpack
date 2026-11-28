@@ -7,7 +7,8 @@
 //!    [`DryRunPlan`] (identity, image size, the planned sessions with their block counts, the missing live
 //!    preconditions).
 //! 3. A live write needs the live flag and a backup directory that exists (`backup-dir-missing`).
-//! 4. A full backup is read over a read-path session, with the read machine of the image's identity.
+//! 4. A full backup is read over a read-path session, with the read machine of the image's identity (for a model
+//!    with a secret view, the privileged read: see below).
 //! 5. The backup's identity is compared with the image's: `backup-unknown`, then a backup firmware below the pack's
 //!    declared minimum (`firmware-below-minimum`), then the model comparison, `firmware-mismatch`, `size-mismatch`
 //!    (each names both values). Equal models pass. A pair of models that the pack's compiled-in variant set declares
@@ -16,6 +17,12 @@
 //!    (after the firmware and size checks, so those keep their codes). Any other difference is `model-mismatch`.
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
+//!    When the pack declares a drift check for the model ([`DriverPack::readback`], P32), a read-path session named
+//!    `drift-check` runs after the save and before the write session (after the unchanged stop of step 7): the pack's
+//!    [`DriverPack::drift_machine`] reads the declared ranges, sends the declared command and reads them again, behind
+//!    the read-path gate with the check's read-only opt-in enabled. Two reads that differ end the run with
+//!    `drift-detected`, which names the first differing offset and both bytes: no write session is opened and no
+//!    write-path frame is sent.
 //! 7. The pack's image policy approves the image against the backup (`policy-refused`). With
 //!    [`DriverOptions::all_blocks`] the approved image is marked to be written whole. When the pack's plan has
 //!    `partial_write` (schema 0.3.4, capability P8), the image is not marked, no write block changed and the image
@@ -32,8 +39,21 @@
 //!    on the injected [`Clock`] (`reconnect-exhausted`). This is the only reopen of a run.
 //! 10. A fresh read-path session reads the whole image back, after a partial write too; it is compared with the
 //!     whole approved image, leaving out the
-//!     volatile ranges of the layout's regions (`readback-mismatch` names the offset, the region, the expected and
-//!     the read byte).
+//!     volatile ranges of the layout's regions. A differing byte is then tolerated only inside a commit-rewritten
+//!     range, or inside a per-bit mask when every differing bit is set in its mask byte, both declared by the
+//!     compiled-in pack for the model ([`DriverPack::readback`], P32); each tolerated byte is counted per declared
+//!     entry and [`Written::readback_tolerance`] lists every entry with its count, zero included. Any other
+//!     difference ends the run (`readback-mismatch` names the offset, the region, the expected and the read byte).
+//!     A secret range is compared, never tolerated.
+//!
+//! # Secret views and drift checks (P32)
+//!
+//! For a model with a secret view, the read, every backup read (of a write and of a live set) and the read-back run
+//! the pack's [`DriverPack::privileged_read_machine`] instead of the plan read machine, behind the read-path gate of
+//! the pack's session with the view's read-only opt-in also enabled ([`PackFns::opt_in_gate`]): the stored backup and
+//! the compared image hold the secret ranges in full. The opt-in gate is always a read-path gate; nothing enables the
+//! opt-in on the write path. A read in another [`ReadMode`] keeps the machine of its mode. The declarations come only
+//! from the compiled-in pack: no option, file or caller adds, widens or switches off one.
 //!
 //! Every action batch of a machine goes through the gate of the session's own path, built with the pack's
 //! session; a refused batch sends nothing (`gate-refused`). On a link behind a bridge, the vendor requests that carry
@@ -70,8 +90,9 @@
 //! frame on the read-path gate) or a grown read (the pack's growing machine; the size rule uses the grown total, which
 //! must lie inside the `read_growth` limits and equal the size of the pack's grown identity). A pack without the
 //! machine of the mode, or a grown read of a pack without `read_growth`, is a `pack` error. A write and its backup
-//! read and read-back always use the plan read. Nothing is reconnected or reopened. The only retry of the kit is here:
-//! a read whose sequence declares `retry.block_read` (schema 0.3.9) repeats a failed block read, the same gated
+//! read and read-back always use the plan read (the privileged read for a model with a secret view). Nothing is
+//! reconnected or reopened. The only retry of the kit is here: a read whose sequence declares `retry.block_read`
+//! (schema 0.3.9) repeats a failed block read, the same gated
 //! frame, at most its limit times, after a drain and a pause of the session core. A write (its backup read included),
 //! a live get or set and a probe never send a frame twice.
 //!
@@ -127,6 +148,8 @@ mod purge_tests;
 #[cfg(test)]
 mod read_mode_tests;
 mod readback;
+#[cfg(test)]
+mod readback_tests;
 mod rules;
 mod search;
 pub(crate) mod session;
@@ -144,7 +167,7 @@ use std::time::Duration;
 
 use rigpack_proto::{
     ApprovedImage, DriverPack, Gate, GatePath, Identity, ImagePolicy, Machine, Millis,
-    PlannedVariant, ProtoError, ReadMode, Session, VariantSet,
+    PlannedVariant, ProtoError, ReadMode, Readback, Session, Tolerance, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -218,7 +241,7 @@ impl Default for DriverOptions {
 /// A session the driver would run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedSession {
-    /// `backup`, `write` or `read-back`.
+    /// `backup`, `drift-check`, `write` or `read-back`.
     pub name: &'static str,
     /// The gate path of its frames.
     pub path: GatePath,
@@ -264,6 +287,10 @@ pub struct Written {
     pub reconnect_attempts: u32,
     /// The number of blocks the write session wrote.
     pub blocks_written: usize,
+    /// Every per-bit mask and commit-rewritten range that the pack declares for the identity (P32), masks first, each
+    /// in declaration order, with the number of read-back bytes it tolerated (0 included). Empty for a pack that
+    /// declares none. Volatile ranges are never listed.
+    pub readback_tolerance: Vec<Tolerance>,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
@@ -358,11 +385,39 @@ pub(crate) struct PackFns {
     pub(crate) minimum: fn() -> Option<String>,
     /// The pack's compiled-in variant set ([`DriverPack::variants`], P34).
     pub(crate) variants: fn() -> VariantSet,
+    /// The compiled-in read-back declarations of an identity ([`DriverPack::readback`], P32).
+    pub(crate) readback: fn(&Identity) -> Readback,
+    /// The privileged read machine of a model with a secret view ([`DriverPack::privileged_read_machine`]).
+    pub(crate) privileged_read: fn(&Identity) -> MachineResult,
+    /// The drift-check machine of a model with a drift check ([`DriverPack::drift_machine`]).
+    pub(crate) drift: fn(&Identity) -> MachineResult,
+    /// The read-path gate of the pack's session for an identity with one more read-only opt-in enabled: the gate of
+    /// the privileged read and of the drift check. It is never a write-path gate.
+    pub(crate) opt_in_gate: fn(&Identity, &str) -> Result<GateFn, ProtoError>,
 }
 
 /// The read-path gate of the pack type with the empty session.
 fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
     Gate::<P>::new(GatePath::Read, &Session::default()).map(|g| Box::new(g) as GateFn)
+}
+
+/// The read-path gate of the pack type for a run for `identity`, with `opt_in` enabled besides the opt-ins of
+/// [`DriverPack::session`] (P32: the privileged read and the drift check). The path is always [`GatePath::Read`]; the
+/// gate refuses an undeclared opt-in, and opens a declared one only on the paths it declares.
+fn opt_in_gate_of<P: DriverPack + 'static>(
+    identity: &Identity,
+    opt_in: &str,
+) -> Result<GateFn, ProtoError> {
+    let session = P::session(identity);
+    let opt_ins: Vec<&str> = session.opt_ins.iter().copied().chain([opt_in]).collect();
+    Gate::<P>::new(
+        GatePath::Read,
+        &Session {
+            opt_ins: &opt_ins,
+            ..session
+        },
+    )
+    .map(|g| Box::new(g) as GateFn)
 }
 
 /// The gate of `path` for the pack type `P` and a run for `identity`: `Gate::<P>::new(path, &P::session(identity))`.
@@ -475,6 +530,10 @@ impl<P: DriverPack + 'static> Driver<P> {
             identify: P::identify_machine,
             minimum: P::minimum_firmware,
             variants: P::variants,
+            readback: P::readback,
+            privileged_read: P::privileged_read_machine,
+            drift: P::drift_machine,
+            opt_in_gate: opt_in_gate_of::<P>,
         }
     }
 

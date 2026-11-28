@@ -18,9 +18,10 @@ use super::live::{LivePlan, LiveReport, LiveSet, LiveValues};
 use super::readback;
 use super::rules::{
     backup_files, block_plan_of, check_backup, check_backup_variants, check_id, check_keys,
-    check_minimum, check_model, check_size, compare_live, declared_rates, gate_requests,
-    identity_of, image_of, live_record, live_sessions, missing, packet_size, plan, protocol_of,
-    read_rule, saved_backup, values_of, BackupFiles, SavedBackup,
+    check_minimum, check_model, check_size, compare_live, declared_rates, drift_of, gate_requests,
+    identity_of, image_of, live_record, live_sessions, missing, packet_size, plan, plan_drift,
+    protocol_of, read_rule, saved_backup, values_of, BackupFiles, ReadRule, SavedBackup,
+    DRIFT_CHECK,
 };
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
@@ -278,11 +279,6 @@ pub(crate) fn session<'a>(
     session_on(*pack, name, digest, identity.clone(), machine)
 }
 
-/// A read session on the open link: the image the read machine of `identity` reads over the read path.
-fn read_session<'a>(pack: PackFns, identity: Identity, name: &'static str) -> BoxFlow<'a, Vec<u8>> {
-    machine_session(pack, pack.read, identity, name)
-}
-
 /// A read session on the open link with the machine that `factory` builds for `identity`, on the read path.
 fn machine_session<'a>(
     pack: PackFns,
@@ -294,6 +290,63 @@ fn machine_session<'a>(
         session_on(pack, name, None, identity, Held::Owned(m))
             .then(move |end| done(failed(name, end).map(image_of)))
     })
+}
+
+/// A full read of `identity` on the open link (a read, a backup, a read-back): for a model with a secret view (P32)
+/// the privileged read behind the read-path gate with the view's read-only opt-in, else the plan read, whose machine
+/// `plan_read` builds ([`machine_session`]).
+fn full_read<'a>(
+    pack: PackFns,
+    plan_read: fn(&Identity) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError>,
+    identity: Identity,
+    name: &'static str,
+) -> BoxFlow<'a, Vec<u8>> {
+    match (pack.readback)(&identity).secret_view() {
+        None => machine_session(pack, plan_read, identity, name),
+        Some(view) => opt_in_session(pack, pack.privileged_read, &view.opt_in, identity, name)
+            .then(move |end| done(failed(name, end).map(image_of))),
+    }
+}
+
+/// A session on the open link with the machine that `factory` builds for `identity`, behind the read-path gate of the
+/// pack's session with the read-only `opt_in` enabled as well ([`PackFns::opt_in_gate`], P32). It is always a
+/// read-path session: no write-path gate is built for it.
+fn opt_in_session<'a>(
+    pack: PackFns,
+    factory: fn(&Identity) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError>,
+    opt_in: &str,
+    identity: Identity,
+    name: &'static str,
+) -> BoxFlow<'a, SessionEnd> {
+    let built = factory(&identity)
+        .and_then(|m| (pack.opt_in_gate)(&identity, opt_in).map(|g| (m, g)))
+        .map_err(DriverError::Pack);
+    and(built, move |(machine, gate)| {
+        let machine = Held::Owned(machine);
+        exchange(
+            pack,
+            name,
+            GatePath::Read,
+            String::new(),
+            identity,
+            machine,
+            gate,
+            false,
+        )
+    })
+}
+
+/// The drift check of a model that declares one (P32), on a freshly opened link: the pack's drift machine on a
+/// read-path session with the check's read-only opt-in, then the compare of its two reads (`drift-detected`). A model
+/// without a drift check opens nothing here.
+fn drift_check<'a>(pack: PackFns, identity: Identity, receive: Option<usize>) -> BoxFlow<'a, ()> {
+    let Some(check) = (pack.readback)(&identity).drift_check().cloned() else {
+        return done(Ok(()));
+    };
+    let ranges = check.ranges.clone();
+    open(receive)
+        .then(move |()| opt_in_session(pack, pack.drift, &check.opt_in, identity, DRIFT_CHECK))
+        .then(move |end| done(failed(DRIFT_CHECK, end).and_then(|o| drift_of(&ranges, o))))
 }
 
 /// The write session of an approved image on the open link, with the saved backup's digest.
@@ -424,17 +477,26 @@ pub(crate) fn write_variant<'a>(
             let missing = missing(options.live, dir.is_some());
             and(block_plan_of(pack.protocol), move |block_plan| {
                 match (options.live, dir) {
-                    (false, _) => done(Ok(Report::DryRun(DryRunPlan {
-                        variants: (pack.variants)().variants_of(&identity.model),
-                        variant_confirmed,
-                        ..plan(
+                    (false, _) => {
+                        let decls = (pack.readback)(&identity);
+                        let planned = plan(
                             &block_plan,
                             identity,
                             image.len(),
                             missing,
                             options.all_blocks,
-                        )
-                    }))),
+                        );
+                        done(Ok(Report::DryRun(DryRunPlan {
+                            variants: (pack.variants)().variants_of(&planned.identity.model),
+                            variant_confirmed,
+                            sessions: plan_drift(
+                                planned.sessions,
+                                &block_plan,
+                                decls.drift_check(),
+                            ),
+                            ..planned
+                        })))
+                    }
                     (true, None) => done(Err(DriverError::BackupDirMissing {
                         path: options.backup_dir.clone(),
                     })),
@@ -474,7 +536,7 @@ impl Live {
         let confirmed = self.variant_confirmed;
         let id = identity.clone();
         open(self.receive)
-            .then(move |()| read_session(pack, id, "backup"))
+            .then(move |()| full_read(pack, pack.read, id, "backup"))
             .then(move |backup| {
                 let checked = check_backup_variants(
                     &(pack.variants)(),
@@ -527,7 +589,8 @@ impl Live {
         let expected = approved.image().to_vec();
         let digest = saved.sha256().to_string();
         let (id, id2) = (identity.clone(), identity.clone());
-        open(receive)
+        drift_check(pack, identity.clone(), receive)
+            .then(move |()| open(receive))
             .then(move |()| write_session(pack, id, approved, digest))
             .then(move |()| {
                 reconnect(
@@ -537,9 +600,14 @@ impl Live {
                 )
             })
             .then(move |attempts| {
-                read_session(pack, id2, "read-back").then(move |read| {
-                    let compared = readback::compare(&expected, &read, (pack.regions)(&identity));
-                    and(compared, move |()| {
+                full_read(pack, pack.read, id2, "read-back").then(move |read| {
+                    let compared = readback::compare(
+                        &expected,
+                        &read,
+                        (pack.regions)(&identity),
+                        &(pack.readback)(&identity),
+                    );
+                    and(compared, move |readback_tolerance| {
                         let (backup, sidecar, sha256) = saved.into_parts();
                         done(Ok(Report::Written(Written {
                             identity,
@@ -548,6 +616,7 @@ impl Live {
                             sha256,
                             reconnect_attempts: attempts,
                             blocks_written: blocks,
+                            readback_tolerance,
                         })))
                     })
                 })
@@ -586,7 +655,13 @@ pub(crate) fn read<'a>(
         backup_dir(&options).then(move |dir| {
             let id = identity.clone();
             open(receive)
-                .then(move |()| machine_session(pack, rule.factory(&pack), id, "read"))
+                .then(move |()| {
+                    let factory = rule.factory(&pack);
+                    match rule {
+                        ReadRule::Plan => full_read(pack, factory, id, "read"),
+                        _ => machine_session(pack, factory, id, "read"),
+                    }
+                })
                 .then(move |image| {
                     let (radio, expected) = rule.radio(&pack, &identity, &image);
                     let radio = radio.ok_or(DriverError::BackupUnknown).and_then(|radio| {
@@ -885,7 +960,7 @@ fn live_run<'a>(
 ) -> BoxFlow<'a, LiveReport> {
     let id = identity.clone();
     let backup = open(None)
-        .then(move |()| read_session(pack, id, "backup"))
+        .then(move |()| full_read(pack, pack.read, id, "backup"))
         .then({
             let (dir, identity) = (dir.clone(), identity.clone());
             move |image| {

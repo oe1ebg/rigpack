@@ -25,6 +25,11 @@
    "code": "TC1D",
    "name": "TC-1 small, variant",
    "verified": false
+  },
+  {
+   "code": "TC1E",
+   "name": "TC-1 small, secret view",
+   "verified": false
   }
  ]
 }
