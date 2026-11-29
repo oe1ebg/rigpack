@@ -727,6 +727,53 @@ def test_the_named_files_hold_groups_members_and_a_reference_by_position(files):
     assert {g for _, g in tp.NAMED_FIXTURES['named_dup'][3]} >= {0, 1}
 
 
+def test_the_masking_functions_match_hand_computed_vectors_and_are_their_own_inverse():
+    """F37: xor_repeat repeats the seed; xor_lcg32 steps state * 1664525 + 1013904223 and takes the top byte."""
+    assert tp.mask_repeat(bytes([0x11, 0x22, 0x33]), bytes([0xAA] * 8)) == bytes.fromhex('bb8899bb8899bb88')
+    state, key = 1, []
+    for _ in range(6):
+        state = (state * 1664525 + 1013904223) % 2 ** 32
+        key.append(state >> 24)
+    assert key[0] == 0x3C
+    assert tp.mask_lcg32(bytes([1, 0, 0, 0]), bytes(6)) == bytes(key)
+    for seed in (bytes([1, 0, 0, 0]), bytes([0xDE, 0xAD, 0xBE, 0xEF])):
+        data = bytes(range(20))
+        assert tp.mask_lcg32(seed, tp.mask_lcg32(seed, data)) == data
+        assert tp.mask_lcg32(seed, data) != data
+    assert tp.mask_repeat(bytes([7, 9]), tp.mask_repeat(bytes([7, 9]), b'abcdef')) == b'abcdef'
+
+
+def test_the_masked_files_store_their_fixed_seeds_and_unmask_to_the_declared_values(files):
+    """F37: TPMK, the model, the masked callsign and its 4-byte seed, the masked passcode and its 2-byte seed, the gain;
+    the plain document has no seed, the lossless one has both as hex, the secrets document holds the unmasked passcode."""
+    assert len(tp.MASKED_FIXTURES) >= 2
+    for name, (model, callsign, cseed, passcode, pseed, gain) in tp.MASKED_FIXTURES.items():
+        data = files['toypacket/files/%s.tpk' % name]
+        assert len(data) == 29 and data[:8] == b'TPMK' + model.encode()
+        assert data[16:20] == cseed and data[26:28] == pseed
+        assert tp.mask_lcg32(cseed, data[8:16]) == tp.text8(callsign)
+        assert tp.mask_repeat(pseed, data[20:26]) == passcode.encode()
+        assert data[28] == gain
+        assert data[8:16] != tp.text8(callsign) and data[20:26] != passcode.encode()
+        plain = json.loads(files['toypacket/files/%s.plain.json' % name])
+        assert plain['settings'] == {'callsign': callsign, 'passcode': {'redacted': True}, 'gain': gain}
+        lossless = json.loads(files['toypacket/files/%s.lossless.json' % name])
+        assert lossless['settings']['callsign_seed'] == cseed.hex() and lossless['settings']['passcode_seed'] == pseed.hex()
+        assert json.loads(files['toypacket/files/%s.secrets.json' % name])['secrets'] == {'settings.passcode': passcode}
+        assert json.loads(files['toypacket/files/%s.findings.json' % name])['findings'] == []
+    assert len({v[2] for v in tp.MASKED_FIXTURES.values()}) == len(tp.MASKED_FIXTURES)
+
+
+def test_the_masks_of_the_dictionary_name_the_fields_the_generator_masks():
+    decl = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'fields.json').read_text(encoding='utf-8'))
+    masks = {m['field']: m for m in decl['masks']}
+    assert masks['tp.masked_settings.callsign']['function'] == 'xor_lcg32'
+    assert masks['tp.masked_settings.passcode']['function'] == 'xor_repeat'
+    sizes = {f['key']: f['size'] for f in decl['fields']}
+    assert sizes[masks['tp.masked_settings.callsign']['seed']] == 4
+    assert sizes[masks['tp.masked_settings.passcode']['seed']] == 2
+
+
 def test_the_dependency_cases_follow_the_made_up_rules_of_the_dictionary():
     """The api edit and UI cases of the rules are checked against the rules in packs/toypacket/spec/fields.json (the
     generator's own copy is the image description in make_fixtures_toypacket.py; the two must agree)."""

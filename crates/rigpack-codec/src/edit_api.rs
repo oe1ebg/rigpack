@@ -306,6 +306,11 @@ fn kind(v: &Value) -> &'static str {
     }
 }
 
+/// Whether `f` is the seed field of a mask (schema 0.1.13).
+fn is_seed(spec: &Spec, f: &Field) -> bool {
+    spec.masks.iter().any(|m| m.seed == f.key)
+}
+
 /// The field of the document's `settings` section named `key`.
 fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> {
     let table_records: Vec<&str> = spec.tables.iter().map(|t| t.record.as_str()).collect();
@@ -512,8 +517,13 @@ fn base(t: &TableDef, r: &RefDef) -> i64 {
 
 /// Build the file of an edited document with the secrets of the original.
 fn rebuild(kit: &Kit, parsed: &Parsed, doc: &Document, what: &str) -> Result<Vec<u8>> {
+    // an applied edit re-masks with a fresh seed: the stored seeds are dropped first
+    let mut doc = doc.clone();
+    if let Ok((p, _)) = kit.format_of(parsed) {
+        crate::mask::drop_seeds(p.spec(), &mut doc);
+    }
     kit.import(
-        doc,
+        &doc,
         &ImportOptions {
             secrets: SecretsSource::Original(parsed.secrets()),
             ..ImportOptions::default()
@@ -528,6 +538,8 @@ fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) ->
     let mut engine = Engine::new(spec, crate::names::stripped(spec, &doc)?, &loc);
     engine.recompute()?;
     crate::names::annotate(spec, &mut engine.doc)?;
+    // the edit re-masks with a fresh seed: the document an applied edit returns has no stored seed
+    crate::mask::drop_seeds(spec, &mut engine.doc);
     let bytes = rebuild(kit, parsed, &engine.doc, what)?;
     Ok(Outcome::done(engine.doc, bytes))
 }
@@ -975,6 +987,10 @@ pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result
         let Some(k) = f.doc_key.as_deref() else {
             continue;
         };
+        // the seed of a masked field is file bookkeeping, never a setting
+        if is_seed(spec, f) {
+            continue;
+        }
         let Some(value) = section.and_then(|s| s.get(k)) else {
             continue;
         };
@@ -1026,6 +1042,7 @@ pub fn settings_set(
         .cloned()
         .ok_or_else(|| request(format!("unknown setting {setting:?}")))?;
     let f = setting_field(spec, setting)
+        .filter(|f| !is_seed(spec, f))
         .ok_or_else(|| request(format!("unknown setting {setting:?}")))?;
     let derived = derived_fields(spec);
     if field_info(spec, f, &derived).read_only {

@@ -20,20 +20,23 @@ use rigpack_codec::diff::DiffOptions;
 use rigpack_codec::dump;
 use rigpack_codec::secrets::SecretsSource;
 use rigpack_codec::yaml;
-use rigpack_codec::{ExportMode, Format, Kit};
+use rigpack_codec::{DeterministicSeeds, ExportMode, Format, Kit};
 use rigpack_conformance::{export, fixtures, import_with, sidecar};
 use rigpack_pack_toypacket::{image, seal, tp_spec, TpImage, TOYPACKET};
 
 mod radio;
 
-static KIT: Kit = Kit::new(&[&TOYPACKET]);
+/// The deterministic seed source of the tests: the plain imports of the masked fixtures draw their seeds from it.
+static SEEDS: DeterministicSeeds = DeterministicSeeds::new(1);
+
+static KIT: Kit = Kit::new(&[&TOYPACKET]).with_seed_source(&SEEDS);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/toypacket")
 }
 
 /// The extensions of toypacket's byte files.
-const EXTS: &[&str] = &["tpimg", "tpc", "tps", "tpn"];
+const EXTS: &[&str] = &["tpimg", "tpc", "tps", "tpn", "tpk"];
 /// The extensions of the files that hold a TP-1 image (the named file `tpn` holds none).
 const IMAGE_EXTS: &[&str] = &["tpimg", "tpc", "tps"];
 
@@ -642,4 +645,40 @@ fn the_edit_api_works_on_the_named_file() {
         doc["members"][3]["group"],
         json!({"index": 1, "name": "Bravo2"})
     );
+}
+
+/// WP5 (capability row F37): the masked fixtures are part of the shared run (its summary counts them), each stores
+/// the seeds the generator fixed, the stored bytes differ from the plain text, and the plain import with the
+/// deterministic seed source gives a file with other seeds that parses to the same plain values.
+#[test]
+fn the_masked_fixtures_are_counted_by_the_shared_run_and_re_masked_with_a_fresh_seed_on_a_plain_import(
+) {
+    let all = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    let masked = fixtures(&root().join("files"), &["tpk"]);
+    assert!(masked.len() >= 2, "{} masked fixtures", masked.len());
+    let others = fixtures(&root().join("files"), &["tpimg", "tpc", "tps", "tpn"]);
+    assert_eq!(all.files, masked.len() + others.len(), "{all:?}");
+    for (name, path) in masked {
+        let bytes = fs::read(&path).unwrap();
+        let parsed = KIT.parse(&bytes).unwrap();
+        let lossless = export(&parsed, ExportMode::Lossless);
+        let plain = export(&parsed, ExportMode::Plain);
+        assert!(plain["settings"].get("callsign_seed").is_none(), "{name}");
+        let seed = lossless["settings"]["callsign_seed"].as_str().unwrap();
+        assert_eq!(seed.len(), 8, "{name}");
+        assert_eq!(hex(&bytes[16..20]), seed, "{name}");
+        let text = plain["settings"]["callsign"].as_str().unwrap();
+        assert!(
+            !bytes.windows(text.len()).any(|w| w == text.as_bytes()),
+            "{name}"
+        );
+        let rebuilt = import_with(&KIT, &plain, SecretsSource::Original(parsed.secrets())).unwrap();
+        assert_ne!(&rebuilt[16..20], &bytes[16..20], "{name}: a fresh seed");
+        let again = export(&KIT.parse(&rebuilt).unwrap(), ExportMode::Plain);
+        assert_eq!(again["settings"], plain["settings"], "{name}");
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }

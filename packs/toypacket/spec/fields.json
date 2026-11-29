@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.12",
+ "schema_version": "0.1.13",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -262,6 +262,63 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_masked",
+   "name": "TP-1 masked file (.tpk)",
+   "radio": "TP-1",
+   "doc": "Made up: a header with its own magic and the model code, then a settings record whose text setting and secret are stored masked with a seed that sits beside each (keyed masking, schema 0.1.13).",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54504d4b",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 29,
+     "models": [
+      "TP1A",
+      "TP1B",
+      "TP1C"
+     ]
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "regions": [
@@ -396,6 +453,38 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_masked.header",
+   "format": "tp_masked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 8,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tp.masked_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_masked.settings",
+   "format": "tp_masked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 8,
+   "size": 21,
+   "kind": "decoded",
+   "name": "Settings",
+   "record": "tp.masked_settings",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "records": [
@@ -507,6 +596,24 @@
    "key": "tp.member",
    "name": "Member record",
    "size": 7,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_header",
+   "name": "Masked header",
+   "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_settings",
+   "name": "Masked settings",
+   "size": 21,
    "evidence": "E",
    "source": [
     "capture"
@@ -1319,6 +1426,108 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp.masked_header.magic",
+   "record": "tp.masked_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_header.model_code",
+   "record": "tp.masked_header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_settings.callsign",
+   "record": "tp.masked_settings",
+   "offset": 0,
+   "size": 8,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "callsign",
+   "padding": "0x20",
+   "doc": "Masked with xor_lcg32; the seed is callsign_seed.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_settings.callsign_seed",
+   "record": "tp.masked_settings",
+   "offset": 8,
+   "size": 4,
+   "type": "bytes",
+   "kind": "decoded",
+   "doc_key": "callsign_seed",
+   "doc": "The 4-byte seed of callsign (little-endian state of xor_lcg32). Fresh on every write.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_settings.passcode",
+   "record": "tp.masked_settings",
+   "offset": 12,
+   "size": 6,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "passcode",
+   "padding": "0x20",
+   "secret": true,
+   "doc": "A secret, masked with xor_repeat; the seed is passcode_seed.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_settings.passcode_seed",
+   "record": "tp.masked_settings",
+   "offset": 18,
+   "size": 2,
+   "type": "bytes",
+   "kind": "decoded",
+   "doc_key": "passcode_seed",
+   "doc": "The 2-byte seed of passcode. Fresh on every write.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.masked_settings.gain",
+   "record": "tp.masked_settings",
+   "offset": 20,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "gain",
+   "range": {
+    "min": 0,
+    "max": 9
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "tables": [
@@ -1657,6 +1866,18 @@
    "source": [
     "capture"
    ]
+  }
+ ],
+ "masks": [
+  {
+   "field": "tp.masked_settings.callsign",
+   "seed": "tp.masked_settings.callsign_seed",
+   "function": "xor_lcg32"
+  },
+  {
+   "field": "tp.masked_settings.passcode",
+   "seed": "tp.masked_settings.passcode_seed",
+   "function": "xor_repeat"
   }
  ]
 }

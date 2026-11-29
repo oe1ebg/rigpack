@@ -1246,6 +1246,50 @@ resets the dwell, and the volume is locked unless the language is en (a change t
 two on its settings. The generator makes the api edit cases `dep_refused`, `dep_applied`, `dep_effects`,
 `dep_setting_refused` and `dep_setting_effect` and the UI case `dependency_rules` from its own copy of the rules.
 
+## 17. Keyed field masking (schema 0.1.13)
+
+Schema 0.1.13 adds one top-level array, `masks`. A mask says that a field is stored XORed with a key stream that a seed
+field of the same record keys. The Rust loader checks every mask and names the field keys (never a value); the codec
+masks and unmasks (`rigpack_codec::mask`), so a pack holds no masking code of its own.
+
+- **A mask** has `field` (the masked field), `seed` (the seed field of the same record; its size is the seed width) and
+  `function`. Both fields cover whole bytes (no bit mask, not a record or a union) and do not overlap. The seed field has a
+  `doc_key` and the type `bytes`.
+- **The functions** work on the stored bytes of the field, byte by byte, with `i` the byte index from 0 and `w` the seed
+  width. `xor_repeat` (1 to 8 byte seed): `key[i] = seed[i mod w]`. `xor_lcg32` (a 4 byte seed exactly): the state starts
+  as the seed read as a little-endian `u32`; before each byte it becomes `(state * 1664525 + 1013904223) mod 2^32`, and
+  `key[i] = state >> 24`. `masked[i] = plain[i] XOR key[i]`, so masking twice with one seed gives the input back. Both are
+  made up; they are not secure.
+- **Loader checks.** An unknown masked or seed field, a seed outside the masked field's record, a seed that overlaps the
+  masked field, a field that is not whole bytes, a seed width the function does not take, a seed field without a
+  `doc_key` or not of type `bytes`, a field masked twice, a seed used by two masks and a seed that is itself masked are
+  refused.
+- **Decode.** `Codec::decode_field` unmasks a masked field with the seed stored in the same record, so parse, export,
+  check, dump and the edit API all see the plain value. A format calls `mask::take_seeds` after it decodes a record: the
+  plain document leaves each seed out, the lossless document keeps it as lowercase hex at the seed field's document key
+  (`lossless_extra`).
+- **Encode.** `Codec::encode_fields` masks the field after the record is written. A format calls `mask::prepare_record`
+  before it encodes: a stored seed (the lossless document) must be hex of exactly the seed width and is kept, so `parse ->
+  build` and `export(lossless) -> import -> build` are byte-identical; a missing seed is drawn from the kit's seed source.
+  A bad seed is a document error that names the seed field and shows neither the seed nor a value.
+- **Fresh seed on every write.** An import of a document without a stored seed draws one seed per mask. An applied edit
+  through the edit API (`channels_set`, `channels_delete`, `settings_set`, `Kit::edit`) drops the stored seeds first and
+  returns a document without them. A refused edit changes nothing. The seed of a mask is no setting of `settings_get`.
+- **The seed source.** `rigpack_codec::SeedSource` is the one interface: `fill(&self, &mut [u8]) -> Result<(), String>`. The
+  [`Kit`] holds an optional source (`Kit::with_seed_source`, `Kit::with_default_seed_source`); import and edit signatures
+  do not change, and `Format::import_with_seeds` hands the source to the format (its default ignores it). The codec does
+  no I/O and ships `DeterministicSeeds` for tests and fixtures only: the same start value gives the same sequence and each
+  draw differs. A kit without a source refuses a build that needs a fresh seed with an error that names the format and the
+  masked field; it never falls back to a fixed value. Parse, export, check and `parse -> build` need no source. The shells
+  give a kit without a source their platform's secure one: the CLI and the MCP server `getrandom`, the Python binding
+  `os.urandom`, the WebAssembly binding Web Crypto `getRandomValues`.
+- **Secrets.** A masked field that is `secret` stays under the secrets handling (R20): exports redact it and the secrets
+  document holds the unmasked value.
+
+toypacket shows it as `tp_masked` (`.tpk`): a callsign (`xor_lcg32`, 4-byte seed) and a secret passcode (`xor_repeat`,
+2-byte seed) in the record `tp.masked_settings`. The generator writes `masked_a` and `masked_b` with fixed seeds; the
+tests draw from `DeterministicSeeds`.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

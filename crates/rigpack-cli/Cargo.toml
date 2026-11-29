@@ -23,6 +23,7 @@ clap.workspace = true
 sha2.workspace = true
 rmcp.workspace = true
 tokio.workspace = true
+getrandom.workspace = true
 
 [dev-dependencies]
 # the integration tier: the shared conformance helpers and the two synthetic packs in one kit (dev-only)

@@ -347,6 +347,57 @@ def named_docs(data, model, pin, groups, members):
     return doc, json.loads(json.dumps(doc)), {'radio': RADIO, 'source': doc['source'], 'secrets': {'header.pin': pin}}
 
 
+MASKED_FIXTURES = {   # name -> (model, callsign, callsign seed, passcode, passcode seed, gain); every seed is fixed
+    'masked_a': ('TP1A', 'OE1ABC', bytes([0x01, 0x02, 0x03, 0x04]), 'sesame', bytes([0xA5, 0xC3]), 7),
+    'masked_b': ('TP1B', 'DL9XYZ', bytes([0xDE, 0xAD, 0xBE, 0xEF]), 'x1y2z3', bytes([0x7E, 0x01]), 0),
+}
+
+
+def mask_repeat(seed, data):
+    """xor_repeat: key[i] = seed[i mod width]; masking twice gives the input back."""
+    return bytes(b ^ seed[i % len(seed)] for i, b in enumerate(data))
+
+
+def mask_lcg32(seed, data):
+    """xor_lcg32: the state is the 4 seed bytes (little-endian); before each byte state = state * 1664525 + 1013904223
+    (mod 2^32), key = state >> 24."""
+    assert len(seed) == 4
+    state = int.from_bytes(seed, 'little')
+    out = bytearray()
+    for b in data:
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+        out.append(b ^ (state >> 24))
+    return bytes(out)
+
+
+def text8(text):
+    """An 8-byte ASCII text padded with spaces."""
+    b = text.encode('ascii')
+    assert len(b) <= 8
+    return b + b' ' * (8 - len(b))
+
+
+def masked_bytes(model, callsign, cseed, passcode, pseed, gain):
+    """A masked file (.tpk): TPMK, the model code, then the settings: the callsign (8, masked with xor_lcg32 by the next
+    4 bytes), its seed, the passcode (6, masked with xor_repeat by the next 2 bytes), its seed, the gain (0 to 9)."""
+    assert len(passcode) == 6 and len(cseed) == 4 and len(pseed) == 2 and 0 <= gain <= 9
+    return (b'TPMK' + model.encode('ascii') + mask_lcg32(cseed, text8(callsign)) + cseed
+            + mask_repeat(pseed, passcode.encode('ascii')) + pseed + bytes([gain]))
+
+
+def masked_docs(data, model, callsign, cseed, passcode, pseed, gain):
+    """(plain, lossless, secrets) of a masked file: the plain document leaves the seeds out, the lossless one keeps them
+    as hex; the secrets document holds the unmasked passcode."""
+    doc = {'radio': RADIO, 'pack': PACK, 'layout': 'main',
+           'source': {'format': 'tp_masked', 'file': {'size': len(data), 'sha256': sha(data)}},
+           'header': {'magic': 'TPMK', 'model': model},
+           'settings': {'callsign': callsign, 'passcode': {'redacted': True}, 'gain': gain}}
+    lossless = json.loads(json.dumps(doc))
+    lossless['settings']['callsign_seed'] = cseed.hex()
+    lossless['settings']['passcode_seed'] = pseed.hex()
+    return doc, lossless, {'radio': RADIO, 'source': doc['source'], 'secrets': {'settings.passcode': passcode}}
+
+
 def fixture_images():
     basic_channels = [
         chan(446006, 'Home', 1, 2, 30), chan(145500, 'Rel', 0, 1, 0), chan(433500, 'Tür1', 7, 3, 500),
@@ -844,6 +895,12 @@ def build_fixtures():
         blob = named_bytes(model, pin, groups, members)
         put_fixture(name, '.tpn', blob, named_docs(blob, model, pin, groups, members),
                     detect_doc(blob, 'tp_named', model), findings_doc(name, 'tp_named', name, 'none', []))
+
+    # the masked files (F37): keyed masking with a fixed seed per fixture
+    for name, args in MASKED_FIXTURES.items():
+        blob = masked_bytes(*args)
+        put_fixture(name, '.tpk', blob, masked_docs(blob, *args),
+                    detect_doc(blob, 'tp_masked', args[0]), findings_doc(name, 'tp_masked', name, 'none', []))
 
     # ---- check mutants
     def mutant(case, ext, fmt, base, blob, mutation, found):

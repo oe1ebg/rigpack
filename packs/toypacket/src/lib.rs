@@ -10,6 +10,9 @@
 //!   canonical encoding (F4) and XORed with a repeating key (F3). A stream that is valid but not canonical keeps
 //!   its bytes in the lossless document, so a build gives the file back.
 //!
+//! * `tp_named` (`.tpn`): groups and members whose group is named by position. `tp_masked` (`.tpk`): a settings record
+//!   whose text and secret are stored masked with a seed beside each (keyed masking, schema 0.1.13).
+//!
 //! The radio side is a packet protocol over USB (`spec/protocol.json`, schema 0.3.1, no serial transport):
 //!
 //! * [`proto`]: the frames and the sans-IO machines (`read_image`, `read_entries`, `write_image`).
@@ -30,6 +33,7 @@ pub mod fake_radio;
 mod formats;
 pub mod gate;
 pub mod image;
+pub mod masked;
 pub mod named;
 pub mod proto;
 mod rules;
@@ -38,6 +42,7 @@ pub mod seal;
 pub use formats::{TpContainer, TpImage, TpSealed, IMAGE_MAGIC};
 pub use gate::TpGate;
 pub use image::IMAGE;
+pub use masked::{TpMasked, MASKED, MASKED_MAGIC};
 pub use named::{TpNamed, NAMED, NAMED_MAGIC};
 pub use rules::{TpChecksum, TpImageRule};
 pub use seal::{TpSealedRule, CONTAINER, SEALED};
@@ -67,7 +72,7 @@ pub fn tp_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 0] = [];
-static FORMATS: [&dyn Format; 4] = [&TpImage, &TpContainer, &TpSealed, &TpNamed];
+static FORMATS: [&dyn Format; 5] = [&TpImage, &TpContainer, &TpSealed, &TpNamed, &TpMasked];
 static RULES: [&dyn CheckRule; 4] = [&TpImageRule, &ByteAccounting, &TpChecksum, &TpSealedRule];
 
 /// The codec of the pack: its spec (no pack field types).

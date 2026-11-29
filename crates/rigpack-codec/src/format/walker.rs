@@ -670,6 +670,9 @@ impl Codec<'_> {
     /// Decode field `f` from the record bytes `rec` (`rec[f.offset..]` holds the field). A counted field (`count`)
     /// gives an array of its elements.
     pub fn decode_field(&self, f: &Field, rec: &[u8], at: At) -> Result<FieldValue> {
+        // a masked field (schema 0.1.13) is unmasked with the seed stored in the same record
+        let unmasked = crate::mask::unmasked_record(self.spec, f, rec);
+        let rec = unmasked.as_deref().unwrap_or(rec);
         let r = self.decode_field_inner(f, rec, at);
         if !f.secret {
             return r;
@@ -1660,6 +1663,12 @@ impl Codec<'_> {
                 Some(v) => self.encode_union(f, u, v, buf, base, opts)?,
             }
         }
+        // masked fields (schema 0.1.13) are masked with the seed that the record now holds
+        crate::mask::mask_written(self.spec, fields, buf, base, limit, |f| {
+            f.doc_key
+                .as_deref()
+                .is_some_and(|k| get_path(doc, k).is_some())
+        })?;
         Ok(())
     }
 

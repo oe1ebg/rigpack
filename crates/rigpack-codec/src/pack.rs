@@ -17,6 +17,7 @@ use crate::edit::{Applied, Edit, EditOutcome, Engine, Locator};
 use crate::field_type::{FieldType, FieldTypes};
 use crate::format::walker::Codec;
 use crate::format::Format;
+use crate::mask::{self, SeedSource};
 use crate::secrets;
 use crate::yaml;
 
@@ -85,6 +86,7 @@ impl std::fmt::Debug for dyn Pack + '_ {
 #[derive(Clone, Copy)]
 pub struct Kit {
     packs: &'static [&'static dyn Pack],
+    seeds: Option<&'static dyn SeedSource>,
 }
 
 impl std::fmt::Debug for Kit {
@@ -97,7 +99,28 @@ impl std::fmt::Debug for Kit {
 
 impl Kit {
     pub const fn new(packs: &'static [&'static dyn Pack]) -> Kit {
-        Kit { packs }
+        Kit { packs, seeds: None }
+    }
+
+    /// The kit with a seed source for the fresh seeds of masked fields (ADR 0033 WP5). Every import and edit through
+    /// the kit uses it. Without one, a build that needs a fresh seed is refused.
+    pub const fn with_seed_source(mut self, seeds: &'static dyn SeedSource) -> Kit {
+        self.seeds = Some(seeds);
+        self
+    }
+
+    /// The kit with `seeds` when it has no seed source of its own (what a shell does with its secure source).
+    pub const fn with_default_seed_source(self, seeds: &'static dyn SeedSource) -> Kit {
+        if self.seeds.is_some() {
+            self
+        } else {
+            self.with_seed_source(seeds)
+        }
+    }
+
+    /// The kit's seed source.
+    pub fn seed_source(&self) -> Option<&'static dyn SeedSource> {
+        self.seeds
     }
 
     pub fn packs(&self) -> &'static [&'static dyn Pack] {
@@ -361,7 +384,7 @@ impl Kit {
         let mut doc = doc.clone();
         secrets::fill(&mut doc, &options.secrets)?;
         crate::names::resolve(p.spec(), &mut doc)?;
-        f.import(&doc, options)
+        f.import_with_seeds(&doc, options, self.seeds)
     }
 
     /// The views of a parsed file for `dump` and `diff`.
@@ -412,6 +435,10 @@ impl Kit {
         }
         let table = engine.last_table.clone();
         crate::names::annotate(spec, &mut engine.doc)?;
+        // an applied edit re-masks with a fresh seed (an empty list is no edit: the file comes back as it is)
+        if !edits.is_empty() {
+            mask::drop_seeds(spec, &mut engine.doc);
+        }
         let options = ImportOptions {
             secrets: secrets::SecretsSource::Original(parsed.secrets()),
             ..ImportOptions::default()

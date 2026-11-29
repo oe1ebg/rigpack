@@ -39,6 +39,7 @@ mod progress;
 mod radio;
 mod radio_restore;
 mod radio_write;
+mod seed;
 mod util;
 mod verify;
 
@@ -110,6 +111,34 @@ pub struct Product {
     pub radios: &'static [RadioEntry],
 }
 
+/// The kit of `kit` with the operating system's secure seed source for the fresh seeds of masked fields (ADR 0033 WP5),
+/// unless the kit has a source of its own. One kit is made per product kit, for the life of the process.
+fn seeded_kit(kit: &'static Kit) -> &'static Kit {
+    static MADE: std::sync::Mutex<Vec<(usize, &'static Kit)>> = std::sync::Mutex::new(Vec::new());
+    let key = std::ptr::from_ref(kit) as usize;
+    let mut made = MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, k)) = made.iter().find(|(p, _)| *p == key) {
+        return k;
+    }
+    let seeded: &'static Kit = Box::leak(Box::new(kit.with_default_seed_source(&seed::OS_SEEDS)));
+    made.push((key, seeded));
+    seeded
+}
+
+/// The product with its kit seeded (see [`seeded_kit`]): what the subcommands and the MCP tools run on.
+fn seeded(product: &Product) -> Product {
+    Product {
+        name: product.name,
+        version: product.version,
+        about: product.about,
+        kit: seeded_kit(product.kit),
+        extensions: product.extensions,
+        radios: product.radios,
+    }
+}
+
 /// Run the command line `args` (the first element is the program name) of `product` on the system transports:
 /// results go to `out`, diagnostics to `err`. Returns the exit code. Never exits the process.
 pub fn run(product: &Product, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -124,7 +153,7 @@ pub fn run_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    builtin::run(product, args, io, out, err, None)
+    builtin::run(&seeded(product), args, io, out, err, None)
 }
 
 /// Serve the `mcp` subcommand of `args` (the first element is the program name, then `mcp` and its flags) on the byte
@@ -140,7 +169,7 @@ pub fn mcp_with(
     err: &mut dyn Write,
 ) -> u8 {
     builtin::run(
-        product,
+        &seeded(product),
         args,
         io,
         &mut std::io::sink(),

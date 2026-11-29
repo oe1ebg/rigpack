@@ -17,6 +17,7 @@ mod api;
 mod convert;
 mod errors;
 pub mod radio;
+mod seed;
 
 use pyo3::prelude::*;
 use rigpack_cli::Product;

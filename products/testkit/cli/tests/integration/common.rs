@@ -12,7 +12,7 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_rigpack-testkit");
 /// The two packs: the directory of their fixtures and the extensions of their byte files.
 pub const PACKS: [(&str, &[&str]); 2] = [
     ("toyclone", &["tcimg", "tcx", "tcb", "tcl", "tcn"]),
-    ("toypacket", &["tpimg", "tpc", "tps", "tpn"]),
+    ("toypacket", &["tpimg", "tpc", "tps", "tpn", "tpk"]),
 ];
 
 /// A temporary directory, removed at the end. It is the home and the data folder of the children.

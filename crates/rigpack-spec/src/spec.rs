@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::attributes::AttributeDef;
 use crate::dependencies::DependencyDef;
 use crate::error::{Error, Result};
+use crate::masks::MaskDef;
 use crate::schema;
 use crate::tables::{DerivedDef, Identity, RefDef, TableDef};
 
@@ -589,6 +590,8 @@ struct FieldsFile {
     attributes: Vec<AttributeDef>,
     #[serde(default)]
     dependencies: Vec<DependencyDef>,
+    #[serde(default)]
+    masks: Vec<MaskDef>,
 }
 
 // ---------------------------------------------------------------------------------------------- conversion.json
@@ -821,6 +824,8 @@ pub struct Spec {
     pub attributes: Vec<AttributeDef>,
     /// Field dependency rules (schema 0.1.12).
     pub dependencies: Vec<DependencyDef>,
+    /// Keyed masks of fields (schema 0.1.13).
+    pub masks: Vec<MaskDef>,
     pub enums: Vec<Enum>,
     pub undecoded: Vec<UndecodedRange>,
     pub check_codes: Vec<CheckCode>,
@@ -1087,6 +1092,7 @@ impl Spec {
             derived: f.derived,
             attributes: f.attributes,
             dependencies: f.dependencies,
+            masks: f.masks,
             enums: e.enums,
             undecoded: u.ranges,
             check_codes: c.codes,
@@ -1112,6 +1118,7 @@ impl Spec {
         spec.check_edit_rules()?;
         spec.check_attributes()?;
         spec.check_dependencies()?;
+        spec.check_masks()?;
         spec.check_container_items()?;
         Ok(spec)
     }

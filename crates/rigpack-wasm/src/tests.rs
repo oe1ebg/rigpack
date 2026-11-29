@@ -9,7 +9,10 @@ use serde_json::{json, Value};
 
 use super::api::*;
 
-static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+/// The deterministic seed source of the unit tier: the host's Web Crypto does not exist natively, and a kit with a source of
+/// its own keeps it (ADR 0033 WP5).
+static SEEDS: rigpack_codec::DeterministicSeeds = rigpack_codec::DeterministicSeeds::new(5);
+static KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]).with_seed_source(&SEEDS);
 static OTHER: Kit = Kit::new(&[&TOYCLONE]);
 
 fn ready() {
@@ -617,4 +620,27 @@ fn classify_ports_and_link_settings_serve_the_kit() {
     assert_eq!(s["allowed_bauds"], json!([19200, 25000, 12500]));
     assert_eq!(link_settings("toypacket").unwrap_err().kind, "unsupported");
     assert_eq!(link_settings("nope").unwrap_err().kind, "request");
+}
+
+#[test]
+fn a_masked_document_builds_with_a_fresh_seed_each_time_and_an_edit_re_masks() {
+    ready();
+    let doc = json!({
+        "radio": "TP-1", "pack": "toypacket", "layout": "main",
+        "source": {"format": "tp_masked"},
+        "header": {"magic": "TPMK", "model": "TP1A"},
+        "settings": {"callsign": "OE1ABC", "passcode": "sesame", "gain": 7},
+    });
+    let a = build(&doc, None, None, false).unwrap().data;
+    let b = build(&doc, None, None, false).unwrap().data;
+    assert_eq!(a.len(), 29);
+    assert_ne!(a[16..20], b[16..20]);
+    // an applied edit stores a fresh seed and keeps the values
+    let current = export(&a, true).unwrap();
+    let edited = settings_set(&current, Some(&a), "gain", &json!(3)).unwrap();
+    let bytes = edited.data.expect("applied");
+    assert_ne!(bytes[16..20], a[16..20]);
+    let facts = export(&bytes, false).unwrap();
+    assert_eq!(facts["settings"]["callsign"], "OE1ABC");
+    assert_eq!(facts["settings"]["gain"], 3);
 }

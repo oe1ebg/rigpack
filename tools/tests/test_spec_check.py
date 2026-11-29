@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.12'
+    assert versions['fields.schema.json']['version'] == '0.1.13'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -774,7 +774,7 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
     assert problems_of(tree) == []
     clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert clone['schema_version'] == packet['schema_version'] == '0.1.12'
+    assert clone['schema_version'] == '0.1.12' and packet['schema_version'] == '0.1.13'
     assert clone['attributes'][0]['encoding'] == 'utf8'
     assert any('name_field' in r for r in packet['references'])
     schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
@@ -834,6 +834,45 @@ def test_the_dependency_rules_follow_the_fields_schema(tmp_path):
         del doc['dependencies'][1]['effects'][0]['set']
 
     for i, edit in enumerate((unknown_property, unknown_comparison, unknown_when, neither)):
+        edited = make_tree(tmp_path / ('t%d' % i))
+        path = edited / 'packs' / 'toypacket' / 'spec' / 'fields.json'
+        doc = load(path)
+        edit(doc)
+        path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+        assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i
+
+
+def test_the_mask_declarations_follow_the_fields_schema(tmp_path):
+    """Schema 0.1.13: toypacket's two masks (one per function) pass; an unknown property, a missing property and a
+    function outside the enum fail. toyclone stays at 0.1.12 without masks."""
+    def make_tree(dest):
+        shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
+        shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
+        for pack in ('toyclone', 'toypacket'):
+            shutil.copytree(ROOT / 'packs' / pack, dest / 'packs' / pack, ignore=shutil.ignore_patterns('target', 'tests'))
+        shutil.copytree(ROOT / 'conformance', dest / 'conformance')
+        return dest
+
+    tree = make_tree(tmp_path / 'ok')
+    assert problems_of(tree) == []
+    packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
+    assert packet['schema_version'] == '0.1.13'
+    assert {m['function'] for m in packet['masks']} == {'xor_repeat', 'xor_lcg32'}
+    assert 'masks' not in load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
+
+    def unknown_property(doc):
+        doc['masks'][0]['bogus'] = 1
+
+    def missing_seed(doc):
+        del doc['masks'][0]['seed']
+
+    def missing_field(doc):
+        del doc['masks'][1]['field']
+
+    def bad_function(doc):
+        doc['masks'][0]['function'] = 'xor_nothing'
+
+    for i, edit in enumerate((unknown_property, missing_seed, missing_field, bad_function)):
         edited = make_tree(tmp_path / ('t%d' % i))
         path = edited / 'packs' / 'toypacket' / 'spec' / 'fields.json'
         doc = load(path)

@@ -15,6 +15,7 @@ use rigpack_spec::{Error, Region, Result, Spec};
 use crate::detect::Detected;
 use crate::document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
 use crate::dump::View;
+use crate::mask::SeedSource;
 use crate::secrets::{self, Secrets, SecretsSource};
 use walker::sha256_hex;
 
@@ -111,6 +112,18 @@ pub trait Format: Send + Sync {
     /// Build the bytes of a file from a document. Default: not supported.
     fn import(&self, _doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
         Err(Error::Unsupported("import to this format"))
+    }
+
+    /// Build the bytes of a file from a document with the kit's seed source (ADR 0033 WP5): the one the kit hands to
+    /// every import. A format with masked fields overrides this (and [`Format::import`] calls it with no source); the
+    /// default ignores the source.
+    fn import_with_seeds(
+        &self,
+        doc: &Document,
+        options: &ImportOptions,
+        _seeds: Option<&dyn SeedSource>,
+    ) -> Result<Vec<u8>> {
+        self.import(doc, options)
     }
 
     /// The views `dump` and `diff` look at: the file itself, plus any embedded image or decoded body. Default: the
