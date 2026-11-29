@@ -97,11 +97,11 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 ## Constraints
 
 - Rust stable `1.100.0` (`rust-toolchain.toml`), edition 2021, `clippy -D warnings`, `rustfmt`. Errors through `thiserror`, each with an offset and a region name.
-- Licence MIT OR Apache-2.0.
+- Licence MIT.
 - TypeScript strict, ESM only. Python 3.9+ API, abi3 wheels. Python text I/O always names its encoding.
 - Python tooling through uv only. JS through pnpm.
 - Conventional Commits. Factory runs (radio-cps-factory, `.archon/radio-cps-factory.json`) sign with the automation identity, push without force and open a PR after the owner approved their specification (ADR 0011). Agents in an interactive session commit locally without a signature, ask before a push or a PR, and the owner re-signs before the push. The owner merges.
-- The repository is private. Nothing goes to public registries without the owner's go.
+- The repository is public (ADR 0034). Nothing goes to public registries without the owner's go.
 - Data policy as in jayt: no real codeplugs, images, captures, vendor material, or anything from either product's oracle.
 - Oracle checks run only outside the repositories, from a scratch directory, and never write into an oracle tree. Results are recorded as pass/fail counts without naming the source.
 

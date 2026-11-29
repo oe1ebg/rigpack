@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "The UI shell of rigpack (SPEC R15): Svelte 5 components over plain TypeScript logic modules; the host passes an API object and a Platform",
   "type": "module",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "private": true,
   "sideEffects": [
     "*.svelte",
