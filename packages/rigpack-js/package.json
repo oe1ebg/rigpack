@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "rigpack for JavaScript: the kit's file functions (detect, check, export, build, convert, diff, dump) and the radio functions identify and read over the session core, all from one Rust core compiled to WebAssembly",
   "type": "module",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "private": true,
   "sideEffects": false,
   "main": "./dist/index.js",
