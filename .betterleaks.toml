@@ -1,0 +1,6 @@
+# betterleaks config of rigpack (tools/check_secrets.py, docs/DEVELOPMENT.md "Secret scan").
+# The deny-list rules are not here: the wrapper adds one rule per RIGPACK_DENY_LIST pattern in memory.
+# An allowlist entry needs a test that proves a false positive in a synthetic file, and a comment that says why.
+
+[extend]
+useDefault = true

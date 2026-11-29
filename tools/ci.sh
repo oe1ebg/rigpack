@@ -33,6 +33,11 @@ else skip "RIGPACK_DENY_LIST not set (CI secret, or the .local brief)"; fi
 step "no radio data"
 uv run tools/check_no_radio_data.py --tracked
 
+# the pinned secret scanner over the tracked tree (docs/DEVELOPMENT.md "Secret scan"); optional like the other dev tools
+step "secret scan"
+if command -v betterleaks >/dev/null; then uv run tools/check_secrets.py --tree
+else skip "betterleaks not installed (just dev-tools)"; fi
+
 step "action pins"
 uv run tools/check_action_pins.py
 
