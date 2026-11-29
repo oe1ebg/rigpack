@@ -23,7 +23,7 @@
    ],
    "schemas": {
     "api_edit_case.schema.json": "0.1.1",
-    "binding_api.schema.json": "0.1.6",
+    "binding_api.schema.json": "0.1.2",
     "build_result.schema.json": "0.1.0",
     "capture_import.schema.json": "0.1.0",
     "check.schema.json": "0.1.0",

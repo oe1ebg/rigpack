@@ -151,12 +151,14 @@ def test_a_region_group_without_region_data_fails():
 
 def test_run_rust_reads_the_region_export(tmp_path, capsys):
     lcov = tmp_path / "rust.lcov"
-    lcov.write_text(LCOV.replace("/repo/", str(C.ROOT) + "/"), encoding="utf-8")
+    root = C.ROOT.as_posix()  # a posix path keeps the JSON below valid whatever the OS
+    lcov.write_text(LCOV.replace("/repo/", root + "/"), encoding="utf-8")
     floors = {"rust": {"floors": [dict(GROUPS[0], min=0, regions=True)]}}
     assert C.run_rust(floors, lcov, tmp_path / "missing.json") == 1
     assert "missing.json is missing" in capsys.readouterr().err
     export = tmp_path / "rust.json"
-    export.write_text(LLVM_JSON.replace("/repo/", str(C.ROOT) + "/"), encoding="utf-8")
+    export.write_text(LLVM_JSON.replace("/repo/", root + "/"), encoding="utf-8")
+    json.loads(export.read_text(encoding="utf-8"))
     assert C.run_rust(floors, lcov, export) == 0
     assert "format regions" in capsys.readouterr().out
     floors["rust"]["floors"][0]["min"] = 99

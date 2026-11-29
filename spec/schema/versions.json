@@ -6,8 +6,8 @@
       "sha256": "f7ba930161547b7e173525111b835562821bcddd23629daf60a7f9fa0a21deb1"
     },
     "binding_api.schema.json": {
-      "version": "0.1.6",
-      "sha256": "019faee7139ea4fe2d3047f626f22f4fce55348781e55cbdf60e7b34c91e3372"
+      "version": "0.1.2",
+      "sha256": "4104c314b9f481b5036519dc1a7c1e1c74ada2fa1be7c86734bfff6a0dc571b1"
     },
     "build_result.schema.json": {
       "version": "0.1.0",

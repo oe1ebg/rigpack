@@ -115,12 +115,25 @@ def copy_tracked(root, dest):
 
 def relative(file, tree):
     """The repository-relative path of a reported file."""
-    f = str(file).replace('\\', '/')
+    def norm(text):
+        return str(text).replace('\\', '/')
+
+    def resolved(text):
+        try:
+            return norm(pathlib.Path(text).resolve())
+        except (OSError, ValueError, RuntimeError):
+            return norm(text)
+
+    f = norm(file)
     if tree:
-        t = str(tree).replace('\\', '/').rstrip('/')
-        for cand in {t, str(pathlib.Path(tree).resolve()).replace('\\', '/').rstrip('/')}:
-            if f.startswith(cand + '/'):
-                return f[len(cand) + 1:]
+        trees = {norm(tree).rstrip('/'), resolved(tree).rstrip('/')}
+        files = [f]
+        if f not in ('', '.') and not f.startswith('..'):
+            files.append(resolved(file))
+        for cand in trees:
+            for g in files:
+                if cand and g.startswith(cand + '/'):
+                    return g[len(cand) + 1:]
     return f
 
 
