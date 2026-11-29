@@ -376,7 +376,7 @@ impl Kit {
             }
             seen.push(n.field.clone());
         }
-        let merged = merged_document(&template, doc)?;
+        let merged = merged_document(spec, &template, doc)?;
         let bytes = f.import(&merged, &ImportOptions::default())?;
         Ok((bytes, gather.notes.into_values().collect()))
     }

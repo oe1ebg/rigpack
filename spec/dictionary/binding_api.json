@@ -142,7 +142,7 @@
       }
     },
     "ChannelsGetResult": {
-      "doc": "The live entries of a channel list with their document values (each carries its `slot`), and the columns of the list from the dictionary.",
+      "doc": "The live entries of a channel list with their document values (each carries its `slot`), and the columns of the list from the dictionary. A list may carry file-only attribute columns (a string column of a notes file); they are listed as columns, and `channels_set` and `channels_delete` accept and drop them.",
       "keys": {
         "pack": "string",
         "list": "string",
@@ -675,7 +675,7 @@
       "status": "available"
     },
     "channels_get": {
-      "doc": "The live entries of a channel list, and its columns.",
+      "doc": "The live entries of a channel list, and its columns. A list may carry file-only attribute columns.",
       "args": [
         {
           "name": "document",

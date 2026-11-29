@@ -79,7 +79,7 @@ fn the_pack_is_valid_and_describes_itself() {
     KIT.validate().unwrap();
     assert_eq!(TOYPACKET.id(), "toypacket");
     assert!(TOYPACKET.display_name().contains("synthetic"));
-    assert_eq!(TOYPACKET.formats().len(), 3);
+    assert_eq!(TOYPACKET.formats().len(), 4);
     assert!(TOYPACKET.field_types().is_empty());
     assert_eq!(TOYPACKET.check_rules().len(), 4);
     assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));

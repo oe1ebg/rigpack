@@ -1,0 +1,21 @@
+{
+ "base": "files/notes_basic.tcn",
+ "call": {
+  "fn": "channels_set",
+  "list": "tc.channels",
+  "slot": 1,
+  "values": {
+   "note": "Net 20:00 (Sundays)"
+  }
+ },
+ "covers": [
+  "note-set"
+ ],
+ "description": "A new text for slot 1 changes the file by the difference in byte length.",
+ "name": "note_set_change",
+ "outcome": {
+  "file": "note_set_change.tcn",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

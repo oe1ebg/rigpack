@@ -89,6 +89,9 @@ pub struct RefDef {
     pub fallback: Option<i64>,
     #[serde(default)]
     pub on_move: OnMove,
+    /// Key of the text field of the target table's record that names an entry (schema 0.1.11).
+    #[serde(default)]
+    pub name_field: Option<String>,
 }
 
 /// One class of a `class_bitmap`: the bitmap and the range of values it takes.
@@ -293,6 +296,23 @@ impl Spec {
             }
         }
         let is_list = f.count.is_some() && !is_bitmap;
+        if let Some(n) = &r.name_field {
+            if is_list || is_bitmap {
+                return bad("a name_field is only for a reference that holds one value");
+            }
+            match self.field(n) {
+                Some(nf) if nf.record == t.record && nf.doc_key.is_some() => {
+                    if !matches!(nf.ty.as_str(), "ascii" | "utf8") || nf.count.is_some() {
+                        return bad(&format!("name_field {n} does not decode to a string"));
+                    }
+                }
+                _ => {
+                    return bad(&format!(
+                        "name_field {n} is not a field of the target record"
+                    ));
+                }
+            }
+        }
         if is_bitmap && !matches!(r.on_delete, OnDelete::Refuse | OnDelete::Drop) {
             return bad("a bitmap is refused or dropped on delete");
         }

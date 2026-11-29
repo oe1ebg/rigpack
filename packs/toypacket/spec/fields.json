@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.9",
+ "schema_version": "0.1.11",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -205,6 +205,63 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_named",
+   "name": "TP-1 named file (.tpn)",
+   "radio": "TP-1",
+   "doc": "Made up: a header with its own magic, the model code and a secret pin, a fixed table of four groups (a text name each) and five members (a text name and a group named by position). The member's group reference is declared with a name_field.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54504e4d",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 69,
+     "models": [
+      "TP1A",
+      "TP1B",
+      "TP1C"
+     ]
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "regions": [
@@ -285,6 +342,56 @@
    "kind": "unknown",
    "name": "Image",
    "doc": "The tp_image bytes, verbatim.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_named.header",
+   "format": "tp_named",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 10,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tp.named_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_named.groups",
+   "format": "tp_named",
+   "layouts": [
+    "main"
+   ],
+   "offset": 10,
+   "size": 24,
+   "kind": "decoded",
+   "name": "Groups",
+   "record": "tp.group",
+   "count": 4,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_named.members",
+   "format": "tp_named",
+   "layouts": [
+    "main"
+   ],
+   "offset": 34,
+   "size": 35,
+   "kind": "decoded",
+   "name": "Members",
+   "record": "tp.member",
+   "count": 5,
    "evidence": "E",
    "source": [
     "capture"
@@ -373,6 +480,33 @@
    "key": "tp.sealed_header",
    "name": "Sealed header",
    "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.named_header",
+   "name": "Named header",
+   "size": 10,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.group",
+   "name": "Group record",
+   "size": 6,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.member",
+   "name": "Member record",
+   "size": 7,
    "evidence": "E",
    "source": [
     "capture"
@@ -1101,6 +1235,89 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp.named_header.magic",
+   "record": "tp.named_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.named_header.model_code",
+   "record": "tp.named_header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.group.name",
+   "record": "tp.group",
+   "offset": 0,
+   "size": 6,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.member.name",
+   "record": "tp.member",
+   "offset": 0,
+   "size": 6,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.member.group",
+   "record": "tp.member",
+   "offset": 6,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "group",
+   "doc": "Position of a group (0-based); 255 means no group.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.named_header.pin",
+   "record": "tp.named_header",
+   "offset": 8,
+   "size": 2,
+   "type": "bcd_be",
+   "kind": "decoded",
+   "doc_key": "pin",
+   "secret": true,
+   "doc": "Four decimal digits.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "tables": [
@@ -1127,6 +1344,17 @@
     "direction": "asc"
    },
    "doc": "Lists, sorted by name and named by id.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.groups",
+   "path": "groups",
+   "record": "tp.group",
+   "identity": "position",
+   "doc": "Groups, named by position.",
    "evidence": "E",
    "source": [
     "capture"
@@ -1221,6 +1449,23 @@
    "none": [
     0
    ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.member_group",
+   "field": "tp.member.group",
+   "path": "members.*.group",
+   "table": "tp.groups",
+   "base": 0,
+   "none": [
+    255
+   ],
+   "on_delete": "clear",
+   "name_field": "tp.group.name",
+   "doc": "0-based group position; exported as {index, name}, imported by index or by name.",
    "evidence": "E",
    "source": [
     "capture"
