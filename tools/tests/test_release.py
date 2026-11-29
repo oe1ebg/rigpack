@@ -374,13 +374,15 @@ def test_the_parser_offers_exactly_the_five_commands():
 
 # --- REQ-9, REQ-10 -----------------------------------------------------------------------------------------------
 
-def test_the_real_changelog_is_a_header_only_and_bump_adds_the_first_section(repo):
+def test_the_real_changelog_has_its_header_and_bump_adds_the_newest_section_first(repo):
     text = (REAL / 'CHANGELOG.md').read_text(encoding='utf-8')
-    assert '\n## v' not in '\n' + text
     assert text.startswith('# Changelog\n') and 'release.py bump' in text
+    header, sep, older = text.partition('\n## v')
     assert run(repo, 'bump', '9.0.0', '--date', '2030-01-01') == 0
     new = (repo / 'CHANGELOG.md').read_text(encoding='utf-8')
-    assert new.startswith(text.rstrip('\n') + '\n\n## v9.0.0 - 2030-01-01\n')
+    assert new.startswith(header.rstrip('\n') + '\n\n## v9.0.0 - 2030-01-01\n')
+    if sep:
+        assert new.endswith(sep + older)
 
 
 def test_the_releasing_guide_names_the_flow():
