@@ -122,6 +122,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "u8 sum of the first 7 header bytes (checksums, header_sum); derived on build.",
+     "key": "tp.sealed_header.sum",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The raw image of the made-up TP-1: a header, a directory of tables and the tables. Offsets, record sizes and counts of the tables are read from the directory at run time.",
      "key": "tp_image",
      "section": "formats"
@@ -130,6 +136,12 @@
      "dictionary": "toypacket/fields",
      "doc": "A plain header, then the image compressed with a made-up run-length scheme (one canonical encoding) and XORed with a repeating key.",
      "key": "tp_container",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "A plain 8-byte header with an 8-bit sum, then the image verbatim.",
+     "key": "tp_sealed",
      "section": "formats"
     },
     {
@@ -172,6 +184,12 @@
      "dictionary": "toypacket/fields",
      "doc": "The image, compressed and obfuscated.",
      "key": "tp_container.body",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The tp_image bytes, verbatim.",
+     "key": "tp_sealed.image",
      "section": "regions"
     },
     {
@@ -409,8 +427,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 65,
-   "total": 65
+   "shown": 68,
+   "total": 68
   }
  },
  "name": "search_limit_clamp",

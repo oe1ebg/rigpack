@@ -43,7 +43,7 @@ use base64::Engine as _;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use rigpack_spec::{mask_of, Error, Field, Region, Result, Spec, UnionDef};
+use rigpack_spec::{mask_of, Error, Field, Region, Result, Scale, Spec, UnionDef};
 
 use crate::field_type::FieldTypes;
 
@@ -260,6 +260,22 @@ fn int_value(n: i128) -> Option<Value> {
         .map(Value::from)
         .ok()
         .or_else(|| u64::try_from(n).ok().map(Value::from))
+}
+
+/// The stored integer of the document number `v` of a half-step field: twice the number, which must be an integer.
+fn half_raw(f: &Field, v: &Value) -> Result<i128> {
+    let bad = || Error::Document(format!("{}: {v} is not a multiple of 0.5", f.key));
+    if !v.is_number() {
+        return Err(bad());
+    }
+    if let Some(n) = value_int(v) {
+        return n.checked_mul(2).ok_or_else(bad);
+    }
+    let twice = v.as_f64().map(|x| x * 2.0).ok_or_else(bad)?;
+    if !twice.is_finite() || twice.fract() != 0.0 || twice.abs() > 9.0e15 {
+        return Err(bad());
+    }
+    Ok(twice as i128)
 }
 
 fn value_int(v: &Value) -> Option<i128> {
@@ -499,7 +515,14 @@ pub fn put_stored_at(f: &Field, buf: &mut [u8], off: usize, value: i128) -> Resu
 
 impl Codec<'_> {
     fn scaled(&self, f: &Field, raw: i128, at: At) -> Result<i128> {
-        raw.checked_mul(i128::from(f.scale.unwrap_or(1)))
+        let scale = match f.scale {
+            None => 1,
+            Some(Scale::Int(n)) => n,
+            Some(Scale::Half) => {
+                return Err(at.err(format!("{}: a half step is not an integer", f.key)))
+            }
+        };
+        raw.checked_mul(i128::from(scale))
             .and_then(|n| n.checked_add(i128::from(f.bias.unwrap_or(0))))
             .ok_or_else(|| at.err(format!("{}: the scaled value overflows", f.key)))
     }
@@ -517,6 +540,21 @@ impl Codec<'_> {
             {
                 return Ok(Value::String(n.to_owned()));
             }
+        }
+        if raw == 0 {
+            if let Some(z) = &f.zero_value {
+                return Ok(Value::String(z.clone()));
+            }
+        }
+        if f.scale == Some(Scale::Half) {
+            // the half step: an integer when raw is even, else a number ending in .5
+            if raw % 2 == 0 {
+                return int_value(raw / 2)
+                    .ok_or_else(|| at.err(format!("{}: the value is out of range", f.key)));
+            }
+            return serde_json::Number::from_f64(raw as f64 / 2.0)
+                .map(Value::Number)
+                .ok_or_else(|| at.err(format!("{}: the value is out of range", f.key)));
         }
         let n = self.scaled(f, raw, at)?;
         int_value(n).ok_or_else(|| at.err(format!("{}: the value {n} is out of range", f.key)))
@@ -1203,9 +1241,33 @@ impl Codec<'_> {
                 _ => true,
             }));
         }
+        if f.scale == Some(Scale::Half) {
+            return half_raw(f, v);
+        }
+        if let Some(z) = &f.zero_value {
+            if v.as_str() == Some(z.as_str()) {
+                return Ok(0);
+            }
+            let raw = self.scaled_raw(f, v)?;
+            if raw == 0 {
+                return Err(Error::Document(format!(
+                    "{}: the value 0 is the special value {z:?}",
+                    f.key
+                )));
+            }
+            return Ok(raw);
+        }
+        self.scaled_raw(f, v)
+    }
+
+    /// The stored integer of a number: `(n - bias) / scale`, which must be exact.
+    fn scaled_raw(&self, f: &Field, v: &Value) -> Result<i128> {
         let n = value_int(v)
             .ok_or_else(|| Error::Document(format!("{}: expected an integer, got {v}", f.key)))?;
-        let scale = i128::from(f.scale.unwrap_or(1));
+        let scale = match f.scale {
+            Some(Scale::Int(n)) => i128::from(n),
+            _ => 1,
+        };
         let n = n - i128::from(f.bias.unwrap_or(0));
         if scale != 0 && n % scale != 0 {
             return Err(Error::Document(format!(
@@ -1216,6 +1278,22 @@ impl Codec<'_> {
             )));
         }
         Ok(if scale == 0 { n } else { n / scale })
+    }
+
+    /// An error of a field with a special scale form, located at `off` in the region of its record.
+    fn located(&self, f: &Field, off: usize, e: Error) -> Error {
+        match e {
+            Error::Document(m) if f.zero_value.is_some() || f.scale == Some(Scale::Half) => {
+                let region = self
+                    .spec
+                    .regions
+                    .iter()
+                    .find(|r| r.record.as_deref() == Some(f.record.as_str()))
+                    .map_or(f.record.as_str(), |r| r.key.as_str());
+                Error::parse(off, region, m)
+            }
+            e => e,
+        }
     }
 
     /// The bytes of a BCD value: `(n - bias) / scale` in decimal digits, two per byte.
@@ -1282,9 +1360,10 @@ impl Codec<'_> {
                 "{}: a {ty} field is encoded by encode_fields",
                 f.key
             ))),
-            _ if ty == "flag" || ty == "bits" || int_shape(ty).is_some() => {
-                put_stored_at(f, buf, off, self.to_raw(f, v)?)
-            }
+            _ if ty == "flag" || ty == "bits" || int_shape(ty).is_some() => self
+                .to_raw(f, v)
+                .and_then(|raw| put_stored_at(f, buf, off, raw))
+                .map_err(|e| self.located(f, off, e)),
             other => {
                 let t = self
                     .types

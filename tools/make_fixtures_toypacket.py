@@ -26,6 +26,8 @@ The facts (the same as packs/toypacket/spec/, written down a second time on purp
       body: the image compressed (control byte c: below 0x80 = c+1 literal bytes follow; 0x80 to 0xFE = c-0x80+3
       copies of the next byte; the canonical encoding is greedy with repeats of 3 to 129 bytes and literals of at most
       128), then XORed with the repeating key 5a c3 17 9e 2d.
+    sealed image (.tps): header (8): TPKS, u16be unit, u8 mode, u8 wrapping sum of the first 7 header bytes (declared in
+      the pack's fields dictionary: sum8, a fixed range of 7 bytes, stored outside the range); then the image verbatim.
 
 The radio side (conformance/toypacket/proto/ and gate/), the facts of the made-up packet protocol, written down a
 second time (the pack has them in spec/protocol.json and packs/toypacket/src/proto.rs):
@@ -128,6 +130,12 @@ def literal_only(data):
 
 def xor(data):
     return bytes(b ^ KEY[i % len(KEY)] for i, b in enumerate(data))
+
+
+def sealed_bytes(image, unit, mode, delta=0):
+    """A sealed file: the header with the u8 sum of its first 7 bytes (`delta` spoils it), then the image."""
+    head = b'TPKS' + struct.pack('>HB', unit, mode)
+    return head + bytes([(sum(head) + delta) & 0xFF]) + image
 
 
 def container_suffix():
@@ -716,6 +724,15 @@ def build_fixtures():
                     detect_doc(cdata[name], 'tp_container', None),
                     findings_doc(name, 'tp_container', name, 'none', []))
 
+    sealed = {'sealed_a': ('image_a_basic', 0x1234, 1), 'sealed_b': ('image_b_wide', 0x00FF, 0)}
+    for name, (img, unit, mode) in sealed.items():
+        im, raw = images[img], data[img]
+        blob = sealed_bytes(raw, unit, mode)
+        assert blob[7] == sum(blob[:7]) % 256
+        head = {'magic': 'TPKS', 'unit': unit, 'mode': mode}
+        put_fixture(name, '.tps', blob, image_doc(im, blob, 'tp_sealed', head),
+                    detect_doc(blob, 'tp_sealed', None), findings_doc(name, 'tp_sealed', name, 'none', []))
+
     # ---- check mutants
     def mutant(case, ext, fmt, base, blob, mutation, found):
         files['toypacket/check/' + case + ext] = blob
@@ -774,6 +791,9 @@ def build_fixtures():
            container_bytes(edit(a, 25, b'\x01'), 1),
            'a non-zero byte in the reserved range of the embedded image (offset inside the image)',
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])
+    mutant('bad_sealed_sum', '.tps', 'tp_sealed', 'sealed_a', sealed_bytes(a, 0x1234, 1, 1),
+           'the stored 8-bit sum is one too high',
+           [finding('structure', 'tp_sealed', 7, 'tp_sealed.header', 'sum differs')])
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
     files.update(lookup_cases('toypacket', {

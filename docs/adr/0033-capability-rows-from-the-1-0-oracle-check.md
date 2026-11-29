@@ -1,6 +1,6 @@
 # 0033. Capability rows from the 1.0 oracle check
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-29)
 **Date:** 2026-11-28
 
 ## Context

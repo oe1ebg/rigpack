@@ -18,8 +18,8 @@ static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
 
 /// The packs of the kit: id and the extensions of its byte files.
 const PACKS: [(&str, &[&str]); 2] = [
-    ("toyclone", &["tcimg", "tcx"]),
-    ("toypacket", &["tpimg", "tpc"]),
+    ("toyclone", &["tcimg", "tcx", "tcb"]),
+    ("toypacket", &["tpimg", "tpc", "tps"]),
 ];
 
 fn conformance() -> PathBuf {

@@ -1,4 +1,4 @@
-//! The container items of the spec (fields schema 0.1.6), applied to a file buffer: declared checksums, the
+//! The container items of the spec (fields schema 0.1.9), applied to a file buffer: declared checksums, the
 //! `length_of` fields and the `regenerate` value policy. One generic module, driven by the spec only: a pack holds no
 //! offset, sum or suffix of its own.
 //!
@@ -21,8 +21,8 @@ pub struct ChecksumMismatch {
     pub offset: usize,
     /// Key of the region that holds the field.
     pub region: String,
-    pub stored: u16,
-    pub computed: u16,
+    pub stored: u32,
+    pub computed: u32,
 }
 
 fn declared<'a>(spec: &'a Spec, format: &str) -> Result<&'a [ChecksumDef]> {
@@ -60,14 +60,37 @@ fn placed_region<'a>(
         .find(|r| r.record.as_deref() == Some(record))
 }
 
-/// The u16 wrapping sum of the range of `c` in `buf`, then the bytes of `suffix_hex`. A buffer that is too short for
-/// the range is an error with the offset and the region name.
-pub fn checksum_value(c: &ChecksumDef, buf: &[u8], region: &Region) -> Result<u16> {
-    let end = i64::try_from(buf.len())
-        .ok()
-        .and_then(|n| n.checked_add(c.end))
-        .and_then(|e| usize::try_from(e).ok());
-    let range = end.and_then(|e| buf.get(c.start..e));
+/// The reflected CRC-32 (polynomial 0x04C11DB7, reflected 0xEDB88320, initial value and final XOR all ones) over the
+/// parts in order. Bitwise: the ranges are small and the codec takes no crate for it.
+fn crc32<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> u32 {
+    let mut crc = u32::MAX;
+    for part in parts {
+        for &b in part {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+    }
+    !crc
+}
+
+/// The value of the declared checksum `c` over `buf`: the u8 or u16 wrapping sum, or the CRC-32, of the range bytes and
+/// then the bytes of `suffix_hex`. The range is `[start, start + length)` with `length`, else `start` to the end of the
+/// buffer plus `end`. A buffer that is too short for the range is an error with the offset and the region name.
+pub fn checksum_value(c: &ChecksumDef, buf: &[u8], region: &Region) -> Result<u32> {
+    let range = match c.length {
+        Some(len) => c.start.checked_add(len).and_then(|e| buf.get(c.start..e)),
+        None => i64::try_from(buf.len())
+            .ok()
+            .and_then(|n| n.checked_add(c.end))
+            .and_then(|e| usize::try_from(e).ok())
+            .and_then(|e| buf.get(c.start..e)),
+    };
     let Some(range) = range else {
         return Err(Error::parse(
             c.start,
@@ -84,10 +107,18 @@ pub fn checksum_value(c: &ChecksumDef, buf: &[u8], region: &Region) -> Result<u1
         Some(h) => from_hex(h)
             .ok_or_else(|| Error::Spec(format!("checksum {}: suffix_hex is not hex", c.key)))?,
     };
-    Ok(range
-        .iter()
-        .chain(suffix.iter())
-        .fold(0u16, |a, &b| a.wrapping_add(u16::from(b))))
+    let all = range.iter().chain(suffix.iter());
+    match c.kind.as_str() {
+        "sum8" => Ok(u32::from(all.fold(0u8, |a, &b| a.wrapping_add(b)))),
+        "sum16" => Ok(u32::from(
+            all.fold(0u16, |a, &b| a.wrapping_add(u16::from(b))),
+        )),
+        "crc32" => Ok(crc32([range, suffix.as_slice()])),
+        other => Err(Error::Spec(format!(
+            "checksum {}: unknown kind {other:?}",
+            c.key
+        ))),
+    }
 }
 
 fn field_offset(f: &Field, r: &Region, buf: &[u8]) -> Result<usize> {
@@ -102,13 +133,28 @@ fn field_offset(f: &Field, r: &Region, buf: &[u8]) -> Result<usize> {
     Ok(off)
 }
 
-/// Write every declared checksum of `format` (in `layout`) into its field, with the byte order of the field.
+/// The text of `value` as `digits` hex digits of the declared case.
+fn hex_text(value: u32, digits: usize, upper: bool) -> Vec<u8> {
+    let s = if upper {
+        format!("{value:0digits$X}")
+    } else {
+        format!("{value:0digits$x}")
+    };
+    s.into_bytes()
+}
+
+/// Write every declared checksum of `format` (in `layout`) into its field: with the byte order of an integer field,
+/// or as fixed-width hex text of the declared case.
 pub fn apply_checksums(spec: &Spec, format: &str, layout: &str, buf: &mut [u8]) -> Result<()> {
     for c in declared(spec, format)? {
         let (f, r) = place(spec, format, layout, c)?;
         let off = field_offset(f, r, buf)?;
         let sum = checksum_value(c, buf, r)?;
-        put_stored_at(f, buf, off, i128::from(sum))?;
+        if let Some(upper) = c.hex_upper() {
+            buf[off..off + f.size].copy_from_slice(&hex_text(sum, f.size, upper));
+        } else {
+            put_stored_at(f, buf, off, i128::from(sum))?;
+        }
     }
     Ok(())
 }
@@ -124,10 +170,25 @@ pub fn verify_checksums(
         let (f, r) = place(spec, format, layout, c)?;
         let off = field_offset(f, r, buf)?;
         let computed = checksum_value(c, buf, r)?;
-        let stored = stored_int(f, &buf[off..])?
-            .and_then(|v| u16::try_from(v).ok())
-            .ok_or_else(|| Error::parse(off, &r.key, format!("{}: not a 2-byte value", f.key)))?;
-        if stored != computed {
+        let (stored, equal) = if let Some(upper) = c.hex_upper() {
+            // the text must be exactly the digits of the declared case and width
+            let text = &buf[off..off + f.size];
+            let digits = std::str::from_utf8(text)
+                .ok()
+                .filter(|t| t.bytes().all(|b| b.is_ascii_hexdigit()));
+            let stored = digits
+                .and_then(|t| u32::from_str_radix(t, 16).ok())
+                .unwrap_or(0);
+            (stored, text == hex_text(computed, f.size, upper).as_slice())
+        } else {
+            let stored = stored_int(f, &buf[off..])?
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| {
+                    Error::parse(off, &r.key, format!("{}: not a stored value", f.key))
+                })?;
+            (stored, stored == computed)
+        };
+        if !equal {
             return Ok(Some(ChecksumMismatch {
                 key: c.key.clone(),
                 offset: off,

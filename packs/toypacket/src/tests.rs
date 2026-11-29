@@ -10,7 +10,9 @@ use rigpack_codec::{
 
 use crate::image::{self, residual_mask, skipped_fields};
 use crate::seal::{self, compress, decompress, xor};
-use crate::{tp_codec, tp_spec, TpContainer, TpImage, CONTAINER, IMAGE, TOYPACKET};
+use crate::{
+    tp_codec, tp_spec, TpContainer, TpImage, TpSealed, CONTAINER, IMAGE, SEALED, TOYPACKET,
+};
 
 static KIT: Kit = Kit::new(&[&TOYPACKET]);
 
@@ -77,9 +79,9 @@ fn the_pack_is_valid_and_describes_itself() {
     KIT.validate().unwrap();
     assert_eq!(TOYPACKET.id(), "toypacket");
     assert!(TOYPACKET.display_name().contains("synthetic"));
-    assert_eq!(TOYPACKET.formats().len(), 2);
+    assert_eq!(TOYPACKET.formats().len(), 3);
     assert!(TOYPACKET.field_types().is_empty());
-    assert_eq!(TOYPACKET.check_rules().len(), 3);
+    assert_eq!(TOYPACKET.check_rules().len(), 4);
     assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));
 }
 
@@ -504,6 +506,101 @@ fn a_damaged_container_is_an_error_with_an_offset_and_a_region_and_never_a_panic
     assert!(TpContainer
         .parse(TpContainer.detect(&junk).unwrap(), &junk)
         .is_err());
+}
+
+// ------------------------------------------------------------------------------------ the sealed image (F30)
+
+fn options_of(parsed: &Parsed) -> ImportOptions {
+    ImportOptions {
+        secrets: SecretsSource::Original(parsed.secrets()),
+        ..ImportOptions::default()
+    }
+}
+
+fn sealed_of(image: &[u8], unit: u64, mode: u64) -> Vec<u8> {
+    let container = json!({"magic": "TPKS", "unit": unit, "mode": mode});
+    seal::seal_image(&tp_codec(), &container, image).unwrap()
+}
+
+#[test]
+fn the_sealed_header_sum_is_the_u8_sum_of_its_declared_range() {
+    let image = image_of(16, 20);
+    let bytes = sealed_of(&image, 0x1234, 1);
+    let decl = &tp_spec().format(SEALED).unwrap().checksums[0];
+    assert_eq!((decl.kind.as_str(), decl.length), ("sum8", Some(7)));
+    let sum = bytes[..7].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    assert_eq!(bytes[7], sum);
+    assert_eq!(&bytes[8..], image.as_slice());
+    // a larger sum wraps around 255
+    let big = sealed_of(&image, 0xFFFF, 0xFF);
+    assert_eq!(big[7], big[..7].iter().fold(0u8, |a, &b| a.wrapping_add(b)));
+    assert!(big[..7].iter().map(|&b| u32::from(b)).sum::<u32>() > 255);
+    assert!(findings(&bytes).is_empty());
+}
+
+#[test]
+fn a_sealed_file_parses_and_builds_byte_for_byte_and_a_header_edit_gets_a_new_sum() {
+    let bytes = sealed_of(&image_of(16, 20), 0x1234, 1);
+    let parsed = KIT.parse(&bytes).unwrap();
+    assert_eq!(parsed.detected().format, SEALED);
+    assert_eq!(KIT.build(&parsed).unwrap(), bytes);
+    let d = plain(&parsed);
+    assert_eq!(
+        d["container"],
+        json!({"magic": "TPKS", "unit": 0x1234, "mode": 1})
+    );
+    // the lossless document is the same bytes after an import
+    let doc = lossless(&parsed);
+    let again = KIT.import(&doc, &options_of(&parsed)).unwrap();
+    assert_eq!(again, bytes);
+    // an edit inside the header range: the build writes the sum that verifies
+    let mut doc = lossless(&parsed);
+    doc["container"]["unit"] = json!(0x4321);
+    let edited = KIT.import(&doc, &options_of(&parsed)).unwrap();
+    assert_ne!(edited, bytes);
+    assert_eq!(&edited[4..6], &[0x43, 0x21]);
+    let views = KIT.views(&parsed).unwrap();
+    assert_eq!(
+        (
+            views[0].format.as_str(),
+            views[1].format.as_str(),
+            views[1].base
+        ),
+        (SEALED, IMAGE, 8)
+    );
+    assert!(seal::unseal_image(tp_spec(), &edited).is_ok());
+    assert!(findings(&edited).is_empty());
+}
+
+#[test]
+fn a_sealed_file_with_a_wrong_sum_is_refused_with_the_offset_and_the_region() {
+    let bytes = sealed_of(&image_of(16, 20), 7, 2);
+    let bad = edit(&bytes, 7, &[bytes[7] ^ 0xFF]);
+    let e = seal::unseal_image(tp_spec(), &bad).unwrap_err();
+    let l = e.location().unwrap();
+    assert_eq!((l.offset, l.region.as_str()), (7, "tp_sealed.header"));
+    assert!(KIT.parse(&bad).is_err());
+    // the check reports a structure finding at the stored sum
+    assert_eq!(
+        findings(&bad),
+        vec![("structure".to_owned(), "tp_sealed".to_owned(), Some(7))]
+    );
+    // a file that ends inside the header
+    assert!(seal::unseal_image(tp_spec(), &bytes[..5]).is_err());
+}
+
+#[test]
+fn only_the_sealed_format_detects_a_sealed_file() {
+    let image = image_of(16, 20);
+    let bytes = sealed_of(&image, 3, 0);
+    assert!(TpSealed.detect(&bytes).is_some());
+    assert!(TpImage.detect(&bytes).is_none() && TpContainer.detect(&bytes).is_none());
+    assert!(TpSealed.detect(&image).is_none());
+    assert!(TpSealed.detect(&container_of(&image, 1)).is_none());
+    assert!(TpSealed.detect(&bytes[..bytes.len() - 1]).is_none());
+    assert!(TpSealed.detect(&bytes[..8]).is_none());
+    assert!(TpSealed.identify_loose(&bytes[..6]));
+    assert_eq!(KIT.detect(&bytes).unwrap().1.key(), SEALED);
 }
 
 // ------------------------------------------------------------------------------------ detection

@@ -81,6 +81,14 @@
    "sha256": "ce2a3720674d7d44b50bac03880bc555646bb7c4a7575965fc24b39eec863aa1",
    "size": 3334
   },
+  "toyclone/check/bad_banner_crc.findings.json": {
+   "sha256": "8aff21dbcf3d52cc4a1c70d0220085bc49c542c601aa7586435b242ae6676bf2",
+   "size": 371
+  },
+  "toyclone/check/bad_banner_crc.tcb": {
+   "sha256": "abb9e7e06c3c94719fe33c4a43766785075a966b322f6613d372fda310b76c40",
+   "size": 1748
+  },
   "toyclone/check/bad_checksum.findings.json": {
    "sha256": "490d146735446e29af026126a6379d42642f23de149da1dda162586d2ebf02e3",
    "size": 371
@@ -536,6 +544,54 @@
   "toyclone/edits/slot_move_skip.tcimg": {
    "sha256": "8d4b8d87f61f4c5aa7f1fe31b9061131834a6184011a8f728c9d303ac6a0b246",
    "size": 1734
+  },
+  "toyclone/files/banner_a.detect.json": {
+   "sha256": "661e215ea23c3c6c9e322e5b114a67aeff454037efa5e4a333b6bd7ea7ea742c",
+   "size": 144
+  },
+  "toyclone/files/banner_a.findings.json": {
+   "sha256": "7175fb9098c5e0b14dbdeb199937cc62174956a0401774044463e6561c1317cb",
+   "size": 153
+  },
+  "toyclone/files/banner_a.lossless.json": {
+   "sha256": "cde0f7671ea091db934bd7760e6675d89019a1fcd373dafa5a7d1ef961c381d5",
+   "size": 21765
+  },
+  "toyclone/files/banner_a.plain.json": {
+   "sha256": "9c01e83bb3a332391df42b1f1d18e7be999f32466b4bed760568dc2c42f69c81",
+   "size": 21282
+  },
+  "toyclone/files/banner_a.secrets.json": {
+   "sha256": "b999a8127f08d2b224b4750d88d2914aae41130251965dcb3df26ec7c159cc96",
+   "size": 223
+  },
+  "toyclone/files/banner_a.tcb": {
+   "sha256": "2853d10bba191f5d239713652a92a41467d956316be0adc0e74bdba47e2dfa1d",
+   "size": 1748
+  },
+  "toyclone/files/banner_b.detect.json": {
+   "sha256": "31729dc7467fa182ead285446ca3dbf093e599fba30edb363eba2ef1bf1d566a",
+   "size": 144
+  },
+  "toyclone/files/banner_b.findings.json": {
+   "sha256": "58e6bd4515f20c629239ff87779f91b39f4d0705cfd5638f9f59590d7b596503",
+   "size": 153
+  },
+  "toyclone/files/banner_b.lossless.json": {
+   "sha256": "f5a74a774014295afc50686e71879d38caacda7146a8d611d563187f5d9d5a47",
+   "size": 30548
+  },
+  "toyclone/files/banner_b.plain.json": {
+   "sha256": "6c4c489b398fe7dbfdcf5221d18c764ffe350a4063ad5ed96d66e0eef596f6ed",
+   "size": 29797
+  },
+  "toyclone/files/banner_b.secrets.json": {
+   "sha256": "d48b1f60932acd766fb2c8104ff70957905088f967f0b17ecdaf93543789d264",
+   "size": 220
+  },
+  "toyclone/files/banner_b.tcb": {
+   "sha256": "752a1ac1afd5b9acb116264454aef7761b96839b06acf24fe82d28a20fa960a8",
+   "size": 3348
   },
   "toyclone/files/container_a.detect.json": {
    "sha256": "18afab8ee90954620c997d1a2cfe9aeb4c9aa9ca85fd6359f819fefab44d76e9",
@@ -1022,8 +1078,8 @@
    "size": 347
   },
   "toyclone/lookup/search_limit_clamp.json": {
-   "sha256": "1a3c405eb0060ad8bf12c3829ae24e3187b984bc6d480ad5e9e66aa815a7c907",
-   "size": 15268
+   "sha256": "7c281d658719d37db8ecd2fa57446c9427f83eed39c1cfb681990a9089821d90",
+   "size": 16168
   },
   "toyclone/lookup/search_no_words.json": {
    "sha256": "93e45db12237a8f8adc5ade325ba46cc9f0d375902ebc6eebcce8a0e93dbbb87",
@@ -1038,7 +1094,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "0a9f401737416d7ce2ebd7482948d76c678bd5e789263f6d5ce70e69bb330b0a",
+   "sha256": "e379c96d85688972fea0d2e9afefaeec36e27c49e93335f06d7b5b08eeb4a26b",
    "size": 1779
   },
   "toyclone/normalisation/step_above.json": {
@@ -1560,6 +1616,14 @@
   "toypacket/check/bad_checksum.tpc": {
    "sha256": "177b74472772489eeeb95416646801a6362eb410b5631c07eb922480ebf42729",
    "size": 177
+  },
+  "toypacket/check/bad_sealed_sum.findings.json": {
+   "sha256": "0510e5399c7a47baed2f908a53aa141fd2898c1a5a1d10a69686d918e596640a",
+   "size": 350
+  },
+  "toypacket/check/bad_sealed_sum.tps": {
+   "sha256": "5a8b7d8e400ca15c44d7492be0308801913ccb5e277e84713f8452ab857566f4",
+   "size": 180
   },
   "toypacket/check/bad_stream.findings.json": {
    "sha256": "31dae1f270417ec72ad3aae47db555c4dd5b010bdc72096165321a59d56447c9",
@@ -2193,6 +2257,54 @@
    "sha256": "d6d8cb51b2e8ee7f82ab6d0e48c4250c35d4fd155f3c5c11c85e274d13c09d7b",
    "size": 164
   },
+  "toypacket/files/sealed_a.detect.json": {
+   "sha256": "9fb79ab756e0fd67523f302606d5dc330d6da4ac6f1e5e68ad8795e09a0e1c2d",
+   "size": 139
+  },
+  "toypacket/files/sealed_a.findings.json": {
+   "sha256": "3ae992414bd41c26c480fbb2878199e524b5967072584feeab9b134b109462ee",
+   "size": 153
+  },
+  "toypacket/files/sealed_a.lossless.json": {
+   "sha256": "360d4f276b9fe9bede54fa46892bd9856c4b043bc4643d8b5f8fa4d098324a43",
+   "size": 1431
+  },
+  "toypacket/files/sealed_a.plain.json": {
+   "sha256": "360d4f276b9fe9bede54fa46892bd9856c4b043bc4643d8b5f8fa4d098324a43",
+   "size": 1431
+  },
+  "toypacket/files/sealed_a.secrets.json": {
+   "sha256": "76c28a9f2fdba7a490d5a5380c785a515d438ed88462bc09acba73acd434d94e",
+   "size": 216
+  },
+  "toypacket/files/sealed_a.tps": {
+   "sha256": "f25847d4e3a6bb5a5759d739655d93a4e252a92aa9eec0d2e6a37124f7c89c80",
+   "size": 180
+  },
+  "toypacket/files/sealed_b.detect.json": {
+   "sha256": "2e17180444634bb655c0049f45f4a7a90c1413aac34018538e9b69ba6b2be214",
+   "size": 139
+  },
+  "toypacket/files/sealed_b.findings.json": {
+   "sha256": "92ab226123751dd8693f260f2b81400a45126a4d520a78498b8dcb7e7c03cca4",
+   "size": 153
+  },
+  "toypacket/files/sealed_b.lossless.json": {
+   "sha256": "df8d905401c77d46525ea80b221c8f8380bcd658d54e45c1f80f74e993c5d8ca",
+   "size": 1392
+  },
+  "toypacket/files/sealed_b.plain.json": {
+   "sha256": "79a59491caafa49f5a599f7de9ce30f4bc3a78776654b88e76ede7ac05139467",
+   "size": 1198
+  },
+  "toypacket/files/sealed_b.secrets.json": {
+   "sha256": "4ec98675b8dc876d0d2acd1f82028321d90a4592c14c555c7a89438debe4340d",
+   "size": 216
+  },
+  "toypacket/files/sealed_b.tps": {
+   "sha256": "27316912e0cacae205a8193c7cee676e8d0bfc555ab400b6071f670603dbd1ae",
+   "size": 160
+  },
   "toypacket/gate/corpus.json": {
    "sha256": "e5fcfa8a9566b6807b518215bd63b2a768700a6f0144e63660aa437c2ceeaa60",
    "size": 367995
@@ -2258,8 +2370,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "a5b493dd21750e7c70d7dd28d61fcdedf09b3c5fa825a49295a628c23b9d0ccb",
-   "size": 13217
+   "sha256": "19950409655567b16d308575d848a75ef6666687f6dd449a5afd5b90ff03948c",
+   "size": 13761
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -2274,7 +2386,7 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "d73a48cdd8bb05e0b7ed20d44ece86833148a3199235dedfdab9a3c57c316d6c",
+   "sha256": "59025e52d30fc9f36f76e79dde49287dfc49358d161fe634ad880407eaa320a5",
    "size": 1782
   },
   "toypacket/ports/link_settings_unknown_pack.json": {

@@ -33,8 +33,9 @@ mod rules;
 
 pub use digits::TcDigits;
 pub use formats::{
-    container_sum, image_base, layout_of, resolve_layout, TcContainer, TcImage, CONTAINER,
-    CONTAINER_STATE_AT, IMAGE, STATE_RADIO_READ,
+    banner_image_base, container_sum, image_base, layout_of, resolve_layout, TcBanner,
+    TcBannerRule, TcContainer, TcImage, BANNER, CONTAINER, CONTAINER_STATE_AT, IMAGE,
+    STATE_RADIO_READ,
 };
 pub use rules::{TcAccounting, TcBitmap, TcChecksum, TcCopy, TcLoadLength};
 
@@ -65,13 +66,14 @@ pub fn toyclone_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 1] = [&TcDigits];
-static FORMATS: [&dyn Format; 2] = [&TcImage, &TcContainer];
-static RULES: [&dyn CheckRule; 5] = [
+static FORMATS: [&dyn Format; 3] = [&TcImage, &TcContainer, &TcBanner];
+static RULES: [&dyn CheckRule; 6] = [
     &TcAccounting,
     &TcCopy,
     &TcChecksum,
     &TcLoadLength,
     &TcBitmap,
+    &TcBannerRule,
 ];
 
 /// The codec of the pack: its spec and its field type.

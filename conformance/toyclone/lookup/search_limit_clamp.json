@@ -68,6 +68,18 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "A half-step value: the document shows raw / 2.",
+     "key": "tc.banner_values.trim",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "A zero-special value: raw 0 is the text off, any other raw value is raw * 10.",
+     "key": "tc.banner_values.hold",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The raw image of the made-up TC-1: header, bitmaps, settings (twice), 100 channel slots.",
      "key": "tc_image",
      "section": "formats"
@@ -76,6 +88,12 @@
      "dictionary": "toyclone/fields",
      "doc": "Header with magic TOYC, a blob, the embedded image and a u16 sum checksum.",
      "key": "tc_container",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "A text banner with a CRC-32 in 8 upper-case hex digits, a record with two scaled values, then the image verbatim.",
+     "key": "tc_banner",
      "section": "formats"
     },
     {
@@ -112,6 +130,18 @@
      "dictionary": "toyclone/fields",
      "doc": "The tc_image bytes.",
      "key": "tc_container.image_b",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The tc_image bytes.",
+     "key": "tc_banner.image",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The tc_image bytes.",
+     "key": "tc_banner.image_b",
      "section": "regions"
     },
     {
@@ -463,8 +493,8 @@
      "section": "rules"
     }
    ],
-   "shown": 74,
-   "total": 74
+   "shown": 79,
+   "total": 79
   }
  },
  "name": "search_limit_clamp",

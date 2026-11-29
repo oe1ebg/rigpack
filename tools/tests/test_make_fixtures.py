@@ -140,6 +140,23 @@ def test_the_blob_is_b64z_in_the_lossless_container_document(files):
     assert [e['offset'] for e in doc['unknown_hex']] == sorted(e['offset'] for e in doc['unknown_hex'])
 
 
+def test_the_banner_text_is_the_crc32_of_the_range_and_the_declared_suffix(files):
+    banners = {p: d for p, d in files.items() if p.startswith('toyclone/files/') and p.endswith('.tcb')}
+    assert len(banners) >= 2
+    seen = set()
+    for p, data in banners.items():
+        crc = zlib.crc32(data[12:] + mf.banner_suffix())
+        assert data[:4] == b'TCBN' and data[4:12] == ('%08X' % crc).encode('ascii'), p
+        trim, hold = struct.unpack('<bB', data[12:14])
+        plain = json.loads(files[p.replace('.tcb', '.plain.json')])['banner']
+        assert plain['trim'] == trim / 2 and plain['hold'] == ('off' if hold == 0 else hold * 10), p
+        seen.add((trim < 0 and trim % 2 != 0, trim > 0 and trim % 2 == 0, hold == 0, hold != 0))
+    assert any(a for a, _, _, _ in seen) and any(b for _, b, _, _ in seen)
+    assert any(c for _, _, c, _ in seen) and any(d for _, _, _, d in seen)
+    found = json.loads(files['toyclone/check/bad_banner_crc.findings.json'])['findings']
+    assert [(f['code'], f['offset'], f['region']) for f in found] == [('structure', 4, 'tc_banner.banner')]
+
+
 def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
     for p, data in files.items():
         if not p.startswith('toyclone/check/') or p.endswith('.json'):
@@ -147,7 +164,7 @@ def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
         meta = json.loads(files[p.rsplit('.', 1)[0] + '.findings.json'])
         assert meta['findings'], p
         base = meta['base']
-        ext = '.tcx' if meta['format'] == 'tc_container' else '.tcimg'
+        ext = {'tc_container': '.tcx', 'tc_banner': '.tcb'}.get(meta['format'], '.tcimg')
         assert data != files['toyclone/files/' + base + ext], p
         offs = [f['offset'] for f in meta['findings']]
         assert offs == sorted(offs), p

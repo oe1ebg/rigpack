@@ -1277,12 +1277,17 @@ fn the_schema_refuses_bad_container_shapes() {
     for (what, edit) in [
         (
             "kind",
-            (|f: &mut Value| f["formats"][0]["checksums"][0]["kind"] = json!("crc32"))
+            (|f: &mut Value| f["formats"][0]["checksums"][0]["kind"] = json!("crc16"))
                 as fn(&mut Value),
         ),
-        ("suffix_hex", |f| {
-            f["formats"][0]["checksums"][0]["suffix_hex"] = json!("a5a")
+        ("stored_as", |f| {
+            f["formats"][0]["checksums"][0]["stored_as"] = json!("hex")
         }),
+        ("length", |f| {
+            f["formats"][0]["checksums"][0]["length"] = json!(0)
+        }),
+        ("scale", |f| f["fields"][3]["scale"] = json!(0.25)),
+        ("zero_value", |f| f["fields"][3]["zero_value"] = json!(3)),
         ("end", |f| f["formats"][0]["checksums"][0]["end"] = json!(2)),
         ("value_policy", |f| {
             f["fields"][1]["value_policy"] = json!("increment")
@@ -1672,4 +1677,248 @@ fn the_loader_refuses_a_bad_firmware_range() {
         f["formats"][0]["layouts"][2]["firmware"] = json!({"from": "1.0"});
     };
     assert!(err(build(split(any))).contains("overlapping"));
+}
+
+// ---------------------------------------------------------------------------------------------- checksums and scales (0.1.9)
+
+/// The demo spec at schema 0.1.9 with the sum16 checksum of `container_files` and a second format `other` of 24 bytes
+/// whose first 12 bytes are a record with one text field of `size` bytes (and the rest unknown), for the hex storage.
+fn new_forms(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    container_files(|f| {
+        f["schema_version"] = json!("0.1.9");
+        f["formats"].as_array_mut().unwrap().push(marks(json!({
+            "key": "other", "name": "Other", "radio": "Demo", "layouts": [{"name": "o", "size": 24}]})));
+        f["regions"].as_array_mut().unwrap().extend([
+            marks(json!({"key": "other.rec", "format": "other", "layouts": ["o"], "offset": 0, "size": 12,
+                "kind": "structure", "name": "Rec", "record": "demo.txt"})),
+            marks(json!({"key": "other.body", "format": "other", "layouts": ["o"], "offset": 12, "size": 12,
+                "kind": "unknown", "name": "Body"})),
+        ]);
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(marks(json!({"key": "demo.txt", "name": "Txt", "size": 12})));
+        f["fields"].as_array_mut().unwrap().extend([
+            marks(
+                json!({"key": "demo.txt.t", "record": "demo.txt", "offset": 0, "size": 8,
+                "type": "ascii", "kind": "decoded", "doc_key": "t"}),
+            ),
+            marks(
+                json!({"key": "demo.txt.rest", "record": "demo.txt", "offset": 8, "size": 4,
+                "type": "bytes", "kind": "unknown"}),
+            ),
+        ]);
+        f["formats"][1]["checksums"] = json!([marks(json!({
+            "key": "text", "kind": "crc32", "field": "demo.txt.t", "start": 12, "stored_as": "hex_upper",
+            "suffix_hex": "a55a"}))]);
+        edit(f);
+    })
+}
+
+#[test]
+fn the_new_checksum_and_scale_forms_load_and_are_read_back() {
+    let s = build(new_forms(|f| {
+        f["formats"][0]["checksums"] = json!([marks(json!({
+            "key": "s8", "kind": "sum8", "field": "demo.head.count", "start": 4, "length": 8}))]);
+        f["fields"][0].as_object_mut().unwrap().remove("enum");
+        f["fields"][3]["type"] = json!("s8");
+        f["fields"][3]["scale"] = json!(0.5);
+        f["fields"][0]["scale"] = json!(10);
+        f["fields"][0]["zero_value"] = json!("off");
+    }))
+    .expect("loads");
+    let c = &s.format("demo_image").unwrap().checksums;
+    assert_eq!(
+        (c[0].kind.as_str(), c[0].length, c[0].end),
+        ("sum8", Some(8), 0)
+    );
+    assert_eq!(c[0].hex_upper(), None);
+    let t = &s.format("other").unwrap().checksums[0];
+    assert_eq!(
+        (t.hex_upper(), t.value_width(), t.stored_as.as_deref()),
+        (Some(true), Some(4), Some("hex_upper"))
+    );
+    assert_eq!(
+        s.field("demo.head.count").unwrap().scale,
+        Some(crate::Scale::Half)
+    );
+    let m = s.field("demo.head.magic").unwrap();
+    assert_eq!(
+        (m.scale, m.zero_value.as_deref()),
+        (Some(crate::Scale::Int(10)), Some("off"))
+    );
+}
+
+#[test]
+fn a_bad_new_checksum_is_refused_and_names_the_format_and_the_checksum() {
+    type Edit = fn(&mut Value);
+    let cases: [(&str, Edit, &str); 11] = [
+        (
+            "sum8 in a 2-byte field",
+            |f| f["formats"][0]["checksums"][0]["kind"] = json!("sum8"),
+            "exactly 1 bytes",
+        ),
+        (
+            "crc32 in a 2-byte field",
+            |f| f["formats"][0]["checksums"][0]["kind"] = json!("crc32"),
+            "exactly 4 bytes",
+        ),
+        (
+            "hex crc32 in 6 ascii bytes",
+            |f| f["fields"][5]["size"] = json!(6),
+            "exactly 8 bytes",
+        ),
+        (
+            "hex in a field that is not ascii",
+            |f| f["fields"][5]["type"] = json!("u64le"),
+            "ascii field",
+        ),
+        (
+            "length with end",
+            |f| f["formats"][0]["checksums"][0]["length"] = json!(4),
+            "length together with end",
+        ),
+        (
+            "length beyond the layout",
+            |f| {
+                f["formats"][0]["checksums"][0]["end"] = json!(0);
+                f["formats"][0]["checksums"][0]["length"] = json!(13);
+            },
+            "reach beyond",
+        ),
+        (
+            "stored field inside the range",
+            |f| {
+                f["formats"][0]["checksums"][0] = marks(json!({
+                "key": "sum", "kind": "sum8", "field": "demo.head.count", "start": 0, "length": 8}));
+            },
+            "inside the range",
+        ),
+        (
+            "odd suffix on crc32",
+            |f| {
+                f["formats"][1]["checksums"][0]["suffix_hex"] = json!("a5a");
+            },
+            "suffix_hex",
+        ),
+        (
+            "empty suffix",
+            |f| {
+                f["formats"][1]["checksums"][0]["suffix_hex"] = json!("");
+            },
+            "suffix_hex",
+        ),
+        (
+            "odd suffix on sum16",
+            |f| {
+                f["formats"][0]["checksums"][0]["suffix_hex"] = json!("a5a");
+            },
+            "suffix_hex",
+        ),
+        (
+            "non-hex suffix",
+            |f| {
+                f["formats"][1]["checksums"][0]["suffix_hex"] = json!("zz");
+            },
+            "suffix_hex",
+        ),
+    ];
+    for (what, edit, text) in cases {
+        let m = err(build(new_forms(edit)));
+        assert!(m.contains(text), "{what}: {m}");
+        assert!(
+            m.contains("format ") && m.contains("checksum "),
+            "{what}: {m}"
+        );
+    }
+}
+
+#[test]
+fn a_bad_scale_form_is_refused_and_names_the_field() {
+    type Edit = fn(&mut Value);
+    // fields[4] is demo.item.v (u16le, in the record demo.item of 2 bytes); the record grows with the type
+    let cases: [(&str, Edit, &str); 9] = [
+        ("scale 0", |f| f["fields"][4]["scale"] = json!(0), "scale 0"),
+        (
+            "half on u8",
+            |f| {
+                f["fields"][3]["scale"] = json!(0.5);
+            },
+            "signed integer",
+        ),
+        (
+            "half on s64le",
+            |f| {
+                f["records"][1]["size"] = json!(8);
+                f["fields"][4]["size"] = json!(8);
+                f["fields"][4]["type"] = json!("s64le");
+                f["fields"][4]["scale"] = json!(0.5);
+            },
+            "at most 4 bytes",
+        ),
+        (
+            "half on bcd",
+            |f| {
+                f["fields"][4]["type"] = json!("bcd_le");
+                f["fields"][4]["scale"] = json!(0.5);
+            },
+            "signed integer",
+        ),
+        (
+            "half with bias",
+            |f| {
+                f["fields"][4]["type"] = json!("s16le");
+                f["fields"][4]["scale"] = json!(0.5);
+                f["fields"][4]["bias"] = json!(1);
+            },
+            "bias, enum or zero_value",
+        ),
+        (
+            "zero_value with half",
+            |f| {
+                f["fields"][4]["type"] = json!("s16le");
+                f["fields"][4]["scale"] = json!(0.5);
+                f["fields"][4]["zero_value"] = json!("off");
+            },
+            "bias, enum or zero_value",
+        ),
+        (
+            "zero_value with bias",
+            |f| {
+                f["fields"][4]["zero_value"] = json!("off");
+                f["fields"][4]["bias"] = json!(2);
+            },
+            "zero_value together with bias or enum",
+        ),
+        (
+            "zero_value with enum",
+            |f| {
+                f["fields"][0]["zero_value"] = json!("off");
+            },
+            "zero_value together with bias or enum",
+        ),
+        (
+            "zero_value on ascii",
+            |f| {
+                f["fields"][4]["type"] = json!("ascii");
+                f["fields"][4]["zero_value"] = json!("off");
+            },
+            "zero_value needs an integer type",
+        ),
+    ];
+    for (what, edit, text) in cases {
+        let m = err(build(container_files(|f| {
+            f["schema_version"] = json!("0.1.9");
+            edit(f);
+        })));
+        assert!(m.contains(text), "{what}: {m}");
+        let key = if what.contains("enum") {
+            "demo.head.magic"
+        } else if what == "half on u8" {
+            "demo.head.count"
+        } else {
+            "demo.item.v"
+        };
+        assert!(m.contains(&format!("field {key}")), "{what}: {m}");
+    }
 }

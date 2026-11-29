@@ -145,9 +145,10 @@ fn yes() -> bool {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChecksumDef {
     pub key: String,
-    /// `sum16`: the u16 wrapping sum of the bytes.
+    /// `sum8`, `sum16` (wrapping sums) or `crc32` (the reflected CRC-32).
     pub kind: String,
-    /// Key of the 2-byte integer field that stores the sum.
+    /// Key of the field that stores the value: an integer field of the width of the kind, or an `ascii` field of
+    /// twice that width with hex storage.
     pub field: String,
     /// File offset of the first summed byte.
     pub start: usize,
@@ -157,6 +158,58 @@ pub struct ChecksumDef {
     /// Constant bytes added to the sum after the range; not stored in the file.
     #[serde(default)]
     pub suffix_hex: Option<String>,
+    /// A fixed range `[start, start + length)` instead of `end` (schema 0.1.9).
+    #[serde(default)]
+    pub length: Option<usize>,
+    /// `integer` (also when absent), `hex_upper` or `hex_lower` (schema 0.1.9).
+    #[serde(default)]
+    pub stored_as: Option<String>,
+}
+
+impl ChecksumDef {
+    /// The case of the hex text when the value is stored as text: `Some(true)` upper, `Some(false)` lower, `None` for
+    /// integer storage.
+    pub fn hex_upper(&self) -> Option<bool> {
+        match self.stored_as.as_deref() {
+            Some("hex_upper") => Some(true),
+            Some("hex_lower") => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The width in bytes of the value of the kind (1, 2 or 4), `None` for an unknown kind.
+    pub fn value_width(&self) -> Option<usize> {
+        match self.kind.as_str() {
+            "sum8" => Some(1),
+            "sum16" => Some(2),
+            "crc32" => Some(4),
+            _ => None,
+        }
+    }
+}
+
+/// The `scale` of a field (schema 0.1.9): a non-zero integer, or the half step 0.5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    /// document value = raw * n (the loader refuses 0).
+    Int(i64),
+    /// document value = raw / 2.
+    Half,
+}
+
+impl<'de> Deserialize<'de> for Scale {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        if let Some(n) = v.as_i64() {
+            return Ok(Scale::Int(n));
+        }
+        if v.as_f64() == Some(0.5) {
+            return Ok(Scale::Half);
+        }
+        Err(serde::de::Error::custom(format!(
+            "scale {v} is neither an integer nor 0.5"
+        )))
+    }
 }
 
 /// An entry of `formats`. (The codec has a `Format` trait; this is the data side.)
@@ -393,9 +446,12 @@ pub struct Field {
     pub unit: Option<String>,
     /// document value = raw * scale + bias
     #[serde(default)]
-    pub scale: Option<i64>,
+    pub scale: Option<Scale>,
     #[serde(default)]
     pub bias: Option<i64>,
+    /// The document value that a raw 0 stands for (schema 0.1.9).
+    #[serde(default)]
+    pub zero_value: Option<String>,
     #[serde(default)]
     pub range: Option<Value>,
     #[serde(default)]

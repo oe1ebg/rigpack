@@ -30,7 +30,7 @@ fn root() -> PathBuf {
 }
 
 /// The extensions of toyclone's byte files.
-const EXTS: &[&str] = &["tcimg", "tcx"];
+const EXTS: &[&str] = &["tcimg", "tcx", "tcb"];
 
 /// Every generic conformance check over `conformance/toyclone/`, through the shared runner.
 #[test]
@@ -44,6 +44,75 @@ fn the_shared_runner_passes_over_every_toyclone_fixture() {
         s.normalisation
     );
     assert!(s.manifest > 100, "{} manifest entries", s.manifest);
+}
+
+/// WP1 (capability rows F30 and F36): the banner text of every banner fixture is the upper-case CRC-32 of the declared
+/// range followed by the declared suffix (computed here with its own CRC), the half-step value is a multiple of 0.5
+/// and the zero-special value is the declared text at raw 0 and raw x 10 otherwise. The fixtures together hold a
+/// negative odd and a positive even half step, and the zero-special field at raw 0 and at a non-zero raw value.
+#[test]
+fn the_banner_crc_and_the_scaled_values_hold_over_the_banner_fixtures() {
+    let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.files >= 5 && s.documents > 0 && s.mutants > 0, "{s:?}");
+    let decl = &toyclone_spec().format("tc_banner").unwrap().checksums[0];
+    assert_eq!((decl.kind.as_str(), decl.start), ("crc32", 12));
+    let suffix =
+        rigpack_codec::format::walker::from_hex(decl.suffix_hex.as_deref().unwrap()).unwrap();
+    assert!(!suffix.is_empty());
+    let crc = |parts: &[&[u8]]| {
+        let mut c = u32::MAX;
+        for &b in parts.iter().flat_map(|p| p.iter()) {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1));
+            }
+        }
+        !c
+    };
+    let (mut odd_negative, mut even_positive, mut zero_special, mut non_zero) =
+        (false, false, false, false);
+    let mut seen = 0;
+    for (_, path) in fixtures(&root().join("files"), &["tcb"]) {
+        let bytes = fs::read(&path).unwrap();
+        let want = format!("{:08X}", crc(&[&bytes[12..], &suffix]));
+        assert_eq!(&bytes[4..12], want.as_bytes(), "{path:?}");
+        let parsed = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{path:?}");
+        let banner = export(&parsed, ExportMode::Plain)["banner"].clone();
+        let (trim_raw, hold_raw) = (i64::from(bytes[12] as i8), i64::from(bytes[13]));
+        assert_eq!(
+            banner["trim"].as_f64().unwrap(),
+            trim_raw as f64 / 2.0,
+            "{path:?}"
+        );
+        if hold_raw == 0 {
+            assert_eq!(banner["hold"], "off", "{path:?}");
+        } else {
+            assert_eq!(banner["hold"], hold_raw * 10, "{path:?}");
+        }
+        odd_negative |= trim_raw < 0 && trim_raw % 2 != 0;
+        even_positive |= trim_raw > 0 && trim_raw % 2 == 0;
+        zero_special |= hold_raw == 0;
+        non_zero |= hold_raw != 0;
+        // a changed scaled value: the build writes a banner text that verifies
+        let mut doc = export(&parsed, ExportMode::Lossless);
+        doc["banner"]["trim"] = json!(-0.5);
+        doc["banner"]["hold"] = json!("off");
+        let edited = import_with(&KIT, &doc, SecretsSource::Original(parsed.secrets())).unwrap();
+        assert_eq!((edited[12] as i8, edited[13]), (-1, 0));
+        assert_eq!(
+            &edited[4..12],
+            format!("{:08X}", crc(&[&edited[12..], &suffix])).as_bytes()
+        );
+        seen += 1;
+    }
+    assert!(seen >= 2, "{seen} banner fixtures");
+    assert!(odd_negative && even_positive && zero_special && non_zero);
+    // one changed banner digit is a parse error at the banner text
+    let bad = fs::read(root().join("check/bad_banner_crc.tcb")).unwrap();
+    let l = KIT.parse(&bad).unwrap_err();
+    let l = l.location().unwrap();
+    assert_eq!((l.offset, l.region.as_str()), (4, "tc_banner.banner"));
 }
 
 /// The results of every toyclone fixture (detect, info, regions, dump, diff) follow their kit schemas, through the

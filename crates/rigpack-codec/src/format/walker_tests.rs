@@ -120,6 +120,93 @@ fn scale_and_bias() {
     assert_eq!(val(&huge, &[0xFF; 8]), json!(u64::MAX));
 }
 
+/// The refusal of a value of a field with a half step or a zero-special value: it names the field key, the absolute
+/// offset of the field and the region (here the record of the field, which the test spec does not place).
+fn refused(f: &Field, v: Value, base: usize) -> String {
+    let mut b = vec![0u8; base + 4];
+    let e = demo_codec()
+        .encode_field(f, &v, &mut b, base)
+        .expect_err("refused");
+    let l = e.location().expect("a location");
+    assert_eq!((l.offset, l.region.as_str()), (base + f.offset, "t"), "{e}");
+    let m = e.to_string();
+    assert!(m.contains("t.f"), "{m}");
+    m
+}
+
+#[test]
+fn the_half_step_decodes_raw_over_two_and_encodes_multiples_of_a_half() {
+    let f = field(json!({"type": "s8", "scale": 0.5}));
+    assert_eq!(f.scale, Some(Scale::Half));
+    assert_eq!(val(&f, &[(-3i8) as u8]), json!(-1.5));
+    assert_eq!(val(&f, &[4]), json!(2));
+    assert!(
+        val(&f, &[4]).is_i64(),
+        "an even raw value is a JSON integer"
+    );
+    assert_eq!(val(&f, &[127]), json!(63.5));
+    assert_eq!(val(&f, &[(-128i8) as u8]), json!(-64));
+    assert_eq!(enc(&f, json!(-1.5), 1), [(-3i8) as u8]);
+    assert_eq!(enc(&f, json!(2), 1), [4]);
+    assert_eq!(enc(&f, json!(2.0), 1), [4]);
+    // every raw value of the type: decode then encode gives the byte back
+    for raw in 0..=255u8 {
+        let v = val(&f, &[raw]);
+        assert_eq!(enc(&f, v, 1), [raw], "raw {raw}");
+    }
+    // refusals: not a multiple of 0.5, not a number, and a raw value that does not fit s8 (64 -> 128)
+    for (v, at) in [
+        (json!(1.25), 0),
+        (json!("1"), 0),
+        (json!(64), 0),
+        (json!(1.25), 2),
+        (json!(null), 0),
+    ] {
+        refused(&f, v, at);
+    }
+    let wide = field(json!({"type": "s16le", "size": 2, "scale": 0.5}));
+    assert_eq!(val(&wide, &[0xFF, 0xFF]), json!(-0.5));
+    assert_eq!(enc(&wide, json!(-0.5), 2), [0xFF, 0xFF]);
+}
+
+#[test]
+fn the_zero_special_value_is_the_text_at_raw_zero_and_raw_times_scale_otherwise() {
+    let f = field(json!({"type": "u8", "scale": 10, "zero_value": "off"}));
+    assert_eq!(val(&f, &[0]), json!("off"));
+    assert_eq!(val(&f, &[1]), json!(10));
+    assert_eq!(val(&f, &[255]), json!(2550));
+    assert_eq!(enc(&f, json!("off"), 1), [0]);
+    assert_eq!(enc(&f, json!(30), 1), [3]);
+    for raw in 0..=255u8 {
+        let v = val(&f, &[raw]);
+        assert_eq!(enc(&f, v, 1), [raw], "raw {raw}");
+    }
+    // refusals: the number 0, another text, a non-multiple of the scale and a value that does not fit
+    for (v, at) in [
+        (json!(0), 0),
+        (json!("on"), 0),
+        (json!(25), 0),
+        (json!(2560), 0),
+        (json!(25), 3),
+    ] {
+        refused(&f, v, at);
+    }
+    // without a scale the factor is 1
+    let plain = field(json!({"type": "u16le", "size": 2, "zero_value": "auto"}));
+    assert_eq!(val(&plain, &[0, 0]), json!("auto"));
+    assert_eq!(val(&plain, &[7, 0]), json!(7));
+    assert_eq!(enc(&plain, json!(7), 2), [7, 0]);
+}
+
+#[test]
+fn a_scale_that_is_neither_an_integer_nor_a_half_does_not_load() {
+    for bad in [json!(0.25), json!("2"), json!(1.5)] {
+        let mut v = json!({"key": "t.f", "record": "t", "offset": 0, "size": 1, "type": "u8", "kind": "decoded"});
+        v["scale"] = bad;
+        assert!(serde_json::from_value::<Field>(v).is_err());
+    }
+}
+
 #[test]
 fn masks_flags_and_bits() {
     let flag = field(json!({"type": "flag", "mask": "0x80"}));
