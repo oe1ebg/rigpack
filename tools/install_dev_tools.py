@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Install the pinned developer tools of tools/build_deps.json (entries of kind `cargo-install` or `npm-global`).
+"""Install the pinned developer tools of tools/build_deps.json (entries of kind `cargo-install`, `npm-global` or `release-binary`).
 
     uv run tools/install_dev_tools.py           install what is missing or at another version
+    uv run tools/install_dev_tools.py --bin-dir DIR   the folder of release binaries (default .local/bin in the home folder; on Windows a
+                                                folder under %LOCALAPPDATA%)
     uv run tools/install_dev_tools.py --llvm-env print `export LLVM_COV=... LLVM_PROFDATA=...` when needed (see below)
 
 For each tool: `rustup component add` of its components, then `cargo install --locked <crate> --version <pin>` unless
@@ -9,21 +11,110 @@ For each tool: `rustup component add` of its components, then `cargo install --l
 rustup components are skipped. When the active rustc's sysroot has no `llvm-cov` (a package-manager Rust, also when a
 rustup is installed next to it), cargo-llvm-cov uses an `llvm-cov`/`llvm-profdata` whose LLVM major version equals
 rustc's (e.g. Homebrew's `llvm`); `--llvm-env` prints the variables that point it there (tools/ci.sh uses it).
+
+A `release-binary` tool is a prebuilt archive: the asset of the host platform is downloaded with the standard library, its
+SHA-256 is checked before anything is extracted, and only the binary member (by its exact root name) is extracted into the
+tool folder. A platform without an asset gets a message and the other tools go on.
 """
 import os
 import shutil
 import argparse
+import hashlib
+import io
 import json
 import pathlib
+import platform
 import re
+import stat
 import subprocess
 import sys
+import tarfile
+import urllib.request
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEPS = json.loads((ROOT / 'tools' / 'build_deps.json').read_text(encoding='utf-8'))
 
 
 KINDS = ('cargo-install', 'npm-global')
+
+
+def release_binaries(deps=DEPS):
+    return {k: v for k, v in sorted(deps.items()) if not k.startswith('_') and v.get('kind') == 'release-binary'}
+
+
+def platform_key(system=None, machine=None):
+    """`<os>-<arch>` of the host (linux, darwin, windows; x64, arm64), or None for another one."""
+    system = (system or platform.system()).lower()
+    machine = (machine or platform.machine()).lower()
+    arch = {'x86_64': 'x64', 'amd64': 'x64', 'arm64': 'arm64', 'aarch64': 'arm64'}.get(machine)
+    return '%s-%s' % (system, arch) if system in ('linux', 'darwin', 'windows') and arch else None
+
+
+def default_bin_dir(system=None):
+    if (system or platform.system()).lower() == 'windows':
+        base = os.environ.get('LOCALAPPDATA') or str(pathlib.Path.home() / 'AppData' / 'Local')
+        return pathlib.Path(base) / 'rigpack' / 'bin'
+    return pathlib.Path.home() / '.local' / 'bin'
+
+
+def download(url):
+    with urllib.request.urlopen(url, timeout=120) as r:  # noqa: S310 (a pinned https URL)
+        return r.read()
+
+
+def extract_member(data, asset, member):
+    """The bytes of the archive member `member` (an exact root name), or None. Nothing else is extracted."""
+    if asset.endswith('.zip'):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.read(member) if member in z.namelist() else None
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as t:
+        for m in t.getmembers():
+            if m.name in (member, './' + member) and m.isfile():
+                f = t.extractfile(m)
+                return f.read() if f else None
+    return None
+
+
+def binary_version(path, run=subprocess.run):
+    try:
+        r = run([str(path), '--version'], capture_output=True, text=True, encoding='utf-8', cwd=ROOT)
+    except OSError:
+        return None
+    m = re.search(r'(\d+\.\d+\.\d+)', r.stdout) if r.returncode == 0 else None
+    return m.group(1) if m else None
+
+
+def install_release_binary(name, t, bin_dir, run=subprocess.run, fetch=download, key=None):
+    """Install one release-binary tool. Returns 0, or 1 on a hash mismatch or a missing member."""
+    key = key if key is not None else platform_key()
+    entry = t.get('assets', {}).get(key) if key else None
+    if not entry:
+        print('%s %s: no release asset for this platform (%s), skipped' % (name, t['version'], key or 'unsupported'))
+        return 0
+    binary = t['binary'] + ('.exe' if key.startswith('windows') else '')
+    target = pathlib.Path(bin_dir) / binary
+    have = binary_version(target, run) if target.is_file() else binary_version(exe(t['binary']), run)
+    if have == t['version']:
+        print('%s %s: installed' % (name, have))
+        return 0
+    data = fetch(t['url_pattern'].replace('<asset>', entry['asset']))
+    got = hashlib.sha256(data).hexdigest()
+    if got != entry['sha256']:
+        print('%s: SHA-256 mismatch for %s (expected %s, got %s); nothing installed'
+              % (name, entry['asset'], entry['sha256'], got), file=sys.stderr)
+        return 1
+    content = extract_member(data, entry['asset'], binary)
+    if content is None:
+        print('%s: %s has no member %s at its root; nothing installed' % (name, entry['asset'], binary), file=sys.stderr)
+        return 1
+    pathlib.Path(bin_dir).mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    print('%s %s: installed now in %s' % (name, t['version'], bin_dir))
+    if str(bin_dir) not in os.environ.get('PATH', '').split(os.pathsep):
+        print('hint: %s is not on PATH; add it to use %s' % (bin_dir, t['binary']))
+    return 0
 
 
 def exe(name):
@@ -115,9 +206,10 @@ def add_rustup(t, run):
         print('no rustup: skipping %s' % ', '.join(t.get('rustup_components', []) + t.get('rustup_targets', [])))
 
 
-def main(argv=None, run=subprocess.run):
+def main(argv=None, run=subprocess.run, fetch=None, key=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--llvm-env', action='store_true', help='print the LLVM_COV/LLVM_PROFDATA exports a Rust without llvm-tools needs')
+    ap.add_argument('--bin-dir', default=None, help='folder for release binaries (default: .local/bin in the home folder)')
     a = ap.parse_args(argv)
     if a.llvm_env:
         for k, v in llvm_env(run).items():
@@ -140,7 +232,11 @@ def main(argv=None, run=subprocess.run):
         add_rustup(t, run)
         run(['cargo', 'install', '--locked', t['crate'], '--version', t['version']], check=True, cwd=ROOT)
         print('%s %s: installed now' % (label, t['version']))
-    return 0
+    status = 0
+    bin_dir = pathlib.Path(a.bin_dir) if a.bin_dir else default_bin_dir()
+    for name, t in release_binaries().items():
+        status |= install_release_binary(name, t, bin_dir, run, fetch or download, key)
+    return status
 
 
 if __name__ == '__main__':

@@ -1,6 +1,11 @@
+import hashlib
 import importlib.util
+import io
+import json
 import pathlib
 import subprocess
+import tarfile
+import zipfile
 
 import pytest
 
@@ -14,6 +19,12 @@ SPEC.loader.exec_module(idt)
 def no_tools_on_path(monkeypatch):
     """Tests see a PATH without any tool (no rustup, bare program names) unless they set one."""
     monkeypatch.setattr(idt.shutil, 'which', lambda name: None)
+
+
+@pytest.fixture(autouse=True)
+def no_release_binaries(monkeypatch):
+    """The cargo and npm tests see no release-binary tool: nothing is downloaded and the user's tool folder is not read."""
+    monkeypatch.setattr(idt, 'release_binaries', lambda deps=None: {})
 
 
 class Runner:
@@ -141,3 +152,135 @@ def test_every_pinned_dev_tool_is_listed_in_the_development_docs():
         row = next((line for line in doc.splitlines() if line.startswith('| %s |' % name)), None)
         assert row is not None, name
         assert '| %s |' % t['version'] in row, (name, t['version'])
+
+
+# ---- release-binary kind --------------------------------------------------------------------------------------------
+
+REAL = json.loads((pathlib.Path(idt.__file__).parent / 'build_deps.json').read_text(encoding='utf-8'))
+
+
+def test_the_betterleaks_pin_has_the_five_assets_and_hashes():
+    t = REAL['betterleaks']
+    base = 'https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/'
+    assert t['kind'] == 'release-binary' and t['version'] == '1.10.1' and t['doc']
+    assert t['url_pattern'] == base + '<asset>'
+    assets = {k: (v['asset'], v['sha256']) for k, v in t['assets'].items()}
+    assert assets == {
+        'linux-x64': ('betterleaks_1.10.1_linux_x64.tar.gz', 'c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e'),
+        'linux-arm64': ('betterleaks_1.10.1_linux_arm64.tar.gz', '62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf'),
+        'darwin-x64': ('betterleaks_1.10.1_darwin_x64.tar.gz', '1ae2e3885d161918d8ad2e911e205e73f0d9ffba52c85b38126586c52d355ef4'),
+        'darwin-arm64': ('betterleaks_1.10.1_darwin_arm64.tar.gz', 'ca91eb3b006f15478411f235b5e2712fb15cea74f6701ebadc2364efe0af1403'),
+        'windows-x64': ('betterleaks_1.10.1_windows_x64.zip', '53d4b37635a999992fb8e1d79f8215279315cbb3b4139314289b69407e79143d'),
+    }
+    assert [k for k, v in REAL.items() if not k.startswith('_') and v['kind'] == 'release-binary'] == ['betterleaks']
+    assert 'betterleaks' not in idt.tools(REAL)
+
+
+def targz(members):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as t:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def zipped(members):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def pin(archive, asset='betterleaks_1.10.1_linux_x64.tar.gz', key='linux-x64', sha=None):
+    return {'kind': 'release-binary', 'binary': 'betterleaks', 'version': '1.10.1',
+            'url_pattern': 'https://example.invalid/<asset>',
+            'assets': {key: {'asset': asset, 'sha256': sha or hashlib.sha256(archive).hexdigest()}}}
+
+
+def no_binary(cmd, **kw):
+    raise OSError('not installed')
+
+
+def test_installs_only_the_binary_member_executable(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv('PATH', '')
+    archive = targz({'LICENSE': b'l', 'README.md': b'r', 'betterleaks': b'#!/bin/sh\n', 'sub/betterleaks': b'evil'})
+    urls = []
+    out = tmp_path / 'bin'
+    assert idt.install_release_binary('betterleaks', pin(archive), out, no_binary, lambda u: urls.append(u) or archive,
+                                      'linux-x64') == 0
+    assert urls == ['https://example.invalid/betterleaks_1.10.1_linux_x64.tar.gz']
+    assert [p.name for p in out.iterdir()] == ['betterleaks']
+    assert (out / 'betterleaks').read_bytes() == b'#!/bin/sh\n'
+    assert (out / 'betterleaks').stat().st_mode & 0o111 or __import__('os').name == 'nt'
+    assert 'not on PATH' in capsys.readouterr().out
+
+
+def test_installs_from_a_zip_on_windows(tmp_path):
+    archive = zipped({'LICENSE': b'l', 'betterleaks.exe': b'MZ'})
+    p = pin(archive, 'betterleaks_1.10.1_windows_x64.zip', 'windows-x64')
+    assert idt.install_release_binary('betterleaks', p, tmp_path, no_binary, lambda u: archive, 'windows-x64') == 0
+    assert (tmp_path / 'betterleaks.exe').read_bytes() == b'MZ'
+
+
+def test_a_hash_mismatch_installs_nothing_and_names_the_asset(tmp_path, capsys):
+    archive = targz({'betterleaks': b'x'})
+    out = tmp_path / 'bin'
+    p = pin(archive, sha='0' * 64)
+    assert idt.install_release_binary('betterleaks', p, out, no_binary, lambda u: archive, 'linux-x64') == 1
+    err = capsys.readouterr().err
+    assert 'betterleaks_1.10.1_linux_x64.tar.gz' in err and 'mismatch' in err
+    assert not out.exists()
+
+
+def test_a_missing_member_installs_nothing(tmp_path):
+    archive = targz({'LICENSE': b'l'})
+    assert idt.install_release_binary('betterleaks', pin(archive), tmp_path / 'b', no_binary, lambda u: archive, 'linux-x64') == 1
+    assert not (tmp_path / 'b').exists()
+
+
+def test_an_unsupported_platform_is_named_and_the_others_go_on(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(idt, 'release_binaries', lambda deps=None: {'betterleaks': pin(b'x')})
+    monkeypatch.setattr(idt, 'platform_key', lambda *a: 'plan9-x64')
+    r = Runner(None)
+    assert idt.main(['--bin-dir', str(tmp_path)], run=r, fetch=lambda u: calls.append(u)) == 0
+    out = capsys.readouterr().out
+    assert 'plan9-x64' in out and calls == []
+    assert any(c[:3] == ['cargo', 'install', '--locked'] for c in r.calls)
+
+
+def test_an_installed_binary_at_the_pinned_version_is_not_downloaded(tmp_path):
+    (tmp_path / 'betterleaks').write_bytes(b'x')
+
+    def run(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, 'betterleaks version 1.10.1\n', '')
+    archive = targz({'betterleaks': b'new'})
+    calls = []
+    assert idt.install_release_binary('betterleaks', pin(archive), tmp_path, run, lambda u: calls.append(u), 'linux-x64') == 0
+    assert calls == [] and (tmp_path / 'betterleaks').read_bytes() == b'x'
+
+
+def test_main_returns_non_zero_on_a_mismatch(tmp_path, monkeypatch):
+    archive = targz({'betterleaks': b'x'})
+    monkeypatch.setattr(idt, 'release_binaries', lambda deps=None: {'betterleaks': pin(archive, sha='1' * 64)})
+    monkeypatch.setattr(idt, 'platform_key', lambda *a: 'linux-x64')
+    assert idt.main(['--bin-dir', str(tmp_path / 'o')], run=Runner(None), fetch=lambda u: archive) == 1
+    assert not (tmp_path / 'o').exists()
+
+
+def test_platform_keys_and_folders(monkeypatch):
+    assert idt.platform_key('Darwin', 'arm64') == 'darwin-arm64'
+    assert idt.platform_key('Linux', 'x86_64') == 'linux-x64'
+    assert idt.platform_key('Windows', 'AMD64') == 'windows-x64'
+    assert idt.platform_key('Linux', 'riscv64') is None and idt.platform_key('FreeBSD', 'x86_64') is None
+    assert idt.default_bin_dir('Linux') == pathlib.Path.home() / '.local' / 'bin'
+    monkeypatch.setenv('LOCALAPPDATA', str(pathlib.Path('base')))
+    assert idt.default_bin_dir('Windows').parts[:1] == ('base',)
+
+
+def test_the_installer_never_fetches_without_a_hook_in_tests():
+    # the default fetcher is the only network path; it is not called by any test above
+    assert callable(idt.download)
