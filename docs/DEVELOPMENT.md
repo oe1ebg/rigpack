@@ -25,6 +25,7 @@ Development and the dev tests need Python 3.10 or newer, while the test product'
 | cargo-deny | 0.20.2 | dependency policy: licences, advisories, bans, sources (`just audit`, `deny.toml`) | `cargo install --locked` |
 | wasm-pack | 0.15.0 | builds `crates/rigpack-wasm` for `packages/rigpack-js` | `cargo install --locked`, plus the rustup target `wasm32-unknown-unknown` |
 | pnpm | 12.15.0 | the JavaScript workspace | `npm install -g` |
+| betterleaks | 1.10.1 | secret scan (`just secrets`, `tools/check_secrets.py`) | pinned release binary, SHA-256 checked, into `.local/bin` in the home folder (`--bin-dir` to change it) |
 
 Adding a tool to either list is a dependency decision for the owner. A new pinned tool goes into `tools/build_deps.json` and
 into the table above. A test checks that every pinned tool is listed here.
@@ -47,6 +48,26 @@ With the variable unset or empty it fails in GitHub CI (recognised by `GITHUB_AC
 string) and skips with a note on a developer machine. A factory run always exports the variable, so it always runs the
 check. The next step, `tools/check_no_radio_data.py --tracked`, is never skipped: a clone without the pre-commit hooks is
 still checked for radio images, captures and vendor files.
+
+## Secret scan
+
+`tools/check_secrets.py` runs the pinned betterleaks scanner. Install it with `just dev-tools`: the installer downloads the
+release asset of your platform, checks its SHA-256 before it extracts anything and installs only the binary into
+`.local/bin` in the home folder (on Windows a folder under `%LOCALAPPDATA%`; `--bin-dir` overrides it). Put that folder on `PATH`.
+
+```sh
+just secrets              # tree: the tracked files only (also a step of tools/ci.sh when betterleaks is installed)
+just secrets --staged     # the staged changes (betterleaks git <root> --staged)
+just secrets --history    # every commit of every ref
+```
+
+Run the history scan before the repository goes public. A secret that it finds is rotated, not removed by rewriting history.
+
+The wrapper always redacts and never validates: it refuses flags that show or send values (validation, verbose, match
+context, own config or report options) and every subcommand except `dir` and `git` (`stdin` is refused too). Staged mode runs `betterleaks git <root> --staged`. It prints rule id, file and
+line plus a count, never a value. The config is `.betterleaks.toml` (default rules) plus one rule per `RIGPACK_DENY_LIST`
+pattern. The rules are built in memory and reach the scanner only through the environment, never a file. Without the
+variable the deny rules are skipped with a note. Exit codes: 0 clean, 1 findings, 2 refusal or tool error.
 
 ## The Python wheel of the test product
 

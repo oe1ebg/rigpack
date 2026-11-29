@@ -23,7 +23,7 @@ STUB = """#!/usr/bin/env bash
 echo "uv $*" >> "$STUB_LOG"
 [ "$1" = run ] && shift
 case "$1" in
-  tools/check_deny_list.py|tools/check_no_radio_data.py) exec "$STUB_PYTHON" $* ;;
+  tools/check_deny_list.py|tools/check_no_radio_data.py|tools/check_secrets.py) exec "$STUB_PYTHON" $* ;;
 esac
 echo "stub uv: stops the run at $*" >&2
 exit 97
@@ -41,24 +41,42 @@ def _git(cwd, *args):
 def _repo(tmp_path):
     (tmp_path / "tools").mkdir()
     shutil.copy(TOOLS / "ci.sh", tmp_path / "tools" / "ci.sh")
-    for name in ("check_no_radio_data.py", "check_deny_list.py"):
+    for name in ("check_no_radio_data.py", "check_deny_list.py", "check_secrets.py"):
         shutil.copy(TOOLS / name, tmp_path / "tools" / name)
     (tmp_path / "README.md").write_text("ordinary text\n", encoding="utf-8")
+    (tmp_path / ".betterleaks.toml").write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
     stubs = _stubs(tmp_path)
     stubs.mkdir()
     uv = stubs / "uv"
     uv.write_text(STUB, encoding="utf-8")
     uv.chmod(0o755)
     _git(tmp_path, "init", "-q")
-    _git(tmp_path, "add", "README.md", "tools")
+    _git(tmp_path, "add", "README.md", ".betterleaks.toml", "tools")
     return tmp_path
 
 
 repo = pytest.fixture(_repo)
 
 
+FAKE_SCANNER = """#!{python}
+import os, pathlib, sys
+pathlib.Path(sys.argv[sys.argv.index("-r") + 1]).write_text(os.environ["FAKE_REPORT"], encoding="utf-8")
+sys.exit(int(os.environ["FAKE_RC"]))
+"""
+
+
+def _fake_scanner(repo):
+    f = _stubs(repo) / "betterleaks"
+    f.write_text(FAKE_SCANNER.replace("{python}", sys.executable), encoding="utf-8")
+    f.chmod(0o755)
+
+
 def _run(repo, **env):
     environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST")}
+    # a betterleaks of the developer machine must not decide these tests: keep only the stub folder and the system's
+    environ["PATH"] = os.pathsep.join(
+        [d for d in environ.get("PATH", "").split(os.pathsep) if not os.path.exists(os.path.join(d, "betterleaks"))]
+    )
     environ.update(
         PATH=str(_stubs(repo)) + os.pathsep + environ.get("PATH", ""),
         STUB_LOG=str(_stubs(repo) / "log"),
@@ -123,3 +141,21 @@ def test_a_tracked_radio_file_fails_the_radio_data_step(repo):
     assert "x.img" in done.stdout and "radio data: 1 file(s) refused" in done.stdout
     assert "== action pins" not in done.stdout
     assert not any("check_action_pins" in c for c in calls)
+
+
+def test_without_betterleaks_the_secret_scan_is_skipped_and_the_run_goes_on(repo):
+    done, calls = _run(repo)
+    assert "== secret scan" in done.stdout
+    assert "skipped: betterleaks not installed (just dev-tools)" in done.stdout
+    assert "== action pins" in done.stdout
+    assert not any("check_secrets" in c for c in calls)
+
+
+def test_a_finding_of_the_secret_scan_fails_the_run(repo):
+    _fake_scanner(repo)
+    done, calls = _run(repo, FAKE_RC="1", FAKE_REPORT="[]")
+    assert any("check_secrets.py" in c for c in calls)
+    assert "0 finding(s)" in done.stdout and "== action pins" in done.stdout  # clean: the run goes on
+    done, _ = _run(repo, FAKE_RC="1", FAKE_REPORT='[{"RuleID": "r1", "File": "README.md", "StartLine": 1}]')
+    assert done.returncode == 1 and "r1 README.md:1" in done.stdout
+    assert "== action pins" not in done.stdout
