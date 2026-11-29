@@ -28,6 +28,18 @@ d = pathlib.Path(os.environ['FAKE_DIR'])
 rec = {'argv': sys.argv[1:], 'stdin': sys.stdin.read() if not sys.stdin.isatty() else '',
         'toml': os.environ.get('BETTERLEAKS_CONFIG_TOML'),
         'env': {k: os.environ.get(k) for k in ('BETTERLEAKS_CONFIG', 'GITLEAKS_CONFIG', 'GITLEAKS_CONFIG_TOML', 'RIGPACK_DENY_LIST')}}
+KNOWN = {'dir': {'--redact=100', '--no-banner', '--no-color', '-f', '-r', '--max-decode-depth=2'},
+         'git': {'--redact=100', '--no-banner', '--no-color', '-f', '-r', '--staged', '--log-opts=--all', '--max-decode-depth=2'}}
+if sys.argv[1] not in KNOWN:
+    sys.exit(126)
+_args = sys.argv[2:]
+_skip = {0} if sys.argv[1] in ('dir', 'git') else set()
+_vals = {_args.index('-f') + 1, _args.index('-r') + 1} if '-f' in _args and '-r' in _args else set()
+for _i, _a in enumerate(_args):
+    if _i in _skip or _i in _vals:
+        continue
+    if _a.startswith('-') and _a not in KNOWN[sys.argv[1]]:
+        sys.exit(126)
 if len(sys.argv) > 2 and sys.argv[1] == 'dir':
     root = pathlib.Path(sys.argv[2])
     rec['files'] = sorted(str(p.relative_to(root)).replace(os.sep, '/') for p in root.rglob('*') if p.is_file())
@@ -109,14 +121,35 @@ def test_every_run_passes_the_fixed_options_and_never_a_config_or_verbose_flag(e
         assert not {'--config', '-c', '--verbose', '-v', '--match-context'} & set(a)
 
 
-def test_staged_mode_pipes_the_staged_diff(env, repo, capsys):
+def test_staged_mode_runs_git_staged_without_stdin(env, repo, capsys):
     (repo / 'new.txt').write_text('staged line\n', encoding='utf-8')
     subprocess.run([GIT, 'add', 'new.txt'], cwd=repo, check=True, capture_output=True)
-    run(capsys, '--staged')
+    code, out, _ = run(capsys, '--staged')
     r = rec(env)
-    assert r['argv'][:2] == ['stdin', '--git-diff']
-    assert 'staged line' in r['stdin'] and 'new.txt' in r['stdin']
-    assert not pathlib.Path(r['report']).exists()
+    assert code == 0 and '0 finding(s)' in out
+    assert r['argv'][:3] == ['git', r['argv'][1], '--staged']
+    assert pathlib.Path(r['argv'][1]).resolve() == repo.resolve()
+    assert r['argv'][3:] == ['--redact=100', '--no-banner', '--no-color', '-f', 'json', '-r', r['report']]
+    assert r['stdin'] == ''
+    assert not pathlib.Path(r['report']).parent.exists()
+
+
+def test_the_fake_rejects_unknown_flags_like_the_real_tool(env, tmp_path):
+    fake = shutil.which('betterleaks')
+    for args in (['stdin', '--git-diff'], ['git', '.', '--git-diff'], ['dir', '.', '--bogus']):
+        r = subprocess.run([sys.executable, fake, *args, '-r', str(tmp_path / 'r.json')], capture_output=True)
+        assert r.returncode == 126
+        assert not (tmp_path / 'r.json').exists()
+
+
+def test_staged_findings_are_listed_without_values(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('FAKE_REPORT', json.dumps([{'RuleID': 'r1', 'File': 'new.txt', 'StartLine': 3, 'Secret': 'zzSECRETzz',
+                                                   'Match': 'zzm', 'Line': 'zzl'}]))
+    monkeypatch.setenv('FAKE_RC', '1')
+    code, out, err = run(capsys, '--staged')
+    assert code == 1 and 'r1 new.txt:3' in out and '1 finding(s)' in out
+    for text in (out, err):
+        assert 'zzSECRETzz' not in text and 'zzm' not in text and 'zzl' not in text
 
 
 def test_history_mode_scans_every_ref(env, repo, capsys):
@@ -129,7 +162,7 @@ def test_history_mode_scans_every_ref(env, repo, capsys):
 @pytest.mark.parametrize('flag', [
     '--validation', '--validation-timeout', '--diagnostics', '--diagnostics-dir', '--unsafe-auto-load-config', '--config',
     '-c', '--baseline-path', '-b', '--ignore-gitleaks-allow', '--verbose', '-v', '--match-context', '--report-template',
-    '--experiments', '--redact', '-f', '--report-format', '-r', '--report-path'])
+    '--experiments', '--redact', '-f', '--report-format', '-r', '--report-path', '--trust-local-git-config', '--pre-commit'])
 def test_refused_flags_exit_2_without_starting_betterleaks(env, repo, capsys, flag):
     for extra in ([flag], [flag + '=x'], [flag, 'x']):
         code, out, err = run(capsys, *extra)
@@ -142,7 +175,7 @@ def test_the_refusal_names_the_flag_and_nothing_of_the_value(env, repo, capsys):
     assert code == 2 and '--config' in err and 'zzsecretvalue' not in out + err
 
 
-@pytest.mark.parametrize('sub', ['validate', 'github', 'gitlab', 'huggingface', 's3'])
+@pytest.mark.parametrize('sub', ['stdin', 'validate', 'github', 'gitlab', 'huggingface', 's3'])
 def test_other_subcommands_are_refused(env, repo, capsys, sub):
     code, _, err = run(capsys, sub)
     assert code == 2 and sub in err and not (env / 'rec.json').exists()

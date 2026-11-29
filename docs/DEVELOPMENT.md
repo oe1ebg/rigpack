@@ -57,14 +57,14 @@ release asset of your platform, checks its SHA-256 before it extracts anything a
 
 ```sh
 just secrets              # tree: the tracked files only (also a step of tools/ci.sh when betterleaks is installed)
-just secrets --staged     # the staged diff
+just secrets --staged     # the staged changes (betterleaks git <root> --staged)
 just secrets --history    # every commit of every ref
 ```
 
 Run the history scan before the repository goes public. A secret that it finds is rotated, not removed by rewriting history.
 
 The wrapper always redacts and never validates: it refuses flags that show or send values (validation, verbose, match
-context, own config or report options) and every subcommand except `stdin`, `dir` and `git`. It prints rule id, file and
+context, own config or report options) and every subcommand except `dir` and `git` (`stdin` is refused too). Staged mode runs `betterleaks git <root> --staged`. It prints rule id, file and
 line plus a count, never a value. The config is `.betterleaks.toml` (default rules) plus one rule per `RIGPACK_DENY_LIST`
 pattern. The rules are built in memory and reach the scanner only through the environment, never a file. Without the
 variable the deny rules are skipped with a note. Exit codes: 0 clean, 1 findings, 2 refusal or tool error.
