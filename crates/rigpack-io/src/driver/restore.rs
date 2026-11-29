@@ -273,11 +273,11 @@ fn live_steps<'a>(
         });
         at(RestoreStep::LiveSet, live).then(move |outcome| {
             done(Ok(outcome.map(|live_set| {
-                RestoreReport::Done(RestoreDone {
+                RestoreReport::Done(Box::new(RestoreDone {
                     write: written,
                     restart,
                     live_set,
-                })
+                }))
             })))
         })
     })
