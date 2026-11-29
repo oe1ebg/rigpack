@@ -88,7 +88,7 @@ one generic function in `rigpack-io` (`explain.rs`) that the radio entries store
 - Commits: Conventional Commits, one commit per logical step. `tools/ci.sh` must pass before each commit. The owner merges; no agent merges or enables auto-merge.
   - Factory runs (radio-cps-factory, ADR 0011) sign with the automation identity, push without force and open a PR after the owner approved their specification. The owner does not re-sign them.
   - In an interactive session: ask before you commit, push or open a PR. Commit locally without a signature (`git -c commit.gpgsign=false commit`). The owner re-signs before any push.
-- The repository is private. Nothing is published to crates.io, PyPI or npmjs without the owner's explicit go.
+- The repository is public (ADR 0034). Nothing is published to crates.io, PyPI or npmjs without the owner's explicit go.
 
 ### Architecture Decision Records
 

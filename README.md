@@ -8,7 +8,7 @@ without writing them again.
 The first products are jayt (Yaesu) and a planned Hytera product. Each stays its own repository and build.
 rigpack holds no facts about real radios.
 
-> Private repository. No codeplug data, vendor software or vendor code is in it. Licence: MIT OR Apache-2.0.
+> Public repository (ADR 0034). No codeplug data, vendor software or vendor code is in it. Licence: MIT, see [LICENSE](LICENSE).
 
 - Scope, requirements and plan: [`SPEC.md`](SPEC.md). Decision log: [`SPEC.notes.md`](SPEC.notes.md).
 - Working rules for agents and people: [`AGENTS.md`](AGENTS.md).
