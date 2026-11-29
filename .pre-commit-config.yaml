@@ -11,6 +11,14 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: secret-scan
+        name: secret scan (staged, betterleaks)
+        # Skipped with a message where betterleaks is not installed (factory gate commits: the leak filter checks the
+        # diff there). Install it with `just dev-tools`.
+        entry: sh -c 'if command -v betterleaks >/dev/null; then exec uv run -q tools/check_secrets.py --staged; else echo "secret scan skipped (betterleaks not installed)"; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: action-pins
         name: every action SHA-pinned
         entry: uv run -q tools/check_action_pins.py
