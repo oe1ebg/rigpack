@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.11'
+    assert versions['fields.schema.json']['version'] == '0.1.12'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -637,7 +637,7 @@ def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_
 def test_the_capture_import_schema_is_versioned_and_its_usb_fixtures_are_validated(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['capture_import.schema.json']['version'] == '0.1.0'
-    assert versions['cli_results.schema.json']['version'] == '0.1.4'
+    assert versions['cli_results.schema.json']['version'] == '0.1.5'
     assert problems_of(tree) == []
     p = tree / 'spec' / 'schema' / 'capture_import.schema.json'
     schema = load(p)
@@ -774,7 +774,7 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
     assert problems_of(tree) == []
     clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert clone['schema_version'] == packet['schema_version'] == '0.1.11'
+    assert clone['schema_version'] == packet['schema_version'] == '0.1.12'
     assert clone['attributes'][0]['encoding'] == 'utf8'
     assert any('name_field' in r for r in packet['references'])
     schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
@@ -799,4 +799,44 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
         doc = load(path)
         edit(doc)
         path.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8')
+        assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i
+
+
+def test_the_dependency_rules_follow_the_fields_schema(tmp_path):
+    """Schema 0.1.12: toypacket's rules (a condition, a set effect and a reset effect) pass; an unknown property or an
+    unknown comparison fails, and so does an effect that neither sets nor resets."""
+    def make_tree(dest):
+        shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
+        shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
+        for pack in ('toyclone', 'toypacket'):
+            shutil.copytree(ROOT / 'packs' / pack, dest / 'packs' / pack, ignore=shutil.ignore_patterns('target', 'tests'))
+        shutil.copytree(ROOT / 'conformance', dest / 'conformance')
+        return dest
+
+    tree = make_tree(tmp_path / 'ok')
+    assert problems_of(tree) == []
+    packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
+    rules = {r['key']: r for r in packet['dependencies']}
+    assert rules['tp.dep_dwell']['condition']['op'] == 'ne'
+    effects = [e for r in packet['dependencies'] for e in r.get('effects', [])]
+    assert any('set' in e for e in effects) and any(e.get('reset') for e in effects)
+
+    def unknown_property(doc):
+        doc['dependencies'][0]['bogus'] = 1
+
+    def unknown_comparison(doc):
+        doc['dependencies'][0]['condition']['op'] = 'gt'
+
+    def unknown_when(doc):
+        doc['dependencies'][1]['effects'][0]['when']['op'] = 'gt'
+
+    def neither(doc):
+        del doc['dependencies'][1]['effects'][0]['set']
+
+    for i, edit in enumerate((unknown_property, unknown_comparison, unknown_when, neither)):
+        edited = make_tree(tmp_path / ('t%d' % i))
+        path = edited / 'packs' / 'toypacket' / 'spec' / 'fields.json'
+        doc = load(path)
+        edit(doc)
+        path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
         assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i

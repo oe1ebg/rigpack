@@ -1133,7 +1133,7 @@ fn the_lookup_tools_return_what_the_subcommands_print_and_open_nothing() {
 #[test]
 fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes() {
     let cases = crate::shells::doc_cases();
-    assert_eq!(cases.len(), 18);
+    assert_eq!(cases.len(), 23);
     let d = Dir::new("mcp-doc");
     let work = d.path("");
     let rig = Rig::none();
@@ -1142,6 +1142,16 @@ fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes()
             let got = c.ok(case.tool, case.args.clone());
             assert_result(MCP_SCHEMA, Some(case.tool), &got, &case.name);
             assert_eq!(got, case.cli, "{}", case.name);
+            if let Some(effects) = &case.effects {
+                assert_eq!(&got["effects"], effects, "{}: the side effects", case.name);
+            }
+            let codes: Vec<String> = got["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| f["code"].as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(codes, case.codes, "{}: the refusal codes", case.name);
             match &case.expected_bytes {
                 Some(bytes) => {
                     let doc = format!("{work}/{}.json", case.name.replace('/', "-"));

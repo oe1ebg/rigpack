@@ -806,7 +806,9 @@ def test_the_ui_e2e_case_follows_its_schema_and_has_its_outcome_files(files):
     assert schema_errors('document.schema.json', json.loads(files['toyclone/ui_e2e/' + case['outcome']['document']])) == []
     assert [e['fn'] for e in case['edits']] == ['channels_set', 'settings_set']
     assert mf.ui_e2e_cases(mf.fixture_images()) == {p: files[p] for p in files if p.startswith('toyclone/ui_e2e/')}
-    assert not [p for p in files if p.startswith('toypacket/ui_e2e/')]
+    # the toypacket case of the dependency rules is made by make_fixtures_toypacket (its own tests check it)
+    assert [p for p in files if p.startswith('toypacket/ui_e2e/') and p.endswith('.json') and not p.endswith('.lossless.json')] == [
+        'toypacket/ui_e2e/dependency_rules.json']
 
 
 def test_the_ui_e2e_case_expects_what_the_image_description_says(files):

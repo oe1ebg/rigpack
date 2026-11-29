@@ -95,3 +95,44 @@ def test_redacted_secrets_without_a_template_are_refused_and_bad_arguments_are_t
         rk.channels_get(doc, "tc.channels", template="text")
     with pytest.raises(TypeError):
         rk.channels_delete(doc, "tc.channels", "1", template=data)
+
+
+# ---- field dependency rules (schema 0.1.12): the toyclone timeout is locked while the squelch is 0 ----
+
+def quiet():
+    """The toyclone image with the squelch set to 0: (file, the result of the set)."""
+    data, doc = lossless("toyclone")
+    r = rk.settings_set(doc, "squelch", 0, template=data)
+    assert r["applied"] is True
+    return data, r
+
+
+def test_a_setting_whose_condition_does_not_hold_is_refused_with_field_not_editable():
+    data, r = quiet()
+    doc = r["document"]
+    before = copy.deepcopy(doc)
+    got = rk.settings_set(doc, "timeout_s", 100, template=data)
+    assert doc == before
+    assert got["applied"] is False and got["document"] is None and "data" not in got
+    assert got["effects"] == []
+    (f,) = got["findings"]
+    assert f["code"] == "field-not-editable" and f["severity"] == "error"
+    assert "timeout_s" in f["message"] and "squelch" in f["message"] and "100" not in f["message"]
+
+
+def test_an_applied_edit_reports_its_side_effects_and_settings_get_reports_the_lock():
+    data, r = quiet()
+    assert r["effects"] == [{"target": "title", "action": "set", "old": "Home base", "new": "OFF", "cause": "squelch"}]
+    locked = rk.settings_get(r["document"], "timeout_s", template=data)["settings"][0]
+    assert locked["editable"] is False and locked["blocked_by"] == "squelch"
+    assert locked["condition"]["field"] == "squelch" and locked["effects"] == []
+    free = rk.settings_get(lossless("toyclone")[1], "timeout_s", template=data)["settings"][0]
+    assert free["editable"] is True and free["blocked_by"] is None
+    squelch = rk.settings_get(r["document"], "squelch", template=data)["settings"][0]
+    assert squelch["condition"] is None and [e["target"] for e in squelch["effects"]] == ["timeout_s", "title"]
+    assert squelch["effects"][0]["action"] == "reset" and squelch["effects"][1]["value"] == "OFF"
+    # the condition field changes back: the setting is editable again
+    again = rk.settings_set(r["document"], "squelch", 4, template=data)
+    after = rk.settings_get(again["document"], "timeout_s", template=data)["settings"][0]
+    assert after["editable"] is True and after["blocked_by"] is None
+    assert rk.channels_get(lossless("toyclone")[1], "tc.channels", template=data)["locked"] == []

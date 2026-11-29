@@ -148,3 +148,21 @@ export const file = (name: string, bytes: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9,
 });
 
 export const textFile = (name: string, text: string): OpenedFile => ({ name, bytes: new Uint8Array(new TextEncoder().encode(text)) });
+
+/** A rule that locks `level` while `mode` is not beta, and a setting `lockedVol` that is locked while `theme` is not dark. */
+export const CONDITION = { field: 'mode', op: 'eq', value: 'beta', values: null };
+export const RULE_COLUMNS = COLUMNS.map((c) =>
+  c.key === 'level' ? { ...c, editable: false, blocked_by: 'mode', condition: CONDITION, effects: [] } : { ...c, editable: !c.read_only, blocked_by: null, condition: null, effects: [] },
+);
+export const RULE_SETTINGS = [
+  { ...SETTINGS[0], editable: false, blocked_by: 'theme', condition: { field: 'theme', op: 'eq', value: 'dark', values: null }, effects: [] },
+  {
+    ...SETTINGS[1],
+    editable: true,
+    blocked_by: null,
+    condition: null,
+    effects: [{ target: 'volume', action: 'set', value: 8, when: { op: 'eq', value: 'dark', values: null } }],
+  },
+  { ...SETTINGS[2], editable: false, blocked_by: null, condition: null, effects: [] },
+];
+export const EFFECTS = [{ target: 'volume', action: 'set', old: 4, new: 8, cause: 'theme' }];

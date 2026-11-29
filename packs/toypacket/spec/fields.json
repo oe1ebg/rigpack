@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.11",
+ "schema_version": "0.1.12",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -723,7 +723,8 @@
    "evidence": "E",
    "source": [
     "capture"
-   ]
+   ],
+   "default": 0
   },
   {
    "key": "tp.zone.name",
@@ -1572,6 +1573,86 @@
     "field": "tp.index.band_any",
     "path": "index.band_any"
    },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "key": "tp.dep_dwell",
+   "record": "tp.channel",
+   "field": "tp.channel.dwell",
+   "condition": {
+    "field": "tp.channel.mode",
+    "op": "ne",
+    "value": "AM"
+   },
+   "doc": "The dwell of a channel can be set unless its mode is AM.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dep_mode",
+   "record": "tp.channel",
+   "field": "tp.channel.mode",
+   "effects": [
+    {
+     "target": "tp.channel.power",
+     "set": 1,
+     "when": {
+      "op": "eq",
+      "value": "AM"
+     }
+    },
+    {
+     "target": "tp.channel.dwell",
+     "reset": true,
+     "when": {
+      "op": "eq",
+      "value": "AM"
+     }
+    }
+   ],
+   "doc": "A channel that changes to AM gets power 1 and the default dwell.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dep_volume",
+   "record": "tp.settings",
+   "field": "tp.settings.volume",
+   "condition": {
+    "field": "tp.settings.language",
+    "op": "eq",
+    "value": "en"
+   },
+   "doc": "The volume can be set only while the language is en.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dep_language",
+   "record": "tp.settings",
+   "field": "tp.settings.language",
+   "effects": [
+    {
+     "target": "tp.settings.volume",
+     "set": 8,
+     "when": {
+      "op": "eq",
+      "value": "en"
+     }
+    }
+   ],
+   "doc": "A change of the language to en sets the volume to 8.",
    "evidence": "E",
    "source": [
     "capture"

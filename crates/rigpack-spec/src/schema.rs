@@ -265,11 +265,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fields_dictionaries_from_0_1_0_to_0_1_10_load_and_0_2_0_does_not() {
-        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.11");
+    fn fields_dictionaries_from_0_1_0_to_0_1_12_load_and_0_2_0_does_not() {
+        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.12");
         for v in [
             "0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8",
-            "0.1.9", "0.1.10", "0.1.11",
+            "0.1.9", "0.1.10", "0.1.11", "0.1.12",
         ] {
             check_schema_version(v, "fields.schema.json", "fields.json").unwrap();
         }
@@ -616,12 +616,12 @@ mod tests {
             (
                 "channels_get",
                 "doc_channels_get",
-                json!({"pack": "p", "list": "l", "count": 0, "columns": [], "entries": []}),
+                json!({"pack": "p", "list": "l", "count": 0, "columns": [], "entries": [], "locked": [{"slot": 1, "key": "k", "blocked_by": "m"}]}),
             ),
             (
                 "channels_set",
                 "doc_channels_set",
-                json!({"list": "l", "slot": 1, "created": false, "changed": ["name"], "applied": true, "findings": [], "document": {}}),
+                json!({"list": "l", "slot": 1, "created": false, "changed": ["name"], "effects": [{"target": "t", "action": "set", "old": 1, "new": 2, "cause": "name"}], "applied": true, "findings": [], "document": {}}),
             ),
             (
                 "channels_delete",
@@ -636,7 +636,7 @@ mod tests {
             (
                 "settings_set",
                 "doc_settings_set",
-                json!({"setting": "s", "old": 1, "new": 2, "applied": false, "findings": [finding], "document": null}),
+                json!({"setting": "s", "old": 1, "new": 2, "effects": [], "applied": false, "findings": [finding], "document": null}),
             ),
         ];
         for (cli, tool, v) in samples {

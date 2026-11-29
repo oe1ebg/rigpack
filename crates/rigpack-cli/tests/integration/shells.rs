@@ -280,13 +280,16 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
                 _ => "settings_set",
             };
             assert_result(CLI_SCHEMA, Some(def), &j, &format!("{pack} {name}"));
+            if let Some(effects) = case["outcome"].get("effects") {
+                assert_eq!(&j["effects"], effects, "{pack} {name}: the side effects");
+            }
             assert_eq!(
                 j["document"],
                 serde_json::from_slice::<Value>(&d.get("out.json")).unwrap()
             );
         }
     }
-    assert_eq!(n, 18, "every case ran");
+    assert_eq!(n, 23, "every case ran");
 }
 
 #[test]
@@ -450,6 +453,9 @@ pub(crate) struct DocCase {
     pub base: String,
     pub cli: Value,
     pub expected_bytes: Option<Vec<u8>>,
+    /// The side effects the case expects (the corpus `effects`), and the codes of its refusal findings.
+    pub effects: Option<Value>,
+    pub codes: Vec<String>,
 }
 
 pub(crate) fn doc_cases() -> Vec<DocCase> {
@@ -501,6 +507,13 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
                 base,
                 cli: value(&o),
                 expected_bytes,
+                effects: case["outcome"].get("effects").cloned(),
+                codes: case["outcome"]["findings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| f["code"].as_str().unwrap().to_owned())
+                    .collect(),
             });
         }
     }

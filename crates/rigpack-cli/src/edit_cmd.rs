@@ -256,6 +256,14 @@ fn lists_text(v: &Value) -> Vec<String> {
 
 fn entries_text(v: &Value) -> Vec<String> {
     let mut out = vec![format!("{} entries in {}", v["count"], v["list"])];
+    for l in v["locked"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "slot {}: {} is locked by {}",
+            l["slot"],
+            l["key"].as_str().unwrap_or_default(),
+            l["blocked_by"].as_str().unwrap_or_default()
+        ));
+    }
     out.extend(
         v["entries"]
             .as_array()
@@ -272,14 +280,37 @@ fn settings_text(v: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .map(|s| {
+            let locked = match (s["editable"].as_bool(), s["blocked_by"].as_str()) {
+                (Some(false), Some(by)) => format!(" [locked by {by}]"),
+                _ => String::new(),
+            };
             format!(
-                "{} = {} ({})",
+                "{} = {} ({}){locked}",
                 s["key"].as_str().unwrap_or_default(),
                 s["value"],
                 s["type"].as_str().unwrap_or_default()
             )
         })
         .collect()
+}
+
+/// One line per side effect that an applied edit made (to stderr when the document goes to stdout).
+fn effects(call: &mut Call, facts: &Value, to_stdout: bool) {
+    for e in facts["effects"].as_array().into_iter().flatten() {
+        let text = format!(
+            "side effect: {} {}: {} -> {} (caused by {})",
+            e["action"].as_str().unwrap_or_default(),
+            e["target"].as_str().unwrap_or_default(),
+            e["old"],
+            e["new"],
+            e["cause"].as_str().unwrap_or_default()
+        );
+        if to_stdout {
+            line(call.out, &text);
+        } else {
+            line(call.err, &text);
+        }
+    }
 }
 
 /// The result of a set or delete action: the refusal (no file written), or the edited document to `-o` or stdout.
@@ -321,8 +352,10 @@ fn finish_edit(call: &mut Call, facts: Value, input: &str, template: Option<&str
         print_json(call, &facts);
     } else if let Some(path) = &out_path {
         line(call.out, &format!("wrote {path}"));
+        effects(call, &facts, true);
     } else {
         let _ = std::io::Write::write_all(call.out, render(&facts["document"], yaml).as_bytes());
+        effects(call, &facts, false);
     }
     OK
 }

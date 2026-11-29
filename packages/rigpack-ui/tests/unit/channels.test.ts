@@ -1,6 +1,18 @@
 import type { ChannelList, ChannelsGetResult } from 'rigpack-js';
 import { describe, expect, it } from 'vitest';
-import { cellText, changedValues, columnOf, columnsOf, kindOfType, parseCell, rangeText, slotOf } from '../../src/logic/channels.js';
+import {
+  cellText,
+  changedValues,
+  columnOf,
+  columnsOf,
+  conditionText,
+  describeEffects,
+  kindOfType,
+  lockedKeys,
+  parseCell,
+  rangeText,
+  slotOf,
+} from '../../src/logic/channels.js';
 import type { Column } from '../../src/logic/channels.js';
 import { COLUMNS } from './support.js';
 
@@ -69,5 +81,53 @@ describe('channels', () => {
     expect(rangeText({ min: 1 })).toBe('at least 1');
     expect(rangeText({ max: 1 })).toBe('at most 1');
     expect(rangeText({})).toBe('');
+  });
+});
+
+describe('dependency rules (schema 0.1.12)', () => {
+  const info = (extra: Record<string, unknown>) => ({ key: 'k', type: 'u8', choices: null, range: null, unit: null, read_only: false, ...extra }) as never;
+
+  it('a field the core says is not editable is a locked column with a reason that names the condition field', () => {
+    const c = columnOf(info({ editable: false, blocked_by: 'm', condition: { field: 'm', op: 'eq', value: 'a', values: null }, effects: [] }));
+    expect(c).toMatchObject({ editable: false, blockedBy: 'm', reason: 'locked: m must be a', readOnly: false });
+    expect(columnOf(info({ editable: false, blocked_by: 'm', condition: null, effects: [] })).reason).toBe('locked by m');
+    expect(conditionText({ field: 'm', op: 'not_in', value: null, values: ['a', 'b'] } as never)).toBe('m must not be one of a, b');
+    // an older result without the keys is editable
+    expect(columnOf(info({}))).toMatchObject({ editable: true, blockedBy: null, reason: null, effects: [] });
+    expect(columnOf(info({ read_only: true })).editable).toBe(false);
+  });
+
+  it('a parse of an edit on a locked field is refused without a call and names the condition field', () => {
+    const locked = columnOf(info({ editable: false, blocked_by: 'm', condition: { field: 'm', op: 'eq', value: 'a', values: null }, effects: [] }));
+    expect(parseCell(locked, '5')).toEqual({ ok: false, error: 'k is locked: m must be a' });
+    const free = columnOf(info({}));
+    expect(parseCell(free, '5')).toEqual({ ok: true, value: 5 });
+    expect(parseCell(free, '5', 'locked by m')).toEqual({ ok: false, error: 'k is locked by m' });
+  });
+
+  it('lockedKeys lists the locked fields of one entry, with the reason from the column condition', () => {
+    const result = {
+      pack: 'p',
+      list: 'l',
+      count: 2,
+      columns: [info({ key: 'dwell', editable: true, condition: { field: 'mode', op: 'ne', value: 'AM', values: null }, effects: [] })],
+      entries: [],
+      locked: [{ slot: 2, key: 'dwell', blocked_by: 'mode' }],
+    } as never;
+    expect(Object.fromEntries(lockedKeys(result, 2))).toEqual({ dwell: 'locked: mode must not be AM' });
+    expect(lockedKeys(result, 1).size).toBe(0);
+    expect(lockedKeys(result, undefined).size).toBe(0);
+    expect(lockedKeys(null, 2).size).toBe(0);
+  });
+
+  it('describes the declared side effects', () => {
+    expect(
+      describeEffects([
+        { target: 'power', action: 'set', value: 1, when: { op: 'eq', value: 'AM', values: null } },
+        { target: 'dwell', action: 'reset', value: null, when: { op: 'not_in', value: null, values: ['FM', 'NFM'] } },
+        { target: 'x', action: 'reset', value: null, when: null },
+      ] as never),
+    ).toEqual(['sets power to 1 when it becomes AM', 'resets dwell when it does not become FM, NFM', 'resets x']);
+    expect(describeEffects(undefined)).toEqual([]);
   });
 });

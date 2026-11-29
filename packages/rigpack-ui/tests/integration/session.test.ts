@@ -32,6 +32,8 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
           ? session.deleteChannels(call.list, call.slots)
           : session.setSetting(call.setting, call.value);
     expect(ok, session.state.error ?? '').toBe(true);
+    // the side effects the case expects are shown in the status
+    expect(session.state.effects).toEqual((c.outcome.effects ?? []).map((e) => `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`));
     const platform = memoryPlatform();
     expect(await session.saveEdited(platform)).toBe(true);
     expect(hex(platform.saved[0]?.data as Uint8Array)).toBe(hex(expectedOf(c)));
@@ -48,5 +50,32 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
     expect(map.ok && map.value.coverage.total).toBe(baseOf(c).length);
     // the packet pack's records have no fixed regions: the byte map reports the body after the header as one gap
     expect(map.ok && map.value.issues).toEqual(pack === 'toyclone' ? [] : [{ kind: 'gap', offset: 32, size: baseOf(c).length - 32 }]);
+  });
+});
+
+describe('toypacket: the dependency rules through the session', () => {
+  const open = (name: string) => {
+    const c = editCase('toypacket', name);
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    return { c, session };
+  };
+
+  it('a locked setting is reported by the form data and its edit is refused with field-not-editable', () => {
+    const { session } = open('dep_setting_refused');
+    const got = session.settings();
+    expect(got.ok && got.value.settings.find((s) => s.key === 'volume')).toMatchObject({ editable: false, blocked_by: 'language' });
+    expect(session.setSetting('volume', 9)).toBe(false);
+    expect(session.state.error).toContain('field-not-editable');
+  });
+
+  it('channelsGet lists the locked fields of the entries', () => {
+    const { session } = open('dep_refused');
+    const got = session.channels('tp.channels');
+    expect(got.ok && got.value.locked).toEqual([
+      { slot: 2, key: 'dwell_ms', blocked_by: 'mode' },
+      { slot: 3, key: 'dwell_ms', blocked_by: 'mode' },
+    ]);
+    expect(session.setChannel('tp.channels', 2, { dwell_ms: 100 })).toBe(false);
   });
 });

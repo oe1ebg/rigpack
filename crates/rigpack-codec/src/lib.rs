@@ -21,6 +21,7 @@ pub mod attributes;
 pub mod check;
 pub mod convert;
 pub mod defaults;
+pub mod dependencies;
 pub mod detect;
 pub mod diff;
 pub mod document;

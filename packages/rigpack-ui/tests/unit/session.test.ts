@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSession, documentBytes, loadSource, refusal } from '../../src/logic/session.js';
-import { DOC, EDITED, fakeApi, fakePlatform, file, finding, textFile } from './support.js';
+import { DOC, EDITED, EFFECTS, fakeApi, fakePlatform, file, finding, textFile } from './support.js';
 
 const opened = (over: Parameters<typeof fakeApi>[0] = {}) => {
   const api = fakeApi(over);
@@ -275,5 +275,25 @@ describe('session: export, import, build, diff, bytes', () => {
     expect(session.state.source?.name).toBe('r.bin');
     expect(new TextDecoder().decode(documentBytes(DOC))).toContain('"radio"');
     expect(refusal([])).toBe('the edit was refused');
+  });
+});
+
+describe('session: side effects of the dependency rules', () => {
+  it('shows the side effects an applied edit reports, in the status and in the log, and clears them on the next edit', () => {
+    const { session } = opened({
+      settingsSet: (_d: unknown, setting: unknown, value: unknown) => ({ document: EDITED, setting, old: 'light', new: value, effects: EFFECTS, applied: true, findings: [], data: new Uint8Array(18) }),
+    });
+    expect(session.state.effects).toEqual([]);
+    expect(session.setSetting('theme', 'dark')).toBe(true);
+    expect(session.state.effects).toEqual(['set volume: 4 → 8, caused by theme']);
+    expect(session.state.log.at(-1)).toContain('set volume: 4 → 8, caused by theme');
+    expect(session.undo()).toBe(true);
+    expect(session.state.effects).toEqual([]);
+  });
+
+  it('an edit without side effects (or a core that reports none) shows none', () => {
+    const { session } = opened();
+    expect(session.setSetting('volume', 6)).toBe(true);
+    expect(session.state.effects).toEqual([]);
   });
 });

@@ -45,6 +45,9 @@ pub mod codes {
     pub const TABLE_FULL: &str = "table-full";
     /// A table edit would leave fewer live entries than the table's `min_live` (default severity: error).
     pub const MIN_LIVE: &str = "min-live";
+    /// An edit changes a field whose editability condition does not hold (schema 0.1.12, default severity: error). It
+    /// is a finding of the edit API, never of a check rule, so it is not in [`ALL`].
+    pub const FIELD_NOT_EDITABLE: &str = "field-not-editable";
     /// All generic codes.
     pub const ALL: &[&str] = &[
         STRUCTURE,

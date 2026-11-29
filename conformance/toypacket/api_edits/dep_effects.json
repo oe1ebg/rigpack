@@ -1,0 +1,38 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 0,
+  "values": {
+   "mode": "AM"
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "dependency-effects"
+ ],
+ "description": "Channel 0 changes to AM: its power is set to 1 and its dwell is reset.",
+ "name": "dep_effects",
+ "outcome": {
+  "effects": [
+   {
+    "action": "set",
+    "cause": "mode",
+    "new": 1,
+    "old": 2,
+    "target": "power"
+   },
+   {
+    "action": "reset",
+    "cause": "mode",
+    "new": 0,
+    "old": 300,
+    "target": "dwell_ms"
+   }
+  ],
+  "file": "dep_effects.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.1"
+}

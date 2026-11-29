@@ -58,7 +58,8 @@ pub fn run(kit: &Kit, root: &Path) -> ApiEditsSummary {
 }
 
 /// The call of a case on the document of `base`.
-fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<Outcome, rigpack_spec::Error> {
+/// The outcome of the call and the side effects it reported (a JSON list; empty for a delete).
+fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<(Outcome, Value), rigpack_spec::Error> {
     let parsed = kit.parse(base)?;
     let doc = parsed.export(ExportOptions {
         mode: ExportMode::Lossless,
@@ -73,7 +74,7 @@ fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<Outcome, rigpack_spec::Erro
             c["slot"].as_i64().unwrap(),
             &c["values"],
         )
-        .map(|r| r.outcome),
+        .map(|r| (r.outcome, serde_json::to_value(r.effects).unwrap())),
         "channels_delete" => {
             let slots: Vec<i64> = c["slots"]
                 .as_array()
@@ -81,11 +82,12 @@ fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<Outcome, rigpack_spec::Erro
                 .iter()
                 .map(|s| s.as_i64().unwrap())
                 .collect();
-            edit_api::channels_delete(kit, &parsed, list, &slots).map(|r| r.outcome)
+            edit_api::channels_delete(kit, &parsed, list, &slots)
+                .map(|r| (r.outcome, Value::Array(Vec::new())))
         }
         "settings_set" => {
             edit_api::settings_set(kit, &parsed, c["setting"].as_str().unwrap(), &c["value"])
-                .map(|r| r.outcome)
+                .map(|r| (r.outcome, serde_json::to_value(r.effects).unwrap()))
         }
         other => panic!("unknown call {other}"),
     }
@@ -94,7 +96,7 @@ fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<Outcome, rigpack_spec::Erro
 fn run_case(kit: &Kit, root: &Path, dir: &Path, name: &str, case: &Value) {
     let base = fs::read(root.join(case["base"].as_str().unwrap()))
         .unwrap_or_else(|e| panic!("api edit case {name}: base: {e}"));
-    let out =
+    let (out, effects) =
         call(kit, &base, &case["call"]).unwrap_or_else(|e| panic!("api edit case {name}: {e}"));
     let want = &case["outcome"];
     match want["kind"].as_str().unwrap() {
@@ -105,6 +107,12 @@ fn run_case(kit: &Kit, root: &Path, dir: &Path, name: &str, case: &Value) {
                 out.findings
             );
             assert!(out.findings.is_empty() && out.document.is_some());
+            if let Some(want_effects) = want.get("effects") {
+                assert_eq!(
+                    &effects, want_effects,
+                    "api edit case {name}: the reported side effects differ"
+                );
+            }
             let got = out.bytes.expect("bytes");
             let file = dir.join(want["file"].as_str().unwrap());
             let expected = fs::read(&file)

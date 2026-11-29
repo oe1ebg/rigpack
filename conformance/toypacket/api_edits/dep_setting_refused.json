@@ -1,0 +1,26 @@
+{
+ "base": "files/image_a_basic.tpimg",
+ "call": {
+  "fn": "settings_set",
+  "setting": "volume",
+  "value": 9
+ },
+ "covers": [
+  "setting-range",
+  "dependency-refused"
+ ],
+ "description": "The volume is locked while the language is not en: the change is refused.",
+ "name": "dep_setting_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "field-not-editable",
+    "offset": 162,
+    "region": "tp_image.settings",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

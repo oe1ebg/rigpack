@@ -67,7 +67,7 @@ export interface ApiEditCase {
     | { fn: 'channels_set'; list: string; slot: number; values: Record<string, unknown> }
     | { fn: 'channels_delete'; list: string; slots: number[] }
     | { fn: 'settings_set'; setting: string; value: unknown };
-  outcome: { kind: 'bytes'; file: string };
+  outcome: { kind: 'bytes'; file: string; effects?: Array<{ target: string; action: string; old: unknown; new: unknown; cause: string }> };
 }
 
 /** The edit case `<pack>/api_edits/<name>.json`. */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cellText, changedValues, columnsOf, parseCell, rangeText, slotOf } from '../logic/channels.js';
+  import { cellText, changedValues, columnsOf, lockedKeys, parseCell, rangeText, slotOf } from '../logic/channels.js';
   import type { Column } from '../logic/channels.js';
   import type { Rec } from '../logic/doc.js';
   import type { Session, SessionState } from '../logic/session.js';
@@ -28,6 +28,10 @@
   let newSlotError = $state('');
 
   const entry = $derived(selected !== null ? entries[selected] : undefined);
+  // the fields of the selected entry that their condition locks (key -> reason), from the `locked` list of `channelsGet`
+  const locks = $derived(list && entry && selected !== null ? lockedKeys(result, slotOf(list, entry, selected)) : new Map<string, string>());
+  const isLocked = (c: Column): boolean => c.readOnly || !c.editable || locks.has(c.key);
+  const whyLocked = (c: Column): string | null => (c.readOnly ? null : (locks.get(c.key) ?? c.reason));
 
   function select(i: number): void {
     selected = i;
@@ -63,7 +67,7 @@
       if (c.kind === 'complex' || c.readOnly) continue;
       const raw = draft[c.key];
       if (raw === undefined || raw === shown[c.key]) continue;
-      const parsed = parseCell(c, raw);
+      const parsed = parseCell(c, raw, locks.get(c.key));
       if (!parsed.ok) {
         formError = `${c.key}: ${parsed.error}`;
         return;
@@ -152,6 +156,11 @@
               apply();
             }}
           >
+            {#if st.effects.length > 0}
+              <ul class="effects" role="status" aria-label="Side effects">
+                {#each st.effects as text (text)}<li>{text}</li>{/each}
+              </ul>
+            {/if}
             {#each columns as c (c.key)}
               {#if c.kind === 'complex'}
                 <div class="field">
@@ -160,13 +169,13 @@
                 </div>
               {:else if c.kind === 'boolean'}
                 <label class="field check">
-                  <input type="checkbox" disabled={c.readOnly} checked={Boolean(draft[c.key])} onchange={(ev) => (draft[c.key] = ev.currentTarget.checked)} />
+                  <input type="checkbox" disabled={isLocked(c)} checked={Boolean(draft[c.key])} onchange={(ev) => (draft[c.key] = ev.currentTarget.checked)} />
                   {c.key}
                 </label>
               {:else if c.kind === 'choice'}
                 <label class="field">
                   <span class="label">{c.key}</span>
-                  <select disabled={c.readOnly} value={String(draft[c.key] ?? '')} onchange={(ev) => (draft[c.key] = ev.currentTarget.value)}>
+                  <select disabled={isLocked(c)} value={String(draft[c.key] ?? '')} onchange={(ev) => (draft[c.key] = ev.currentTarget.value)}>
                     {#each c.choices ?? [] as choice (choice)}<option value={choice}>{choice}</option>{/each}
                   </select>
                 </label>
@@ -176,13 +185,15 @@
                   <input
                     type="text"
                     inputmode={c.kind === 'number' ? 'numeric' : 'text'}
-                    disabled={c.readOnly}
+                    disabled={isLocked(c)}
                     value={String(draft[c.key] ?? '')}
                     oninput={(ev) => (draft[c.key] = ev.currentTarget.value)}
                   />
                   <span class="hint">{rangeText(c)}</span>
                 </label>
               {/if}
+              {#if whyLocked(c)}<span class="hint reason" data-reason={c.key}>{whyLocked(c)}</span>{/if}
+              {#if c.effects.length > 0}<span class="hint effect-hint" data-effects={c.key}>A change {c.effects.join('; ')}.</span>{/if}
             {/each}
             {#if formError}<p class="error-text" role="alert">{formError}</p>{/if}
             <div class="row">

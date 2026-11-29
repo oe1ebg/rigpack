@@ -26,6 +26,18 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "The timeout can be set unless the squelch is 0.",
+     "key": "tc.dep_timeout",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "A squelch of 0 resets the timeout and titles the radio OFF.",
+     "key": "tc.dep_squelch",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "Slot is skipped by the scan. Most significant bit first.",
      "key": "tc.bitmaps.skip",
      "section": "fields"
@@ -559,8 +571,8 @@
      "section": "rules"
     }
    ],
-   "shown": 90,
-   "total": 90
+   "shown": 92,
+   "total": 92
   }
  },
  "name": "search_limit_clamp",

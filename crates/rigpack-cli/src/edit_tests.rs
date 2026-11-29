@@ -368,6 +368,123 @@ fn a_refused_edit_exits_with_refused_and_writes_nothing() {
     assert!(!d.has("never.json"));
 }
 
+/// The default image with the squelch set to 0 (which locks the timeout): the document and the file that holds it.
+fn quiet(d: &Dir) -> (String, String, Out) {
+    let file = d.put("base.tcimg", &toyclone_image());
+    let o = cli(&[
+        "--json",
+        "settings",
+        "set",
+        &file,
+        "--setting",
+        "squelch",
+        "--value",
+        "0",
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let doc = d.put("quiet.json", json_of(&o)["document"].to_string().as_bytes());
+    (file, doc, o)
+}
+
+#[test]
+fn a_locked_field_is_refused_with_the_code_and_both_fields_and_exits_with_refused() {
+    let d = Dir::new("locked");
+    let (file, doc, _) = quiet(&d);
+    let out = d.path("never.json");
+    let o = cli(&[
+        "--json",
+        "settings",
+        "set",
+        &doc,
+        "--template",
+        &file,
+        "--setting",
+        "timeout_s",
+        "--value",
+        "100",
+        "-o",
+        &out,
+    ]);
+    assert_eq!(o.code, REFUSED, "{}", o.err);
+    assert!(o.err.contains("field-not-editable"), "{}", o.err);
+    assert!(
+        o.err.contains("timeout_s") && o.err.contains("squelch"),
+        "{}",
+        o.err
+    );
+    assert!(!o.err.contains("100"), "{}", o.err);
+    let v = json_of(&o);
+    assert_eq!(v["applied"], false);
+    assert_eq!(v["effects"], json!([]));
+    assert!(!d.has("never.json"));
+    // the get action says why
+    let g = cli(&[
+        "settings",
+        "get",
+        &doc,
+        "--template",
+        &file,
+        "--setting",
+        "timeout_s",
+    ]);
+    assert_eq!(g.code, OK, "{}", g.err);
+    assert!(g.out.contains("locked by squelch"), "{}", g.out);
+    let g = cli(&[
+        "--json",
+        "settings",
+        "get",
+        &doc,
+        "--template",
+        &file,
+        "--setting",
+        "timeout_s",
+    ]);
+    let s = &json_of(&g)["settings"][0];
+    assert_eq!(
+        (s["editable"].clone(), s["blocked_by"].clone()),
+        (json!(false), json!("squelch"))
+    );
+    assert_eq!(s["condition"]["field"], "squelch");
+}
+
+#[test]
+fn an_applied_edit_reports_and_prints_each_side_effect() {
+    let d = Dir::new("effects");
+    let (_, _, o) = quiet(&d);
+    let v = json_of(&o);
+    assert_eq!(
+        v["effects"],
+        json!([{"target": "title", "action": "set", "old": "", "new": "OFF", "cause": "squelch"}])
+    );
+    let file = d.put("a.tcimg", &toyclone_image());
+    let out = d.path("o.json");
+    let h = cli(&[
+        "settings",
+        "set",
+        &file,
+        "--setting",
+        "squelch",
+        "--value",
+        "0",
+        "-o",
+        &out,
+    ]);
+    assert_eq!(h.code, OK, "{}", h.err);
+    assert!(h.out.contains("side effect: set title"), "{}", h.out);
+    assert!(h.out.contains("caused by squelch"), "{}", h.out);
+    // the document goes to stdout: the effect goes to stderr
+    let h = cli(&[
+        "settings",
+        "set",
+        &file,
+        "--setting",
+        "squelch",
+        "--value",
+        "0",
+    ]);
+    assert!(h.err.contains("side effect: set title"), "{}", h.err);
+}
+
 #[test]
 fn an_output_that_is_the_input_or_the_template_is_refused_before_anything_is_written() {
     let d = Dir::new("same");
@@ -595,6 +712,37 @@ fn the_doc_tools_return_values_and_leave_the_files_alone() {
         .collect();
     assert_eq!(before, after, "no file was written");
     assert_eq!(d.get("a.tcimg"), bytes);
+}
+
+#[test]
+fn the_doc_tools_return_the_refusal_and_the_side_effects_of_the_dependency_rules() {
+    let d = Dir::new("doc-rules");
+    let file = d.put("a.tcimg", &toyclone_image());
+    let set = tool(
+        "doc_settings_set",
+        json!({"path": file, "setting": "squelch", "value": 0}),
+    )
+    .unwrap();
+    assert_eq!(set["applied"], true);
+    assert_eq!(set["effects"][0]["target"], "title");
+    assert_eq!(set["effects"][0]["cause"], "squelch");
+    let refused = tool(
+        "doc_settings_set",
+        json!({"document": set["document"], "template": file, "setting": "timeout_s", "value": 100}),
+    )
+    .unwrap();
+    assert_eq!(refused["applied"], false);
+    assert_eq!(refused["findings"][0]["code"], "field-not-editable");
+    assert_eq!(refused["effects"], json!([]));
+    let got = tool(
+        "doc_settings_get",
+        json!({"document": set["document"], "template": file, "setting": "timeout_s"}),
+    )
+    .unwrap();
+    assert_eq!(got["settings"][0]["editable"], false);
+    assert_eq!(got["settings"][0]["blocked_by"], "squelch");
+    let g = tool("doc_channels_get", json!({"path": file, "list": LIST})).unwrap();
+    assert_eq!(g["locked"], json!([]));
 }
 
 #[test]

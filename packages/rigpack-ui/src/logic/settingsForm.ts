@@ -13,12 +13,28 @@ export interface SettingField {
   max?: number;
   unit?: string;
   readOnly: boolean;
+  /** False while the field's condition does not hold (and for a read-only field). */
+  editable: boolean;
+  /** Why the field is locked, naming the condition field; `null` when it is editable. */
+  reason: string | null;
+  /** The declared side effects of a change of the setting, one text each. */
+  effects: string[];
   value: unknown;
 }
 
 export function fieldOf(info: SettingInfo): SettingField {
   const c = columnOf(info, info.value);
-  const field: SettingField = { key: c.key, type: c.type, kind: c.kind, choices: c.choices, readOnly: c.readOnly, value: info.value };
+  const field: SettingField = {
+    key: c.key,
+    type: c.type,
+    kind: c.kind,
+    choices: c.choices,
+    readOnly: c.readOnly,
+    editable: c.editable,
+    reason: c.reason,
+    effects: c.effects,
+    value: info.value,
+  };
   if (c.min !== undefined) field.min = c.min;
   if (c.max !== undefined) field.max = c.max;
   if (c.unit !== undefined) field.unit = c.unit;
@@ -38,6 +54,7 @@ export type Coerced = { ok: true; value: string | number | boolean } | { ok: fal
  */
 export function coerceSetting(field: SettingField, input: string | boolean): Coerced {
   if (field.readOnly) return { ok: false, error: `${field.key} is read only` };
+  if (!field.editable) return { ok: false, error: `${field.key} is ${field.reason ?? 'not editable'}` };
   switch (field.kind) {
     case 'boolean':
       return { ok: true, value: Boolean(input) };

@@ -1,13 +1,53 @@
 """Typed stubs of the native module (every name of ``rigpack_testkit.__all__``)."""
 
 import os
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, TypedDict, Union
 
 Buffer = Union[bytes, bytearray, memoryview]
 Document = Dict[str, Any]
 PathLike = Union[str, "os.PathLike[str]"]
 
 __version__: str
+
+# The shapes of the edit results (the dependency state of schema 0.1.12). They are aliases of the stub, not names of the
+# package: a result is a plain dict.
+FieldComparison = TypedDict(
+    "FieldComparison", {"op": str, "value": Any, "values": Optional[List[Any]]}
+)
+FieldCondition = TypedDict(
+    "FieldCondition",
+    {"field": str, "op": str, "value": Any, "values": Optional[List[Any]]},
+)
+FieldEffect = TypedDict(
+    "FieldEffect",
+    {"target": str, "action": str, "value": Any, "when": Optional[FieldComparison]},
+)
+# `editable` is false for a read-only field and, for a setting, while its condition does not hold; `blocked_by` is the
+# document key of the condition field then; `condition` and `effects` are the declared rule (None and [] without one).
+FieldInfo = TypedDict(
+    "FieldInfo",
+    {
+        "key": str,
+        "type": str,
+        "choices": Optional[List[str]],
+        "range": Optional[Dict[str, Any]],
+        "unit": Optional[str],
+        "read_only": bool,
+        "editable": bool,
+        "blocked_by": Optional[str],
+        "condition": Optional[FieldCondition],
+        "effects": List[FieldEffect],
+    },
+)
+# `result["effects"]` of channels_set and settings_set: the side effects that the edit applied.
+AppliedEffect = TypedDict(
+    "AppliedEffect",
+    {"target": str, "action": str, "old": Any, "new": Any, "cause": str},
+)
+# `result["locked"]` of channels_get: the fields of the live entries that their condition locks.
+LockedField = TypedDict(
+    "LockedField", {"slot": int, "key": str, "blocked_by": str}
+)
 
 class RigpackError(Exception):
     kind: str

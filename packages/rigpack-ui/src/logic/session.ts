@@ -2,6 +2,7 @@
 // the edit functions of the API object (`channelsSet`, `channelsDelete`, `settingsSet`); the session keeps their results, the undo
 // history and the findings. Nothing here talks to a radio, a file system or a dialog: the Platform does.
 import type {
+  AppliedEffect,
   BuildResult,
   BuiltFile as ApiBuiltFile,
   ChannelList,
@@ -60,6 +61,8 @@ export interface SessionState {
   /** What the diff compares: a short text for its header. */
   diffLabel: string;
   built: BuiltFile | null;
+  /** The side effects of the last applied edit, one text each (target, action, cause); empty when it had none. */
+  effects: string[];
 }
 
 const EMPTY: SessionState = {
@@ -77,6 +80,7 @@ const EMPTY: SessionState = {
   diff: null,
   diffLabel: '',
   built: null,
+  effects: [],
 };
 
 const encoder = new TextEncoder();
@@ -216,7 +220,8 @@ export class Session implements Readable<SessionState> {
 
   // --- edits (always through the edit functions) -----------------------------------------------------------------------
 
-  private commit(edited: RigpackDocument, line: string, data?: Uint8Array): void {
+  private commit(edited: RigpackDocument, line: string, data?: Uint8Array, effects: readonly AppliedEffect[] = []): void {
+    const shown = effects.map(effectText);
     // the document the edit returns still names the input's image size: the document of the edited file is the one to go on with
     let next = edited;
     if (data) {
@@ -238,9 +243,10 @@ export class Session implements Readable<SessionState> {
       dirty: true,
       canUndo: true,
       canRedo: false,
-      log: [...this.state.log, line],
+      log: [...this.state.log, ...(shown.length > 0 ? [`${line} (${shown.join('; ')})`] : [line])],
       error: null,
       built: null,
+      effects: shown,
     });
   }
 
@@ -270,7 +276,7 @@ export class Session implements Readable<SessionState> {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, what, r.value.data);
+    this.commit(r.value.document, what, r.value.data, effectsOf(r.value));
     return true;
   }
 
@@ -298,7 +304,7 @@ export class Session implements Readable<SessionState> {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, `setting ${key}: ${JSON.stringify(r.value.old)} → ${JSON.stringify(r.value.new)}`, r.value.data);
+    this.commit(r.value.document, `setting ${key}: ${JSON.stringify(r.value.old)} → ${JSON.stringify(r.value.new)}`, r.value.data, effectsOf(r.value));
     return true;
   }
 
@@ -329,6 +335,7 @@ export class Session implements Readable<SessionState> {
       log: [...this.state.log, `edit ${verb}`],
       error: null,
       built: null,
+      effects: [],
     });
   }
 
@@ -457,6 +464,16 @@ export class Session implements Readable<SessionState> {
   openImage(name: string, bytes: Uint8Array): boolean {
     return this.open(name, bytes);
   }
+}
+
+/** The text of an applied side effect: what changed and which field caused it (no value of the document is named twice). */
+export function effectText(e: AppliedEffect): string {
+  return `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`;
+}
+
+/** The side effects an edit result reports (an older core without rules has none). */
+function effectsOf(result: { effects?: AppliedEffect[] }): readonly AppliedEffect[] {
+  return result.effects ?? [];
 }
 
 /** The text of a refusal: what the findings say. */

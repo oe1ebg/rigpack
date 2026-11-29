@@ -1207,6 +1207,45 @@ toyclone shows the first as `tc_notes` (`.tcn`: a header with its own magic, the
 `tc.note`); toypacket shows the second as `tp_named` (`.tpn`: groups and members, `tp.member_group`). Both get their
 fixtures from the generator only.
 
+## 16. Field dependency rules (schema 0.1.12)
+
+Schema 0.1.12 adds one top-level array, `dependencies`. A rule makes a field editable only while a condition on another
+field of the same record holds, and lists side effects of a change of the field. The Rust loader checks every rule and
+names the rule key and the field key (never a value); the codec evaluates the rules (`rigpack_codec::dependencies`), so
+a pack holds no rule in code.
+
+- **A rule** has `key`, `record` (a table entry's record or the settings record), `field` (the governed field), an
+  optional `condition` and an optional list of `effects`. A `condition` names `field` (a field of the same record) and a
+  comparison: `op` is `eq` or `ne` with `value`, or `in` or `not_in` with `values`. The values are the ones the field's
+  document value has: enum names, booleans, numbers or text. The governed field is editable only while the condition
+  holds on the record.
+- **An effect** has `target` (a field of the same record) and either `set` (a value) or `reset: true` (the target's
+  dictionary `default`). An optional `when` is a comparison on the new value of the governed field; without it the effect
+  fires on every change.
+- **Loader checks.** A field of another record, a file-only attribute key, an unknown field, a value that is not valid for
+  the field (an unknown enum name, a wrong kind, outside the range), a derived (read-only) governed field or target, a
+  `reset` of a field without a `default`, a duplicate rule key and any cycle in the graph of condition and effect edges
+  (a rule on itself included) are refused.
+- **Edit API.** `channels_set` and `settings_set` refuse a field whose value changes and whose condition does not hold on
+  the resulting record: `applied` is false, there is no document and no bytes, and each refused field has one error finding
+  with the code `field-not-editable`, the field's offset and region, and a message that names the field and the condition
+  field and holds no value. A request may change the condition field and the dependent field together, and a locked
+  field re-sent with its current value is not a change. A created entry is checked for the given fields that differ from
+  their default. Rules do not apply to `channels_delete`, `channel_lists` or file-only columns.
+- **Side effects.** An applied edit applies every effect whose `when` holds in the same edit, before the one build of the
+  file. Effects do not cascade, a target's own condition does not stop one, and a value that the same request sets for the
+  target wins. The result lists them in `effects`, always present: `target`, `action` (`set` or `reset`), `old`, `new` and
+  `cause` (the changed field); a target that would not change is not listed. A refused edit has an empty list.
+- **Field info.** Every field info (`channels_get` columns, `settings_get` settings) adds `editable`, `blocked_by` (the
+  condition field when it is not editable, else null), `condition` and `effects` (the declared rule, null and an empty
+  list without one). For a setting `editable` reflects the document; for a column it is false only for a read-only field,
+  and `channels_get` lists the locked fields of each live entry in `locked` (`slot`, `key`, `blocked_by`).
+
+toypacket declares four rules: the dwell of a channel is locked while its mode is AM, a change to AM sets the power and
+resets the dwell, and the volume is locked unless the language is en (a change to en sets the volume). toyclone declares
+two on its settings. The generator makes the api edit cases `dep_refused`, `dep_applied`, `dep_effects`,
+`dep_setting_refused` and `dep_setting_effect` and the UI case `dependency_rules` from its own copy of the rules.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

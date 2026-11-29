@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import ChannelGrid from '../../src/components/ChannelGrid.svelte';
 import { openSession } from './component-support.js';
-import { COLUMNS, DOC, EDITED, finding } from './support.js';
+import { COLUMNS, DOC, EDITED, RULE_COLUMNS, finding } from './support.js';
 
 afterEach(cleanup);
 
@@ -89,5 +89,47 @@ describe('ChannelGrid', () => {
     expect(screen.getByText(/This list is empty/)).toBeTruthy();
     expect(screen.getByText(/4 fixed entries/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
+  });
+});
+
+describe('ChannelGrid: dependency rules', () => {
+  const locked = openSession.bind(null, {
+    channelsGet: (_d: unknown, list: unknown) => ({
+      pack: 'madeup',
+      list,
+      count: 2,
+      columns: RULE_COLUMNS.map((c) => (c.key === 'label' ? { ...c, effects: [{ target: 'level', action: 'reset', value: null, when: null }] } : c)).map((c) => (c.key === 'mode' ? { ...c, condition: null } : c)),
+      entries: [
+        { slot: 0, label: 'One', mode: 'alpha', level: 3, derived: 1 },
+        { slot: 1, label: 'Two', mode: 'beta', level: 4, derived: 2 },
+      ],
+      locked: [{ slot: 1, key: 'label', blocked_by: 'mode' }],
+    }),
+  });
+
+  it('disables a field that channelsGet lists as locked for the selected entry, with the reason, and only for that entry', async () => {
+    const { session } = locked();
+    render(ChannelGrid, { props: { st: session.state, session } });
+    await selectRow('Two');
+    expect((screen.getByLabelText(/^label/) as HTMLInputElement).disabled).toBe(true);
+    expect(document.querySelector('[data-reason="label"]')?.textContent).toBe('locked by mode');
+    await selectRow('One');
+    expect((screen.getByLabelText(/^label/) as HTMLInputElement).disabled).toBe(false);
+    expect(document.querySelector('[data-reason="label"]')).toBeNull();
+  });
+
+  it('disables a column that is not editable for every entry', async () => {
+    const { session } = locked();
+    render(ChannelGrid, { props: { st: session.state, session } });
+    await selectRow('One');
+    expect((screen.getByLabelText(/^level/) as HTMLInputElement).disabled).toBe(true);
+    expect(document.querySelector('[data-reason="level"]')?.textContent).toBe('locked: mode must be beta');
+  });
+
+  it('shows the declared side effects of a field as a hint', async () => {
+    const { session } = locked();
+    render(ChannelGrid, { props: { st: session.state, session } });
+    await selectRow('One');
+    expect(document.querySelector('[data-effects="label"]')?.textContent).toContain('resets level');
   });
 });
