@@ -48,7 +48,7 @@ rep = sys.argv[sys.argv.index('-r') + 1]
 rec['report'] = rep
 (d / 'rec.json').write_text(json.dumps(rec), encoding='utf-8')
 if not os.environ.get('FAKE_NOREPORT'):
-    pathlib.Path(rep).write_text(os.environ.get('FAKE_REPORT', '[]').replace('@TREE@', rec.get('tree', '')), encoding='utf-8')
+    pathlib.Path(rep).write_text(os.environ.get('FAKE_REPORT', '[]').replace('@TREE@', json.dumps(rec.get('tree', ''))[1:-1]), encoding='utf-8')
 sys.exit(int(os.environ.get('FAKE_RC', '0')))
 """
 
@@ -135,7 +135,7 @@ def test_staged_mode_runs_git_staged_without_stdin(env, repo, capsys):
 
 
 def test_the_fake_rejects_unknown_flags_like_the_real_tool(env, tmp_path):
-    fake = shutil.which('betterleaks')
+    fake = tmp_path / 'bin' / 'betterleaks'  # the Python fake itself, never the .cmd launcher
     for args in (['stdin', '--git-diff'], ['git', '.', '--git-diff'], ['dir', '.', '--bogus']):
         r = subprocess.run([sys.executable, fake, *args, '-r', str(tmp_path / 'r.json')], capture_output=True)
         assert r.returncode == 126
@@ -242,6 +242,26 @@ def test_findings_are_listed_without_values(env, repo, capsys, monkeypatch):
     assert 'deny-1 sub/b.txt:7' in out and 'generic-api-key a.txt:1' in out and '2 finding(s)' in out
     for text in (out, err):
         assert 'zzSECRETzz' not in text and 'zzpattern' not in text and 'the line' not in text
+
+
+def test_relative_maps_reported_paths_to_posix_repository_paths(tmp_path):
+    tree = tmp_path / 'tree'
+    (tree / 'sub').mkdir(parents=True)
+    t = str(tree)
+    assert cs.relative(t + '/sub/b.txt', tree) == 'sub/b.txt'
+    assert cs.relative(t.replace('/', '\\') + '\\sub\\b.txt', tree) == 'sub/b.txt'
+    assert cs.relative('sub\\b.txt', None) == 'sub/b.txt'
+    assert cs.relative('new.txt', tree) == 'new.txt'
+    assert cs.relative(t + '/gone/none.txt', tree) == 'gone/none.txt'
+    link = tmp_path / 'link'
+    try:
+        link.symlink_to(tree, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return
+    real = tree.resolve()
+    assert cs.relative(str(real) + '/sub/b.txt', link) == 'sub/b.txt'
+    assert cs.relative(str(link) + '/sub/b.txt', link) == 'sub/b.txt'
+    assert cs.relative(str(link) + '/sub/b.txt', real) == 'sub/b.txt'
 
 
 def test_an_empty_report_array_is_clean(env, repo, capsys, monkeypatch):
