@@ -33,7 +33,7 @@ describe('package.json', () => {
     expect(pkg['private']).toBe(true);
     expect(pkg['type']).toBe('module');
     expect(pkg['version']).toBe('0.1.0');
-    expect(pkg['license']).toBe('MIT OR Apache-2.0');
+    expect(pkg['license']).toBe('MIT');
     expect((pkg['engines'] as Record<string, string>)['node']).toBe('>=26.0.0');
     const exports = pkg['exports'] as Record<string, Record<string, string>>;
     expect(Object.keys(exports)).toEqual(['.', './logic']);
