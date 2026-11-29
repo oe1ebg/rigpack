@@ -1,7 +1,7 @@
 import type { SettingsGetResult } from 'rigpack-js';
 import { describe, expect, it } from 'vitest';
 import { coerceSetting, fieldOf, formOf, isRawChoice, rangeHint } from '../../src/logic/settingsForm.js';
-import { SETTINGS } from './support.js';
+import { RULE_SETTINGS, SETTINGS } from './support.js';
 
 const form = formOf({ pack: 'madeup', setting: null, settings: SETTINGS } as unknown as SettingsGetResult);
 const f = (key: string) => {
@@ -37,5 +37,25 @@ describe('settingsForm', () => {
   it('marks a choice that holds a raw number', () => {
     expect(isRawChoice({ ...f('theme'), value: 3 })).toBe(true);
     expect(isRawChoice(f('theme'))).toBe(false);
+  });
+});
+
+describe('settingsForm: dependency rules', () => {
+  const ruled = formOf({ pack: 'madeup', setting: null, settings: RULE_SETTINGS } as unknown as SettingsGetResult);
+  const r = (key: string) => {
+    const x = ruled.find((s) => s.key === key);
+    if (!x) throw new Error(key);
+    return x;
+  };
+
+  it('maps editable false to a disabled field with a reason that names the condition field', () => {
+    expect(r('volume')).toMatchObject({ editable: false, reason: 'locked: theme must be dark' });
+    expect(r('theme')).toMatchObject({ editable: true, reason: null, effects: ['sets volume to 8 when it becomes dark'] });
+    expect(f('volume')).toMatchObject({ editable: true, reason: null, effects: [] });
+  });
+
+  it('refuses an edit of a disabled field before any call', () => {
+    expect(coerceSetting(r('volume'), '5')).toEqual({ ok: false, error: 'volume is locked: theme must be dark' });
+    expect(coerceSetting(r('theme'), 'dark')).toEqual({ ok: true, value: 'dark' });
   });
 });

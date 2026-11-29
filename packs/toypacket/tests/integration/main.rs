@@ -373,8 +373,9 @@ fn the_edit_cases_replay_through_kit_edit() {
     }
 }
 
-/// The edit API cases `conformance/toypacket/api_edits/` (a set in place, a set that creates, deletes, settings and the
-/// refusals) through the shared api edit runner.
+/// The edit API cases `conformance/toypacket/api_edits/` (a set in place, a set that creates, deletes, settings, the
+/// refusals and the field dependency rules: a refused locked field, an applied edit once its condition holds and an
+/// edit that fires side effects) through the shared api edit runner.
 #[test]
 fn the_api_edit_cases_replay_through_the_edit_api() {
     let s = rigpack_conformance::api_edits::run(&KIT, &root());
@@ -385,6 +386,9 @@ fn the_api_edit_cases_replay_through_the_edit_api() {
         "delete",
         "setting-range",
         "dangling-reference",
+        "dependency-refused",
+        "dependency-applied",
+        "dependency-effects",
     ] {
         assert!(
             s.covers.get(kind).copied().unwrap_or(0) > 0,

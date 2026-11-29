@@ -1,0 +1,29 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 2,
+  "values": {
+   "dwell_ms": 100
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "dependency-refused"
+ ],
+ "description": "The dwell of channel 2 (mode AM) is locked: the change is refused.",
+ "name": "dep_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "field-not-editable",
+    "offset": 118,
+    "region": "tp_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "0.1.0"
+}

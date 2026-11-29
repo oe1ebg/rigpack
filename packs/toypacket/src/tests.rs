@@ -973,6 +973,172 @@ fn the_expected_identity_of_a_model_code_has_the_plan_size_and_no_firmware() {
     assert_eq!(crate::driver::expected_identity("TP9Z"), None);
 }
 
+// ---------------------------------------------------------------------------------------------- dependency rules (F33)
+
+mod dependencies {
+    use rigpack_codec::edit_api::{channels_get, channels_set, settings_get, settings_set};
+
+    use super::*;
+
+    fn lossless_doc(p: &Parsed) -> Value {
+        lossless(p)
+    }
+
+    fn again(o: &rigpack_codec::edit_api::Outcome) -> Parsed {
+        KIT.parse(o.bytes.as_ref().expect("bytes")).unwrap()
+    }
+
+    fn set(p: &Parsed, slot: i64, values: Value) -> rigpack_codec::edit_api::ChannelsSet {
+        channels_set(&KIT, p, "tp.channels", slot, &values).unwrap()
+    }
+
+    #[test]
+    fn a_changed_locked_field_is_refused_with_one_finding_and_nothing_changes() {
+        let p = edit_image();
+        let before = lossless_doc(&p);
+        let r = set(&p, 2, json!({"dwell_ms": 100}));
+        assert!(!r.outcome.applied);
+        assert!(r.outcome.document.is_none() && r.outcome.bytes.is_none());
+        assert!(r.effects.is_empty());
+        assert_eq!(r.outcome.findings.len(), 1);
+        let f = &r.outcome.findings[0];
+        assert_eq!(f.code, "field-not-editable");
+        assert_eq!(f.region, "tp_image.channels");
+        assert!(f.message.contains("dwell_ms") && f.message.contains("mode"));
+        assert!(!f.message.contains("100") && !f.message.contains("AM"));
+        assert_eq!(lossless_doc(&p), before);
+    }
+
+    #[test]
+    fn a_locked_field_re_sent_with_its_value_is_not_refused() {
+        let p = edit_image();
+        let r = set(&p, 2, json!({"dwell_ms": 80}));
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+        assert!(r.changed.is_empty());
+    }
+
+    #[test]
+    fn the_condition_field_and_the_dependent_field_change_together() {
+        let p = edit_image();
+        let r = set(&p, 2, json!({"mode": "FM", "dwell_ms": 100}));
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+        assert!(r.effects.is_empty());
+        let g = channels_get(&KIT, &again(&r.outcome), "tp.channels").unwrap();
+        assert_eq!(g.entries[2]["dwell_ms"], 100);
+        assert!(g.locked.is_empty());
+    }
+
+    #[test]
+    fn a_created_entry_with_a_locked_field_that_differs_from_its_default_is_refused() {
+        let p = edit_image();
+        let values =
+            json!({"freq_khz": 433000, "name": "New", "mode": "AM", "power": 1, "dwell_ms": 100});
+        let r = set(&p, 3, values);
+        assert!(!r.outcome.applied && r.created);
+        assert_eq!(r.outcome.findings[0].code, "field-not-editable");
+        // the default dwell (0) of a locked field is accepted
+        let values =
+            json!({"freq_khz": 433000, "name": "New", "mode": "AM", "power": 1, "dwell_ms": 0});
+        let r = set(&p, 3, values);
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    }
+
+    #[test]
+    fn a_change_that_fires_a_set_and_a_reset_equals_the_same_edit_by_hand() {
+        let p = edit_image();
+        // channel 1 is NFM with power 1 and dwell 40: give it power 3 and dwell 60 first
+        let first = set(&p, 1, json!({"power": 3, "dwell_ms": 60}));
+        let p = again(&first.outcome);
+        let r = set(&p, 1, json!({"mode": "AM"}));
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+        // by hand: the dwell is locked once the mode is AM, so the target fields are set first
+        let by_hand = set(&p, 1, json!({"power": 1, "dwell_ms": 0}));
+        let by_hand = set(&again(&by_hand.outcome), 1, json!({"mode": "AM"}));
+        assert!(by_hand.effects.is_empty());
+        assert_eq!(r.outcome.bytes, by_hand.outcome.bytes);
+        assert_eq!(r.effects.len(), 2);
+        let e = serde_json::to_value(&r.effects).unwrap();
+        assert_eq!(
+            e,
+            json!([
+                {"target": "power", "action": "set", "old": 3, "new": 1, "cause": "mode"},
+                {"target": "dwell_ms", "action": "reset", "old": 60, "new": 0, "cause": "mode"}
+            ])
+        );
+        assert!(
+            r.changed.contains(&"power".to_owned()) && r.changed.contains(&"dwell_ms".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_side_effect_whose_comparison_does_not_match_is_not_applied() {
+        let p = edit_image();
+        let r = set(&p, 0, json!({"mode": "NFM"}));
+        assert!(r.outcome.applied);
+        assert!(r.effects.is_empty());
+    }
+
+    #[test]
+    fn a_requested_value_for_a_target_overrides_the_side_effect() {
+        let p = edit_image();
+        let r = set(&p, 1, json!({"mode": "AM", "power": 3}));
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+        let targets: Vec<&str> = r.effects.iter().map(|e| e.target.as_str()).collect();
+        assert_eq!(targets, ["dwell_ms"]);
+        let g = channels_get(&KIT, &again(&r.outcome), "tp.channels").unwrap();
+        assert_eq!(g.entries[1]["power"], 3);
+    }
+
+    #[test]
+    fn channels_get_lists_the_locked_fields_and_the_columns_say_what_a_rule_says() {
+        let p = edit_image();
+        let g = channels_get(&KIT, &p, "tp.channels").unwrap();
+        assert_eq!(g.locked.len(), 1);
+        assert_eq!(
+            (
+                g.locked[0].slot,
+                g.locked[0].key.as_str(),
+                g.locked[0].blocked_by.as_str()
+            ),
+            (2, "dwell_ms", "mode")
+        );
+        let col = |k: &str| g.columns.iter().find(|c| c.key == k).unwrap();
+        let free = col("freq_khz");
+        assert!(free.editable && free.blocked_by.is_none());
+        assert!(free.condition.is_none() && free.effects.is_empty());
+        let dwell = col("dwell_ms");
+        assert!(dwell.editable);
+        let c = dwell.condition.as_ref().unwrap();
+        assert_eq!((c.field.as_str(), c.comparison.op.as_str()), ("mode", "ne"));
+        assert_eq!(col("mode").effects.len(), 2);
+    }
+
+    #[test]
+    fn a_setting_is_locked_until_its_condition_holds() {
+        let p = edit_image();
+        let s = settings_get(&KIT, &p, Some("volume")).unwrap();
+        assert!(!s.settings[0].field.editable);
+        assert_eq!(s.settings[0].field.blocked_by.as_deref(), Some("language"));
+        let r = settings_set(&KIT, &p, "volume", &json!(9)).unwrap();
+        assert!(!r.outcome.applied && r.outcome.document.is_none() && r.effects.is_empty());
+        assert_eq!(r.outcome.findings[0].code, "field-not-editable");
+        assert_eq!(r.outcome.findings[0].region, "tp_image.settings");
+        // the language changes to en: the volume is set to 8 and unlocks
+        let r = settings_set(&KIT, &p, "language", &json!("en")).unwrap();
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+        assert_eq!(
+            serde_json::to_value(&r.effects).unwrap(),
+            json!([{"target": "volume", "action": "set", "old": 11, "new": 8, "cause": "language"}])
+        );
+        let p = again(&r.outcome);
+        let s = settings_get(&KIT, &p, Some("volume")).unwrap();
+        assert!(s.settings[0].field.editable && s.settings[0].field.blocked_by.is_none());
+        assert_eq!(s.settings[0].value, 8);
+        let r = settings_set(&KIT, &p, "volume", &json!(9)).unwrap();
+        assert!(r.outcome.applied && r.effects.is_empty());
+    }
+}
+
 mod readback {
     use rigpack_codec::volatile_spans;
     use rigpack_proto::DriverPack;

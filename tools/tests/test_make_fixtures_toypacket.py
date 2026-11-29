@@ -24,7 +24,8 @@ def test_generation_is_deterministic(files):
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/request_write/', 'toypacket/edits/',
-                                                      'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/'))
+                                                      'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
+                                                      'toypacket/ui_e2e/'))
                          for p in files)
 
 
@@ -445,7 +446,7 @@ def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
     schemas = sc.load_schemas(ROOT / 'spec' / 'schema')
     registry = sc.make_registry(schemas)
     cases = {p: json.loads(files[p]) for p in files if p.startswith('toypacket/api_edits/') and p.endswith('.json')}
-    assert len(cases) >= 8
+    assert len(cases) >= 13
     covers, calls = set(), set()
     for p, c in cases.items():
         assert list(sc.validation_errors(schemas, registry, 'api_edit_case.schema.json', c)) == [], p
@@ -724,3 +725,45 @@ def test_the_named_files_hold_groups_members_and_a_reference_by_position(files):
     dup = tp.NAMED_FIXTURES['named_dup'][2]
     assert len(set(dup)) < len(dup)
     assert {g for _, g in tp.NAMED_FIXTURES['named_dup'][3]} >= {0, 1}
+
+
+def test_the_dependency_cases_follow_the_made_up_rules_of_the_dictionary():
+    """The api edit and UI cases of the rules are checked against the rules in packs/toypacket/spec/fields.json (the
+    generator's own copy is the image description in make_fixtures_toypacket.py; the two must agree)."""
+    import spec_check as sc
+    files = tp.build_fixtures()
+    schemas = sc.load_schemas(ROOT / 'spec' / 'schema')
+    registry = sc.make_registry(schemas)
+    rules = {r['key']: r for r in json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'fields.json').read_text(encoding='utf-8'))['dependencies']}
+    cases = {n: json.loads(files['toypacket/api_edits/%s.json' % n]) for n in
+             ('dep_refused', 'dep_applied', 'dep_effects', 'dep_setting_refused', 'dep_setting_effect')}
+    for n, c in cases.items():
+        assert list(sc.validation_errors(schemas, registry, 'api_edit_case.schema.json', c)) == [], n
+    assert {t for c in cases.values() for t in c['covers']} >= {'dependency-refused', 'dependency-applied', 'dependency-effects'}
+    # a refusal: one finding of the code field-not-editable on the locked dwell of channel 2 (AM), nothing else
+    refused = cases['dep_refused']
+    assert rules['tp.dep_dwell']['condition'] == {'field': 'tp.channel.mode', 'op': 'ne', 'value': 'AM'}
+    (finding,) = refused['outcome']['findings']
+    assert (finding['code'], finding['severity'], finding['region']) == ('field-not-editable', 'error', 'tp_image.channels')
+    # the channels table starts at 72 (header and the directory of five tables); channel 2 is the third 16-byte record, the dwell is
+    # at byte 14
+    assert finding['offset'] == 72 + 2 * 16 + 14
+    assert cases['dep_setting_refused']['outcome']['findings'][0]['region'] == 'tp_image.settings'
+    # an applied edit of the condition and the dependent field together reports no side effect
+    assert cases['dep_applied']['outcome']['effects'] == []
+    # the side effects are the ones of the rule `tp.dep_mode` for a change to AM: power set, dwell reset to the default
+    effects = rules['tp.dep_mode']['effects']
+    assert [(e['target'], 'reset' if e.get('reset') else 'set') for e in effects] == [
+        ('tp.channel.power', 'set'), ('tp.channel.dwell', 'reset')]
+    got = cases['dep_effects']['outcome']['effects']
+    assert [(e['target'], e['action'], e['cause']) for e in got] == [('power', 'set', 'mode'), ('dwell_ms', 'reset', 'mode')]
+    assert got[0]['new'] == effects[0]['set'] and got[1]['new'] == 0
+    language = rules['tp.dep_language']['effects'][0]
+    assert cases['dep_setting_effect']['outcome']['effects'] == [
+        {'target': 'volume', 'action': 'set', 'old': 11, 'new': language['set'], 'cause': 'language'}]
+    # the UI case: the volume is locked before, the language change fires the effect, the volume is set
+    ui = json.loads(files['toypacket/ui_e2e/dependency_rules.json'])
+    assert list(sc.validation_errors(schemas, registry, 'ui_e2e_case.schema.json', ui)) == []
+    assert ui['dependencies']['disabled_before'] == ['volume'] and ui['dependencies']['disabled_after'] == []
+    assert ui['dependencies']['effects_shown'] == [{'target': 'volume', 'action': 'set', 'cause': 'language'}]
+    assert 'toypacket/ui_e2e/' + ui['outcome']['image'] in files and 'toypacket/ui_e2e/' + ui['outcome']['document'] in files

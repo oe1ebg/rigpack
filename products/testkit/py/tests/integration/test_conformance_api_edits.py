@@ -27,7 +27,7 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 18
+    assert len(CASES) == 23
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
         assert {c["call"]["fn"] for c in own} >= {"channels_set", "channels_delete", "settings_set"}
@@ -47,6 +47,8 @@ def test_an_api_edit_case_gives_the_recorded_outcome(pack, name):
         assert got["applied"] is True and got["findings"] == []
         expected = (CORPUS / pack / "api_edits" / outcome["file"]).read_bytes()
         assert isinstance(got["data"], bytes) and got["data"] == expected
+        if "effects" in outcome:
+            assert got["effects"] == outcome["effects"]
         # the document of the result is the document of the result file (its `source` facts still name the input)
         drop = lambda d: {k: v for k, v in d.items() if k != "source"}  # noqa: E731
         assert drop(got["document"]) == drop(rk.export(got["data"], lossless=True))
@@ -56,6 +58,11 @@ def test_an_api_edit_case_gives_the_recorded_outcome(pack, name):
         assert [tuple(f[k] for k in keys) for f in got["findings"]] == [
             tuple(f[k] for k in keys) for f in outcome["findings"]
         ]
+
+
+def test_the_dependency_cases_of_toypacket_cover_a_refusal_an_applied_edit_and_side_effects():
+    covers = {c for p, n in CASES if p == "toypacket" for c in load(p, n)["covers"]}
+    assert {"dependency-refused", "dependency-applied", "dependency-effects"} <= covers
 
 
 def test_channels_get_of_a_notes_file_lists_the_note_column_and_an_image_does_not():

@@ -1,0 +1,40 @@
+{
+ "base": "files/image_a_basic.tpimg",
+ "covers": [
+  "setting-enum",
+  "setting-range",
+  "dependency-effects"
+ ],
+ "dependencies": {
+  "disabled_after": [],
+  "disabled_before": [
+   "volume"
+  ],
+  "effects_shown": [
+   {
+    "action": "set",
+    "cause": "language",
+    "target": "volume"
+   }
+  ]
+ },
+ "description": "The volume is locked while the language is de. The language changes to en, which sets and unlocks the volume; the volume is then set. The saved file and the exported lossless document are the expected ones.",
+ "edits": [
+  {
+   "fn": "settings_set",
+   "setting": "language",
+   "value": "en"
+  },
+  {
+   "fn": "settings_set",
+   "setting": "volume",
+   "value": 9
+  }
+ ],
+ "name": "dependency_rules",
+ "outcome": {
+  "document": "dependency_rules.lossless.json",
+  "image": "dependency_rules.tpimg"
+ },
+ "schema_version": "0.1.1"
+}

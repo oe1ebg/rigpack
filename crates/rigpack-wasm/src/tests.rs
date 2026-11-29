@@ -522,6 +522,37 @@ fn settings_set_changes_one_setting_and_refuses_a_dangling_reference() {
 }
 
 #[test]
+fn a_locked_setting_is_refused_and_an_applied_edit_reports_its_side_effects() {
+    let (bytes, doc) = clone_doc();
+    // the squelch 0 locks the timeout and titles the radio OFF
+    let quiet = settings_set(&doc, Some(&bytes), "squelch", &json!(0)).unwrap();
+    assert_eq!(quiet.facts["applied"], true);
+    assert_eq!(
+        quiet.facts["effects"],
+        json!([{"target": "title", "action": "set", "old": "Home base", "new": "OFF", "cause": "squelch"}])
+    );
+    let locked_doc = quiet.facts["document"].clone();
+    let refused = settings_set(&locked_doc, Some(&bytes), "timeout_s", &json!(100)).unwrap();
+    assert_eq!(refused.facts["applied"], false);
+    assert!(refused.facts["document"].is_null() && refused.data.is_none());
+    assert_eq!(refused.facts["effects"], json!([]));
+    assert_eq!(refused.facts["findings"][0]["code"], "field-not-editable");
+    let message = refused.facts["findings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("timeout_s") && message.contains("squelch") && !message.contains("100")
+    );
+    let s = settings_get(&locked_doc, Some(&bytes), Some("timeout_s")).unwrap();
+    assert_eq!(s["settings"][0]["editable"], false);
+    assert_eq!(s["settings"][0]["blocked_by"], "squelch");
+    assert_eq!(s["settings"][0]["condition"]["op"], "ne");
+    let free = settings_get(&doc, Some(&bytes), Some("timeout_s")).unwrap();
+    assert_eq!(free["settings"][0]["editable"], true);
+    assert!(free["settings"][0]["blocked_by"].is_null());
+    let g = channels_get(&doc, Some(&bytes), "tc.channels").unwrap();
+    assert_eq!(g["locked"], json!([]));
+}
+
+#[test]
 fn a_pack_the_kit_lacks_is_a_request_error() {
     ready();
     assert_eq!(channel_lists("").unwrap_err().kind, "request");

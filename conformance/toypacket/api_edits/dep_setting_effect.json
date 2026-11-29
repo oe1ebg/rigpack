@@ -1,0 +1,28 @@
+{
+ "base": "files/image_a_basic.tpimg",
+ "call": {
+  "fn": "settings_set",
+  "setting": "language",
+  "value": "en"
+ },
+ "covers": [
+  "setting-enum",
+  "dependency-effects"
+ ],
+ "description": "The language changes to en: the volume is set to 8.",
+ "name": "dep_setting_effect",
+ "outcome": {
+  "effects": [
+   {
+    "action": "set",
+    "cause": "language",
+    "new": 8,
+    "old": 11,
+    "target": "volume"
+   }
+  ],
+  "file": "dep_setting_effect.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.1"
+}

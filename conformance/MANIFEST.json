@@ -1286,8 +1286,8 @@
    "size": 347
   },
   "toyclone/lookup/search_limit_clamp.json": {
-   "sha256": "9aec79bb8e30828fa4442a295649f355a027f15e036a26d377b28726c3a1f618",
-   "size": 18569
+   "sha256": "d4b84c3bf89954a1fcf3dd970efdcdedc52a62d925215c08af85f53b6035a094",
+   "size": 18931
   },
   "toyclone/lookup/search_no_words.json": {
    "sha256": "93e45db12237a8f8adc5ade325ba46cc9f0d375902ebc6eebcce8a0e93dbbb87",
@@ -1302,7 +1302,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "be569fd36c7526d17c342ee85494821c24eace9d3637980d4e120ed6c5f7a176",
+   "sha256": "ba6470a055ac0f7fe65751ae39d721f488d6903e0789a4915ae86c8dfe109f69",
    "size": 1781
   },
   "toyclone/normalisation/step_above.json": {
@@ -1764,6 +1764,38 @@
   "toypacket/api_edits/delete_two.tpimg": {
    "sha256": "eb992d57c979b2a7acd9f57e93667613dfea0e5b2849583d2346b28e55d471ef",
    "size": 278
+  },
+  "toypacket/api_edits/dep_applied.json": {
+   "sha256": "b55f851f930377f4a96bf84a066d6fed5170e2b0cbdfba199dff12bb89aa3f4b",
+   "size": 475
+  },
+  "toypacket/api_edits/dep_applied.tpimg": {
+   "sha256": "87f4927a907ddad36bbc94b7f228d0b42343de6a2eaae59c40adc5bce98ea403",
+   "size": 310
+  },
+  "toypacket/api_edits/dep_effects.json": {
+   "sha256": "b5f2e85d02b9129a4f52184d25a2132126fe439f5a43595cace64815a8647bd4",
+   "size": 651
+  },
+  "toypacket/api_edits/dep_effects.tpimg": {
+   "sha256": "bf233612df45985adce9029379fe7cf9419d666649de721d8d987aec4b134d26",
+   "size": 310
+  },
+  "toypacket/api_edits/dep_refused.json": {
+   "sha256": "d6871c66c51fe3338a123226e24fb7a7472ca24fc39a9b25736a60e6af8057b3",
+   "size": 532
+  },
+  "toypacket/api_edits/dep_setting_effect.json": {
+   "sha256": "aa3a915abe704fa3f8e1cea40bb37f2fcc362d24b99d848890c0a1a9e4766685",
+   "size": 511
+  },
+  "toypacket/api_edits/dep_setting_effect.tpimg": {
+   "sha256": "70e75f0b6fa26b02f70c7b0e538deb27f14ed6d6e00c7b1e70f435bdb2ab2f62",
+   "size": 172
+  },
+  "toypacket/api_edits/dep_setting_refused.json": {
+   "sha256": "11221aa0a3559384a668b1bb386c0f4eb224cf39a3a2af43ec8450ff823e4eeb",
+   "size": 509
   },
   "toypacket/api_edits/set_create_id.json": {
    "sha256": "0cdad04d2bf7a83de5bdebfb3098af89bc1acba829c94df0b58a07d23a01ab11",
@@ -2626,8 +2658,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "98403bd613ace54582527821e7afe419b442d0c89cf14e2a823e07547791c149",
-   "size": 14119
+   "sha256": "ecc851f3b6514cc55ae9be549715025f292c58cc89b7f902f5eacdaa12c5a8e0",
+   "size": 14854
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -2642,7 +2674,7 @@
    "size": 398
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "59d754de611a93728e9a485220e330cf71241c9b64ec555f0554b58aaddd1d7b",
+   "sha256": "f7bbe00d011ee765fe5bfdd7c69ecef611f8ccef91fad94556be9dd8b2ccb28a",
    "size": 1784
   },
   "toypacket/ports/link_settings_unknown_pack.json": {
@@ -2788,6 +2820,18 @@
   "toypacket/request_write/success/03-read-back.json": {
    "sha256": "90c00e227dd33aa2f0168f98ee7624ee8b2b8b14ab5fc87bbc4259d5923aba2a",
    "size": 1594
+  },
+  "toypacket/ui_e2e/dependency_rules.json": {
+   "sha256": "fa1fa6f54469d105924e7e313df3a2f25ed22131b91febced45cef0dbe1bb6f6",
+   "size": 858
+  },
+  "toypacket/ui_e2e/dependency_rules.lossless.json": {
+   "sha256": "fc9e263aba62932d7147567e31c5e3bf0688dbb571140e8ba30bb80cd8f6653d",
+   "size": 1362
+  },
+  "toypacket/ui_e2e/dependency_rules.tpimg": {
+   "sha256": "ad0c78397aa8430a0467a040aeacc30d55223ee7aa392ea6b65c9fc36827d629",
+   "size": 172
   }
  },
  "generator": "tools/make_fixtures.py"

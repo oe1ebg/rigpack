@@ -24,6 +24,7 @@ use rigpack_spec::{AttributeDef, Error, Field, Identity, RefDef, Result, Spec, T
 
 use crate::attributes;
 use crate::check::{codes, Finding, Severity};
+use crate::dependencies::{self, AppliedEffect, ConditionInfo, EffectInfo};
 use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
 use crate::edit::{Edit, EditOutcome, Engine, Locator};
 use crate::format::walker::get_path;
@@ -57,6 +58,25 @@ pub struct FieldInfo {
     pub range: Option<Value>,
     pub unit: Option<String>,
     pub read_only: bool,
+    /// Whether the field can be set (schema 0.1.12, ADR 0033): false for a read-only field and, for a setting, while
+    /// its condition does not hold. A grid column is editable unless it is read-only; the entries that lock a field are
+    /// listed by `channels_get` in `locked`.
+    pub editable: bool,
+    /// The document key of the condition field that blocks the field (`None` when it is editable).
+    pub blocked_by: Option<String>,
+    /// The declared condition of the field (dictionary data).
+    pub condition: Option<ConditionInfo>,
+    /// The declared side effects of a change of the field (dictionary data).
+    pub effects: Vec<EffectInfo>,
+}
+
+/// An entry field that its condition locks.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Locked {
+    pub slot: i64,
+    pub key: String,
+    /// The document key of the condition field.
+    pub blocked_by: String,
 }
 
 /// A setting: its field data and its value.
@@ -75,6 +95,8 @@ pub struct ChannelsGet {
     pub count: usize,
     pub columns: Vec<FieldInfo>,
     pub entries: Vec<Value>,
+    /// The fields of the live entries that their condition locks.
+    pub locked: Vec<Locked>,
 }
 
 /// The result of [`settings_get`].
@@ -124,6 +146,8 @@ pub struct ChannelsSet {
     pub created: bool,
     /// The keys whose value changed (a created entry: all its keys).
     pub changed: Vec<String>,
+    /// The side effects that the edit applied.
+    pub effects: Vec<AppliedEffect>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -145,6 +169,8 @@ pub struct SettingsSet {
     pub setting: String,
     pub old: Value,
     pub new: Value,
+    /// The side effects that the edit applied.
+    pub effects: Vec<AppliedEffect>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -254,6 +280,10 @@ fn field_info(spec: &Spec, f: &Field, derived: &BTreeSet<&str>) -> FieldInfo {
         range: f.range.clone(),
         unit: f.unit.clone().or_else(|| en.and_then(|e| e.unit.clone())),
         read_only: f.derived || derived.contains(f.key.as_str()),
+        editable: !(f.derived || derived.contains(f.key.as_str())),
+        blocked_by: None,
+        condition: dependencies::condition_info(spec, f),
+        effects: dependencies::effect_infos(spec, f),
     }
 }
 
@@ -377,6 +407,44 @@ fn finding(spec: &Spec, code: &str, rule: &str, at: (usize, String), message: St
     Finding::new(code, severity, rule, Some(at.0), at.1, message)
 }
 
+/// One finding per changed field whose condition does not hold on the record `next`. The message names the field and
+/// the condition field, never a value.
+#[allow(clippy::too_many_arguments)]
+fn not_editable(
+    spec: &Spec,
+    loc: &Locator,
+    record: &str,
+    element: usize,
+    path: &str,
+    changed: &[String],
+    next: &Map<String, Value>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for k in changed {
+        let Some(b) = dependencies::blocked_by(spec, record, k, next) else {
+            continue;
+        };
+        let at = spec
+            .fields_of(record)
+            .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+            .and_then(|f| loc.field(record, element, f.offset))
+            .unwrap_or((0, String::new()));
+        let mut fi = finding(
+            spec,
+            codes::FIELD_NOT_EDITABLE,
+            &b.rule,
+            at,
+            format!(
+                "{path}.{k} is not editable: the condition on {} does not hold",
+                b.by
+            ),
+        );
+        fi.path = Some(format!("{path}.{k}"));
+        out.push(fi);
+    }
+    out
+}
+
 /// The values that name no live entry of the table a reference points to. `element` is the index of the entry that
 /// holds the value in its record's region, `path` the document path of the entry (or of the settings section).
 fn dangling(
@@ -490,6 +558,10 @@ fn attribute_info(a: &AttributeDef) -> FieldInfo {
         range: Some(serde_json::json!({"min": 0, "max": a.max_bytes})),
         unit: None,
         read_only: false,
+        editable: true,
+        blocked_by: None,
+        condition: None,
+        effects: Vec::new(),
     }
 }
 
@@ -620,6 +692,25 @@ pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGe
             e
         })
         .collect();
+    let fields = record_fields(spec, &t.record);
+    let mut locked = Vec::new();
+    for (i, key) in live_entries(spec, t, &doc)? {
+        let Some(rec) = all[i].as_object() else {
+            continue;
+        };
+        for f in &fields {
+            let Some(k) = f.doc_key.as_deref() else {
+                continue;
+            };
+            if let Some(b) = dependencies::blocked_by(spec, &t.record, k, rec) {
+                locked.push(Locked {
+                    slot: key,
+                    key: k.to_owned(),
+                    blocked_by: b.by,
+                });
+            }
+        }
+    }
     Ok(ChannelsGet {
         pack: pack.id().into(),
         list: list.into(),
@@ -630,6 +721,7 @@ pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGe
             .chain(attrs.iter().map(|a| attribute_info(a)))
             .collect(),
         entries: out,
+        locked,
     })
 }
 
@@ -661,6 +753,7 @@ pub fn channels_set(
         slot,
         created,
         changed,
+        effects: Vec::new(),
         outcome,
     };
 
@@ -673,15 +766,29 @@ pub fn channels_set(
         }
         let mut next = doc.clone();
         let mut changed = Vec::new();
+        let mut effects = Vec::new();
         if let Some(Value::Object(e)) = dotted_mut(&mut next, &t.path)
             .and_then(Value::as_array_mut)
             .and_then(|a| a.get_mut(index))
         {
+            let current = e.clone();
+            let mut pairs = Vec::new();
             for (k, v) in values {
                 if e.get(k) != Some(v) {
                     changed.push(k.clone());
+                    pairs.push((k.clone(), v.clone()));
                 }
                 e.insert(k.clone(), v.clone());
+            }
+            // a changed field whose condition does not hold on the resulting entry is refused
+            let locked = not_editable(spec, &loc, &t.record, index, &path, &changed, e);
+            if !locked.is_empty() {
+                return Ok(result(false, Vec::new(), Outcome::refused(locked)));
+            }
+            effects = dependencies::side_effects(spec, &t.record, &pairs, values, &current);
+            for a in &effects {
+                e.insert(a.target.clone(), a.new.clone());
+                changed.push(a.target.clone());
             }
         }
         for (i, v) in &notes {
@@ -692,7 +799,9 @@ pub fn channels_set(
             attributes::set_value(a, &mut next, slot, v.as_deref());
         }
         let outcome = finish(kit, parsed, spec, next, &format!("list {list}"))?;
-        return Ok(result(false, changed, outcome));
+        let mut done = result(false, changed, outcome);
+        done.effects = effects;
+        return Ok(done);
     }
 
     // a slot that names no live entry creates one
@@ -757,6 +866,22 @@ pub fn channels_set(
     let found = dangling(spec, &doc, &loc, &t.record, element, &path, &entry)?;
     if !found.is_empty() {
         return Ok(result(true, Vec::new(), Outcome::refused(found)));
+    }
+    // a given field that differs from its default must be editable on the new entry
+    let given: Vec<String> = values
+        .iter()
+        .filter(|(k, v)| {
+            let default = spec
+                .fields_of(&t.record)
+                .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+                .and_then(|f| f.default.as_ref());
+            default != Some(*v)
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    let locked = not_editable(spec, &loc, &t.record, element, &path, &given, &entry);
+    if !locked.is_empty() {
+        return Ok(result(true, Vec::new(), Outcome::refused(locked)));
     }
     let mut changed: Vec<String> = entry.keys().cloned().collect();
     let mut outcome = from_edit(kit.edit(
@@ -861,8 +986,15 @@ pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result
         if setting.is_some_and(|s| s != k) {
             continue;
         }
+        let mut info = field_info(spec, f, &derived);
+        if let Some(b) = section.and_then(|s| dependencies::blocked_by(spec, &f.record, k, s)) {
+            if info.editable {
+                info.editable = false;
+                info.blocked_by = Some(b.by);
+            }
+        }
         settings.push(SettingInfo {
-            field: field_info(spec, f, &derived),
+            field: info,
             value: value.clone(),
         });
     }
@@ -907,10 +1039,11 @@ pub fn settings_set(
         )));
     }
     check_value(spec, f, setting, value)?;
-    let result = |outcome| SettingsSet {
+    let result = |effects: Vec<AppliedEffect>, outcome| SettingsSet {
         setting: setting.into(),
         old: old.clone(),
         new: value.clone(),
+        effects,
         outcome,
     };
     let loc = kit.locator(parsed)?;
@@ -918,13 +1051,38 @@ pub fn settings_set(
     one.insert(setting.to_owned(), value.clone());
     let found = dangling(spec, &doc, &loc, &f.record, 0, "settings", &one)?;
     if !found.is_empty() {
-        return Ok(result(Outcome::refused(found)));
+        return Ok(result(Vec::new(), Outcome::refused(found)));
     }
     let mut next = doc;
+    let mut effects = Vec::new();
     if let Some(Value::Object(s)) = next.get_mut("settings") {
+        let current = s.clone();
         s.insert(setting.to_owned(), value.clone());
+        if old != *value {
+            // a changed setting whose condition does not hold on the resulting section is refused
+            let locked = not_editable(
+                spec,
+                &loc,
+                &f.record,
+                0,
+                "settings",
+                &[setting.to_owned()],
+                s,
+            );
+            if !locked.is_empty() {
+                return Ok(result(Vec::new(), Outcome::refused(locked)));
+            }
+            let pairs = [(setting.to_owned(), value.clone())];
+            effects = dependencies::side_effects(spec, &f.record, &pairs, &one, &current);
+            for a in &effects {
+                s.insert(a.target.clone(), a.new.clone());
+            }
+        }
     }
-    Ok(result(finish(kit, parsed, spec, next, "settings")?))
+    Ok(result(
+        effects,
+        finish(kit, parsed, spec, next, "settings")?,
+    ))
 }
 
 fn dotted_mut<'a>(doc: &'a mut Value, path: &str) -> Option<&'a mut Value> {

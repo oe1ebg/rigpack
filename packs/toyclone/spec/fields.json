@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.11",
+ "schema_version": "0.1.12",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -2090,6 +2090,51 @@
    "encoding": "utf8",
    "max_bytes": 40,
    "doc": "A free text per channel slot, kept only in the notes file (made up).",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "key": "tc.dep_timeout",
+   "record": "tc.settings",
+   "field": "tc.settings.timeout",
+   "condition": {
+    "field": "tc.settings.squelch",
+    "op": "ne",
+    "value": 0
+   },
+   "doc": "The timeout can be set unless the squelch is 0.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.dep_squelch",
+   "record": "tc.settings",
+   "field": "tc.settings.squelch",
+   "effects": [
+    {
+     "target": "tc.settings.timeout",
+     "reset": true,
+     "when": {
+      "op": "eq",
+      "value": 0
+     }
+    },
+    {
+     "target": "tc.settings.title",
+     "set": "OFF",
+     "when": {
+      "op": "eq",
+      "value": 0
+     }
+    }
+   ],
+   "doc": "A squelch of 0 resets the timeout and titles the radio OFF.",
    "evidence": "E",
    "source": [
     "capture"

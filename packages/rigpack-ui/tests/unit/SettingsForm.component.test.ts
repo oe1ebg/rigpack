@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import SettingsForm from '../../src/components/SettingsForm.svelte';
 import { openSession } from './component-support.js';
-import { DOC, EDITED, SETTINGS, finding } from './support.js';
+import { DOC, EDITED, EFFECTS, RULE_SETTINGS, SETTINGS, finding } from './support.js';
 
 afterEach(cleanup);
 
@@ -54,5 +54,36 @@ describe('SettingsForm', () => {
     const bad = openSession({ settingsGet: () => { throw new Error('settings unavailable'); } });
     render(SettingsForm, { props: { st: bad.session.state, session: bad.session } });
     expect(screen.getByRole('alert').textContent).toBe('settings unavailable');
+  });
+});
+
+describe('SettingsForm: dependency rules', () => {
+  const ruled = { settingsGet: () => ({ pack: 'madeup', setting: null, settings: RULE_SETTINGS }) };
+
+  it('disables a setting that is not editable and shows the blocking field as the reason', () => {
+    const { session } = openSession(ruled);
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    expect((container.querySelector('input#s-volume') as HTMLInputElement).disabled).toBe(true);
+    expect(container.querySelector('[data-reason="volume"]')?.textContent).toBe('locked: theme must be dark');
+    expect((container.querySelector('select#s-theme') as HTMLSelectElement).disabled).toBe(false);
+    expect(container.querySelector('[data-reason="theme"]')).toBeNull();
+  });
+
+  it('shows the declared side effects of a setting as a hint next to its control', () => {
+    const { session } = openSession(ruled);
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    expect(container.querySelector('[data-effects="theme"]')?.textContent).toContain('sets volume to 8 when it becomes dark');
+    expect(container.querySelector('[data-effects="volume"]')).toBeNull();
+  });
+
+  it('shows the side effects an applied edit reported', async () => {
+    const { session } = openSession({
+      ...ruled,
+      settingsSet: (_d: unknown, setting: unknown, value: unknown) => ({ document: EDITED, setting, old: 'light', new: value, effects: EFFECTS, applied: true, findings: [], data: new Uint8Array(18) }),
+    });
+    const view = render(SettingsForm, { props: { st: session.state, session } });
+    await fireEvent.change(screen.getByDisplayValue('light'), { target: { value: 'dark' } });
+    await view.rerender({ st: session.state, session });
+    expect(screen.getByRole('status', { name: 'Side effects' }).textContent).toContain('set volume: 4 → 8, caused by theme');
   });
 });

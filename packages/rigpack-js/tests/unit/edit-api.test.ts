@@ -2,6 +2,7 @@
 // what each function hands over and answers or throws what the test says, so the argument mapping and the error mapping are
 // what is tested. The rules themselves are tested in Rust, and through the built package in the integration tier.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppliedEffect, FieldInfo, LockedField } from '../../src/types.js';
 
 type Call = unknown[];
 const calls: Record<string, Call[]> = {};
@@ -136,5 +137,34 @@ describe('the errors of the module', () => {
     const e = error(() => api.channelsDelete(doc, 'l', [1]));
     expect(e.kind).toBe(kind);
     expect(e.message).toContain('no');
+  });
+});
+
+describe('the dependency state of the results (schema 0.1.12)', () => {
+  it('channelsSet and settingsSet hand the refusal and the side effects back unchanged', () => {
+    const refusal = {
+      applied: false,
+      document: null,
+      effects: [],
+      findings: [{ code: 'field-not-editable', severity: 'error', offset: 3, region: 'r', message: 'x.k is not editable: the condition on m does not hold' }],
+    };
+    answer = refusal;
+    expect(api.settingsSet(doc, 's', 1)).toEqual(refusal);
+    const effects: AppliedEffect[] = [{ target: 'power', action: 'set', old: 2, new: 1, cause: 'mode' }];
+    answer = { applied: true, effects, data: file };
+    expect((api.channelsSet(doc, 'l', 0, { mode: 'AM' }) as unknown as { effects: AppliedEffect[] }).effects).toEqual(effects);
+  });
+
+  it('a FieldInfo carries editable, blocked_by, condition and effects, and a literal without editable does not type check', () => {
+    const ok: FieldInfo = {
+      key: 'k', type: 'u8', choices: null, range: null, unit: null, read_only: false,
+      editable: false, blocked_by: 'm', condition: { field: 'm', op: 'eq', value: 'a', values: null }, effects: [],
+    };
+    expect(ok.blocked_by).toBe('m');
+    // @ts-expect-error editable is required
+    const bad: FieldInfo = { key: 'k', type: 'u8', choices: null, range: null, unit: null, read_only: false, blocked_by: null, condition: null, effects: [] };
+    expect(bad.key).toBe('k');
+    const locked: LockedField = { slot: 2, key: 'dwell_ms', blocked_by: 'mode' };
+    expect(locked.slot).toBe(2);
   });
 });

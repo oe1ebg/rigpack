@@ -241,6 +241,34 @@ fn the_api_edit_runner_replays_cases_and_counts_them() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// The scratch case of `api_scratch` with an expected `effects` list in its bytes outcome.
+fn api_scratch_with_effects(tag: &str, effects: serde_json::Value) -> std::path::PathBuf {
+    let root = api_scratch(tag, false, false);
+    let path = root.join("api_edits/c.json");
+    let mut case: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    case["outcome"]["effects"] = effects;
+    case["schema_version"] = json!("0.1.1");
+    fs::write(&path, case.to_string()).unwrap();
+    root
+}
+
+#[test]
+fn a_case_that_expects_no_effects_passes_when_none_are_reported() {
+    let root = api_scratch_with_effects("noeff", json!([]));
+    let s = crate::api_edits::run(&toy_kit(), &root);
+    assert_eq!(s.applied, 1);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[should_panic(expected = "api edit case c: the reported side effects differ")]
+fn a_case_whose_reported_effects_differ_from_its_expected_effects_fails() {
+    let eff = json!([{"target": "x", "action": "set", "old": 1, "new": 2, "cause": "squelch"}]);
+    let root = api_scratch_with_effects("badeff", eff);
+    crate::api_edits::run(&toy_kit(), &root);
+}
+
 #[test]
 #[should_panic(expected = "api edit case c: the edited bytes differ")]
 fn a_corrupted_expected_file_fails_the_api_edit_runner_and_names_the_case() {

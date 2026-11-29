@@ -1,6 +1,6 @@
 # 0034. Public repository
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-11-29)
 **Date:** 2026-11-29
 
 ## Context

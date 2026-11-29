@@ -614,12 +614,15 @@ def api_edit_cases(images):
     out = {}
     base = images['image_d_lists']
 
-    def case(name, text, covers, call, result, findings=None):
-        d = {'name': name, 'description': text, 'base': 'files/image_d_lists.tpimg', 'call': call,
+    def case(name, text, covers, call, result, findings=None, base_name='image_d_lists', effects=None):
+        d = {'name': name, 'description': text, 'base': 'files/%s.tpimg' % base_name, 'call': call,
              'covers': covers, 'schema_version': SCHEMA_VERSION}
         if findings is None:
             out['toypacket/api_edits/%s.tpimg' % name] = image_bytes(result)
             d['outcome'] = {'kind': 'bytes', 'file': '%s.tpimg' % name}
+            if effects is not None:
+                d['outcome']['effects'] = effects
+                d['schema_version'] = '0.1.1'
         else:
             d['outcome'] = {'kind': 'refused', 'findings': findings}
         out['toypacket/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
@@ -687,6 +690,71 @@ def api_edit_cases(images):
     tables_of(im)['settings'][1][0]['volume'] = 9
     case('setting_range', 'The volume setting (range 0 to 15) is set to 9.', ['setting-range'],
          {'fn': 'settings_set', 'setting': 'volume', 'value': 9}, py_derive(im))
+    # field dependency rules (the made-up rules of fields.json): the dwell of a channel is locked while its mode is AM,
+    # a change to AM sets the power to 1 and resets the dwell to 0; the volume is locked unless the language is en, and
+    # a change of the language to en sets the volume to 8
+    chan_at = table_at(base, 'channels')
+    case('dep_refused', 'The dwell of channel 2 (mode AM) is locked: the change is refused.',
+         ['set-in-place', 'dependency-refused'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 2, 'values': {'dwell_ms': 100}}, None,
+         findings=[{'code': 'field-not-editable', 'severity': 'error', 'offset': chan_at + 16 * 2 + 14,
+                    'region': 'tp_image.channels'}])
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    chans[2] = dict(chans[2], mode=0, dwell=10)
+    case('dep_applied', 'Channel 2 changes to FM and its dwell in one call: the condition is judged on the result.',
+         ['set-in-place', 'dependency-applied'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 2, 'values': {'mode': 'FM', 'dwell_ms': 100}},
+         py_derive(im), effects=[])
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    chans[0] = dict(chans[0], mode=2, power=1, dwell=0)
+    case('dep_effects', 'Channel 0 changes to AM: its power is set to 1 and its dwell is reset.',
+         ['set-in-place', 'dependency-effects'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 0, 'values': {'mode': 'AM'}}, py_derive(im),
+         effects=[{'target': 'power', 'action': 'set', 'old': 2, 'new': 1, 'cause': 'mode'},
+                  {'target': 'dwell_ms', 'action': 'reset', 'old': 300, 'new': 0, 'cause': 'mode'}])
+    # the basic image has the language de: the volume is locked
+    basic = fixture_images()['image_a_basic']
+    case('dep_setting_refused', 'The volume is locked while the language is not en: the change is refused.',
+         ['setting-range', 'dependency-refused'], {'fn': 'settings_set', 'setting': 'volume', 'value': 9}, None,
+         findings=[{'code': 'field-not-editable', 'severity': 'error', 'offset': table_at(basic, 'settings') + 2,
+                    'region': 'tp_image.settings'}], base_name='image_a_basic')
+    im = clone(basic)
+    tables_of(im)['settings'][1][0].update(lang=LANGS.index('en'), volume=8)
+    case('dep_setting_effect', 'The language changes to en: the volume is set to 8.',
+         ['setting-enum', 'dependency-effects'], {'fn': 'settings_set', 'setting': 'language', 'value': 'en'}, im,
+         base_name='image_a_basic',
+         effects=[{'target': 'volume', 'action': 'set', 'old': 11, 'new': 8, 'cause': 'language'}])
+    return out
+
+
+def ui_e2e_cases(images):
+    """-> {relative path: bytes} of conformance/toypacket/ui_e2e/ (ui_e2e_case.schema.json): the end-to-end test of the UI
+    shell opens the basic image (language de, so the volume is locked), changes the language to en (the volume is set to
+    8 and unlocked) and sets the volume. The expected files come from the image description, not from the Rust code."""
+    out = {}
+    name = 'dependency_rules'
+    im = clone(fixture_images()['image_a_basic'])
+    tables_of(im)['settings'][1][0].update(lang=LANGS.index('en'), volume=9)
+    data = image_bytes(im)
+    _plain, lossless, _secrets = image_doc(im, data, 'tp_image')
+    case = {'name': name,
+            'description': 'The volume is locked while the language is de. The language changes to en, which sets and '
+                           'unlocks the volume; the volume is then set. The saved file and the exported lossless '
+                           'document are the expected ones.',
+            'base': 'files/image_a_basic.tpimg',
+            'edits': [{'fn': 'settings_set', 'setting': 'language', 'value': 'en'},
+                      {'fn': 'settings_set', 'setting': 'volume', 'value': 9}],
+            'dependencies': {'disabled_before': ['volume'], 'disabled_after': [],
+                             'effects_shown': [{'target': 'volume', 'action': 'set', 'cause': 'language'}]},
+            'outcome': {'image': '%s.tpimg' % name, 'document': '%s.lossless.json' % name},
+            'covers': ['setting-enum', 'setting-range', 'dependency-effects'], 'schema_version': '0.1.1'}
+    out['toypacket/ui_e2e/%s.json' % name] = (json.dumps(case, indent=1, sort_keys=True, ensure_ascii=False)
+                                              + '\n').encode('utf-8')
+    out['toypacket/ui_e2e/%s.tpimg' % name] = data
+    out['toypacket/ui_e2e/%s.lossless.json' % name] = (json.dumps(lossless, indent=1, sort_keys=True,
+                                                                  ensure_ascii=False) + '\n').encode('utf-8')
     return out
 
 
@@ -840,6 +908,7 @@ def build_fixtures():
            [finding('structure', 'tp_sealed', 7, 'tp_sealed.header', 'sum differs')])
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
+    files.update(ui_e2e_cases(images))
     files.update(lookup_cases('toypacket', {
         'admitted': 'a5000850037a0000a000001a', 'denied': 'a5000e50017aeb0000000674702d70773198',
         'opt_in': 'a5000853017a0002ea000067', 'not_admitted': 'c9'}, 'ident'))

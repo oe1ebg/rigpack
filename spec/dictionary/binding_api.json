@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1.4",
+  "schema_version": "0.1.5",
   "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {
@@ -148,11 +148,12 @@
         "list": "string",
         "count": "int",
         "columns": "$FieldInfo[]",
-        "entries": "object[]"
+        "entries": "object[]",
+        "locked": "$LockedField[]"
       }
     },
     "ChannelsSetResult": {
-      "doc": "What changed and the edited document (the input is not changed). `applied` is false when the dictionary's rules refuse the edit: then `findings` says why and `document` is null.",
+      "doc": "What changed and the edited document (the input is not changed). `applied` is false when the dictionary's rules refuse the edit: then `findings` says why and `document` is null. A field whose condition does not hold is refused with the finding `field-not-editable`; the side effects of the changed fields that the edit applied are listed in `effects`.",
       "keys": {
         "document": "document?",
         "list": "string",
@@ -160,7 +161,8 @@
         "created": "bool",
         "changed": "string[]",
         "applied": "bool",
-        "findings": "finding[]"
+        "findings": "finding[]",
+        "effects": "$AppliedEffect[]"
       }
     },
     "ChannelsDeleteResult": {
@@ -183,14 +185,15 @@
       }
     },
     "SettingsSetResult": {
-      "doc": "The old and the new value, and the edited document. `applied` is false when the dictionary's rules refuse the value: then `findings` says why and `document` is null.",
+      "doc": "The old and the new value, and the edited document. `applied` is false when the dictionary's rules refuse the value: then `findings` says why and `document` is null. A setting whose condition does not hold is refused with the finding `field-not-editable`; the side effects that the edit applied are listed in `effects`.",
       "keys": {
         "document": "document?",
         "setting": "string",
         "old": "any",
         "new": "any",
         "applied": "bool",
-        "findings": "finding[]"
+        "findings": "finding[]",
+        "effects": "$AppliedEffect[]"
       }
     },
     "LinkSettings": {
@@ -233,14 +236,18 @@
       }
     },
     "FieldInfo": {
-      "doc": "The dictionary data of one field: its document key, its type, the document names of its enum, its range, its unit, and whether it is read-only (derived).",
+      "doc": "The dictionary data of one field: its document key, its type, the document names of its enum, its range, its unit, whether it is read-only (derived), whether it can be edited now (`editable`, false for a read-only field and, for a setting, while its condition does not hold), the document key of the condition field that blocks it (`blocked_by`), and the declared condition and side effects of its dependency rules (`condition`, `effects`; null and an empty list when it has no rule). A grid column is editable unless it is read-only; `channels_get` lists the locked fields of each entry in `locked`.",
       "keys": {
         "key": "string",
         "type": "string",
         "choices": "string[]?",
         "range": "object?",
         "unit": "string?",
-        "read_only": "bool"
+        "read_only": "bool",
+        "editable": "bool",
+        "blocked_by": "string?",
+        "condition": "$FieldCondition?",
+        "effects": "$FieldEffect[]"
       }
     },
     "SettingInfo": {
@@ -252,6 +259,10 @@
         "range": "object?",
         "unit": "string?",
         "read_only": "bool",
+        "editable": "bool",
+        "blocked_by": "string?",
+        "condition": "$FieldCondition?",
+        "effects": "$FieldEffect[]",
         "value": "any"
       }
     },
@@ -297,6 +308,50 @@
         "rule": "string?",
         "opt_in": "string?",
         "bound": "string?"
+      }
+    },
+    "FieldCondition": {
+      "doc": "The declared editability condition of a field: a comparison (`eq`, `ne`, `in`, `not_in`) of the value of the field `field` of the same record. `value` is set for `eq` and `ne`, `values` for `in` and `not_in`.",
+      "keys": {
+        "field": "string",
+        "op": "enum:eq|ne|in|not_in",
+        "value": "any",
+        "values": "any[]?"
+      }
+    },
+    "FieldEffect": {
+      "doc": "A declared side effect of a change of a field: the target field is set to `value` or reset to its dictionary default (`value` is null), when the optional comparison `when` on the new value holds.",
+      "keys": {
+        "target": "string",
+        "action": "enum:set|reset",
+        "value": "any",
+        "when": "$FieldComparison?"
+      }
+    },
+    "FieldComparison": {
+      "doc": "A comparison on a value: `value` for `eq` and `ne`, `values` for `in` and `not_in`.",
+      "keys": {
+        "op": "enum:eq|ne|in|not_in",
+        "value": "any",
+        "values": "any[]?"
+      }
+    },
+    "AppliedEffect": {
+      "doc": "A side effect that an edit applied: the target field, `set` or `reset`, the old and the new value, and the document key of the field whose change caused it.",
+      "keys": {
+        "target": "string",
+        "action": "enum:set|reset",
+        "old": "any",
+        "new": "any",
+        "cause": "string"
+      }
+    },
+    "LockedField": {
+      "doc": "A field of a live entry that its condition locks: the slot, the document key of the field and the document key of the condition field that blocks it.",
+      "keys": {
+        "slot": "int",
+        "key": "string",
+        "blocked_by": "string"
       }
     }
   },

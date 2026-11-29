@@ -1,7 +1,7 @@
 // View model of the channel grid. Which lists exist, how an entry is addressed, and the columns, their types, enum choices and
 // read-only flags all come from the API object at run time (`channelLists`, `channelsGet`). Nothing here names a list, a column or an
 // enum of any radio.
-import type { ChannelList, ChannelsGetResult, FieldInfo } from 'rigpack-js';
+import type { ChannelList, ChannelsGetResult, FieldCondition, FieldEffect, FieldInfo, LockedField } from 'rigpack-js';
 import type { Rec } from './doc.js';
 import { shortValue } from './format.js';
 
@@ -17,6 +17,54 @@ export interface Column {
   max?: number;
   unit?: string;
   readOnly: boolean;
+  /** False for a read-only field and, for a setting, while its condition does not hold (the core's `editable`). */
+  editable: boolean;
+  /** The document key of the condition field that blocks the field; `null` when none does. */
+  blockedBy: string | null;
+  /** Why the field is locked, naming the condition field; `null` when it is not. */
+  reason: string | null;
+  /** The declared side effects of a change of the field, one text each (the hint next to its control). */
+  effects: string[];
+}
+
+/** What the dependency rules add to a `FieldInfo`: the keys of schema 0.1.12, read as optional so an older result still works. */
+type Declared = Partial<Pick<FieldInfo, 'editable' | 'blocked_by' | 'condition' | 'effects'>>;
+
+const OPS: Record<string, string> = { eq: 'be', ne: 'not be', in: 'be one of', not_in: 'not be one of' };
+
+/** The condition as words: `language must be en`. */
+export function conditionText(c: Pick<FieldCondition, 'field' | 'op' | 'value' | 'values'>): string {
+  const shown = c.op === 'in' || c.op === 'not_in' ? (c.values ?? []).map(String).join(', ') : String(c.value);
+  return `${c.field} must ${OPS[c.op] ?? c.op} ${shown}`;
+}
+
+/** Why a field is locked: the blocking field, and the condition when the core declares it. */
+export function reasonText(blockedBy: string, condition?: FieldCondition | null): string {
+  return condition && condition.field === blockedBy ? `locked: ${conditionText(condition)}` : `locked by ${blockedBy}`;
+}
+
+/** One text per declared side effect: `sets power to 1 when mode is AM`, `resets dwell_ms`. */
+export function describeEffects(effects: readonly FieldEffect[] | undefined): string[] {
+  return (effects ?? []).map((e) => {
+    const what = e.action === 'reset' ? `resets ${e.target}` : `sets ${e.target} to ${String(e.value)}`;
+    const w = e.when;
+    if (!w) return what;
+    const shown = w.op === 'in' || w.op === 'not_in' ? (w.values ?? []).map(String).join(', ') : String(w.value);
+    return `${what} when it ${w.op === 'eq' || w.op === 'in' ? 'becomes' : 'does not become'} ${shown}`;
+  });
+}
+
+/** The fields of the entry in `slot` that their condition locks: key -> reason, from the `locked` list of `channelsGet`. */
+export function lockedKeys(result: ChannelsGetResult | null, slot: number | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!result || slot === undefined) return out;
+  const locked: readonly LockedField[] = (result as { locked?: LockedField[] }).locked ?? [];
+  for (const l of locked) {
+    if (l.slot !== slot) continue;
+    const column = result.columns.find((c) => c.key === l.key);
+    out.set(l.key, reasonText(l.blocked_by, (column as Declared | undefined)?.condition));
+  }
+  return out;
 }
 
 function numberOf(v: unknown): number | undefined {
@@ -38,12 +86,18 @@ export function kindOfType(type: string, choices: readonly string[] | null | und
 /** The column of a field the core describes (`FieldInfo`): its type, choices, range, unit and read-only flag. */
 export function columnOf(info: FieldInfo, sample?: unknown): Column {
   const range = (typeof info.range === 'object' && info.range !== null ? info.range : {}) as Record<string, unknown>;
+  const declared: Declared = info;
+  const blockedBy = typeof declared.blocked_by === 'string' ? declared.blocked_by : null;
   const column: Column = {
     key: info.key,
     type: info.type,
     kind: kindOfType(info.type, info.choices, sample),
     choices: info.choices ?? null,
     readOnly: info.read_only,
+    editable: !info.read_only && declared.editable !== false,
+    blockedBy,
+    reason: blockedBy === null ? null : reasonText(blockedBy, declared.condition),
+    effects: describeEffects(declared.effects),
   };
   const min = numberOf(range['min']);
   const max = numberOf(range['max']);
@@ -78,9 +132,14 @@ export function cellText(entry: Rec, column: Column): string {
 
 export type Parsed = { ok: true; value: string | number | boolean } | { ok: false; error: string };
 
-/** Turn the text of an input into the value of a column: its type, enum choices and range. The core checks again. */
-export function parseCell(column: Column, input: string | boolean): Parsed {
+/**
+ * Turn the text of an input into the value of a column: its type, enum choices and range. The core checks again. A field that
+ * is not editable (the column says so, or `lockedReason` for this entry) is refused here, before any call.
+ */
+export function parseCell(column: Column, input: string | boolean, lockedReason?: string | null): Parsed {
   if (column.readOnly) return { ok: false, error: `${column.key} is read only` };
+  if (!column.editable) return { ok: false, error: `${column.key} is ${column.reason ?? 'not editable'}` };
+  if (lockedReason) return { ok: false, error: `${column.key} is ${lockedReason}` };
   switch (column.kind) {
     case 'boolean':
       return { ok: true, value: Boolean(input) };

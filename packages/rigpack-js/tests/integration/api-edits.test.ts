@@ -21,11 +21,15 @@ interface Finding {
 interface Case {
   base: string;
   call: Call;
-  outcome: { kind: 'bytes'; file: string } | { kind: 'refused'; findings: Finding[] };
+  covers: string[];
+  outcome: { kind: 'bytes'; file: string; effects?: unknown[] } | { kind: 'refused'; findings: Finding[] };
 }
 
 /** The call of a case on the lossless document of the base file; `template` is the file that holds its secrets. */
-function run(c: Call, base: Uint8Array): { applied: boolean; findings: Finding[]; document: unknown; data?: Uint8Array } {
+function run(
+  c: Call,
+  base: Uint8Array,
+): { applied: boolean; findings: Finding[]; document: unknown; effects: unknown[]; data?: Uint8Array } {
   const document = rigpack.exportDocument(base, { lossless: true });
   const options = { template: base };
   switch (c.fn) {
@@ -48,6 +52,27 @@ describe('api edit cases', () => {
     }
   });
 
+  it('covers the dependency rules of toypacket: a refusal, an applied edit and side effects', () => {
+    const covers = new Set(CASES.filter((c) => c.pack === 'toypacket').flatMap((c) => readJson<Case>(c.pack, 'api_edits', `${c.name}.json`).covers));
+    for (const kind of ['dependency-refused', 'dependency-applied', 'dependency-effects']) expect(covers.has(kind), kind).toBe(true);
+  });
+
+  it('reports the lock of a setting and of a channel field through the real core', () => {
+    const base = readBytes('toypacket', 'files', 'image_a_basic.tpimg');
+    const document = rigpack.exportDocument(base, { lossless: true });
+    const volume = rigpack.settingsGet(document, { setting: 'volume', template: base }).settings[0];
+    expect(volume).toMatchObject({ editable: false, blocked_by: 'language' });
+    expect(volume?.condition).toMatchObject({ field: 'language', op: 'eq', value: 'en' });
+    const lists = readBytes('toypacket', 'files', 'image_d_lists.tpimg');
+    const got = rigpack.channelsGet(rigpack.exportDocument(lists, { lossless: true }), 'tp.channels', { template: lists });
+    expect(got.locked).toEqual([
+      { slot: 2, key: 'dwell_ms', blocked_by: 'mode' },
+      { slot: 3, key: 'dwell_ms', blocked_by: 'mode' },
+    ]);
+    const free = got.columns.find((c) => c.key === 'freq_khz');
+    expect(free).toMatchObject({ editable: true, blocked_by: null, condition: null, effects: [] });
+  });
+
   it.each(CASES.map((c) => [`${c.pack}/${c.name}`, c] as const))('%s gives the recorded outcome', (_, c) => {
     const spec = readJson<Case>(c.pack, 'api_edits', `${c.name}.json`);
     const base = readBytes(c.pack, spec.base);
@@ -57,6 +82,7 @@ describe('api edit cases', () => {
     if (spec.outcome.kind === 'bytes') {
       expect(got.applied).toBe(true);
       expect(got.findings).toEqual([]);
+      if (spec.outcome.effects !== undefined) expect(got.effects, 'the reported side effects').toEqual(spec.outcome.effects);
       expect(hex(got.data ?? new Uint8Array())).toBe(hex(readBytes(c.pack, 'api_edits', spec.outcome.file)));
       // the document of the result is the document of the result file (its `source` facts still name the input file)
       const withoutSource = (d: unknown): Record<string, unknown> =>

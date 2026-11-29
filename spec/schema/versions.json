@@ -2,8 +2,8 @@
   "comment": "Version and sha256 of every kit schema. tools/spec_check.py compares them with the files: a schema change needs a version bump here and in the schema (SPEC R3).",
   "schemas": {
     "api_edit_case.schema.json": {
-      "version": "0.1.0",
-      "sha256": "25a762bca6582240bad5781611d27242aeb080baaced8017910f2c7590c5c8e3"
+      "version": "0.1.1",
+      "sha256": "f7ba930161547b7e173525111b835562821bcddd23629daf60a7f9fa0a21deb1"
     },
     "binding_api.schema.json": {
       "version": "0.1.2",
@@ -26,8 +26,8 @@
       "sha256": "a5642a64d2b54e3f996d29e5efa1165187fa5eff56e930ba691afebddaef865a"
     },
     "cli_results.schema.json": {
-      "version": "0.1.4",
-      "sha256": "d6b29b5bfd079eb8e56995971468c7defd1d68db5727e822c43282b4c8c2541b"
+      "version": "0.1.5",
+      "sha256": "657eef860c91a7e70baaf3e0634d8d208f61c0713dc5530ec9f25867680ffb62"
     },
     "common.schema.json": {
       "version": "0.1.1",
@@ -66,8 +66,8 @@
       "sha256": "84c34de9c75633cd531d0e8828b12cf62e272453a5b67817bc118bb28c340f27"
     },
     "fields.schema.json": {
-      "version": "0.1.11",
-      "sha256": "6a49976bb01c6614b8ceb61c0f3702a176cd58f84e18789489a6527d564bd4f9"
+      "version": "0.1.12",
+      "sha256": "92334667b3a12feace92e439a538f198fd49fef969d4d91d9d7b528c4062457f"
     },
     "findings.schema.json": {
       "version": "0.1.0",
@@ -114,8 +114,8 @@
       "sha256": "4b886a2fa834fadc98eaf13e2cf75c27e540e66603a768fbb7a00bf979c37678"
     },
     "ui_e2e_case.schema.json": {
-      "version": "0.1.0",
-      "sha256": "afe9371ac7aeb7a272bb7451aa68d51d2c365c0674d7e45426076b71a5bc3f02"
+      "version": "0.1.1",
+      "sha256": "8c5aa3400267fcc643b1577e60cb4a9b855f2ae22572e04e7f4aef51fc5b41ec"
     },
     "undecoded.schema.json": {
       "version": "0.1.0",

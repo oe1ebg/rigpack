@@ -1,0 +1,24 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 2,
+  "values": {
+   "dwell_ms": 100,
+   "mode": "FM"
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "dependency-applied"
+ ],
+ "description": "Channel 2 changes to FM and its dwell in one call: the condition is judged on the result.",
+ "name": "dep_applied",
+ "outcome": {
+  "effects": [],
+  "file": "dep_applied.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.1"
+}

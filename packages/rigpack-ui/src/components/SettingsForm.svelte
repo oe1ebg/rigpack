@@ -37,23 +37,30 @@
   {:else if fields.length === 0}
     <p class="muted">This document has no settings.</p>
   {:else}
+    {#if st.effects.length > 0}
+      <ul class="effects" role="status" aria-label="Side effects">
+        {#each st.effects as text (text)}<li>{text}</li>{/each}
+      </ul>
+    {/if}
     <div class="settings">
       {#each fields as f (f.key)}
-        <div class="setting" class:bad={errors[f.key]}>
+        <div class="setting" class:bad={errors[f.key]} class:locked={!f.editable && !f.readOnly}>
           <label for={`s-${f.key}`}>{f.key}</label>
           {#if f.readOnly || f.kind === 'complex'}
             <code class="json" id={`s-${f.key}`}>{shortValue(f.value, 100)}</code>
           {:else if f.kind === 'choice'}
-            <select id={`s-${f.key}`} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)}>
+            <select id={`s-${f.key}`} disabled={!f.editable} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)}>
               {#if isRawChoice(f)}<option value={String(f.value)}>{String(f.value)} (no name)</option>{/if}
               {#each f.choices ?? [] as v (v)}<option value={v}>{v}</option>{/each}
             </select>
           {:else if f.kind === 'boolean'}
-            <input id={`s-${f.key}`} type="checkbox" checked={Boolean(f.value)} onchange={(e) => commit(f, e.currentTarget.checked)} />
+            <input id={`s-${f.key}`} type="checkbox" disabled={!f.editable} checked={Boolean(f.value)} onchange={(e) => commit(f, e.currentTarget.checked)} />
           {:else}
-            <input id={`s-${f.key}`} type="text" inputmode={f.kind === 'number' ? 'numeric' : 'text'} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)} />
+            <input id={`s-${f.key}`} type="text" disabled={!f.editable} inputmode={f.kind === 'number' ? 'numeric' : 'text'} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)} />
           {/if}
           <span class="hint">{rangeHint(f)}</span>
+          {#if f.reason && !f.readOnly}<span class="hint reason" data-reason={f.key}>{f.reason}</span>{/if}
+          {#if f.effects.length > 0}<span class="hint effect-hint" data-effects={f.key}>A change {f.effects.join('; ')}.</span>{/if}
           {#if errors[f.key]}<span class="error-text" role="alert">{errors[f.key]}</span>{/if}
         </div>
       {/each}

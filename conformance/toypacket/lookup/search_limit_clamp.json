@@ -20,6 +20,30 @@
    "hits": [
     {
      "dictionary": "toypacket/fields",
+     "doc": "The dwell of a channel can be set unless its mode is AM.",
+     "key": "tp.dep_dwell",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "A channel that changes to AM gets power 1 and the default dwell.",
+     "key": "tp.dep_mode",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The volume can be set only while the language is en.",
+     "key": "tp.dep_volume",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "A change of the language to en sets the volume to 8.",
+     "key": "tp.dep_language",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "Entries of the directory; derived on build.",
      "key": "tp.header.table_count",
      "section": "fields"
@@ -433,8 +457,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 69,
-   "total": 69
+   "shown": 73,
+   "total": 73
   }
  },
  "name": "search_limit_clamp",

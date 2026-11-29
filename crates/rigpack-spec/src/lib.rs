@@ -10,6 +10,7 @@
 
 pub mod attributes;
 pub mod container;
+pub mod dependencies;
 pub mod error;
 pub mod schema;
 pub mod spec;
@@ -25,6 +26,7 @@ pub use spec::{
 };
 
 pub use attributes::AttributeDef;
+pub use dependencies::{Comparison, Condition, DependencyDef, EffectDef};
 pub use tables::{
     ClassDef, DerivedDef, DerivedKind, FieldPath, Identity, OnDelete, OnMove, RefDef, SortDef,
     TableDef,
@@ -32,5 +34,7 @@ pub use tables::{
 
 #[cfg(test)]
 mod attribute_tests;
+#[cfg(test)]
+mod dependency_tests;
 #[cfg(test)]
 pub(crate) mod tests;

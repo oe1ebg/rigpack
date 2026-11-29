@@ -11,6 +11,7 @@ export type { ConvertResult } from './generated/convert.js';
 export type { DiffOutput as DiffReport } from './generated/diff.js';
 export type { DumpOutput, RegionDump } from './generated/dump.js';
 export type {
+  AppliedEffect,
   BuiltFile,
   ChannelList,
   ChannelListsResult,
@@ -24,9 +25,13 @@ export type {
   DictSearchHit,
   DictSearchResult,
   EditedFile,
+  FieldComparison,
+  FieldCondition,
+  FieldEffect,
   FieldInfo,
   GateVerdict,
   LinkSettings,
+  LockedField,
   PackVersion,
   PortDescription,
   RadioDescriptor,
