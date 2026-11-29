@@ -22,7 +22,7 @@ use crate::common::{
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 22] = [
+const READ_ONLY: [&str; 24] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -30,6 +30,8 @@ const READ_ONLY: [&str; 22] = [
     "file_import",
     "file_diff",
     "file_dump",
+    "file_schema",
+    "file_validate",
     "convert",
     "lookup_key",
     "lookup_search",
@@ -261,6 +263,44 @@ fn without(v: &Value, keys: &[&str]) -> Value {
 }
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
+
+/// ADR 0033 WP6: `file_schema` and `file_validate` over a toy fixture's export and an invalid case, against the results schema.
+#[test]
+fn file_schema_and_file_validate_answer_like_the_commands() {
+    let work = Dir::new("mcp-schema");
+    let image = s(&files("toyclone", &["tcimg"])[0].1);
+    let doc = work.path("export.json");
+    assert_eq!(cli(&["export", &image, "-o", &doc]).code, 0);
+    let case = conformance("toyclone/schema/wrong_type.json");
+    let case_doc = work.path("case.json");
+    let c: Value = serde_json::from_slice(&std::fs::read(&case).unwrap()).unwrap();
+    std::fs::write(&case_doc, serde_json::to_vec(&c["document"]).unwrap()).unwrap();
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let v = c.ok(
+            "file_schema",
+            json!({"format": "tc_image", "lossless": true}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_schema"), &v, "schema");
+        assert_eq!(
+            v,
+            cli(&["schema", "tc_image", "--lossless"]).json_lines_pretty()
+        );
+        let v = c.ok("file_validate", json!({"path": doc}));
+        assert_result(MCP_SCHEMA, Some("file_validate"), &v, "validate");
+        assert_eq!(v["valid"], true);
+        let v = c.ok(
+            "file_validate",
+            json!({"path": case_doc, "format": "tc_image"}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_validate"), &v, "invalid");
+        assert_eq!(v["valid"], false);
+        assert_eq!(v["violations"][0]["path"], "/settings/squelch");
+        c.err("file_schema", json!({"format": "no_such_format"}));
+        c.err("file_validate", json!({"path": "/nonexistent/doc.json"}));
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
 
 #[test]
 fn lists_the_tools_per_flag_set() {

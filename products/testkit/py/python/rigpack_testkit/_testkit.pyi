@@ -125,6 +125,20 @@ def settings_get(
 def settings_set(
     document: Document, setting: str, value: Any, *, template: Optional[Buffer] = None
 ) -> Dict[str, Any]: ...
+def document_schema(
+    format: str,
+    *,
+    lossless: bool = False,
+    pack: Optional[str] = None,
+    layout: Optional[str] = None,
+) -> Dict[str, Any]: ...
+def validate_document(
+    document: Document,
+    *,
+    lossless: bool = False,
+    pack: Optional[str] = None,
+    format: Optional[str] = None,
+) -> Dict[str, Any]: ...
 def document_to_yaml(document: Document) -> str: ...
 def document_from_yaml(text: str) -> Document: ...
 def ports(*, include_all: bool = False) -> List[Dict[str, Any]]: ...

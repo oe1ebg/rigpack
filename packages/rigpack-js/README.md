@@ -27,6 +27,8 @@ import { detect, check, exportDocument, build, convert, diff, dump, regions, inf
 | `dump(bytes, region, { decoded })` | one region, as hex or decoded |
 | `regions(bytes)` | the regions of a file |
 | `documentToYaml(document)` / `documentFromYaml(text)` | the YAML form of a document |
+| `documentSchema(format, { lossless, pack, layout })` | the generated JSON Schema (draft 2020-12) of the documents a format exports, from the pack's dictionaries |
+| `validateDocument(document, { lossless, pack, format })` | check a document against that schema: `valid` and each violation's JSON Pointer `path`, `keyword` and `message` (no message repeats a value of the document) |
 | `dictLookup(key, { limit, pack })` | the dictionary entries whose key or identifier is `key` (`limit` 1 to 200, default 50) |
 | `dictSearch(query, { limit, pack })` | the entries that contain every word of the query |
 | `specVersion()` | the versions of the kit, its schemas and the packs |

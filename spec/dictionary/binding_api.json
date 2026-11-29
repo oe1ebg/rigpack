@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1.5",
+  "schema_version": "0.1.6",
   "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {
@@ -616,6 +616,85 @@
       },
       "errors": [
         "document"
+      ],
+      "status": "available"
+    },
+    "document_schema": {
+      "doc": "The generated JSON Schema (draft 2020-12) of the documents that a format exports, in plain or lossless mode. It is built from the dictionaries of the pack, is self-contained and names the pack, format, mode and layouts in `x-rigpack`. Without `layout` it merges every layout of the format.",
+      "args": [
+        {
+          "name": "format",
+          "type": "string",
+          "doc": "The format key."
+        },
+        {
+          "name": "lossless",
+          "type": "bool",
+          "optional": true,
+          "default": false,
+          "doc": "The schema of a lossless export (else plain)."
+        },
+        {
+          "name": "pack",
+          "type": "string?",
+          "optional": true,
+          "default": null,
+          "doc": "The pack that owns the format; needed when two packs have a format of that key."
+        },
+        {
+          "name": "layout",
+          "type": "string?",
+          "optional": true,
+          "default": null,
+          "doc": "The exact schema of one layout."
+        }
+      ],
+      "result": {
+        "type": "object"
+      },
+      "errors": [
+        "request",
+        "unsupported"
+      ],
+      "status": "available"
+    },
+    "validate_document": {
+      "doc": "Check a document against the generated schema of its pack and format. The format comes from `format` or `source.format`, the pack from `pack` or the document's `pack`, the mode from `lossless` (default plain). No message repeats a value of the document.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "lossless",
+          "type": "bool",
+          "optional": true,
+          "default": false,
+          "doc": "Validate as a lossless export (else plain)."
+        },
+        {
+          "name": "pack",
+          "type": "string?",
+          "optional": true,
+          "default": null,
+          "doc": "The pack; default the document's `pack`."
+        },
+        {
+          "name": "format",
+          "type": "string?",
+          "optional": true,
+          "default": null,
+          "doc": "The format key; default `source.format`."
+        }
+      ],
+      "result": {
+        "schema": "document_validation.schema.json"
+      },
+      "errors": [
+        "document",
+        "request",
+        "unsupported"
       ],
       "status": "available"
     },

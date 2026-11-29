@@ -18,6 +18,12 @@ pub trait FieldType: Send + Sync {
     /// Write the bytes of `value` into `out`, which has the length of one element. Return [`Error::Document`] (or
     /// [`Error::field_type`]) for a value that does not fit.
     fn encode(&self, field: &Field, value: &Value, out: &mut [u8]) -> Result<()>;
+
+    /// The JSON Schema of the document value of one element of `field` (ADR 0033 WP6, capability F38). Default: any
+    /// value. A type that wants its exports checked describes its value form here.
+    fn value_schema(&self, _field: &Field) -> Value {
+        serde_json::json!({})
+    }
 }
 
 /// The field types of one pack, looked up by name.

@@ -6,8 +6,8 @@
       "sha256": "f7ba930161547b7e173525111b835562821bcddd23629daf60a7f9fa0a21deb1"
     },
     "binding_api.schema.json": {
-      "version": "0.1.2",
-      "sha256": "4104c314b9f481b5036519dc1a7c1e1c74ada2fa1be7c86734bfff6a0dc571b1"
+      "version": "0.1.6",
+      "sha256": "019faee7139ea4fe2d3047f626f22f4fce55348781e55cbdf60e7b34c91e3372"
     },
     "build_result.schema.json": {
       "version": "0.1.0",
@@ -26,8 +26,8 @@
       "sha256": "a5642a64d2b54e3f996d29e5efa1165187fa5eff56e930ba691afebddaef865a"
     },
     "cli_results.schema.json": {
-      "version": "0.1.5",
-      "sha256": "657eef860c91a7e70baaf3e0634d8d208f61c0713dc5530ec9f25867680ffb62"
+      "version": "0.1.6",
+      "sha256": "fe356037e1d34a464d5d438953f8f37be56211adbab8dd7969ba34b241e75b74"
     },
     "common.schema.json": {
       "version": "0.1.1",
@@ -52,6 +52,10 @@
     "document.schema.json": {
       "version": "0.1.1",
       "sha256": "9f7d88dc0d446eb31f206cf38410edadbe281feeaa89bfe274f44ddc29efbbbf"
+    },
+    "document_validation.schema.json": {
+      "version": "0.1.0",
+      "sha256": "c579f20870a681914502744e4d859f13dd349935989ed6610433006bb203e26e"
     },
     "dump.schema.json": {
       "version": "0.1.0",
@@ -86,8 +90,8 @@
       "sha256": "1f00d160e641e9a0c19fa52e5fac60850c68ebdd2341a3da9c347545a2650a46"
     },
     "mcp_results.schema.json": {
-      "version": "0.1.6",
-      "sha256": "dce0292f272211e94495840079ef4ff9c4ac1f8a4861f5ce63efde881aaf4cc7"
+      "version": "0.1.7",
+      "sha256": "a686f8ac8a1013264c8eee45f32c3331e3657c6b68059c3a4040204caebc8b31"
     },
     "normalisation.schema.json": {
       "version": "0.1.0",
@@ -108,6 +112,10 @@
     "protocol.schema.json": {
       "version": "0.3.17",
       "sha256": "879dc70b3f0418254df2005b500411e10031d7c33c64b13906b1ae742feff5f2"
+    },
+    "schema_case.schema.json": {
+      "version": "0.1.0",
+      "sha256": "12e81dfe6f6dec5054ed81959519abfadf8b8ccc302d6424acf01baf2c8d2376"
     },
     "transcript.schema.json": {
       "version": "0.1.2",

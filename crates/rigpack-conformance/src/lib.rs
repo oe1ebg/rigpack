@@ -20,6 +20,8 @@
 //!   a template, build from defaults and convert (ADR 0018), comparing bytes and notes by case name.
 //! * [`results::run`] validates the results of every file fixture (detect, info, regions, dump, diff) against their kit
 //!   schemas (SPEC R3).
+//! * [`schema::run`] validates the plain and the lossless export of every fixture against the generated document schema
+//!   of its format and replays the invalid cases of `conformance/<pack>/schema/` (ADR 0033 WP6).
 //!
 //! The helpers a pack's own tests need (the fixture list, sidecars, document comparison with the path of the first
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
@@ -32,6 +34,7 @@ pub mod gate;
 pub mod lookup;
 pub mod ports;
 pub mod results;
+pub mod schema;
 
 pub use convert::{run_case, ConvertSummary};
 pub use files::{
@@ -45,6 +48,7 @@ pub use gate::{
 pub use lookup::LookupSummary;
 pub use ports::PortsSummary;
 pub use results::{assert_result, ResultsSummary};
+pub use schema::SchemaSummary;
 
 #[cfg(test)]
 mod tests;

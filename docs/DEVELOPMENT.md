@@ -91,6 +91,7 @@ uv in the project's own environment (`products/testkit/py/.venv`, git-ignored):
   `tools/make_fixtures.py` and `tools/make_fixtures_toypacket.py` from their own twin of the lookup rules and the
   reference gate twin. They run through the Rust runner `rigpack_conformance::lookup::run`, the Python test
   `tests/integration/test_conformance_lookup.py` and `packages/rigpack-js/tests/integration/lookup.test.ts`.
+- The schema cases (`conformance/<pack>/schema/`, schema `schema_case.schema.json`, ADR 0033 WP6) are invalid exports: a fixture export with one known mutation each, the format and mode to validate it in, and the expected violations as (path, keyword). `tools/make_fixtures_toypacket.py` (`schema_cases`) writes them; the expectation follows from the mutation and the JSON Schema keywords, not from the Rust code. Every shell validates them (`rigpack_conformance::schema::run`, the CLI, MCP, Python with the `jsonschema` library as a second opinion, JS).
 - The port cases (`conformance/<pack>/ports/`, schema `port_case.schema.json`, ADR 0031 step 2) are made by the same
   generators from their own twin of the port rules and the link settings. They run through the Rust runner
   `rigpack_conformance::ports::run`, the Python test `tests/integration/test_conformance_ports.py` and

@@ -291,6 +291,33 @@ pub fn convert(
     finish(kit, bytes, facts, options.force)
 }
 
+/// The generated JSON Schema (draft 2020-12) of the documents that `format` exports, in plain or lossless mode
+/// (ADR 0033 WP6). Without `layout` it merges every layout of the format.
+pub fn document_schema(
+    format: &str,
+    lossless: bool,
+    pack: Option<&str>,
+    layout: Option<&str>,
+) -> Result<Value> {
+    Ok(kit()?.document_schema(pack, format, lossless, layout)?)
+}
+
+/// Check a document against the generated schema of its pack and format (`{valid, pack, format, mode, layout,
+/// violations, truncated}`). No message repeats a value of the document.
+pub fn validate_document(
+    document: &Value,
+    lossless: bool,
+    pack: Option<&str>,
+    format: Option<&str>,
+) -> Result<Value> {
+    let options = rigpack_codec::doc_schema::ValidateOptions {
+        pack: pack.map(str::to_owned),
+        format: format.map(str::to_owned),
+        lossless,
+    };
+    Ok(kit()?.validate_document(document, &options)?)
+}
+
 /// The dictionary entries of the packs whose key, or identifier field, is `key` (`limit` clamped to 1 to 200,
 /// default 50; `pack` restricts to one pack).
 pub fn dict_lookup(key: &str, limit: Option<i64>, pack: Option<&str>) -> Result<Value> {

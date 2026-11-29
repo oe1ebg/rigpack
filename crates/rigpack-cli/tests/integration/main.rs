@@ -14,4 +14,5 @@ mod extension;
 mod mcp;
 mod radio;
 mod read;
+mod schema;
 pub(crate) mod shells;

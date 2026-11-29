@@ -141,6 +141,46 @@ pub fn export<'py>(py: Python<'py>, data: &Obj<'py>, lossless: bool) -> PyResult
     })
 }
 
+/// The generated JSON Schema (draft 2020-12) of the documents that `format` exports, in plain or lossless mode
+/// (ADR 0033 WP6). Without `layout` it merges every layout of the format.
+#[pyfunction]
+#[pyo3(signature = (format, *, lossless=false, pack=None, layout=None))]
+pub fn document_schema<'py>(
+    py: Python<'py>,
+    format: &str,
+    lossless: bool,
+    pack: Option<&str>,
+    layout: Option<&str>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let schema = run(py, kit(py)?.document_schema(pack, format, lossless, layout))?;
+        plain(py, &schema)
+    })
+}
+
+/// Check a document against the generated schema of its pack and format: `{valid, pack, format, mode, layout,
+/// violations, truncated}`. No message repeats a value of the document.
+#[pyfunction]
+#[pyo3(signature = (document, *, lossless=false, pack=None, format=None))]
+pub fn validate_document<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    lossless: bool,
+    pack: Option<&str>,
+    format: Option<&str>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let doc = self::document(document, "document")?;
+        let options = rigpack_codec::doc_schema::ValidateOptions {
+            pack: pack.map(str::to_owned),
+            format: format.map(str::to_owned),
+            lossless,
+        };
+        let r = run(py, kit(py)?.validate_document(&doc, &options))?;
+        plain(py, &r)
+    })
+}
+
 /// The document argument: a dict (any JSON value is accepted here; the kit refuses what is not a document).
 fn document(arg: &Obj<'_>, what: &str) -> PyResult<Document> {
     from_py(arg, what)
