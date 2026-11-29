@@ -1,0 +1,18 @@
+{
+ "base": "linked_g",
+ "case": "linked_stale_links",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "differs from the regenerated value",
+   "offset": 58,
+   "region": "tc_linked.slots",
+   "rule": "tc_links",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_linked",
+ "input": "file",
+ "mutation": "the previous link of the third slot is changed",
+ "schema_version": "0.1.0"
+}

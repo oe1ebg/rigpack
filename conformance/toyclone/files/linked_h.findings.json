@@ -1,0 +1,9 @@
+{
+ "base": "linked_h",
+ "case": "linked_h",
+ "findings": [],
+ "format": "tc_linked",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

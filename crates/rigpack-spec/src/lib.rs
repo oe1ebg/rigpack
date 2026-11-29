@@ -18,9 +18,9 @@ pub mod validate;
 pub use error::{Error, Location, Result};
 pub use spec::{
     mask_of, CheckCode, CheckRule, ChecksumDef, ConversionFilter, ConversionMap, ConversionParam,
-    ConversionRefuse, ConversionRule, ConversionSource, Enum, EnumValue, Field, FormatDef, Layout,
-    ModelInfo, ModelStatus, Record, RecordOrder, Region, Scale, Spec, UndecodedRange, UnionCase,
-    UnionDef, VersionInfo, Volatile, VolatileRange,
+    ConversionRefuse, ConversionRule, ConversionSource, CopyTransform, Enum, EnumValue, Field,
+    FormatDef, Layout, Links, ModelInfo, ModelStatus, Record, RecordOrder, Region, Ring, Scale,
+    Spec, TextCopy, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile, VolatileRange,
 };
 
 pub use tables::{

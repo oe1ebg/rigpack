@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.9'
+    assert versions['fields.schema.json']['version'] == '0.1.10'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -715,3 +715,44 @@ def test_toyclone_declares_one_restore_entry_for_its_live_set_model(tree):
 def test_a_restore_entry_without_its_restart_bounds_is_refused_by_the_schema(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d['restore'][0].pop('restart'))
     assert any('protocol.json' in x and 'restore' in x for x in problems_of(tree))
+
+
+def test_the_copy_authority_transform_link_and_text_copy_declarations_follow_the_fields_schema(tmp_path):
+    """Schema 0.1.10: toyclone's dictionary uses every new declaration and passes; an unknown authority value, transform
+    kind, text-copy kind or links property fails."""
+    def make_tree(dest):
+        shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
+        shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
+        shutil.copytree(ROOT / 'packs' / 'toyclone', dest / 'packs' / 'toyclone',
+                        ignore=shutil.ignore_patterns('target', 'tests'))
+        shutil.copytree(ROOT / 'conformance', dest / 'conformance')
+        return dest
+
+    tree = make_tree(tmp_path / 'ok')
+    assert problems_of(tree) == []
+    used = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
+    regions = {r['key']: r for r in used['regions']}
+    assert regions['tc_linked.words_copy']['authority'] == 'copy'
+    assert {regions[k]['copy_transform']['kind'] for k in ('tc_linked.words_copy', 'tc_linked.block_head')} == {
+        'byte_order', 'prefix'}
+    assert regions['tc_linked.slots']['links']['ring'] and regions['tc_linked.slots']['links']['self_index']
+    assert any('text_copy' in f for f in used['fields'])
+
+    def region(key, name, value):
+        def edit(doc):
+            next(r for r in doc['regions'] if r['key'] == key)[name] = value
+        return edit
+
+    def text_copy(doc):
+        next(f for f in doc['fields'] if 'text_copy' in f)['text_copy']['kind'] = 'last_chars'
+
+    def links(doc):
+        next(r for r in doc['regions'] if r['key'] == 'tc_linked.slots')['links']['rings'] = {}
+
+    for edit in (region('tc_linked.words_copy', 'authority', 'both'),
+                 region('tc_linked.block_head', 'copy_transform', {'kind': 'suffix', 'length': 4}),
+                 region('tc_linked.words_copy', 'copy_transform', {'kind': 'byte_order', 'width': 3}),
+                 text_copy, links):
+        edited = make_tree(tmp_path / ('t%d' % id(edit)))
+        edit_dictionary(edited, 'fields.json', edit)
+        assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited))

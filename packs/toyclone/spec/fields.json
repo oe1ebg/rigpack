@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.9",
+ "schema_version": "0.1.10",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -219,6 +219,63 @@
      "source": [
       "capture"
      ]
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked",
+   "name": "TC-1 linked file (.tcl)",
+   "radio": "TC-1",
+   "doc": "Made up: a header, a word pair stored twice (the copy is authoritative, byte order reversed), a block with a prefix copy, four slots with a ring and a self index, and the first characters of each slot label.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54434c4b",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 82,
+     "models": [
+      "TC1A",
+      "TC1B"
+     ],
+     "doc": "TC1A regenerates the links of the slots, TC1B keeps them as stored."
     }
    ],
    "evidence": "E",
@@ -709,6 +766,163 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc_linked.header",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 8,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tc.lk_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.words",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 8,
+   "size": 8,
+   "kind": "decoded",
+   "name": "Words",
+   "record": "tc.lk_words",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.words_copy",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 16,
+   "size": 8,
+   "kind": "structure",
+   "name": "Words copy",
+   "record": "tc.lk_words",
+   "copy_of": "tc_linked.words",
+   "authority": "copy",
+   "copy_transform": {
+    "kind": "byte_order",
+    "width": 4
+   },
+   "doc": "The words, stored a second time with each 4-byte element reversed; this copy is the authoritative side.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.block",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 24,
+   "size": 12,
+   "kind": "decoded",
+   "name": "Block",
+   "record": "tc.lk_block",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.block_head",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 36,
+   "size": 4,
+   "kind": "structure",
+   "name": "Block head",
+   "copy_of": "tc_linked.block",
+   "copy_transform": {
+    "kind": "prefix",
+    "length": 4
+   },
+   "doc": "The first 4 bytes of the block.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.slots",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 40,
+   "size": 32,
+   "kind": "decoded",
+   "name": "Slots",
+   "record": "tc.lk_slot",
+   "count": 4,
+   "links": {
+    "base": 1,
+    "ring": {
+     "next": "tc.lk_slot.next",
+     "previous": "tc.lk_slot.prev",
+     "non_live": 0,
+     "in_use": "tc.lk_slot.in_use"
+    },
+    "self_index": "tc.lk_slot.slot",
+    "regenerate": [
+     "TC1A"
+    ]
+   },
+   "doc": "Slots are numbered from 1 in the links; TC1A regenerates the ring and the self index.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.tags",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 72,
+   "size": 8,
+   "kind": "decoded",
+   "name": "Tags",
+   "record": "tc.lk_tag",
+   "count": 4,
+   "doc": "The first 2 characters of each slot label.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_linked.trailer",
+   "format": "tc_linked",
+   "layouts": [
+    "main"
+   ],
+   "offset": 80,
+   "size": 2,
+   "kind": "decoded",
+   "name": "Trailer",
+   "record": "tc.lk_trailer",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "records": [
@@ -787,6 +1001,60 @@
   {
    "key": "tc.banner_values",
    "name": "Banner values",
+   "size": 2,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_header",
+   "name": "Linked header",
+   "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_words",
+   "name": "Linked words",
+   "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_block",
+   "name": "Linked block",
+   "size": 12,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_slot",
+   "name": "Linked slot",
+   "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_tag",
+   "name": "Linked tag",
+   "size": 2,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_trailer",
+   "name": "Linked trailer",
    "size": 2,
    "evidence": "E",
    "source": [
@@ -1447,6 +1715,172 @@
    "unit": "ms",
    "zero_value": "off",
    "doc": "A zero-special value: raw 0 is the text off, any other raw value is raw * 10.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_header.magic",
+   "record": "tc.lk_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_header.model",
+   "record": "tc.lk_header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_words.gain",
+   "record": "tc.lk_words",
+   "offset": 0,
+   "size": 4,
+   "type": "u32le",
+   "kind": "decoded",
+   "doc_key": "gain",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_words.step",
+   "record": "tc.lk_words",
+   "offset": 4,
+   "size": 4,
+   "type": "u32le",
+   "kind": "decoded",
+   "doc_key": "step",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_block.note",
+   "record": "tc.lk_block",
+   "offset": 0,
+   "size": 12,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "note",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_slot.in_use",
+   "record": "tc.lk_slot",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "in_use",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_slot.next",
+   "record": "tc.lk_slot",
+   "offset": 1,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "next",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_slot.prev",
+   "record": "tc.lk_slot",
+   "offset": 2,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "prev",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_slot.slot",
+   "record": "tc.lk_slot",
+   "offset": 3,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "slot",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_slot.label",
+   "record": "tc.lk_slot",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "label",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_tag.tag",
+   "record": "tc.lk_tag",
+   "offset": 0,
+   "size": 2,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "tag",
+   "padding": "0x20",
+   "text_copy": {
+    "of": "tc.lk_slot.label",
+    "kind": "first_chars",
+    "chars": 2
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.lk_trailer.pin",
+   "record": "tc.lk_trailer",
+   "offset": 0,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "pin",
+   "secret": true,
+   "doc": "Made-up code that stays out of every document except the secrets document.",
    "evidence": "E",
    "source": [
     "capture"

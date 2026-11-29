@@ -80,6 +80,12 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "Made-up code that stays out of every document except the secrets document.",
+     "key": "tc.lk_trailer.pin",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The raw image of the made-up TC-1: header, bitmaps, settings (twice), 100 channel slots.",
      "key": "tc_image",
      "section": "formats"
@@ -94,6 +100,12 @@
      "dictionary": "toyclone/fields",
      "doc": "A text banner with a CRC-32 in 8 upper-case hex digits, a record with two scaled values, then the image verbatim.",
      "key": "tc_banner",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Made up: a header, a word pair stored twice (the copy is authoritative, byte order reversed), a block with a prefix copy, four slots with a ring and a self index, and the first characters of each slot label.",
+     "key": "tc_linked",
      "section": "formats"
     },
     {
@@ -142,6 +154,30 @@
      "dictionary": "toyclone/fields",
      "doc": "The tc_image bytes.",
      "key": "tc_banner.image_b",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The words, stored a second time with each 4-byte element reversed; this copy is the authoritative side.",
+     "key": "tc_linked.words_copy",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The first 4 bytes of the block.",
+     "key": "tc_linked.block_head",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Slots are numbered from 1 in the links; TC1A regenerates the ring and the self index.",
+     "key": "tc_linked.slots",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The first 2 characters of each slot label.",
+     "key": "tc_linked.tags",
      "section": "regions"
     },
     {
@@ -232,6 +268,12 @@
      "dictionary": "toyclone/check",
      "doc": "A skipped slot that is not used, or a used slot with the placeholder name.",
      "key": "tc_bitmap",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "A stored ring or self-index value differs from the regenerated one (only for a model that regenerates).",
+     "key": "tc_links",
      "section": "rules"
     },
     {
@@ -493,8 +535,8 @@
      "section": "rules"
     }
    ],
-   "shown": 79,
-   "total": 79
+   "shown": 86,
+   "total": 86
   }
  },
  "name": "search_limit_clamp",

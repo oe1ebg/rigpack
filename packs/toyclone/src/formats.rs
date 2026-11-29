@@ -8,6 +8,9 @@ use serde_json::{Map, Value};
 use rigpack_codec::check::{codes, CheckRule, Ctx, Finding, Severity};
 use rigpack_codec::dump::View;
 use rigpack_codec::format::container::{apply_container_fields, verify_checksums};
+use rigpack_codec::format::copies::{
+    apply_kept, copy_differences, derive, kept_to_value, kept_values, link_differences,
+};
 use rigpack_codec::format::walker::{At, Codec, EncodeOptions};
 use rigpack_codec::format::{apply_copies, decoded_parse, Format};
 use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
@@ -22,6 +25,11 @@ pub const IMAGE: &str = "tc_image";
 pub const CONTAINER: &str = "tc_container";
 /// Format key of the banner file (`.tcb`).
 pub const BANNER: &str = "tc_banner";
+/// Format key of the linked file (`.tcl`).
+pub const LINKED: &str = "tc_linked";
+const LINKED_MAGIC: &[u8] = b"TCLK";
+/// Offset of the model code in the linked file.
+pub const LINKED_MODEL_AT: usize = 4;
 const IMAGE_MAGIC: &[u8] = b"TCIM";
 const BANNER_MAGIC: &[u8] = b"TCBN";
 /// Offset of the model code in the banner file (inside the embedded image).
@@ -76,6 +84,7 @@ pub fn layout_of(spec: &Spec, format: &str, bytes: &[u8]) -> Option<String> {
     let (magic, at) = match format {
         IMAGE => (IMAGE_MAGIC, IMAGE_MODEL_AT),
         BANNER => (BANNER_MAGIC, BANNER_MODEL_AT),
+        LINKED => (LINKED_MAGIC, LINKED_MODEL_AT),
         _ => (CONTAINER_MAGIC, CONTAINER_MODEL_AT),
     };
     if !bytes.starts_with(magic) {
@@ -129,7 +138,7 @@ impl TcImage {
         let codec = toyclone_codec();
         let layout = layout_name(doc)?;
         let mut buf = vec![0u8; layout_size(codec.spec, IMAGE, layout)?];
-        encode_part(&codec, IMAGE, layout, doc, &mut buf, 0)?;
+        encode_part(&codec, IMAGE, layout, "", doc, &mut buf, 0)?;
         encode_unknown(doc, &mut buf)?;
         apply_copies(codec.spec, IMAGE, layout, &mut buf)?;
         Ok(buf)
@@ -152,7 +161,7 @@ impl Format for TcImage {
     fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
         let codec = toyclone_codec();
         let mut part = Part::default();
-        decode_part(&codec, IMAGE, &d.layout, bytes, 0, &mut part)?;
+        decode_part(&codec, IMAGE, &d.layout, "", bytes, 0, &mut part)?;
         Ok(parsed_part(d, bytes, part))
     }
 
@@ -187,9 +196,9 @@ impl TcContainer {
         let codec = toyclone_codec();
         let layout = layout_name(doc)?;
         let mut buf = vec![0u8; layout_size(codec.spec, CONTAINER, layout)?];
-        encode_part(&codec, CONTAINER, layout, doc, &mut buf, 0)?;
+        encode_part(&codec, CONTAINER, layout, "", doc, &mut buf, 0)?;
         let base = image_base(&codec);
-        encode_part(&codec, IMAGE, layout, doc, &mut buf, base)?;
+        encode_part(&codec, IMAGE, layout, "", doc, &mut buf, base)?;
         encode_unknown(doc, &mut buf)?;
         apply_copies(codec.spec, IMAGE, layout, &mut buf[base..])?;
         // the load length is a fact of the layout: written from the spec, whatever the document holds
@@ -217,11 +226,12 @@ impl Format for TcContainer {
     fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
         let codec = toyclone_codec();
         let mut part = Part::default();
-        decode_part(&codec, CONTAINER, &d.layout, bytes, 0, &mut part)?;
+        decode_part(&codec, CONTAINER, &d.layout, "", bytes, 0, &mut part)?;
         decode_part(
             &codec,
             IMAGE,
             &d.layout,
+            "",
             bytes,
             image_base(&codec),
             &mut part,
@@ -300,7 +310,7 @@ impl TcBanner {
         let layout = layout_name(doc)?;
         let mut buf = vec![0u8; layout_size(codec.spec, BANNER, layout)?];
         let base = banner_image_base(&codec);
-        encode_part(&codec, IMAGE, layout, doc, &mut buf, base)?;
+        encode_part(&codec, IMAGE, layout, "", doc, &mut buf, base)?;
         let banner = doc
             .get("banner")
             .ok_or_else(|| Error::Document("the document has no section banner".into()))?;
@@ -347,6 +357,7 @@ impl Format for TcBanner {
             &codec,
             IMAGE,
             &d.layout,
+            "",
             bytes,
             banner_image_base(&codec),
             &mut part,
@@ -447,5 +458,138 @@ impl CheckRule for TcBannerRule {
             )],
             _ => Vec::new(),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the linked file
+
+/// The linked file `tc_linked` (`.tcl`): a word pair stored twice (the copy is authoritative, byte order reversed), a
+/// block with a prefix copy, slots with a ring and a self index, and the first characters of each slot label. The
+/// model TC1A regenerates the links of the slots; TC1B keeps them as stored.
+pub struct TcLinked;
+
+fn model_of(doc: &Value) -> Result<&str> {
+    doc.get("header")
+        .and_then(|h| h.get("model"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Document("the document has no header.model".into()))
+}
+
+impl TcLinked {
+    fn encode(doc: &Value) -> Result<Vec<u8>> {
+        let codec = toyclone_codec();
+        let layout = layout_name(doc)?;
+        let model = model_of(doc)?;
+        let mut buf = vec![0u8; layout_size(codec.spec, LINKED, layout)?];
+        encode_part(&codec, LINKED, layout, model, doc, &mut buf, 0)?;
+        encode_unknown(doc, &mut buf)?;
+        // every derived value is written from the document, then what a lossless document kept is put back
+        derive(&codec, LINKED, layout, model, &mut buf, 0, false)?;
+        apply_kept(codec.spec, &mut buf, 0, doc.get("stored_derived"))?;
+        Ok(buf)
+    }
+}
+
+impl Format for TcLinked {
+    fn key(&self) -> &'static str {
+        LINKED
+    }
+
+    fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+        detect_in(LINKED, LINKED_MAGIC, LINKED_MODEL_AT, bytes)
+    }
+
+    fn identify_loose(&self, bytes: &[u8]) -> bool {
+        bytes.starts_with(LINKED_MAGIC)
+    }
+
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
+        let codec = toyclone_codec();
+        let model = d.model.clone().unwrap_or_default();
+        let mut part = Part::default();
+        decode_part(&codec, LINKED, &d.layout, &model, bytes, 0, &mut part)?;
+        let kept = kept_values(&codec, LINKED, &d.layout, &model, bytes, 0)?;
+        if !kept.is_empty() {
+            part.extra
+                .push(("stored_derived".into(), kept_to_value(&kept)));
+        }
+        Ok(parsed_part(d, bytes, part))
+    }
+
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+        Self::encode(doc)
+    }
+}
+
+/// Rule `tc_linked_copy`: a copy (or first-characters field) of a linked file that differs from its authoritative side.
+pub struct TcLinkedCopy;
+
+impl CheckRule for TcLinkedCopy {
+    fn key(&self) -> &'static str {
+        "tc_linked_copy"
+    }
+
+    fn code(&self) -> &'static str {
+        codes::STRUCTURE
+    }
+
+    fn formats(&self) -> &'static [&'static str] {
+        &[LINKED]
+    }
+
+    fn run(&self, ctx: &Ctx) -> Vec<Finding> {
+        let Some(d) = ctx.detected else {
+            return Vec::new();
+        };
+        let model = d.model.as_deref().unwrap_or_default();
+        copy_differences(&ctx.codec, LINKED, &d.layout, model, ctx.bytes, 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(region, at)| {
+                ctx.finding(
+                    "tc_linked_copy",
+                    Some(at),
+                    &region,
+                    "differs from its authoritative side",
+                )
+            })
+            .collect()
+    }
+}
+
+/// Rule `tc_links`: a stored ring or self-index value that differs from the regenerated one (a model that
+/// regenerates only).
+pub struct TcLinks;
+
+impl CheckRule for TcLinks {
+    fn key(&self) -> &'static str {
+        "tc_links"
+    }
+
+    fn code(&self) -> &'static str {
+        codes::STRUCTURE
+    }
+
+    fn formats(&self) -> &'static [&'static str] {
+        &[LINKED]
+    }
+
+    fn run(&self, ctx: &Ctx) -> Vec<Finding> {
+        let Some(d) = ctx.detected else {
+            return Vec::new();
+        };
+        let model = d.model.as_deref().unwrap_or_default();
+        link_differences(&ctx.codec, LINKED, &d.layout, model, ctx.bytes, 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(region, at)| {
+                ctx.finding(
+                    "tc_links",
+                    Some(at),
+                    &region,
+                    "differs from the regenerated value",
+                )
+            })
+            .collect()
     }
 }

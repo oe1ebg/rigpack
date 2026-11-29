@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.9",
+  "x-schema-version": "0.1.10",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -348,6 +348,19 @@
           "$ref": "common.schema.json#/$defs/key",
           "description": "Region of the same format whose bytes this region repeats (data stored twice). A build writes both equal; a check reports a difference."
         },
+        "authority": {
+          "enum": [
+            "original",
+            "copy"
+          ],
+          "description": "Schema 0.1.10. On a region with copy_of: which side is authoritative, the original (default) or this copy. A parse decodes the authoritative side; a build writes the other side from it. Not copy on a prefix copy."
+        },
+        "copy_transform": {
+          "$ref": "#/$defs/copy_transform"
+        },
+        "links": {
+          "$ref": "#/$defs/links"
+        },
         "doc_form": {
           "enum": [
             "hex",
@@ -366,6 +379,112 @@
           "pattern": "^0x[0-9A-Fa-f]{2}$",
           "description": "Build from defaults: the byte value of every byte of the region that no field sets, undecoded ranges included."
         }
+      }
+    },
+    "copy_transform": {
+      "description": "Schema 0.1.10. How a copy is derived from its original. prefix: the copy holds the first `length` bytes of the original (the copy's size is the length, smaller than the original). byte_order: each element of `width` bytes (2, 4 or 8) of the original is stored reversed (the copy has the original's size, a multiple of the width).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "prefix",
+            "byte_order"
+          ]
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width": {
+          "enum": [
+            2,
+            4,
+            8
+          ]
+        },
+        "doc": true
+      }
+    },
+    "links": {
+      "description": "Schema 0.1.10. On a counted region: the records hold links that a build can regenerate. ring: next and previous live record in slot order (wrapping); self_index: the record's own slot number. Slot numbers are stored plus `base`. `regenerate` lists the model codes for which a build writes the links and a plain document leaves them out; for any other model they are ordinary integer fields.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "regenerate"
+      ],
+      "properties": {
+        "base": {
+          "type": "integer",
+          "description": "Added to a slot number when it is stored (default 0)."
+        },
+        "ring": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "next",
+            "previous",
+            "non_live"
+          ],
+          "properties": {
+            "next": {
+              "$ref": "common.schema.json#/$defs/key",
+              "description": "Integer field of the record: the slot (plus base) of the next live record."
+            },
+            "previous": {
+              "$ref": "common.schema.json#/$defs/key",
+              "description": "Integer field of the record: the slot (plus base) of the previous live record."
+            },
+            "non_live": {
+              "type": "integer",
+              "description": "The stored value of both ring fields of a record that is not live."
+            },
+            "in_use": {
+              "$ref": "common.schema.json#/$defs/key",
+              "description": "Integer field that is non-zero in a live record. Without it every record is live."
+            }
+          }
+        },
+        "self_index": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Integer field of the record: its own slot number plus base."
+        },
+        "regenerate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Model codes (listed by a layout of the format) for which a build writes the links."
+        },
+        "doc": true
+      }
+    },
+    "text_copy": {
+      "description": "Schema 0.1.10. A text field that holds the first `chars` characters of another text field (kind first_chars). When both records lie in counted regions, element i pairs with element i.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "of",
+        "kind",
+        "chars"
+      ],
+      "properties": {
+        "of": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "kind": {
+          "enum": [
+            "first_chars"
+          ]
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "doc": true
       }
     },
     "record_order": {
@@ -703,6 +822,9 @@
             "$ref": "common.schema.json#/$defs/key"
           },
           "description": "Integer field: keys of regions of which the build writes the size in bytes (the one that the layout places) (schema 0.1.6)."
+        },
+        "text_copy": {
+          "$ref": "#/$defs/text_copy"
         },
         "value_policy": {
           "enum": [

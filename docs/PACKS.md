@@ -1125,6 +1125,57 @@ second exception for the declared field only, and always with a finding: toyclon
 The wrong-length file `conformance/toyclone/check/load_length_wrong.tcx` is a check case only; every round-trip fixture
 holds the right length.
 
+## 14. Copies, link rings and self-index fields (schema 0.1.10)
+
+A region with `copy_of` repeats another region of the same format. Schema 0.1.10 lets the dictionary say which side
+is authoritative, how the copy is derived, and what derived links a counted region holds. The loader checks every
+declaration and names the region or field; the codec applies them (`rigpack_codec::format::copies`), so a pack holds no
+offset, width or slot rule of its own.
+
+- **`authority`** (a region with `copy_of`). `original` (also when absent) or `copy`. A parse decodes the authoritative
+  side, with its transform undone; a build writes the other side from the values of the document. Without an authority
+  a pair behaves as before. A copy that is truncated (`prefix`) cannot be `copy`.
+- **`copy_transform`** (a region with `copy_of`). `{"kind": "prefix", "length": N}`: the copy holds the first `N` bytes
+  of the original; its size is `N` and `N` is smaller than the original. `{"kind": "byte_order", "width": W}`: each
+  element of `W` bytes (2, 4 or 8) of the original is stored reversed; the copy has the original's size, a multiple of
+  `W`. Without a transform the copy has the original's bytes and size.
+- **`text_copy`** (a text field, `ascii` or `utf8`). `{"of": FIELD, "kind": "first_chars", "chars": N}`: the field holds
+  the first `N` characters of the text field `FIELD`, padded the way this field declares. When both records lie in
+  counted regions of one layout, element `i` pairs with element `i` (the loader refuses regions with different counts).
+  The field is derived: a plain document leaves its `doc_key` out, and a region whose keyed fields are all derived
+  is left out of the document.
+- **`links`** (a counted region with a record). `base` is added to every stored slot number (default 0). `ring` names
+  the integer fields `next` and `previous`, the stored value `non_live` of a record that is not live and optionally
+  `in_use`, an integer field that is non-zero in a live record (without it every record is live). `self_index` names
+  an integer field. `regenerate` lists the model codes, each listed by a layout of the format, for which a build writes
+  the links: the live records are taken in ascending slot order, `next` holds the slot (plus `base`) of the following live
+  record and `previous` that of the preceding one, wrapping from the last to the first; a single live record points to
+  itself; a record that is not live holds `non_live`. `self_index` of every record is its slot plus `base`. For a model
+  that is not listed the fields are ordinary integer fields: they are in the plain document, a build writes them as
+  given and no check reports them.
+
+**The two forms of a document.** A plain document shows the values of the authoritative sides and leaves out every
+derived value (the first characters, and the links of a model that regenerates). A lossless document keeps what was read:
+when a non-authoritative copy, a first-characters field or a link of a regenerating model differs from what a build
+derives, the lossless document holds the stored bytes in the key `stored_derived` (a list of `{region, offset, hex}`,
+offset from the start of the region), and an import writes them back after it derives the rest. So `parse -> build` and
+`export(lossless) -> import -> build` stay byte-identical, and a plain import makes the copies agree and regenerates the
+links. The plain document never carries `stored_derived`.
+
+**In a pack.** The decoder skips a region with `copy_of`, reads the original through `authoritative_bytes`, takes the
+`derived_fields` out of the entries and leaves out a region that is `only_derived`; the encoder writes the originals,
+then calls `derive` (a build) and `apply_kept`. A parse puts `kept_values` into the lossless extras. The check rules
+use `copy_differences` (the key of the non-authoritative region and the offset of its first differing byte) and
+`link_differences` (the offset of each field whose stored value differs from the regenerated one; a model that does not
+regenerate has none); a pack declares them in `check.json` with the code `structure` and the severity `warning`.
+
+toyclone's `tc_linked` (`.tcl`, 82 bytes, made up) uses every declaration: `tc_linked.words_copy` is the authoritative
+copy of `tc_linked.words` with byte order width 4, `tc_linked.block_head` is the prefix copy (4 bytes) of
+`tc_linked.block`, `tc_linked.slots` are four records with an in-use flag, a ring, a self index and a label (slots
+stored plus 1, non-live value 0), and `tc_linked.tags` hold the first two characters of each label. The model TC1A is
+listed in `regenerate`; TC1B keeps its links as stored. The rules are `tc_linked_copy` and `tc_links`. The trailer holds a
+secret pin so that the secrets document of the fixtures is not empty.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

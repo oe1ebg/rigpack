@@ -1,0 +1,50 @@
+{
+ "block": {
+  "note": "Stale links"
+ },
+ "header": {
+  "magic": "TCLK",
+  "model": "TC1A"
+ },
+ "layout": "main",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "slots": [
+  {
+   "in_use": 1,
+   "index": 0,
+   "label": "Alfa"
+  },
+  {
+   "in_use": 0,
+   "index": 1,
+   "label": "Brav"
+  },
+  {
+   "in_use": 1,
+   "index": 2,
+   "label": "Mike"
+  },
+  {
+   "in_use": 1,
+   "index": 3,
+   "label": "Zulu"
+  }
+ ],
+ "source": {
+  "file": {
+   "sha256": "35de180791ae0b99f53911efc1a0bfe67c11552a88716bedb324b4373936acb8",
+   "size": 82
+  },
+  "format": "tc_linked"
+ },
+ "trailer": {
+  "pin": {
+   "redacted": true
+  }
+ },
+ "words": {
+  "gain": 100000,
+  "step": 250
+ }
+}

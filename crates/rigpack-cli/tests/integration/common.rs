@@ -37,7 +37,7 @@ pub static RADIOS: [RadioEntry; 2] = [
 
 /// The two packs: the directory of their fixtures and the extensions of their byte files.
 pub const PACKS: [(&str, &[&str]); 2] = [
-    ("toyclone", &["tcimg", "tcx", "tcb"]),
+    ("toyclone", &["tcimg", "tcx", "tcb", "tcl"]),
     ("toypacket", &["tpimg", "tpc", "tps"]),
 ];
 

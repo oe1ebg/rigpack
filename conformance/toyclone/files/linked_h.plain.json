@@ -1,0 +1,62 @@
+{
+ "block": {
+  "note": "Kept links"
+ },
+ "header": {
+  "magic": "TCLK",
+  "model": "TC1B"
+ },
+ "layout": "main",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "slots": [
+  {
+   "in_use": 0,
+   "index": 0,
+   "label": "Echo",
+   "next": 0,
+   "prev": 0,
+   "slot": 9
+  },
+  {
+   "in_use": 1,
+   "index": 1,
+   "label": "Foxt",
+   "next": 7,
+   "prev": 5,
+   "slot": 2
+  },
+  {
+   "in_use": 0,
+   "index": 2,
+   "label": "Golf",
+   "next": 0,
+   "prev": 0,
+   "slot": 9
+  },
+  {
+   "in_use": 1,
+   "index": 3,
+   "label": "Hote",
+   "next": 4,
+   "prev": 3,
+   "slot": 2
+  }
+ ],
+ "source": {
+  "file": {
+   "sha256": "d982cd3de0f9227e1424874d44dcfc48eb4d37348ea7887ce64ba94a2d53243d",
+   "size": 82
+  },
+  "format": "tc_linked"
+ },
+ "trailer": {
+  "pin": {
+   "redacted": true
+  }
+ },
+ "words": {
+  "gain": 100000,
+  "step": 250
+ }
+}

@@ -31,6 +31,13 @@ The layout of the files (the same facts as packs/toyclone/spec/, written down a 
     banner file (.tcb): banner (12): TCBN, the CRC-32 of everything after the banner followed by the constant suffix
       of the pack's fields dictionary (not stored), as 8 upper-case hex digits; values (2): 0 s8 trim (half steps: the
       document shows raw / 2), 1 u8 hold (raw 0 is the text off, else raw x 10); then the image verbatim
+    linked file (.tcl, 82 bytes): header (8): TCLK, model code; words (8): u32le gain, u32le step; words copy (8): the
+      words with each 4-byte element reversed (this copy is the authoritative side); block (12): text note, padded
+      with spaces; block head (4): the first 4 bytes of the block; four slots (8 each): u8 in-use flag, u8 next,
+      u8 previous, u8 own number, 4-byte text label; four tags (2 each): the first 2 characters of each label;
+      trailer (2): u16le pin (a secret).
+      The slot numbers of the links are stored plus 1. Model TC1A regenerates the links (the next and previous live
+      slot in slot order, wrapping; 0 for a slot that is not live; the own number of every slot); TC1B keeps them.
 """
 import argparse
 import binascii
@@ -85,6 +92,8 @@ SEVERITY = {
     'unknown-version': 'error', 'unverified-model': 'warning', 'unknown-model': 'warning',
     'bad-checksum': 'error', 'bitmap-inconsistent': 'warning', 'bad-load-length': 'error',
 }
+# rules whose severity is not the one of their code: the two rules of the linked file are warnings
+RULE_SEVERITY = {'tc_linked_copy': 'warning', 'tc_links': 'warning'}
 
 
 def layout_geometry(layout):
@@ -260,6 +269,63 @@ def banner_bytes(im, trim, hold, delta=0):
     body = struct.pack('<bB', trim, hold) + image_bytes(im)
     crc = (zlib.crc32(body + banner_suffix()) + delta) & 0xFFFFFFFF
     return b'TCBN' + ('%08X' % crc).encode('ascii') + body
+
+
+def link_values(live, n=4, base=1):
+    """(next, previous, own number) of every slot for the live slots `live`: the ring in slot order, wrapping."""
+    order = sorted(live)
+    out = []
+    for i in range(n):
+        if i in order:
+            k = order.index(i)
+            out.append((order[(k + 1) % len(order)] + base, order[k - 1] + base, i + base))
+        else:
+            out.append((0, 0, i + base))
+    return out
+
+
+def linked_slots(live, labels, links=None):
+    """The four slots: in-use flag, label and the links (regenerated from `live` unless `links` gives them)."""
+    links = links or link_values(live)
+    return [{'in_use': 1 if i in live else 0, 'label': labels[i], 'next': links[i][0], 'prev': links[i][1],
+             'slot': links[i][2]} for i in range(4)]
+
+
+LINKED_PIN = 4711
+
+
+def linked_bytes(model, gain, step, note, slots, words_orig=None, head=None, tags=None):
+    """A linked file. `words_orig`, `head` and `tags` override the stored copies (the originals of the words, the block
+    head, the tags) so that a copy differs."""
+    wo = struct.pack('<II', *(words_orig or (gain, step)))
+    block = ascii_field(note, 12, 0x20)
+    body = b''.join(bytes([s['in_use'], s['next'], s['prev'], s['slot']]) + ascii_field(s['label'], 4, 0x20)
+                    for s in slots)
+    tag = tags if tags is not None else b''.join(ascii_field(s['label'][:2], 2, 0x20) for s in slots)
+    return (b'TCLK' + model.encode('ascii') + wo + struct.pack('>II', gain, step) + block +
+            (head if head is not None else block[:4]) + body + tag + struct.pack('<H', LINKED_PIN))
+
+
+def expected_for_linked(model, gain, step, note, slots, data, stored=None):
+    entries = []
+    for i, s in enumerate(slots):
+        e = {'in_use': s['in_use'], 'label': s['label'], 'index': i}
+        if model != 'TC1A':  # only the model that regenerates leaves the links out of a plain document
+            e.update({'next': s['next'], 'prev': s['prev'], 'slot': s['slot']})
+        entries.append(e)
+    doc = {'radio': RADIO, 'pack': PACK, 'layout': 'main',
+           'source': {'format': 'tc_linked', 'file': {'size': len(data), 'sha256': sha(data)}},
+           'header': {'magic': 'TCLK', 'model': model}, 'words': {'gain': gain, 'step': step},
+           'block': {'note': note}, 'slots': entries, 'trailer': {'pin': {'redacted': True}}}
+    lossless = dict(doc)
+    if stored:
+        lossless['stored_derived'] = stored
+    return data, doc, lossless, secrets_doc(doc, {'trailer.pin': LINKED_PIN})
+
+
+def lk_finding(rule, offset, region, message):
+    return {'code': 'structure', 'severity': RULE_SEVERITY[rule], 'rule': rule, 'offset': offset, 'region': region,
+            'message': message}
 
 
 def with_checksum(buf):
@@ -2027,6 +2093,42 @@ def build_fixtures():
         put_fixture(name, '.tcb', data, plain, lossless, sec, detect_doc(data, 'tc_banner', im['layout'], im['model']),
                     findings_doc(name, 'tc_banner', name, 'none', []))
 
+    # ---- the linked files (F32, F35): copies with an authoritative side, a prefix copy, first characters, links
+    gain, step = 100000, 250
+    labels = ['Alfa', 'Brav', 'Mike', 'Zulu']
+    live_slots = {0, 2, 3}
+    reg_slots = linked_slots(live_slots, labels)
+    # an unusual order of the live slots: a link of the ring is stale in one file and the other model keeps its links
+    keep_slots = linked_slots({1, 3}, ['Echo', 'Foxt', 'Golf', 'Hote'], [(0, 0, 9), (7, 5, 2), (0, 0, 9), (4, 3, 2)])
+    stale_slots = [dict(s) for s in reg_slots]
+    stale_slots[0]['next'] = 9
+    stale_slots[3]['slot'] = 7
+    linked = {
+        'linked_g': ('TC1A', 'Linked one', reg_slots, {}, None, []),
+        'linked_h': ('TC1B', 'Kept links', keep_slots, {}, None, []),
+        'linked_copy_diff': ('TC1A', 'Copies', reg_slots,
+                             {'words_orig': (gain ^ 0xFF, step), 'head': b'Zed!', 'tags': b'AlBrXxZu'}, None, None),
+        'linked_stale': ('TC1A', 'Stale links', stale_slots, {}, None, None),
+    }
+    for name, (model, note, slots, over, _, found) in linked.items():
+        data = linked_bytes(model, gain, step, note, slots, **over)
+        stored = None
+        if name == 'linked_copy_diff':
+            stored = [{'region': 'tc_linked.words', 'offset': 0, 'hex': data[8:16].hex()},
+                      {'region': 'tc_linked.block_head', 'offset': 0, 'hex': data[36:40].hex()},
+                      {'region': 'tc_linked.tags', 'offset': 4, 'hex': data[76:78].hex()}]
+            found = [lk_finding('tc_linked_copy', 8, 'tc_linked.words', 'differs from its authoritative side'),
+                     lk_finding('tc_linked_copy', 36, 'tc_linked.block_head', 'differs from its authoritative side'),
+                     lk_finding('tc_linked_copy', 76, 'tc_linked.tags', 'differs from its authoritative side')]
+        if name == 'linked_stale':
+            stored = [{'region': 'tc_linked.slots', 'offset': 1, 'hex': '09'},
+                      {'region': 'tc_linked.slots', 'offset': 27, 'hex': '07'}]
+            found = [lk_finding('tc_links', 41, 'tc_linked.slots', 'differs from the regenerated value'),
+                     lk_finding('tc_links', 67, 'tc_linked.slots', 'differs from the regenerated value')]
+        data, plain, lossless, sec = expected_for_linked(model, gain, step, note, slots, data, stored)
+        put_fixture(name, '.tcl', data, plain, lossless, sec, detect_doc(data, 'tc_linked', 'main', model),
+                    findings_doc(name, 'tc_linked', name, 'none', found))
+
     # ---- record order (F29): layout c of the image stores its first five channel records in reverse (made up).
     # The model code is not listed (the layout is told by its size), so the file has the unknown-model finding.
     rev_channels = {
@@ -2079,6 +2181,13 @@ def build_fixtures():
     mutant('bad_banner_crc', '.tcb', 'tc_banner', 'banner_a', edit(ban, 4, bytes([ban[4] ^ 0x01])),
            'the first digit of the banner CRC text is changed',
            [finding('structure', 'tc_banner', 4, 'tc_banner.banner', 'banner text differs')])
+    lk = linked_bytes('TC1A', gain, step, 'Linked one', reg_slots)
+    mutant('linked_copy_differs', '.tcl', 'tc_linked', 'linked_g', edit(lk, 38, b'#'),
+           'the third byte of the block head is changed',
+           [lk_finding('tc_linked_copy', 38, 'tc_linked.block_head', 'differs from its authoritative side')])
+    mutant('linked_stale_links', '.tcl', 'tc_linked', 'linked_g', edit(lk, 58, b'\x55'),
+           'the previous link of the third slot is changed',
+           [lk_finding('tc_links', 58, 'tc_linked.slots', 'differs from the regenerated value')])
     mutant('unknown_firmware', '.tcimg', 'tc_image', 'image_a_basic', edit(a, 8, ascii_field('9.99', 8, 0x20)),
            'the firmware string is 9.99',
            [finding('unknown-version', 'known_version', 8, 'tc_image.header', 'firmware 9.99 not known')])

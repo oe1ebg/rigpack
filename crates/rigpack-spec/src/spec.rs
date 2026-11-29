@@ -358,6 +358,68 @@ pub struct Region {
     /// The vendor program stores the first records in reverse (schema 0.1.7).
     #[serde(default)]
     pub record_order: Option<RecordOrder>,
+    /// A region with `copy_of`: which side is authoritative, `original` (also when absent) or `copy` (schema 0.1.10).
+    #[serde(default)]
+    pub authority: Option<String>,
+    /// A region with `copy_of`: how the copy is derived from the original (schema 0.1.10).
+    #[serde(default)]
+    pub copy_transform: Option<CopyTransform>,
+    /// A counted region: link rings and a self-index field (schema 0.1.10).
+    #[serde(default)]
+    pub links: Option<Links>,
+}
+
+/// The `copy_transform` of a region: `prefix` (the copy holds the first `length` bytes of the original) or `byte_order`
+/// (each element of `width` bytes, 2, 4 or 8, is stored reversed).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CopyTransform {
+    pub kind: String,
+    #[serde(default)]
+    pub length: Option<usize>,
+    #[serde(default)]
+    pub width: Option<usize>,
+}
+
+/// The `links` of a counted region: a ring over the live records, a self-index field, and the models that regenerate.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Links {
+    /// Slot numbers are stored plus this base.
+    #[serde(default)]
+    pub base: i64,
+    #[serde(default)]
+    pub ring: Option<Ring>,
+    /// Key of the integer field that holds the record's own slot number plus `base`.
+    #[serde(default)]
+    pub self_index: Option<String>,
+    /// Model codes for which a build writes the links.
+    pub regenerate: Vec<String>,
+}
+
+/// The `ring` of [`Links`]: next and previous live record in slot order, wrapping.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Ring {
+    pub next: String,
+    pub previous: String,
+    /// The stored value of the ring fields of a record that is not live.
+    pub non_live: i64,
+    /// Key of the integer field that is non-zero in a live record; without it every record is live.
+    #[serde(default)]
+    pub in_use: Option<String>,
+}
+
+/// The `text_copy` of a field: the field holds the first `chars` characters of the text field `of`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TextCopy {
+    pub of: String,
+    pub kind: String,
+    pub chars: usize,
+}
+
+impl Region {
+    /// Does this region (a copy) declare that its own bytes are the authoritative side?
+    pub fn authority_is_copy(&self) -> bool {
+        self.authority.as_deref() == Some("copy")
+    }
 }
 
 /// The `record_order` object of a region: the first `reverse_first` records are stored in reverse logical order,
@@ -502,6 +564,9 @@ pub struct Field {
     /// `accept` (also when absent) or `regenerate` (a build writes the declared `default`) (schema 0.1.6).
     #[serde(default)]
     pub value_policy: Option<String>,
+    /// Text fields: this field holds the first characters of another text field (schema 0.1.10).
+    #[serde(default)]
+    pub text_copy: Option<TextCopy>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1008,12 +1073,188 @@ impl Spec {
         index(&spec.info.models, |x| &x.code, "version.json: model")?;
         index(&spec.conversions, |x| &x.key, "conversion rule")?;
         spec.check_references()?;
+        spec.check_text_copies()?;
         spec.check_conversions()?;
         spec.build_plans()?;
         spec.check_tiling()?;
         spec.check_edit_rules()?;
         spec.check_container_items()?;
         Ok(spec)
+    }
+
+    // ------------------------------------------------------------------------------------------ copies and links
+
+    /// The regions that place `record` in `format`.
+    pub fn regions_of_record<'a>(
+        &'a self,
+        format: &'a str,
+        record: &'a str,
+    ) -> impl Iterator<Item = &'a Region> + 'a {
+        self.regions
+            .iter()
+            .filter(move |r| r.format == format && r.record.as_deref() == Some(record))
+    }
+
+    /// `copy_of`, `authority` and `copy_transform` of one region (schema 0.1.10).
+    fn check_copy_region(&self, r: &Region) -> Result<()> {
+        let bad = |m: String| Err(Error::Spec(format!("region {}: {m}", r.key)));
+        let Some(c) = &r.copy_of else {
+            if r.authority.is_some() || r.copy_transform.is_some() {
+                return bad("authority and copy_transform need copy_of".into());
+            }
+            return Ok(());
+        };
+        let Some(o) = self.region(c).filter(|o| o.format == r.format) else {
+            return bad(format!(
+                "copy_of {c} must be a region of the same format and size"
+            ));
+        };
+        if let Some(a) = r.authority.as_deref() {
+            if a != "original" && a != "copy" {
+                return bad(format!("unknown authority {a}"));
+            }
+        }
+        let Some(t) = &r.copy_transform else {
+            if o.size != r.size {
+                return bad(format!(
+                    "copy_of {c} must be a region of the same format and size"
+                ));
+            }
+            return Ok(());
+        };
+        match t.kind.as_str() {
+            "prefix" => {
+                let Some(n) = t.length else {
+                    return bad("a prefix copy needs a length".into());
+                };
+                if r.size != n {
+                    return bad(format!(
+                        "a prefix copy has size {}, not the declared length {n}",
+                        r.size
+                    ));
+                }
+                if n == 0 || n >= o.size {
+                    return bad(format!(
+                        "a prefix copy's length {n} is not smaller than the original ({} bytes)",
+                        o.size
+                    ));
+                }
+                if r.authority_is_copy() {
+                    return bad("a truncated copy cannot be authoritative".into());
+                }
+            }
+            "byte_order" => {
+                let w = t.width.unwrap_or(0);
+                if !matches!(w, 2 | 4 | 8) {
+                    return bad(format!("byte_order width {w} is not 2, 4 or 8"));
+                }
+                if r.size != o.size {
+                    return bad(format!(
+                        "a byte_order copy has size {}, the original {}",
+                        r.size, o.size
+                    ));
+                }
+                if !r.size.is_multiple_of(w) {
+                    return bad(format!(
+                        "a byte_order copy of {} bytes is not a multiple of the width {w}",
+                        r.size
+                    ));
+                }
+            }
+            k => return bad(format!("unknown copy_transform kind {k}")),
+        }
+        Ok(())
+    }
+
+    /// An integer field of the record of region `r`, named by `key`.
+    fn links_field(&self, r: &Region, key: &str, what: &str) -> Result<&Field> {
+        let rec = r.record.as_deref().unwrap_or_default();
+        match self.field(key) {
+            Some(f)
+                if f.record == rec
+                    && f.count.is_none()
+                    && crate::container::int_type_width(&f.ty).is_some() =>
+            {
+                Ok(f)
+            }
+            _ => Err(Error::Spec(format!(
+                "region {}: {what} {key} is not an integer field of the record {rec}",
+                r.key
+            ))),
+        }
+    }
+
+    /// `links` of one region (schema 0.1.10).
+    fn check_links(&self, r: &Region) -> Result<()> {
+        let Some(l) = &r.links else { return Ok(()) };
+        let bad = |m: String| Err(Error::Spec(format!("region {}: {m}", r.key)));
+        if r.count.is_none() || r.record.is_none() {
+            return bad("links need a counted region with a record".into());
+        }
+        if l.ring.is_none() && l.self_index.is_none() {
+            return bad("links declare neither a ring nor a self_index".into());
+        }
+        if let Some(g) = &l.ring {
+            self.links_field(r, &g.next, "ring next")?;
+            self.links_field(r, &g.previous, "ring previous")?;
+            if let Some(u) = &g.in_use {
+                self.links_field(r, u, "ring in_use")?;
+            }
+        }
+        if let Some(k) = &l.self_index {
+            self.links_field(r, k, "self_index")?;
+        }
+        if let Some(fmt) = self.format(&r.format) {
+            for m in &l.regenerate {
+                if !fmt.layouts.iter().any(|y| y.models.contains(m)) {
+                    return bad(format!(
+                        "regenerate lists model {m}, which no layout of {} lists",
+                        r.format
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `text_copy` of every field (schema 0.1.10).
+    fn check_text_copies(&self) -> Result<()> {
+        let text = |f: &Field| matches!(f.ty.as_str(), "ascii" | "utf8");
+        for f in self.fields.iter().filter(|f| f.text_copy.is_some()) {
+            let t = f.text_copy.as_ref().expect("filtered");
+            let bad = |m: String| Err(Error::Spec(format!("field {}: {m}", f.key)));
+            if t.kind != "first_chars" {
+                return bad(format!("unknown text_copy kind {}", t.kind));
+            }
+            let Some(src) = self.field(&t.of) else {
+                return bad(format!("text_copy of unknown field {}", t.of));
+            };
+            if !text(f) || !text(src) {
+                return bad("a text_copy pairs two text fields".into());
+            }
+            if t.chars == 0 || t.chars > f.size || t.chars > src.size {
+                return bad(format!(
+                    "text_copy of {} characters does not fit the fields ({} and {} bytes)",
+                    t.chars, f.size, src.size
+                ));
+            }
+            // the regions that place the two records, per format: element i pairs with element i
+            for r in self
+                .regions
+                .iter()
+                .filter(|r| r.record.as_deref() == Some(&f.record))
+            {
+                for s in self.regions_of_record(&r.format, &src.record) {
+                    if r.count != s.count {
+                        return bad(format!(
+                            "text_copy: the regions {} and {} have different counts",
+                            r.key, s.key
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------------------------------ construction
@@ -1075,17 +1316,8 @@ impl Spec {
                     ));
                 }
             }
-            if let Some(c) = &r.copy_of {
-                match self.region(c) {
-                    Some(o) if o.format == r.format && o.size == r.size => {}
-                    _ => {
-                        return bad(format!(
-                            "region {}: copy_of {c} must be a region of the same format and size",
-                            r.key
-                        ))
-                    }
-                }
-            }
+            self.check_copy_region(r)?;
+            self.check_links(r)?;
         }
         for f in &self.formats {
             if let Some(e) = &f.embeds {

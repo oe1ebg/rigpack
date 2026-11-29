@@ -4,6 +4,7 @@
 
 use serde_json::{Map, Value};
 
+use rigpack_codec::format::copies::{authoritative_bytes, derived_fields, only_derived};
 use rigpack_codec::format::walker::{
     apply_unknown_hex, segment, stored_index, unknown_entry_for, At, Codec, EncodeOptions,
 };
@@ -17,6 +18,12 @@ fn section(record: &str) -> &'static str {
         "tc.bitmaps" => "slots",
         "tc.settings" => "settings",
         "tc.container_header" | "tc.container_info" => "container",
+        "tc.lk_header" => "header",
+        "tc.lk_words" => "words",
+        "tc.lk_block" => "block",
+        "tc.lk_slot" => "slots",
+        "tc.lk_tag" => "tags",
+        "tc.lk_trailer" => "trailer",
         _ => "channels",
     }
 }
@@ -38,23 +45,24 @@ fn regions<'a>(spec: &'a Spec, format: &'a str, layout: &'a str) -> Vec<&'a Regi
     v
 }
 
-/// Decode the regions of `format` in `layout` that lie at `base` of `bytes`.
+/// Decode the regions of `format` in `layout` that lie at `base` of `bytes`, for a file of `model` (the model decides
+/// which links are derived and so left out of the document).
 pub fn decode_part(
     codec: &Codec,
     format: &str,
     layout: &str,
+    model: &str,
     bytes: &[u8],
     base: usize,
     out: &mut Part,
 ) -> Result<()> {
     for r in regions(codec.spec, format, layout) {
-        if r.copy_of.is_some() {
+        if r.copy_of.is_some() || only_derived(codec.spec, r, model) {
             continue;
         }
         let start = base + r.offset;
-        let slice = bytes
-            .get(start..start + r.size)
-            .ok_or_else(|| Error::parse(start, &r.key, "the file ends inside the region"))?;
+        // the authoritative side, with its transform undone (the region itself unless a copy is authoritative)
+        let slice = authoritative_bytes(codec.spec, format, layout, r, bytes, base)?;
         let Some(rec) = r.record.as_deref() else {
             if matches!(r.kind.as_str(), "zero" | "unknown" | "unused") {
                 unknown_entries(r, layout, bytes, start, out);
@@ -89,8 +97,14 @@ pub fn decode_part(
             if r.count.is_some() {
                 m.insert("index".into(), i.into());
             }
+            // derived values (a regenerated ring, first characters) are not part of a plain document
+            for f in derived_fields(codec.spec, r, model) {
+                if let Some(k) = &f.doc_key {
+                    m.remove(k);
+                }
+            }
             let mut entry = Value::Object(m);
-            if rec == "tc.settings" {
+            if rec == "tc.settings" || rec == "tc.lk_trailer" {
                 secrets::redact_record(codec.spec, rec, &mut entry, sec, false, &mut out.secrets);
             }
             items.push(entry);
@@ -138,6 +152,7 @@ pub fn encode_part(
     codec: &Codec,
     format: &str,
     layout: &str,
+    model: &str,
     doc: &Value,
     buf: &mut [u8],
     base: usize,
@@ -145,6 +160,15 @@ pub fn encode_part(
     for r in regions(codec.spec, format, layout) {
         let (Some(rec), None) = (r.record.as_deref(), r.copy_of.as_deref()) else {
             continue;
+        };
+        if only_derived(codec.spec, r, model) {
+            continue;
+        }
+        // a record with derived fields may lack their keys: the build writes them
+        let opts = if derived_fields(codec.spec, r, model).is_empty() {
+            EncodeOptions::STRICT
+        } else {
+            EncodeOptions::KEEP
         };
         let size = codec.spec.record(rec).map_or(0, |x| x.size);
         let sec = section(rec);
@@ -162,7 +186,7 @@ pub fn encode_part(
         };
         for (i, entry) in entries.into_iter().enumerate() {
             let at = base + r.offset + stored_index(r, i) * size;
-            codec.encode_record(rec, entry, buf, at, EncodeOptions::STRICT)?;
+            codec.encode_record(rec, entry, buf, at, opts)?;
             // records that share a section (the container) must not both take the section's `unknown_hex`
             let has_residual = codec
                 .spec
