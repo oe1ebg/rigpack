@@ -18,8 +18,8 @@ use rigpack_io::{
 };
 use rigpack_pack_toypacket::driver::worst_case_stream;
 use rigpack_pack_toypacket::proto::{
-    announce_message, cmd, message, mode, protocol, read_entries, read_image, read_sized,
-    write_image, IMAGE_LENGTH, PASSWORD, TRANSFER_LENGTH,
+    announce_message, cmd, message, mode, protocol, read_entries, read_fixed, read_image,
+    read_sized, write_image, IMAGE_LENGTH, PASSWORD, TRANSFER_LENGTH,
 };
 use rigpack_pack_toypacket::seal::compress;
 use rigpack_pack_toypacket::TpGate;
@@ -137,6 +137,7 @@ fn build(seq: &Value) -> Built {
     match seq["machine"].as_str().unwrap() {
         "read_image" => read(Box::new(read_image().unwrap())),
         "read_sized" => read(Box::new(read_sized().unwrap())),
+        "read_fixed" => read(Box::new(read_fixed().unwrap())),
         "read_entries" => {
             let list: Vec<(u8, u16)> = inputs["entries"]
                 .as_array()
@@ -359,6 +360,8 @@ fn every_recorded_sequence_replays_as_recorded_and_one_byte_at_a_time() {
         "read_sized",
         "read_sized_over",
         "read_sized_under",
+        "read_fixed",
+        "error_fixed_checksum",
         "maintenance_read",
         "maintenance_write",
         "error_password",
@@ -423,6 +426,57 @@ fn the_sized_read_reaches_the_recorded_image_with_the_recorded_frames() {
         recvs.iter().any(|b| b[0] != 0xA5),
         "a receive that is only padding"
     );
+}
+
+#[test]
+fn the_fixed_padded_read_replays_to_the_recorded_image_and_the_bad_checksum_to_its_failure() {
+    let all = sequences();
+    let get = |n: &str| all.iter().find(|(name, _)| name == n).unwrap().1.clone();
+    let seq = get("read_fixed");
+    // enter, ident, three block reads, leave
+    let recorded = 6;
+    let frame = protocol().framing("packet_answer_fixed_padded").unwrap();
+    let rigpack_proto::FramingKind::FixedPadded(d) = frame.kind else {
+        panic!("not fixed padded")
+    };
+    let recvs: Vec<Vec<u8>> = seq["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get("recv").and_then(Value::as_str).map(unhex))
+        .collect();
+    let blocks: Vec<&Vec<u8>> = recvs.iter().filter(|b| b.len() == d.size).collect();
+    assert_eq!(blocks.len(), 3, "every block answer has the declared size");
+    let f = rigpack_proto::FixedPadded::new("packet_answer_fixed_padded", d);
+    let variants: Vec<_> = blocks.iter().map(|b| f.parse(b).unwrap().variant).collect();
+    assert!(variants.contains(&rigpack_proto::Coverage::Padded));
+    assert!(variants.contains(&rigpack_proto::Coverage::Unpadded));
+    for chunk in [0, 1] {
+        let r = replay(&seq, chunk);
+        assert_eq!(r.outcome, expected(&seq), "chunk {chunk}");
+        assert_eq!(r.sent, recorded, "chunk {chunk}");
+        assert!(
+            matches!(&r.outcome, Action::Done(Outcome::Image(i)) if i.len() == 172),
+            "chunk {chunk}"
+        );
+    }
+    let seq = get("error_fixed_checksum");
+    for chunk in [0, 1] {
+        let r = replay(&seq, chunk);
+        let Action::Failed(fail) = &r.outcome else {
+            panic!("{:?}", r.outcome)
+        };
+        assert_eq!(
+            (fail.reason, fail.step.as_str(), fail.address),
+            (
+                rigpack_proto::Reason::Checksum,
+                "read_block_fixed",
+                Some(64)
+            )
+        );
+        // enter, ident, two block reads
+        assert_eq!(r.sent, 4, "chunk {chunk}");
+    }
 }
 
 #[test]

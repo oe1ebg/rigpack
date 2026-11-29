@@ -48,6 +48,16 @@ pub enum ProtoError {
         /// What is wrong.
         message: String,
     },
+    /// A frame of a fixed padded framing whose checksum verifies under neither coverage (schema 0.3.18).
+    #[error("{step}: checksum error at stream offset {offset}: {message}")]
+    Checksum {
+        /// The framing key.
+        step: String,
+        /// Offset in the stream of the bytes pushed into the framer, where the bad frame starts.
+        offset: u64,
+        /// What is wrong.
+        message: String,
+    },
     /// A request names an item that the spec does not list.
     #[error("{step}: the spec has no item {key:?}")]
     UnknownItem {

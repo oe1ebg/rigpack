@@ -14,6 +14,9 @@
 //!   just entries or gaps of the list; the last request asks for zero bytes). A `write` block then lands at its image
 //!   address in a copy of the image; the leave installs the copy.
 //!
+//! * A fixed padded read (schema 0.3.18, P38): [`FakeRadio::with_fixed_answers`] makes it answer each block read in the
+//!   fixed padded framing, per block with a checksum over the padding, over the valid bytes only, or over neither.
+//!
 //! Error injection: no answer, a short answer, a wrong checksum, a refusal or a disconnect, at the packet with a
 //! given index. The fake holds no clock and does no I/O.
 
@@ -21,11 +24,12 @@ use std::collections::VecDeque;
 
 use crate::image::read_layout;
 use crate::proto::{
-    answer, checksum, cmd, message, mode, CLASS_MAINTENANCE, CLASS_NORMAL, PASSWORD, SELECTOR,
-    STATUS_NAK, STATUS_OK, SYNC,
+    answer, checksum, cmd, fixed_answer, message, mode, CLASS_MAINTENANCE, CLASS_NORMAL, PASSWORD,
+    SELECTOR, STATUS_NAK, STATUS_OK, SYNC,
 };
 use crate::seal::decompress;
 use crate::tp_spec;
+use rigpack_proto::Coverage;
 
 /// Who the radio says it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +55,17 @@ pub enum Fault {
     Nak(usize),
     /// The radio is gone.
     Disconnect(usize),
+}
+
+/// How the radio frames one block answer of a fixed padded read (schema 0.3.18, P38).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedStyle {
+    /// The checksum covers the padding.
+    Padded,
+    /// The checksum covers only the valid bytes.
+    Unpadded,
+    /// The checksum verifies under neither coverage.
+    Neither,
 }
 
 /// What the radio does with a packet.
@@ -87,6 +102,27 @@ pub struct FakeRadio {
     pending: Option<Vec<u8>>,
     /// Whether the radio sent the zero-count request.
     asked_end: bool,
+    /// The framing of the block answers of a fixed padded read: one style per block read, in order; `None` answers
+    /// in plain packets. A read past the list is answered `Padded`.
+    fixed: Option<Vec<FixedStyle>>,
+    /// How many block reads the radio has answered.
+    reads: usize,
+}
+
+/// The fixed padded frame of the answer packet `packet` in `style`.
+fn fixed_reply(packet: &[u8], style: FixedStyle) -> Vec<u8> {
+    let coverage = match style {
+        FixedStyle::Padded => Coverage::Padded,
+        FixedStyle::Unpadded | FixedStyle::Neither => Coverage::Unpadded,
+    };
+    let mut frame = fixed_answer(packet, coverage);
+    if style == FixedStyle::Neither {
+        let right = [Coverage::Padded, Coverage::Unpadded]
+            .map(|c| fixed_answer(packet, c)[frame.len() - 1]);
+        let last = frame.len() - 1;
+        frame[last] = (0..=255u8).find(|b| !right.contains(b)).unwrap_or(0);
+    }
+    frame
 }
 
 fn word(b: &[u8]) -> usize {
@@ -117,7 +153,16 @@ impl FakeRadio {
             asks: VecDeque::new(),
             pending: None,
             asked_end: false,
+            fixed: None,
+            reads: 0,
         }
+    }
+
+    /// The same radio answering every block read in the fixed padded framing (schema 0.3.18, P38): block `i` in the
+    /// style `styles[i]` (padded for a block past the list).
+    pub fn with_fixed_answers(mut self, styles: &[FixedStyle]) -> FakeRadio {
+        self.fixed = Some(styles.to_vec());
+        self
     }
 
     /// A radio that writes at its own requests: it asks for these slices (address, count) in this order, then for zero
@@ -213,6 +258,16 @@ impl FakeRadio {
             None => return Reply::Silence,
         };
         let mut reply = answered;
+        if command == cmd::READ && reply.len() > 8 && reply[6] == STATUS_OK {
+            if let Some(styles) = &self.fixed {
+                let style = styles
+                    .get(self.reads)
+                    .copied()
+                    .unwrap_or(FixedStyle::Padded);
+                self.reads += 1;
+                reply = fixed_reply(&reply, style);
+            }
+        }
         match self.fault {
             Fault::NoAnswer(i) if i == index => return Reply::Silence,
             Fault::Disconnect(i) if i == index => return Reply::Gone,

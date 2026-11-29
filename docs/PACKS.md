@@ -1311,6 +1311,42 @@ Transcripts (schema 0.1.2) and debug captures replace the bytes of the three hos
 
 toypacket declares, for its model `TP1B` only (made up, `[?]`): `tp_gen_random` (offset 104, 4 bytes), `tp_gen_clock` (108, `u32_le`), `tp_gen_local_time` (112, 6 bytes), `tp_gen_host_name` (128, 10 bytes, pad `0x20`) and `tp_gen_adapter` (162, 6 bytes). The driver scenarios `generated_write`, `generated_readback_wrong`, `generated_readback_before_overlay` and `generated_readback_outside` cover them.
 
+### Fixed padded frames (schema 0.3.18, capability P38, ADR 0033 WP7)
+
+`protocol.schema.json` 0.3.18 is an additive step of 0.3.17: every 0.3.x dictionary stays valid. It adds the framing
+kind `fixed_padded`: a frame that always has `size` bytes, a valid-length field, padding and a trailing checksum.
+Members: `key`, `kind`, `size`, `length_offset`, `length_width` (1, 2 or 4), `byte_order`, `adjust`, `pad_byte` (one
+byte as two hex digits), `checksum` (`kind: sum8`, `start`, `coverage: padded | unpadded`), `evidence`, `source` and
+`doc`. The valid length is the length field's value plus `adjust`: the bytes ahead of the padding, header included. The
+padding of `pad_byte` runs from the valid length up to the checksum, which is the last byte. A `padded` checksum covers
+the bytes from `start` up to the checksum byte; an `unpadded` one covers the bytes from `start` up to the valid length.
+
+The Rust loader (`rigpack-proto`, module `fixed_padded`) refuses, with a `Spec` error that names the framing key: the
+framing in a file below schema 0.3.18 (the message names 0.3.18); a length field that does not lie inside the frame
+ahead of the checksum byte; a checksum `start` that is negative or lies after the end of the length field.
+
+`rigpack-proto` builds and parses such frames (sans-IO). `FixedPadded::build` takes the valid bytes (the header with a
+length field to fill, and the data), writes the valid length, pads with `pad_byte` and writes the sum8 of the declared
+coverage; valid bytes that do not fit ahead of the checksum, or a length the field cannot hold, are refused with an
+error that names the key. `FixedPadded::parse` checks the length field and accepts the frame when either coverage's
+checksum verifies; it returns the valid bytes and the coverage that verified (the declared one when both do). The
+padding content is not checked beyond the checksum. A frame that verifies under neither coverage is
+`ProtoError::Checksum`, a valid length that does not fit is `ProtoError::Framing`; both carry the framing key and, from
+the stream framer `FixedPaddedFramer`, the stream offset of the frame's first byte, and the buffer is empty after
+them. A machine step with this framing ends its run with the reason `checksum` on the first and keeps the existing
+reason for the second. The largest answer for the timing rules is `size`. Both variants are frames of the declared size
+on the wire; they differ only in what the checksum covers. A shorter unpadded form on the wire is not built. The padded
+request form, which the gate would have to admit, is left to WP13 (it needs the owner's approval); the gate, the write
+policy and the driver do not change.
+
+toypacket declares one made-up fixed padded framing (`[?]`): `packet_answer_fixed_padded` (80 bytes, the length field
+of the packet envelope with `adjust` 3, pad byte `5a`, a `padded` sum8), the step `read_block_fixed` and the sequence
+`tp_read_fixed` (enter, ident, the fixed block read, leave). Its requests are the block reads that the existing read
+entry admits. `read_fixed()` checks each answer through the rigpack-proto parse and accepts either variant; the fake
+radio answers in the fixed framing with `with_fixed_answers` (per block: padded, unpadded or neither). The recorded
+sequences `read_fixed` (answers in both variants) and `error_fixed_checksum` are made by `tools/make_fixtures.py`, which
+reads the framing constants from the dictionary of the pack.
+
 ### Restore declarations (schema 0.3.17, capability P31)
 
 A protocol dictionary may declare one optional `restore` array (ADR 0032), checked once by the Rust loader of `rigpack-proto`. Every entry has a `key`, the `models` it applies to (a model is listed in one entry only and is a model of the pack), the ordered `items` (keys of `items` with a set command, each once, at least one) of the live-set step, a `restart` object with `limit_ms` and `poll_ms` (`0 < poll_ms < limit_ms`), and `doc`, `evidence` and `source`. A link item of the model's live-set options must be the last item. `DriverPack::restore(identity)` returns the declaration of the identity's model; it is compiled in, and none by default (the model has no restore run). The caller supplies the values; the pack declares only the order and the restart bounds.

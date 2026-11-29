@@ -190,10 +190,12 @@ def test_the_recorded_sequences_have_the_documented_layout(files):
     seqs = sequences(files)
     assert set(seqs) == {'read_image', 'read_entries', 'write_image', 'maintenance_read', 'maintenance_write',
                          'error_password', 'error_timeout', 'error_short_answer', 'error_checksum', 'error_nak',
-                         'error_disconnect', 'read_sized', 'read_sized_over', 'read_sized_under'}
+                         'error_disconnect', 'read_sized', 'read_sized_over', 'read_sized_under', 'read_fixed',
+                         'error_fixed_checksum'}
     for name, seq in seqs.items():
         assert set(seq) == {'name', 'description', 'schema_version', 'machine', 'inputs', 'events', 'outcome'}, name
-        assert seq['name'] == name and seq['machine'] in ('read_image', 'read_entries', 'write_image', 'read_sized')
+        assert seq['name'] == name and seq['machine'] in ('read_image', 'read_entries', 'write_image', 'read_sized',
+                                                                   'read_fixed')
         assert set(seq['outcome']) <= {'done', 'failed', 'save_backup'}
         last = 0
         for e in seq['events']:
@@ -204,7 +206,8 @@ def test_the_recorded_sequences_have_the_documented_layout(files):
             if 'send' in e:
                 assert valid_packet(bytes.fromhex(e['send'])), (name, e)
         for e in seq['events']:
-            if 'recv' in e and e['recv'] and name not in ('error_short_answer', 'error_checksum', 'read_sized'):
+            if 'recv' in e and e['recv'] and name not in ('error_short_answer', 'error_checksum', 'read_sized', 'read_fixed',
+                                                                    'error_fixed_checksum'):
                 assert valid_packet(bytes.fromhex(e['recv'])), (name, e)
 
 
@@ -814,3 +817,51 @@ def test_the_dependency_cases_follow_the_made_up_rules_of_the_dictionary():
     assert ui['dependencies']['disabled_before'] == ['volume'] and ui['dependencies']['disabled_after'] == []
     assert ui['dependencies']['effects_shown'] == [{'target': 'volume', 'action': 'set', 'cause': 'language'}]
     assert 'toypacket/ui_e2e/' + ui['outcome']['image'] in files and 'toypacket/ui_e2e/' + ui['outcome']['document'] in files
+
+
+# ---------------------------------------------------------------------------------------- the fixed padded read (0.3.18)
+
+def _fixed_coverage(frame):
+    """The coverages under which the checksum of a fixed padded frame verifies."""
+    valid = struct.unpack('>H', frame[1:3])[0] + 3
+    last = frame[-1]
+    found = set()
+    if sum(frame[:-1]) & 0xFF == last:
+        found.add('padded')
+    if sum(frame[:valid]) & 0xFF == last:
+        found.add('unpadded')
+    return found
+
+
+def test_the_fixed_padded_constants_come_from_the_dictionary_of_the_pack():
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    framings = [f for f in proto['framings'] if f['kind'] == 'fixed_padded']
+    assert [f['key'] for f in framings] == ['packet_answer_fixed_padded'] and tp.FIXED == framings[0]
+    assert (tp.FIXED_SIZE, tp.FIXED_PAD) == (framings[0]['size'], bytes.fromhex(framings[0]['pad_byte']))
+    assert tp.FIXED_PAD != b'\x00'
+    steps = [s['key'] for s in proto['steps'] if s['framing'] == 'packet_answer_fixed_padded']
+    assert steps == ['read_block_fixed']
+    seq = {q['key']: q for q in proto['sequences']}['tp_read_fixed']
+    assert seq['steps'] == ['enter', 'ident', 'read_block_fixed', 'leave']
+
+
+def test_the_fixed_padded_read_has_frames_of_the_declared_size_in_both_variants(files):
+    seqs = sequences(files)
+    seq = seqs['read_fixed']
+    assert seq['machine'] == 'read_fixed' and seq['outcome'] == {'done': {'image': 'proto/radio_normal.tpimg'}}
+    frames = frames_of(seq)
+    assert [struct.unpack('>H', f[3:5])[0] for f in frames] == [tp.ENTER, tp.IDENT, tp.READ, tp.READ, tp.READ, tp.LEAVE]
+    assert [struct.unpack('>HH', f[7:11]) for f in frames[2:5]] == [(0, 64), (64, 64), (128, 44)]
+    big = [bytes.fromhex(e['recv']) for e in seq['events'] if 'recv' in e and len(e['recv']) // 2 == tp.FIXED_SIZE]
+    assert len(big) == 3
+    assert [_fixed_coverage(f) for f in big] == [{'padded'}, {'unpadded'}, {'padded'}]
+    # the same requests as the whole-image read
+    assert frames[2:5] == frames_of(seqs['read_image'])[2:5]
+
+
+def test_the_fixed_padded_error_sequence_fails_with_checksum_at_the_bad_block(files):
+    seq = sequences(files)['error_fixed_checksum']
+    assert seq['outcome'] == {'failed': {'reason': 'checksum', 'step': 'read_block_fixed', 'address': 64, 'key': None}}
+    big = [bytes.fromhex(e['recv']) for e in seq['events'] if 'recv' in e and len(e['recv']) // 2 == tp.FIXED_SIZE]
+    assert [_fixed_coverage(f) for f in big] == [{'padded'}, set()]
+    assert len(frames_of(seq)) == 4

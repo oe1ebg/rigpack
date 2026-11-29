@@ -23,12 +23,12 @@ use rigpack_proto::{
 };
 
 use crate::driver::{self, identity, worst_case_stream};
-use crate::fake_radio::{FakeRadio, Fault, Reply, Who};
+use crate::fake_radio::{FakeRadio, Fault, FixedStyle, Reply, Who};
 use crate::gate::{locked_zones, TpGate};
 use crate::image;
 use crate::proto::{
     self, announce_message, cmd, entry_message, message, mode, packet, protocol, read_entries,
-    read_image, read_sized, write_image, PASSWORD,
+    read_fixed, read_image, read_sized, write_image, PASSWORD,
 };
 use crate::seal::{compress, decompress};
 use crate::tp_codec;
@@ -2003,6 +2003,88 @@ fn the_fake_radio_serves_a_sized_read_of_a_declared_total_and_stops_after_the_fi
         &failed(Reason::ImageSize, "read_block_sized", Some(0))
     );
     assert_eq!(out.sent().len(), 3);
+}
+
+// ---------------------------------------------------------------------------------------------- the fixed padded read
+
+#[test]
+fn a_fixed_padded_read_takes_both_variants_and_sends_the_requests_of_the_plain_read() {
+    use FixedStyle::{Padded, Unpadded};
+    for chunk in [0, 1, 7] {
+        let mut m = read_fixed().unwrap();
+        let mut r = radio(base()).with_fixed_answers(&[Padded, Unpadded, Padded]);
+        let out = run_with(&mut m, &mut r, chunk);
+        assert_eq!(out.end(), &Action::Done(Outcome::Image(base())), "{chunk}");
+        let mut plain = read_image().unwrap();
+        let reference = run_with(&mut plain, &mut radio(base()), chunk);
+        assert_eq!(out.sent(), reference.sent(), "{chunk}");
+    }
+}
+
+#[test]
+fn the_fake_radio_frames_block_answers_to_the_fixed_size_in_each_variant() {
+    use crate::proto::{fixed_framing, READ_FIXED_STEP};
+    use rigpack_proto::Coverage;
+    let f = fixed_framing();
+    let enter = message(
+        cmd::ENTER,
+        mode::PROGRAMMING,
+        0,
+        PASSWORD.len() as u16,
+        PASSWORD,
+    );
+    for (style, variant) in [
+        (FixedStyle::Padded, Coverage::Padded),
+        (FixedStyle::Unpadded, Coverage::Unpadded),
+    ] {
+        let mut r = radio(base()).with_fixed_answers(&[style]);
+        r.handle(&enter);
+        let Reply::Packet(a) = r.handle(&message(cmd::READ, mode::NORMAL, 128, 44, &[])) else {
+            panic!("no answer")
+        };
+        assert_eq!(a.len(), f.size());
+        assert_eq!(f.parse(&a).unwrap().variant, variant);
+        let Reply::Packet(b) = r.handle(&message(cmd::READ, mode::NORMAL, 0, 64, &[])) else {
+            panic!("no answer")
+        };
+        // a block past the list is padded, and an answer that is no read answer stays a plain packet
+        assert_eq!(f.parse(&b).unwrap().variant, Coverage::Padded);
+    }
+    let mut r = radio(base()).with_fixed_answers(&[FixedStyle::Neither]);
+    r.handle(&enter);
+    let Reply::Packet(a) = r.handle(&message(cmd::READ, mode::NORMAL, 0, 64, &[])) else {
+        panic!("no answer")
+    };
+    assert!(f.parse(&a).is_err());
+    let Reply::Packet(n) = r.handle(&message(cmd::READ, mode::NORMAL, 4096, 64, &[])) else {
+        panic!("no answer")
+    };
+    assert_eq!(n, proto::answer(cmd::READ, proto::STATUS_NAK, &[]));
+    assert_eq!(READ_FIXED_STEP, "read_block_fixed");
+}
+
+#[test]
+fn a_block_that_verifies_under_neither_coverage_fails_the_run_with_checksum_at_its_address() {
+    use FixedStyle::{Neither, Padded};
+    for (styles, address) in [
+        ([Neither, Padded, Padded], 0),
+        ([Padded, Neither, Padded], 64),
+        ([Padded, Padded, Neither], 128),
+    ] {
+        for chunk in [0, 1] {
+            let mut m = read_fixed().unwrap();
+            let out = run_with(
+                &mut m,
+                &mut radio(base()).with_fixed_answers(&styles),
+                chunk,
+            );
+            assert_eq!(
+                out.end(),
+                &failed(Reason::Checksum, "read_block_fixed", Some(address)),
+                "{chunk}"
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- request-driven write
