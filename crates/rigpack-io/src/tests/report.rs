@@ -501,7 +501,7 @@ fn restore_plan() -> RestorePlan {
 
 #[test]
 fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
-    let j = restore_json(&RestoreReport::DryRun(restore_plan()));
+    let j = restore_json(&RestoreReport::DryRun(Box::new(restore_plan())));
     ok("restore_report", &j);
     let names: Vec<&str> = j["steps"]
         .as_array()

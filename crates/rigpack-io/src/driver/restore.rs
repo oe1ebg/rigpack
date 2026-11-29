@@ -207,7 +207,7 @@ fn restore<'a>(
             Err(e) => done(Ok(Err(e))),
             Ok(Report::DryRun(write)) => {
                 let plan = dry_run(&pack, write, identity, declaration, pairs);
-                done(Ok(Ok(RestoreReport::DryRun(plan))))
+                done(Ok(Ok(RestoreReport::DryRun(Box::new(plan)))))
             }
             Ok(report) => live_steps(pack, options, identity, declaration, pairs, report),
         })
