@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 24
+PLANNED_COUNT = 22
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -161,7 +161,7 @@ def test_capability_shape_check_catches_damage():
         cells[3] = 'R99'
         copy[f3] = ' | '.join(cells)
 
-    f30 = next(i for i, line in enumerate(lines) if line.startswith('| F30 |'))
+    f30 = next(i for i, line in enumerate(lines) if line.startswith('| F31 |'))
     p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
 
     def planned_to_covered(copy):
@@ -683,12 +683,14 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
+COVERED_ROWS = ['F30', 'F36']
 
-def test_adr_0033_is_proposed_shaped_and_indexed():
+
+def test_adr_0033_is_accepted_shaped_and_indexed():
     adr = read('docs/adr/' + ADR33)
     lines = adr.split('\n')
     assert lines[0] == '# 0033. Capability rows from the 1.0 oracle check'
-    assert lines[2] == '**Status:** proposed' and lines[3] == '**Date:** 2026-11-28'
+    assert lines[2] == '**Status:** accepted (owner, 2026-11-29)' and lines[3] == '**Date:** 2026-11-28'
     for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
         assert _adr_sections(adr).count(heading) == 1, heading
     context = adr.split('## Context\n', 1)[1].split('\n## ', 1)[0]
@@ -696,8 +698,8 @@ def test_adr_0033_is_proposed_shaped_and_indexed():
         assert counts in context, counts
     assert 'Nothing at run time widens a gate.' in adr
     assert 'No floor in `tools/coverage_floors.json` is lowered' in adr
-    rows = '| [0033](%s) | Capability rows from the 1.0 oracle check | proposed | 2026-11-28 |' % ADR33
-    assert rows in read('docs/adr/README.md').splitlines()
+    rows = '| [0033](%s) | Capability rows from the 1.0 oracle check | ' % ADR33
+    assert any(line.startswith(rows) and line.endswith('| 2026-11-28 |') for line in read('docs/adr/README.md').splitlines())
 
 
 def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
@@ -707,7 +709,7 @@ def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
         assert len([line for line in table if line.startswith('| %s |' % ident)]) == 1, ident
     caps = read('docs/CAPABILITIES.md').splitlines()
     planned = [line.split(' | ')[0][2:] for line in caps if line.endswith('| planned |')]
-    assert planned == NEW_ROWS
+    assert planned == [i for i in NEW_ROWS if i not in COVERED_ROWS]
     approvals = {line.split(' | ')[0][2:] for line in table if ' | yes: approval (' in line}
     assert approvals == {'P38', 'P39', 'P43', 'P44', 'P45'}
     safety = [line.split(' | ')[0][2:] for line in caps if line.startswith('| P') and '(safety)' in line.split(' | ')[1]]
