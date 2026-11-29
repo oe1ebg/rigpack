@@ -25,11 +25,19 @@ jobs:
       RIGPACK_DENY_LIST: ${{ secrets.RIGPACK_DENY_LIST }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --group dev
+      - name: pinned betterleaks
+        run: |
+          uv run tools/install_dev_tools.py --only betterleaks --bin-dir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: secret scan (full history, betterleaks)
+        run: uv run tools/check_secrets.py --history
       - run: tools/ci.sh
   windows:
     # Runs next to `checks`, not after it.
