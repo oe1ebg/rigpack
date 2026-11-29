@@ -281,6 +281,56 @@ def test_platform_keys_and_folders(monkeypatch):
     assert idt.default_bin_dir('Windows').parts[:1] == ('base',)
 
 
+def test_only_a_release_binary_makes_no_cargo_or_npm_call(tmp_path, monkeypatch):
+    archive = targz({'betterleaks': b'#!/bin/sh\n'})
+    monkeypatch.setattr(idt, 'release_binaries', lambda deps=None: {'betterleaks': pin(archive)})
+    monkeypatch.setattr(idt, 'platform_key', lambda *a: 'linux-x64')
+    r = Runner(None)
+    urls = []
+    assert idt.main(['--only', 'betterleaks', '--bin-dir', str(tmp_path / 'o')], run=r,
+                    fetch=lambda u: urls.append(u) or archive) == 0
+    assert (tmp_path / 'o' / 'betterleaks').read_bytes() == b'#!/bin/sh\n'
+    assert len(urls) == 1
+    assert not any(c[0] in ('cargo', 'rustup', 'npm', 'pnpm', 'wasm-pack') for c in r.calls)
+
+
+def test_only_a_cargo_tool_checks_just_that_tool(monkeypatch):
+    monkeypatch.setattr(idt, 'release_binaries', lambda deps=None: {'betterleaks': pin(b'x')})
+    r = Runner(None)
+    assert idt.main(['--only', 'cargo_deny'], run=r, fetch=lambda u: pytest.fail('downloaded')) == 0
+    assert r.calls and all(c[0] == 'cargo' for c in r.calls)
+    assert all(any('deny' in part for part in c) for c in r.calls)
+    assert ['cargo', 'install', '--locked', 'cargo-deny', '--version', idt.tools()['cargo_deny']['version']] in r.calls
+
+
+def test_only_is_repeatable_and_takes_the_union(monkeypatch):
+    r = Runner(None)
+    assert idt.main(['--only', 'cargo_deny', '--only', 'pnpm'], run=r) == 0
+    installs = [c for c in r.calls if 'install' in c]
+    assert len(installs) == 2
+    assert not any('llvm-cov' in c or 'wasm-pack' in c for c in r.calls)
+
+
+def test_an_unknown_only_name_is_refused_with_exit_2(capsys):
+    def boom(cmd, **kw):
+        raise AssertionError('no command may run: %r' % (cmd,))
+    for names in (['nosuchtool'], ['_doc'], ['cargo_deny', 'nosuchtool']):
+        argv = [x for n in names for x in ('--only', n)]
+        assert idt.main(argv, run=boom, fetch=lambda u: pytest.fail('downloaded')) == 2
+        err = capsys.readouterr().err
+        assert names[-1] in err
+        for known in ('betterleaks', 'cargo_deny', 'cargo_llvm_cov', 'pnpm', 'wasm_pack'):
+            assert known in err
+        assert '_doc,' not in err and ', _doc' not in err.split('known:')[1]
+
+
+def test_without_only_every_tool_is_processed(monkeypatch):
+    r = Runner(None)
+    assert idt.main([], run=r) == 0
+    installed = [c for c in r.calls if 'install' in c]
+    assert len(installed) == 4
+
+
 def test_the_installer_never_fetches_without_a_hook_in_tests():
     # the default fetcher is the only network path; it is not called by any test above
     assert callable(idt.download)

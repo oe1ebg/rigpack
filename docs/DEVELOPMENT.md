@@ -55,6 +55,10 @@ still checked for radio images, captures and vendor files.
 release asset of your platform, checks its SHA-256 before it extracts anything and installs only the binary into
 `.local/bin` in the home folder (on Windows a folder under `%LOCALAPPDATA%`; `--bin-dir` overrides it). Put that folder on `PATH`.
 
+To install only the scanner, without building the cargo-installed tools, run
+`uv run tools/install_dev_tools.py --only betterleaks` (add `--bin-dir DIR` to choose the folder). `--only` is repeatable and
+takes a top-level key of `tools/build_deps.json`; an unknown name is refused with exit 2 and nothing is installed.
+
 ```sh
 just secrets              # tree: the tracked files only (also a step of tools/ci.sh when betterleaks is installed)
 just secrets --staged     # the staged changes (betterleaks git <root> --staged)

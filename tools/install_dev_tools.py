@@ -4,6 +4,8 @@
     uv run tools/install_dev_tools.py           install what is missing or at another version
     uv run tools/install_dev_tools.py --bin-dir DIR   the folder of release binaries (default .local/bin in the home folder; on Windows a
                                                 folder under %LOCALAPPDATA%)
+    uv run tools/install_dev_tools.py --only NAME     install only the named pinned tool (repeatable; a top-level key of
+                                                build_deps.json, e.g. betterleaks); an unknown name exits 2
     uv run tools/install_dev_tools.py --llvm-env print `export LLVM_COV=... LLVM_PROFDATA=...` when needed (see below)
 
 For each tool: `rustup component add` of its components, then `cargo install --locked <crate> --version <pin>` unless
@@ -210,12 +212,24 @@ def main(argv=None, run=subprocess.run, fetch=None, key=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--llvm-env', action='store_true', help='print the LLVM_COV/LLVM_PROFDATA exports a Rust without llvm-tools needs')
     ap.add_argument('--bin-dir', default=None, help='folder for release binaries (default: .local/bin in the home folder)')
+    ap.add_argument('--only', action='append', default=None, metavar='NAME',
+                    help='install only this pinned tool (a top-level key of build_deps.json); repeatable')
     a = ap.parse_args(argv)
     if a.llvm_env:
         for k, v in llvm_env(run).items():
             print('export %s=%s' % (k, v))
         return 0
-    for t in tools().values():
+    only = None
+    if a.only is not None:
+        known = sorted(k for k, v in DEPS.items() if not k.startswith('_') and isinstance(v, dict))
+        bad = [n for n in a.only if n not in known]
+        if bad:
+            print('unknown tool for --only: %s; known: %s' % (', '.join(bad), ', '.join(known)), file=sys.stderr)
+            return 2
+        only = set(a.only)
+    for name, t in tools().items():
+        if only is not None and name not in only:
+            continue
         npm = t['kind'] == 'npm-global'
         label = t['package'] if npm else t['crate']
         have = npm_version(t['package'], run) if npm else installed_version(t['crate'], run)
@@ -235,6 +249,8 @@ def main(argv=None, run=subprocess.run, fetch=None, key=None):
     status = 0
     bin_dir = pathlib.Path(a.bin_dir) if a.bin_dir else default_bin_dir()
     for name, t in release_binaries().items():
+        if only is not None and name not in only:
+            continue
         status |= install_release_binary(name, t, bin_dir, run, fetch or download, key)
     return status
 
