@@ -1,0 +1,18 @@
+{
+ "base": "linked_g",
+ "case": "linked_copy_differs",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "differs from its authoritative side",
+   "offset": 38,
+   "region": "tc_linked.block_head",
+   "rule": "tc_linked_copy",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_linked",
+ "input": "file",
+ "mutation": "the third byte of the block head is changed",
+ "schema_version": "0.1.0"
+}

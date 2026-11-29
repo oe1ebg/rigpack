@@ -106,7 +106,7 @@ fn the_kit_accepts_the_pack() {
     assert_eq!(d["id"], "toyclone");
     assert_eq!(d["field_types"], json!(["tc_digits"]));
     assert_eq!(TOYCLONE.display_name(), "TC-1 (toyclone, synthetic)");
-    assert_eq!(d["check_rules"].as_array().unwrap().len(), 6);
+    assert_eq!(d["check_rules"].as_array().unwrap().len(), 8);
 }
 
 #[test]
@@ -3006,4 +3006,249 @@ fn only_the_banner_format_detects_a_banner_file() {
         ),
         (BANNER, IMAGE, 14)
     );
+}
+
+// ---------------------------------------------------------------------------------------------- the linked file
+
+const LK_WORDS: usize = 8;
+const LK_COPY: usize = 16;
+const LK_BLOCK: usize = 24;
+const LK_HEAD: usize = 36;
+const LK_SLOTS: usize = 40;
+const LK_TAGS: usize = 72;
+
+/// A consistent linked file written here from the facts of the format: the ring of the live slots (stored plus 1),
+/// the own number of every slot, the copy of the words with each 4-byte element reversed, the head of the block, the
+/// first two characters of every label.
+fn linked(model: &[u8; 4], live: [bool; 4]) -> Vec<u8> {
+    let mut b = vec![0u8; size(LINKED, "main")];
+    b[..4].copy_from_slice(b"TCLK");
+    b[4..8].copy_from_slice(model);
+    b[LK_WORDS..LK_WORDS + 8].copy_from_slice(&[4, 3, 2, 1, 9, 0, 0, 0]);
+    let mut rev = [4u8, 3, 2, 1, 9, 0, 0, 0];
+    rev[..4].reverse();
+    rev[4..].reverse();
+    b[LK_COPY..LK_COPY + 8].copy_from_slice(&rev);
+    b[LK_BLOCK..LK_BLOCK + 12].copy_from_slice(b"Block text  ");
+    b[LK_HEAD..LK_HEAD + 4].copy_from_slice(b"Bloc");
+    let order: Vec<usize> = (0..4).filter(|&i| live[i]).collect();
+    for (i, label) in [b"Alfa", b"Brav", b"Char", b"Delt"].iter().enumerate() {
+        let s = LK_SLOTS + i * 8;
+        b[s] = u8::from(live[i]);
+        if let Some(k) = order.iter().position(|&x| x == i) {
+            b[s + 1] = order[(k + 1) % order.len()] as u8 + 1;
+            b[s + 2] = order[(k + order.len() - 1) % order.len()] as u8 + 1;
+        }
+        b[s + 3] = i as u8 + 1;
+        b[s + 4..s + 8].copy_from_slice(*label);
+        b[LK_TAGS + i * 2..LK_TAGS + i * 2 + 2].copy_from_slice(&label[..2]);
+    }
+    b[80..82].copy_from_slice(&4711u16.to_le_bytes());
+    b
+}
+
+fn plain(p: &Parsed) -> Value {
+    p.export(ExportOptions {
+        mode: ExportMode::Plain,
+    })
+    .unwrap()
+}
+
+fn import_of(p: &Parsed, doc: &Value) -> Vec<u8> {
+    KIT.import(
+        doc,
+        &ImportOptions {
+            secrets: SecretsSource::Original(p.secrets()),
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+fn slot_links(b: &[u8], i: usize) -> (u8, u8, u8) {
+    (
+        b[LK_SLOTS + i * 8 + 1],
+        b[LK_SLOTS + i * 8 + 2],
+        b[LK_SLOTS + i * 8 + 3],
+    )
+}
+
+#[test]
+fn a_linked_file_is_detected_and_round_trips_for_both_models() {
+    for model in [b"TC1A", b"TC1B"] {
+        let bytes = linked(model, [true, false, true, true]);
+        let p = KIT.parse(&bytes).unwrap();
+        assert_eq!(p.detected().format, LINKED);
+        assert_eq!(
+            p.detected().model.as_deref(),
+            std::str::from_utf8(model).ok()
+        );
+        assert_eq!(KIT.build(&p).unwrap(), bytes);
+        assert!(KIT.check(&bytes).unwrap().findings.is_empty(), "{model:?}");
+        // a consistent file keeps nothing
+        assert!(export(&p).get("stored_derived").is_none());
+    }
+}
+
+#[test]
+fn a_plain_document_leaves_out_the_derived_values_of_the_model_that_regenerates_only() {
+    let slot = |model: &[u8; 4]| {
+        let p = KIT
+            .parse(&linked(model, [true, true, false, false]))
+            .unwrap();
+        let d = plain(&p);
+        assert!(d.get("tags").is_none() && d.get("stored_derived").is_none());
+        d["slots"][0].clone()
+    };
+    assert_eq!(
+        slot(b"TC1A"),
+        json!({"in_use": 1, "label": "Alfa", "index": 0})
+    );
+    assert_eq!(
+        slot(b"TC1B"),
+        json!({"in_use": 1, "label": "Alfa", "index": 0, "next": 2, "prev": 2, "slot": 1})
+    );
+}
+
+#[test]
+fn the_authoritative_copy_gives_the_values_and_a_plain_import_makes_the_copies_agree() {
+    let mut bytes = linked(b"TC1A", [true, true, true, true]);
+    // the original words, the head and one tag differ from what the authoritative sides give
+    bytes[LK_WORDS] = 0x55;
+    bytes[LK_HEAD + 1] = b'?';
+    bytes[LK_TAGS + 2] = b'Z';
+    let p = KIT.parse(&bytes).unwrap();
+    let d = plain(&p);
+    // the authoritative side is the copy, byte order undone: 4, 3, 2, 1 reversed is 1, 2, 3, 4
+    assert_eq!(d["words"]["gain"], 0x0102_0304u32);
+    assert_eq!(d["words"]["step"], 9);
+    // the lossless document keeps the three stored values, the plain one none
+    assert_eq!(export(&p)["stored_derived"].as_array().unwrap().len(), 3);
+    assert_eq!(KIT.build(&p).unwrap(), bytes);
+    assert!(d.get("stored_derived").is_none());
+    let fixed = import_of(&p, &d);
+    assert_eq!(fixed, linked(b"TC1A", [true, true, true, true]));
+    // the check lists exactly the three differences, at the first differing byte of each non-authoritative side
+    let found: Vec<(String, Option<usize>, String)> = KIT
+        .check(&bytes)
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|f| (f.rule, f.offset, f.region))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "tc_linked_copy".to_owned(),
+                Some(LK_WORDS),
+                "tc_linked.words".to_owned()
+            ),
+            (
+                "tc_linked_copy".to_owned(),
+                Some(LK_HEAD + 1),
+                "tc_linked.block_head".to_owned()
+            ),
+            (
+                "tc_linked_copy".to_owned(),
+                Some(LK_TAGS + 2),
+                "tc_linked.tags".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_changed_value_updates_every_copy_of_it() {
+    let p = KIT
+        .parse(&linked(b"TC1A", [true, false, false, false]))
+        .unwrap();
+    let mut d = plain(&p);
+    d["words"]["gain"] = json!(0x0A0B_0C0Du32);
+    d["block"]["note"] = json!("Other");
+    d["slots"][3]["label"] = json!("Zulu");
+    let b = import_of(&p, &d);
+    assert_eq!(&b[LK_WORDS..LK_WORDS + 4], &[0x0D, 0x0C, 0x0B, 0x0A]);
+    assert_eq!(&b[LK_COPY..LK_COPY + 4], &[0x0A, 0x0B, 0x0C, 0x0D]);
+    assert_eq!(&b[LK_BLOCK..LK_BLOCK + 12], b"Other       ");
+    assert_eq!(&b[LK_HEAD..LK_HEAD + 4], b"Othe");
+    assert_eq!(&b[LK_SLOTS + 3 * 8 + 4..LK_SLOTS + 3 * 8 + 8], b"Zulu");
+    assert_eq!(&b[LK_TAGS + 6..LK_TAGS + 8], b"Zu");
+    assert!(KIT.check(&b).unwrap().findings.is_empty());
+}
+
+#[test]
+fn the_ring_is_regenerated_over_the_live_slots_for_the_model_that_regenerates() {
+    let p = KIT.parse(&linked(b"TC1A", [true; 4])).unwrap();
+    let with_live = |live: [u8; 4]| {
+        let mut d = plain(&p);
+        for (i, v) in live.iter().enumerate() {
+            d["slots"][i]["in_use"] = json!(v);
+        }
+        import_of(&p, &d)
+    };
+    // live slots at made-up non-adjacent positions: 0, 2 and 3 form a wrap-around ring, stored plus 1
+    let b = with_live([1, 0, 1, 1]);
+    assert_eq!(slot_links(&b, 0), (3, 4, 1));
+    assert_eq!(slot_links(&b, 2), (4, 1, 3));
+    assert_eq!(slot_links(&b, 3), (1, 3, 4));
+    assert_eq!(slot_links(&b, 1), (0, 0, 2));
+    // one live record points to itself, no live record leaves the non-live value in every slot
+    let b = with_live([0, 0, 1, 0]);
+    assert_eq!(slot_links(&b, 2), (3, 3, 3));
+    let b = with_live([0, 0, 0, 0]);
+    for i in 0..4 {
+        assert_eq!(slot_links(&b, i), (0, 0, i as u8 + 1));
+    }
+}
+
+#[test]
+fn the_choice_to_regenerate_is_made_per_model() {
+    // the same stale values in a file of each model
+    let stale = |model: &[u8; 4]| {
+        let mut b = linked(model, [true, false, true, true]);
+        b[LK_SLOTS + 1] = 9; // next of slot 0
+        b[LK_SLOTS + 3 * 8 + 3] = 7; // own number of slot 3
+        b
+    };
+    let found = |model: &[u8; 4]| -> Vec<(String, Option<usize>)> {
+        KIT.check(&stale(model))
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|f| (f.rule, f.offset))
+            .collect()
+    };
+    assert_eq!(
+        found(b"TC1A"),
+        [
+            ("tc_links".to_owned(), Some(LK_SLOTS + 1)),
+            ("tc_links".to_owned(), Some(LK_SLOTS + 3 * 8 + 3)),
+        ]
+    );
+    assert!(found(b"TC1B").is_empty());
+    // both files round trip byte for byte, in the lossless form
+    for model in [b"TC1A", b"TC1B"] {
+        let bytes = stale(model);
+        let p = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&p).unwrap(), bytes, "{model:?}");
+        let doc = export(&p);
+        assert_eq!(
+            doc.get("stored_derived")
+                .map(|v| v.as_array().unwrap().len()),
+            (model == b"TC1A").then_some(2)
+        );
+        assert_eq!(import_of(&p, &doc), bytes, "{model:?}");
+    }
+    // a plain import regenerates for the model that does, and writes the document's values for the other
+    let g = KIT.parse(&stale(b"TC1A")).unwrap();
+    assert_eq!(
+        import_of(&g, &plain(&g)),
+        linked(b"TC1A", [true, false, true, true])
+    );
+    let h = KIT.parse(&stale(b"TC1B")).unwrap();
+    let mut d = plain(&h);
+    assert_eq!(d["slots"][0]["next"], 9);
+    d["slots"][0]["next"] = json!(77);
+    assert_eq!(import_of(&h, &d)[LK_SLOTS + 1], 77);
 }

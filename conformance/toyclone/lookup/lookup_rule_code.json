@@ -17,7 +17,7 @@
  "expect": {
   "kind": "result",
   "result": {
-   "count": 4,
+   "count": 6,
    "entries": [
     {
      "dictionary": "toyclone/check",

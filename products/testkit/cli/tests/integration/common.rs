@@ -11,7 +11,7 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_rigpack-testkit");
 
 /// The two packs: the directory of their fixtures and the extensions of their byte files.
 pub const PACKS: [(&str, &[&str]); 2] = [
-    ("toyclone", &["tcimg", "tcx", "tcb"]),
+    ("toyclone", &["tcimg", "tcx", "tcb", "tcl"]),
     ("toypacket", &["tpimg", "tpc", "tps"]),
 ];
 

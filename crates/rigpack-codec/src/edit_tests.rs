@@ -262,6 +262,9 @@ fn the_locator_points_at_the_stored_record_that_holds_the_logical_entry() {
         doc_form: None,
         volatile: None,
         record_order: Some(rigpack_spec::RecordOrder { reverse_first: 4 }),
+        authority: None,
+        copy_transform: None,
+        links: None,
     };
     let view = |r: &rigpack_spec::Region| View {
         format: "demo_image".into(),

@@ -1922,3 +1922,239 @@ fn a_bad_scale_form_is_refused_and_names_the_field() {
         assert!(m.contains(&format!("field {key}")), "{what}: {m}");
     }
 }
+
+// ---------------------------------------------------------------------------------------------- copies and links (0.1.10)
+
+/// The demo spec at schema 0.1.10 with a format `lk` (72 bytes, models M1 and M2): a word record stored twice (the copy
+/// is authoritative, byte order reversed, width 4), a block with a prefix copy, four slots with a ring and a self
+/// index (M1 regenerates), and four tags that hold the first character of each slot label.
+fn linked(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!("0.1.10");
+        f["formats"].as_array_mut().unwrap().push(marks(json!({
+            "key": "lk", "name": "Linked", "radio": "Demo",
+            "layouts": [{"name": "l", "size": 72, "models": ["M1", "M2"]}]})));
+        let region = |key: &str, offset: usize, size: usize, extra: Value| {
+            let mut r = marks(
+                json!({"key": key, "format": "lk", "layouts": ["l"], "offset": offset,
+                "size": size, "kind": "structure", "name": key}),
+            );
+            for (k, v) in extra.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        f["regions"].as_array_mut().unwrap().extend([
+            region("lk.words", 0, 12, json!({"record": "lk.w"})),
+            region(
+                "lk.words_copy",
+                12,
+                12,
+                json!({"record": "lk.w", "copy_of": "lk.words", "authority": "copy",
+                    "copy_transform": {"kind": "byte_order", "width": 4}}),
+            ),
+            region("lk.block", 24, 8, json!({"kind": "unknown"})),
+            region(
+                "lk.head",
+                32,
+                4,
+                json!({"copy_of": "lk.block", "copy_transform": {"kind": "prefix", "length": 4}}),
+            ),
+            region(
+                "lk.slots",
+                36,
+                32,
+                json!({"record": "lk.s", "count": 4, "links": {"base": 1, "regenerate": ["M1"],
+                    "ring": {"next": "lk.s.next", "previous": "lk.s.prev", "non_live": 0, "in_use": "lk.s.use"},
+                    "self_index": "lk.s.own"}}),
+            ),
+            region("lk.tags", 68, 4, json!({"record": "lk.t", "count": 4})),
+        ]);
+        f["records"].as_array_mut().unwrap().extend([
+            marks(json!({"key": "lk.w", "name": "W", "size": 12})),
+            marks(json!({"key": "lk.s", "name": "S", "size": 8})),
+            marks(json!({"key": "lk.t", "name": "T", "size": 1})),
+        ]);
+        let field = |rec: &str, name: &str, offset: usize, size: usize, ty: &str| {
+            marks(
+                json!({"key": format!("{rec}.{name}"), "record": rec, "offset": offset, "size": size,
+                "type": ty, "kind": "decoded", "doc_key": name}),
+            )
+        };
+        let mut tag = field("lk.t", "tag", 0, 1, "ascii");
+        tag["text_copy"] = json!({"of": "lk.s.label", "kind": "first_chars", "chars": 1});
+        f["fields"].as_array_mut().unwrap().extend([
+            field("lk.w", "gain", 0, 4, "u32le"),
+            field("lk.w", "step", 4, 4, "u32le"),
+            field("lk.w", "aux", 8, 4, "u32le"),
+            field("lk.s", "use", 0, 1, "u8"),
+            field("lk.s", "next", 1, 1, "u8"),
+            field("lk.s", "prev", 2, 1, "u8"),
+            field("lk.s", "own", 3, 1, "u8"),
+            field("lk.s", "label", 4, 4, "ascii"),
+            tag,
+        ]);
+        edit(f);
+    })
+}
+
+fn region_of<'a>(f: &'a mut Value, key: &str) -> &'a mut Value {
+    f["regions"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["key"] == key)
+        .unwrap()
+}
+
+fn field_of<'a>(f: &'a mut Value, key: &str) -> &'a mut Value {
+    f["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["key"] == key)
+        .unwrap()
+}
+
+#[test]
+fn the_copy_and_link_declarations_load_and_are_read_back() {
+    let s = build(linked(|_| {})).expect("loads");
+    let c = s.region("lk.words_copy").unwrap();
+    assert!(c.authority_is_copy());
+    let t = c.copy_transform.as_ref().unwrap();
+    assert_eq!((t.kind.as_str(), t.width), ("byte_order", Some(4)));
+    let h = s.region("lk.head").unwrap();
+    assert!(!h.authority_is_copy());
+    assert_eq!(h.copy_transform.as_ref().unwrap().length, Some(4));
+    let l = s.region("lk.slots").unwrap().links.as_ref().unwrap();
+    assert_eq!(
+        (l.base, l.regenerate.as_slice()),
+        (1, ["M1".to_owned()].as_slice())
+    );
+    let g = l.ring.as_ref().unwrap();
+    assert_eq!(
+        (g.next.as_str(), g.non_live, g.in_use.as_deref()),
+        ("lk.s.next", 0, Some("lk.s.use"))
+    );
+    assert_eq!(l.self_index.as_deref(), Some("lk.s.own"));
+    let tc = s.field("lk.t.tag").unwrap().text_copy.as_ref().unwrap();
+    assert_eq!((tc.of.as_str(), tc.chars), ("lk.s.label", 1));
+    // a region without the declarations is as before
+    assert!(s.region("lk.block").unwrap().links.is_none());
+    assert!(build(demo()).is_ok());
+}
+
+#[test]
+fn an_inconsistent_copy_or_link_declaration_is_refused_and_names_the_region_or_field() {
+    type Mutation = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, &str, Mutation)> = vec![
+        (
+            "prefix size",
+            "lk.head: a prefix copy has size 4, not the declared length 3",
+            Box::new(|f| {
+                region_of(f, "lk.head")["copy_transform"]["length"] = json!(3);
+            }),
+        ),
+        (
+            "prefix not smaller",
+            "lk.head: a prefix copy's length 8 is not smaller",
+            Box::new(|f| {
+                let r = region_of(f, "lk.head");
+                r["size"] = json!(8);
+                r["copy_transform"]["length"] = json!(8);
+            }),
+        ),
+        (
+            "byte order size",
+            "lk.words_copy: a byte_order copy has size 8, the original 12",
+            Box::new(|f| {
+                region_of(f, "lk.words_copy")["size"] = json!(8);
+            }),
+        ),
+        (
+            "byte order multiple",
+            "lk.words_copy: a byte_order copy of 12 bytes is not a multiple of the width 8",
+            Box::new(|f| {
+                region_of(f, "lk.words_copy")["copy_transform"]["width"] = json!(8);
+            }),
+        ),
+        (
+            "byte order width",
+            "lk.words_copy: byte_order width 0 is not 2, 4 or 8",
+            Box::new(|f| {
+                region_of(f, "lk.words_copy")["copy_transform"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("width");
+            }),
+        ),
+        (
+            "text copy of a number",
+            "field lk.t.tag: a text_copy pairs two text fields",
+            Box::new(|f| {
+                field_of(f, "lk.t.tag")["text_copy"]["of"] = json!("lk.s.use");
+            }),
+        ),
+        (
+            "text copy too long",
+            "field lk.t.tag: text_copy of 2 characters does not fit",
+            Box::new(|f| {
+                field_of(f, "lk.t.tag")["text_copy"]["chars"] = json!(2);
+            }),
+        ),
+        (
+            "text copy counts",
+            "text_copy: the regions lk.tags and lk.slots have different counts",
+            Box::new(|f| {
+                region_of(f, "lk.slots")["count"] = json!(3);
+            }),
+        ),
+        (
+            "truncated copy authoritative",
+            "lk.head: a truncated copy cannot be authoritative",
+            Box::new(|f| {
+                region_of(f, "lk.head")["authority"] = json!("copy");
+            }),
+        ),
+        (
+            "unknown authority",
+            "/regions/",
+            Box::new(|f| {
+                region_of(f, "lk.head")["authority"] = json!("both");
+            }),
+        ),
+        (
+            "ring field not an integer",
+            "region lk.slots: ring next lk.s.label is not an integer field of the record lk.s",
+            Box::new(|f| {
+                region_of(f, "lk.slots")["links"]["ring"]["next"] = json!("lk.s.label");
+            }),
+        ),
+        (
+            "self index not an integer",
+            "region lk.slots: self_index lk.t.tag is not an integer field of the record lk.s",
+            Box::new(|f| {
+                region_of(f, "lk.slots")["links"]["self_index"] = json!("lk.t.tag");
+            }),
+        ),
+        (
+            "links without a count",
+            "region lk.words: links need a counted region",
+            Box::new(|f| {
+                region_of(f, "lk.words")["links"] =
+                    json!({"regenerate": [], "self_index": "lk.w.gain"});
+            }),
+        ),
+        (
+            "regenerate model not listed",
+            "region lk.slots: regenerate lists model M9, which no layout of lk lists",
+            Box::new(|f| {
+                region_of(f, "lk.slots")["links"]["regenerate"] = json!(["M1", "M9"]);
+            }),
+        ),
+    ];
+    for (name, want, edit) in cases {
+        let e = err(build(linked(|f| edit(f))));
+        assert!(e.contains(want), "{name}: {e}");
+    }
+}

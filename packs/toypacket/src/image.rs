@@ -249,6 +249,9 @@ fn region(
         doc_form: None,
         volatile: None,
         record_order: None,
+        authority: None,
+        copy_transform: None,
+        links: None,
     }
 }
 

@@ -19,7 +19,10 @@ use crate::secrets::{self, Secrets, SecretsSource};
 use walker::sha256_hex;
 
 pub mod container;
+pub mod copies;
 pub mod walker;
+
+pub use copies::{apply_copies, copy_mismatches, copy_pairs};
 
 /// The parse result of a file: the document envelope and the pack's sections, as a [`Parsed`].
 ///
@@ -131,53 +134,6 @@ impl std::fmt::Debug for dyn Format + '_ {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Format({})", self.key())
     }
-}
-
-/// The pairs (copy, original) of the regions of `layout` that repeat another region (`copy_of`).
-pub fn copy_pairs<'a>(
-    spec: &'a Spec,
-    format: &'a str,
-    layout: &'a str,
-) -> Vec<(&'a Region, &'a Region)> {
-    spec.regions_of(format, layout)
-        .filter_map(|c| {
-            let o = spec.region(c.copy_of.as_deref()?)?;
-            Some((c, o))
-        })
-        .collect()
-}
-
-/// Write the bytes of every original region into its copies (a build keeps data stored twice equal).
-pub fn apply_copies(spec: &Spec, format: &str, layout: &str, buf: &mut [u8]) -> Result<()> {
-    for (c, o) in copy_pairs(spec, format, layout) {
-        let src = buf
-            .get(o.offset..o.offset + o.size)
-            .ok_or_else(|| Error::parse(o.offset, &o.key, "the file ends inside the region"))?
-            .to_vec();
-        buf.get_mut(c.offset..c.offset + c.size)
-            .ok_or_else(|| Error::parse(c.offset, &c.key, "the file ends inside the region"))?
-            .copy_from_slice(&src);
-    }
-    Ok(())
-}
-
-/// The copies whose bytes differ from their original: (copy key, original key, offset of the first differing byte
-/// in the copy).
-pub fn copy_mismatches(
-    spec: &Spec,
-    format: &str,
-    layout: &str,
-    buf: &[u8],
-) -> Vec<(String, String, usize)> {
-    copy_pairs(spec, format, layout)
-        .into_iter()
-        .filter_map(|(c, o)| {
-            let a = buf.get(o.offset..o.offset + o.size)?;
-            let b = buf.get(c.offset..c.offset + c.size)?;
-            let at = a.iter().zip(b).position(|(x, y)| x != y)?;
-            Some((c.key.clone(), o.key.clone(), c.offset + at))
-        })
-        .collect()
 }
 
 #[cfg(test)]

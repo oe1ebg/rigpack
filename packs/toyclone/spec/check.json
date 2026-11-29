@@ -394,6 +394,40 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc_linked_copy",
+   "code": "structure",
+   "severity": "warning",
+   "formats": [
+    "tc_linked"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "first differing byte of the non-authoritative copy",
+   "doc": "A copy or a first-characters field differs from what its authoritative side gives.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_links",
+   "code": "structure",
+   "severity": "warning",
+   "formats": [
+    "tc_linked"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the field",
+   "doc": "A stored ring or self-index value differs from the regenerated one (only for a model that regenerates).",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ]
 }

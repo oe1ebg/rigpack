@@ -164,12 +164,12 @@ def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
         meta = json.loads(files[p.rsplit('.', 1)[0] + '.findings.json'])
         assert meta['findings'], p
         base = meta['base']
-        ext = {'tc_container': '.tcx', 'tc_banner': '.tcb'}.get(meta['format'], '.tcimg')
+        ext = {'tc_container': '.tcx', 'tc_banner': '.tcb', 'tc_linked': '.tcl'}.get(meta['format'], '.tcimg')
         assert data != files['toyclone/files/' + base + ext], p
         offs = [f['offset'] for f in meta['findings']]
         assert offs == sorted(offs), p
         for f in meta['findings']:
-            assert f['severity'] == mf.SEVERITY[f['code']]
+            assert f['severity'] == mf.RULE_SEVERITY.get(f['rule'], mf.SEVERITY[f['code']])
 
 
 def test_the_normalisation_cases_use_the_nearest_allowed_step(files):
@@ -1170,3 +1170,29 @@ def test_the_restore_containers_hold_their_state_and_the_same_embedded_image(fil
     assert read[24] == mf.STATE['radio_read'] and new[24] == mf.STATE['new_file']
     base = 20 + 8 + 184
     assert read[base:-2] == new[base:-2] == mf.image_bytes(mf.restore_image(mf.fixture_images()))
+
+
+def test_the_linked_fixtures_follow_the_facts_of_the_format(files):
+    """The linked files (F32, F35) from the facts written down in the generator: the copies, the ring, the self index."""
+    def slots(data, i):
+        return tuple(data[40 + i * 8 + k] for k in range(4))
+
+    for name in ('linked_g', 'linked_h', 'linked_copy_diff', 'linked_stale'):
+        data = files['toyclone/files/%s.tcl' % name]
+        assert len(data) == 82 and data[:4] == b'TCLK' and data[4:8] in (b'TC1A', b'TC1B'), name
+    g = files['toyclone/files/linked_g.tcl']
+    # the authoritative copy is the words with each 4-byte element reversed; the head is the first 4 bytes of the block
+    assert g[16:20] == g[8:12][::-1] and g[20:24] == g[12:16][::-1]
+    assert g[36:40] == g[24:28]
+    # live slots 0, 2 and 3: the ring in slot order, stored plus 1; the other slot holds 0
+    assert [slots(g, i) for i in range(4)] == [(1, 3, 4, 1), (0, 0, 0, 2), (1, 4, 1, 3), (1, 1, 3, 4)]
+    assert g[72:80] == b'AlBrMiZu'
+    # the file that differs: the stored original words, the head and one tag differ from their authoritative sides
+    d = files['toyclone/files/linked_copy_diff.tcl']
+    assert d[8:16] != g[8:16] and d[16:24] == g[16:24] and d[36:40] == b'Zed!' and d[72:80] == b'AlBrXxZu'
+    # the stale file: one next link and one own number differ from the regenerated ones
+    s = files['toyclone/files/linked_stale.tcl']
+    assert [i for i in range(40, 72) if s[i] != g[i]] == [41, 67]
+    # the other model keeps its links as stored: they are not the ring of its live slots
+    h = files['toyclone/files/linked_h.tcl']
+    assert [slots(h, i) for i in range(4)] == [(0, 0, 0, 9), (1, 7, 5, 2), (0, 0, 0, 9), (1, 4, 3, 2)]

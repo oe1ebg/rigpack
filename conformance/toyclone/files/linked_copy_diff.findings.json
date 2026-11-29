@@ -1,0 +1,34 @@
+{
+ "base": "linked_copy_diff",
+ "case": "linked_copy_diff",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "differs from its authoritative side",
+   "offset": 8,
+   "region": "tc_linked.words",
+   "rule": "tc_linked_copy",
+   "severity": "warning"
+  },
+  {
+   "code": "structure",
+   "message": "differs from its authoritative side",
+   "offset": 36,
+   "region": "tc_linked.block_head",
+   "rule": "tc_linked_copy",
+   "severity": "warning"
+  },
+  {
+   "code": "structure",
+   "message": "differs from its authoritative side",
+   "offset": 76,
+   "region": "tc_linked.tags",
+   "rule": "tc_linked_copy",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_linked",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

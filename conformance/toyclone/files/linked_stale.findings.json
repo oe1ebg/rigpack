@@ -1,0 +1,26 @@
+{
+ "base": "linked_stale",
+ "case": "linked_stale",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "differs from the regenerated value",
+   "offset": 41,
+   "region": "tc_linked.slots",
+   "rule": "tc_links",
+   "severity": "warning"
+  },
+  {
+   "code": "structure",
+   "message": "differs from the regenerated value",
+   "offset": 67,
+   "region": "tc_linked.slots",
+   "rule": "tc_links",
+   "severity": "warning"
+  }
+ ],
+ "format": "tc_linked",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

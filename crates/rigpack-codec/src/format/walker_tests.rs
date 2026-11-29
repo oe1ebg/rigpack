@@ -1187,6 +1187,9 @@ fn ordered(count: usize, reverse_first: Option<usize>) -> rigpack_spec::Region {
         doc_form: None,
         volatile: None,
         record_order: reverse_first.map(|n| rigpack_spec::RecordOrder { reverse_first: n }),
+        authority: None,
+        copy_transform: None,
+        links: None,
     }
 }
 

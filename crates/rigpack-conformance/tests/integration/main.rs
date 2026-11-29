@@ -18,7 +18,7 @@ static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
 
 /// The packs of the kit: id and the extensions of its byte files.
 const PACKS: [(&str, &[&str]); 2] = [
-    ("toyclone", &["tcimg", "tcx", "tcb"]),
+    ("toyclone", &["tcimg", "tcx", "tcb", "tcl"]),
     ("toypacket", &["tpimg", "tpc", "tps"]),
 ];
 
