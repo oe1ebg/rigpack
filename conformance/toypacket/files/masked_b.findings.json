@@ -1,0 +1,9 @@
+{
+ "base": "masked_b",
+ "case": "masked_b",
+ "findings": [],
+ "format": "tp_masked",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

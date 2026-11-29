@@ -997,3 +997,53 @@ fn a_session_lists_the_tools_and_ends_with_the_input() {
     });
     assert_eq!(code, 0);
 }
+
+// ---- keyed masking (ADR 0033 WP5): the doc tools build with the operating system's seed source ----------------------
+
+static MASKED_KIT: Kit = Kit::new(&[&TOYCLONE, &rigpack_pack_toypacket::TOYPACKET]);
+static MASKED: Product = Product {
+    kit: &MASKED_KIT,
+    ..BASE
+};
+
+fn masked_tool(name: &str, a: Value) -> Result<Value, String> {
+    let (_c, mut io) = Counted::new();
+    // what `mcp_with` runs the tools on: the product with its kit seeded by the operating system's source
+    let product = crate::seeded(&MASKED);
+    let tools = table(&product, false).unwrap();
+    let mut ctx = Ctx {
+        product: &product,
+        io: &mut io,
+        write: None,
+    };
+    call(&mut ctx, &tools, name, &args(a))
+}
+
+#[test]
+fn a_doc_tool_edit_of_a_masked_document_leaves_no_stored_seed_and_the_seed_is_no_setting() {
+    let doc = json!({
+        "radio": "TP-1", "pack": "toypacket", "layout": "main",
+        "source": {"format": "tp_masked"},
+        "header": {"magic": "TPMK", "model": "TP1A"},
+        "settings": {"callsign": "OE1ABC", "passcode": "sesame", "gain": 7,
+                     "callsign_seed": "01020304", "passcode_seed": "a5c3"},
+    });
+    let got = masked_tool("doc_settings_get", json!({"document": doc.clone()})).unwrap();
+    let keys: Vec<&str> = got["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert!(keys.contains(&"callsign"), "{keys:?}");
+    assert!(!keys.iter().any(|k| k.ends_with("_seed")), "{keys:?}");
+    let set = masked_tool(
+        "doc_settings_set",
+        json!({"document": doc, "setting": "gain", "value": 3}),
+    )
+    .unwrap();
+    assert_eq!(set["applied"], true);
+    let section = set["document"]["settings"].as_object().unwrap();
+    assert_eq!(section["gain"], 3);
+    assert!(!section.contains_key("callsign_seed") && !section.contains_key("passcode_seed"));
+}

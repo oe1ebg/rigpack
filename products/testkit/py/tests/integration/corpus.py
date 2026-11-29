@@ -16,7 +16,7 @@ from support import ROOT
 CORPUS = ROOT / "conformance"
 PACKS: Dict[str, Tuple[str, ...]] = {
     "toyclone": ("tcimg", "tcx", "tcb", "tcl", "tcn"),
-    "toypacket": ("tpimg", "tpc", "tps", "tpn"),
+    "toypacket": ("tpimg", "tpc", "tps", "tpn", "tpk"),
 }
 
 

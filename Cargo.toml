@@ -36,6 +36,9 @@ clap = { version = "=4.6.7", features = ["derive"] }
 # or tokio type is public
 rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+# the operating system's secure random source of rigpack-cli for the fresh seeds of masked fields (ADR 0033 WP5): the
+# version that the lock already holds through rmcp -> uuid. MIT OR Apache-2.0
+getrandom = "0.4.3"
 
 # the Python binding (rigpack-py, ADR 0024): pyo3 with abi3 wheels for Python 3.9 and later. Owner-approved for jayt and
 # for this change. Its macros expand to unsafe code: only rigpack-py and the testkit crate set `unsafe_code = "deny"`

@@ -49,6 +49,53 @@ pub fn demo_spec() -> &'static Spec {
     })
 }
 
+/// A spec of one record `m.rec` with a masked text `m.rec.name` (`xor_lcg32`, 8 bytes, seed `m.rec.seed`, 4 bytes) and a
+/// masked secret `m.rec.pass` (`xor_repeat`, 3 bytes, 2-byte seed `m.rec.pseed`), for the tests of keyed masking.
+pub fn masked_spec() -> &'static Spec {
+    static SPEC: OnceLock<Spec> = OnceLock::new();
+    SPEC.get_or_init(|| {
+        let marks = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        let field = |key: &str, off: usize, size: usize, ty: &str, extra: Value| {
+            let mut v = json!({"key": format!("m.rec.{key}"), "record": "m.rec", "offset": off, "size": size,
+                "type": ty, "kind": "decoded", "doc_key": key});
+            if let Value::Object(m) = extra {
+                for (k, x) in m {
+                    v[k] = x;
+                }
+            }
+            marks(v)
+        };
+        let fields = json!({
+            "schema_version": "0.1.13", "spec_version": "1.0.0",
+            "formats": [marks(json!({"key": "m_file", "name": "Masked", "radio": "M",
+                "layouts": [{"name": "main", "size": 17, "models": ["M1"]}]}))],
+            "regions": [marks(json!({"key": "m_file.body", "format": "m_file", "layouts": ["main"], "offset": 0,
+                "size": 17, "kind": "decoded", "name": "Body", "record": "m.rec"}))],
+            "records": [marks(json!({"key": "m.rec", "name": "Rec", "size": 17}))],
+            "fields": [
+                field("name", 0, 8, "ascii", json!({"chars": 8, "padding": "U+0020"})),
+                field("seed", 8, 4, "bytes", json!({})),
+                field("pass", 12, 3, "ascii", json!({"chars": 3, "secret": true})),
+                field("pseed", 15, 2, "bytes", json!({})),
+            ],
+            "masks": [
+                {"field": "m.rec.name", "seed": "m.rec.seed", "function": "xor_lcg32"},
+                {"field": "m.rec.pass", "seed": "m.rec.pseed", "function": "xor_repeat"},
+            ],
+        });
+        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["M"]});
+        let leak = |v: Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
+        let files: &'static [(&'static str, &'static str)] = Box::leak(
+            vec![("fields.json", leak(fields)), ("version.json", leak(version))].into_boxed_slice(),
+        );
+        Spec::new(files).expect("the masked spec is valid")
+    })
+}
+
 /// The demo codec: the spec and the demo field type.
 pub fn demo_codec() -> Codec<'static> {
     DEMO.codec()

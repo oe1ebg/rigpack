@@ -152,6 +152,30 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "Masked with xor_lcg32; the seed is callsign_seed.",
+     "key": "tp.masked_settings.callsign",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The 4-byte seed of callsign (little-endian state of xor_lcg32). Fresh on every write.",
+     "key": "tp.masked_settings.callsign_seed",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "A secret, masked with xor_repeat; the seed is passcode_seed.",
+     "key": "tp.masked_settings.passcode",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The 2-byte seed of passcode. Fresh on every write.",
+     "key": "tp.masked_settings.passcode_seed",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The raw image of the made-up TP-1: a header, a directory of tables and the tables. Offsets, record sizes and counts of the tables are read from the directory at run time.",
      "key": "tp_image",
      "section": "formats"
@@ -172,6 +196,12 @@
      "dictionary": "toypacket/fields",
      "doc": "Made up: a header with its own magic, the model code and a secret pin, a fixed table of four groups (a text name each) and five members (a text name and a group named by position). The member's group reference is declared with a name_field.",
      "key": "tp_named",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Made up: a header with its own magic and the model code, then a settings record whose text setting and secret are stored masked with a seed that sits beside each (keyed masking, schema 0.1.13).",
+     "key": "tp_masked",
      "section": "formats"
     },
     {
@@ -457,8 +487,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 73,
-   "total": 73
+   "shown": 78,
+   "total": 78
   }
  },
  "name": "search_limit_clamp",

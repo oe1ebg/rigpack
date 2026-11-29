@@ -1,0 +1,25 @@
+{
+ "header": {
+  "magic": "TPMK",
+  "model": "TP1B"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "callsign": "DL9XYZ",
+  "callsign_seed": "deadbeef",
+  "gain": 0,
+  "passcode": {
+   "redacted": true
+  },
+  "passcode_seed": "7e01"
+ },
+ "source": {
+  "file": {
+   "sha256": "86b95a620d48dc226b88c9d3cab35646a1b404648bf525c69481872412536a1c",
+   "size": 29
+  },
+  "format": "tp_masked"
+ }
+}

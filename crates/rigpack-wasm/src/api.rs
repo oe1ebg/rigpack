@@ -105,10 +105,15 @@ pub struct ConvertOptions {
 }
 
 static KIT: OnceLock<&'static Kit> = OnceLock::new();
+/// The kit that the functions use: the product's kit with the host's Web Crypto as the seed source of a kit that has none
+/// (ADR 0033 WP5).
+static SEEDED: OnceLock<Kit> = OnceLock::new();
 
 /// Give the binding its kit, once. A second, different kit is refused.
 pub fn set_kit(kit: &'static Kit) -> std::result::Result<(), String> {
-    set_in(&KIT, kit)
+    set_in(&KIT, kit)?;
+    SEEDED.get_or_init(|| kit.with_default_seed_source(&crate::seed::WEB_CRYPTO_SEEDS));
+    Ok(())
 }
 
 pub(crate) fn set_in(
@@ -124,7 +129,10 @@ pub(crate) fn set_in(
 }
 
 pub(crate) fn kit() -> Result<&'static Kit> {
-    kit_in(&KIT)
+    kit_in(&KIT)?;
+    SEEDED
+        .get()
+        .ok_or_else(|| BindError::internal("the module was not initialised with a kit"))
 }
 
 pub(crate) fn kit_in(cell: &OnceLock<&'static Kit>) -> Result<&'static Kit> {

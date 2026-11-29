@@ -14,12 +14,15 @@ use rigpack_conformance::fixtures;
 use rigpack_pack_toyclone::TOYCLONE;
 use rigpack_pack_toypacket::TOYPACKET;
 
-static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]);
+/// The deterministic seed source of the tests (the plain imports of the masked fixtures draw from it).
+static SEEDS: rigpack_codec::DeterministicSeeds = rigpack_codec::DeterministicSeeds::new(1);
+
+static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]).with_seed_source(&SEEDS);
 
 /// The packs of the kit: id and the extensions of its byte files.
 const PACKS: [(&str, &[&str]); 2] = [
     ("toyclone", &["tcimg", "tcx", "tcb", "tcl", "tcn"]),
-    ("toypacket", &["tpimg", "tpc", "tps", "tpn"]),
+    ("toypacket", &["tpimg", "tpc", "tps", "tpn", "tpk"]),
 ];
 
 fn conformance() -> PathBuf {

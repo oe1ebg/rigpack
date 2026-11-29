@@ -768,6 +768,7 @@ name = "rigpack-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "getrandom",
  "rigpack-codec",
  "rigpack-conformance",
  "rigpack-io",

@@ -1,0 +1,9 @@
+{
+ "format": "tp_masked",
+ "layout": "main",
+ "model": "TP1A",
+ "model_status": "verified",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "size": 29
+}

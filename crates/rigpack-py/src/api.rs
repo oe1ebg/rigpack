@@ -28,10 +28,17 @@ use crate::errors::{internal, refused, request, run};
 type Obj<'py> = Bound<'py, PyAny>;
 
 static PRODUCT: OnceLock<&'static Product> = OnceLock::new();
+/// The product's kit with `os.urandom` as the seed source of a kit that has none (ADR 0033 WP5).
+static KIT: OnceLock<Kit> = OnceLock::new();
 
 /// Give the binding its product, once. A second, different product is refused.
 pub fn set_product(product: &'static Product) -> Result<(), String> {
     let set = PRODUCT.get_or_init(|| product);
+    KIT.get_or_init(|| {
+        product
+            .kit
+            .with_default_seed_source(&crate::seed::URANDOM_SEEDS)
+    });
     if std::ptr::eq(*set, product) {
         Ok(())
     } else {
@@ -48,7 +55,9 @@ pub fn product(py: Python<'_>) -> PyResult<&'static Product> {
 }
 
 fn kit(py: Python<'_>) -> PyResult<&'static Kit> {
-    Ok(product(py)?.kit)
+    product(py)?;
+    KIT.get()
+        .ok_or_else(|| internal(py, "the module was not initialised with a product"))
 }
 
 /// Run `f`; a panic of the binding or of the code below it becomes an `internal` error and does not abort the

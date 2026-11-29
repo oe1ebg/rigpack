@@ -1,0 +1,23 @@
+{
+ "header": {
+  "magic": "TPMK",
+  "model": "TP1A"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "callsign": "OE1ABC",
+  "gain": 7,
+  "passcode": {
+   "redacted": true
+  }
+ },
+ "source": {
+  "file": {
+   "sha256": "479b1de9350f5ef31684480ea19ea94d7e55f998c5001bd9127dac3328f33edc",
+   "size": 29
+  },
+  "format": "tp_masked"
+ }
+}

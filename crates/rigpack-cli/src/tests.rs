@@ -1109,3 +1109,80 @@ fn the_radio_started_notice_tells_the_operator_to_start_the_send_and_lists_the_h
     );
     assert!(!crate::radio::radio_started_notice(&[]).contains('\n'));
 }
+
+// ---- keyed masking (ADR 0033 WP5): the command line draws its seeds from the operating system's source -----------------
+
+fn masked_doc() -> Value {
+    json!({
+        "radio": "TP-1", "pack": "toypacket", "layout": "main",
+        "source": {"format": "tp_masked"},
+        "header": {"magic": "TPMK", "model": "TP1A"},
+        "settings": {"callsign": "OE1ABC", "passcode": "sesame", "gain": 7},
+    })
+}
+
+/// The seeds of a masked file: the 4 bytes after the callsign and the 2 bytes after the passcode.
+fn seeds_of(bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    (bytes[16..20].to_vec(), bytes[26..28].to_vec())
+}
+
+#[test]
+fn building_a_masked_document_twice_stores_different_seeds_and_the_same_plain_values() {
+    let d = Dir::new("masked-import");
+    let doc = d.put("doc.json", masked_doc().to_string().as_bytes());
+    for out in ["a.tpk", "b.tpk"] {
+        let o = cli(&["import", &doc, "-o", &d.path(out)]);
+        assert_eq!(o.code, OK, "{}", o.err);
+    }
+    let (a, b) = (d.get("a.tpk"), d.get("b.tpk"));
+    assert_eq!(a.len(), 29);
+    assert_ne!(seeds_of(&a).0, seeds_of(&b).0);
+    assert_ne!(a[8..16], b[8..16]);
+    let plain = |f: &str| {
+        let mut v = json_of(&cli(&["--json", "export", &d.path(f)]));
+        v.as_object_mut().unwrap().remove("source");
+        v
+    };
+    assert_eq!(plain("a.tpk"), plain("b.tpk"));
+    assert_eq!(plain("a.tpk")["settings"]["callsign"], "OE1ABC");
+}
+
+fn json_of(o: &Out) -> Value {
+    serde_json::from_str(o.out.trim()).unwrap()
+}
+
+#[test]
+fn an_applied_settings_edit_of_a_masked_file_leaves_no_stored_seed_in_the_document() {
+    let d = Dir::new("masked-edit");
+    let doc = d.put("doc.json", masked_doc().to_string().as_bytes());
+    assert_eq!(cli(&["import", &doc, "-o", &d.path("a.tpk")]).code, OK);
+    let file = d.path("a.tpk");
+    let o = cli(&[
+        "--json",
+        "settings",
+        "set",
+        &file,
+        "--setting",
+        "callsign",
+        "--value",
+        "\"N0CALL\"",
+    ]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let v = json_of(&o);
+    assert_eq!(v["applied"], true);
+    let section = v["document"]["settings"].as_object().unwrap();
+    assert_eq!(section["callsign"], "N0CALL");
+    assert!(!section.contains_key("callsign_seed") && !section.contains_key("passcode_seed"));
+    // the seed is no setting of its own
+    let all = json_of(&cli(&["--json", "settings", "get", &file]));
+    let keys: Vec<&str> = all["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert!(
+        keys.contains(&"callsign") && !keys.iter().any(|k| k.ends_with("_seed")),
+        "{keys:?}"
+    );
+}

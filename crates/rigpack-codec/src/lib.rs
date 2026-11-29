@@ -10,6 +10,7 @@
 //! * [`edit_api`]: the six edit functions of the shells (channel lists, channels, settings) over a parsed file.
 //! * [`lookup`]: dictionary lookup and search, versions and command description (ADR 0031).
 //! * [`secrets`]: secret fields (R20).
+//! * [`mask`]: keyed masking of fields and the injectable seed source (ADR 0033 WP5).
 //! * [`check`], [`normalise`]: the check framework and the generic normalisation rules.
 //! * [`volatile`]: volatile byte ranges as file spans (F23).
 //! * [`notes`], [`template`], [`defaults`], [`convert`]: notes, merging a document into a template, building from the
@@ -31,6 +32,7 @@ pub mod edit_api;
 pub mod field_type;
 pub mod format;
 pub mod lookup;
+pub mod mask;
 pub mod names;
 pub mod normalise;
 pub mod notes;
@@ -43,6 +45,8 @@ pub mod yaml;
 #[cfg(test)]
 mod lookup_tests;
 #[cfg(test)]
+mod mask_tests;
+#[cfg(test)]
 pub mod testkit;
 
 pub use check::{CheckInput, CheckRule, Ctx, Finding, Report, Severity};
@@ -53,6 +57,7 @@ pub use edit::{Applied, Edit, EditOutcome};
 pub use field_type::{FieldType, FieldTypes};
 pub use format::walker::{Codec, EncodeOptions, Missing};
 pub use format::Format;
+pub use mask::{DeterministicSeeds, SeedSource};
 pub use notes::Note;
 pub use pack::{Kit, Pack};
 pub use rigpack_spec::{embed_spec, Error, Location, Result, Spec};

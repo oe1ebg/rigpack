@@ -23,6 +23,7 @@ pub mod api;
 #[cfg(feature = "fake-radios")]
 mod fake;
 pub mod radio;
+mod seed;
 #[cfg(test)]
 mod tests;
 

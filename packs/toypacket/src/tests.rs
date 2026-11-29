@@ -79,7 +79,7 @@ fn the_pack_is_valid_and_describes_itself() {
     KIT.validate().unwrap();
     assert_eq!(TOYPACKET.id(), "toypacket");
     assert!(TOYPACKET.display_name().contains("synthetic"));
-    assert_eq!(TOYPACKET.formats().len(), 4);
+    assert_eq!(TOYPACKET.formats().len(), 5);
     assert!(TOYPACKET.field_types().is_empty());
     assert_eq!(TOYPACKET.check_rules().len(), 4);
     assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));
@@ -1182,5 +1182,194 @@ mod readback {
         }
         assert!(TpGate::privileged_read_machine(&expected_identity("TP1A").unwrap()).is_err());
         assert!(TpGate::drift_machine(&expected_identity("TP1A").unwrap()).is_err());
+    }
+}
+
+// ------------------------------------------------------------------------------------ keyed masking (F37)
+
+mod masking {
+    use super::*;
+    use rigpack_codec::edit_api;
+    use rigpack_codec::DeterministicSeeds;
+
+    static SEEDS: DeterministicSeeds = DeterministicSeeds::new(11);
+    static OTHER_SEEDS: DeterministicSeeds = DeterministicSeeds::new(11);
+    static SEEDED: Kit = Kit::new(&[&TOYPACKET]).with_seed_source(&SEEDS);
+    static TWIN: Kit = Kit::new(&[&TOYPACKET]).with_seed_source(&OTHER_SEEDS);
+    static THIRD_SEEDS: DeterministicSeeds = DeterministicSeeds::new(11);
+    static THIRD: Kit = Kit::new(&[&TOYPACKET]).with_seed_source(&THIRD_SEEDS);
+
+    fn plain_doc(callsign: &str, gain: u64) -> Value {
+        json!({
+            "radio": "TP-1", "pack": "toypacket", "layout": "main",
+            "source": {"format": "tp_masked"},
+            "header": {"magic": "TPMK", "model": "TP1A"},
+            "settings": {"callsign": callsign, "passcode": "sesame", "gain": gain},
+        })
+    }
+
+    fn build(kit: &Kit, doc: &Value) -> Vec<u8> {
+        kit.import(doc, &ImportOptions::default()).unwrap()
+    }
+
+    fn seed_of(bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        (bytes[16..20].to_vec(), bytes[26..28].to_vec())
+    }
+
+    #[test]
+    fn a_plain_import_draws_seeds_and_the_file_parses_to_the_plain_values() {
+        let bytes = build(&SEEDED, &plain_doc("OE1ABC", 7));
+        assert_eq!(bytes.len(), 29);
+        let p = KIT.parse(&bytes).unwrap();
+        let d = plain(&p);
+        assert_eq!(d["settings"]["callsign"], "OE1ABC");
+        assert_eq!(d["settings"]["gain"], 7);
+        assert_eq!(d["settings"]["passcode"], json!({"redacted": true}));
+        assert!(d["settings"].get("callsign_seed").is_none());
+        assert!(d["settings"].get("passcode_seed").is_none());
+        let l = lossless(&p);
+        assert_eq!(l["settings"]["callsign_seed"].as_str().unwrap().len(), 8);
+        assert_eq!(l["settings"]["passcode_seed"].as_str().unwrap().len(), 4);
+        // the stored text is masked
+        assert_ne!(&bytes[8..14], b"OE1ABC");
+        // the secrets document holds the unmasked value
+        assert_eq!(
+            p.secrets_document().unwrap()["secrets"]["settings.passcode"],
+            "sesame"
+        );
+    }
+
+    #[test]
+    fn two_builds_store_different_seeds_and_the_same_plain_values() {
+        let doc = plain_doc("OE1ABC", 7);
+        let (a, b) = (build(&SEEDED, &doc), build(&SEEDED, &doc));
+        assert_ne!(seed_of(&a).0, seed_of(&b).0);
+        assert_ne!(a[8..16], b[8..16]);
+        let (pa, pb) = (
+            plain(&KIT.parse(&a).unwrap()),
+            plain(&KIT.parse(&b).unwrap()),
+        );
+        let strip = |mut v: Value| {
+            v.as_object_mut().unwrap().remove("source");
+            v
+        };
+        assert_eq!(strip(pa), strip(pb));
+    }
+
+    #[test]
+    fn the_same_start_value_builds_the_same_bytes() {
+        let doc = plain_doc("OE1ABC", 7);
+        // two kits with the same start value: the first draw of each is the same
+        assert_eq!(build(&TWIN, &doc), build(&THIRD, &doc));
+    }
+
+    #[test]
+    fn a_kit_without_a_source_refuses_a_fresh_seed_and_names_the_field() {
+        let e = KIT
+            .import(&plain_doc("OE1ABC", 7), &ImportOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("tp.masked_settings.callsign"), "{e}");
+        assert!(e.contains("tp_masked"), "{e}");
+        assert!(!e.contains("OE1ABC") && !e.contains("sesame"), "{e}");
+    }
+
+    #[test]
+    fn a_kit_without_a_source_still_parses_exports_checks_and_builds() {
+        let bytes = build(&SEEDED, &plain_doc("OE1ABC", 7));
+        let p = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&p).unwrap(), bytes);
+        assert!(KIT.check(&bytes).unwrap().findings.is_empty());
+        let doc = lossless(&p);
+        let back = KIT
+            .import(
+                &doc,
+                &ImportOptions {
+                    secrets: SecretsSource::Original(p.secrets()),
+                    ..ImportOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn a_bad_lossless_seed_is_refused_without_showing_it() {
+        let bytes = build(&SEEDED, &plain_doc("OE1ABC", 7));
+        let p = KIT.parse(&bytes).unwrap();
+        for bad in ["abcd", "0011223344", "zzzzzzzz", "ABCDEFGHI"] {
+            let mut doc = lossless(&p);
+            doc["settings"]["callsign_seed"] = json!(bad);
+            let e = KIT
+                .import(
+                    &doc,
+                    &ImportOptions {
+                        secrets: SecretsSource::Original(p.secrets()),
+                        ..ImportOptions::default()
+                    },
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("callsign_seed"), "{e}");
+            assert!(
+                !e.contains(bad) && !e.contains("OE1ABC") && !e.contains("sesame"),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_applied_settings_edit_stores_a_fresh_seed_and_keeps_the_values() {
+        let bytes = build(&SEEDED, &plain_doc("OE1ABC", 7));
+        let p = KIT.parse(&bytes).unwrap();
+        // the masked value itself
+        let r = edit_api::settings_set(&SEEDED, &p, "callsign", &json!("N0CALL")).unwrap();
+        let out = r.outcome.bytes.expect("applied");
+        assert_ne!(seed_of(&out).0, seed_of(&bytes).0);
+        let d = plain(&KIT.parse(&out).unwrap());
+        assert_eq!(d["settings"]["callsign"], "N0CALL");
+        assert_eq!(d["settings"]["gain"], 7);
+        // another field: a fresh seed too, the masked value is kept
+        let r = edit_api::settings_set(&SEEDED, &p, "gain", &json!(3)).unwrap();
+        let out = r.outcome.bytes.expect("applied");
+        assert_ne!(seed_of(&out).0, seed_of(&bytes).0);
+        assert_ne!(seed_of(&out).1, seed_of(&bytes).1);
+        let q = KIT.parse(&out).unwrap();
+        assert_eq!(plain(&q)["settings"]["callsign"], "OE1ABC");
+        assert_eq!(plain(&q)["settings"]["gain"], 3);
+        assert_eq!(
+            q.secrets_document().unwrap()["secrets"]["settings.passcode"],
+            "sesame"
+        );
+    }
+
+    #[test]
+    fn a_refused_edit_returns_no_bytes_and_the_seed_is_no_setting() {
+        let bytes = build(&SEEDED, &plain_doc("OE1ABC", 7));
+        let p = KIT.parse(&bytes).unwrap();
+        assert!(edit_api::settings_set(&SEEDED, &p, "gain", &json!(99)).is_err());
+        assert!(edit_api::settings_set(&SEEDED, &p, "callsign_seed", &json!("00000000")).is_err());
+        let all = edit_api::settings_get(&SEEDED, &p, None).unwrap();
+        let keys: Vec<&str> = all.settings.iter().map(|s| s.field.key.as_str()).collect();
+        assert!(
+            keys.contains(&"callsign") && keys.contains(&"gain"),
+            "{keys:?}"
+        );
+        assert!(!keys.iter().any(|k| k.ends_with("_seed")), "{keys:?}");
+    }
+
+    #[test]
+    fn the_masked_secret_stays_under_the_secrets_handling() {
+        let bytes = build(&SEEDED, &plain_doc("OE1ABC", 7));
+        let p = KIT.parse(&bytes).unwrap();
+        let text = format!("{}{}", lossless(&p), plain(&p));
+        assert!(!text.contains("sesame"));
+        // a document that still has the marker needs the secrets
+        let doc = lossless(&p);
+        let e = KIT
+            .import(&doc, &ImportOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("redacted") && !e.contains("sesame"), "{e}");
     }
 }
