@@ -314,6 +314,8 @@ pub struct RestoreDone {
 }
 
 /// The result of a restore run (schema 0.3.17, P31).
+// The plan is the large variant by design: the live variant is boxed, and a dry run is returned once per run.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreReport {
     /// A dry run.
