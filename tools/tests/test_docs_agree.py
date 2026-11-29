@@ -59,7 +59,10 @@ def test_status_lives_in_the_spec_verdict_only():
 
 
 VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36 and P37 covered; '
-                 'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies')
+                 'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
+                 'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
+                 'planned for 1.0 by ADR 0033')
+PLANNED_COUNT = 24
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -106,9 +109,11 @@ def _capability_shape_errors(caps, spec):
                 errors.append(('status', ident, status))
             if status == 'planned':
                 planned += 1
+                if mile.strip() != '1.0':
+                    errors.append(('planned milestone', ident, mile))
             if status == 'covered':
                 covered[prefix] += 1
-    if planned != 0:
+    if planned != PLANNED_COUNT:
         errors.append(('planned count', planned))
     return errors
 
@@ -119,6 +124,7 @@ def test_capability_rows_have_the_r19_shape():
     for ident in ('F1', 'F23', 'P1', 'P20'):
         row = next(line for line in caps.splitlines() if line.startswith('| %s |' % ident))
         assert row.rstrip().endswith('| covered |'), ident
+    assert caps.count('| planned |\n') == PLANNED_COUNT
 
 
 def test_capability_shape_check_catches_damage():
@@ -155,7 +161,22 @@ def test_capability_shape_check_catches_damage():
         cells[3] = 'R99'
         copy[f3] = ' | '.join(cells)
 
-    for edit in (swap, drop, empty_milestone, unknown_milestone, bad_requirement):
+    f30 = next(i for i, line in enumerate(lines) if line.startswith('| F30 |'))
+    p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
+
+    def planned_to_covered(copy):
+        copy[f30] = copy[f30].replace('| planned |', '| covered |')
+
+    def drop_planned(copy):
+        del copy[p52]
+
+    def planned_late(copy):
+        cells = copy[f30].split(' | ')
+        cells[4] = 'K3'
+        copy[f30] = ' | '.join(cells)
+
+    for edit in (swap, drop, empty_milestone, unknown_milestone, bad_requirement, planned_to_covered, drop_planned,
+                 planned_late):
         assert _capability_shape_errors(mutate(edit), spec), edit.__name__
 
 
@@ -657,3 +678,40 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
     assert next(line for line in safety.splitlines() if line.startswith('| 9 |')).endswith('| `reconnect-exhausted` |')
     for code in ('backup-not-radio-read', 'restore-not-declared', 'restore-restart-timeout'):
         assert any(line.startswith('| `%s` |' % code) for line in safety.splitlines()), code
+
+
+ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
+NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
+
+
+def test_adr_0033_is_proposed_shaped_and_indexed():
+    adr = read('docs/adr/' + ADR33)
+    lines = adr.split('\n')
+    assert lines[0] == '# 0033. Capability rows from the 1.0 oracle check'
+    assert lines[2] == '**Status:** proposed' and lines[3] == '**Date:** 2026-11-28'
+    for heading in ('## Context', '## Decision drivers', '## Considered options', '## Decision', '## Consequences'):
+        assert _adr_sections(adr).count(heading) == 1, heading
+    context = adr.split('## Context\n', 1)[1].split('\n## ', 1)[0]
+    for counts in ('| A | 80 | 73 | 5 | 0 | 2 |', '| B | 91 | 61 | 23 | 3 | 4 |'):
+        assert counts in context, counts
+    assert 'Nothing at run time widens a gate.' in adr
+    assert 'No floor in `tools/coverage_floors.json` is lowered' in adr
+    rows = '| [0033](%s) | Capability rows from the 1.0 oracle check | proposed | 2026-11-28 |' % ADR33
+    assert rows in read('docs/adr/README.md').splitlines()
+
+
+def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
+    adr = read('docs/adr/' + ADR33)
+    table = [line for line in adr.split('### Work packages', 1)[0].splitlines() if line.startswith('| ')]
+    for ident in NEW_ROWS:
+        assert len([line for line in table if line.startswith('| %s |' % ident)]) == 1, ident
+    caps = read('docs/CAPABILITIES.md').splitlines()
+    planned = [line.split(' | ')[0][2:] for line in caps if line.endswith('| planned |')]
+    assert planned == NEW_ROWS
+    approvals = {line.split(' | ')[0][2:] for line in table if ' | yes: approval (' in line}
+    assert approvals == {'P38', 'P39', 'P43', 'P44', 'P45'}
+    safety = [line.split(' | ')[0][2:] for line in caps if line.startswith('| P') and '(safety)' in line.split(' | ')[1]]
+    assert [i for i in safety if i in NEW_ROWS] == ['P39', 'P43', 'P44', 'P45', 'P48', 'P49']
+    assert 'candidate: maybe a product feature' in next(line for line in caps if line.startswith('| P52 |'))
+    for ident in NEW_ROWS:
+        assert re.search(r'\b%s\b' % ident, adr), ident

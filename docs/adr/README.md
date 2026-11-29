@@ -37,3 +37,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0030](0030-ui-shell.md) | UI shell | accepted | 2026-11-26 |
 | [0031](0031-binding-api-completion.md) | Binding API completion | accepted (owner, 2026-11-27) | 2026-11-27 |
 | [0032](0032-capability-rows-for-1-0.md) | Capability rows for 1.0 | accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approvals (b) and (c) were given on 2026-11-28; approval (a) given on 2026-11-28 in the form of ADR 0026 option 2 (driver check before the gate; gate and twin unchanged) | 2026-11-27 |
+| [0033](0033-capability-rows-from-the-1-0-oracle-check.md) | Capability rows from the 1.0 oracle check | proposed | 2026-11-28 |
