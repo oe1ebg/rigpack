@@ -30,7 +30,7 @@ fixtures-check:
 browser-tier:
     pnpm --filter rigpack-js exec playwright install chromium
 
-# install the pinned developer tools (cargo-llvm-cov, cargo-deny, wasm-pack, pnpm; versions in tools/build_deps.json)
+# install the pinned developer tools (cargo-llvm-cov, cargo-deny, wasm-pack, pnpm, betterleaks; versions in tools/build_deps.json)
 dev-tools:
     uv run tools/install_dev_tools.py
 
@@ -45,6 +45,10 @@ audit:
 # deny-list grep over all tracked files (needs RIGPACK_DENY_LIST from the local brief)
 deny:
     uv run tools/check_deny_list.py
+
+# secret scan with the pinned betterleaks; mode: --tree (default), --staged or --history (needs `just dev-tools`)
+secrets mode="--tree":
+    uv run tools/check_secrets.py {{mode}}
 
 # install the git pre-commit hooks
 hooks:
