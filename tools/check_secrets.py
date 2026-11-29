@@ -4,8 +4,10 @@
     uv run tools/check_secrets.py [--tree | --staged | --history] [extra betterleaks flags]
 
     --tree      (default) the tracked files, working-tree contents, copied to a temporary folder (`betterleaks dir`)
-    --staged    the staged diff (`git diff --cached` into `betterleaks stdin --git-diff`)
+    --staged    the staged changes (`betterleaks git <root> --staged`)
     --history   every commit of every ref (`betterleaks git <root> --log-opts=--all`)
+
+Only the `dir` and `git` subcommands are allowed.
 
 The wrapper always redacts, never validates and never lets a flag show or send values (see REFUSED). Its config is built in
 memory: the tracked `.betterleaks.toml` plus one rule per RIGPACK_DENY_LIST pattern (split like tools/check_deny_list.py),
@@ -27,8 +29,9 @@ CONFIG_NAME = '.betterleaks.toml'
 CONFIG_VARS = ('BETTERLEAKS_CONFIG', 'GITLEAKS_CONFIG', 'GITLEAKS_CONFIG_TOML')
 REFUSED = ('--validation', '--diagnostics', '--diagnostics-dir', '--unsafe-auto-load-config', '--config', '-c',
            '--baseline-path', '-b', '--ignore-gitleaks-allow', '--verbose', '-v', '--match-context', '--report-template',
-           '--experiments', '--redact', '-f', '--report-format', '-r', '--report-path')
-SUBCOMMANDS = ('stdin', 'dir', 'git')
+           '--experiments', '--redact', '-f', '--report-format', '-r', '--report-path', '--trust-local-git-config',
+           '--pre-commit')
+SUBCOMMANDS = ('dir', 'git')
 FIXED = ['--redact=100', '--no-banner', '--no-color']
 
 
@@ -75,7 +78,7 @@ def refused(extras, mode_sub):
             if i == 0 and a == mode_sub:
                 continue
             if i == 0:
-                return 'subcommand ' + (a if a in ('validate', 'github', 'gitlab', 'huggingface', 's3') else '(other)')
+                return 'subcommand ' + (a if a in ('stdin', 'validate', 'github', 'gitlab', 'huggingface', 's3') else '(other)')
             continue
         for f in REFUSED:
             if a == f or a.startswith(f):
@@ -134,7 +137,7 @@ def main(argv=None):
     g.add_argument('--history', dest='mode', action='store_const', const='history')
     a, extras = ap.parse_known_args(sys.argv[1:] if argv is None else argv)
     mode = a.mode or 'tree'
-    sub = {'staged': 'stdin', 'tree': 'dir', 'history': 'git'}[mode]
+    sub = {'staged': 'git', 'tree': 'dir', 'history': 'git'}[mode]
     bad = refused(extras, sub)
     if bad:
         return fail('refused %s' % bad)
@@ -157,15 +160,10 @@ def main(argv=None):
 
     work = pathlib.Path(tempfile.mkdtemp(prefix='rigpack-secrets-'))
     tree = None
-    stdin_data = None
     try:
         report = work / 'report.json'
         if mode == 'staged':
-            d = subprocess.run(['git', 'diff', '--cached'], cwd=root, capture_output=True)
-            if d.returncode != 0:
-                return fail('git diff --cached failed')
-            stdin_data = d.stdout
-            head = ['stdin', '--git-diff']
+            head = ['git', str(root), '--staged']
         elif mode == 'tree':
             tree = work / 'tree'
             tree.mkdir()
@@ -175,8 +173,7 @@ def main(argv=None):
             head = ['git', str(root), '--log-opts=--all']
         cmd = [exe] + head + FIXED + ['-f', 'json', '-r', str(report)] + extras
         try:
-            r = subprocess.run(cmd, cwd=root, env=env, input=stdin_data, stdin=None if stdin_data is not None else subprocess.DEVNULL,
-                               capture_output=True)
+            r = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         except OSError:
             return fail('betterleaks could not be started')
         if r.returncode not in (0, 1):
