@@ -1196,3 +1196,40 @@ def test_the_linked_fixtures_follow_the_facts_of_the_format(files):
     # the other model keeps its links as stored: they are not the ring of its live slots
     h = files['toyclone/files/linked_h.tcl']
     assert [slots(h, i) for i in range(4)] == [(0, 0, 0, 9), (1, 7, 5, 2), (0, 0, 0, 9), (1, 4, 3, 2)]
+
+
+def test_the_notes_files_hold_the_image_unchanged_the_count_and_the_notes_behind_it(files):
+    """F31: header (8), the image verbatim, then the count and the entries (slot, byte length, text)."""
+    image = files['toyclone/files/image_a_basic.tcimg']
+    for name, (image_name, notes) in mf.NOTES_FIXTURES.items():
+        data = files['toyclone/files/%s.tcn' % name]
+        assert data[:8] == b'TCNT' + b'TC1A'
+        img = files['toyclone/files/%s.tcimg' % image_name]
+        assert data[8:8 + len(img)] == img
+        table = data[8 + len(img):]
+        assert table[0] == len(notes)
+        at = 1
+        for slot, text in notes:
+            raw = text.encode('utf-8')
+            assert table[at:at + 2] == bytes([slot, len(raw)]) and table[at + 2:at + 2 + len(raw)] == raw
+            at += 2 + len(raw)
+        assert at == len(table), 'the table ends the file'
+        plain = json.loads(files['toyclone/files/%s.plain.json' % name])
+        assert [(e['slot'], e['value']) for e in plain['notes']] == notes
+    assert image == files['toyclone/files/image_a_basic.tcimg']
+    # a note with non-ASCII text: more bytes than characters; an empty table: one zero byte
+    text = dict(mf.NOTES_FIXTURES['notes_utf8'][1])[2]
+    assert len(text.encode('utf-8')) > len(text)
+    assert files['toyclone/files/notes_empty.tcn'][-1] == 0
+
+
+def test_the_note_edit_cases_grow_and_shrink_the_file_by_the_entry(files):
+    base = files['toyclone/files/notes_basic.tcn']
+    grow = files['toyclone/api_edits/note_set_grow.tcn']
+    clear = files['toyclone/api_edits/note_clear.tcn']
+    assert len(grow) == len(base) + 2 + len('Nets on the 40 m band')
+    assert len(clear) == len(base) - 2 - len('Hilltop relay')
+    for case in ('note_set_grow', 'note_clear', 'note_set_change'):
+        d = json.loads(files['toyclone/api_edits/%s.json' % case])
+        assert d['base'] == 'files/notes_basic.tcn' and d['outcome'] == {'kind': 'bytes', 'file': case + '.tcn'}
+        assert d['call']['fn'] == 'channels_set' and 'note' in d['call']['values']

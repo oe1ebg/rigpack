@@ -349,7 +349,7 @@ impl Kit {
                 }
             }
         }
-        let (_, f) = match candidates.as_slice() {
+        let (p, f) = match candidates.as_slice() {
             [one] => *one,
             [] => return Err(Error::Unsupported("import to this format")),
             _ => {
@@ -360,6 +360,7 @@ impl Kit {
         };
         let mut doc = doc.clone();
         secrets::fill(&mut doc, &options.secrets)?;
+        crate::names::resolve(p.spec(), &mut doc)?;
         f.import(&doc, options)
     }
 
@@ -394,6 +395,8 @@ impl Kit {
         let (p, _) = self.format_of(parsed)?;
         let spec = p.spec();
         let doc = parsed.export(crate::document::ExportOptions::default())?;
+        // the engine works on stored values: a reference by name is resolved first and named again at the end
+        let doc = crate::names::stripped(spec, &doc)?;
         let loc = self.locator(parsed)?;
         let mut engine = Engine::new(spec, doc, &loc);
         for e in edits {
@@ -408,6 +411,7 @@ impl Kit {
             notes.extend(crate::edit::note_derived(spec));
         }
         let table = engine.last_table.clone();
+        crate::names::annotate(spec, &mut engine.doc)?;
         let options = ImportOptions {
             secrets: secrets::SecretsSource::Original(parsed.secrets()),
             ..ImportOptions::default()

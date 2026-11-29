@@ -1,0 +1,21 @@
+{
+ "base": "files/notes_basic.tcn",
+ "call": {
+  "fn": "channels_set",
+  "list": "tc.channels",
+  "slot": 5,
+  "values": {
+   "note": "Nets on the 40 m band"
+  }
+ },
+ "covers": [
+  "note-set"
+ ],
+ "description": "Slot 5 has no note: setting one adds an entry, so the file grows; the image stays.",
+ "name": "note_set_grow",
+ "outcome": {
+  "file": "note_set_grow.tcn",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

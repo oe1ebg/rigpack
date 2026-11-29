@@ -7,8 +7,8 @@ export const conformanceDir = path.resolve(path.dirname(fileURLToPath(import.met
 
 /** The byte-file extensions of each pack of the corpus (the packs are the kit's synthetic ones). */
 export const PACKS: Readonly<Record<string, readonly string[]>> = {
-  toyclone: ['tcimg', 'tcx', 'tcb', 'tcl'],
-  toypacket: ['tpimg', 'tpc', 'tps'],
+  toyclone: ['tcimg', 'tcx', 'tcb', 'tcl', 'tcn'],
+  toypacket: ['tpimg', 'tpc', 'tps', 'tpn'],
 };
 
 export function readBytes(...parts: string[]): Uint8Array {

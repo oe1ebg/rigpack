@@ -27,7 +27,7 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 15
+    assert len(CASES) == 18
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
         assert {c["call"]["fn"] for c in own} >= {"channels_set", "channels_delete", "settings_set"}
@@ -56,3 +56,16 @@ def test_an_api_edit_case_gives_the_recorded_outcome(pack, name):
         assert [tuple(f[k] for k in keys) for f in got["findings"]] == [
             tuple(f[k] for k in keys) for f in outcome["findings"]
         ]
+
+
+def test_channels_get_of_a_notes_file_lists_the_note_column_and_an_image_does_not():
+    base = (CORPUS / "toyclone" / "files" / "notes_basic.tcn").read_bytes()
+    got = rk.channels_get(rk.export(base, lossless=True), "tc.channels", template=base)
+    column = next(c for c in got["columns"] if c["key"] == "note")
+    assert column["type"] == "string" and column["read_only"] is False and column["range"]["max"] > 0
+    assert {e["slot"]: e["note"] for e in got["entries"] if e["note"]} == {
+        1: "Net 20:00", 3: "Hilltop relay", 40: "Summit"}
+    assert all(isinstance(e["note"], str) for e in got["entries"])
+    image = (CORPUS / "toyclone" / "files" / "image_a_basic.tcimg").read_bytes()
+    plain = rk.channels_get(rk.export(image, lossless=True), "tc.channels", template=image)
+    assert not any(c["key"] == "note" for c in plain["columns"])

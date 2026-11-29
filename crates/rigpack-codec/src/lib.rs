@@ -17,6 +17,7 @@
 //! * [`diff`], [`dump`], [`yaml`]: diff by meaning, region dumps, the YAML form of a document.
 //! * [`testkit`] (tests only): a small synthetic pack for tests.
 
+pub mod attributes;
 pub mod check;
 pub mod convert;
 pub mod defaults;
@@ -29,6 +30,7 @@ pub mod edit_api;
 pub mod field_type;
 pub mod format;
 pub mod lookup;
+pub mod names;
 pub mod normalise;
 pub mod notes;
 pub mod pack;

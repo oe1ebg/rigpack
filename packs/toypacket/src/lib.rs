@@ -30,6 +30,7 @@ pub mod fake_radio;
 mod formats;
 pub mod gate;
 pub mod image;
+pub mod named;
 pub mod proto;
 mod rules;
 pub mod seal;
@@ -37,6 +38,7 @@ pub mod seal;
 pub use formats::{TpContainer, TpImage, TpSealed, IMAGE_MAGIC};
 pub use gate::TpGate;
 pub use image::IMAGE;
+pub use named::{TpNamed, NAMED, NAMED_MAGIC};
 pub use rules::{TpChecksum, TpImageRule};
 pub use seal::{TpSealedRule, CONTAINER, SEALED};
 
@@ -65,7 +67,7 @@ pub fn tp_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 0] = [];
-static FORMATS: [&dyn Format; 3] = [&TpImage, &TpContainer, &TpSealed];
+static FORMATS: [&dyn Format; 4] = [&TpImage, &TpContainer, &TpSealed, &TpNamed];
 static RULES: [&dyn CheckRule; 4] = [&TpImageRule, &ByteAccounting, &TpChecksum, &TpSealedRule];
 
 /// The codec of the pack: its spec (no pack field types).

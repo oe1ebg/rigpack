@@ -286,7 +286,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 15, "every case ran");
+    assert_eq!(n, 18, "every case ran");
 }
 
 #[test]
@@ -353,7 +353,10 @@ fn the_get_actions_of_both_packs_follow_their_schemas() {
         assert_eq!(value(&cli(&["--json", "channels", "list", &base])), lists);
         for l in lists["lists"].as_array().unwrap() {
             let list = l["list"].as_str().unwrap();
-            let got = value(&cli(&["--json", "channels", "get", &base, "--list", list]));
+            // the groups of toypacket live in the named file, not in its images
+            let named = s(&root(pack).join("files/named_a.tpn"));
+            let file = if list == "tp.groups" { &named } else { &base };
+            let got = value(&cli(&["--json", "channels", "get", file, "--list", list]));
             assert_result(CLI_SCHEMA, Some("channels_get"), &got, pack);
             assert_eq!(
                 got["count"],

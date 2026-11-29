@@ -83,8 +83,11 @@ describe('the read side of the edit functions', () => {
     const spec = readJson<Case>(pack, 'api_edits', `${CASES.find((c) => c.pack === pack)?.name ?? ''}.json`);
     const base = readBytes(pack, spec.base);
     const document = rigpack.exportDocument(base, { lossless: true });
+    // the groups of toypacket live in the named file, not in its images
+    const named = readBytes('toypacket', 'files', 'named_a.tpn');
     for (const l of lists.lists) {
-      const got = rigpack.channelsGet(document, l.list, { template: base });
+      const [doc, file] = l.list === 'tp.groups' ? [rigpack.exportDocument(named, { lossless: true }), named] : [document, base];
+      const got = rigpack.channelsGet(doc, l.list, { template: file });
       expect(got.count).toBe(got.entries.length);
       expect(got.columns.length).toBeGreaterThan(0);
     }
@@ -100,5 +103,26 @@ describe('the read side of the edit functions', () => {
     const document = rigpack.exportDocument(base, { lossless: true });
     expect(() => rigpack.channelsGet(document, 'tc.channels')).toThrowError(expect.objectContaining({ kind: 'document' }) as Error);
     expect(() => rigpack.channelsGet(document, 'nope', { template: base })).toThrowError(expect.objectContaining({ kind: 'request' }) as Error);
+  });
+});
+
+describe('file-only note column', () => {
+  it('channelsGet of a notes file lists the note column and gives each entry its note', () => {
+    const base = readBytes('toyclone', 'files', 'notes_basic.tcn');
+    const got = rigpack.channelsGet(rigpack.exportDocument(base, { lossless: true }), 'tc.channels', { template: base }) as unknown as {
+      columns: { key: string; type: string; read_only: boolean }[];
+      entries: { slot: number; note: string }[];
+    };
+    expect(got.columns.find((c) => c.key === 'note')).toMatchObject({ type: 'string', read_only: false });
+    expect(Object.fromEntries(got.entries.filter((e) => e.note !== '').map((e) => [e.slot, e.note]))).toEqual({
+      1: 'Net 20:00',
+      3: 'Hilltop relay',
+      40: 'Summit',
+    });
+    const image = readBytes('toyclone', 'files', 'image_a_basic.tcimg');
+    const plain = rigpack.channelsGet(rigpack.exportDocument(image, { lossless: true }), 'tc.channels', { template: image }) as unknown as {
+      columns: { key: string }[];
+    };
+    expect(plain.columns.some((c) => c.key === 'note')).toBe(false);
   });
 });

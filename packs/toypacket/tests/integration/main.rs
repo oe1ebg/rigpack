@@ -33,7 +33,9 @@ fn root() -> PathBuf {
 }
 
 /// The extensions of toypacket's byte files.
-const EXTS: &[&str] = &["tpimg", "tpc", "tps"];
+const EXTS: &[&str] = &["tpimg", "tpc", "tps", "tpn"];
+/// The extensions of the files that hold a TP-1 image (the named file `tpn` holds none).
+const IMAGE_EXTS: &[&str] = &["tpimg", "tpc", "tps"];
 
 /// Every generic conformance check over `conformance/toypacket/`, through the shared runner. toypacket has no
 /// normalisation cases; its own check rules report findings with a pack-specific code.
@@ -149,7 +151,7 @@ fn the_results_of_every_toypacket_fixture_follow_their_schemas() {
 
 #[test]
 fn no_output_holds_the_pin() {
-    for (name, path) in fixtures(&root().join("files"), EXTS) {
+    for (name, path) in fixtures(&root().join("files"), IMAGE_EXTS) {
         let bytes = fs::read(&path).unwrap();
         let parsed = KIT.parse(&bytes).unwrap();
         let doc = export(&parsed, ExportMode::Lossless);
@@ -319,7 +321,7 @@ fn run_time_records_keep_the_bytes_of_fields_that_do_not_fit() {
 
 #[test]
 fn the_regions_of_every_image_fixture_tile_the_file() {
-    for (name, path) in fixtures(&root().join("files"), EXTS) {
+    for (name, path) in fixtures(&root().join("files"), IMAGE_EXTS) {
         let bytes = fs::read(&path).unwrap();
         let image = match path.extension().and_then(|e| e.to_str()) {
             Some("tpc") => seal::unseal(tp_spec(), &bytes).unwrap().image,
@@ -461,4 +463,179 @@ fn the_port_cases_replay_over_this_pack() {
     ] {
         assert!(s.covers.contains_key(c), "{c}: {s:?}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------------- F34: names
+
+fn named(name: &str) -> (Vec<u8>, Value) {
+    let bytes = fs::read(root().join("files").join(format!("{name}.tpn"))).unwrap();
+    let doc = export(&KIT.parse(&bytes).unwrap(), ExportMode::Lossless);
+    (bytes, doc)
+}
+
+fn rebuild(doc: &Value, original: &[u8]) -> Result<Vec<u8>, String> {
+    let secrets = SecretsSource::Original(KIT.parse(original).unwrap().secrets());
+    import_with(&KIT, doc, secrets).map_err(|e| e.to_string())
+}
+
+/// With every member's group replaced by `f(group)`.
+fn with_groups(doc: &Value, f: impl Fn(&Value) -> Value) -> Value {
+    let mut d = doc.clone();
+    for m in d["members"].as_array_mut().unwrap() {
+        m["group"] = f(&m["group"]);
+    }
+    d
+}
+
+#[test]
+fn the_export_shows_each_members_group_as_index_and_name() {
+    let (_, doc) = named("named_a");
+    let groups: Vec<(i64, Value)> = doc["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            (
+                m["group"]["index"].as_i64().unwrap(),
+                m["group"]["name"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (0, json!("Alpha")),
+            (2, json!("Chuck")),
+            (255, Value::Null),
+            (1, json!("Bravo")),
+            (3, json!("Delta")),
+        ]
+    );
+    // the plain export is the same, and the lists of the image keep their plain integers
+    assert_eq!(
+        doc["members"][0]["group"],
+        json!({"index": 0, "name": "Alpha"})
+    );
+    let image = KIT
+        .parse(&fs::read(root().join("files/image_d_lists.tpimg")).unwrap())
+        .unwrap();
+    assert!(export(&image, ExportMode::Plain)["lists"][0]["members"][0].is_number());
+}
+
+#[test]
+fn an_import_by_index_by_name_or_both_builds_the_same_bytes() {
+    let (bytes, doc) = named("named_a");
+    type Form = Box<dyn Fn(&Value) -> Value>;
+    let forms: [(&str, Form); 4] = [
+        ("integer", Box::new(|g| g["index"].clone())),
+        ("index", Box::new(|g| json!({"index": g["index"]}))),
+        ("name", Box::new(|g| json!({"name": g["name"]}))),
+        ("both", Box::new(|g| g.clone())),
+    ];
+    for (form, f) in forms {
+        assert_eq!(
+            rebuild(&with_groups(&doc, f), &bytes).unwrap(),
+            bytes,
+            "{form}"
+        );
+    }
+    // a name is exact and case-sensitive
+    let e = rebuild(
+        &with_groups(
+            &doc,
+            |g| json!({"name": g["name"].as_str().map(str::to_uppercase)}),
+        ),
+        &bytes,
+    );
+    assert!(e.unwrap_err().contains("unknown"));
+}
+
+#[test]
+fn an_index_decides_when_two_groups_share_a_name() {
+    let (bytes, doc) = named("named_dup");
+    // the export carries both groups with the same name; the lossless export imports to the same bytes
+    assert_eq!(doc["groups"][0]["name"], doc["groups"][1]["name"]);
+    assert_eq!(rebuild(&doc, &bytes).unwrap(), bytes);
+    let by_index = with_groups(&doc, |g| json!({"index": g["index"]}));
+    assert_eq!(rebuild(&by_index, &bytes).unwrap(), bytes);
+    // a name alone is ambiguous
+    let shared = with_groups(&doc, |g| json!({"name": g["name"]}));
+    let e = rebuild(&shared, &bytes).unwrap_err();
+    assert!(e.contains("ambiguous"), "{e}");
+}
+
+#[test]
+fn unknown_ambiguous_and_contradicting_references_name_the_record_field_and_path() {
+    let (bytes, doc) = named("named_a");
+    let (dup_bytes, dup) = named("named_dup");
+    let set = |d: &Value, v: Value| {
+        let mut d = d.clone();
+        d["members"][2]["group"] = v;
+        d
+    };
+    let cases = [
+        (
+            set(&doc, json!({"name": "Nobody"})),
+            &bytes,
+            "unknown",
+            "Nobody",
+        ),
+        (set(&doc, json!(9)), &bytes, "unknown", "9"),
+        (
+            set(&dup, json!({"name": "Mike"})),
+            &dup_bytes,
+            "ambiguous",
+            "Mike",
+        ),
+        (
+            set(&doc, json!({"index": 0, "name": "Bravo"})),
+            &bytes,
+            "contradicting",
+            "Bravo",
+        ),
+        (
+            set(&doc, json!({"index": 255, "name": "Alpha"})),
+            &bytes,
+            "contradicting",
+            "Alpha",
+        ),
+    ];
+    for (d, original, what, text) in cases {
+        let e = rebuild(&d, original).unwrap_err();
+        assert!(e.contains(what), "{e}");
+        assert!(
+            e.contains("tp.member")
+                && e.contains("tp.member.group")
+                && e.contains("members.2.group"),
+            "{e}"
+        );
+        assert!(!e.contains(text) || text == "9", "{e}");
+    }
+}
+
+#[test]
+fn the_edit_api_works_on_the_named_file() {
+    use rigpack_codec::edit_api::{channel_lists, channels_get};
+    let lists = channel_lists(&KIT, "toypacket").unwrap();
+    assert_eq!(lists.len(), 3);
+    assert!(lists.iter().any(|l| l.list == "tp.groups"));
+    let (bytes, _) = named("named_a");
+    let parsed = KIT.parse(&bytes).unwrap();
+    let got = channels_get(&KIT, &parsed, "tp.groups").unwrap();
+    assert_eq!(got.count, 4);
+    // an edit that touches a group keeps the members' references by name in the document it returns
+    let set = rigpack_codec::edit_api::channels_set(
+        &KIT,
+        &parsed,
+        "tp.groups",
+        1,
+        &json!({"name": "Bravo2"}),
+    )
+    .unwrap();
+    assert!(set.outcome.applied);
+    let doc = set.outcome.document.unwrap();
+    assert_eq!(
+        doc["members"][3]["group"],
+        json!({"index": 1, "name": "Bravo2"})
+    );
 }

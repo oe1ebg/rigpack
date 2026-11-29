@@ -1133,7 +1133,7 @@ fn the_lookup_tools_return_what_the_subcommands_print_and_open_nothing() {
 #[test]
 fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes() {
     let cases = crate::shells::doc_cases();
-    assert_eq!(cases.len(), 15);
+    assert_eq!(cases.len(), 18);
     let d = Dir::new("mcp-doc");
     let work = d.path("");
     let rig = Rig::none();

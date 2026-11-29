@@ -1176,6 +1176,37 @@ stored plus 1, non-live value 0), and `tc_linked.tags` hold the first two charac
 listed in `regenerate`; TC1B keeps its links as stored. The rules are `tc_linked_copy` and `tc_links`. The trailer holds a
 secret pin so that the secrets document of the fixtures is not empty.
 
+## 15. File-only attributes and references by name (schema 0.1.11)
+
+Schema 0.1.11 adds two declarations. The Rust loader checks both and names the attribute or reference key; the codec
+applies them (`rigpack_codec::attributes`, `rigpack_codec::names`), so a pack holds no offset, width or name rule.
+
+- **`attributes`** (top level). A variable-length value per slot of a slot table, kept only in the file, in a table at
+  the end of a container format. An entry has `key`, `format`, `region` (the variable-size region that is the last
+  region of every layout it is placed in), `table` (a table with identity `slot`), `doc_key` (the document section),
+  `column` (the entry key in the edit API), `count_type`, `slot_type` and `length_type` (integer type names),
+  `encoding` (`ascii` or `utf8`) and `max_bytes`. The file holds the count, then per entry the slot, the byte length
+  and the text. In the document the table is a section named by `doc_key`: a list of `{slot, value}` in the order the
+  file stores them, in plain and lossless exports alike. A parse refuses an entry that runs past the end of the file, a
+  slot outside the table, a slot listed twice and text that is not valid in the encoding; an import refuses a value
+  longer than `max_bytes`, a duplicate or out-of-range slot and a value the encoding cannot hold, naming the attribute
+  and the slot but never the text. The file grows and shrinks with the table; the data before it never changes.
+  The edit API shows `column` as an extra string column of the table's entries (`channels_get`), accepts it in
+  `channels_set` (an empty string or null removes the entry), carries it into a created entry and drops it on
+  `channels_delete`. No function is added. A file-only marker in the column data may follow.
+- **`name_field`** (on a `reference`). The key of a text field of the target table's record that names an entry. Only a
+  reference that holds one value may have it. An export writes the reference as `{index, name}`: `index` is the stored
+  value, `name` the decoded text of the target (`null` for a `none` or `keep` value). An import accepts a bare integer,
+  `{index}`, `{name}` or `{index, name}` and resolves it to the stored value before the format builds the file. An
+  index decides whenever one is given, so a file whose targets share a name still round-trips byte-identically; a name
+  alone matches by exact, case-sensitive equality and is refused as ambiguous when it matches more than one entry. An
+  unknown, ambiguous or contradicting reference is refused with the record, the field and the element path
+  (`members.2.group`), never the name text.
+
+toyclone shows the first as `tc_notes` (`.tcn`: a header with its own magic, the image unchanged, then the notes table,
+`tc.note`); toypacket shows the second as `tp_named` (`.tpn`: groups and members, `tp.member_group`). Both get their
+fixtures from the generator only.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

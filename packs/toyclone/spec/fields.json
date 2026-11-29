@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.10",
+ "schema_version": "0.1.11",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -276,6 +276,67 @@
       "TC1B"
      ],
      "doc": "TC1A regenerates the links of the slots, TC1B keeps them as stored."
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_notes",
+   "name": "TC-1 notes file (.tcn)",
+   "radio": "TC-1",
+   "embeds": "tc_image",
+   "doc": "Made up: a header with its own magic and the model code, the image verbatim, then a file-only table of notes keyed by slot (an entry count, then per entry the slot, the byte length and the text). The file grows and shrinks with the notes.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54434e54",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "a",
+     "size": 1742,
+     "variable": true,
+     "models": [
+      "TC1A",
+      "TC1D",
+      "TC1E",
+      "TC1F"
+     ],
+     "doc": "The size is the header and the image; the notes table follows."
     }
    ],
    "evidence": "E",
@@ -923,6 +984,55 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc_notes.header",
+   "format": "tc_notes",
+   "layouts": [
+    "a"
+   ],
+   "offset": 0,
+   "size": 8,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tc.notes_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_notes.image",
+   "format": "tc_notes",
+   "layouts": [
+    "a"
+   ],
+   "offset": 8,
+   "size": 1734,
+   "kind": "structure",
+   "name": "Embedded image",
+   "doc": "The tc_image bytes.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_notes.notes",
+   "format": "tc_notes",
+   "layouts": [
+    "a"
+   ],
+   "offset": 1742,
+   "size": 0,
+   "size_rule": "the rest of the file",
+   "kind": "unknown",
+   "name": "Notes",
+   "doc": "The file-only table of notes (attribute tc.note); decoded by the attribute declaration.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "records": [
@@ -1056,6 +1166,15 @@
    "key": "tc.lk_trailer",
    "name": "Linked trailer",
    "size": 2,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.notes_header",
+   "name": "Notes header",
+   "size": 8,
    "evidence": "E",
    "source": [
     "capture"
@@ -1885,6 +2004,32 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc.notes_header.magic",
+   "record": "tc.notes_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.notes_header.model",
+   "record": "tc.notes_header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "tables": [
@@ -1925,6 +2070,26 @@
    "on_delete": "drop",
    "on_move": "follow",
    "doc": "Slots the scan skips.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "attributes": [
+  {
+   "key": "tc.note",
+   "format": "tc_notes",
+   "region": "tc_notes.notes",
+   "table": "tc.channels",
+   "doc_key": "notes",
+   "column": "note",
+   "count_type": "u8",
+   "slot_type": "u8",
+   "length_type": "u8",
+   "encoding": "utf8",
+   "max_bytes": 40,
+   "doc": "A free text per channel slot, kept only in the notes file (made up).",
    "evidence": "E",
    "source": [
     "capture"

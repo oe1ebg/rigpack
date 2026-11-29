@@ -1,0 +1,9 @@
+{
+ "base": "named_dup",
+ "case": "named_dup",
+ "findings": [],
+ "format": "tp_named",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

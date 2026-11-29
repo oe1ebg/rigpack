@@ -19,6 +19,7 @@ fn section(record: &str) -> &'static str {
         "tc.settings" => "settings",
         "tc.container_header" | "tc.container_info" => "container",
         "tc.lk_header" => "header",
+        "tc.notes_header" => "notes_header",
         "tc.lk_words" => "words",
         "tc.lk_block" => "block",
         "tc.lk_slot" => "slots",

@@ -20,6 +20,12 @@
    "hits": [
     {
      "dictionary": "toyclone/fields",
+     "doc": "A free text per channel slot, kept only in the notes file (made up).",
+     "key": "tc.note",
+     "section": "attributes"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "Slot is skipped by the scan. Most significant bit first.",
      "key": "tc.bitmaps.skip",
      "section": "fields"
@@ -110,6 +116,12 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "Made up: a header with its own magic and the model code, the image verbatim, then a file-only table of notes keyed by slot (an entry count, then per entry the slot, the byte length and the text). The file grows and shrinks with the notes.",
+     "key": "tc_notes",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "Slots of the scan list.",
      "key": "tc.scan_list",
      "section": "references"
@@ -178,6 +190,18 @@
      "dictionary": "toyclone/fields",
      "doc": "The first 2 characters of each slot label.",
      "key": "tc_linked.tags",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The tc_image bytes.",
+     "key": "tc_notes.image",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "The file-only table of notes (attribute tc.note); decoded by the attribute declaration.",
+     "key": "tc_notes.notes",
      "section": "regions"
     },
     {
@@ -535,8 +559,8 @@
      "section": "rules"
     }
    ],
-   "shown": 86,
-   "total": 86
+   "shown": 90,
+   "total": 90
   }
  },
  "name": "search_limit_clamp",

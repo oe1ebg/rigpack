@@ -309,6 +309,44 @@ def image_doc(im, data, fmt, container=None, stream_hex=None):
     return plain, lossless, {'radio': RADIO, 'source': doc['source'], 'secrets': secrets}
 
 
+NAMED_GROUPS = 4
+NAMED_MEMBERS = 5
+NAMED_NONE = 255   # the member's group value that means "no group"
+NAMED_FIXTURES = {   # name -> (model, pin, group names, members as (name, group position))
+    'named_a': ('TP1A', 2468, ['Alpha', 'Bravo', 'Chuck', 'Delta'],
+                [('Anna', 0), ('Bert', 2), ('Cora', NAMED_NONE), ('Dirk', 1), ('Emil', 3)]),
+    'named_dup': ('TP1B', 1357, ['Mike', 'Mike', 'Oscar', 'Papa'],
+                  [('Fritz', 0), ('Gerda', 1), ('Hans', 2), ('Inge', NAMED_NONE), ('Jan', 1)]),
+}
+
+
+def text6(text):
+    """A 6-byte ASCII name padded with spaces."""
+    b = text.encode('ascii')
+    assert len(b) <= 6
+    return b + b' ' * (6 - len(b))
+
+
+def named_bytes(model, pin, groups, members):
+    """A named file (.tpn): TPNM, the model code, a 4-digit BCD pin, four groups (a name each), five members (a name and
+    a group position)."""
+    assert len(groups) == NAMED_GROUPS and len(members) == NAMED_MEMBERS
+    out = b'TPNM' + model.encode('ascii') + bytes.fromhex('%04d' % pin) + b''.join(text6(g) for g in groups)
+    return out + b''.join(text6(n) + bytes([g]) for n, g in members)
+
+
+def named_docs(data, model, pin, groups, members):
+    """(plain, lossless, secrets) of a named file: each member's group is {index, name}; the name is null for no group."""
+    doc = {'radio': RADIO, 'pack': PACK, 'layout': 'main',
+           'source': {'format': 'tp_named', 'file': {'size': len(data), 'sha256': sha(data)}},
+           'header': {'magic': 'TPNM', 'model': model, 'pin': {'redacted': True}},
+           'groups': [{'index': i, 'name': g} for i, g in enumerate(groups)],
+           'members': [{'index': i, 'name': n,
+                        'group': {'index': g, 'name': groups[g] if g != NAMED_NONE else None}}
+                       for i, (n, g) in enumerate(members)]}
+    return doc, json.loads(json.dumps(doc)), {'radio': RADIO, 'source': doc['source'], 'secrets': {'header.pin': pin}}
+
+
 def fixture_images():
     basic_channels = [
         chan(446006, 'Home', 1, 2, 30), chan(145500, 'Rel', 0, 1, 0), chan(433500, 'Tür1', 7, 3, 500),
@@ -732,6 +770,12 @@ def build_fixtures():
         head = {'magic': 'TPKS', 'unit': unit, 'mode': mode}
         put_fixture(name, '.tps', blob, image_doc(im, blob, 'tp_sealed', head),
                     detect_doc(blob, 'tp_sealed', None), findings_doc(name, 'tp_sealed', name, 'none', []))
+
+    # the named files (F34): a member's group is a reference by name; two groups of one file share a name
+    for name, (model, pin, groups, members) in NAMED_FIXTURES.items():
+        blob = named_bytes(model, pin, groups, members)
+        put_fixture(name, '.tpn', blob, named_docs(blob, model, pin, groups, members),
+                    detect_doc(blob, 'tp_named', model), findings_doc(name, 'tp_named', name, 'none', []))
 
     # ---- check mutants
     def mutant(case, ext, fmt, base, blob, mutation, found):

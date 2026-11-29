@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::attributes::AttributeDef;
 use crate::error::{Error, Result};
 use crate::schema;
 use crate::tables::{DerivedDef, Identity, RefDef, TableDef};
@@ -583,6 +584,8 @@ struct FieldsFile {
     references: Vec<RefDef>,
     #[serde(default)]
     derived: Vec<DerivedDef>,
+    #[serde(default)]
+    attributes: Vec<AttributeDef>,
 }
 
 // ---------------------------------------------------------------------------------------------- conversion.json
@@ -811,6 +814,8 @@ pub struct Spec {
     pub references: Vec<RefDef>,
     /// Values an edit recomputes.
     pub derived: Vec<DerivedDef>,
+    /// File-only attribute tables of slot tables (schema 0.1.11).
+    pub attributes: Vec<AttributeDef>,
     pub enums: Vec<Enum>,
     pub undecoded: Vec<UndecodedRange>,
     pub check_codes: Vec<CheckCode>,
@@ -838,6 +843,25 @@ pub struct Spec {
 
 /// Before the schema check: an empty `ranges` list or a size-0 range is refused here so that the error names the
 /// region and the offset, as every other `volatile` refusal does. Shapes this does not recognise go on to the schema.
+fn precheck_attributes(fields: &Value) -> Result<()> {
+    for a in fields
+        .get("attributes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(key), Some(0)) = (
+            a.get("key").and_then(Value::as_str),
+            a.get("max_bytes").and_then(Value::as_u64),
+        ) {
+            return Err(Error::Spec(format!(
+                "attribute {key}: max_bytes is below 1"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn precheck_volatile(fields: &Value) -> Result<()> {
     let Some(regions) = fields.get("regions").and_then(Value::as_array) else {
         return Ok(());
@@ -955,6 +979,7 @@ impl Spec {
             let Some(v) = raw.get(file) else { continue };
             if *file == "fields.json" {
                 precheck_volatile(v)?;
+                precheck_attributes(v)?;
             }
             schema::validate(schema_name, v, file)?;
             let declared = v["schema_version"].as_str().unwrap_or_default();
@@ -1055,6 +1080,7 @@ impl Spec {
             tables: f.tables,
             references: f.references,
             derived: f.derived,
+            attributes: f.attributes,
             enums: e.enums,
             undecoded: u.ranges,
             check_codes: c.codes,
@@ -1078,6 +1104,7 @@ impl Spec {
         spec.build_plans()?;
         spec.check_tiling()?;
         spec.check_edit_rules()?;
+        spec.check_attributes()?;
         spec.check_container_items()?;
         Ok(spec)
     }

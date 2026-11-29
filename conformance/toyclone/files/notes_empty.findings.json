@@ -1,0 +1,9 @@
+{
+ "base": "notes_empty",
+ "case": "notes_empty",
+ "findings": [],
+ "format": "tc_notes",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

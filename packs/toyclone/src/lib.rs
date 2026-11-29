@@ -28,6 +28,7 @@ pub mod fake_radio;
 mod formats;
 pub mod gate;
 pub mod image;
+pub mod notes_file;
 pub mod proto;
 mod rules;
 
@@ -37,6 +38,7 @@ pub use formats::{
     TcBannerRule, TcContainer, TcImage, TcLinked, TcLinkedCopy, TcLinks, BANNER, CONTAINER,
     CONTAINER_STATE_AT, IMAGE, LINKED, STATE_RADIO_READ,
 };
+pub use notes_file::{TcNotes, NOTES, NOTES_ATTRIBUTE};
 pub use rules::{TcAccounting, TcBitmap, TcChecksum, TcCopy, TcLoadLength};
 
 /// The id of the pack.
@@ -66,7 +68,7 @@ pub fn toyclone_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 1] = [&TcDigits];
-static FORMATS: [&dyn Format; 4] = [&TcImage, &TcContainer, &TcBanner, &TcLinked];
+static FORMATS: [&dyn Format; 5] = [&TcImage, &TcContainer, &TcBanner, &TcLinked, &TcNotes];
 static RULES: [&dyn CheckRule; 8] = [
     &TcAccounting,
     &TcCopy,
@@ -115,6 +117,8 @@ impl Pack for ToyClone {
     }
 }
 
+#[cfg(test)]
+mod notes_tests;
 #[cfg(test)]
 mod tests;
 

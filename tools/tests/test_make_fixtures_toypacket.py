@@ -703,3 +703,24 @@ def test_the_request_driven_images_carry_the_made_up_firmware_and_the_files_are_
              for d in [json.loads(v)] if d.get('driver')}
     assert not any(normal[8:16] == fw for fw in (b'1.01     ',)), 'no existing image has this firmware'
     assert 'toypacket/request_write/radio_rq_edit.tpimg' not in other
+
+
+def test_the_named_files_hold_groups_members_and_a_reference_by_position(files):
+    """F34: TPNM, the model, the pin, four groups, five members; the document shows {index, name}."""
+    for name, (model, pin, groups, members) in tp.NAMED_FIXTURES.items():
+        data = files['toypacket/files/%s.tpn' % name]
+        assert len(data) == 69 and data[:8] == b'TPNM' + model.encode() and data[8:10] == bytes.fromhex('%04d' % pin)
+        assert data[10:34] == b''.join(tp.text6(g) for g in groups)
+        for i, (member, group) in enumerate(members):
+            assert data[34 + 7 * i:34 + 7 * i + 7] == tp.text6(member) + bytes([group])
+        plain = json.loads(files['toypacket/files/%s.plain.json' % name])
+        for m, (_, group) in zip(plain['members'], members):
+            assert m['group']['index'] == group
+            assert m['group']['name'] == (None if group == tp.NAMED_NONE else groups[group])
+        assert plain['header']['pin'] == {'redacted': True}
+        assert json.loads(files['toypacket/files/%s.secrets.json' % name])['secrets'] == {'header.pin': pin}
+    # one file has distinct names and a member without a group; the other has two groups with one name
+    assert len(set(tp.NAMED_FIXTURES['named_a'][2])) == 4 and tp.NAMED_NONE in [g for _, g in tp.NAMED_FIXTURES['named_a'][3]]
+    dup = tp.NAMED_FIXTURES['named_dup'][2]
+    assert len(set(dup)) < len(dup)
+    assert {g for _, g in tp.NAMED_FIXTURES['named_dup'][3]} >= {0, 1}

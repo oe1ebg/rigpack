@@ -4,14 +4,14 @@ use serde_json::{json, Value};
 
 use crate::{Error, Spec};
 
-fn marks(mut v: Value) -> Value {
+pub(crate) fn marks(mut v: Value) -> Value {
     v["evidence"] = json!("E");
     v["source"] = json!(["capture"]);
     v
 }
 
 /// The dictionaries of the made-up radio, as JSON values (so that a test can change them).
-fn demo() -> Vec<(&'static str, Value)> {
+pub(crate) fn demo() -> Vec<(&'static str, Value)> {
     let fields = json!({
         "schema_version": "0.1.0",
         "spec_version": "1.0.0",
@@ -66,11 +66,11 @@ fn leak(files: Vec<(&'static str, Value)>) -> &'static [(&'static str, &'static 
     Box::leak(v.into_boxed_slice())
 }
 
-fn build(files: Vec<(&'static str, Value)>) -> crate::Result<Spec> {
+pub(crate) fn build(files: Vec<(&'static str, Value)>) -> crate::Result<Spec> {
     Spec::new(leak(files))
 }
 
-fn with(
+pub(crate) fn with(
     mut files: Vec<(&'static str, Value)>,
     file: &str,
     f: impl FnOnce(&mut Value),
@@ -80,7 +80,7 @@ fn with(
     files
 }
 
-fn err(r: crate::Result<Spec>) -> String {
+pub(crate) fn err(r: crate::Result<Spec>) -> String {
     match r {
         Ok(_) => panic!("the spec was accepted"),
         Err(e) => {
