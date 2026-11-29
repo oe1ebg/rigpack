@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.10'
+    assert versions['fields.schema.json']['version'] == '0.1.11'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -756,3 +756,47 @@ def test_the_copy_authority_transform_link_and_text_copy_declarations_follow_the
         edited = make_tree(tmp_path / ('t%d' % id(edit)))
         edit_dictionary(edited, 'fields.json', edit)
         assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited))
+
+
+def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_path):
+    """Schema 0.1.11: the dictionaries of toyclone and toypacket use both declarations and pass; an unknown property, an
+    encoding outside ascii and utf8, a name_field that is not a key and a missing required property fail. The region
+    kinds stay five."""
+    def make_tree(dest):
+        shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
+        shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
+        for pack in ('toyclone', 'toypacket'):
+            shutil.copytree(ROOT / 'packs' / pack, dest / 'packs' / pack, ignore=shutil.ignore_patterns('target', 'tests'))
+        shutil.copytree(ROOT / 'conformance', dest / 'conformance')
+        return dest
+
+    tree = make_tree(tmp_path / 'ok')
+    assert problems_of(tree) == []
+    clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
+    packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
+    assert clone['schema_version'] == packet['schema_version'] == '0.1.11'
+    assert clone['attributes'][0]['encoding'] == 'utf8'
+    assert any('name_field' in r for r in packet['references'])
+    schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
+    assert len(schema['$defs']['region']['properties']['kind']['enum']) == 5
+
+    def attribute(name, value):
+        def edit(doc):
+            doc['attributes'][0][name] = value
+        return edit
+
+    def name_field(doc):
+        next(r for r in doc['references'] if 'name_field' in r)['name_field'] = 7
+
+    def without(doc):
+        del doc['attributes'][0]['max_bytes']
+
+    cases = [('toyclone', attribute('encoding', 'latin1')), ('toyclone', attribute('bogus', 1)),
+             ('toyclone', without), ('toypacket', name_field)]
+    for i, (pack, edit) in enumerate(cases):
+        edited = make_tree(tmp_path / ('t%d' % i))
+        path = edited / 'packs' / pack / 'spec' / 'fields.json'
+        doc = load(path)
+        edit(doc)
+        path.write_text(json.dumps(doc, indent=1) + '\n', encoding='utf-8')
+        assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i

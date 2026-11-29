@@ -8,6 +8,7 @@
 //!   run time (ADR 0003, ADR 0008).
 //! * [`error`]: errors that carry offset and region name.
 
+pub mod attributes;
 pub mod container;
 pub mod error;
 pub mod schema;
@@ -23,10 +24,13 @@ pub use spec::{
     Spec, TextCopy, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile, VolatileRange,
 };
 
+pub use attributes::AttributeDef;
 pub use tables::{
     ClassDef, DerivedDef, DerivedKind, FieldPath, Identity, OnDelete, OnMove, RefDef, SortDef,
     TableDef,
 };
 
 #[cfg(test)]
-mod tests;
+mod attribute_tests;
+#[cfg(test)]
+pub(crate) mod tests;

@@ -1,0 +1,79 @@
+{
+ "groups": [
+  {
+   "index": 0,
+   "name": "Mike"
+  },
+  {
+   "index": 1,
+   "name": "Mike"
+  },
+  {
+   "index": 2,
+   "name": "Oscar"
+  },
+  {
+   "index": 3,
+   "name": "Papa"
+  }
+ ],
+ "header": {
+  "magic": "TPNM",
+  "model": "TP1B",
+  "pin": {
+   "redacted": true
+  }
+ },
+ "layout": "main",
+ "members": [
+  {
+   "group": {
+    "index": 0,
+    "name": "Mike"
+   },
+   "index": 0,
+   "name": "Fritz"
+  },
+  {
+   "group": {
+    "index": 1,
+    "name": "Mike"
+   },
+   "index": 1,
+   "name": "Gerda"
+  },
+  {
+   "group": {
+    "index": 2,
+    "name": "Oscar"
+   },
+   "index": 2,
+   "name": "Hans"
+  },
+  {
+   "group": {
+    "index": 255,
+    "name": null
+   },
+   "index": 3,
+   "name": "Inge"
+  },
+  {
+   "group": {
+    "index": 1,
+    "name": "Mike"
+   },
+   "index": 4,
+   "name": "Jan"
+  }
+ ],
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "source": {
+  "file": {
+   "sha256": "819cb0ecd41339a7b4acab17393e81a7b13cc63e336352a29a619d1137f4170c",
+   "size": 69
+  },
+  "format": "tp_named"
+ }
+}

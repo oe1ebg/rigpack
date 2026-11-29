@@ -1,0 +1,21 @@
+{
+ "base": "files/notes_basic.tcn",
+ "call": {
+  "fn": "channels_set",
+  "list": "tc.channels",
+  "slot": 3,
+  "values": {
+   "note": ""
+  }
+ },
+ "covers": [
+  "note-clear"
+ ],
+ "description": "An empty note removes the entry of slot 3, so the file shrinks; the image stays.",
+ "name": "note_clear",
+ "outcome": {
+  "file": "note_clear.tcn",
+  "kind": "bytes"
+ },
+ "schema_version": "0.1.0"
+}

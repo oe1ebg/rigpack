@@ -30,7 +30,7 @@ pub const LINKED: &str = "tc_linked";
 const LINKED_MAGIC: &[u8] = b"TCLK";
 /// Offset of the model code in the linked file.
 pub const LINKED_MODEL_AT: usize = 4;
-const IMAGE_MAGIC: &[u8] = b"TCIM";
+pub(crate) const IMAGE_MAGIC: &[u8] = b"TCIM";
 const BANNER_MAGIC: &[u8] = b"TCBN";
 /// Offset of the model code in the banner file (inside the embedded image).
 pub const BANNER_MODEL_AT: usize = 18;
@@ -46,7 +46,7 @@ pub const CONTAINER_STATE_AT: usize = 24;
 pub const STATE_RADIO_READ: u8 = 1;
 
 /// The printable-ASCII model code at `at`, if the bytes hold one.
-fn model_at(bytes: &[u8], at: usize) -> Option<&str> {
+pub(crate) fn model_at(bytes: &[u8], at: usize) -> Option<&str> {
     let s = bytes.get(at..at + 4)?;
     if s.iter().all(|b| (0x21..0x7F).contains(b)) {
         std::str::from_utf8(s).ok()
@@ -85,6 +85,7 @@ pub fn layout_of(spec: &Spec, format: &str, bytes: &[u8]) -> Option<String> {
         IMAGE => (IMAGE_MAGIC, IMAGE_MODEL_AT),
         BANNER => (BANNER_MAGIC, BANNER_MODEL_AT),
         LINKED => (LINKED_MAGIC, LINKED_MODEL_AT),
+        crate::notes_file::NOTES => (b"TCNT".as_slice(), crate::notes_file::NOTES_MODEL_AT),
         _ => (CONTAINER_MAGIC, CONTAINER_MODEL_AT),
     };
     if !bytes.starts_with(magic) {
@@ -107,7 +108,7 @@ fn detect_in(format: &str, magic: &[u8], at: usize, bytes: &[u8]) -> Option<Dete
 }
 
 /// The parse result of a part: the envelope and the sections of the part.
-fn parsed_part(d: Detected, bytes: &[u8], part: Part) -> Parsed {
+pub(crate) fn parsed_part(d: Detected, bytes: &[u8], part: Part) -> Parsed {
     let mut extra = part.extra;
     if !part.unknown.is_empty() {
         extra.push(("unknown_hex".into(), Value::Array(part.unknown)));
@@ -115,13 +116,13 @@ fn parsed_part(d: Detected, bytes: &[u8], part: Part) -> Parsed {
     decoded_parse(d, bytes, PACK_ID, part.doc, extra, part.secrets)
 }
 
-fn layout_name(doc: &Value) -> Result<&str> {
+pub(crate) fn layout_name(doc: &Value) -> Result<&str> {
     doc.get("layout")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::Document("the document has no layout".into()))
 }
 
-fn layout_size(spec: &Spec, format: &str, layout: &str) -> Result<usize> {
+pub(crate) fn layout_size(spec: &Spec, format: &str, layout: &str) -> Result<usize> {
     spec.format(format)
         .and_then(|f| f.layout(layout))
         .map(|l| l.size)

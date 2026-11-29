@@ -30,7 +30,7 @@ fn root() -> PathBuf {
 }
 
 /// The extensions of toyclone's byte files.
-const EXTS: &[&str] = &["tcimg", "tcx", "tcb", "tcl"];
+const EXTS: &[&str] = &["tcimg", "tcx", "tcb", "tcl", "tcn"];
 
 /// Every generic conformance check over `conformance/toyclone/`, through the shared runner.
 #[test]
@@ -113,6 +113,44 @@ fn the_banner_crc_and_the_scaled_values_hold_over_the_banner_fixtures() {
     let l = KIT.parse(&bad).unwrap_err();
     let l = l.location().unwrap();
     assert_eq!((l.offset, l.region.as_str()), (4, "tc_banner.banner"));
+}
+
+/// F31: the notes fixtures (several notes, a non-ASCII one, an empty table) hold the embedded image unchanged, the same
+/// channels and settings as the image, a table that ends the file, and the size that follows the notes.
+#[test]
+fn the_notes_fixtures_hold_the_embedded_image_the_image_document_and_the_table_size() {
+    let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.files >= 10 && s.documents > 0, "{s:?}");
+    let files = root().join("files");
+    let image = fs::read(files.join("image_a_basic.tcimg")).unwrap();
+    let base = fs::read(files.join("notes_basic.tcn")).unwrap();
+    assert_eq!(
+        &base[8..8 + image.len()],
+        image.as_slice(),
+        "the embedded image is unchanged"
+    );
+    let notes = export(&KIT.parse(&base).unwrap(), ExportMode::Plain);
+    let plain = export(&KIT.parse(&image).unwrap(), ExportMode::Plain);
+    for k in ["channels", "settings", "slots"] {
+        assert_eq!(notes[k], plain[k], "{k}");
+    }
+    // the table is the count and the entries, to the end of the file
+    let entries = notes["notes"].as_array().unwrap();
+    let table: usize = 1 + entries
+        .iter()
+        .map(|e| 2 + e["value"].as_str().unwrap().len())
+        .sum::<usize>();
+    assert_eq!(base.len(), 8 + image.len() + table);
+    // the non-ASCII note: the byte length differs from the character count
+    let utf8 = export(
+        &KIT.parse(&fs::read(files.join("notes_utf8.tcn")).unwrap())
+            .unwrap(),
+        ExportMode::Plain,
+    );
+    let text = utf8["notes"][0]["value"].as_str().unwrap();
+    assert!(text.len() > text.chars().count());
+    let empty = fs::read(files.join("notes_empty.tcn")).unwrap();
+    assert_eq!(empty.last(), Some(&0), "an empty table is the zero count");
 }
 
 /// WP2 (capability rows F32 and F35): the linked fixtures. The shared runner counts them, a plain import of the file

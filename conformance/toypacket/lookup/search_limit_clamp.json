@@ -146,6 +146,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "Made up: a header with its own magic, the model code and a secret pin, a fixed table of four groups (a text name each) and five members (a text name and a group named by position). The member's group reference is declared with a name_field.",
+     "key": "tp_named",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The size in a file may differ; only the fields that fit are decoded.",
      "key": "tp.channel",
      "section": "records"
@@ -427,8 +433,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 68,
-   "total": 68
+   "shown": 69,
+   "total": 69
   }
  },
  "name": "search_limit_clamp",

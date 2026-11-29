@@ -11,9 +11,10 @@
 
 use serde_json::Value;
 
-use rigpack_spec::{Error, Result};
+use rigpack_spec::{Error, Result, Spec};
 
 use crate::document::{Document, ExportMode, ExportOptions, ImportOptions, Parsed};
+use crate::names;
 use crate::notes::Note;
 use crate::pack::Kit;
 use crate::secrets::{self, SecretsSource};
@@ -106,12 +107,24 @@ fn check_same(template: &Parsed, doc: &Value) -> Result<()> {
 }
 
 /// The merged document of a template and a document, with the secrets of the template put back.
-pub(crate) fn merged_document(template: &Parsed, doc: &Document) -> Result<Value> {
+pub(crate) fn merged_document(spec: &Spec, template: &Parsed, doc: &Document) -> Result<Value> {
     check_same(template, doc)?;
     let mut merged = template.export(ExportOptions {
         mode: ExportMode::Lossless,
     })?;
+    // a reference by name is a stored value in the base, so that the document's form (an index, a name or both) wins
+    names::resolve(spec, &mut merged)?;
     merge_value(&mut merged, doc);
+    // a file-only attribute table of the document replaces the template's: its entries are not merged by position
+    for a in spec
+        .attributes
+        .iter()
+        .filter(|a| a.format == template.detected().format)
+    {
+        if let (Some(v), Some(m)) = (doc.get(&a.doc_key), merged.as_object_mut()) {
+            m.insert(a.doc_key.clone(), v.clone());
+        }
+    }
     secrets::fill(&mut merged, &SecretsSource::Original(template.secrets()))?;
     Ok(merged)
 }
@@ -126,8 +139,8 @@ impl Kit {
         template: &Parsed,
         doc: &Document,
     ) -> Result<(Vec<u8>, Vec<Note>)> {
-        let (_, f) = self.format_of(template)?;
-        let merged = merged_document(template, doc)?;
+        let (p, f) = self.format_of(template)?;
+        let merged = merged_document(p.spec(), template, doc)?;
         let bytes = f.import(&merged, &ImportOptions::default())?;
         Ok((bytes, Vec::new()))
     }

@@ -474,6 +474,34 @@ def expected_for_banner(im, trim, hold):
     return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
 
 
+NOTES_HDR = 8            # notes file: TCNT, the model code; then the image, then the notes table
+
+
+def notes_bytes(im, notes):
+    """A notes file (.tcn): header, the image verbatim, then the notes table: an entry count, then per entry the slot,
+    the byte length and the UTF-8 text. `notes` is a list of (slot, text) in file order."""
+    out = b'TCNT' + im['model'].encode('ascii') + image_bytes(im) + bytes([len(notes)])
+    for slot, text in notes:
+        t = text.encode('utf-8')
+        out += bytes([slot, len(t)]) + t
+    return out
+
+
+def expected_for_notes(im, notes):
+    data = notes_bytes(im, notes)
+    doc, extras, entries, secrets = image_doc(im, NOTES_HDR, 'tc_notes', data)
+    doc['notes_header'] = {'magic': 'TCNT', 'model': im['model']}
+    doc['notes'] = [{'slot': s, 'value': t} for s, t in notes]
+    return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
+
+
+NOTES_FIXTURES = {   # name -> (image name, notes in file order): several, a non-ASCII one and an empty table
+    'notes_basic': ('image_a_basic', [(3, 'Hilltop relay'), (1, 'Net 20:00'), (40, 'Summit')]),
+    'notes_utf8': ('image_a_basic', [(2, 'Zürich Café ☕')]),
+    'notes_empty': ('image_a_empty', []),
+}
+
+
 def secrets_doc(doc, secrets):
     return {'radio': RADIO, 'source': doc['source'], 'secrets': secrets}
 
@@ -1800,6 +1828,25 @@ def api_edit_cases(images):
          {'fn': 'channels_set', 'list': 'tc.channels', 'slot': SLOTS,
           'values': {'name': 'Added 3', 'rx_hz': 145700000}}, None, base_name='image_a_full',
          findings=[{'code': 'table-full', 'severity': 'error', 'offset': OFF_CH, 'region': 'tc_image.channels'}])
+    # file-only notes (F31): a note set that grows the file, a note clear that shrinks it, a note changed in place
+    def notes_case(name, text, call, notes):
+        data = notes_bytes(images['image_a_basic'], notes)
+        out['toyclone/api_edits/%s.tcn' % name] = data
+        d = {'name': name, 'description': text, 'base': 'files/notes_basic.tcn', 'call': call,
+             'covers': ['note-set' if name != 'note_clear' else 'note-clear'],
+             'outcome': {'kind': 'bytes', 'file': '%s.tcn' % name}, 'schema_version': SCHEMA_VERSION}
+        out['toyclone/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                     + '\n').encode('utf-8')
+
+    notes_case('note_set_grow', 'Slot 5 has no note: setting one adds an entry, so the file grows; the image stays.',
+               {'fn': 'channels_set', 'list': 'tc.channels', 'slot': 5, 'values': {'note': 'Nets on the 40 m band'}},
+               [(3, 'Hilltop relay'), (1, 'Net 20:00'), (5, 'Nets on the 40 m band'), (40, 'Summit')])
+    notes_case('note_clear', 'An empty note removes the entry of slot 3, so the file shrinks; the image stays.',
+               {'fn': 'channels_set', 'list': 'tc.channels', 'slot': 3, 'values': {'note': ''}},
+               [(1, 'Net 20:00'), (40, 'Summit')])
+    notes_case('note_set_change', 'A new text for slot 1 changes the file by the difference in byte length.',
+               {'fn': 'channels_set', 'list': 'tc.channels', 'slot': 1, 'values': {'note': 'Net 20:00 (Sundays)'}},
+               [(3, 'Hilltop relay'), (1, 'Net 20:00 (Sundays)'), (40, 'Summit')])
     return out
 
 
@@ -2082,6 +2129,13 @@ def build_fixtures():
         data, plain, lossless, sec = expected_for_container(im, version, tool, blob, name, *CONTAINER_INFO[name])
         put_fixture(name, '.tcx', data, plain, lossless, sec, detect_doc(data, 'tc_container', im['layout'], im['model']),
                     findings_doc(name, 'tc_container', name, 'none', []))
+
+    # the notes files (F31): a file-only table of notes behind the image; the file grows and shrinks with the notes
+    for name, (image_name, notes) in NOTES_FIXTURES.items():
+        im = images[image_name]
+        data, plain, lossless, sec = expected_for_notes(im, notes)
+        put_fixture(name, '.tcn', data, plain, lossless, sec, detect_doc(data, 'tc_notes', im['layout'], im['model']),
+                    findings_doc(name, 'tc_notes', name, 'none', []))
 
     # the banner files (F30, F36): a negative odd half step with a zero-special value at raw 0, and a positive even
     # half step with a zero-special value at a non-zero raw value

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.10",
+  "x-schema-version": "0.1.11",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -56,6 +56,13 @@
         "$ref": "#/$defs/table"
       },
       "description": "Tables whose entries an edit may add, delete or move (ADR 0016)."
+    },
+    "attributes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/attribute"
+      },
+      "description": "File-only values per slot of a slot table: a variable-length table at the end of a container format (schema 0.1.11)."
     },
     "references": {
       "type": "array",
@@ -1060,12 +1067,93 @@
         "fallback": {
           "type": "integer"
         },
+        "name_field": {
+          "allOf": [
+            {
+              "$ref": "common.schema.json#/$defs/key"
+            }
+          ],
+          "description": "Key of the text field of the target table's record that names an entry (schema 0.1.11): a reference with a name_field exports as {index, name} and imports by index or by name."
+        },
         "on_move": {
           "enum": [
             "follow",
             "stay"
           ],
           "default": "follow"
+        }
+      }
+    },
+    "attribute": {
+      "allOf": [
+        {
+          "$ref": "common.schema.json#/$defs/marked"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "format",
+        "region",
+        "table",
+        "doc_key",
+        "column",
+        "count_type",
+        "slot_type",
+        "length_type",
+        "encoding",
+        "max_bytes"
+      ],
+      "properties": {
+        "evidence": true,
+        "source": true,
+        "doc": true,
+        "key": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "format": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "region": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "The variable-size region at the end of the file that holds the table."
+        },
+        "table": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "A slot table of the dictionary."
+        },
+        "doc_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The document section: a list of {slot, value} in the order the file stores them."
+        },
+        "column": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The entry key in the edit API."
+        },
+        "count_type": {
+          "type": "string",
+          "description": "Integer type name of the entry count."
+        },
+        "slot_type": {
+          "type": "string",
+          "description": "Integer type name of the slot of an entry."
+        },
+        "length_type": {
+          "type": "string",
+          "description": "Integer type name of the byte length of a value."
+        },
+        "encoding": {
+          "enum": [
+            "ascii",
+            "utf8"
+          ]
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },

@@ -20,8 +20,9 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use rigpack_spec::{Error, Field, Identity, RefDef, Result, Spec, TableDef};
+use rigpack_spec::{AttributeDef, Error, Field, Identity, RefDef, Result, Spec, TableDef};
 
+use crate::attributes;
 use crate::check::{codes, Finding, Severity};
 use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
 use crate::edit::{Edit, EditOutcome, Engine, Locator};
@@ -456,8 +457,9 @@ fn rebuild(kit: &Kit, parsed: &Parsed, doc: &Document, what: &str) -> Result<Vec
 /// Recompute the derived values of an edited document and build it.
 fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) -> Result<Outcome> {
     let loc = kit.locator(parsed)?;
-    let mut engine = Engine::new(spec, doc, &loc);
+    let mut engine = Engine::new(spec, crate::names::stripped(spec, &doc)?, &loc);
     engine.recompute()?;
+    crate::names::annotate(spec, &mut engine.doc)?;
     let bytes = rebuild(kit, parsed, &engine.doc, what)?;
     Ok(Outcome::done(engine.doc, bytes))
 }
@@ -467,6 +469,69 @@ fn from_edit(outcome: EditOutcome) -> Outcome {
         EditOutcome::Applied(a) => Outcome::done(a.document, a.bytes),
         EditOutcome::Refused(f) => Outcome::refused(f),
     }
+}
+
+// ---------------------------------------------------------------------------------------------- file-only columns
+
+/// The file-only attributes of the format of `parsed` that belong to the table `t`: extra columns of its entries.
+fn attributes_of<'a>(spec: &'a Spec, parsed: &Parsed, t: &TableDef) -> Vec<&'a AttributeDef> {
+    let format = &parsed.detected().format;
+    spec.attributes
+        .iter()
+        .filter(|a| a.format == *format && a.table == t.key)
+        .collect()
+}
+
+fn attribute_info(a: &AttributeDef) -> FieldInfo {
+    FieldInfo {
+        key: a.column.clone(),
+        ty: "string".into(),
+        choices: None,
+        range: Some(serde_json::json!({"min": 0, "max": a.max_bytes})),
+        unit: None,
+        read_only: false,
+    }
+}
+
+/// Take the attribute columns out of `values`: for each, `Some(text)` sets it, `None` (an empty string or null) clears
+/// it. A value that is not a string, is too long or cannot be held by the encoding is an invalid request that names the
+/// column and holds no document value.
+fn take_attributes(
+    attrs: &[&AttributeDef],
+    values: &mut Map<String, Value>,
+) -> Result<Vec<(usize, Option<String>)>> {
+    let mut out = Vec::new();
+    for (i, a) in attrs.iter().enumerate() {
+        let Some(v) = values.remove(&a.column) else {
+            continue;
+        };
+        match v {
+            Value::Null => out.push((i, None)),
+            Value::String(s) if s.is_empty() => out.push((i, None)),
+            Value::String(s) => {
+                if s.len() > a.max_bytes {
+                    return Err(request(format!(
+                        "{}: the value is longer than {} bytes",
+                        a.column, a.max_bytes
+                    )));
+                }
+                if a.encoding == "ascii" && !s.is_ascii() {
+                    return Err(request(format!("{}: the value is not ascii", a.column)));
+                }
+                out.push((i, Some(s)));
+            }
+            _ => return Err(request(format!("{}: the value is not a string", a.column))),
+        }
+    }
+    Ok(out)
+}
+
+/// Build the file of `doc` again after file-only values changed, with the secrets of the original.
+fn rebuilt(kit: &Kit, parsed: &Parsed, outcome: &mut Outcome, what: &str) -> Result<()> {
+    if let Some(doc) = &outcome.document {
+        outcome.bytes = Some(rebuild(kit, parsed, doc, what)?);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------- the functions
@@ -540,12 +605,17 @@ pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGe
     let doc = parsed.export(ExportOptions::default())?;
     let all = entries(t, &doc)?;
     let derived = derived_fields(spec);
+    let attrs = attributes_of(spec, parsed, t);
     let out: Vec<Value> = live_entries(spec, t, &doc)?
         .into_iter()
         .map(|(i, key)| {
             let mut e = all[i].clone();
             if let Value::Object(m) = &mut e {
                 m.insert("slot".into(), key.into());
+                for a in &attrs {
+                    let v = attributes::get_value(a, &doc, key).unwrap_or_default();
+                    m.insert(a.column.clone(), v.into());
+                }
             }
             e
         })
@@ -557,6 +627,7 @@ pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGe
         columns: record_fields(spec, &t.record)
             .into_iter()
             .map(|f| field_info(spec, f, &derived))
+            .chain(attrs.iter().map(|a| attribute_info(a)))
             .collect(),
         entries: out,
     })
@@ -573,9 +644,13 @@ pub fn channels_set(
     let pack = pack_of(kit, parsed)?;
     let spec = pack.spec();
     let t = table_of(spec, list)?;
-    let values = values
+    let mut values = values
         .as_object()
-        .ok_or_else(|| request(format!("list {list}: the values are not an object")))?;
+        .ok_or_else(|| request(format!("list {list}: the values are not an object")))?
+        .clone();
+    let attrs = attributes_of(spec, parsed, t);
+    let notes = take_attributes(&attrs, &mut values)?;
+    let values = &values;
     let doc = parsed.export(ExportOptions::default())?;
     let all = entries(t, &doc)?;
     let live = live_entries(spec, t, &doc)?;
@@ -608,6 +683,13 @@ pub fn channels_set(
                 }
                 e.insert(k.clone(), v.clone());
             }
+        }
+        for (i, v) in &notes {
+            let a = attrs[*i];
+            if attributes::get_value(a, &next, slot) != v.as_deref() {
+                changed.push(a.column.clone());
+            }
+            attributes::set_value(a, &mut next, slot, v.as_deref());
         }
         let outcome = finish(kit, parsed, spec, next, &format!("list {list}"))?;
         return Ok(result(false, changed, outcome));
@@ -676,8 +758,8 @@ pub fn channels_set(
     if !found.is_empty() {
         return Ok(result(true, Vec::new(), Outcome::refused(found)));
     }
-    let changed: Vec<String> = entry.keys().cloned().collect();
-    let outcome = from_edit(kit.edit(
+    let mut changed: Vec<String> = entry.keys().cloned().collect();
+    let mut outcome = from_edit(kit.edit(
         parsed,
         &[Edit::Add {
             table: t.key.clone(),
@@ -685,6 +767,17 @@ pub fn channels_set(
             entry: Value::Object(entry),
         }],
     )?);
+    // the created entry carries its file-only values
+    if outcome.applied && notes.iter().any(|(_, v)| v.is_some()) {
+        if let Some(doc) = outcome.document.as_mut() {
+            for (i, v) in notes.iter().filter(|(_, v)| v.is_some()) {
+                let a = attrs[*i];
+                attributes::set_value(a, doc, slot, v.as_deref());
+                changed.push(a.column.clone());
+            }
+        }
+        rebuilt(kit, parsed, &mut outcome, &format!("list {list}"))?;
+    }
     Ok(result(true, changed, outcome))
 }
 
@@ -723,7 +816,19 @@ pub fn channels_delete(
             index,
         })
         .collect();
-    let outcome = from_edit(kit.edit(parsed, &edits)?);
+    let mut outcome = from_edit(kit.edit(parsed, &edits)?);
+    // a deleted slot loses its file-only values
+    let attrs = attributes_of(spec, parsed, t);
+    if outcome.applied && !attrs.is_empty() {
+        if let Some(doc) = outcome.document.as_mut() {
+            for a in &attrs {
+                for s in slots {
+                    attributes::set_value(a, doc, *s, None);
+                }
+            }
+        }
+        rebuilt(kit, parsed, &mut outcome, &format!("list {list}"))?;
+    }
     Ok(ChannelsDelete {
         list: list.into(),
         removed: if outcome.applied { slots.len() } else { 0 },
