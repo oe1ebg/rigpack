@@ -33,7 +33,7 @@ fn root() -> PathBuf {
 }
 
 /// The extensions of toypacket's byte files.
-const EXTS: &[&str] = &["tpimg", "tpc"];
+const EXTS: &[&str] = &["tpimg", "tpc", "tps"];
 
 /// Every generic conformance check over `conformance/toypacket/`, through the shared runner. toypacket has no
 /// normalisation cases; its own check rules report findings with a pack-specific code.
@@ -91,6 +91,49 @@ fn the_container_sum_includes_the_declared_suffix_over_the_container_fixtures() 
         seen += 1;
     }
     assert!(seen >= 2, "{seen} container fixtures");
+}
+
+/// WP1 (capability row F30): the stored header byte of every sealed fixture is the u8 wrapping sum of the declared
+/// header range (a fixed length, outside which the sum is stored), and the codec writes it: the shared runner checks
+/// parse -> build and export -> import -> build; this adds the fact of the row, an edit inside the range and a damaged
+/// sum.
+#[test]
+fn the_sealed_header_sum_is_the_u8_sum_of_the_declared_range_over_the_sealed_fixtures() {
+    let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);
+    assert!(s.files >= 5 && s.documents > 0 && s.mutants > 0, "{s:?}");
+    let decl = &tp_spec().format("tp_sealed").unwrap().checksums[0];
+    assert_eq!(
+        (decl.kind.as_str(), decl.length, decl.end),
+        ("sum8", Some(7), 0)
+    );
+    let mut seen = 0;
+    for (_, path) in fixtures(&root().join("files"), &["tps"]) {
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(
+            bytes[7],
+            bytes[..7].iter().fold(0u8, |a, &x| a.wrapping_add(x)),
+            "{path:?}"
+        );
+        let parsed = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{path:?}");
+        // an edit inside the range: the build writes the sum that verifies
+        let mut doc = export(&parsed, ExportMode::Lossless);
+        doc["container"]["mode"] = json!(9);
+        let edited = import_with(&KIT, &doc, SecretsSource::Original(parsed.secrets())).unwrap();
+        assert_eq!(edited[6], 9);
+        assert_eq!(
+            edited[7],
+            edited[..7].iter().fold(0u8, |a, &x| a.wrapping_add(x))
+        );
+        assert!(KIT.parse(&edited).is_ok());
+        seen += 1;
+    }
+    assert!(seen >= 2, "{seen} sealed fixtures");
+    // the damaged sum is a parse error at the stored byte, in the header region
+    let bad = fs::read(root().join("check/bad_sealed_sum.tps")).unwrap();
+    let e = KIT.parse(&bad).unwrap_err();
+    let l = e.location().unwrap();
+    assert_eq!((l.offset, l.region.as_str()), (7, "tp_sealed.header"));
 }
 
 /// No output but the secrets document holds the pin: not the documents (JSON or YAML), an error, the debug text of
@@ -280,6 +323,7 @@ fn the_regions_of_every_image_fixture_tile_the_file() {
         let bytes = fs::read(&path).unwrap();
         let image = match path.extension().and_then(|e| e.to_str()) {
             Some("tpc") => seal::unseal(tp_spec(), &bytes).unwrap().image,
+            Some("tps") => seal::unseal_image(tp_spec(), &bytes).unwrap().to_vec(),
             _ => bytes.clone(),
         };
         let mut at = 0;

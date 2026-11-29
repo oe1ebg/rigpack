@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.6",
+ "schema_version": "0.1.9",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -147,6 +147,64 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_sealed",
+   "name": "TP-1 sealed image (.tps)",
+   "radio": "TP-1",
+   "embeds": "tp_image",
+   "doc": "A plain 8-byte header with an 8-bit sum, then the image verbatim.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54504b53",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 8,
+     "variable": true
+    }
+   ],
+   "checksums": [
+    {
+     "key": "header_sum",
+     "kind": "sum8",
+     "field": "tp.sealed_header.sum",
+     "start": 0,
+     "length": 7,
+     "doc": "u8 wrapping sum of the first 7 header bytes (the magic, the unit and the mode). The sum is stored in the last header byte, outside the range.",
+     "evidence": "E",
+     "source": [
+      "capture"
+     ]
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "regions": [
@@ -194,6 +252,39 @@
    "kind": "unknown",
    "name": "Body",
    "doc": "The image, compressed and obfuscated.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_sealed.header",
+   "format": "tp_sealed",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 8,
+   "kind": "structure",
+   "name": "Sealed header",
+   "record": "tp.sealed_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_sealed.image",
+   "format": "tp_sealed",
+   "layouts": [
+    "main"
+   ],
+   "offset": 8,
+   "size": 0,
+   "size_rule": "the rest of the file",
+   "kind": "unknown",
+   "name": "Image",
+   "doc": "The tp_image bytes, verbatim.",
    "evidence": "E",
    "source": [
     "capture"
@@ -273,6 +364,15 @@
    "name": "Index",
    "size": 27,
    "doc": "One record: fixed channel slots, a home channel and list, and the frequency classes of the channels.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.sealed_header",
+   "name": "Sealed header",
+   "size": 8,
    "evidence": "E",
    "source": [
     "capture"
@@ -945,6 +1045,58 @@
    "kind": "decoded",
    "doc_key": "channel_total",
    "doc": "Derived: the number of channels.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.sealed_header.magic",
+   "record": "tp.sealed_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.sealed_header.unit",
+   "record": "tp.sealed_header",
+   "offset": 4,
+   "size": 2,
+   "type": "u16be",
+   "kind": "decoded",
+   "doc_key": "unit",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.sealed_header.mode",
+   "record": "tp.sealed_header",
+   "offset": 6,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "mode",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.sealed_header.sum",
+   "record": "tp.sealed_header",
+   "offset": 7,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc": "u8 sum of the first 7 header bytes (checksums, header_sum); derived on build.",
    "evidence": "E",
    "source": [
     "capture"

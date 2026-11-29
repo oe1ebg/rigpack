@@ -34,11 +34,11 @@ pub mod proto;
 mod rules;
 pub mod seal;
 
-pub use formats::{TpContainer, TpImage, IMAGE_MAGIC};
+pub use formats::{TpContainer, TpImage, TpSealed, IMAGE_MAGIC};
 pub use gate::TpGate;
 pub use image::IMAGE;
 pub use rules::{TpChecksum, TpImageRule};
-pub use seal::CONTAINER;
+pub use seal::{TpSealedRule, CONTAINER, SEALED};
 
 /// The id of the pack.
 pub const PACK_ID: &str = "toypacket";
@@ -65,8 +65,8 @@ pub fn tp_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 0] = [];
-static FORMATS: [&dyn Format; 2] = [&TpImage, &TpContainer];
-static RULES: [&dyn CheckRule; 3] = [&TpImageRule, &ByteAccounting, &TpChecksum];
+static FORMATS: [&dyn Format; 3] = [&TpImage, &TpContainer, &TpSealed];
+static RULES: [&dyn CheckRule; 4] = [&TpImageRule, &ByteAccounting, &TpChecksum, &TpSealedRule];
 
 /// The codec of the pack: its spec (no pack field types).
 pub fn tp_codec() -> Codec<'static> {

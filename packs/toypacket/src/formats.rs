@@ -12,7 +12,7 @@ use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
 use rigpack_spec::{Error, Region, Result, Spec};
 
 use crate::image::{self, Part, IMAGE, LAYOUT};
-use crate::seal::{self, CONTAINER};
+use crate::seal::{self, CONTAINER, SEALED};
 use crate::{tp_codec, tp_spec, PACK_ID, RADIO};
 
 /// The magic of the image.
@@ -185,6 +185,95 @@ impl Format for TpContainer {
                 replaces: Some("tp_container.body".into()),
                 note: Some("offsets are relative to the decompressed image".into()),
                 derived: true,
+                regions: Some(regions),
+            },
+        ])
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the sealed image
+
+fn detect_sealed(bytes: &[u8]) -> Option<Detected> {
+    let spec = tp_spec();
+    let head = seal::sealed_header_size(spec);
+    if !bytes.starts_with(seal::SEALED_MAGIC) || bytes.len() <= head {
+        return None;
+    }
+    let l = image::read_layout(spec, &bytes[head..]).ok()?;
+    (l.total == bytes.len() - head).then(|| Detected::new(SEALED, LAYOUT, RADIO, bytes.len()))
+}
+
+/// The sealed image `tp_sealed` (`.tps`): a header with an 8-bit sum, then the image verbatim.
+pub struct TpSealed;
+
+impl Format for TpSealed {
+    fn key(&self) -> &'static str {
+        SEALED
+    }
+
+    fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+        detect_sealed(bytes)
+    }
+
+    fn identify_loose(&self, bytes: &[u8]) -> bool {
+        bytes.starts_with(seal::SEALED_MAGIC)
+    }
+
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
+        let spec = tp_spec();
+        let image = seal::unseal_image(spec, bytes)?;
+        let codec = tp_codec();
+        let part = image::decode(&codec, image)?;
+        let mut head = serde_json::Map::new();
+        codec.decode_record(
+            "tp.sealed_header",
+            &bytes[..seal::sealed_header_size(spec)],
+            At::new(0, "tp_sealed.header"),
+            &mut head,
+        )?;
+        Ok(parsed_part(
+            d,
+            bytes,
+            part,
+            Some((Value::Object(head), None)),
+        ))
+    }
+
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+        let codec = tp_codec();
+        let image = image::encode(&codec, doc)?;
+        let container = doc
+            .get("container")
+            .ok_or_else(|| Error::Document("the document has no container".into()))?;
+        seal::seal_image(&codec, container, &image)
+    }
+
+    /// The sealed file itself, and the image inside it (regions found at run time; offsets inside the image).
+    fn views<'a>(&self, parsed: &'a Parsed) -> Result<Vec<rigpack_codec::dump::View<'a>>> {
+        let d = parsed.detected();
+        let spec = tp_spec();
+        let head = seal::sealed_header_size(spec);
+        let image = seal::unseal_image(spec, parsed.bytes())?;
+        let regions = image::regions(spec, image)?;
+        Ok(vec![
+            View {
+                format: d.format.clone(),
+                layout: d.layout.clone(),
+                bytes: Cow::Borrowed(parsed.bytes()),
+                base: 0,
+                replaces: None,
+                note: None,
+                derived: false,
+                regions: None,
+            },
+            View {
+                format: IMAGE.into(),
+                layout: LAYOUT.into(),
+                bytes: Cow::Borrowed(image),
+                base: head,
+                replaces: Some("tp_sealed.image".into()),
+                note: Some("offsets are relative to the embedded image".into()),
+                derived: false,
                 regions: Some(regions),
             },
         ])

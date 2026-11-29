@@ -1,0 +1,9 @@
+{
+ "base": "banner_a",
+ "case": "banner_a",
+ "findings": [],
+ "format": "tc_banner",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

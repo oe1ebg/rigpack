@@ -3,11 +3,12 @@
 
 use std::borrow::Cow;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use rigpack_codec::check::{codes, CheckRule, Ctx, Finding, Severity};
 use rigpack_codec::dump::View;
-use rigpack_codec::format::container::apply_container_fields;
-use rigpack_codec::format::walker::Codec;
+use rigpack_codec::format::container::{apply_container_fields, verify_checksums};
+use rigpack_codec::format::walker::{At, Codec, EncodeOptions};
 use rigpack_codec::format::{apply_copies, decoded_parse, Format};
 use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
 use rigpack_spec::{Error, Layout, Result, Spec};
@@ -19,7 +20,12 @@ use crate::{toyclone_codec, toyclone_spec, PACK_ID, RADIO};
 pub const IMAGE: &str = "tc_image";
 /// Format key of the container.
 pub const CONTAINER: &str = "tc_container";
+/// Format key of the banner file (`.tcb`).
+pub const BANNER: &str = "tc_banner";
 const IMAGE_MAGIC: &[u8] = b"TCIM";
+const BANNER_MAGIC: &[u8] = b"TCBN";
+/// Offset of the model code in the banner file (inside the embedded image).
+pub const BANNER_MODEL_AT: usize = 18;
 const CONTAINER_MAGIC: &[u8] = b"TOYC";
 /// Offset of the model code in the image and in the container.
 pub const IMAGE_MODEL_AT: usize = 4;
@@ -69,6 +75,7 @@ pub fn resolve_layout<'a>(
 pub fn layout_of(spec: &Spec, format: &str, bytes: &[u8]) -> Option<String> {
     let (magic, at) = match format {
         IMAGE => (IMAGE_MAGIC, IMAGE_MODEL_AT),
+        BANNER => (BANNER_MAGIC, BANNER_MODEL_AT),
         _ => (CONTAINER_MAGIC, CONTAINER_MODEL_AT),
     };
     if !bytes.starts_with(magic) {
@@ -268,4 +275,177 @@ fn spec_image_key(codec: &Codec, layout: &str) -> Option<String> {
         .regions_of(CONTAINER, layout)
         .find(|r| r.key.starts_with("tc_container.image"))
         .map(|r| r.key.clone())
+}
+
+// ---------------------------------------------------------------------------------------------- the banner file
+
+/// The two records of the banner part of a `tc_banner` file and the regions that place them.
+const BANNER_PARTS: [(&str, &str); 2] = [
+    ("tc.banner", "tc_banner.banner"),
+    ("tc.banner_values", "tc_banner.values"),
+];
+
+/// Offset of the embedded image in the banner file (the offset of the region `tc_banner.image`).
+pub fn banner_image_base(codec: &Codec) -> usize {
+    codec.spec.region("tc_banner.image").map_or(0, |r| r.offset)
+}
+
+/// The banner file `tc_banner` (`.tcb`): a text banner with a CRC-32 in hex, a record with a half-step value and a
+/// zero-special value, then the image verbatim.
+pub struct TcBanner;
+
+impl TcBanner {
+    fn encode(doc: &Value) -> Result<Vec<u8>> {
+        let codec = toyclone_codec();
+        let layout = layout_name(doc)?;
+        let mut buf = vec![0u8; layout_size(codec.spec, BANNER, layout)?];
+        let base = banner_image_base(&codec);
+        encode_part(&codec, IMAGE, layout, doc, &mut buf, base)?;
+        let banner = doc
+            .get("banner")
+            .ok_or_else(|| Error::Document("the document has no section banner".into()))?;
+        for (record, region) in BANNER_PARTS {
+            let r = codec
+                .spec
+                .region(region)
+                .ok_or_else(|| Error::Spec(format!("unknown region {region}")))?;
+            codec.encode_record(record, banner, &mut buf, r.offset, EncodeOptions::STRICT)?;
+        }
+        encode_unknown(doc, &mut buf)?;
+        apply_copies(codec.spec, IMAGE, layout, &mut buf[base..])?;
+        // the CRC-32 text is a fact of the spec: the codec writes it
+        apply_container_fields(&codec, BANNER, layout, &mut buf)?;
+        Ok(buf)
+    }
+}
+
+impl Format for TcBanner {
+    fn key(&self) -> &'static str {
+        BANNER
+    }
+
+    fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+        detect_in(BANNER, BANNER_MAGIC, BANNER_MODEL_AT, bytes)
+    }
+
+    fn identify_loose(&self, bytes: &[u8]) -> bool {
+        bytes.starts_with(BANNER_MAGIC)
+    }
+
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
+        let codec = toyclone_codec();
+        let spec = codec.spec;
+        if let Some(m) = verify_checksums(spec, BANNER, &d.layout, bytes)? {
+            return Err(Error::parse(
+                m.offset,
+                &m.region,
+                "the banner text does not match the file",
+            ));
+        }
+        let mut part = Part::default();
+        decode_part(
+            &codec,
+            IMAGE,
+            &d.layout,
+            bytes,
+            banner_image_base(&codec),
+            &mut part,
+        )?;
+        let mut banner = Map::new();
+        for (record, region) in BANNER_PARTS {
+            let r = spec
+                .region(region)
+                .ok_or_else(|| Error::Spec(format!("unknown region {region}")))?;
+            let chunk = bytes
+                .get(r.offset..r.offset + r.size)
+                .ok_or_else(|| Error::parse(r.offset, region, "the file ends inside the region"))?;
+            let raw = codec.decode_record(record, chunk, At::new(r.offset, region), &mut banner)?;
+            if let Some(f) = raw.first() {
+                return Err(Error::parse(
+                    f.offset,
+                    region,
+                    format!("{}: the bytes are not a value of the field's type", f.field),
+                ));
+            }
+        }
+        part.doc.insert("banner".into(), Value::Object(banner));
+        part.unknown.sort_by_key(|e| e["offset"].as_u64());
+        Ok(parsed_part(d, bytes, part))
+    }
+
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+        Self::encode(doc)
+    }
+
+    /// The banner file itself, and the image it embeds (regions of `tc_image`, offsets inside the image).
+    fn views<'a>(&self, parsed: &'a Parsed) -> Result<Vec<View<'a>>> {
+        let d = parsed.detected();
+        let codec = toyclone_codec();
+        let base = banner_image_base(&codec);
+        let size = layout_size(codec.spec, IMAGE, &d.layout)?;
+        let bytes = parsed.bytes();
+        let image = bytes.get(base..base + size).ok_or_else(|| {
+            Error::parse(base, "tc_banner.image", "the file ends inside the image")
+        })?;
+        Ok(vec![
+            View {
+                format: d.format.clone(),
+                layout: d.layout.clone(),
+                bytes: Cow::Borrowed(bytes),
+                base: 0,
+                replaces: None,
+                note: None,
+                derived: false,
+                regions: None,
+            },
+            View {
+                format: IMAGE.into(),
+                layout: d.layout.clone(),
+                bytes: Cow::Borrowed(image),
+                base,
+                replaces: codec
+                    .spec
+                    .regions_of(BANNER, &d.layout)
+                    .find(|r| r.key.starts_with("tc_banner.image"))
+                    .map(|r| r.key.clone()),
+                note: Some("offsets are relative to the embedded image".into()),
+                derived: false,
+                regions: None,
+            },
+        ])
+    }
+}
+
+/// Rule `tc_banner`: the banner text of a banner file against the CRC-32 that the spec declares (a structure
+/// finding at the banner text).
+pub struct TcBannerRule;
+
+impl CheckRule for TcBannerRule {
+    fn key(&self) -> &'static str {
+        "tc_banner"
+    }
+
+    fn code(&self) -> &'static str {
+        codes::STRUCTURE
+    }
+
+    fn formats(&self) -> &'static [&'static str] {
+        &[BANNER]
+    }
+
+    fn run(&self, ctx: &Ctx) -> Vec<Finding> {
+        let Some(d) = ctx.detected else {
+            return Vec::new();
+        };
+        match verify_checksums(ctx.spec, BANNER, &d.layout, ctx.bytes) {
+            Ok(Some(m)) => vec![ctx.emit(
+                "tc_banner",
+                (codes::STRUCTURE, Severity::Error),
+                Some(m.offset),
+                &m.region,
+                "the banner text does not match the file",
+            )],
+            _ => Vec::new(),
+        }
+    }
 }

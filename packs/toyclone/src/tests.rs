@@ -56,6 +56,33 @@ fn blank_container(model: &[u8; 4]) -> Vec<u8> {
     c
 }
 
+/// The reflected CRC-32, bitwise, written here again so that the test does not use the codec's.
+fn crc32_of(parts: &[&[u8]]) -> u32 {
+    let mut crc = u32::MAX;
+    for &b in parts.iter().flat_map(|p| p.iter()) {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
+}
+
+/// A banner file around a blank image: the banner text is the upper-case hex CRC-32 of everything after the banner
+/// followed by the suffix that the spec declares.
+fn blank_banner(model: &[u8; 4], trim: i8, hold: u8) -> Vec<u8> {
+    let decl = &toyclone_spec().format(BANNER).unwrap().checksums[0];
+    let suffix =
+        rigpack_codec::format::walker::from_hex(decl.suffix_hex.as_deref().unwrap()).unwrap();
+    let mut body = vec![trim as u8, hold];
+    body.extend_from_slice(&blank(model));
+    let crc = crc32_of(&[&body, &suffix]);
+    let mut b = b"TCBN".to_vec();
+    b.extend_from_slice(format!("{crc:08X}").as_bytes());
+    b.extend_from_slice(&body);
+    b
+}
+
 fn export(p: &Parsed) -> Value {
     p.export(ExportOptions {
         mode: ExportMode::Lossless,
@@ -79,7 +106,7 @@ fn the_kit_accepts_the_pack() {
     assert_eq!(d["id"], "toyclone");
     assert_eq!(d["field_types"], json!(["tc_digits"]));
     assert_eq!(TOYCLONE.display_name(), "TC-1 (toyclone, synthetic)");
-    assert_eq!(d["check_rules"].as_array().unwrap().len(), 5);
+    assert_eq!(d["check_rules"].as_array().unwrap().len(), 6);
 }
 
 #[test]
@@ -2850,4 +2877,133 @@ mod diagnostics {
         assert_eq!(radio.image()[1698..1702], [1; 4]);
         assert_eq!(radio.image()[1702..1704], [0; 2]);
     }
+}
+
+// ------------------------------------------------------------------------------------ the banner file (F30, F36)
+
+#[test]
+fn the_banner_text_is_the_upper_case_hex_crc32_of_the_range_and_the_declared_suffix() {
+    let decl = &toyclone_spec().format(BANNER).unwrap().checksums[0];
+    assert_eq!(
+        (decl.kind.as_str(), decl.stored_as.as_deref(), decl.start),
+        ("crc32", Some("hex_upper"), 12)
+    );
+    let bytes = blank_banner(b"TC1A", -3, 0);
+    assert!(bytes[4..12]
+        .iter()
+        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase()));
+    let p = KIT.parse(&bytes).unwrap();
+    assert_eq!(p.detected().format, BANNER);
+    assert_eq!(
+        p.detected().model_offset,
+        Some(crate::formats::BANNER_MODEL_AT)
+    );
+    // parse -> build gives the file back, for both layouts
+    for model in [b"TC1A", b"TC1B"] {
+        let b = blank_banner(model, 4, 3);
+        let p = KIT.parse(&b).unwrap();
+        assert_eq!(KIT.build(&p).unwrap(), b);
+    }
+    assert!(codes(&bytes).is_empty());
+}
+
+#[test]
+fn the_banner_values_show_the_half_step_and_the_zero_special_form() {
+    let doc = |trim: i8, hold: u8| {
+        export(&KIT.parse(&blank_banner(b"TC1A", trim, hold)).unwrap())["banner"].clone()
+    };
+    assert_eq!(
+        doc(-3, 0),
+        json!({"magic": "TCBN", "trim": -1.5, "hold": "off"})
+    );
+    assert_eq!(doc(4, 3), json!({"magic": "TCBN", "trim": 2, "hold": 30}));
+    assert_eq!(doc(127, 255)["trim"], 63.5);
+    assert_eq!(doc(-128, 1)["hold"], 10);
+}
+
+#[test]
+fn a_changed_scaled_value_gets_a_new_banner_text_on_build() {
+    let bytes = blank_banner(b"TC1A", -3, 0);
+    let p = KIT.parse(&bytes).unwrap();
+    let options = || ImportOptions {
+        secrets: SecretsSource::Original(p.secrets()),
+        ..ImportOptions::default()
+    };
+    for (key, value, at, raw) in [("trim", json!(7.5), 12, 15u8), ("hold", json!(250), 13, 25)] {
+        let mut doc = export(&p);
+        doc["banner"][key] = value;
+        let built = KIT.import(&doc, &options()).unwrap();
+        assert_eq!(built[at], raw, "{key}");
+        assert_ne!(&built[4..12], &bytes[4..12], "{key}");
+        let again = KIT.parse(&built).unwrap();
+        assert_eq!(KIT.build(&again).unwrap(), built);
+    }
+    // a value that does not fit is refused, and so is the number 0 for the zero-special field
+    for (key, value) in [
+        ("trim", json!(1.25)),
+        ("trim", json!(64)),
+        ("hold", json!(0)),
+        ("hold", json!(25)),
+        ("hold", json!("on")),
+    ] {
+        let mut doc = export(&p);
+        doc["banner"][key] = value;
+        let e = KIT.import(&doc, &options()).unwrap_err().to_string();
+        assert!(
+            e.contains(&format!("tc.banner_values.{key}")) && e.contains("tc_banner.values"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn a_banner_file_with_a_wrong_banner_text_is_refused_at_the_text() {
+    let bytes = blank_banner(b"TC1A", 2, 2);
+    for bad in [
+        edit_at(&bytes, 4, bytes[4] ^ 0x01),
+        edit_at(&bytes, 11, b'g'),
+        edit_at(&bytes, 5, bytes[5].to_ascii_lowercase().max(b'a')),
+        edit_at(&bytes, 100, bytes[100] ^ 0xFF),
+    ] {
+        let e = KIT.parse(&bad).unwrap_err();
+        let l = e.location().unwrap();
+        assert_eq!(
+            (l.offset, l.region.as_str()),
+            (4, "tc_banner.banner"),
+            "{e}"
+        );
+        assert_eq!(codes(&bad), vec![("structure".to_owned(), Some(4))]);
+    }
+}
+
+fn edit_at(bytes: &[u8], at: usize, value: u8) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    b[at] = value;
+    b
+}
+
+#[test]
+fn only_the_banner_format_detects_a_banner_file() {
+    let bytes = blank_banner(b"TC1B", 0, 1);
+    assert!(TcBanner.detect(&bytes).is_some());
+    assert!(TcImage.detect(&bytes).is_none() && TcContainer.detect(&bytes).is_none());
+    assert!(TcBanner.detect(&blank(b"TC1B")).is_none());
+    assert!(TcBanner.detect(&blank_container(b"TC1B")).is_none());
+    assert!(TcBanner.detect(&bytes[..bytes.len() - 1]).is_none());
+    assert!(TcBanner.identify_loose(&bytes[..4]));
+    assert_eq!(
+        layout_of(toyclone_spec(), BANNER, &bytes).as_deref(),
+        Some("b")
+    );
+    assert_eq!(banner_image_base(&toyclone_codec()), 14);
+    let parsed = KIT.parse(&bytes).unwrap();
+    let views = KIT.views(&parsed).unwrap();
+    assert_eq!(
+        (
+            views[0].format.as_str(),
+            views[1].format.as_str(),
+            views[1].base
+        ),
+        (BANNER, IMAGE, 14)
+    );
 }

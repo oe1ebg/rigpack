@@ -234,3 +234,102 @@ pub fn seal(spec: &Spec, version: usize, stream: &[u8], image_len: usize) -> Res
     apply_checksums(spec, CONTAINER, LAYOUT, &mut buf)?;
     Ok(buf)
 }
+
+// ---------------------------------------------------------------------------------------------- the sealed image
+
+/// Format key of the sealed image (`.tps`).
+pub const SEALED: &str = "tp_sealed";
+/// The magic of the sealed image.
+pub const SEALED_MAGIC: &[u8] = b"TPKS";
+const SEALED_HEADER: &str = "tp_sealed.header";
+
+/// Size of the sealed header.
+pub fn sealed_header_size(spec: &Spec) -> usize {
+    spec.record("tp.sealed_header").map_or(8, |r| r.size)
+}
+
+/// The image inside a sealed file. A file that ends inside the header, or whose stored sum differs from the one the
+/// spec declares (`header_sum`), is an error with the offset of the stored sum and the header's region key.
+pub fn unseal_image<'a>(spec: &Spec, bytes: &'a [u8]) -> Result<&'a [u8]> {
+    let head = sealed_header_size(spec);
+    if bytes.len() < head {
+        return Err(Error::parse(
+            bytes.len(),
+            SEALED_HEADER,
+            "the file ends inside the header",
+        ));
+    }
+    if let Some(m) = verify_checksums(spec, SEALED, LAYOUT, bytes)? {
+        return Err(Error::parse(
+            m.offset,
+            &m.region,
+            "the stored sum does not match the header",
+        ));
+    }
+    Ok(&bytes[head..])
+}
+
+/// Put a sealed file together: the header (the magic, the unit and the mode of the document section `container`),
+/// then `image`. The sum is written by the codec from the spec's declaration.
+pub fn seal_image(
+    codec: &rigpack_codec::format::walker::Codec,
+    container: &serde_json::Value,
+    image: &[u8],
+) -> Result<Vec<u8>> {
+    let spec = codec.spec;
+    let head = sealed_header_size(spec);
+    let mut buf = vec![0u8; head];
+    buf.extend_from_slice(image);
+    let magic = field(spec, "tp.sealed_header.magic")?;
+    buf[magic.offset..magic.offset + magic.size].copy_from_slice(SEALED_MAGIC);
+    for (k, doc_key) in [
+        ("tp.sealed_header.unit", "unit"),
+        ("tp.sealed_header.mode", "mode"),
+    ] {
+        let f = field(spec, k)?;
+        let v = container
+            .get(doc_key)
+            .ok_or_else(|| Error::Document(format!("the document has no container.{doc_key}")))?;
+        put_stored_at(f, &mut buf, f.offset, codec.to_raw(f, v)?)?;
+    }
+    apply_checksums(spec, SEALED, LAYOUT, &mut buf)?;
+    Ok(buf)
+}
+
+/// Rule `tp_sealed`: the stored sum of the header of a sealed file (a structure finding at the stored sum).
+pub struct TpSealedRule;
+
+impl rigpack_codec::check::CheckRule for TpSealedRule {
+    fn key(&self) -> &'static str {
+        "tp_sealed"
+    }
+
+    fn code(&self) -> &'static str {
+        rigpack_codec::check::codes::STRUCTURE
+    }
+
+    fn formats(&self) -> &'static [&'static str] {
+        &[SEALED]
+    }
+
+    fn run(&self, ctx: &rigpack_codec::check::Ctx) -> Vec<rigpack_codec::check::Finding> {
+        use rigpack_codec::check::{codes, Severity};
+        match verify_checksums(ctx.spec, SEALED, LAYOUT, ctx.bytes) {
+            Ok(Some(m)) => vec![ctx.emit(
+                "tp_sealed",
+                (codes::STRUCTURE, Severity::Error),
+                Some(m.offset),
+                &m.region,
+                "the stored sum does not match the header",
+            )],
+            Err(e) => vec![ctx.emit(
+                "tp_sealed",
+                (codes::STRUCTURE, Severity::Error),
+                Some(ctx.bytes.len()),
+                SEALED_HEADER,
+                e.to_string(),
+            )],
+            Ok(None) => Vec::new(),
+        }
+    }
+}

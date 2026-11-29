@@ -69,6 +69,21 @@ def test_the_container_is_header_plus_obfuscated_stream():
     assert tp.container_bytes(image, 3, checksum_delta=1)[14:16] != c[14:16]
 
 
+def test_the_sealed_fixtures_hold_the_u8_sum_of_the_declared_header_range(files):
+    decl = next(f for f in json.loads((ROOT / 'packs/toypacket/spec/fields.json').read_text(encoding='utf-8'))['formats']
+                if f['key'] == 'tp_sealed')['checksums'][0]
+    assert (decl['kind'], decl['start'], decl['length']) == ('sum8', 0, 7)
+    sealed = [p for p in files if p.startswith('toypacket/files/') and p.endswith('.tps')]
+    assert len(sealed) >= 2 and len({files[p][4:7] for p in sealed}) == len(sealed)
+    for p in sealed:
+        data = files[p]
+        assert data[:4] == b'TPKS' and data[7] == sum(data[:7]) % 256
+    spoiled = files['toypacket/check/bad_sealed_sum.tps']
+    assert spoiled[7] != sum(spoiled[:7]) % 256
+    found = json.loads(files['toypacket/check/bad_sealed_sum.findings.json'])['findings']
+    assert [(f['code'], f['offset'], f['region']) for f in found] == [('structure', 7, 'tp_sealed.header')]
+
+
 def test_the_directory_is_consistent_with_the_table_bytes():
     for name, im in tp.fixture_images().items():
         data = tp.image_bytes(im)

@@ -1,0 +1,18 @@
+{
+ "base": "sealed_a",
+ "case": "bad_sealed_sum",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "sum differs",
+   "offset": 7,
+   "region": "tp_sealed.header",
+   "rule": "tp_sealed",
+   "severity": "error"
+  }
+ ],
+ "format": "tp_sealed",
+ "input": "file",
+ "mutation": "the stored 8-bit sum is one too high",
+ "schema_version": "0.1.0"
+}

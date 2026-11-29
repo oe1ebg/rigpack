@@ -28,6 +28,9 @@ The layout of the files (the same facts as packs/toyclone/spec/, written down a 
       then reserved (8, zero), spare (16, unused), vendor (12, unknown)
     container (.tcx): header (20), info (8), blob (184), image, u16 little-endian sum of all bytes before it
       info: 0 u16le load length (the size of the image), 2 u16le save count, 4 state (1 radio_read, 2 new_file), 5 zero (3)
+    banner file (.tcb): banner (12): TCBN, the CRC-32 of everything after the banner followed by the constant suffix
+      of the pack's fields dictionary (not stored), as 8 upper-case hex digits; values (2): 0 s8 trim (half steps: the
+      document shows raw / 2), 1 u8 hold (raw 0 is the text off, else raw x 10); then the image verbatim
 """
 import argparse
 import binascii
@@ -60,6 +63,8 @@ SPARE = {'a': 16, 'b': 16, 'c': 20}
 REVERSE_FIRST = 5
 CON_HDR, INFO, BLOB = 20, 8, 184
 IMG_BASE = CON_HDR + INFO + BLOB  # 212
+BAN_HDR, BAN_VAL = 12, 2
+BAN_BASE = BAN_HDR + BAN_VAL  # 14
 STATE = {'radio_read': 1, 'new_file': 2}
 PLACEHOLDER = b'<empty>\xff'
 VENDOR_SEEN = bytes.fromhex('00112233445566778899aabb')
@@ -242,6 +247,21 @@ def container_bytes(im, version, tool, blob, save=0, state='new_file', load=None
     return with_checksum(bytes(h) + info + blob + body + b'\0\0')
 
 
+def banner_suffix():
+    """The constant bytes that the banner CRC covers after the file: read from the pack's fields dictionary, where the
+    format declares them (`checksums`, `suffix_hex`); the file does not store them."""
+    fields = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'fields.json').read_text(encoding='utf-8'))
+    fmt = next(f for f in fields['formats'] if f['key'] == 'tc_banner')
+    return bytes.fromhex(fmt['checksums'][0]['suffix_hex'])
+
+
+def banner_bytes(im, trim, hold, delta=0):
+    """A banner file: banner (magic, CRC-32 text), the two raw values, the image. `delta` spoils the CRC."""
+    body = struct.pack('<bB', trim, hold) + image_bytes(im)
+    crc = (zlib.crc32(body + banner_suffix()) + delta) & 0xFFFFFFFF
+    return b'TCBN' + ('%08X' % crc).encode('ascii') + body
+
+
 def with_checksum(buf):
     n = len(buf) - 2
     return buf[:n] + struct.pack('<H', sum(buf[:n]) & 0xFFFF)
@@ -377,6 +397,14 @@ def expected_for_container(im, version, tool, blob, fname, save=0, state='new_fi
     else:
         blob_entry.update(zero=True, sha256=sha(blob))
     entries = [blob_entry] + entries
+    return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
+
+
+def expected_for_banner(im, trim, hold):
+    data = banner_bytes(im, trim, hold)
+    doc, extras, entries, secrets = image_doc(im, BAN_BASE, 'tc_banner', data)
+    doc['banner'] = {'magic': 'TCBN', 'trim': trim // 2 if trim % 2 == 0 else trim / 2,
+                     'hold': 'off' if hold == 0 else hold * 10}
     return data, doc, apply_extras(doc, extras, entries), secrets_doc(doc, secrets)
 
 
@@ -1989,6 +2017,16 @@ def build_fixtures():
         put_fixture(name, '.tcx', data, plain, lossless, sec, detect_doc(data, 'tc_container', im['layout'], im['model']),
                     findings_doc(name, 'tc_container', name, 'none', []))
 
+    # the banner files (F30, F36): a negative odd half step with a zero-special value at raw 0, and a positive even
+    # half step with a zero-special value at a non-zero raw value
+    banners = {'banner_a': (images['image_a_basic'], -3, 0), 'banner_b': (images['image_b_basic'], 4, 3)}
+    for name, (im, trim, hold) in banners.items():
+        data, plain, lossless, sec = expected_for_banner(im, trim, hold)
+        crc = zlib.crc32(data[BAN_HDR:] + banner_suffix())
+        assert data[4:12] == ('%08X' % crc).encode('ascii')
+        put_fixture(name, '.tcb', data, plain, lossless, sec, detect_doc(data, 'tc_banner', im['layout'], im['model']),
+                    findings_doc(name, 'tc_banner', name, 'none', []))
+
     # ---- record order (F29): layout c of the image stores its first five channel records in reverse (made up).
     # The model code is not listed (the layout is told by its size), so the file has the unknown-model finding.
     rev_channels = {
@@ -2037,6 +2075,10 @@ def build_fixtures():
     bad[-1] ^= 0xFF
     mutant('bad_checksum', '.tcx', 'tc_container', 'container_a', bytes(bad), 'the last byte of the checksum is flipped',
            [finding('bad-checksum', 'tc_checksum', len(c_a) - 2, 'tc_container.checksum', 'sum differs')])
+    ban = banner_bytes(images['image_a_basic'], -3, 0)
+    mutant('bad_banner_crc', '.tcb', 'tc_banner', 'banner_a', edit(ban, 4, bytes([ban[4] ^ 0x01])),
+           'the first digit of the banner CRC text is changed',
+           [finding('structure', 'tc_banner', 4, 'tc_banner.banner', 'banner text differs')])
     mutant('unknown_firmware', '.tcimg', 'tc_image', 'image_a_basic', edit(a, 8, ascii_field('9.99', 8, 0x20)),
            'the firmware string is 9.99',
            [finding('unknown-version', 'known_version', 8, 'tc_image.header', 'firmware 9.99 not known')])

@@ -1,0 +1,83 @@
+{
+ "channels": [
+  {
+   "dwell_ms": 300,
+   "freq_khz": 446006,
+   "index": 0,
+   "mode": "NFM",
+   "name": "Base",
+   "power": 2
+  },
+  {
+   "dwell_ms": 2500,
+   "freq_khz": 430200,
+   "index": 1,
+   "mode": "FM",
+   "name": "Hill",
+   "power": 3
+  },
+  {
+   "dwell_ms": 5000,
+   "freq_khz": 144800,
+   "index": 2,
+   "mode": 7,
+   "name": "Raw",
+   "power": 0
+  }
+ ],
+ "container": {
+  "magic": "TPKS",
+  "mode": 0,
+  "unit": 255
+ },
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 24,
+   "table": "zones"
+  }
+ ],
+ "header": {
+  "firmware": "1.10",
+  "magic": "TPKT",
+  "model_code": "TP1B"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Mob2",
+  "language": "fr",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 15
+ },
+ "source": {
+  "file": {
+   "sha256": "27316912e0cacae205a8193c7cee676e8d0bfc555ab400b6071f670603dbd1ae",
+   "size": 160
+  },
+  "format": "tp_sealed"
+ },
+ "zones": [
+  {
+   "depth": 1,
+   "first_channel": 0,
+   "index": 0,
+   "locked": true,
+   "members": 2,
+   "name": "Zone one"
+  }
+ ]
+}

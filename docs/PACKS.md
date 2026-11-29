@@ -1056,23 +1056,51 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   (`conformance/toyclone/edits/`), toypacket positions, ids, sorting, every policy and every derived kind
   (`conformance/toypacket/edits/`).
 
-## 13. Container fields: checksums, load length, value policy (schema 0.1.6)
+## 13. Container fields: checksums, load length, value policy (schema 0.1.6, checksums and scales 0.1.9)
 
 Three optional items of `fields.json` describe what a container build has to write, so that a pack holds no sum, no
 offset and no suffix in code. They are an additive change of the fields schema (0.1.5 to 0.1.6); every dictionary that
 does not use them stays valid. The Rust loader (`rigpack-spec`) runs the semantic checks, and the generic module
 `rigpack_codec::format::container` applies them. `tools/spec_check.py` only checks the schema.
 
-- **Format checksums** (`checksums` of a format; F24). Each entry has a `key` (unique in the format), a `kind`, the
-  `field` that stores the sum, a `start` (file offset of the first summed byte) and optionally an `end` (zero or
-  negative: the end of the range relative to the end of the file, absent or 0 = the end of the file) and a `suffix_hex`.
-  The kind `sum16` is the u16 wrapping sum of the bytes; the field must be an integer of exactly two bytes (`u16le` or
-  `u16be`) of a record that a region of the format places. The `suffix_hex` is a constant that is added to the sum after
-  the range. **It is not stored in the file**: the file holds only the sum, so a sum over the body alone is wrong.
-  `compute`, `apply` (write the sum with the byte order of the field) and `verify` (the offset and region name of the
-  first mismatch) are the operations of the module; a buffer that is too short is an error with an offset and a region
-  name. toypacket declares `container_sum` for `tp_container`; its sealing, unsealing and the `tp_checksum` rule call the
-  module.
+- **Format checksums** (`checksums` of a format; F24, F30). Each entry has a `key` (unique in the format), a `kind`, the
+  `field` that stores the value and a `start` (file offset of the first byte of the range). The range is either
+  `end` (zero or negative: the end of the range relative to the end of the file, absent or 0 = the end of the file) or,
+  since schema 0.1.9, a fixed `length` (at least 1: the range is `[start, start + length)` and does not depend on the
+  size of the file); the two are not set together. The kinds (schema 0.1.9 added `sum8` and `crc32`):
+  - `sum8`: the u8 wrapping sum of the range bytes. The field is an unmasked integer of exactly 1 byte.
+  - `sum16`: the u16 wrapping sum of the range bytes. The field is an unmasked integer of exactly 2 bytes (`u16le` or
+    `u16be`).
+  - `crc32`: the standard reflected CRC-32: polynomial 0x04C11DB7 (reflected 0xEDB88320), initial value 0xFFFFFFFF,
+    final XOR 0xFFFFFFFF (the check value of the ASCII bytes `123456789` is 0xCBF43926). The field is an unmasked integer
+    of exactly 4 bytes. The codec implements it itself, with no crate.
+
+  `stored_as` (schema 0.1.9) says how the value is stored: `integer` (also when absent; written with the byte order of
+  the field) or `hex_upper` / `hex_lower`: fixed-width hex text in an `ascii` field of exactly 2 (`sum8`), 4 (`sum16`)
+  or 8 (`crc32`) bytes, most significant digit first, zero-padded, in the declared case. A verify compares the stored
+  text exactly, so text of the wrong case or with a character that is no hex digit is a mismatch (a banner that is
+  read, changed and built stays byte-identical). The `suffix_hex` (every kind) is a constant that follows the range in
+  the sum or the CRC. **It is not stored in the file**: the file holds only the value, so a value over the range alone
+  is wrong. It must be a non-empty hex string of even length. The loader also checks that the field lies in a record that
+  a region of the format places, that the range lies inside the smallest layout, and, for `sum8`, `crc32` and any hex
+  storage, that the stored field does not overlap the range. Every error names the format and the checksum.
+  `compute`, `apply` (write the value) and `verify` (the offset and region name of the first mismatch, with the stored
+  and the computed value as 32-bit numbers) are the operations of the module; a buffer that is too short is an error with
+  an offset and a region name. toypacket declares `container_sum` (`sum16`) for `tp_container` and `header_sum` (`sum8`
+  over a fixed header range, stored in the header outside it) for `tp_sealed` (`.tps`); toyclone declares `banner_crc`
+  (`crc32`, `hex_upper`, with a constant suffix) for `tc_banner` (`.tcb`). The packs hold no sum code: sealing,
+  unsealing and the check rules call the module.
+- **Scale forms of a field** (F7, F36). `scale` is a non-zero integer (document value = raw * scale + bias, scale 0 is
+  refused by the loader) or, since schema 0.1.9, exactly `0.5`: the half step, document value = raw / 2. A half-step
+  field needs a signed integer type of at most 4 bytes (not BCD, not text), so that every value is exact as a JSON
+  number, and must not have `bias`, `enum` or `zero_value`. It decodes to a JSON integer when the raw value is even and to
+  a number ending in `.5` otherwise; an encode takes a number n for which 2n is an integer and refuses any other value
+  or a raw value that does not fit the type. `zero_value` (schema 0.1.9) is a string: the document value that a raw 0
+  stands for; any other raw value decodes to raw * scale (scale defaults to 1). It needs an integer type and an
+  integer scale and must not have `bias` or `enum`. An encode takes that string (stored as raw 0) or a non-zero
+  integer multiple of the scale; it refuses the number 0, any other string, a non-multiple and a raw value that does
+  not fit. A refusal names the field key, the absolute offset of the field and the region. toyclone's
+  `tc.banner_values.trim` is a half step and `tc.banner_values.hold` has `scale: 10` and `zero_value: "off"`.
 - **`length_of`** (a field; F27). A non-empty list of region keys of an integer field. A build writes the size in bytes of
   the one listed region that the layout places, whatever the document holds. The loader checks that exactly one listed
   region is placed in every layout that uses the record and that its size fits the field. toyclone's
