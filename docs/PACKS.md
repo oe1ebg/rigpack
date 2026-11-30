@@ -468,6 +468,30 @@ the protocol. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming `
 
 The schema refuses an address outside the IN range. toypacket declares a made-up 0x83 (decimal 131), marked as a guess.
 
+### The USB interface and endpoint table (schema 0.3.19, ADR 0033, P51)
+
+`protocol.schema.json` 0.3.19 is an additive step of 0.3.18: every 0.3.x dictionary stays valid. It adds one optional
+member to the `usb` object, `layouts`: an array (at least one row) of more product ids of `match.vendor_id`. Each row has
+`product_id`, `interface`, `endpoint_out`, `endpoint_in`, an optional `observed_endpoint_in`, and `evidence`, `source`
+and `doc` like the other `usb` members. The top-level `interface` and endpoints stay the row of `match.product_id`; a row
+without `observed_endpoint_in` observes nothing. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming
+`usb.layouts` and the product id of the row:
+
+- `layouts` in a dictionary whose `schema_version` is below 0.3.19 (the message names 0.3.19);
+- an `endpoint_out` with the direction bit set or the endpoint number 0, an `endpoint_in` with the direction bit clear or
+  the endpoint number 0;
+- an `observed_endpoint_in` that equals `endpoint_in` or is not an IN endpoint;
+- two rows with the same `product_id`, or a row whose `product_id` is `match.product_id`.
+
+The USB opener finds a device by the vendor id and any product id of the table. A device of the vendor id whose product id
+has no row is refused with `usb-layout-mismatch` and never opened. After a device is opened, and before any configuration,
+claim, reset or transfer, the opener reads its descriptor and checks that the row's interface exists and that the row's
+endpoints are bulk endpoints of the right direction on it (also without `layouts`: the top-level fields are a one-row
+table); a difference is refused with `usb-layout-mismatch`, naming the product id and what did not match. On a composite
+device (more than one interface) only the row's interface is claimed, and `reset_on_start` and a `Reset` control are
+refused, because a device reset resets every interface. toypacket declares one made-up row (product id 51967, interface 2,
+endpoints 0x04, 0x85 and 0x86), marked as a guess.
+
 ### Purge and port reset (schema 0.3.8, ADR 0032)
 
 `protocol.schema.json` 0.3.8 is an additive step of 0.3.7: every 0.3.x dictionary stays valid. A sequence may carry an

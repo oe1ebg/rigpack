@@ -25,6 +25,8 @@ mod serial;
 mod transcript;
 #[cfg(feature = "usb")]
 mod usb;
+#[cfg(feature = "usb")]
+mod usb_layout;
 mod variant;
 mod wire_log;
 

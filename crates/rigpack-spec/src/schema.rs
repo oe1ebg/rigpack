@@ -539,7 +539,7 @@ mod tests {
                 assert_eq!(tier, "read-only", "{name}");
             }
         }
-        assert_eq!(defs.len(), 39);
+        assert_eq!(defs.len(), 41);
     }
 
     #[test]
@@ -576,6 +576,28 @@ mod tests {
         let mut no_token = plan;
         no_token.as_object_mut().unwrap().remove("plan_token");
         assert!(!check("radio_write_plan", no_token).is_empty());
+    }
+
+    #[test]
+    fn the_capture_tool_results_follow_their_definitions() {
+        let check = |def: &str, v: Value| validate_def("mcp_results.schema.json", def, &v, def);
+        let export = json!({"kind": "stream", "events": 3, "output": "o.pcapng", "cut_off": false, "cut_offset": null});
+        check("capture_export", export.clone()).unwrap();
+        let mut bad = export;
+        bad["surplus"] = json!(1);
+        assert!(check("capture_export", bad).is_err());
+        let analysis_free = json!({"format": "pcapng", "kind": "packet", "events": 2, "cut_off": true, "cut_offset": 40, "output": null, "transcript": {}});
+        check("capture_import", analysis_free.clone()).unwrap();
+        validate_def(
+            "cli_results.schema.json",
+            "capture_import_result",
+            &analysis_free,
+            "capture_import_result",
+        )
+        .unwrap();
+        let mut missing = analysis_free;
+        missing.as_object_mut().unwrap().remove("events");
+        assert!(check("capture_import", missing).is_err());
     }
 
     #[test]

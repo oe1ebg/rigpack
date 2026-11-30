@@ -436,6 +436,19 @@ fn the_machines_have_no_serial_transport_but_the_protocol_has_usb_settings() {
 }
 
 #[test]
+fn the_usb_table_has_the_primary_row_and_a_composite_variant() {
+    let usb = protocol().usb().expect("usb settings");
+    let primary = usb.layout(usb.device.product_id).unwrap();
+    assert_eq!(primary.interface, 0);
+    let row = usb.layout(51967).expect("a made-up second product id");
+    assert_ne!(row.interface, 0);
+    assert_ne!(row.endpoint_out, usb.endpoint_out);
+    assert_ne!(row.endpoint_in, usb.endpoint_in);
+    assert!(usb.layout(1).is_none());
+    assert_eq!(usb.product_ids().len(), 2);
+}
+
+#[test]
 fn entries_are_read_by_table_and_entry_id() {
     let image = base();
     let mut m = read_entries(&[(1, 0), (2, 1), (3, 0)]).unwrap();

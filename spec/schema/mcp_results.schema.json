@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
   "title": "The results of the MCP tools",
-  "x-schema-version": "0.1.6",
+  "x-schema-version": "0.1.7",
   "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, doc, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
   "$defs": {
     "error_result": {
@@ -815,6 +815,18 @@
       "description": "Set a setting of a document.",
       "x-group": "radio-write",
       "x-tier": "write"
+    },
+    "capture_export": {
+      "description": "The result of the tool `capture_export`: the CLI's `--json` result of the same call. Schema 0.1.7 (P50).",
+      "$ref": "cli_results.schema.json#/$defs/capture_export",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "capture_import": {
+      "description": "The result of the tool `capture_import`: the CLI's `--json` result of the same call. Schema 0.1.7 (P50).",
+      "$ref": "cli_results.schema.json#/$defs/capture_import_result",
+      "x-group": "files",
+      "x-tier": "read-only"
     },
     "lookup_key": {
       "description": "The result of the tool `lookup_key`: the CLI's `--json` result of the same call.",

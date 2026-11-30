@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.18",
+ "schema_version": "0.3.19",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -82,6 +82,20 @@
   "in_buffer_size": 256,
   "send_timeout_ms": 200,
   "recv_timeout_ms": 500,
+  "layouts": [
+   {
+    "product_id": 51967,
+    "interface": 2,
+    "endpoint_out": 4,
+    "endpoint_in": 133,
+    "observed_endpoint_in": 134,
+    "doc": "Made-up composite variant of the toy packet device: the same vendor id, its own interface and endpoints.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
   "doc": "Made-up USB settings of the toy packet device; it describes no real device.",
   "evidence": "?",
   "source": [

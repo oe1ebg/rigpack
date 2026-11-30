@@ -25,6 +25,23 @@ pub struct Reenumeration {
     pub interval_ms: Millis,
 }
 
+/// One row of the interface and endpoint table (schema 0.3.19, capability P51): what one product id of the vendor id
+/// looks like on the bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct UsbLayout {
+    /// The product id this row is for.
+    pub product_id: u16,
+    /// The interface to claim.
+    pub interface: u8,
+    /// The bulk OUT endpoint address (direction bit clear).
+    pub endpoint_out: u8,
+    /// The bulk IN endpoint address (direction bit set).
+    pub endpoint_in: u8,
+    /// A second IN endpoint address that the transport only observes; `None` observes nothing.
+    #[serde(default)]
+    pub observed_endpoint_in: Option<u8>,
+}
+
 /// The typed `usb` settings of a protocol.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct UsbSettings {
@@ -60,10 +77,16 @@ pub struct UsbSettings {
     /// Re-find the device after it went away; `None` means one search.
     #[serde(default)]
     pub reenumeration: Option<Reenumeration>,
+    /// More product ids of the vendor id, each with its own interface and endpoints (schema 0.3.19, P51). The
+    /// top-level interface and endpoints are the row of `match.product_id`. Empty means no more rows.
+    #[serde(default)]
+    pub layouts: Vec<UsbLayout>,
 }
 
 /// The schema version that introduced `observed_endpoint_in`.
 const OBSERVED_SINCE: (u64, u64, u64) = (0, 3, 7);
+/// The schema version that introduced `layouts`.
+const LAYOUTS_SINCE: (u64, u64, u64) = (0, 3, 19);
 
 fn refuse(message: String) -> ProtoError {
     ProtoError::Spec {
@@ -88,8 +111,93 @@ impl UsbSettings {
                 "observed_endpoint_in needs a schema_version of 0.3.7 or above".to_string(),
             ));
         }
+        if !s.layouts.is_empty() && crate::link::version_of(v).is_some_and(|x| x < LAYOUTS_SINCE) {
+            return Err(refuse(
+                "usb.layouts needs a schema_version of 0.3.19 or above".to_string(),
+            ));
+        }
         s.check()?;
+        s.check_layouts()?;
         Ok(Some(s))
+    }
+
+    /// The interface and endpoint table: the row of `match.product_id` (the top-level members) first, then one row
+    /// per `layouts` entry.
+    pub fn table(&self) -> Vec<UsbLayout> {
+        let mut rows = vec![UsbLayout {
+            product_id: self.device.product_id,
+            interface: self.interface,
+            endpoint_out: self.endpoint_out,
+            endpoint_in: self.endpoint_in,
+            observed_endpoint_in: self.observed_endpoint_in,
+        }];
+        rows.extend(self.layouts.iter().copied());
+        rows
+    }
+
+    /// The product ids that have a row, the primary one first.
+    pub fn product_ids(&self) -> Vec<u16> {
+        self.table().iter().map(|r| r.product_id).collect()
+    }
+
+    /// The row of a product id, or `None` for a product id without a row.
+    pub fn layout(&self, product_id: u16) -> Option<UsbLayout> {
+        self.table()
+            .into_iter()
+            .find(|r| r.product_id == product_id)
+    }
+
+    /// The settings for one product id: that row's interface and endpoints with the shared members. `None` for a
+    /// product id without a row. A row without `observed_endpoint_in` observes nothing.
+    pub fn for_product(&self, product_id: u16) -> Option<UsbSettings> {
+        let row = self.layout(product_id)?;
+        let mut s = self.clone();
+        s.device.product_id = row.product_id;
+        s.interface = row.interface;
+        s.endpoint_out = row.endpoint_out;
+        s.endpoint_in = row.endpoint_in;
+        s.observed_endpoint_in = row.observed_endpoint_in;
+        s.layouts = Vec::new();
+        Some(s)
+    }
+
+    fn check_layouts(&self) -> Result<()> {
+        let mut seen: Vec<u16> = vec![self.device.product_id];
+        for r in &self.layouts {
+            let p = r.product_id;
+            let at = format!("usb.layouts product_id {p}");
+            if seen.contains(&p) {
+                return Err(refuse(format!(
+                    "{at}: the product id has a row already (match.product_id is the row of the top-level fields)"
+                )));
+            }
+            seen.push(p);
+            if r.endpoint_out & 0x80 != 0 || r.endpoint_out & 0x0f == 0 {
+                return Err(refuse(format!(
+                    "{at}: endpoint_out {:#04x} must be an OUT endpoint with a number in 1..15",
+                    r.endpoint_out
+                )));
+            }
+            if r.endpoint_in & 0x80 == 0 || r.endpoint_in & 0x0f == 0 {
+                return Err(refuse(format!(
+                    "{at}: endpoint_in {:#04x} must be an IN endpoint with a number in 1..15",
+                    r.endpoint_in
+                )));
+            }
+            if let Some(o) = r.observed_endpoint_in {
+                if o & 0x80 == 0 || o & 0x0f == 0 {
+                    return Err(refuse(format!(
+                        "{at}: observed_endpoint_in {o:#04x} must be an IN endpoint with a number in 1..15"
+                    )));
+                }
+                if o == r.endpoint_in {
+                    return Err(refuse(format!(
+                        "{at}: observed_endpoint_in {o:#04x} must differ from endpoint_in"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn check(&self) -> Result<()> {
@@ -273,5 +381,93 @@ mod tests {
         assert!(refused(|u| u["endpoint_in"] = json!(1)).contains("endpoint_in"));
         assert!(refused(|u| u["endpoint_out"] = json!(0)).contains("endpoint_out"));
         assert!(refused(|u| u["in_buffer_size"] = json!(0)).contains("in_buffer_size"));
+    }
+
+    fn layouts_value() -> Value {
+        json!([{"product_id": 22137, "interface": 2, "endpoint_out": 4, "endpoint_in": 133,
+                "observed_endpoint_in": 134, "evidence": "?", "source": ["capture"]}])
+    }
+
+    fn with_layouts(version: &str, edit: impl FnOnce(&mut Value)) -> Result<Option<UsbSettings>> {
+        let mut u = usb();
+        u["layouts"] = layouts_value();
+        let mut v = protocol(Some(u));
+        v["schema_version"] = json!(version);
+        edit(&mut v["usb"]["layouts"]);
+        UsbSettings::from_protocol(&v)
+    }
+
+    #[test]
+    fn the_table_and_the_lookup() {
+        let s = with_layouts("0.3.19", |_| {}).unwrap().unwrap();
+        assert_eq!(s.product_ids(), vec![22136, 22137]);
+        let top = s.layout(22136).unwrap();
+        assert_eq!(
+            (top.interface, top.endpoint_out, top.endpoint_in),
+            (1, 2, 129)
+        );
+        let row = s.layout(22137).unwrap();
+        assert_eq!(
+            (row.interface, row.endpoint_out, row.endpoint_in),
+            (2, 4, 133)
+        );
+        assert_eq!(row.observed_endpoint_in, Some(134));
+        assert!(s.layout(1).is_none() && s.for_product(1).is_none());
+        let r = s.for_product(22137).unwrap();
+        assert_eq!(r.device.product_id, 22137);
+        assert_eq!((r.interface, r.endpoint_out, r.endpoint_in), (2, 4, 133));
+        assert_eq!((r.in_buffer_size, r.send_timeout_ms), (64, 500));
+        assert_eq!(r.reenumeration, s.reenumeration);
+        let plain = UsbSettings::from_protocol(&json!({"usb": usb()}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(plain.table().len(), 1);
+    }
+
+    #[test]
+    fn a_row_without_an_observed_endpoint_observes_nothing() {
+        let mut u = usb();
+        u["observed_endpoint_in"] = json!(131);
+        let mut l = layouts_value();
+        l[0].as_object_mut().unwrap().remove("observed_endpoint_in");
+        u["layouts"] = l;
+        let s = UsbSettings::from_protocol(&json!({"usb": u}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            s.for_product(22136).unwrap().observed_endpoint_in,
+            Some(131)
+        );
+        assert_eq!(s.for_product(22137).unwrap().observed_endpoint_in, None);
+    }
+
+    #[test]
+    fn the_layouts_refusals_name_the_table_and_the_product_id() {
+        let old = with_layouts("0.3.18", |_| {}).unwrap_err().to_string();
+        assert!(old.contains("layouts") && old.contains("0.3.19"), "{old}");
+        let bad = |edit: &dyn Fn(&mut Value)| {
+            let e = with_layouts("0.3.19", |l| edit(&mut l[0]))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("usb.layouts") && (e.contains("22137") || e.contains("22136")),
+                "{e}"
+            );
+            e
+        };
+        assert!(bad(&|r| r["endpoint_out"] = json!(130)).contains("endpoint_out"));
+        assert!(bad(&|r| r["endpoint_out"] = json!(0)).contains("endpoint_out"));
+        assert!(bad(&|r| r["endpoint_in"] = json!(2)).contains("endpoint_in"));
+        assert!(bad(&|r| r["endpoint_in"] = json!(128)).contains("endpoint_in"));
+        assert!(bad(&|r| r["observed_endpoint_in"] = json!(133)).contains("observed_endpoint_in"));
+        assert!(bad(&|r| r["observed_endpoint_in"] = json!(3)).contains("observed_endpoint_in"));
+        assert!(bad(&|r| r["product_id"] = json!(22136)).contains("22136"));
+        let dup = with_layouts("0.3.19", |l| {
+            let r = l[0].clone();
+            l.as_array_mut().unwrap().push(r);
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(dup.contains("22137") && dup.contains("layouts"), "{dup}");
     }
 }

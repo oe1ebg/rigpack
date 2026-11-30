@@ -32,6 +32,7 @@ fn settings(header: usize) -> UsbSettings {
         zero_length_packets: false,
         reset_on_start: false,
         reenumeration: None,
+        layouts: Vec::new(),
     }
 }
 
