@@ -658,3 +658,27 @@ def test_the_twin_reproduces_the_recorded_vendor_corpus():
         assert got == case['twin'], case
         kinds.add(got.get('refusal'))
     assert kinds == {None, 'denied', 'not_admitted', 'opt_in_disabled'}
+
+
+def toy_after(fn):
+    toy = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    fn(toy)
+    return pg.problems(toy)
+
+
+def test_request_framing_is_checked_by_the_loader():
+    def old(d):
+        d['schema_version'] = '0.3.19'
+
+    def undeclared(d):
+        entry(d, 'rd_padded')['request_framing'] = 'no_such_framing'
+
+    def wrong_kind(d):
+        d['framings'].append({'key': 'tc_other', 'kind': 'other'})
+        entry(d, 'rd_padded')['request_framing'] = 'tc_other'
+
+    assert any(p.startswith('rd_padded: request_framing needs a schema_version') for p in toy_after(old))
+    assert any(p.startswith('rd_padded: request_framing names the undeclared framing no_such_framing')
+               for p in toy_after(undeclared))
+    assert any(p.startswith('rd_padded: request_framing names tc_other, which is not a fixed_padded framing')
+               for p in toy_after(wrong_kind))
