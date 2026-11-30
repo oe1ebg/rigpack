@@ -74,12 +74,13 @@ fn a_grown_read_inside_the_limits_returns_an_image_of_exactly_the_declared_total
 }
 
 #[test]
-fn a_header_above_the_maximum_sends_no_frame_after_the_first_block_read() {
+fn a_header_above_the_maximum_sends_no_frame_after_the_first_block_read_but_the_leave() {
     let (doc, end, sends, _) = run("grown_read_over_max");
     assert_eq!(doc["driver"]["expect"], "machine-failed");
     let failure = end.outcome.unwrap_err();
     assert_eq!(failure.reason, Reason::ImageSize);
-    // enter, ident, one block read: the three recorded requests are all that was sent
-    assert_eq!(sends, 3);
-    assert_eq!(end.frames, 3);
+    // enter, ident, one block read, then the one leave frame the session core sends after the failure (ADR 0033, WP14)
+    assert_eq!(sends, 4);
+    assert_eq!(end.frames, 4);
+    assert_eq!(doc["driver"]["leave"], "answered");
 }

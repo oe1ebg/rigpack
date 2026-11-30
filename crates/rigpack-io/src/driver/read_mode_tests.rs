@@ -26,8 +26,8 @@ use super::step::Core;
 use super::{flow, read_packets_in, PackFns};
 use crate::tests::bench::{held, PacketBench, LATENCY};
 use crate::{
-    Clock, Control, Driver, DriverError, DriverOptions, IoError, Opener, ReadImage, SentFrame,
-    StreamTransport,
+    Clock, Control, Driver, DriverError, DriverOptions, IoError, LeaveOutcome, Opener, ReadImage,
+    SentFrame, StreamTransport,
 };
 
 /// The made-up `first_frame_ms` of the toyclone radio-started sequence.
@@ -496,12 +496,13 @@ fn a_header_outside_the_limits_ends_after_the_first_block_read_and_saves_nothing
         let b = declaring(total);
         let e = grown(&tp_read_only(), &b, &dir).unwrap_err();
         assert!(
-            matches!(&e, DriverError::MachineFailed { failure, .. } if failure.reason == Reason::ImageSize),
+            matches!(&e, DriverError::Left { error, leave: LeaveOutcome::Answered }
+                if matches!(&**error, DriverError::MachineFailed { failure, .. } if failure.reason == Reason::ImageSize)),
             "{total}: {e:?}"
         );
-        // enter, ident, the first block read; nothing after it
+        // enter, ident, the first block read, then only the leave frame (ADR 0033 WP14)
         let entries = b.entries();
-        assert_eq!(entries.len(), 3, "{total}: {entries:?}");
+        assert_eq!(entries.len(), 4, "{total}: {entries:?}");
         assert_eq!(files(&dir), 0);
         fs::remove_dir_all(&dir).unwrap();
     }

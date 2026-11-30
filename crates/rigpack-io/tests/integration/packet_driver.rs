@@ -189,7 +189,8 @@ fn maintenance_identity() {
     let (_, opener, ..) = replay("maintenance_identity");
     assert_eq!(opener.attempts(), 1);
     assert_eq!(opener.links().len(), 1);
-    assert_eq!(opener.links()[0].borrow().sent().len(), 2);
+    // enter, ident and the one leave frame the driver sends after the failure (ADR 0033, WP14)
+    assert_eq!(opener.links()[0].borrow().sent().len(), 3);
 }
 
 #[test]

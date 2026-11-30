@@ -1,0 +1,39 @@
+{
+ "description": "The radio answers the enter with a made-up request for a password. The toypacket machine has no password mode: it ends at the enter step after one frame, then the leave frame is sent once. Session 1: read.",
+ "driver": {
+  "asks_password": true,
+  "corrupt_at": null,
+  "expect": "machine-failed",
+  "failure": "password",
+  "identity": {
+   "firmware": "1.01",
+   "model": "TP1A",
+   "size": 172
+  },
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "interrupt_ask": null,
+  "kind": "read",
+  "leave": "answered",
+  "path": "read",
+  "run": "read",
+  "scenario": "password_request",
+  "session": "read"
+ },
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a1b0f"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 10,
+   "recv": "a50004d0027a00f5"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

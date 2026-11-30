@@ -4,6 +4,7 @@
   "corrupt_at": null,
   "expect": "machine-failed",
   "image": "toypacket/proto/radio_normal.tpimg",
+  "leave": "answered",
   "mode": "grown",
   "path": "read",
   "scenario": "grown_read_over_max",
@@ -31,6 +32,13 @@
   {
    "at": 15,
    "recv": "a50048d1017a000000004054504b5454503141312e30312020202003000010000000000000000000000000010038001000040002007800140002000300a0000c00010036ce060048006f0073"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 20,
+   "recv": "a50004d0027a00f5"
   }
  ],
  "schema_version": "0.1.0"

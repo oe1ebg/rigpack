@@ -4,6 +4,7 @@
   "corrupt_at": null,
   "expect": "write-disconnected",
   "image": "toypacket/proto/radio_edit.tpimg",
+  "leave": "unsent",
   "path": "read",
   "scenario": "disconnect_during_write",
   "session": "backup"

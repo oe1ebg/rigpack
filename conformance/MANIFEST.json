@@ -1318,7 +1318,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "8a55b398f18bf7a7f3087a9b4e64e9258d838d2121327845b3dc02b31ee4140d",
+   "sha256": "a8d03cb4e132aaf46cf4e744c311fcb854d154ba5ff516069864bc6485efcfe9",
    "size": 1871
   },
   "toyclone/normalisation/step_above.json": {
@@ -2130,12 +2130,12 @@
    "size": 437
   },
   "toypacket/driver/disconnect_during_write/01-backup.json": {
-   "sha256": "56ed17ce93d97d4dd6934e2000288ba1f4b2d32f38095f181a05da96d980d5d4",
-   "size": 1374
+   "sha256": "a0ed9db9584bcec8685fcf2e57246b4e7cd99e3fbf431c6cd27347b54e424b26",
+   "size": 1395
   },
   "toypacket/driver/disconnect_during_write/02-write.json": {
-   "sha256": "1b062a258126c5ab40090e89bedb10600ba4e58c337f9a5bb47b87bbf68340ed",
-   "size": 1822
+   "sha256": "66edac6d04b95bf533eac3bcd87b6c979be7be55a4fb372089664f994dc62bfd",
+   "size": 1843
   },
   "toypacket/driver/firmware_mismatch/01-backup.json": {
    "sha256": "52220ce02c204987d2882b99f5600ad0a5931693eed6d16dddfc1f46fb94aab5",
@@ -2194,16 +2194,16 @@
    "size": 1215
   },
   "toypacket/driver/grown_read_over_max/01-read.json": {
-   "sha256": "1a837924d49aa7a3bf1089598d7d83de00e6e702aef52dcfa11515940971ba3f",
-   "size": 957
+   "sha256": "f3dc0886f247cbc636904695fc117edc5f0bbbfacb0de8e412e90cfb460ac4ba",
+   "size": 1079
   },
   "toypacket/driver/identify/01-identify.json": {
    "sha256": "7a8d3f7a28b31224f34d6ca50254aee85d15942c87d405b9eeda29369eda4f59",
    "size": 718
   },
   "toypacket/driver/maintenance_identity/01-backup.json": {
-   "sha256": "de268df345bacf29a6a13fad6e6b74a42c006ef77d1c9aee0d95d912a592cd8b",
-   "size": 631
+   "sha256": "da75c4a4fba147bfc8ea3c04b0c16464857ad99cc619565153f8c606714957f3",
+   "size": 753
   },
   "toypacket/driver/read_back_mismatch/01-backup.json": {
    "sha256": "23f7a6954894477adcc304a6edbbd402fba27011bdf935b85a60cb924d1cccff",
@@ -2837,6 +2837,90 @@
    "sha256": "e5fcfa8a9566b6807b518215bd63b2a768700a6f0144e63660aa437c2ceeaa60",
    "size": 367995
   },
+  "toypacket/leave/enter_refused/01-read.json": {
+   "sha256": "aeb096c0aaf710b618d75bafb399cb07e3464de2a1ed56f901e8a27d7b1932fc",
+   "size": 670
+  },
+  "toypacket/leave/leave_unanswered/01-read.json": {
+   "sha256": "6a596c2fb0447bf1ec3b0592c2bc5febddde2eb806d06b29ef5aca70045e3981",
+   "size": 1237
+  },
+  "toypacket/leave/password_request/01-read.json": {
+   "sha256": "be8091bdc0352ced042b6c7e0c196374b7bfd4f31d87a7c5dfc9e7abd9c65432",
+   "size": 883
+  },
+  "toypacket/leave/read_disconnect/01-read.json": {
+   "sha256": "5546ba1fd30c35f8ee2685e440209556913ab13ea6c1f110887a2532346df29c",
+   "size": 947
+  },
+  "toypacket/leave/read_error/01-read.json": {
+   "sha256": "67fd5618dfe68d0ca2af98d67ac418a031d28382e977bc698bc5e945a51cd7b4",
+   "size": 1231
+  },
+  "toypacket/leave/read_interrupt/01-read.json": {
+   "sha256": "5b64f2033748ae811a250b1bcb5df5a87acfe76ca6d14b2641a85ec1fb52a00d",
+   "size": 1172
+  },
+  "toypacket/leave/verify_disconnect/01-backup.json": {
+   "sha256": "08bc9875256d3d81227a1166f719de48af7941fdd1d4eb7234214250829b55b9",
+   "size": 1602
+  },
+  "toypacket/leave/verify_disconnect/02-write.json": {
+   "sha256": "0c7810a3ccec419742ac1089f973dda2f03ed6929816b12c42ad42a30bd95041",
+   "size": 2351
+  },
+  "toypacket/leave/verify_disconnect/03-read-back.json": {
+   "sha256": "056013d5b1c36529f4cfd699ac5c4efa0c6216779d36fddc33ba378a101fba30",
+   "size": 922
+  },
+  "toypacket/leave/verify_error/01-backup.json": {
+   "sha256": "29b72b8d923de91fb20115e743eb29d7a80dcaf471d6c71b2e561f2408743850",
+   "size": 1558
+  },
+  "toypacket/leave/verify_error/02-write.json": {
+   "sha256": "87c01a9cddaadf8f8e55d9adf0145423e793a0bf53b4711a3c48acb492e57295",
+   "size": 2307
+  },
+  "toypacket/leave/verify_error/03-read-back.json": {
+   "sha256": "2961ed80eacb12bef96917ac2f99431ba7f9a4e3c0ddadd92ac09a31a11b4744",
+   "size": 1206
+  },
+  "toypacket/leave/verify_interrupt/01-backup.json": {
+   "sha256": "bf00d3480cc5097dfb9b43a7268eb2a4097b9d76234172cee26f7db2a0d54578",
+   "size": 1572
+  },
+  "toypacket/leave/verify_interrupt/02-write.json": {
+   "sha256": "fb89edc3545a7cb724516a99e14a5a05636a5b1df80d9eacf9a6f478b603953c",
+   "size": 2321
+  },
+  "toypacket/leave/verify_interrupt/03-read-back.json": {
+   "sha256": "7a33d3e7df612eb13b1d026536d54610d0134cf57be0b70a46b469e6f97e7c81",
+   "size": 1148
+  },
+  "toypacket/leave/write_disconnect/01-backup.json": {
+   "sha256": "2c60308597a8eb9d23b9ca8079e0a66fc33f90c9f15b278261ab6daf31765bb8",
+   "size": 1540
+  },
+  "toypacket/leave/write_disconnect/02-write.json": {
+   "sha256": "8a339c33a9e43f83a281c8bcc3418080ee55d7ac2f3b4ec1859ed44c4abddf2f",
+   "size": 1753
+  },
+  "toypacket/leave/write_error/01-backup.json": {
+   "sha256": "89cfab728eb7076727386cc2deb2ac252d923bc66c1fa83ad69e85c7df41ca15",
+   "size": 1512
+  },
+  "toypacket/leave/write_error/02-write.json": {
+   "sha256": "efe09d762bde1ba41f86093db39cb6d7ca6707492167e6cf6337998aabc38cd9",
+   "size": 1618
+  },
+  "toypacket/leave/write_interrupt/01-backup.json": {
+   "sha256": "12c7d76b13880b0aeca56ee2f892aa0d2c712954b4e9486d7c38d4c4e4b8073b",
+   "size": 1534
+  },
+  "toypacket/leave/write_interrupt/02-write.json": {
+   "sha256": "8e22334da1d67ed8649b7ebde774f08f7b64f0fd948d588cfd10387ec996e103",
+   "size": 1875
+  },
   "toypacket/lookup/describe_admitted.json": {
    "sha256": "c86bdb4d58a2a42df72313ee13386e9d3ad8657f7fec959619612eb9daec0ab5",
    "size": 755
@@ -2914,7 +2998,7 @@
    "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "43759d0ad25ac819c8c5796fc4c86d5210ab3a138657595bd6c9028f2ba93b6d",
+   "sha256": "237efdabd8b70c4326d140f168486dcd53a43858efc747af1669c2c6b8af87f2",
    "size": 1874
   },
   "toypacket/ports/link_settings_unknown_pack.json": {
@@ -2972,6 +3056,10 @@
   "toypacket/proto/error_password.json": {
    "sha256": "0c637af863fa816552789fa153cdf1365156976cac6d081b5afcd17045e2f8b1",
    "size": 387
+  },
+  "toypacket/proto/error_password_request.json": {
+   "sha256": "64cd7549bc759fff688442ee3b27ea6366a1966db953de5192224530d8ffeb12",
+   "size": 573
   },
   "toypacket/proto/error_short_answer.json": {
    "sha256": "8839a2247dc2b57920cca45bcaa3f6f9b512a83240eba0b364fe296da82ee8e4",

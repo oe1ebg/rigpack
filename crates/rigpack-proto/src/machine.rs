@@ -39,6 +39,48 @@ pub trait Machine {
     fn take_repeat(&mut self) -> Option<Repeat> {
         None
     }
+    /// Where the machine is with the radio's mode (ADR 0033 WP14). The default is [`Mode::None`].
+    fn mode(&self) -> Mode {
+        Mode::None
+    }
+    /// The leave frame the session core sends once after a failure, an interrupt or a disconnect, when the mode is
+    /// [`Mode::Entered`]. The default is none.
+    fn leave_frame(&self) -> Option<LeaveFrame> {
+        None
+    }
+    /// Whether the bytes that arrived after the leave frame hold an answer that the pack's leave-answer check accepts.
+    /// The default accepts nothing.
+    fn accepts_leave_answer(&self, _bytes: &[u8]) -> bool {
+        false
+    }
+}
+
+/// Where a machine is with the radio's mode (ADR 0033 WP14). The session core asks it after a session ended by an error,
+/// an interrupt or a disconnect, to decide whether the declared leave frame is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The machine has no mode: nothing is ever left. The default.
+    #[default]
+    None,
+    /// The machine has a mode and has not entered it (before the enter frame, or the enter was refused).
+    NotEntered,
+    /// The mode was entered and the machine has not sent its own leave frame.
+    Entered,
+    /// The machine sent its own leave frame and has no accepted answer yet: the driver sends no second one.
+    Leaving,
+    /// The machine's own leave frame was answered.
+    Left,
+}
+
+/// The leave frame of a machine that entered its mode: the frame, the step it belongs to and the wait for its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveFrame {
+    /// The frame bytes. The session core hands them to the gate of its own path before they reach the transport.
+    pub frame: Vec<u8>,
+    /// The name of the leave step.
+    pub step: String,
+    /// The declared wait for the answer, in milliseconds.
+    pub timeout_ms: Millis,
 }
 
 /// Why a hook refused an answer.
@@ -106,6 +148,18 @@ pub trait Flow {
     /// A run failed with `reason` at the step in force (schema 0.3.9). A machine that repeats the frame answers `true`
     /// after it has emitted the repeated `Send` and its `Wait`; the default does not repeat.
     fn retry_failure(&mut self, _reason: Reason, _now: Millis, _out: &mut Vec<Action>) -> bool {
+        false
+    }
+    /// See [`Machine::mode`]; the default is no mode.
+    fn mode(&self) -> Mode {
+        Mode::None
+    }
+    /// See [`Machine::leave_frame`]; the default is none.
+    fn leave_frame(&self) -> Option<LeaveFrame> {
+        None
+    }
+    /// See [`Machine::accepts_leave_answer`]; the default accepts nothing.
+    fn accepts_leave_answer(&self, _bytes: &[u8]) -> bool {
         false
     }
 }
@@ -371,6 +425,18 @@ impl<T: Flow> AnswerFrames for T {
 }
 
 impl<T: Flow> Machine for T {
+    fn mode(&self) -> Mode {
+        Flow::mode(self)
+    }
+
+    fn leave_frame(&self) -> Option<LeaveFrame> {
+        Flow::leave_frame(self)
+    }
+
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        Flow::accepts_leave_answer(self, bytes)
+    }
+
     fn purge(&self) -> Option<PurgeDecl> {
         self.purge_decl()
     }

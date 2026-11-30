@@ -637,6 +637,13 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 (`lose_block_answer`) and repeat its ident answer (`repeat_ident`), and the generated scenarios in
 `conformance/toyclone/timing/` replay these sessions.
 
+A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entered`, `Leaving`,
+`Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
+to it in `Machine::accepts_leave_answer` (ADR 0033, WP14). After a session that entered the mode ends in an error, an
+interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. A machine
+that never reports a mode is unchanged. The toypacket machines report their mode; a made-up password request at the
+enter step (`FakeRadio::asking_for_password`) ends the machine at that step with a refusal and then the leave.
+
 ### Radio-started read (schema 0.3.10, ADR 0032)
 
 `protocol.schema.json` 0.3.10 is an additive step of 0.3.9: every 0.3.x dictionary stays valid. For a radio whose

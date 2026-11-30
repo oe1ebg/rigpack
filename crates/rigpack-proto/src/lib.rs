@@ -121,7 +121,7 @@ pub use growing_read::GrownPlan;
 pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, PortRule};
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use live_set::{LinkItem, LiveSetOptions, LiveSetSet};
-pub use machine::{AnswerError, Machine};
+pub use machine::{AnswerError, LeaveFrame, Machine, Mode};
 pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
     ReadGrowth, SequenceKind, RATE_CHANGE_STEP,

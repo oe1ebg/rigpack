@@ -32,6 +32,7 @@ use crate::proto::{
 };
 use crate::seal::{compress, decompress};
 use crate::tp_codec;
+use rigpack_proto::Mode;
 
 // ---------------------------------------------------------------------------------------------- images
 
@@ -2634,4 +2635,72 @@ fn the_file_hooks_refuse_a_malformed_answer() {
         h.close_answer(&ok(cmd::FILE_OPEN, &[])),
         Err(AnswerError::Unexpected)
     );
+}
+
+#[test]
+fn a_password_request_at_the_enter_step_ends_the_run_after_one_frame() {
+    // the made-up password-request answer; the pack has no password mode, so the machine refuses at the enter step
+    let mut m = read_image().unwrap();
+    assert_eq!(m.mode(), Mode::NotEntered);
+    let first = m.start(0);
+    assert!(matches!(first.last(), Some(Action::Wait(_))));
+    let asked = proto::answer(cmd::ENTER, proto::STATUS_PASSWORD, &[]);
+    let out = m.feed(&asked, 1);
+    assert_eq!(
+        out,
+        vec![Action::Failed(Failure {
+            reason: Reason::Nak,
+            step: "enter".to_string(),
+            address: None,
+            key: Some(proto::PASSWORD_REQUESTED.to_string()),
+        })]
+    );
+    // the mode counts as entered, so the session core leaves it; the machine sent no second enter or password frame
+    assert_eq!(m.mode(), Mode::Entered);
+    assert!(m.feed(&asked, 2).is_empty());
+}
+
+#[test]
+fn a_radio_that_asks_for_a_password_gets_the_enter_frame_only() {
+    let mut m = read_image().unwrap();
+    let mut r = radio(base()).asking_for_password();
+    let out = run(&mut m, &mut r);
+    assert_eq!(out.sent().len(), 1);
+    let f = out.failure();
+    assert_eq!(f.step, "enter");
+    assert_eq!(f.key.as_deref(), Some(proto::PASSWORD_REQUESTED));
+    assert_eq!(m.mode(), Mode::Entered);
+    // the leave frame the driver sends: a made-up leave, answered by the radio that holds its mode
+    let leave = m.leave_frame().unwrap();
+    assert_eq!(leave.step, "leave");
+    assert_eq!(leave.timeout_ms, 1500);
+    let Reply::Packet(answer) = r.handle(&leave.frame) else {
+        panic!("the radio answers the leave");
+    };
+    assert!(m.accepts_leave_answer(&answer));
+    assert!(!m.accepts_leave_answer(&answer[..3]));
+    assert!(!m.accepts_leave_answer(&proto::answer(cmd::LEAVE, proto::STATUS_NAK, &[])));
+}
+
+#[test]
+fn the_mode_follows_the_machine() {
+    // a refused enter: not entered, no leave to send
+    let mut m = read_image().unwrap();
+    let mut r = FakeRadio::with_password(base(), Who::Normal, b"wrong");
+    let out = run(&mut m, &mut r);
+    assert_eq!(out.sent().len(), 1);
+    assert_eq!(m.mode(), Mode::NotEntered);
+    // a failure after the enter: entered
+    let mut m = read_image().unwrap();
+    let mut r = radio(base()).with_fault(Fault::NoAnswer(2));
+    run(&mut m, &mut r);
+    assert_eq!(m.mode(), Mode::Entered);
+    // a run that leaves: left; the machine's own leave unanswered: leaving
+    let mut m = read_image().unwrap();
+    run(&mut m, &mut radio(base()));
+    assert_eq!(m.mode(), Mode::Left);
+    let mut m = read_image().unwrap();
+    let mut r = radio(base()).with_fault(Fault::NoAnswer(base().len() / 64 + 3));
+    run(&mut m, &mut r);
+    assert_eq!(m.mode(), Mode::Leaving);
 }

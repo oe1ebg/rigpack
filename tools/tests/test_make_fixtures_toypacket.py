@@ -23,7 +23,7 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/request_write/',
+                                                      'toypacket/driver/', 'toypacket/leave/', 'toypacket/request_write/',
                                                           'toypacket/diagnostic/', 'toypacket/record/', 'toypacket/device_info/',
                                                           'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
@@ -211,7 +211,7 @@ def valid_packet(frame):
 def test_the_recorded_sequences_have_the_documented_layout(files):
     seqs = sequences(files)
     assert set(seqs) == {'read_image', 'read_entries', 'write_image', 'maintenance_read', 'maintenance_write',
-                         'error_password', 'error_timeout', 'error_short_answer', 'error_checksum', 'error_nak',
+                         'error_password', 'error_password_request', 'error_timeout', 'error_short_answer', 'error_checksum', 'error_nak',
                          'error_disconnect', 'read_sized', 'read_sized_over', 'read_sized_under', 'read_fixed',
                          'error_fixed_checksum'}
     for name, seq in seqs.items():
@@ -385,9 +385,11 @@ def test_disconnect_during_write_has_no_reopen_or_read_back(files):
     assert docs[1][1]['events'][-1] == {'disconnect': True}
 
 
-def test_maintenance_identity_backup_has_two_sends(files):
+def test_maintenance_identity_backup_has_two_sends_and_the_leave(files):
     docs = driver_scenario(files, 'maintenance_identity')
-    assert len(docs) == 1 and len(sends(docs[0][1])) == 2
+    assert len(docs) == 1 and len(sends(docs[0][1])) == 3
+    assert sends(docs[0][1])[-1] == tp.message(tp.LEAVE, tp.NORMAL).hex()
+    assert docs[0][1]['driver']['leave'] == 'answered'
 
 
 def test_the_write_session_announces_the_compressed_length(files):
@@ -600,8 +602,9 @@ def test_the_grown_read_scenarios_hold_the_grown_plan_and_the_out_of_limit_stop(
     # the out-of-limit recording holds exactly one block read and nothing after the answer to it
     events = over['events']
     sends = [e for e in events if 'send' in e]
-    assert len(sends) == 3 and events[-1].get('recv') is not None
-    assert over['driver']['expect'] == 'machine-failed'
+    assert len(sends) == 4 and events[-1].get('recv') is not None
+    assert sends[-1]['send'] == tp.message(tp.LEAVE, tp.NORMAL).hex()
+    assert over['driver']['expect'] == 'machine-failed' and over['driver']['leave'] == 'answered'
 
 
 # ---- the generated values (schema 0.3.14, P33)
@@ -984,3 +987,99 @@ def test_the_device_info_declaration_is_made_up_and_marked_as_a_guess():
     assert {e['type'] for e in decl['entries']} == {'text', 'uint', 'bytes'}
     assert {e['encoding'] for e in decl['entries'] if e['type'] == 'text'} == {'ascii', 'utf16le'}
     assert len({(e['id'], e['sub']) for e in decl['entries'] if e.get('private')}) == 2
+
+
+# ---- the leave after a failure (ADR 0033, WP14)
+LEAVE_SCENARIOS = {
+    # name: (expected code, expected leave record)
+    'enter_refused': ('machine-failed', None),
+    'leave_unanswered': ('machine-failed', 'unanswered'),
+    'password_request': ('machine-failed', 'answered'),
+    'read_disconnect': ('machine-failed', 'unsent'),
+    'read_error': ('machine-failed', 'answered'),
+    'read_interrupt': ('interrupted', 'answered'),
+    'verify_disconnect': ('machine-failed', 'unsent'),
+    'verify_error': ('machine-failed', 'answered'),
+    'verify_interrupt': ('interrupted', 'answered'),
+    'write_disconnect': ('write-disconnected', 'unsent'),
+    'write_error': ('machine-failed', 'answered'),
+    'write_interrupt': ('interrupted', 'answered'),
+}
+
+
+def leave_scenario(files, name):
+    prefix = 'toypacket/leave/%s/' % name
+    return [(k[len(prefix):], json.loads(v)) for k, v in sorted(files.items()) if k.startswith(prefix)]
+
+
+def test_the_leave_scenarios_name_their_session_failure_code_and_leave_record(files):
+    names = sorted({k.split('/')[2] for k in files if k.startswith('toypacket/leave/')})
+    assert names == sorted(LEAVE_SCENARIOS)
+    for name, (code, leave) in LEAVE_SCENARIOS.items():
+        docs = leave_scenario(files, name)
+        for i, (file, doc) in enumerate(docs, 1):
+            d = doc['driver']
+            assert file.startswith('%02d-' % i) and d['scenario'] == name
+            assert (d['expect'], d['leave']) == (code, leave), name
+            assert d['kind'] in ('read', 'verify', 'write') and d['run'] in ('read', 'write')
+            assert d['failure'] in ('error', 'interrupt', 'disconnect', 'password', 'refusal')
+            assert (d['failure'] == 'interrupt') == (d['interrupt_ask'] is not None)
+    for kind in ('read', 'verify', 'write'):
+        for failure in ('error', 'interrupt', 'disconnect'):
+            assert leave_scenario(files, '%s_%s' % (kind, failure))[0][1]['driver']['kind'] == kind
+
+
+def test_the_leave_frame_is_the_last_frame_sent_in_every_scenario_that_entered_the_mode(files):
+    leave = tp.message(tp.LEAVE, tp.NORMAL).hex()
+    for name, (code, record) in LEAVE_SCENARIOS.items():
+        failing = leave_scenario(files, name)[-1][1]
+        sent = sends(failing)
+        if record in ('answered', 'unanswered'):
+            assert sent[-1] == leave, name
+            assert sent.count(leave) == 1, name
+        else:
+            # unsent: the link refuses the frame after the disconnect; no leave is recorded. Refused enter: no leave.
+            assert leave not in sent, name
+        if record == 'unsent':
+            assert failing['events'][-1] == {'disconnect': True}
+
+
+def test_a_leave_the_radio_answers_has_a_recv_and_one_it_does_not_ends_with_the_leave_timeout(files):
+    answered = leave_scenario(files, 'read_error')[0][1]['events']
+    assert 'recv' in answered[-1] and answered[-2]['send'] == tp.message(tp.LEAVE, tp.NORMAL).hex()
+    cold = leave_scenario(files, 'leave_unanswered')[0][1]['events']
+    assert cold[-2]['send'] == tp.message(tp.LEAVE, tp.NORMAL).hex()
+    assert cold[-1]['tick'] > cold[-2 - 1].get('at', 0) + tp.STEP_TIMEOUT['leave']
+
+
+def test_the_password_request_scenario_sends_the_enter_frame_then_the_leave_only(files):
+    (_, doc), = leave_scenario(files, 'password_request')
+    assert sends(doc) == [tp.enter_request().hex(), tp.message(tp.LEAVE, tp.NORMAL).hex()]
+    asked = bytes.fromhex(doc['events'][1]['recv'])
+    assert asked[6] == tp.STATUS_PASSWORD and doc['driver']['asks_password'] is True
+    (_, refused), = leave_scenario(files, 'enter_refused')
+    assert sends(refused) == [tp.enter_request().hex()] and refused['driver']['leave'] is None
+
+
+def test_an_interrupt_is_asked_at_the_progress_step_of_the_session_it_names(files):
+    # asks: every block read of the backup (3), then the write session's own backup read (3), then its stream blocks
+    stream = len(tp.stream_blocks(tp.compress(tp.radio_images()[1])))
+    assert leave_scenario(files, 'read_interrupt')[0][1]['driver']['interrupt_ask'] == 1
+    assert leave_scenario(files, 'write_interrupt')[0][1]['driver']['interrupt_ask'] == 2 * tp.BACKUP_BLOCKS + 1
+    assert leave_scenario(files, 'verify_interrupt')[0][1]['driver']['interrupt_ask'] == (
+        2 * tp.BACKUP_BLOCKS + stream + 1)
+    # an interrupted write leaves the radio's image as it was: the announced stream is cut short
+    docs = leave_scenario(files, 'write_interrupt')
+    writes = [e for e in docs[-1][1]['events'] if 'send' in e and bytes.fromhex(e['send'])[3:5] == tp.WRITE.to_bytes(2, 'big')]
+    assert len(writes) == 1 < stream
+    assert 'read-back' not in [d['driver']['session'] for _, d in docs]
+
+
+def test_the_leave_files_are_in_the_manifest_and_generation_is_byte_identical(files):
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    committed = [k for k in files if k.startswith('toypacket/leave/')]
+    assert committed
+    for k in committed:
+        assert k in manifest and tp.sha(files[k]) == manifest[k]['sha256']
+    assert tp.leave_files() == tp.leave_files()
+    assert {k: v for k, v in files.items() if k.startswith('toypacket/leave/')} == tp.leave_files()

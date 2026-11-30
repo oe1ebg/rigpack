@@ -4,6 +4,7 @@
   "corrupt_at": null,
   "expect": "machine-failed",
   "image": "toypacket/proto/radio_edit.tpimg",
+  "leave": "answered",
   "path": "read",
   "scenario": "maintenance_identity",
   "session": "backup"
@@ -22,6 +23,13 @@
   {
    "at": 10,
    "recv": "a50011d0037a007e54504d54312e30312020202006"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 15,
+   "recv": "a50004d0027a00f5"
   }
  ],
  "schema_version": "0.1.0"

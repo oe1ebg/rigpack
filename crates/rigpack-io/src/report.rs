@@ -379,12 +379,16 @@ pub fn live_report_json(r: &LiveReport) -> Value {
 ///
 /// The errors of a live set that ran restores (schema 0.1.7) carry more: `restored` (the temporary items put back, with
 /// their values), `not_restored` (the items that were not) and `original_code` (the code of the error the restore
-/// followed).
+/// followed). A session that had entered the radio's mode carries `leave` (schema 0.1.11): `answered`, `unanswered`,
+/// `unsent` or `refused`.
 pub fn error_json(e: &DriverError) -> Value {
     let mut v = json!({"code": e.code(), "message": e.to_string()});
     if let Some(o) = v.as_object_mut() {
         if let Some(restored) = e.restored() {
             o.insert("restored".to_string(), pairs(restored));
+        }
+        if let Some(leave) = e.leave() {
+            o.insert("leave".to_string(), json!(leave.name()));
         }
         if let DriverError::LiveRestoreFailed {
             not_restored,
@@ -530,6 +534,7 @@ mod exit_tests {
         assert_eq!(exit_of_code("generated-source-missing"), 2);
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
         assert_eq!(exit_of_code("live-interrupted"), 1);
+        assert_eq!(exit_of_code("interrupted"), 1);
         assert_eq!(exit_of_code("live-restore-failed"), 1);
         assert_eq!(exit_of_code("restore-restart-timeout"), 1);
         assert_eq!(exit_of_code("something-unknown"), 1);

@@ -666,3 +666,19 @@ mod rate {
         }
     }
 }
+
+#[test]
+fn a_machine_without_a_mode_reports_none_and_has_no_leave_frame() {
+    // ADR 0033, WP14: the default of every machine is no mode, so the session core never sends a leave after it
+    use crate::Mode;
+    let mut m = BlockClone::read(&demo_protocol(), "demo_read", DemoHooks).unwrap();
+    assert_eq!(m.mode(), Mode::None);
+    assert_eq!(Mode::default(), Mode::None);
+    m.start(0);
+    assert_eq!(m.mode(), Mode::None);
+    assert_eq!(m.leave_frame(), None);
+    assert!(!m.accepts_leave_answer(&[1, 2, 3]));
+    let out = m.disconnected();
+    assert!(matches!(out.last(), Some(Action::Failed(_))));
+    assert_eq!(m.mode(), Mode::None);
+}

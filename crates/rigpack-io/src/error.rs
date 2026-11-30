@@ -456,6 +456,20 @@ pub enum DriverError {
         /// The number of probes that were sent.
         probes: u32,
     },
+    /// The caller interrupted a read or a write run through an interruptible entry (ADR 0033 WP14). Once the mode was
+    /// entered, the declared leave frame was sent (see [`DriverError::Left`]); a write that was interrupted left the
+    /// radio's image as it was.
+    #[error("interrupted: the run was interrupted by the caller")]
+    Interrupted,
+    /// A session that had entered the radio's mode ended with `error` and the driver sent the declared leave frame once
+    /// (ADR 0033 WP14). The code is the original error's; the leave outcome never changes it.
+    #[error("{error}; leave: {leave}")]
+    Left {
+        /// The error the session ended with.
+        error: Box<DriverError>,
+        /// What became of the leave frame.
+        leave: LeaveOutcome,
+    },
     /// The pack could not build a machine, a gate or its image policy, or its id is not a lower-case dotted key.
     #[error("pack: {0}")]
     Pack(rigpack_proto::ProtoError),
@@ -471,6 +485,46 @@ pub enum DriverError {
         #[source]
         source: std::io::Error,
     },
+}
+
+/// What became of the leave frame that the driver sent after a session that had entered the radio's mode ended in an
+/// error, an interrupt or a disconnect (ADR 0033 WP14). It is recorded and never changes the error's code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveOutcome {
+    /// A frame that the pack's leave-answer check accepts arrived within the leave step's declared timeout.
+    Answered,
+    /// The frame was sent and no accepted answer came in time.
+    Unanswered,
+    /// The link failed the send (for example after a disconnect).
+    Unsent,
+    /// The gate of the session's path refused the leave frame; nothing was sent.
+    Refused,
+}
+
+impl LeaveOutcome {
+    /// Every outcome, in the order of the documentation.
+    pub const ALL: [LeaveOutcome; 4] = [
+        LeaveOutcome::Answered,
+        LeaveOutcome::Unanswered,
+        LeaveOutcome::Unsent,
+        LeaveOutcome::Refused,
+    ];
+
+    /// The stable name: `answered`, `unanswered`, `unsent` or `refused`.
+    pub fn name(self) -> &'static str {
+        match self {
+            LeaveOutcome::Answered => "answered",
+            LeaveOutcome::Unanswered => "unanswered",
+            LeaveOutcome::Unsent => "unsent",
+            LeaveOutcome::Refused => "refused",
+        }
+    }
+}
+
+impl std::fmt::Display for LeaveOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 fn keys_of(pairs: &[(String, serde_json::Value)]) -> String {
@@ -490,6 +544,15 @@ impl DriverError {
         match self {
             DriverError::LiveInterrupted { restored }
             | DriverError::LiveRestored { restored, .. } => Some(restored),
+            _ => None,
+        }
+    }
+
+    /// What became of the leave frame, when the session had entered the radio's mode (ADR 0033 WP14).
+    pub fn leave(&self) -> Option<LeaveOutcome> {
+        match self {
+            DriverError::Left { leave, .. } => Some(*leave),
+            DriverError::LiveRestored { error, .. } => error.leave(),
             _ => None,
         }
     }
@@ -536,6 +599,8 @@ impl DriverError {
             DriverError::ExportExistsDifferent { .. } => "export-exists-different",
             DriverError::FileNameUnsafe { .. } => "file-name-unsafe",
             DriverError::RestoreRestartTimeout { .. } => "restore-restart-timeout",
+            DriverError::Interrupted => "interrupted",
+            DriverError::Left { error, .. } => error.code(),
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
             DriverError::BackupIo { .. } => "backup-io",
