@@ -196,6 +196,30 @@ fn a_disconnect_ends_every_later_call() {
 }
 
 #[test]
+fn a_send_handed_to_a_disconnected_link_is_refused_counted_and_not_recorded() {
+    let t = Transcript::new(
+        Kind::Stream,
+        vec![
+            Event::Send(vec![0x54, 0x43, 0x3f, 0x0d, 0x0a]),
+            Event::Disconnect,
+        ],
+    );
+    let mut f = t.stream_fake();
+    f.send(ident()).unwrap();
+    assert_eq!(f.refused_sends(), 0);
+    assert!(matches!(f.recv(10), Err(IoError::Disconnected)));
+    assert!(matches!(f.send(ident()), Err(IoError::Disconnected)));
+    assert_eq!(f.refused_sends(), 1);
+    assert_eq!(f.sent().len(), 1);
+    // a disconnect met by a send counts too
+    let t = Transcript::new(Kind::Packet, vec![Event::Disconnect]);
+    let mut p = t.packet_fake();
+    assert!(p.send(ident()).is_err());
+    assert_eq!(p.refused_sends(), 1);
+    assert!(p.sent().is_empty());
+}
+
+#[test]
 fn the_three_delivery_modes_give_the_same_bytes_at_the_same_times() {
     let (bytes, times) = drain(&mut stream());
     assert_eq!(bytes, [1, 2, 3, 4, 5]);

@@ -22,7 +22,7 @@ use super::link::{LinkOpener, Packets, SessionLink};
 use super::rules::SavedBackup;
 use super::step::{self, Core, Event, Output, Step};
 use super::{Clock, Interrupt};
-use crate::error::{DriverError, Result};
+use crate::error::{DriverError, LeaveOutcome, Result};
 use crate::transport::{Control, PacketOpener};
 
 #[cfg(test)]
@@ -50,6 +50,9 @@ pub struct SessionEnd {
     pub frames: usize,
     /// The byte runs a drain of a purge received and kept from the machine, in order (none without a purge).
     pub discarded: Vec<Vec<u8>>,
+    /// What became of the leave frame when the machine failed after it had entered the radio's mode (ADR 0033 WP14):
+    /// none when no leave frame was due. The leave frame is counted in `frames` when it was sent.
+    pub leave: Option<LeaveOutcome>,
 }
 
 /// Run `machine` to its end on one gate path for `identity`, over `link`, waiting on `clock` (SPEC G3, R10): one
@@ -57,6 +60,10 @@ pub struct SessionEnd {
 /// [`super::pack_gate`]`::<P>` of the path (on the write path narrowed by the announced bounds); every action batch is
 /// gated as a whole before anything in it is performed. `name` names the session in the errors (`backup`, `write`,
 /// `read-back`, `read`, or the caller's own).
+///
+/// Once the machine has entered the radio's mode, a session that ends by its failure, by the error of a rule or by a
+/// disconnect sends the machine's leave frame once, through the gate of the path (ADR 0033 WP14): the outcome is the
+/// session end's `leave` or the error's [`DriverError::Left`], and the code stays the error's.
 ///
 /// Returns the machine's outcome or failure and the frames sent, or the error of the rule that ended the session:
 /// `gate-refused`, `configure-rate`, `announced-bound`, `backup-digest`, `write-disconnected`,

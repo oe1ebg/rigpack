@@ -18,7 +18,7 @@
 //! unit tier's (`src/tests/doubles.rs`, included through `#[path]`). With the `usb` feature, the USB packet transport and its
 //! opener run over a fake backend (`usb.rs`), and toyclone's stream protocol runs over a fake USB bridge through the
 //! packet-to-stream adapter, with its line settings sent as gated vendor requests (`usb_bridge.rs`). A held interface refuses a toypacket session, and a second IN endpoint is observed apart from the
-//! protocol (`usb_observe.rs`). A composite device under a layouts product id completes a session on the row's interface and endpoints, and a device with an unknown layout is refused before any frame (`usb_layout.rs`). The device-info read replays the scenarios of `conformance/toypacket/device_info/`, with and without the request for private entries, and checks the recordings (`device_info.rs`). The soft model mismatch replays the scenarios `variant_unconfirmed` and `variant_confirmed` (`variant.rs`).
+//! protocol (`usb_observe.rs`). A composite device under a layouts product id completes a session on the row's interface and endpoints, and a device with an unknown layout is refused before any frame (`usb_layout.rs`). The device-info read replays the scenarios of `conformance/toypacket/device_info/`, with and without the request for private entries, and checks the recordings (`device_info.rs`). The leave after a failure (an error, an interrupt or a disconnect once the mode was entered, the password request, the refused enter) replays the scenarios of `conformance/toypacket/leave/` (`leave.rs`). The soft model mismatch replays the scenarios `variant_unconfirmed` and `variant_confirmed` (`variant.rs`).
 
 #![cfg(feature = "integration")]
 
@@ -35,6 +35,7 @@ mod generation;
 mod grown_read;
 mod harness;
 mod identify;
+mod leave;
 mod live_set;
 mod packet_driver;
 mod prepared_read;

@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use crate::image::read_layout;
 use crate::proto::{
     answer, checksum, cmd, fixed_answer, message, mode, request_framing, CLASS_MAINTENANCE,
-    CLASS_NORMAL, PASSWORD, SELECTOR, STATUS_NAK, STATUS_OK, SYNC,
+    CLASS_NORMAL, PASSWORD, SELECTOR, STATUS_NAK, STATUS_OK, STATUS_PASSWORD, SYNC,
 };
 use crate::seal::decompress;
 use crate::tp_spec;
@@ -129,6 +129,8 @@ pub struct FakeRadio {
     file_select: Option<u16>,
     /// Whether the radio answers a chunk with one byte too few.
     file_short: bool,
+    /// Whether the radio answers an enter with a request for a password (made up) instead of an accepted answer.
+    asks_password: bool,
 }
 
 /// The made-up files of the fake radio: name and size (schema 0.3.23, P42).
@@ -208,7 +210,15 @@ impl FakeRadio {
             file_sel: None,
             file_select: None,
             file_short: false,
+            asks_password: false,
         }
+    }
+
+    /// The same radio answering a good enter with a request for a password (status [`STATUS_PASSWORD`]). The radio is
+    /// in its mode then; the pack has no password mode, so its machines refuse and leave.
+    pub fn asking_for_password(mut self) -> FakeRadio {
+        self.asks_password = true;
+        self
     }
 
     /// The same radio taking every stream block only in the padded request framing (schema 0.3.22, P38): a block
@@ -402,6 +412,9 @@ impl FakeRadio {
             let good = md == mode::PROGRAMMING && p.len() >= 8 && p[8..] == self.password[..];
             return if good {
                 self.entered = true;
+                if self.asks_password {
+                    return Some((command, answer(command, STATUS_PASSWORD, &[])));
+                }
                 ok(&[])
             } else {
                 Self::nak(command)

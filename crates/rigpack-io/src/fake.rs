@@ -169,6 +169,8 @@ struct Script {
     sends: usize,
     now: Millis,
     disconnected: bool,
+    /// Sends handed to the link after it disconnected: refused, not recorded in `sent`.
+    refused_sends: usize,
     applied: Vec<Control>,
     sent: Vec<SentFrame>,
     read_timeout: Option<Millis>,
@@ -182,6 +184,7 @@ impl Script {
             sends: 0,
             now: 0,
             disconnected: false,
+            refused_sends: 0,
             applied: Vec::new(),
             sent: Vec::new(),
             read_timeout: None,
@@ -200,6 +203,7 @@ impl Script {
 
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         if self.disconnected {
+            self.refused_sends += 1;
             return Err(IoError::Disconnected);
         }
         while matches!(
@@ -211,6 +215,7 @@ impl Script {
         let expected = match self.events.get(self.pos) {
             Some(Event::Disconnect) => {
                 self.disconnected = true;
+                self.refused_sends += 1;
                 return Err(IoError::Disconnected);
             }
             Some(Event::Send(b)) => Some(b.as_slice()),
@@ -311,6 +316,12 @@ macro_rules! inspect {
         /// How many `send` events of the script have not been consumed yet.
         pub fn unconsumed_sends(&self) -> usize {
             self.script.unconsumed_sends()
+        }
+
+        /// How many frames were handed to the link after it disconnected. The link refused each one; none is in
+        /// [`sent`](Self::sent).
+        pub fn refused_sends(&self) -> usize {
+            self.script.refused_sends
         }
 
         /// True after a disconnect.

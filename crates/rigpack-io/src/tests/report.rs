@@ -22,7 +22,7 @@ use crate::report::{
 use crate::report::{
     restore_error_json, restore_json, RestartWait, RestoreDone, RestorePlan, RestoreReport,
 };
-use crate::{DriverError, IoError, RestoreError, RestoreStep};
+use crate::{DriverError, IoError, LeaveOutcome, RestoreError, RestoreStep};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -311,6 +311,11 @@ fn every_variant() -> Vec<DriverError> {
             limit_ms: 600,
             probes: 6,
         },
+        DriverError::Interrupted,
+        DriverError::Left {
+            error: Box::new(DriverError::ImageUnknown),
+            leave: LeaveOutcome::Answered,
+        },
         DriverError::Pack(ProtoError::Spec {
             step: "s".into(),
             message: "m".into(),
@@ -368,6 +373,8 @@ fn every_variant_is_listed() {
             | DriverError::ExportExistsDifferent { .. }
             | DriverError::FileNameUnsafe { .. }
             | DriverError::RestoreRestartTimeout { .. }
+            | DriverError::Interrupted
+            | DriverError::Left { .. }
             | DriverError::Pack(_)
             | DriverError::Io(_)
             | DriverError::BackupIo { .. } => {}
@@ -377,8 +384,13 @@ fn every_variant_is_listed() {
         assert_eq!(j["code"], e.code());
         assert!(!j["message"].as_str().unwrap().is_empty());
     }
-    let codes: BTreeSet<String> = all.iter().map(|e| e.code().to_string()).collect();
-    assert_eq!(codes.len(), all.len(), "one value per variant");
+    // a wrapper (`Left`, `LiveRestored`) carries the code of the error it wraps
+    let own: Vec<&DriverError> = all
+        .iter()
+        .filter(|e| !matches!(e, DriverError::Left { .. }))
+        .collect();
+    let codes: BTreeSet<String> = own.iter().map(|e| e.code().to_string()).collect();
+    assert_eq!(codes.len(), own.len(), "one value per variant");
     let def = &schema("machine_results.schema.json").unwrap()["$defs"]["driver_error"];
     let in_schema: BTreeSet<String> = def["properties"]["code"]["enum"]
         .as_array()
@@ -493,6 +505,43 @@ fn the_errors_of_a_live_set_that_ran_restores_carry_the_restored_and_the_not_res
     assert!(f.get("restored").is_none());
     let n = error_json(&DriverError::LiveInterrupted { restored: vec![] });
     assert!(n["message"].as_str().unwrap().contains("none"));
+}
+
+#[test]
+fn a_leave_outcome_is_in_the_error_json_and_never_changes_the_code() {
+    for leave in LeaveOutcome::ALL {
+        let e = DriverError::Left {
+            error: Box::new(DriverError::Interrupted),
+            leave,
+        };
+        assert_eq!(e.code(), "interrupted");
+        assert_eq!(e.leave(), Some(leave));
+        let j = error_json(&e);
+        ok("driver_error", &j);
+        assert_eq!(j["code"], "interrupted");
+        assert_eq!(j["leave"], leave.name());
+        assert!(j["message"].as_str().unwrap().contains(leave.name()));
+    }
+    let names: Vec<_> = LeaveOutcome::ALL.iter().map(|l| l.to_string()).collect();
+    assert_eq!(names, ["answered", "unanswered", "unsent", "refused"]);
+    // a session that never entered the mode carries no leave record
+    let plain = error_json(&DriverError::Interrupted);
+    ok("driver_error", &plain);
+    assert!(plain.get("leave").is_none());
+    assert_eq!(DriverError::ImageUnknown.leave(), None);
+    // a leave behind a restored live set is still seen
+    let wrapped = DriverError::LiveRestored {
+        error: Box::new(DriverError::Left {
+            error: Box::new(DriverError::ImageUnknown),
+            leave: LeaveOutcome::Unsent,
+        }),
+        restored: vec![],
+    };
+    assert_eq!(wrapped.leave(), Some(LeaveOutcome::Unsent));
+    // a leave outside the four values is refused by the schema
+    let mut bad = plain.clone();
+    bad["leave"] = json!("skipped");
+    assert!(validate_def("machine_results.schema.json", "driver_error", &bad, "x").is_err());
 }
 
 fn restore_plan() -> RestorePlan {

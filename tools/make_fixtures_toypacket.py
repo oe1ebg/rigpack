@@ -972,6 +972,7 @@ def build_fixtures():
     files.update(port_cases('toypacket'))
     files.update(radio_files())
     files.update(driver_files())
+    files.update(leave_files())
     files.update(request_write_files())
     files.update(padded_write_files())
     files.update(diagnostic_files())
@@ -1394,6 +1395,13 @@ def radio_sequences(normal, edited, maint, maint_edited):
     rec.disconnect()
     out['error_disconnect'] = seq('error_disconnect', 'The radio is gone during the read at 64.', 'read_image', {},
                                   rec, failed('disconnected', 'read_block', a1))
+    rec = Recorder()
+    rec.send(enter_request())
+    rec.recv(answer(ENTER, status=0x1B))
+    out['error_password_request'] = seq(
+        'error_password_request', 'The radio answers the enter with a made-up request for a password. The pack has no '
+        'password mode: the machine ends at the enter step after one frame and sends no second enter or password '
+        'frame.', 'read_image', {}, rec, failed('nak', 'enter', None, 'password-requested'))
     return out
 
 
@@ -1575,11 +1583,23 @@ def rb_tolerance(mask, stamp, spare=0):
              'count': spare}]
 
 
+def leave_events(rec, how='answered'):
+    """The leave frame the driver sends once after a session that entered the mode ended by an error or an interrupt
+    (ADR 0033, WP14): `answered` (the radio's answer follows) or `unanswered` (the leave step's timeout passes)."""
+    rec.send(message(LEAVE, NORMAL))
+    if how == 'answered':
+        rec.recv(answer(LEAVE))
+    else:
+        rec.tick(rec.now + STEP_TIMEOUT['leave'] + 1)
+
+
 def d_read(image, maintenance=False):
     """The backup or read-back session: enter, ident, the read blocks, leave (or only enter and ident)."""
     rec = Recorder()
     if maintenance:
+        # the machine stops at the ident; the mode was entered, so the driver sends the one leave frame (ADR 0033, WP14)
         head_events(rec, image, maintenance=True)
+        leave_events(rec)
         return rec
     read_events(rec, image)
     rec.send(message(LEAVE, NORMAL))
@@ -1728,6 +1748,7 @@ def d_grown(image, total):
         head_events(rec, declared)
         rec.send(message(READ, NORMAL, 0, 64))
         rec.recv(answer(READ, struct.pack('>HH', 0, 64) + declared[:64]))
+        leave_events(rec)
     return rec
 
 
@@ -1745,10 +1766,17 @@ def grown_fixtures():
              % GROWN_OVER_MAX, GROWN_OVER_MAX, 'machine-failed')):
         driver = {'scenario': name, 'session': 'read', 'path': 'read', 'image': f_normal, 'expect': expect,
                   'corrupt_at': None, 'mode': 'grown', 'total': total}
+        if expect != 'ok':
+            driver['leave'] = 'answered'
         out['%s/01-read.json' % name] = {
             'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: read.' % text,
             'events': d_grown(normal, total).events, 'driver': driver}
     return out
+
+
+# the leave record of the existing scenarios that end after the enter (ADR 0033, WP14); the other scenarios end after
+# their machine left, and carry none
+LEAVE_OF_EXISTING = {'maintenance_identity': 'answered', 'disconnect_during_write': 'unsent'}
 
 
 def driver_fixtures():
@@ -1837,6 +1865,8 @@ def driver_fixtures():
                 driver['tolerance'] = rb_tolerance(2, 2)
             if name == 'readback_outside_range':
                 driver['corrupt_at'] = RB_OUTSIDE_RANGE_AT
+            if name in LEAVE_OF_EXISTING:
+                driver['leave'] = LEAVE_OF_EXISTING[name]
             if name == 'identify':
                 driver['image'] = None
                 driver['identity'] = {'model': normal[4:8].decode('ascii'),
@@ -1852,6 +1882,140 @@ def driver_fixtures():
 def driver_files():
     return {'toypacket/driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in driver_fixtures().items()}
+
+# ---- the leave after a failure (ADR 0033 WP14, conformance/toypacket/leave/<scenario>/NN-<session>.json)
+# Once a session has entered the radio's mode, the driver sends the declared leave frame once after an error, an
+# interrupt or a disconnect, through the gate of the session's own path; its outcome is recorded and never changes the
+# code. A disconnect is the one case where the link refuses the frame (recorded as unsent): the transcript ends with
+# the `disconnect` event. A scenario runs the driver's read entry (`run` read) or its write entry (`run` write); an
+# interrupt is raised when the run's pump asks for the `interrupt_ask`-th time (it asks at every progress step, over
+# every session of the run), and a raised interrupt drops the rest of the batch it was found in.
+BACKUP_BLOCKS = len(range(0, IMAGE_SIZE, BLOCK))
+LEAVE_EXPECT = {'error': 'machine-failed', 'interrupt': 'interrupted'}
+STATUS_NAK, STATUS_PASSWORD = 0x15, 0x1B
+
+
+def lv_head_read(rec, image, blocks):
+    """enter, ident and `blocks` answered block reads, then the request of the next block (when asked)."""
+    head_events(rec, image)
+    for a in list(range(0, IMAGE_SIZE, BLOCK))[:blocks]:
+        n = min(BLOCK, IMAGE_SIZE - a)
+        rec.send(message(READ, NORMAL, a, n))
+        rec.recv(answer(READ, struct.pack('>HH', a, n) + image[a:a + n]))
+
+
+def lv_next_request(rec, blocks):
+    a = list(range(0, IMAGE_SIZE, BLOCK))[blocks]
+    rec.send(message(READ, NORMAL, a, min(BLOCK, IMAGE_SIZE - a)))
+
+
+def lv_session(kind, failure, image, how='answered'):
+    """The recording of the read or verify session that fails: error (the second block read is not answered),
+    interrupt (raised after the first block read) or disconnect (the radio is gone after the first request)."""
+    rec = Recorder()
+    if failure == 'disconnect':
+        head_events(rec, image)
+        lv_next_request(rec, 0)
+        rec.disconnect()
+        return rec
+    lv_head_read(rec, image, 1)
+    if failure == 'error':
+        lv_next_request(rec, 1)
+        rec.tick(rec.now + STEP_TIMEOUT['read_block'] + 1)
+    leave_events(rec, how)
+    return rec
+
+
+def lv_write_session(failure, normal, edited):
+    """The write session that fails: error (the radio refuses the announce), interrupt (raised after the first stream
+    block) or disconnect (the radio is gone after the first stream block). The radio installs nothing."""
+    rec = Recorder()
+    read_events(rec, normal)
+    stream = compress(edited)
+    rec.send(announce_request(len(stream), len(edited)))
+    if failure == 'error':
+        rec.recv(answer(ANNOUNCE, status=STATUS_NAK))
+        leave_events(rec)
+        return rec
+    rec.recv(answer(ANNOUNCE))
+    a, chunk = stream_blocks(stream)[0]
+    rec.send(message(WRITE, NORMAL, a, len(chunk), chunk))
+    if failure == 'disconnect':
+        rec.disconnect()
+        return rec
+    rec.recv(answer(WRITE, struct.pack('>HH', a, len(chunk))))
+    leave_events(rec)
+    return rec
+
+
+def leave_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the leave scenarios."""
+    normal, edited = radio_images()[:2]
+    f_normal, f_edit = 'toypacket/proto/radio_normal.tpimg', 'toypacket/proto/radio_edit.tpimg'
+    stream_count = len(stream_blocks(compress(edited)))
+    ok = [('backup', 'read', d_read(normal)), ('write', 'write', d_write(normal, edited))]
+    identity = {'model': normal[4:8].decode('ascii'), 'firmware': normal[8:16].decode('ascii').rstrip(),
+                'size': len(normal)}
+    scenarios = []   # (name, text, run, kind, failure, expect, leave, interrupt_ask, sessions)
+
+    def add(name, text, run, kind, failure, expect, leave, ask, sessions):
+        scenarios.append((name, text, run, kind, failure, expect, leave, ask, sessions))
+
+    for failure in ('error', 'interrupt', 'disconnect'):
+        expect = LEAVE_EXPECT.get(failure, 'machine-failed')
+        leave = 'unsent' if failure == 'disconnect' else 'answered'
+        what = {'error': 'the second block read is not answered', 'interrupt': 'the caller interrupts after the first '
+                'block read', 'disconnect': 'the radio is gone after the first block request'}[failure]
+        add('read_%s' % failure, 'A plain read of the radio: %s. After the enter, the leave frame is %s.'
+            % (what, 'handed to the link once and refused' if failure == 'disconnect' else 'sent once'),
+            'read', 'read', failure, expect, leave, 1 if failure == 'interrupt' else None,
+            [('read', 'read', lv_session('read', failure, normal))])
+        add('verify_%s' % failure, 'A live write of radio_edit that succeeds, then the read-back fails: %s. After the '
+            'enter, the leave frame is %s.' % (what, 'handed to the link once and refused' if failure == 'disconnect'
+                                              else 'sent once'),
+            'write', 'verify', failure, expect, leave,
+            2 * BACKUP_BLOCKS + stream_count + 1 if failure == 'interrupt' else None,
+            ok + [('read-back', 'read', lv_session('verify', failure, edited))])
+        wexpect = {'error': 'machine-failed', 'interrupt': 'interrupted', 'disconnect': 'write-disconnected'}[failure]
+        add('write_%s' % failure, 'A live write of radio_edit: %s. The radio installs nothing and no read-back runs.'
+            % {'error': 'the radio refuses the announce', 'interrupt': 'the caller interrupts after the first stream '
+               'block', 'disconnect': 'the radio is gone after the first stream block'}[failure],
+            'write', 'write', failure, wexpect, leave, 2 * BACKUP_BLOCKS + 1 if failure == 'interrupt' else None,
+            [ok[0], ('write', 'write', lv_write_session(failure, normal, edited))])
+    add('leave_unanswered', 'A plain read whose second block read is not answered: the leave frame is sent once and '
+        'the radio does not answer it. The error code stays.', 'read', 'read', 'error', 'machine-failed',
+        'unanswered', None, [('read', 'read', lv_session('read', 'error', normal, 'unanswered'))])
+    rec = Recorder()
+    rec.send(enter_request())
+    rec.recv(answer(ENTER, status=STATUS_PASSWORD))
+    leave_events(rec)
+    add('password_request', 'The radio answers the enter with a made-up request for a password. The toypacket machine '
+        'has no password mode: it ends at the enter step after one frame, then the leave frame is sent once.',
+        'read', 'read', 'password', 'machine-failed', 'answered', None, [('read', 'read', rec)])
+    rec = Recorder()
+    rec.send(enter_request())
+    rec.recv(answer(ENTER, status=STATUS_NAK))
+    add('enter_refused', 'The radio refuses the enter: the mode was never entered, so no leave frame is sent.',
+        'read', 'read', 'refusal', 'machine-failed', None, None, [('read', 'read', rec)])
+    out = {}
+    for name, text, run, kind, failure, expect, leave, ask, sessions in scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            driver = {'scenario': name, 'session': session, 'path': path, 'run': run, 'kind': kind,
+                      'failure': failure, 'image': f_normal if run == 'read' else f_edit, 'expect': expect,
+                      'leave': leave, 'interrupt_ask': ask, 'corrupt_at': None,
+                      'asks_password': failure == 'password'}
+            if run == 'read':
+                driver['identity'] = identity
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': rec.events, 'driver': driver}
+    return out
+
+
+def leave_files():
+    return {'toypacket/leave/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in leave_fixtures().items()}
+
 
 
 # ---- the request-driven write (schema 0.3.15, P26): conformance/toypacket/request_write/<scenario>/NN-<session>.json

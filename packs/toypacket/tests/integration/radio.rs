@@ -986,3 +986,19 @@ fn the_record_scenarios_replay_through_the_machine_with_the_recorded_frames() {
         }
     }
 }
+
+#[test]
+fn a_password_request_ends_the_machine_at_the_enter_step_after_one_frame() {
+    // P5 (ADR 0033, WP14): the pack has no password mode, so the machine refuses and sends no second enter frame
+    let seq = json_file(&proto_dir().join("error_password_request.json"));
+    for chunk in [0, 1] {
+        let r = replay(&seq, chunk);
+        assert_eq!(r.sent, 1, "chunk {chunk}");
+        assert!(
+            matches!(&r.outcome, Action::Failed(f) if f.reason.code() == "nak"
+                && f.step == "enter" && f.key.as_deref() == Some("password-requested")),
+            "{:?}",
+            r.outcome
+        );
+    }
+}

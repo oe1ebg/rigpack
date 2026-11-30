@@ -62,7 +62,7 @@ pub use driver::{
     ReadImage, Report, SavedBackup, SessionEnd, SessionLink, SessionPath, StreamLink, SystemClock,
     Unchanged, Written,
 };
-pub use error::{DriverError, IoError, RestoreError, RestoreStep, Result};
+pub use error::{DriverError, IoError, LeaveOutcome, RestoreError, RestoreStep, Result};
 pub use fake::{
     Delivery, FakeOpener, FakePacketOpener, Injection, InjectionKind, PacketFake, SentFrame,
     SharedFake, SharedPacketFake, StreamFake,

@@ -31,19 +31,30 @@
 //!   served data frame must be the approved image's slice of a request the session received, and a plain frame must
 //!   be a control frame the read path admits. Anything else ends the session with `served-bytes-differ`; nothing of
 //!   that batch is emitted. A served frame in any other session ends it the same way.
+//! * The leave (ADR 0033 WP14, P39): a session whose machine reports its mode entered ([`Mode::Entered`]) when it
+//!   ends by the machine's failure, by the error of a rule above, by a disconnect, or by an interrupt of an
+//!   interruptible run, sends the machine's declared leave frame ([`Machine::leave_frame`]) once. The rest of the batch
+//!   is dropped. The frame goes through the gate of the session's own path like every other frame; a refused frame is
+//!   not sent (`refused`). After a disconnect it is handed once to the same link, which never reopens (`unsent` when
+//!   the link fails the send). It is answered when the bytes that arrive by the leave step's declared timeout hold an
+//!   answer the machine accepts ([`Machine::accepts_leave_answer`]), and unanswered otherwise. It is never repeated
+//!   and never retried, and its outcome never changes the code of the error: a machine failure keeps its outcome, and
+//!   an error is wrapped in [`DriverError::Left`]. A machine with no mode, one that never entered it, one that left it
+//!   or is leaving it by its own frame, sends nothing more. An event that does not answer the pending step ends the
+//!   session with `io` and no leave (the pump broke the core's contract).
 
 use std::collections::VecDeque;
 
 use rigpack_proto::{
     Action, Failure, Gate, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, Machine,
-    Millis, Outcome, PurgeDecl, Reason, Refusal, Repeat, TransportSettings, VendorRequest,
+    Millis, Mode, Outcome, PurgeDecl, Reason, Refusal, Repeat, TransportSettings, VendorRequest,
 };
 
 use super::rules::{check_digest, gate_requests};
 use super::served::{outside, CheckedFrame, ServedCheck};
 use super::step::{unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
 use super::{PackFns, SessionEnd};
-use crate::error::{DriverError, IoError};
+use crate::error::{DriverError, IoError, LeaveOutcome};
 use crate::transport::Control;
 
 /// A gate of one path: its decision on an action batch and on a vendor request.
@@ -109,6 +120,12 @@ enum After {
     Perform,
 }
 
+/// How a session that may leave ends: the machine's failure, or the error of a rule.
+enum Ending {
+    Failure(Failure),
+    Error(DriverError),
+}
+
 /// What the session waits for.
 enum State {
     /// The link's clock, to start the machine.
@@ -135,6 +152,14 @@ enum State {
     DrainClock(Millis),
     /// What a drain received by this deadline.
     Draining(Millis),
+    /// The confirmation of the leave frame's send; then the session ends this way.
+    LeaveSending(Ending),
+    /// What arrived after the leave frame by the deadline, with the bytes heard so far.
+    LeaveReceiving {
+        ending: Ending,
+        deadline: Millis,
+        heard: Vec<u8>,
+    },
     /// Nothing more.
     Over,
 }
@@ -175,6 +200,12 @@ pub(crate) struct Exchange<'a> {
     paused_until: Millis,
     /// The drain and pause the machine asked for before the next frame (schema 0.3.9).
     repeat: Option<Repeat>,
+    /// The machine's mode before it was told of a disconnect (ADR 0033 WP14).
+    mode_before: Option<Mode>,
+    /// The declared wait for the answer of the leave frame that was sent.
+    leave_timeout: Millis,
+    /// The pump answered a step with an event that does not answer it: no leave.
+    broken: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -199,6 +230,9 @@ impl<'a> Exchange<'a> {
             discarded: Vec::new(),
             paused_until: 0,
             repeat: None,
+            mode_before: None,
+            leave_timeout: 0,
+            broken: false,
         }
     }
 
@@ -501,10 +535,85 @@ impl<'a> Exchange<'a> {
     }
 
     fn end(&mut self, outcome: Result<Outcome, Failure>) -> Poll<SessionEnd> {
+        match outcome {
+            Ok(outcome) => self.session_end(Ok(outcome), None),
+            Err(failure) => self.leave(Ending::Failure(failure)),
+        }
+    }
+
+    /// The session ends by `ending`: when the machine's mode is entered, its leave frame goes through the gate of the
+    /// session's path and is sent once; otherwise the session ends here.
+    fn leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
+        let machine = self.setup.machine.get();
+        let mode = self.mode_before.take().unwrap_or_else(|| machine.mode());
+        let leave = match mode {
+            Mode::Entered => machine.leave_frame(),
+            _ => None,
+        };
+        let Some(leave) = leave else {
+            return self.close(ending, None);
+        };
+        // nothing else of the batch is emitted
+        self.queue.clear();
+        self.ready.clear();
+        self.vendor.clear();
+        self.chores.clear();
+        self.repeat = None;
+        let gated = self.setup.gate.actions(vec![Action::Send(leave.frame)]);
+        let Some(GatedAction::Send(frame)) = gated.ok().and_then(|mut g| g.pop()) else {
+            return self.close(ending, Some(LeaveOutcome::Refused));
+        };
+        self.leave_timeout = leave.timeout_ms;
+        self.state = State::LeaveSending(ending);
+        Poll::Emit(Step::Send {
+            frame,
+            not_before: self.next_send,
+        })
+    }
+
+    /// What arrived after the leave frame: answered once the machine accepts the bytes heard so far, unanswered once
+    /// the deadline has passed.
+    fn heard(
+        &mut self,
+        ending: Ending,
+        deadline: Millis,
+        mut heard: Vec<u8>,
+        bytes: Vec<u8>,
+        now: Millis,
+    ) -> Poll<SessionEnd> {
+        heard.extend(bytes);
+        if self.setup.machine.get().accepts_leave_answer(&heard) {
+            return self.close(ending, Some(LeaveOutcome::Answered));
+        }
+        if now >= deadline {
+            return self.close(ending, Some(LeaveOutcome::Unanswered));
+        }
+        self.state = State::LeaveReceiving {
+            ending,
+            deadline,
+            heard,
+        };
+        Poll::Emit(Step::Receive { deadline })
+    }
+
+    /// The end of a session that ended by `ending`, with the leave's outcome (none when no leave frame was due).
+    fn close(&mut self, ending: Ending, leave: Option<LeaveOutcome>) -> Poll<SessionEnd> {
+        match ending {
+            Ending::Failure(failure) => self.session_end(Err(failure), leave),
+            Ending::Error(error) => Poll::Ready(Err(left(error, leave))),
+        }
+    }
+
+    fn session_end(
+        &mut self,
+        outcome: Result<Outcome, Failure>,
+        leave: Option<LeaveOutcome>,
+    ) -> Poll<SessionEnd> {
         Poll::Ready(Ok(SessionEnd {
             outcome,
             frames: self.frames,
             discarded: std::mem::take(&mut self.discarded),
+            leave,
         }))
     }
 
@@ -521,6 +630,7 @@ impl<'a> Exchange<'a> {
     /// for its failure; a `Send` in its answer is never gated or emitted.
     fn disconnected(&mut self) -> DriverError {
         let name = self.setup.name;
+        self.mode_before = Some(self.setup.machine.get().mode());
         let answer = self.setup.machine.get().disconnected();
         let frames = answer
             .iter()
@@ -552,9 +662,61 @@ impl<'a> Exchange<'a> {
     }
 }
 
+/// `error`, with the leave's outcome when a leave frame was due.
+pub(crate) fn left(error: DriverError, leave: Option<LeaveOutcome>) -> DriverError {
+    match leave {
+        Some(leave) => DriverError::Left {
+            error: Box::new(error),
+            leave,
+        },
+        None => error,
+    }
+}
+
 impl Flow<SessionEnd> for Exchange<'_> {
     fn resume(&mut self, event: Option<Event>) -> Poll<SessionEnd> {
         let state = std::mem::replace(&mut self.state, State::Over);
+        match (state, event) {
+            (State::LeaveSending(ending), Some(Event::Sent { now })) => {
+                self.frames += 1;
+                let deadline = now.saturating_add(self.leave_timeout);
+                self.state = State::LeaveReceiving {
+                    ending,
+                    deadline,
+                    heard: Vec::new(),
+                };
+                Poll::Emit(Step::Receive { deadline })
+            }
+            // the link failed the send (after a disconnect, too): the leave is never sent again
+            (State::LeaveSending(ending), Some(Event::Failed(_))) => {
+                self.close(ending, Some(LeaveOutcome::Unsent))
+            }
+            (
+                State::LeaveReceiving {
+                    ending,
+                    deadline,
+                    heard,
+                },
+                Some(Event::Received { bytes, now }),
+            ) => self.heard(ending, deadline, heard, bytes, now),
+            // nothing the machine accepts arrived by the deadline, or the link failed
+            (State::LeaveReceiving { ending, .. }, Some(Event::Failed(_))) => {
+                self.close(ending, Some(LeaveOutcome::Unanswered))
+            }
+            (State::LeaveSending(_) | State::LeaveReceiving { .. }, event) => {
+                Poll::Ready(Err(unexpected(event)))
+            }
+            (state, event) => match self.advance(state, event) {
+                Poll::Ready(Err(error)) if !self.broken => self.leave(Ending::Error(error)),
+                poll => poll,
+            },
+        }
+    }
+}
+
+impl Exchange<'_> {
+    /// The session's answer to `event` in `state`, before the leave rule.
+    fn advance(&mut self, state: State, event: Option<Event>) -> Poll<SessionEnd> {
         match (state, event) {
             (State::Start, None) => self.begin(),
             (State::Start, Some(Event::Tick { now })) => {
@@ -573,7 +735,11 @@ impl Flow<SessionEnd> for Exchange<'_> {
                 self.next_send = now.saturating_add(self.spacing);
                 self.perform()
             }
-            // an interrupt takes effect only between the sessions of a live set, never inside one
+            // an interrupt ends an interruptible run (ADR 0033 WP14); in a live set it takes effect only between its
+            // sessions, never inside one
+            (State::Noting, Some(Event::Interrupted)) if self.setup.pack.interruptible => {
+                Poll::Ready(Err(DriverError::Interrupted))
+            }
             (State::Applying, Some(Event::Applied))
             | (State::Noting, Some(Event::Noted | Event::Interrupted)) => self.perform(),
             (State::Receiving, Some(Event::Received { bytes, now })) => {
@@ -614,7 +780,10 @@ impl Flow<SessionEnd> for Exchange<'_> {
                 | State::Draining(_),
                 Some(Event::Failed(error)),
             ) => self.failed(error),
-            (_, event) => Poll::Ready(Err(unexpected(event))),
+            (_, event) => {
+                self.broken = true;
+                Poll::Ready(Err(unexpected(event)))
+            }
         }
     }
 }

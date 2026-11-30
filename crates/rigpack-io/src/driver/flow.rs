@@ -204,14 +204,20 @@ fn apply<'a>(step: Step) -> BoxFlow<'a, ()> {
 
 // ------------------------------------------------------------------ sessions
 
-/// A machine failure of a session `name` as a driver error.
+/// A machine failure of a session `name` as a driver error, with the leave's outcome when a leave frame was due.
 pub(super) fn failed(
     name: &'static str,
     end: SessionEnd,
 ) -> Result<rigpack_proto::Outcome, DriverError> {
-    end.outcome.map_err(|failure| DriverError::MachineFailed {
-        session: name,
-        failure,
+    let leave = end.leave;
+    end.outcome.map_err(|failure| {
+        super::exchange::left(
+            DriverError::MachineFailed {
+                session: name,
+                failure,
+            },
+            leave,
+        )
     })
 }
 

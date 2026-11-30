@@ -184,6 +184,8 @@ mod files;
 mod files_tests;
 mod flow;
 pub(crate) mod identify;
+#[cfg(test)]
+mod leave_tests;
 pub(crate) mod link;
 pub mod live;
 mod live_declared;
@@ -234,7 +236,7 @@ pub use link::{PacketLink, SessionLink, StreamLink};
 pub use live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
 pub use rules::SavedBackup;
 pub use search::RateFound;
-use session::{pump, pump_files, PacketLines, StreamLines};
+use session::{pump, pump_files, pump_interruptible, PacketLines, StreamLines};
 pub use session::{run_session, SessionEnd, SessionPath};
 use step::Core;
 
@@ -271,6 +273,10 @@ impl Clock for SystemClock {
 /// pump asks it at each progress step and turns a raised handle into the core's [`step::Event::Interrupted`]. What the
 /// interrupt does is the core's rule: no further set or link frame, the restore and its read-back, then
 /// `live-interrupted`. An interrupt during the restore takes effect after it.
+///
+/// The interruptible read and write entries ([`Driver::read_interruptible`], [`Driver::write_interruptible`] and their
+/// packet forms, ADR 0033 WP14) take it too: there a raised handle ends the run with `interrupted`, after the leave
+/// frame of a session that entered the radio's mode.
 pub trait Interrupt {
     /// Whether the caller has interrupted.
     fn interrupted(&mut self) -> bool;
@@ -510,6 +516,9 @@ pub(crate) struct PackFns {
     /// The backup-file hook of the pack ([`DriverPack::backup_state`], F25): the embedded image of a container and
     /// whether its state marker is radio-read.
     pub(crate) backup_state: fn(&[u8]) -> BackupState,
+    /// Whether the run takes the caller's interrupt at every progress point of its sessions (ADR 0033 WP14): only the
+    /// interruptible read and write entries set it. It is never a permission and widens no gate.
+    pub(crate) interruptible: bool,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -663,6 +672,15 @@ impl<P: DriverPack + 'static> Driver<P> {
             live_set_options: P::live_set_options,
             restore: P::restore,
             backup_state: P::backup_state,
+            interruptible: false,
+        }
+    }
+
+    /// The table of the pack type's functions for a run that takes the caller's interrupt (ADR 0033 WP14).
+    fn interruptible_fns() -> PackFns {
+        PackFns {
+            interruptible: true,
+            ..Self::fns()
         }
     }
 
@@ -793,6 +811,93 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
+    }
+
+    /// [`Driver::write`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
+    /// point of every session of the run (the backup read, the write session, the read-back). A raised handle ends the
+    /// run with `interrupted`: nothing more of that batch is sent, the session's leave frame is sent once when the
+    /// radio's mode was entered (the error's leave record), and no later session runs, so an interrupted write runs no
+    /// read-back. Every other rule of [`Driver::write`] holds; [`Driver::write`] itself is never interrupted.
+    pub fn write_interruptible(
+        &self,
+        image: Vec<u8>,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<Report, DriverError> {
+        let core = Core::new(flow::write_variant(
+            Self::interruptible_fns(),
+            self.options.clone(),
+            self.variant_confirmed,
+            image,
+            None,
+        ));
+        pump_interruptible(
+            core,
+            &mut StreamLines(&mut Streams(opener)),
+            clock,
+            interrupt,
+        )
+    }
+
+    /// [`Driver::write_interruptible`] over packet transports, with the rules of [`Driver::write_packets`].
+    pub fn write_packets_interruptible(
+        &self,
+        image: Vec<u8>,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<Report, DriverError> {
+        let core = Core::new(flow::write_packets_variant(
+            Self::interruptible_fns(),
+            self.options.clone(),
+            self.variant_confirmed,
+            image,
+        ));
+        pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+    }
+
+    /// [`Driver::read`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
+    /// point of the read session. A raised handle ends the run with `interrupted`: nothing more of that batch is sent,
+    /// the leave frame is sent once when the radio's mode was entered (the error's leave record), and nothing is saved.
+    /// Every other rule of [`Driver::read`] holds; [`Driver::read`] itself is never interrupted.
+    pub fn read_interruptible(
+        &self,
+        identity: &Identity,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<ReadImage, DriverError> {
+        let core = Core::new(flow::read(
+            Self::interruptible_fns(),
+            self.options.clone(),
+            identity.clone(),
+            None,
+            ReadMode::Plan,
+        ));
+        pump_interruptible(
+            core,
+            &mut StreamLines(&mut Streams(opener)),
+            clock,
+            interrupt,
+        )
+    }
+
+    /// [`Driver::read_interruptible`] over packet transports, with the rules of [`Driver::read_packets`].
+    pub fn read_packets_interruptible(
+        &self,
+        identity: &Identity,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<ReadImage, DriverError> {
+        let core = Core::new(flow::read_packets(
+            Self::interruptible_fns(),
+            self.options.clone(),
+            identity.clone(),
+            ReadMode::Plan,
+        ));
+        pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
     }
 
     /// Read the diagnostic region `region` of a radio of `identity` over stream transports (schema 0.3.20, P40;

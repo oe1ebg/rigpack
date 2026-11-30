@@ -93,14 +93,46 @@ Transport failures other than a disconnect are `io`; a pack that cannot build a 
 id is invalid, is `pack`.
 
 On a disconnect the driver, not the machine, ends the session, and it never hands another frame to that link, whatever
-the machine answers. It asks the machine once for its failure (`machine.disconnected()`) and gates or sends none of
+the machine answers, except the one gated leave frame of the next section. It asks the machine once for its failure (`machine.disconnected()`) and gates or sends none of
 the frames in the answer. On the write path the session ends with `write-disconnected` (the machine's failure, if it
 gave one, is the detail). On a read path (the backup read and the read-back) a machine that answers with its failure
 ends the session with `machine-failed`; one that answers with frames ends it with `send-after-disconnect` (the session
 and the number of frames, none of them sent). The reconnect before the read-back is unchanged.
 
+### Leave the mode after a failure (ADR 0033, WP14; P39)
+
+Once a session has entered the radio's mode, the session core sends the pack's declared leave frame once after any
+error, interrupt or disconnect. This holds for the read, verify (read-back) and write sessions and for every other
+session that runs on the core. The machine reports its mode (not entered, entered, leaving or left; the default is no
+mode) and builds the leave frame; the pack's protocol declares it, so the protocol schema does not change.
+
+- The leave frame is a gated frame of the session's own path: the read-path gate on a read path, the write-path gate
+  (which admits the read path) on the write path. No gate rule, allowlist, write set or gate semantics changed. A frame
+  the gate refuses is not sent, and the refusal is recorded.
+- It is sent at most once per session and is never retried. The driver never reopens or reconnects to send it. A
+  machine that is already leaving or has left (its own leave frame was sent) gets no second one.
+- No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
+  machine without a mode.
+- After a disconnect the leave frame is the only frame the driver hands to the same link, and only once. The machine's
+  own frames after a disconnect are still never sent (`write-disconnected` and `send-after-disconnect` keep their
+  meaning). A link that fails the send records the leave as `unsent`.
+- The outcome is recorded in the `leave` member of the driver error (machine results schema 0.1.11): `answered` (a frame
+  the pack's leave-answer check accepts arrived within the leave step's declared timeout), `unanswered`, `unsent` or
+  `refused`. The text of the error names it. The outcome never changes the error's code and never turns a failure or a
+  refusal into success.
+- When the answer to the enter frame asks for a password and the pack declares no password mode, the machine refuses at
+  the enter step without a retry (no second enter frame, no password frame); the mode counts as entered, so the leave
+  frame is sent.
+- A read or write run that takes the caller's interrupt handle (`Driver::read_interruptible`,
+  `Driver::read_packets_interruptible`, `Driver::write_interruptible`, `Driver::write_packets_interruptible`) ends with
+  `interrupted` when the handle is raised at a progress point of any session of the run, after the leave frame. An
+  interrupted write leaves the radio's image as it was (the radio installs a stream only when it ends complete), and
+  no read-back is run. The existing read and write entries are never interrupted; the live-set interrupt keeps its code
+  and behavior.
+
 | Error code | Meaning |
 | --- | --- |
+| `interrupted` | The caller interrupted a read or a write run through an interruptible entry (ADR 0033, WP14): the leave frame was sent once if the mode was entered, a write left the radio's image as it was and no read-back ran; exit code 1 |
 | `write-disconnected` | The transport reported a disconnect (on send or on receive) during the write session; the driver ended it, whatever the write machine answered |
 | `drift-detected` | The drift check of a model that declares one (schema 0.3.13) read different bytes before and after its read-only command; names the first differing offset and both bytes; the run ends with exit code 4 after the backup and before any write-path frame |
 | `generated-source-missing` | A live write needs a generated value (schema 0.3.14) that the caller did not supply, or a caller value does not fit its declared size or encoding; a value is never truncated and no report or message carries it; the run ends with exit code 2 before any line opens |

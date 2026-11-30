@@ -48,6 +48,7 @@ use serde_json::Value;
 
 use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
+use rigpack_proto::{framer_for, LeaveFrame, Mode};
 use rigpack_proto::{
     send_served, Action, AnswerError, ApprovedImage, Block, Coverage, DiagnosticHooks,
     DiagnosticRead, FileEntry, FileHooks, FileSession, FixedPadded, Identity, Millis, Outcome,
@@ -70,6 +71,10 @@ pub const SELECTOR: u8 = 0x7A;
 pub const STATUS_OK: u8 = 0x00;
 /// The status byte of a refusal.
 pub const STATUS_NAK: u8 = 0x15;
+/// The status byte of an answer to enter that asks for a password (made up). The pack has no password mode.
+pub const STATUS_PASSWORD: u8 = 0x1B;
+/// The key a failure carries when the radio asked for a password at the enter step.
+pub const PASSWORD_REQUESTED: &str = "password-requested";
 /// The ident class of a radio in its normal identity.
 pub const CLASS_NORMAL: u8 = 0x01;
 /// The ident class of a radio in its maintenance identity (refused by every machine of the pack).
@@ -320,6 +325,7 @@ pub struct TpMachine {
     served_at: (u16, u16),
     served: usize,
     leave: Resolved,
+    mode: Mode,
     /// Whether the stream blocks go out in the padded request framing (schema 0.3.22).
     padded: bool,
 }
@@ -391,6 +397,7 @@ impl TpMachine {
             },
             served_at: (0, 0),
             served: 0,
+            mode: Mode::NotEntered,
             padded: false,
             job,
             phase: Phase::Enter,
@@ -504,6 +511,7 @@ impl TpMachine {
             Phase::Leave => {
                 let f = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
                 self.core.send(out, now, &self.leave, f, (None, None));
+                self.mode = Mode::Leaving;
             }
         }
     }
@@ -684,6 +692,27 @@ impl Flow for TpMachine {
         &mut self.core
     }
 
+    fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    fn leave_frame(&self) -> Option<LeaveFrame> {
+        Some(LeaveFrame {
+            frame: Self::leave_message(),
+            step: self.leave.key.clone(),
+            timeout_ms: self.leave.timeout_ms,
+        })
+    }
+
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        let mut framer = framer_for(&self.leave.framing);
+        framer.push(bytes).is_ok_and(|frames| {
+            frames
+                .iter()
+                .any(|f| matches!(check_answer(cmd::LEAVE, f), Ok([])))
+        })
+    }
+
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         let approved = match &self.job {
             Job::Write(a) => Some(a.image()),
@@ -706,12 +735,27 @@ impl Flow for TpMachine {
             self.requested(frame, now, out);
             return;
         }
+        if self.phase == Phase::Enter && asks_for_password(&frame) {
+            // the radio is in its mode and wants a password; the pack has no password mode: refuse, send nothing more
+            self.mode = Mode::Entered;
+            self.core.fail_at(
+                out,
+                Reason::Nak,
+                &self.enter.key,
+                None,
+                Some(PASSWORD_REQUESTED.to_string()),
+            );
+            return;
+        }
         if let Err(e) = self.judge(&frame) {
             self.core.fail(out, Reason::from(e));
             return;
         }
         let next = match self.phase {
-            Phase::Enter => Phase::Ident,
+            Phase::Enter => {
+                self.mode = Mode::Entered;
+                Phase::Ident
+            }
             Phase::Ident if matches!(self.job, Job::Entries(_)) => Phase::Entry(0),
             Phase::Ident if matches!(self.job, Job::Identify) => Phase::Leave,
             Phase::Ident => Phase::Read(0),
@@ -735,6 +779,7 @@ impl Flow for TpMachine {
                 Phase::Request
             }
             Phase::Leave => {
+                self.mode = Mode::Left;
                 let outcome = match &self.job {
                     Job::Read | Job::Fixed => Outcome::Image(std::mem::take(&mut self.image)),
                     Job::Sized => {
@@ -759,6 +804,24 @@ impl Flow for TpMachine {
         };
         self.go(next, now, out);
     }
+}
+
+impl TpMachine {
+    fn leave_message() -> Vec<u8> {
+        message(cmd::LEAVE, mode::NORMAL, 0, 0, &[])
+    }
+}
+
+/// Whether `frame` is an answer to enter that asks for a password: a whole packet whose status byte is
+/// [`STATUS_PASSWORD`].
+fn asks_for_password(frame: &[u8]) -> bool {
+    let n = frame.len();
+    n >= 8
+        && checksum(&frame[..n - 1]) == frame[n - 1]
+        && frame[0] == SYNC
+        && frame[3..5] == (cmd::ENTER | 0x8000).to_be_bytes()
+        && frame[5] == SELECTOR
+        && frame[6] == STATUS_PASSWORD
 }
 
 /// A machine that reads the whole image from the radio (sequence `tp_read_image`).
