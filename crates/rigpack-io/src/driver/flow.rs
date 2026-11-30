@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
     ApprovedImage, BlockPlan, GatePath, GeneratedValues, Identity, Millis, ProtoError, RateSearch,
     ReadMode, TransportSettings, VendorRequest,
@@ -18,11 +19,11 @@ use super::live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
 use super::live_declared;
 use super::readback;
 use super::rules::{
-    backup_files, block_plan_of, check_backup, check_backup_variants, check_id, check_keys,
-    check_link_opt_in, check_minimum, check_model, check_size, compare_live, declared_rates,
-    drift_of, gate_requests, identity_of, image_of, live_record, live_sessions, missing, overlay,
-    packet_size, plan, plan_drift, protocol_of, read_rule, saved_backup, values_of, BackupFiles,
-    ReadRule, SavedBackup, DRIFT_CHECK,
+    backup_files, block_plan_of, check_access, check_backup, check_backup_variants, check_id,
+    check_keys, check_link_opt_in, check_minimum, check_model, check_size, check_write_allowance,
+    compare_live, declared_rates, drift_of, gate_requests, identity_of, image_of, live_record,
+    live_sessions, missing, missing_access, overlay, packet_size, plan, plan_drift, protocol_of,
+    read_rule, saved_backup, values_of, BackupFiles, ReadRule, SavedBackup, DRIFT_CHECK,
 };
 use super::served::{ServedCheck, Serving};
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
@@ -500,11 +501,18 @@ pub(crate) fn write_variant<'a>(
             });
         }
         check_minimum((pack.minimum)(), &identity.firmware, true)?;
+        // P43: a forbidden write allowance of the image's model is refused before any line opens, flag or not
+        check_write_allowance(&pack, &identity.model)?;
         Ok(identity)
     });
     and(checked, move |identity| {
         usable_dir(options.backup_dir.clone()).then(move |dir| {
-            let missing = missing(options.live, dir.is_some());
+            let model_status = (pack.model_access)(&identity.model).status;
+            let missing = missing_access(
+                missing(options.live, dir.is_some()),
+                model_status,
+                options.allow_unverified,
+            );
             and(block_plan_of(pack.protocol), move |block_plan| {
                 match (options.live, dir) {
                     (false, _) => {
@@ -519,6 +527,8 @@ pub(crate) fn write_variant<'a>(
                         done(Ok(Report::DryRun(DryRunPlan {
                             variants: (pack.variants)().variants_of(&planned.identity.model),
                             variant_confirmed,
+                            model_status,
+                            allow_unverified: options.allow_unverified,
                             sessions: plan_drift(
                                 planned.sessions,
                                 &block_plan,
@@ -578,22 +588,34 @@ struct Live {
 }
 
 impl Live {
-    /// Steps 4 to 7: the backup read, checked, saved, and the image approved.
+    /// Steps 4 to 7: the backup read, checked, saved, and the image approved. After the identity checks of step 5 the
+    /// model access of P43 decides on the radio's model and the image's, with this write's explicit flag, before the
+    /// backup is saved, before the drift check and before any write-path gate or the write factory.
     fn write<'a>(self, identity: Identity, image: Vec<u8>) -> BoxFlow<'a, Report> {
         let pack = self.pack;
         let confirmed = self.variant_confirmed;
+        let flag = self.options.allow_unverified;
         let id = identity.clone();
         open(self.receive)
             .then(move |()| full_read(pack, pack.read, id, "backup"))
             .then(move |backup| {
+                let radio = (pack.identity)(&backup);
+                let radio_model = radio.as_ref().map(|r| r.model.clone());
                 let checked = check_backup_variants(
                     &(pack.variants)(),
                     confirmed,
                     (pack.minimum)(),
                     &identity,
-                    (pack.identity)(&backup),
+                    radio,
                     backup.len(),
-                );
+                )
+                .and_then(|()| {
+                    // the backup identity is known here: the radio's model, then the image's
+                    radio_model
+                        .iter()
+                        .chain([&identity.model])
+                        .try_for_each(|m| check_access(&pack, m, AccessPath::Write, flag))
+                });
                 and(checked, move |()| {
                     save(&self.dir, pack.id, &identity, &backup).then(move |saved| {
                         and((pack.approve)(&backup, image), move |approved| {
@@ -702,6 +724,8 @@ pub(crate) fn read<'a>(
 ) -> BoxFlow<'a, ReadImage> {
     let checked = check_id(pack.id)
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
+        // P43: a forbidden read allowance of the expected model is refused before any line opens
+        .and_then(|()| check_access(&pack, &identity.model, AccessPath::Read, false))
         .and_then(|()| read_rule(pack.protocol, mode));
     and(checked, move |rule| {
         backup_dir(&options).then(move |dir| {
@@ -719,6 +743,8 @@ pub(crate) fn read<'a>(
                     let radio = radio.ok_or(DriverError::BackupUnknown).and_then(|radio| {
                         check_model(&identity, &radio)?;
                         check_size(&expected, &radio, image.len())?;
+                        // P43: the identity that was read, again, before the image is saved
+                        check_access(&pack, &radio.model, AccessPath::Read, false)?;
                         Ok(radio)
                     });
                     and(radio, move |radio| {
@@ -958,6 +984,8 @@ pub(crate) fn live_set<'a>(
     let declared = (pack.live_set_options)(&identity);
     let checked = check_id(pack.id)
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, true))
+        // P43: a forbidden write allowance is refused before any line opens, flag or not
+        .and_then(|()| check_write_allowance(&pack, &identity.model))
         .and_then(|()| check_keys(keys.iter().map(String::as_str)))
         .and_then(|()| check_link_opt_in(&declared, &keys))
         .and_then(|()| {
@@ -980,7 +1008,15 @@ pub(crate) fn live_set<'a>(
         }),
         true => backup_dir(&options).then(move |dir| {
             and(preflight(pack, &identity, &pairs), move |()| {
-                live_run(pack, dir, identity, keys, pairs, declared)
+                live_run(
+                    pack,
+                    options.allow_unverified,
+                    dir,
+                    identity,
+                    keys,
+                    pairs,
+                    declared,
+                )
             })
         }),
     })
@@ -1015,6 +1051,7 @@ pub(super) fn preflight(
 /// [`live_declared`].
 fn live_run<'a>(
     pack: PackFns,
+    allow_unverified: bool,
     dir: PathBuf,
     identity: Identity,
     keys: Vec<String>,
@@ -1032,7 +1069,12 @@ fn live_run<'a>(
                     &identity,
                     (pack.identity)(&image),
                     image.len(),
-                );
+                )
+                // P43: after the backup identity check (the radio's model is the identity's), before the backup is
+                // saved and before any set session
+                .and_then(|()| {
+                    check_access(&pack, &identity.model, AccessPath::Write, allow_unverified)
+                });
                 and(checked, move |()| save(&dir, pack.id, &identity, &image))
             }
         });

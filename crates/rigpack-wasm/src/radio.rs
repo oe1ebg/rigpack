@@ -442,6 +442,7 @@ impl RadioSession {
             backup_dir,
             all_blocks,
             variant_confirmed,
+            false,
             None,
         )
     }
@@ -450,6 +451,11 @@ impl RadioSession {
     /// the caller before the session starts (`crypto.getRandomValues` and `Date` in a browser or Node, with the
     /// caller's host name and adapter address as values only). `None` is no sources: a live write of a model that
     /// declares generated values is then refused with `generated-source-missing`.
+    ///
+    /// `allow_unverified` is the explicit per-write flag (P43, ADR 0033 approval (c)): `true` only for the boolean
+    /// true. It lets a model that is listed but not verified be written in this run and nothing else; the driver
+    /// checks it, the gate never sees it.
+    #[allow(clippy::too_many_arguments)]
     pub fn write_sourced(
         radio: &str,
         image: Vec<u8>,
@@ -457,6 +463,7 @@ impl RadioSession {
         backup_dir: Option<&str>,
         all_blocks: bool,
         variant_confirmed: bool,
+        allow_unverified: bool,
         sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
@@ -467,6 +474,7 @@ impl RadioSession {
             backup_dir,
             all_blocks,
             variant_confirmed,
+            allow_unverified,
             sources,
         )
     }
@@ -481,7 +489,7 @@ impl RadioSession {
         all_blocks: bool,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
-            cell, radio, image, live, backup_dir, all_blocks, false, None,
+            cell, radio, image, live, backup_dir, all_blocks, false, false, None,
         )
     }
 
@@ -494,6 +502,7 @@ impl RadioSession {
         backup_dir: Option<&str>,
         all_blocks: bool,
         variant_confirmed: bool,
+        allow_unverified: bool,
         sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
@@ -501,6 +510,7 @@ impl RadioSession {
             live,
             backup_dir: backup_dir.filter(|d| !d.is_empty()).map(PathBuf::from),
             all_blocks,
+            allow_unverified,
             sources,
             ..DriverOptions::default()
         };

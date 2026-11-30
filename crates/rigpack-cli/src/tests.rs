@@ -313,6 +313,10 @@ fn every_driver_error_code_has_its_exit_code() {
     let refused = [
         "gate-refused",
         "model-mismatch",
+        "model-unverified",
+        "model-unknown",
+        "model-write-not-allowed",
+        "model-read-not-allowed",
         "firmware-mismatch",
         "firmware-below-minimum",
         "size-mismatch",

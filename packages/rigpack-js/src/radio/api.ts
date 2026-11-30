@@ -78,6 +78,13 @@ export interface WriteOptions {
    */
   confirmVariant?: boolean;
   /**
+   * Allow, for this write only, a model that the product lists but has not verified (P43). Exactly `true` allows; any
+   * other value does not. Without it such a write ends with the driver error `model-unverified` after the backup read.
+   * A model the product does not list (`model-unknown`) and a model whose declared allowance is false
+   * (`model-write-not-allowed`) stay refused. Nothing is stored: a second write needs its own flag.
+   */
+  allowUnverified?: boolean;
+  /**
    * The host name a live write lays into the image where the product declares one (schema 0.3.14). A value only: it
    * selects, moves or adds no position. A name that does not fit the declared size or encoding ends the write with
    * the driver error `generated-source-missing` (exit code 2) before any line opens; it is never truncated.
@@ -96,7 +103,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -206,6 +213,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           ...(backup.dir === '' ? {} : { backupDir: backup.dir }),
           allBlocks,
           confirmVariant,
+          allowUnverified: options.allowUnverified === true,
           // the host values are values only; the core refuses one that does not fit
           ...(typeof options.hostName === 'string' ? { hostName: options.hostName } : {}),
           ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),

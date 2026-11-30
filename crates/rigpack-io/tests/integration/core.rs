@@ -111,6 +111,7 @@ impl Scenario {
             reconnect_attempts: 3,
             reconnect_delay_ms: 100,
             all_blocks: self.meta()["all_blocks"] == true,
+            allow_unverified: self.meta()["allow_unverified"] == true,
             sources: Some(rigpack_proto::Snapshot::fixed()),
         }
     }

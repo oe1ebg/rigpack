@@ -105,6 +105,8 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "size_mismatch",
             "success",
             "unchanged",
+            "unverified_allowed",
+            "unverified_refused",
             "variant_confirmed",
             "variant_unconfirmed",
             "volatile_difference"
@@ -143,6 +145,7 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 reconnect_attempts: 3,
                 reconnect_delay_ms: 100,
                 all_blocks: first["all_blocks"] == true,
+                allow_unverified: first["allow_unverified"] == true,
                 sources: Some(rigpack_proto::Snapshot::fixed()),
             })
             .confirm_variant(first["confirm_variant"] == true);

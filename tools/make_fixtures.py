@@ -82,7 +82,7 @@ TONE_MODES = ['off', 'tone', 'tsql', 'dcs']
 TONES = ['none', '67.0', '71.9', '74.4', '77.0', '88.5', '100.0', '123.0']
 BACKLIGHTS = ['off', 'low', 'high']
 MODELS = {'TC1A': ('a', 'verified'), 'TC1B': ('b', 'verified'), 'TC1C': ('b', 'unverified'),
-          'TC1E': ('a', 'unverified'), 'TC1F': ('a', 'unverified')}
+          'TC1E': ('a', 'verified'), 'TC1F': ('a', 'unverified')}
 FIRMWARES = ('1.00', '1.01', '1.10')
 # the made-up container info of the fixtures: (save count, state)
 CONTAINER_INFO = {'container_a': (7, 'radio_read'), 'container_b': (258, 'new_file')}
@@ -567,9 +567,11 @@ def fixture_images():
                    lock=1111, squelch=2, step_hz=12500, scan=[0, 1], timeout_s=60, title='All slots')
     # the made-up diagnostic model TC1E (schema 0.3.13): layout a, the image of the drift scenario
     e_edit = dict(a_edit, model='TC1E')
+    # the made-up restart model TC1F (unverified, P43): the image the unverified-model driver scenarios write
+    f_edit = dict(a_edit, model='TC1F', firmware=RESTORE_FIRMWARE)
     return {'image_a_basic': a_basic, 'image_a_empty': a_empty, 'image_a_edit': a_edit,
             'image_b_basic': b_basic, 'image_b_unverified': b_unver, 'image_a_full': a_full,
-            'image_e_edit': e_edit}
+            'image_e_edit': e_edit, 'image_f_edit': f_edit}
 
 
 def blob_pattern(n):
@@ -956,6 +958,13 @@ def driver_fixtures(images):
     outside_range = edited(edit, RB_OUTSIDE_RANGE_AT, bytes([edit[RB_OUTSIDE_RANGE_AT] ^ 0x01]))
     e_basic, e_edit = edited(basic, 4, b'TC1E'), image_bytes(images['image_e_edit'])
     f_e_edit = 'toyclone/files/image_e_edit.tcimg'
+    # P43 (schema 0.3.24): the unverified model TC1F (layout a, generation 2)
+    f_f_edit = 'toyclone/files/image_f_edit.tcimg'
+    f_radio, f_new = image_bytes(restore_radio(images)), image_bytes(images['image_f_edit'])
+    f_answer = ('TCOK2 TC1F %s\r\n' % RESTORE_FIRMWARE).encode()
+    f_backup = ('backup', 'read', r_g2(d_read(f_radio, ident=f_answer)))
+    f_write = [f_backup, ('write', 'write', r_g2(d_write(f_radio, f_new, size=RESTORE_IMAGE_SIZE, ident=f_answer))),
+               ('read-back', 'read', r_g2(d_read(f_new, size=RESTORE_IMAGE_SIZE, ident=f_answer)))]
     scenarios = [
         ('success', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal.', f_edit,
          'ok', ok + [('read-back', 'read', d_read(edit))]),
@@ -1001,6 +1010,11 @@ def driver_fixtures(images):
         ('readback_outside_range', 'After the write the radio holds byte %d changed, the first byte after the last '
          'declared commit-rewritten range: the read-back names it.' % RB_OUTSIDE_RANGE_AT, f_edit,
          'readback-mismatch', ok + [('read-back', 'read', d_read(outside_range))]),
+        ('unverified_refused', 'The radio holds the TC1F image (a model that is listed but not verified, schema 0.3.24, '
+         'P43) and the write has no allow_unverified flag: the run ends with model-unverified after the backup read, '
+         'before any write-path frame.', f_f_edit, 'model-unverified', [f_backup]),
+        ('unverified_allowed', 'The same radio as unverified_refused, with the explicit allow_unverified flag of this '
+         'write: the write, the read-back and the compare run as for a verified model.', f_f_edit, 'ok', f_write),
         ('drift_refused', 'The radio is a TC1E, whose declared drift check reads %d bytes at %d, sends the '
          'diagnostics request and reads them again: byte %d changed across the command, so the run ends after the '
          'backup, before any write-path frame.' % (RB_DRIFT_SIZE, RB_DRIFT_AT, RB_DRIFTED_AT), f_e_edit,
@@ -1031,6 +1045,8 @@ def driver_fixtures(images):
                       'corrupt_at': None, 'all_blocks': name == 'all_blocks'}
             if name == 'variant_confirmed':
                 driver['confirm_variant'] = True
+            if name == 'unverified_allowed':
+                driver['allow_unverified'] = True
             if name == 'identify':
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':
@@ -1147,6 +1163,9 @@ def live_set_fixtures(images):
          refused_pairs[1:] + [['volume', 9]], 'live-interrupted', {'after_set_frames': 1},
          [backup, ('live-get', 'read', l_get([l_old('squelch'), l_old('backlight'), l_old('volume')])),
           ('live-set', 'write', l_set([l_ok('squelch', 4)])), restore, back_sq]),
+        ('unverified_refused', 'The radio is a TC1C, a model that is listed but not verified (schema 0.3.24, P43), '
+         'and the live set has no allow_unverified flag: the run ends with model-unverified after the backup read, '
+         'before any set frame.', [['squelch', 4]], 'model-unverified', None, [backup]),
         ('interrupt_before_set', 'The caller interrupts before the first set frame: no write-path frame is sent and '
          'nothing is restored.', [['squelch', 4]], 'live-interrupted', {'after_set_frames': 0},
          [backup, ('live-get', 'read', l_get([l_old('squelch')]))]),
@@ -1155,7 +1174,8 @@ def live_set_fixtures(images):
     for name, text, pairs, expect, interrupt, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
             driver = {'scenario': name, 'session': session, 'path': path, 'radio_holds': held, 'radio_model': 'TC1C',
-                      'pairs': pairs, 'expect': expect, 'interrupt': interrupt}
+                      'pairs': pairs, 'expect': expect, 'interrupt': interrupt,
+                      'allow_unverified': name != 'unverified_refused'}
             out['%s/%02d-%s.json' % (name, i, session)] = {
                 'schema_version': LIVE_SET_SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
                 'events': rec.events, 'live_set': driver,
@@ -1256,13 +1276,18 @@ def restore_fixtures(images):
         ('live_set_failed', 'The backup read of the live-set step shows another model than the written one: the run '
          'ends with model-mismatch at step live-set; nothing is set.', 'container_radio_read.tcx', 'model-mismatch',
          'live-set', write_step + probes(0) + [('live-backup', 'read', r_g2(d_read(other, size=RESTORE_IMAGE_SIZE, ident=answer)))]),
+        ('unverified_refused', 'The radio is a TC1F, a model that is listed but not verified (schema 0.3.24, P43), '
+         'and the restore has no allow_unverified flag: the run ends with model-unverified at step write after the '
+         'backup read; no write-path frame is sent and no restart probe opens.', 'container_radio_read.tcx',
+         'model-unverified', 'write', [write_step[0]]),
         ('new_file_refused', 'The container is in the new-file state: refused with backup-not-radio-read before any '
          'line opens, so the scenario has no transcript.', 'container_new_file.tcx', 'backup-not-radio-read', None, []),
     ]
     out = {}
     for name, text, file, expect, step, sessions in scenarios:
         info = {'scenario': name, 'path': 'toyclone/restore/inputs/' + file, 'radio_model': 'TC1F',
-                'items': RESTORE_PAIRS, 'expect': expect, 'failed_step': step}
+                'items': RESTORE_PAIRS, 'expect': expect, 'failed_step': step,
+                'allow_unverified': name != 'unverified_refused'}
         if not sessions:
             out['%s/scenario.json' % name] = {'schema_version': RESTORE_SCHEMA_VERSION, 'description': text,
                                               'restore': info}
@@ -2242,7 +2267,7 @@ def build_fixtures():
     for name, im in images.items():
         data, plain, lossless, sec = expected_for_image(im, name)
         found = []
-        if im['model'] in ('TC1C', 'TC1E'):
+        if im['model'] in ('TC1C', 'TC1F'):
             found.append(finding('unverified-model', 'model_status', 4, 'tc_image', 'model code is not verified'))
         put_fixture(name, '.tcimg', data, plain, lossless, sec, detect_doc(data, 'tc_image', im['layout'], im['model']),
                     findings_doc(name, 'tc_image', name, 'none', found))

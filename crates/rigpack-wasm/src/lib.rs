@@ -509,9 +509,9 @@ pub fn read(
 /// boolean true, `backupDir` is a string (empty or any other value leaves the folder to the core). A value that is not
 /// an object (or no value) gives the defaults: a dry run. The host values `hostName` (text) and `adapterAddress` (hex
 /// digits, `:` and `-` ignored) are values only: they reach a live write of a pack that declares them and nothing else.
-fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, Hosts) {
+fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, bool, Hosts) {
     if !options.is_object() {
-        return (false, None, false, false, Hosts::default());
+        return (false, None, false, false, false, Hosts::default());
     }
     let get = |k: &str| Reflect::get(options, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED);
     (
@@ -519,6 +519,7 @@ fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, Hosts)
         get("backupDir").as_string(),
         get("allBlocks").as_bool() == Some(true),
         get("confirmVariant").as_bool() == Some(true),
+        get("allowUnverified").as_bool() == Some(true),
         Hosts {
             name: get("hostName").as_string().map(String::into_bytes),
             // a text that is not hex digits gives an empty value, which does not fit any declared size
@@ -600,11 +601,12 @@ fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
     rigpack_io::sources::system(hosts.name, hosts.adapter)
 }
 
-/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant}`; only the boolean `true` confirms a variant difference.
+/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified}`; only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
 /// The image is the core's input file; no argument is bytes to send, a pack or a rule.
 #[wasm_bindgen]
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
-    let (live, backup_dir, all_blocks, confirm_variant, hosts) = write_options(&options);
+    let (live, backup_dir, all_blocks, confirm_variant, allow_unverified, hosts) =
+        write_options(&options);
     Ok(Session {
         inner: run(radio::RadioSession::write_sourced(
             radio,
@@ -613,6 +615,7 @@ pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsV
             backup_dir.as_deref(),
             all_blocks,
             confirm_variant,
+            allow_unverified,
             Some(sources(live, hosts)),
         ))?,
     })

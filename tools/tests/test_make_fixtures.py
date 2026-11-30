@@ -63,7 +63,7 @@ def test_the_manifest_has_a_hash_for_every_other_file(files):
 
 def test_every_fixture_has_its_expectations(files):
     names = [p for p in files if p.startswith('toyclone/files/') and p.endswith(('.tcimg', '.tcx'))]
-    assert len(names) == 10
+    assert len(names) == 11
     for p in names:
         stem = p.rsplit('.', 1)[0]
         for ext in ('plain', 'lossless', 'secrets', 'detect', 'findings'):
@@ -219,6 +219,40 @@ def test_apply_extras_reaches_list_elements():
     out = mf.apply_extras(doc, {'channels.1.unknown_hex': 'ff', 'header.unknown_hex': '00'}, [{'name': 'x'}])
     assert out['channels'][1]['unknown_hex'] == 'ff' and out['header']['unknown_hex'] == '00'
     assert out['unknown_hex'] == [{'name': 'x'}] and 'unknown_hex' not in doc['header']
+
+
+def test_the_verified_and_unverified_models_follow_the_version_dictionary(files):
+    """P43: TC1E became verified (no finding), TC1F is unverified (restart model), TC1C stays unverified."""
+    version = json.loads((mf.ROOT / 'packs/toyclone/spec/version.json').read_text(encoding='utf-8'))
+    listed = {m['code']: m['verified'] for m in version['models']}
+    assert listed == {'TC1A': True, 'TC1B': True, 'TC1C': False, 'TC1D': True, 'TC1E': True, 'TC1F': False}
+    for name, model in (('image_e_edit', 'TC1E'), ('image_f_edit', 'TC1F'), ('image_b_unverified', 'TC1C')):
+        d = json.loads(files['toyclone/files/%s.detect.json' % name])
+        want = 'verified' if listed[model] else 'unverified'
+        assert d['model_status'] == want, name
+        f = json.loads(files['toyclone/files/%s.findings.json' % name])
+        assert bool(f['findings']) == (not listed[model]), name
+
+
+def test_the_unverified_driver_scenarios_carry_the_flag_only_where_it_writes(files):
+    refused = json.loads(files['toyclone/driver/unverified_refused/01-backup.json'])['driver']
+    allowed = json.loads(files['toyclone/driver/unverified_allowed/01-backup.json'])['driver']
+    assert refused['expect'] == 'model-unverified' and 'allow_unverified' not in refused
+    assert allowed['expect'] == 'ok' and allowed['allow_unverified'] is True
+    assert refused['image'] == allowed['image'] == 'toyclone/files/image_f_edit.tcimg'
+    assert not any(p.startswith('toyclone/driver/unverified_refused/0') and p.endswith('-write.json') for p in files)
+    for kind, key in (('live_set', 'live_set'), ('restore', 'restore')):
+        refused = [p for p in files if p.startswith('toyclone/%s/unverified_refused/' % kind)]
+        assert refused, kind
+        for p in refused:
+            doc = json.loads(files[p])[key]
+            assert doc['expect'] == 'model-unverified' and doc['allow_unverified'] is False
+        others = [p for p in files if p.startswith('toyclone/%s/' % kind) and p.endswith('.json')
+                  and '/unverified_refused/' not in p and '/inputs/' not in p]
+        for p in others:
+            doc = json.loads(files[p]).get(key)
+            if doc is not None:
+                assert doc['allow_unverified'] is True, p
 
 
 def test_the_unverified_model_has_its_warning(files):
@@ -432,6 +466,8 @@ DRIVER_EXPECT = {
     'readback_outside_mask': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'readback_outside_range': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'drift_refused': ('drift-detected', ['backup', 'drift-check']),
+    'unverified_refused': ('model-unverified', ['backup']),
+    'unverified_allowed': ('ok', ['backup', 'write', 'read-back']),
 }
 
 
@@ -491,6 +527,9 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
                 assert d['events'][0] == {'control': mf.DRIVER_LINE}
                 # a TC1E (schema 0.3.13) opens its sessions with the diagnostics request in the place of the ident
                 first = mf.DIAG_REQ if d['driver']['scenario'] == 'drift_refused' else mf.IDENT_REQ
+                # the TC1F scenarios (generation 2, P43) open with the ident of generation 2
+                if d['driver']['scenario'].startswith('unverified_'):
+                    first = b'TC2?\r\n'
                 assert d['events'][1] == {'send': first.hex()}
 
 
@@ -701,7 +740,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 49
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 53
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)

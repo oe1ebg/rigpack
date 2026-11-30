@@ -210,6 +210,7 @@ fn options(dir: &Path, live: bool) -> DriverOptions {
         reconnect_delay_ms: 100,
         all_blocks: false,
         sources: None,
+        allow_unverified: false,
     }
 }
 

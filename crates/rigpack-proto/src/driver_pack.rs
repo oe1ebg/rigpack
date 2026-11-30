@@ -46,6 +46,9 @@
 //! [`DriverPack::restore`], and tells the driver the embedded image and the state marker of a backup file through
 //! [`DriverPack::backup_state`]; both default to none.
 //!
+//! Every pack supplies the status and the allowances of its models through [`DriverPack::model_access`] (schema 0.3.24,
+//! P43); it has no default.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -130,6 +133,12 @@ pub struct Identity {
 pub trait DriverPack: GatePack {
     /// The identity of `image`, or `None` when the pack cannot tell its model.
     fn identity(image: &[u8]) -> Option<Identity>;
+
+    /// The verification status and the two allowances of a model code (schema 0.3.24, P43, ADR 0033 approval (c)). The
+    /// status comes from the pack's version dictionary, the allowances from its protocol's `model_access`. The driver
+    /// applies the write-policy decision to it. It is compile-time pack data, with no default, so a pack cannot
+    /// silently treat its models as verified or unknown.
+    fn model_access(model: &str) -> crate::model_access::ModelAccess;
 
     /// A machine that reads the whole image of a radio of this identity (a backup or a read-back).
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>>;

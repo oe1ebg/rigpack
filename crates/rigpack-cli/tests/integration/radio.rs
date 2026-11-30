@@ -846,6 +846,8 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         "readback_outside_mask",
         "readback_outside_range",
         "drift_refused",
+        "unverified_refused",
+        "unverified_allowed",
     ] {
         let sessions = scenario("toyclone", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -856,6 +858,7 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
             | "firmware-mismatch"
             | "firmware-below-minimum"
             | "size-mismatch"
+            | "model-unverified"
             | "drift-detected" => 4,
             _ => 1,
         };
@@ -867,6 +870,9 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         args.push(&bk);
         if sessions[0].0["driver"]["all_blocks"] == true {
             args.push("--all-blocks");
+        }
+        if sessions[0].0["driver"]["allow_unverified"] == true {
+            args.push("--allow-unverified");
         }
         let image = image_of("toyclone", name);
         args.push(&image);
@@ -1149,6 +1155,9 @@ mod rogue {
     }
 
     impl DriverPack for Rogue {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TcGate::model_access(model)
+        }
         fn identity(image: &[u8]) -> Option<Identity> {
             TcGate::identity(image)
         }
@@ -1183,6 +1192,9 @@ mod rogue {
     }
 
     impl DriverPack for Plain {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TcGate::model_access(model)
+        }
         fn identity(image: &[u8]) -> Option<Identity> {
             TcGate::identity(image)
         }
@@ -1668,6 +1680,7 @@ fn a_live_restore_on_the_fake_succeeds_and_returns_the_three_step_result() {
         "restore",
         "--json",
         "--live",
+        "--allow-unverified",
         "--port",
         "p",
         "--set",
@@ -1736,6 +1749,7 @@ fn a_failed_restart_names_its_step_and_exits_with_the_code_of_its_error() {
         "restore",
         "--json",
         "--live",
+        "--allow-unverified",
         "--port",
         "p",
         "--set",
@@ -1842,4 +1856,51 @@ fn a_dry_run_write_leaves_a_log_with_no_events() {
     let r = wire_events(&d, "wire");
     assert!(r.transcript.events.is_empty());
     assert_eq!(rig.opens(), 0);
+}
+
+#[test]
+fn a_restore_of_an_unverified_model_is_refused_without_the_flag_and_runs_with_it() {
+    let file = restore_file("container_radio_read.tcx");
+    // without the flag: refused after the backup read, no write-path frame
+    let rig = Rig::new(restore_transcripts("unverified_refused"), vec![]);
+    let o = rig.run(&[
+        "restore",
+        "--json",
+        "--live",
+        "--port",
+        "p",
+        "--set",
+        "squelch=4",
+        &file,
+    ]);
+    assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("driver_error", &j);
+    assert_eq!(
+        (
+            j["code"].as_str(),
+            j["model"].as_str(),
+            j["status"].as_str()
+        ),
+        (Some("model-unverified"), Some("TC1F"), Some("unverified"))
+    );
+    assert_eq!(j["step"], "write");
+    assert!(rig
+        .sent()
+        .iter()
+        .all(|f| f.0 == rigpack_proto::GatePath::Read));
+    // the dry run reports the status and the flag
+    let rig = Rig::new(restore_transcripts("full"), vec![]);
+    for (extra, set) in [(None, false), (Some("--allow-unverified"), true)] {
+        let mut args = vec!["restore", "--json", "--set", "squelch=4"];
+        args.extend(extra);
+        args.push(&file);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("restore_report", &j);
+        let plan = &j["steps"][0]["plan"];
+        assert_eq!(plan["model_status"], "unverified");
+        assert_eq!(plan["allow_unverified"], set);
+    }
 }

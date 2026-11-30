@@ -7,12 +7,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
+use rigpack_proto::write_policy::{decide_model_access, AccessPath};
 use rigpack_proto::{
     standing, BlockPlan, DriftCheck, GatePath, GeneratedValues, Identity, ItemResult,
     LiveSetOptions, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode, Snapshot,
     SourceError, Span, Standing, VariantSet, VendorRequest,
 };
-use rigpack_spec::Region;
+use rigpack_spec::{ModelStatus, Region};
 use serde_json::{json, Value};
 
 use super::{DryRunPlan, PackFns, PlannedSession};
@@ -326,6 +327,8 @@ pub(crate) fn plan(
         partial_write: block_plan.partial_write & !all_blocks,
         variants: Vec::new(),
         variant_confirmed: false,
+        model_status: rigpack_spec::ModelStatus::Unknown,
+        allow_unverified: false,
     }
 }
 
@@ -820,6 +823,59 @@ pub(crate) fn missing(live: bool, usable: bool) -> Vec<&'static str> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The label of the missing explicit flag in a dry-run plan (P43): the image's model is not verified and the write
+/// does not carry [`super::DriverOptions::allow_unverified`].
+pub(crate) const MISSING_FLAG: &str = "allow-unverified flag";
+
+/// The label of a model the pack does not list in a dry-run plan (P43): such a write is refused, flag or not.
+pub(crate) const MISSING_MODEL: &str =
+    "known model (an unknown model is never written, with or without allow-unverified)";
+
+/// [`missing`] with the model-access precondition of a write (P43): the missing flag for an unverified model without
+/// it, or the missing known model for an unknown one.
+pub(crate) fn missing_access(
+    mut missing: Vec<&'static str>,
+    status: ModelStatus,
+    allow_unverified: bool,
+) -> Vec<&'static str> {
+    match status {
+        ModelStatus::Verified => {}
+        ModelStatus::Unverified if allow_unverified => {}
+        ModelStatus::Unverified => missing.push(MISSING_FLAG),
+        ModelStatus::Unknown => missing.push(MISSING_MODEL),
+    }
+    missing
+}
+
+/// The model-access decision of `write_policy` (P43, ADR 0033 approval (c)) for `model` on `path` with this run's
+/// explicit flag: the pack's compiled-in status and allowances, or `model-read-not-allowed`,
+/// `model-write-not-allowed`, `model-unverified` or `model-unknown`.
+pub(crate) fn check_access(
+    pack: &PackFns,
+    model: &str,
+    path: AccessPath,
+    allow_unverified: bool,
+) -> Result<(), DriverError> {
+    decide_model_access(model, (pack.model_access)(model), path, allow_unverified).map_err(|r| {
+        DriverError::ModelAccessRefused {
+            code: r.code,
+            model: r.model,
+            status: r.status,
+            message: r.message,
+        }
+    })
+}
+
+/// Only the write allowance of `model`, whatever its status and the flag: the check of a write's image before any line
+/// opens (`model-write-not-allowed`).
+pub(crate) fn check_write_allowance(pack: &PackFns, model: &str) -> Result<(), DriverError> {
+    match (pack.model_access)(model).write {
+        true => Ok(()),
+        // a forbidden allowance is refused whatever the status, so the flag cannot change the outcome here
+        false => check_access(pack, model, AccessPath::Write, true),
+    }
 }
 
 /// The vendor requests of a control, each admitted by `gate` on `path`, every one before any is performed: the gated

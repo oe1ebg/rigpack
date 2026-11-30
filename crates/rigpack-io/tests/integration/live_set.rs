@@ -27,7 +27,7 @@ impl Clock for NoClock {
     fn sleep(&mut self, _ms: rigpack_proto::Millis) {}
 }
 
-const SCENARIOS: [&str; 8] = [
+const SCENARIOS: [&str; 9] = [
     "refused",
     "stray_answer",
     "unchanged",
@@ -36,6 +36,7 @@ const SCENARIOS: [&str; 8] = [
     "restore_after_error",
     "interrupt",
     "interrupt_before_set",
+    "unverified_refused",
 ];
 
 fn dir_of(scenario: &str) -> PathBuf {
@@ -158,7 +159,13 @@ fn the_scenarios_are_listed_in_the_manifest_and_follow_the_transcript_schema() {
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
     for scenario in SCENARIOS {
         let all = sessions(scenario);
-        assert!(all.len() >= 2, "{scenario}");
+        // the unverified model is refused after its backup read: one session
+        let least = if scenario == "unverified_refused" {
+            1
+        } else {
+            2
+        };
+        assert!(all.len() >= least, "{scenario}");
         for (name, doc, _) in &all {
             let file = format!("toyclone/live_set/{scenario}/{name}");
             assert!(manifest["files"].get(&file).is_some(), "{file}");

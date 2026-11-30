@@ -221,6 +221,22 @@ pub enum DriverError {
         /// The byte after the command.
         after: u8,
     },
+    /// A model's verification status or its declared allowance refuses the run (schema 0.3.24, P43, ADR 0033 approval
+    /// (c)): `model-unverified` (a write to a model that is listed but not verified, without the explicit flag),
+    /// `model-unknown` (a write to a model the pack's version dictionary does not list, flag or not),
+    /// `model-write-not-allowed` and `model-read-not-allowed` (the pack's declared allowance is false, flag or not). No
+    /// write-path frame was sent.
+    #[error("{code}: {message}")]
+    ModelAccessRefused {
+        /// The stable code of the refusal.
+        code: &'static str,
+        /// The model code.
+        model: String,
+        /// The status word of the model: `verified`, `unverified` or `unknown`.
+        status: &'static str,
+        /// The text of the refusal; it names the model code and the status word.
+        message: String,
+    },
     /// The radio's backup has another firmware.
     #[error("firmware-mismatch: the radio has firmware {radio}, the image firmware {image}")]
     FirmwareMismatch {
@@ -567,6 +583,7 @@ impl DriverError {
             DriverError::GateRefused { .. } => "gate-refused",
             DriverError::ModelMismatch { .. } => "model-mismatch",
             DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
+            DriverError::ModelAccessRefused { code, .. } => code,
             DriverError::DriftDetected { .. } => "drift-detected",
             DriverError::FirmwareMismatch { .. } => "firmware-mismatch",
             DriverError::FirmwareBelowMinimum { .. } => "firmware-below-minimum",

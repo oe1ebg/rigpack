@@ -480,6 +480,7 @@ pub struct Protocol {
     prepared: Option<crate::prepared_read::PreparedDecl>,
     record: Option<crate::record_read::RecordDecl>,
     files: Option<crate::file_session::FileDecl>,
+    model_access: crate::model_access::ModelAccessSet,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
 }
 
@@ -497,15 +498,28 @@ impl Protocol {
             .dictionary("protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
         let p = Protocol::from_value(v)?;
-        for m in p.restore.models() {
-            if matches!(spec.model_status(&m), rigpack_spec::ModelStatus::Unknown) {
-                return Err(spec_err(
-                    "restore",
-                    format!("the model {m:?} is not a model of the pack"),
-                ));
+        p.check_models(spec)?;
+        Ok(p)
+    }
+
+    /// Every model code that a restore declaration or a model access entry names is a model of the pack's version
+    /// dictionary.
+    pub(crate) fn check_models(&self, spec: &Spec) -> Result<()> {
+        let named = [
+            ("restore", self.restore.models()),
+            ("model_access", self.model_access.models()),
+        ];
+        for (step, models) in named {
+            for m in models {
+                if matches!(spec.model_status(&m), rigpack_spec::ModelStatus::Unknown) {
+                    return Err(spec_err(
+                        step,
+                        format!("the model {m:?} is not a model of the pack"),
+                    ));
+                }
             }
         }
-        Ok(p)
+        Ok(())
     }
 
     /// The protocol from a `protocol.json` value: validated against the kit schema, references resolved, the block
@@ -571,6 +585,7 @@ impl Protocol {
         let prepared = crate::prepared_read::check(v, &f.steps, &f.framings)?;
         let record = crate::record_read::check(v, &f.steps)?;
         let files = crate::file_session::check(v, &f.steps)?;
+        let model_access = crate::model_access::load(v)?;
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
@@ -597,6 +612,7 @@ impl Protocol {
             prepared,
             record,
             files,
+            model_access,
             device_info,
         })
     }
@@ -658,6 +674,12 @@ impl Protocol {
     /// The file session declaration (schema 0.3.23, P42), when the spec has one.
     pub fn file_session(&self) -> Option<&crate::file_session::FileDecl> {
         self.files.as_ref()
+    }
+
+    /// The per-model access declarations (schema 0.3.24, P43); empty when the spec declares none: every model is then
+    /// allowed on both paths.
+    pub fn model_access(&self) -> &crate::model_access::ModelAccessSet {
+        &self.model_access
     }
 
     /// The device-info declaration (schema 0.3.21, P47), when the spec has one.

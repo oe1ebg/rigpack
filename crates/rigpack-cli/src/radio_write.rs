@@ -89,6 +89,7 @@ fn write_run(
         live,
         backup_dir: folder.as_ref().ok().cloned(),
         all_blocks: v.flag("all-blocks"),
+        allow_unverified: v.flag("allow-unverified"),
         sources: Some(sources),
         ..DriverOptions::default()
     };
@@ -150,6 +151,18 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
                 Err(m) => line(call.out, &format!("  no backup folder: {m}")),
             }
+            line(
+                call.out,
+                &format!(
+                    "  model {} status: {}; --allow-unverified: {}",
+                    p.identity.model,
+                    serde_json::to_value(p.model_status)
+                        .ok()
+                        .and_then(|s| s.as_str().map(str::to_string))
+                        .unwrap_or_default(),
+                    p.allow_unverified
+                ),
+            );
             // the default folder is created by a live write, so it is not a missing precondition
             if !p.variants.is_empty() {
                 let list: Vec<String> = p

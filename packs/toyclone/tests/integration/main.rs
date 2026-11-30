@@ -626,6 +626,11 @@ mod fake_radio {
             "model_mismatch" => basic.with_model("TC1B"),
             "variant_unconfirmed" | "variant_confirmed" => basic.with_model("TC1D"),
             "firmware_mismatch" => basic.with_firmware("1.00"),
+            // P43: the made-up TC1F (unverified, generation 2), as the restore scenarios hold it
+            "unverified_refused" | "unverified_allowed" => basic
+                .with_model("TC1F")
+                .with_firmware("2.10")
+                .as_generation_2(),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
             "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
             "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
@@ -655,6 +660,7 @@ mod fake_radio {
             ("image_a_edit.tcimg", "TC1A", "1.01", 1734),
             ("image_a_empty.tcimg", "TC1A", "1.00", 1734),
             ("image_e_edit.tcimg", "TC1E", "1.01", 1734),
+            ("image_f_edit.tcimg", "TC1F", "2.10", 1734),
             ("image_b_basic.tcimg", "TC1B", "1.10", 3334),
             ("image_b_unverified.tcimg", "TC1C", "1.10", 3334),
         ];

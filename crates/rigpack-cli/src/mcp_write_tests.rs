@@ -430,3 +430,23 @@ fn the_restore_command_line_passes_every_value_as_an_option_and_the_file_after_d
     assert!(live.contains(&"--live".to_owned()) && live.contains(&"--backup-dir=/bk".to_owned()));
     assert!(live.contains(&"--host-name=h".to_owned()));
 }
+
+#[test]
+fn the_argv_of_write_and_restore_carry_allow_unverified_only_when_the_plan_did() {
+    let plain = write_argv(None, "r", &WriteOptions::default(), None, "t");
+    assert!(!plain.iter().any(|a| a.contains("unverified")));
+    let o = WriteOptions {
+        allow_unverified: true,
+        ..WriteOptions::default()
+    };
+    assert!(write_argv(None, "r", &o, None, "t").contains(&"--allow-unverified".to_owned()));
+    assert!(
+        write_argv(None, "r", &o, Some(std::path::Path::new("d")), "t")
+            .contains(&"--allow-unverified".to_owned())
+    );
+    let none = restore_argv(None, "r", &[], &WriteOptions::default(), None, "t");
+    assert!(!none.iter().any(|a| a.contains("unverified")));
+    let some = restore_argv(None, "r", &[], &o, Some(std::path::Path::new("d")), "t");
+    assert!(some.contains(&"--allow-unverified".to_owned()));
+    assert!(format!("{o:?}").contains("allow_unverified: true"));
+}

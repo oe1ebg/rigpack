@@ -8,6 +8,13 @@
 //!
 //! The result is an [`ApprovedImage`], the only input of [`crate::BlockClone::write`], or a [`PolicyRefusal`] that
 //! names the offset and the region of the first offending byte.
+//!
+//! The model-access decision of P43 ([`access::decide`]) is the second rule of this module: a model's verification
+//! status, its declared allowances and the explicit per-run flag, decided before any write session exists.
+
+pub mod access;
+
+pub use access::{decide as decide_model_access, status_word, AccessPath, AccessRefusal};
 
 use std::marker::PhantomData;
 use std::ops::Range;

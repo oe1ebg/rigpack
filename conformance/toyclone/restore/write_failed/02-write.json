@@ -138,6 +138,7 @@
   }
  ],
  "restore": {
+  "allow_unverified": true,
   "expect": "readback-mismatch",
   "failed_step": "write",
   "items": [

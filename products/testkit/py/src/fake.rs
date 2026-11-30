@@ -352,7 +352,7 @@ fn device_info<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -365,6 +365,7 @@ fn write<'py>(
     confirm_variant: bool,
     host_name: Option<&str>,
     adapter_address: Option<&str>,
+    allow_unverified: bool,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -378,6 +379,7 @@ fn write<'py>(
         backup_dir: backup_dir.as_deref(),
         all_blocks,
         confirm_variant,
+        allow_unverified,
         host_name,
         adapter_address,
     };
@@ -387,7 +389,7 @@ fn write<'py>(
 
 /// `restore` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn restore<'py>(
     py: Python<'py>,
@@ -397,6 +399,7 @@ fn restore<'py>(
     items: Option<&Bound<'py, pyo3::types::PyDict>>,
     live: bool,
     backup_dir: Option<PathBuf>,
+    allow_unverified: bool,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -410,6 +413,7 @@ fn restore<'py>(
         items,
         live,
         backup_dir: backup_dir.as_deref(),
+        allow_unverified,
     };
     let r = rigpack_py::guard(py, || restore_with(py, &mut rig.io(), &args));
     rig.finish(py, r)

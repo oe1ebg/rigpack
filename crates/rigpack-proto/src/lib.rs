@@ -73,6 +73,7 @@ pub mod link;
 pub mod live_memory;
 pub mod live_set;
 pub mod machine;
+pub mod model_access;
 pub mod plan;
 pub mod prepared_read;
 pub mod purge;
@@ -122,6 +123,7 @@ pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, 
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use live_set::{LinkItem, LiveSetOptions, LiveSetSet};
 pub use machine::{AnswerError, LeaveFrame, Machine, Mode};
+pub use model_access::{ModelAccess, ModelAccessSet};
 pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
     ReadGrowth, SequenceKind, RATE_CHANGE_STEP,

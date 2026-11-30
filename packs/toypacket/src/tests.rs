@@ -1373,3 +1373,15 @@ mod masking {
         assert!(e.contains("redacted") && !e.contains("sesame"), "{e}");
     }
 }
+
+/// P43: the model access the driver gets is the status of the version dictionary (the one detection reports) with both
+/// allowances open: toypacket's protocol declares no model access.
+#[test]
+fn the_model_access_is_the_detection_status_with_both_allowances_open() {
+    use rigpack_proto::DriverPack;
+    for code in ["TP1A", "TP1B", "TP1C", "TP9Z"] {
+        let a = crate::gate::TpGate::model_access(code);
+        assert_eq!(a.status, tp_spec().model_status(code), "{code}");
+        assert!(a.read && a.write, "{code}");
+    }
+}
