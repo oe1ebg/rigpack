@@ -219,7 +219,7 @@ pub(crate) fn file_items(outcome: Outcome) -> Result<Vec<crate::report::FileItem
         .collect())
 }
 
-/// The live record of a live set:`<id>-live-<sha256 of the record>.json` in `dir` and its text.
+/// The live record of a live set: `<id>-live-<sha256 of the record>.json` in `dir` and its text.
 pub(crate) fn live_record(
     dir: &Path,
     pack_id: &str,
