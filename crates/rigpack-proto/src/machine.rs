@@ -336,11 +336,12 @@ impl Core {
         }));
     }
 
-    /// The failure reason of a framing error: a short frame at an idle gap is `short-answer`, any other is
+    /// The failure reason of a framing error: a short frame at an idle gap is `short-answer`, a frame that verifies under no checksum coverage is `checksum`, any other is
     /// `unexpected-answer`.
     fn reason_of(e: &ProtoError) -> Reason {
         match e {
             ProtoError::ShortFrame { .. } => Reason::ShortAnswer,
+            ProtoError::Checksum { .. } => Reason::Checksum,
             _ => Reason::UnexpectedAnswer,
         }
     }

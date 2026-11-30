@@ -58,6 +58,7 @@ pub mod action;
 pub mod block_clone;
 pub mod driver_pack;
 pub mod error;
+pub mod fixed_padded;
 pub mod framer;
 pub mod gate;
 pub mod generated;
@@ -87,7 +88,11 @@ pub use action::{
 pub use block_clone::{BlockClone, BlockHooks};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
-pub use framer::{framer_for, FixedFramer, Framer, LengthFramer, PaddedFramer, TerminatorFramer};
+pub use fixed_padded::{Coverage, FixedPadded, FixedPaddedDef, PaddedChecksum, PaddedFrame};
+pub use framer::{
+    framer_for, FixedFramer, FixedPaddedFramer, Framer, LengthFramer, PaddedFramer,
+    TerminatorFramer,
+};
 pub use gate::{
     Explanation, FieldValue, FrameView, Gate, GatePack, GatePath, GatedAction, GatedFrame,
     GatedVendorRequest, Refinement, Refusal, Session, VendorData, VendorDirection, VendorRequest,

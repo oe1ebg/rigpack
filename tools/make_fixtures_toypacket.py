@@ -993,6 +993,22 @@ SIZE_MIN, SIZE_MAX = 64, 172
 PROTO_SCHEMA_VERSION = '0.1.0'
 
 
+def fixed_padded_framing():
+    """The made-up fixed padded answer framing (schema 0.3.18, P38), read from the dictionary of the pack: the one place
+    that holds its constants."""
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    framing = {f['key']: f for f in proto['framings']}['packet_answer_fixed_padded']
+    assert framing['kind'] == 'fixed_padded' and framing['checksum'] == {'kind': 'sum8', 'start': 0,
+                                                                           'coverage': 'padded'}
+    assert (framing['length_offset'], framing['length_width'], framing['byte_order'], framing['adjust']) == (
+        1, 2, 'be', 3)
+    return framing
+
+
+FIXED = fixed_padded_framing()
+FIXED_SIZE, FIXED_PAD = FIXED['size'], bytes.fromhex(FIXED['pad_byte'])
+
+
 def seal(payload):
     f = bytes([SYNC]) + struct.pack('>H', len(payload)) + bytes(payload)
     return f + bytes([sum(f) & 0xFF])
@@ -1103,6 +1119,34 @@ def sized_events(rec, image, total, pads):
         rec.idle()
 
 
+def fixed_frame(packet, coverage, wrong=False):
+    """The fixed padded frame of the answer packet `packet` (its own checksum is replaced by the frame's): the valid
+    bytes, padding of the pad byte up to the last byte, and a sum8 that covers the padding ('padded') or only the valid
+    bytes ('unpadded'). `wrong`: a checksum that verifies under neither coverage."""
+    valid = bytes(packet[:-1])
+    assert len(valid) < FIXED_SIZE
+    body = valid + FIXED_PAD * (FIXED_SIZE - 1 - len(valid))
+    sums = {'padded': sum(body) & 0xFF, 'unpadded': sum(valid) & 0xFF}
+    if wrong:
+        return body + bytes([next(b for b in range(256) if b not in sums.values())])
+    return body + bytes([sums[coverage]])
+
+
+def fixed_events(rec, image, coverages):
+    """enter, ident, then every block of the image read in the fixed padded framing; the answer of block i is framed
+    with the checksum `coverages[i]` ('padded', 'unpadded' or 'neither'). Stops after the first 'neither' answer."""
+    head_events(rec, image)
+    for i, a in enumerate(range(0, IMAGE_SIZE, BLOCK)):
+        n = min(BLOCK, IMAGE_SIZE - a)
+        rec.send(message(READ, NORMAL, a, n))
+        packet = answer(READ, struct.pack('>HH', a, n) + image[a:a + n])
+        c = coverages[i]
+        rec.recv(fixed_frame(packet, c, wrong=c == 'neither'))
+        if c == 'neither':
+            return a
+    return None
+
+
 def seq(name, description, machine, inputs, rec, outcome):
     return {'name': name, 'description': description, 'machine': machine, 'inputs': inputs, 'events': rec.events,
             'outcome': outcome, 'schema_version': PROTO_SCHEMA_VERSION}
@@ -1180,6 +1224,24 @@ def radio_sequences(normal, edited, maint, maint_edited):
         out[name] = seq(name, 'Sized read whose first block declares %d bytes, %s: the run fails at the first block, '
                         'nothing more is sent.' % (size, text), 'read_sized', {}, rec,
                         failed('image-size', 'read_block_sized', 0))
+
+    # the fixed padded read (schema 0.3.18): every block answer is a frame of the fixed size; the radio sums the padding
+    # in one answer and only the valid bytes in the next, so each answer verifies under one coverage only
+    coverages = ['padded', 'unpadded', 'padded']
+    rec = Recorder()
+    fixed_events(rec, normal, coverages)
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    out['read_fixed'] = seq('read_fixed', 'Fixed padded read: every block answer has the fixed size of %d bytes; the '
+                            'checksum of the first and the third covers the padding, that of the second only the valid '
+                            'bytes.' % FIXED_SIZE, 'read_fixed', {'radio_holds': f_normal}, rec,
+                            {'done': {'image': f_normal}})
+    rec = Recorder()
+    bad_at = fixed_events(rec, normal, ['padded', 'neither'])
+    out['error_fixed_checksum'] = seq('error_fixed_checksum', 'Fixed padded read: the answer at %d verifies under '
+                                      'neither coverage, the run fails with checksum.' % bad_at, 'read_fixed',
+                                      {'radio_holds': f_normal}, rec,
+                                      failed('checksum', 'read_block_fixed', bad_at))
 
     rec = Recorder()
     head_events(rec, maint, maintenance=True)

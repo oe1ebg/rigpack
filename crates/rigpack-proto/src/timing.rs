@@ -89,6 +89,7 @@ pub fn largest_answer(kind: &FramingKind) -> usize {
             ..
         } => max_length + padding.map_or(0, |p| p.max_padding),
         FramingKind::FixedSize { size } => *size,
+        FramingKind::FixedPadded(d) => d.size,
     }
 }
 

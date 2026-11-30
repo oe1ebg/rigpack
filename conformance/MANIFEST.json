@@ -1302,7 +1302,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "c1e518062ddf0b5febc5740013c39051a988a0fac08d0ceaaf7403f2cc41ac5e",
+   "sha256": "d1b9a65ff1e812945000ad50a5d006318ca46df9ce1ffe17e76fa21fea3a8338",
    "size": 1781
   },
   "toyclone/normalisation/step_above.json": {
@@ -2706,8 +2706,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "e9c2db3fb5e4690704a44cbb09c8b1f9d0c9cde84382d01d0b8793e48eca00ca",
-   "size": 15964
+   "sha256": "dd38db18706a791317296a6549a9b6dd07b1e2577b270a6be801c1f4f91b660b",
+   "size": 16937
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -2718,11 +2718,11 @@
    "size": 345
   },
   "toypacket/lookup/search_words.json": {
-   "sha256": "50e8db53521b70ab9699f3aaf30165571171001def6f444fb804deeac2ecd48a",
-   "size": 398
+   "sha256": "2cea1fbdccb8bcf38f0c15d6172733164adfddc4d55b828af6a5a942b2d08fcd",
+   "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "1eb49474c2ae37d6510adac4498096ca3947f842b44210b32c5cadb9b3de3365",
+   "sha256": "b7aa86abd85f2a7d403cc6b3e4ef4f8331af1a89551b7a203e24000a25b31aac",
    "size": 1784
   },
   "toypacket/ports/link_settings_unknown_pack.json": {
@@ -2768,6 +2768,10 @@
   "toypacket/proto/error_disconnect.json": {
    "sha256": "8ccddf23c04382f18b6d2deea3a49745d726e8ae1369b0ea89b37e6926c10a46",
    "size": 848
+  },
+  "toypacket/proto/error_fixed_checksum.json": {
+   "sha256": "eb39203768556a6f74076e768ea1cb9877767d18a6ee687f1f9910be23f933aa",
+   "size": 1130
   },
   "toypacket/proto/error_nak.json": {
    "sha256": "34d13e018c2b571417dfb1b42ca6fdb3d1164aeb42bc89996108f1d7c8d9a199",
@@ -2820,6 +2824,10 @@
   "toypacket/proto/read_entries.json": {
    "sha256": "5bf9f177b393609e0b288810fc9896d7078e078ce543d809df37c9fc508ff695",
    "size": 1543
+  },
+  "toypacket/proto/read_fixed.json": {
+   "sha256": "d44ab4756f16fd700697497ff95bb7bd0a1116ee47820d9916fb0a3fced3f35d",
+   "size": 1483
   },
   "toypacket/proto/read_image.json": {
    "sha256": "0445b7c49b0bbb9a7d56f1f3ccd4001de5edb038fc048d597fc2305304e60e43",

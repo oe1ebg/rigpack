@@ -3,6 +3,7 @@
 
 mod clone;
 mod explain;
+mod fixed_padded;
 mod framer;
 mod gate;
 mod generation;

@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.15",
+ "schema_version": "0.3.18",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -44,6 +44,26 @@
     "max_padding": 16
    },
    "doc": "The packet envelope of packet_answer, followed by made-up padding bytes. The frame is released when the line has been idle for 20 ms; at most 16 padding bytes follow.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "packet_answer_fixed_padded",
+   "kind": "fixed_padded",
+   "size": 80,
+   "length_offset": 1,
+   "length_width": 2,
+   "byte_order": "be",
+   "adjust": 3,
+   "pad_byte": "5a",
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "coverage": "padded"
+   },
+   "doc": "Made up. The answer of a fixed block read: always 80 bytes. The valid bytes are the packet envelope of packet_answer without its checksum (sync byte, payload length, payload; the frame holds the length plus 3 bytes), followed by padding of the made-up byte 5a up to the last byte, a sum8 over the bytes before it. The declared checksum covers the padding; a radio may sum only the valid bytes, and both are accepted.",
    "evidence": "?",
    "source": [
     "capture"
@@ -172,6 +192,16 @@
    ]
   },
   {
+   "key": "read_block_fixed",
+   "framing": "packet_answer_fixed_padded",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The block read whose answer is a fixed padded frame."
+  },
+  {
    "key": "leave",
    "framing": "packet_answer",
    "timeout_ms": 1500,
@@ -227,6 +257,25 @@
     "capture"
    ],
    "doc": "A read whose total size comes from the image header; the block answers are padded."
+  },
+  {
+   "key": "tp_read_fixed",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_block_fixed",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable.",
+    "Wait until the transfer ends."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The whole image by address, like tp_read_image, with the block answers in a fixed padded frame."
   },
   {
    "key": "tp_read_entries",

@@ -58,6 +58,8 @@ pub enum FramingKind {
         /// The size.
         size: usize,
     },
+    /// Every frame has this size, a valid-length field and padding up to a trailing sum8 (schema 0.3.18, P38).
+    FixedPadded(crate::fixed_padded::FixedPaddedDef),
 }
 
 /// The padding of a length-prefixed answer (schema 0.3.6): the frame is released when the line has been idle for
@@ -540,6 +542,7 @@ impl Protocol {
             f.transport.is_some(),
             f.rate_change.as_ref().map(|c| c.step.as_str()),
         )?;
+        crate::fixed_padded::check(v, &f.framings)?;
         crate::timing::check(v, &f.sequences, f.transport.is_some(), &f.steps)?;
         crate::radio_clone::check(v, &f.sequences, &f.steps)?;
         let plan = match &f.block_plan {
