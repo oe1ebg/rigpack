@@ -15,7 +15,7 @@ What it checks:
 3. The binding API dictionary spec/dictionary/binding_api.json validates against binding_api.schema.json, and its
    `schema_version` follows that schema's version by the same rule. A missing or invalid dictionary is a problem.
 4. The documents under conformance/ follow their schemas: `*.findings.json` (findings.schema.json),
-   `normalisation/*.json` (normalisation_case.schema.json), `api_edits/*.json` (api_edit_case.schema.json), `lookup/*.json` (lookup_case.schema.json), `ports/*.json` (port_case.schema.json),
+   `normalisation/*.json` (normalisation_case.schema.json), `api_edits/*.json` (api_edit_case.schema.json), `lookup/*.json` (lookup_case.schema.json), `ports/*.json` (port_case.schema.json), `schema/*.json` (schema_case.schema.json),
    `ui_e2e/*.json` (ui_e2e_case.schema.json; its `.lossless.json` is a document), `capture_import/*.usb.json` (capture_import.schema.json) and `capture_import/*.expected.json` (cli_results.schema.json), `*.plain.json` and `*.lossless.json`
    (document.schema.json).
 
@@ -186,6 +186,8 @@ def check_conformance(root, schemas, registry, versions, problems):
             schema_name = 'lookup_case.schema.json'
         elif p.parent.name == 'ports':
             schema_name = 'port_case.schema.json'
+        elif p.parent.name == 'schema':
+            schema_name = 'schema_case.schema.json'
         elif p.parent.name == 'ui_e2e':
             schema_name = 'ui_e2e_case.schema.json'
         elif p.parent.name == 'capture_import' and p.name.endswith('.usb.json'):

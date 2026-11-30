@@ -33,6 +33,16 @@ fn root() -> PathBuf {
 const EXTS: &[&str] = &["tcimg", "tcx", "tcb", "tcl", "tcn"];
 
 /// Every generic conformance check over `conformance/toyclone/`, through the shared runner.
+/// ADR 0033 WP6 (capability F38): the plain and the lossless export of every fixture validates against the generated
+/// document schema of its format, and every invalid case of `conformance/toyclone/schema/` is refused with exactly its
+/// expected violations (path and keyword).
+#[test]
+fn every_fixture_export_validates_and_every_invalid_case_is_refused() {
+    let s = rigpack_conformance::schema::run(&KIT, &root(), EXTS);
+    assert!(s.exports >= 20, "{s:?}");
+    assert!(s.cases >= 8, "{s:?}");
+}
+
 #[test]
 fn the_shared_runner_passes_over_every_toyclone_fixture() {
     let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);

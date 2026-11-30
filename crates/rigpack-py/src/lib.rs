@@ -56,6 +56,8 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         api::channels_delete,
         api::settings_get,
         api::settings_set,
+        api::document_schema,
+        api::validate_document,
         api::document_to_yaml_text,
         api::document_from_yaml_text,
         radio::ports,

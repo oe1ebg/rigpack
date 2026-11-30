@@ -42,6 +42,16 @@ const IMAGE_EXTS: &[&str] = &["tpimg", "tpc", "tps"];
 
 /// Every generic conformance check over `conformance/toypacket/`, through the shared runner. toypacket has no
 /// normalisation cases; its own check rules report findings with a pack-specific code.
+/// ADR 0033 WP6 (capability F38): the plain and the lossless export of every fixture validates against the generated
+/// document schema of its format, and every invalid case of `conformance/toypacket/schema/` is refused with exactly its
+/// expected violations (path and keyword).
+#[test]
+fn every_fixture_export_validates_and_every_invalid_case_is_refused() {
+    let s = rigpack_conformance::schema::run(&KIT, &root(), EXTS);
+    assert!(s.exports >= 20, "{s:?}");
+    assert!(s.cases >= 8, "{s:?}");
+}
+
 #[test]
 fn the_shared_runner_passes_over_every_toypacket_fixture() {
     let s = rigpack_conformance::files::run(&KIT, &root(), EXTS);

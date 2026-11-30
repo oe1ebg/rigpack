@@ -10,7 +10,7 @@ use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
     capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
-    radio_restore, radio_write, Call, Extension, Product, NOT_IMPLEMENTED,
+    radio_restore, radio_write, schema_cmd, Call, Extension, Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -177,6 +177,41 @@ static DESCRIBE: CommandSpec = CommandSpec {
     args: &[
         ArgSpec::positional("pack", ValueType::Text, "The pack id"),
         ArgSpec::positional("frame", ValueType::Text, "A command key or a hex frame"),
+    ],
+    rest: false,
+};
+
+static SCHEMA: CommandSpec = CommandSpec {
+    name: "schema",
+    help: "Print the generated JSON Schema of the documents a format exports",
+    args: &[
+        ArgSpec::positional("format", ValueType::Text, "The format key"),
+        ArgSpec::flag(
+            "lossless",
+            "The schema of a lossless export (default plain)",
+        ),
+        ArgSpec::option("pack", ValueType::Text, "The pack that owns the format"),
+        ArgSpec::option("layout", ValueType::Text, "The exact schema of one layout"),
+    ],
+    rest: false,
+};
+
+static VALIDATE: CommandSpec = CommandSpec {
+    name: "validate",
+    help: "Check a JSON or YAML document against the generated schema of its format",
+    args: &[
+        ArgSpec::positional("file", FILE, "A JSON or YAML document"),
+        ArgSpec::flag("lossless", "Validate as a lossless export (default plain)"),
+        ArgSpec::option(
+            "pack",
+            ValueType::Text,
+            "The pack (default: the document's)",
+        ),
+        ArgSpec::option(
+            "format",
+            ValueType::Text,
+            "The format key (default: source.format)",
+        ),
     ],
     rest: false,
 };
@@ -413,10 +448,10 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 22] = [
-    &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &LOOKUP, &SEARCH, &DESCRIBE,
-    &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE, &RESTORE, &CAPTURE,
-    &MCP,
+static BUILTINS: [&CommandSpec; 24] = [
+    &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &SCHEMA, &VALIDATE, &LOOKUP,
+    &SEARCH, &DESCRIBE, &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE,
+    &RESTORE, &CAPTURE, &MCP,
 ];
 
 /// The reason the product's extensions cannot be used, if so.
@@ -529,6 +564,8 @@ pub(crate) fn run(
         "diff" => inspect::diff(&mut call),
         "export" => export_cmd::export(&mut call),
         "import" => import_cmd::import(&mut call),
+        "schema" => schema_cmd::schema(&mut call),
+        "validate" => schema_cmd::validate(&mut call),
         "lookup" => lookup_cmd::lookup_key(&mut call, product),
         "search" => lookup_cmd::search(&mut call, product),
         "describe" => lookup_cmd::describe(&mut call, product),

@@ -35,7 +35,7 @@ The file traits (`Pack`, `Format`, `FieldType`, `CheckRule`) are in `rigpack_cod
 | --- | --- | --- |
 | `Pack` | `id`, `display_name`, `spec`, `formats`; optional `field_types`, `check_rules` | `ToyClone`, the static `TOYCLONE` |
 | `Format` | `key`, `detect`, `parse(Detected, &[u8])`; optional `build`, `import`, `identify_loose`, `regions`, `views` | `TcImage`, `TcContainer` |
-| `FieldType` | `name`, `decode`, `encode` for one element of a field | `TcDigits` (`tc_digits`) |
+| `FieldType` | `name`, `decode`, `encode` for one element of a field; `value_schema` (defaulted: any value) describes its document value for the generated schema | `TcDigits` (`tc_digits`) |
 | `CheckRule` | `key`, `code`, `run(&Ctx)`; optional `formats`, `input` | `TcAccounting`, `TcCopy`, `TcChecksum`, `TcLoadLength`, `TcBitmap` |
 
 A product builds a `Kit` from a static list: `static KIT: Kit = Kit::new(&[&TOYCLONE]);`. `Kit::validate()` checks that
@@ -197,6 +197,8 @@ which section of the document.
 the reverse with `Codec::encode_record` and `apply_residual`. A container reuses it for the image at an offset.
 
 ## 4. A field type
+
+The generated document schema (ADR 0033 WP6) comes from the dictionaries: `Format::document_schema` has a default over the regions of the format. A format whose code puts together the regions of several formats, or adds document keys, overrides it by calling the public helpers of `rigpack_codec::doc_schema` (`record_obj`, `region_sections`, `attribute_sections`, `document`) with its own section names; it never holds a hand-written schema of fields, types or enums. A pack's integration tier runs `rigpack_conformance::schema::run` over `conformance/<pack>/files/` and `conformance/<pack>/schema/`.
 
 A value that data cannot describe gets a `FieldType`. `tc_digits` is a packed digit string: 4 bits per digit, `*` is
 0xA, `#` is 0xB, and the nibble 0xF ends the string (F9). The codec gives `decode` and `encode` the bytes of one

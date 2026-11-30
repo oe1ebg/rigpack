@@ -973,7 +973,108 @@ def build_fixtures():
     files.update(radio_files())
     files.update(driver_files())
     files.update(request_write_files())
+    files.update(schema_cases('toypacket', files))
     return files
+
+
+# ---------------------------------------------------------------------------------------------- schema cases
+
+SCHEMA_CASE_VERSION = '0.1.0'
+
+# Per pack: the fixture export each mutation starts from, the places it changes and the (path, keyword) it must give.
+# The expectations follow from the mutation and the JSON Schema keywords alone (ADR 0033 WP6), not from the code under test.
+SCHEMA_PLANS = {
+    'toyclone': {
+        'format': 'tc_image', 'base': 'image_a_basic',
+        'scalar': ('settings', 'squelch'), 'enum': ('channels', 0, 'tone'), 'secret': ('settings', 'lock_code'),
+        'list': ('settings', 'scan_list'), 'list_item': 0, 'list_max': 8,
+    },
+    'toypacket': {
+        'format': 'tp_image', 'base': 'image_a_basic',
+        'scalar': ('settings', 'volume'), 'enum': ('settings', 'language'), 'secret': ('settings', 'pin'),
+        'list': None,
+        # the image's records have run-time sizes, so no key of theirs is required: a missing key is shown on the named file
+        'missing': ('named_a', 'tp_named', ('groups', 0, 'index')),
+    },
+}
+
+
+def _walk(doc, path):
+    for k in path:
+        doc = doc[k]
+    return doc
+
+
+def _pointer(path):
+    return ''.join('/%s' % str(k).replace('~', '~0').replace('/', '~1') for k in path)
+
+
+def schema_cases(pack, files):
+    """-> {relative path: bytes} of conformance/<pack>/schema/: invalid exports, each one fixture export with one known
+    mutation, and the (path, keyword) violations that the mutation must give. `files` holds the generated files of the pack."""
+    import copy
+    plan = SCHEMA_PLANS[pack]
+
+    def load(name):
+        return json.loads(files['%s/files/%s.plain.json' % (pack, name)].decode('utf-8'))
+
+    out = {}
+
+    def case(name, text, mutate, violations, mutated, base=None, fmt=None, lossless=False):
+        doc = copy.deepcopy(load(base or plan['base']))
+        mutate(doc)
+        d = {'name': name, 'description': text, 'format': fmt or plan['format'], 'lossless': lossless, 'document': doc,
+             'mutated': mutated, 'violations': [{'path': p, 'keyword': k} for p, k in violations],
+             'schema_version': SCHEMA_CASE_VERSION}
+        out['%s/schema/%s.json' % (pack, name)] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
+                                                   + '\n').encode('utf-8')
+
+    sc, en, sec = plan['scalar'], plan['enum'], plan['secret']
+
+    def put(path, value):
+        def f(doc):
+            _walk(doc, path[:-1])[path[-1]] = value
+        return f
+
+    case('wrong_type', 'A number field holds text.', put(sc, 'mutated-text-1'), [(_pointer(sc), 'type')], 'mutated-text-1')
+    case('enum_outside_list', 'An enum field holds a name that is not in the list and no number.',
+         put(en, 'mutated-name-2'), [(_pointer(en), 'anyOf')], 'mutated-name-2')
+    case('number_outside_range', 'A number field holds a value above its range.', put(sc, 987654),
+         [(_pointer(sc), 'maximum')], '987654')
+
+    miss_base, miss_fmt, miss = plan.get('missing', (None, None, sc))
+
+    def drop(doc):
+        del _walk(doc, miss[:-1])[miss[-1]]
+    case('missing_required_key', 'A required key is missing.', drop, [(_pointer(miss[:-1]), 'required')], '',
+         base=miss_base, fmt=miss_fmt)
+
+    def extra(doc):
+        _walk(doc, sc[:-1])['extra_key'] = 'mutated-value-4'
+    case('unknown_property', 'A key that the dictionaries do not describe.', extra,
+         [(_pointer(sc[:-1] + ('extra_key',)), 'additionalProperties')], 'mutated-value-4')
+
+    if plan['list']:
+        lst = plan['list']
+
+        def many(doc):
+            _walk(doc, lst[:-1])[lst[-1]] = [plan['list_item']] * (plan['list_max'] + 1)
+        case('too_many_entries', 'A counted array holds one entry more than the field has room for.', many,
+             [(_pointer(lst), 'maxItems')], str(plan['list_max'] + 1) + ' entries')
+    else:
+        def many(doc):
+            doc['groups'].append(copy.deepcopy(doc['groups'][0]))
+            doc['groups'][-1]['index'] = len(doc['groups']) - 1
+        case('too_many_entries', 'A counted array holds one entry more than the region has room for.', many,
+             [('/groups', 'maxItems')], 'a fifth group', base='named_a', fmt='tp_named')
+
+    def lossless_key(doc):
+        doc['unknown_hex'] = 'mutated-value-5'
+    case('lossless_key_in_plain', 'A key that only a lossless export adds, in a plain document.', lossless_key,
+         [('/unknown_hex', 'additionalProperties')], 'mutated-value-5')
+    case('secret_wrong_form', 'A secret field holds a value that is neither the marker nor of the field form.',
+         put(sec, 'mutated-secret-3'), [(_pointer(sec), 'anyOf')], 'mutated-secret-3')
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- the radio side

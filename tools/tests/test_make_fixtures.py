@@ -1235,3 +1235,60 @@ def test_the_note_edit_cases_grow_and_shrink_the_file_by_the_entry(files):
         d = json.loads(files['toyclone/api_edits/%s.json' % case])
         assert d['base'] == 'files/notes_basic.tcn' and d['outcome'] == {'kind': 'bytes', 'file': case + '.tcn'}
         assert d['call']['fn'] == 'channels_set' and 'note' in d['call']['values']
+
+
+def _changes(old, new, path=()):
+    """The leaf differences between two documents: (path, kind) with kind added, removed or changed."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        out = []
+        for k in sorted(set(old) | set(new)):
+            if k not in new:
+                out.append((path + (k,), 'removed'))
+            elif k not in old:
+                out.append((path + (k,), 'added'))
+            else:
+                out += _changes(old[k], new[k], path + (k,))
+        return out
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        out = []
+        for i, (a, b) in enumerate(zip(old, new)):
+            out += _changes(a, b, path + (i,))
+        return out
+    return [] if old == new else [(path, 'changed')]
+
+
+def _walk(doc, pointer):
+    for part in [p for p in pointer.split('/')[1:]]:
+        doc = doc[int(part)] if isinstance(doc, list) else doc[part]
+    return doc
+
+
+def test_every_schema_case_follows_its_schema_has_one_mutation_and_names_a_path_of_the_source_export(files):
+    for pack in ('toyclone', 'toypacket'):
+        cases = sorted(p for p in files if p.startswith(pack + '/schema/'))
+        assert len(cases) >= 8, pack
+        names = set()
+        for p in cases:
+            case = json.loads(files[p])
+            assert schema_errors('schema_case.schema.json', case) == [], p
+            names.add(case['name'])
+            # the source export: the case's base fixture, the plain document of the file
+            source = None
+            for q in files:
+                if q.startswith(pack + '/files/') and q.endswith('.plain.json'):
+                    doc = json.loads(files[q])
+                    if doc['source']['format'] == case['format'] or case['format'] in ('tc_image', 'tp_image'):
+                        changes = _changes(doc, case['document'])
+                        if len(changes) == 1 or (len(changes) == 2 and case['name'] == 'too_many_entries'):
+                            source = (doc, changes)
+                            break
+            assert source is not None, p
+            doc, changes = source
+            # one mutation: one changed leaf (a counted array grows by one entry: that is one more entry and its index)
+            assert len(changes) in (1, 2), (p, changes)
+            for violation in case['violations']:
+                parent = violation['path'].rsplit('/', 1)[0] if violation['keyword'] == 'additionalProperties' else violation['path']
+                assert _walk(doc, parent) is not None, (p, parent)
+            assert case['mutated'] == '' or case['mutated'] not in json.dumps(doc)
+        assert {'wrong_type', 'enum_outside_list', 'number_outside_range', 'missing_required_key', 'unknown_property',
+                'too_many_entries', 'lossless_key_in_plain', 'secret_wrong_form'} == names

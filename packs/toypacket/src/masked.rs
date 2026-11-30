@@ -9,6 +9,7 @@
 
 use serde_json::{Map, Value};
 
+use rigpack_codec::doc_schema::SchemaCtx;
 use rigpack_codec::format::walker::At;
 use rigpack_codec::format::{decoded_parse, Format};
 use rigpack_codec::mask::{self, SeedSource};
@@ -43,6 +44,10 @@ pub struct TpMasked;
 impl Format for TpMasked {
     fn key(&self) -> &'static str {
         MASKED
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {

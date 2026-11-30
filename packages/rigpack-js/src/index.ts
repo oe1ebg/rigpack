@@ -19,6 +19,7 @@ export {
   dictSearch,
   diff,
   documentFromYaml,
+  documentSchema,
   documentToYaml,
   dump,
   exportDocument,
@@ -28,6 +29,7 @@ export {
   settingsGet,
   settingsSet,
   specVersion,
+  validateDocument,
 } from './api.js';
 export type {
   BuildOptions,
@@ -38,11 +40,13 @@ export type {
   ConvertOptions,
   DictLookupOptions,
   DictSearchOptions,
+  DocumentSchemaOptions,
   DumpOptions,
   ExportDocumentOptions,
   ExportOptions,
   SettingsGetOptions,
   SettingsSetOptions,
+  ValidateDocumentOptions,
 } from './api.js';
 export { ERROR_KINDS, RigpackError } from './errors.js';
 export type { RigpackErrorDetails, RigpackErrorKind } from './errors.js';

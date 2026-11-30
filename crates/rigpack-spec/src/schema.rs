@@ -75,6 +75,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/detect.schema.json"),
     ),
     (
+        "document_validation.schema.json",
+        include_str!("../../../spec/schema/document_validation.schema.json"),
+    ),
+    (
         "document.schema.json",
         include_str!("../../../spec/schema/document.schema.json"),
     ),
@@ -129,6 +133,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
     (
         "undecoded.schema.json",
         include_str!("../../../spec/schema/undecoded.schema.json"),
+    ),
+    (
+        "schema_case.schema.json",
+        include_str!("../../../spec/schema/schema_case.schema.json"),
     ),
     (
         "version.schema.json",
@@ -395,6 +403,8 @@ mod tests {
             "channels_delete",
             "settings_get",
             "settings_set",
+            "document_schema",
+            "validate_document",
         ] {
             assert_eq!(f[n]["status"], "available", "{n}");
         }
@@ -414,9 +424,9 @@ mod tests {
                 .filter(|x| x["status"] == s)
                 .count()
         };
-        assert_eq!(status("available"), 23);
+        assert_eq!(status("available"), 25);
         assert_eq!(status("planned"), 0);
-        assert_eq!(f.as_object().unwrap().len(), 23);
+        assert_eq!(f.as_object().unwrap().len(), 25);
     }
 
     /// Every `$Name` of a type names a shape, every error of a function is an error kind and every `schema` of a
@@ -539,7 +549,7 @@ mod tests {
                 assert_eq!(tier, "read-only", "{name}");
             }
         }
-        assert_eq!(defs.len(), 39);
+        assert_eq!(defs.len(), 41);
     }
 
     #[test]

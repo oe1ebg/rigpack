@@ -2,7 +2,7 @@
 //!
 //! Supported keywords: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`,
 //! `unevaluatedProperties`, `propertyNames`, `dependentRequired`, `items`, `minItems`, `uniqueItems`, `pattern`,
-//! `minLength`, `maxLength`, `minimum`, `maximum`, `allOf`, `anyOf`, `oneOf` and `$ref` (to `#`, `#/...`, and
+//! `minLength`, `maxLength`, `maxItems`, `minimum`, `maximum`, `allOf`, `anyOf`, `oneOf` and `$ref` (to `#`, `#/...`, and
 //! `<schema file>#/...` in the set of kit schemas). Annotation keywords (`$schema`, `$id`, `$defs`, `title`,
 //! `description`, `default`, `format`, `x-*`) are ignored. A unit test fails when a kit schema uses another keyword,
 //! so the subset cannot drift unnoticed.
@@ -33,6 +33,7 @@ pub const EVALUATED_KEYWORDS: &[&str] = &[
     "pattern",
     "minLength",
     "maxLength",
+    "maxItems",
     "minimum",
     "maximum",
     "allOf",
@@ -51,6 +52,31 @@ pub const IGNORED_KEYWORDS: &[&str] = &[
     "default",
     "format",
 ];
+
+/// One failed keyword: where (an RFC 6901 JSON Pointer into the instance, `""` for the root), which keyword and a
+/// message. A message names only facts of the schema (a type, a range, a count), never a value of the instance, so
+/// the result of a validation cannot leak a secret (SPEC R20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    pub path: String,
+    pub keyword: &'static str,
+    pub message: String,
+}
+
+impl Violation {
+    fn new(path: &str, keyword: &'static str, message: String) -> Self {
+        Violation {
+            path: path.to_owned(),
+            keyword,
+            message,
+        }
+    }
+
+    /// The old one-line form, `at <path>: <message>`.
+    pub fn line(&self) -> String {
+        format!("at {}: {}", self.path, self.message)
+    }
+}
 
 /// What a schema evaluated of an object instance (for `unevaluatedProperties`).
 #[derive(Default)]
@@ -90,8 +116,18 @@ impl<'a> Schemas<'a> {
 
     /// Validate `instance` against the schema file `name`. Returns up to `limit` messages `at <path>: <what>`.
     pub fn validate(&self, name: &str, instance: &Value, limit: usize) -> Vec<String> {
-        let Some(root) = self.set.get(name) else {
+        if !self.set.contains_key(name) {
             return vec![format!("no schema {name}")];
+        }
+        let mut errs = self.violations(name, instance);
+        errs.truncate(limit);
+        errs.iter().map(Violation::line).collect()
+    }
+
+    /// Validate `instance` against the schema file `name` and return every violation, in the order found.
+    pub fn violations(&self, name: &str, instance: &Value) -> Vec<Violation> {
+        let Some(root) = self.set.get(name) else {
+            return vec![Violation::new("", "$ref", format!("no schema {name}"))];
         };
         let mut errs = Vec::new();
         let scope = Scope {
@@ -99,7 +135,6 @@ impl<'a> Schemas<'a> {
             depth: 0,
         };
         self.eval(root, root, instance, "", &scope, &mut errs);
-        errs.truncate(limit);
         errs
     }
 
@@ -136,33 +171,35 @@ impl<'a> Schemas<'a> {
         inst: &Value,
         path: &str,
         scope: &Scope<'a>,
-        errs: &mut Vec<String>,
+        errs: &mut Vec<Violation>,
     ) -> Seen {
         let mut seen = Seen::default();
         let obj = match schema {
             Value::Bool(true) => return seen,
             Value::Bool(false) => {
-                errs.push(format!("at {path}: no value is allowed here"));
+                errs.push(Violation::new(
+                    path,
+                    "false",
+                    "no value is allowed here".into(),
+                ));
                 return seen;
             }
             Value::Object(o) => o,
             _ => return seen,
         };
         if scope.depth > MAX_DEPTH {
-            errs.push(format!("at {path}: schema references nest too deeply"));
+            errs.push(Violation::new(
+                path,
+                "$ref",
+                "schema references nest too deeply".into(),
+            ));
             return seen;
         }
         let next = Scope {
             file: scope.file,
             depth: scope.depth + 1,
         };
-        let at = |p: &str, k: &str| {
-            if p.is_empty() {
-                format!("/{k}")
-            } else {
-                format!("{p}/{k}")
-            }
-        };
+        let at = |p: &str, k: &str| format!("{p}/{}", k.replace('~', "~0").replace('/', "~1"));
 
         if let Some(Value::String(r)) = obj.get("$ref") {
             match self.resolve(r, scope.file) {
@@ -174,7 +211,11 @@ impl<'a> Schemas<'a> {
                     let root2 = self.set.get(file).unwrap_or(root);
                     seen.merge(self.eval(root2, target, inst, path, &inner, errs));
                 }
-                None => errs.push(format!("at {path}: the reference {r} does not resolve")),
+                None => errs.push(Violation::new(
+                    path,
+                    "$ref",
+                    format!("the reference {r} does not resolve"),
+                )),
             }
         }
         if let Some(t) = obj.get("type") {
@@ -184,29 +225,39 @@ impl<'a> Schemas<'a> {
                 _ => Vec::new(),
             };
             if !names.iter().any(|n| type_matches(n, inst)) {
-                errs.push(format!(
-                    "at {path}: expected {}, found {}",
-                    names.join(" or "),
-                    type_name(inst)
+                errs.push(Violation::new(
+                    path,
+                    "type",
+                    format!("expected {}, found {}", names.join(" or "), type_name(inst)),
                 ));
             }
         }
         if let Some(Value::Array(e)) = obj.get("enum") {
             if !e.contains(inst) {
-                errs.push(format!(
-                    "at {path}: the value is not one of the allowed ones"
+                errs.push(Violation::new(
+                    path,
+                    "enum",
+                    "the value is not one of the allowed ones".into(),
                 ));
             }
         }
         if let Some(c) = obj.get("const") {
             if c != inst {
-                errs.push(format!("at {path}: the value is not the constant {c}"));
+                errs.push(Violation::new(
+                    path,
+                    "const",
+                    format!("the value is not the constant {c}"),
+                ));
             }
         }
         if let Value::String(s) = inst {
             if let Some(Value::String(p)) = obj.get("pattern") {
                 if !self.pattern_matches(p, s) {
-                    errs.push(format!("at {path}: {s:?} does not match {p}"));
+                    errs.push(Violation::new(
+                        path,
+                        "pattern",
+                        format!("the text does not match {p}"),
+                    ));
                 }
             }
             let n = s.chars().count() as u64;
@@ -215,9 +266,10 @@ impl<'a> Schemas<'a> {
                 .and_then(Value::as_u64)
                 .is_some_and(|m| n < m)
             {
-                errs.push(format!(
-                    "at {path}: the text is shorter than {}",
-                    obj["minLength"]
+                errs.push(Violation::new(
+                    path,
+                    "minLength",
+                    format!("the text is shorter than {}", obj["minLength"]),
                 ));
             }
             if obj
@@ -225,27 +277,36 @@ impl<'a> Schemas<'a> {
                 .and_then(Value::as_u64)
                 .is_some_and(|m| n > m)
             {
-                errs.push(format!(
-                    "at {path}: the text is longer than {}",
-                    obj["maxLength"]
+                errs.push(Violation::new(
+                    path,
+                    "maxLength",
+                    format!("the text is longer than {}", obj["maxLength"]),
                 ));
             }
         }
-        if let Value::Number(n) = inst {
-            let x = n.as_f64().unwrap_or(0.0);
+        if let Value::Number(num) = inst {
+            let x = num.as_f64().unwrap_or(0.0);
             if obj
                 .get("minimum")
                 .and_then(Value::as_f64)
                 .is_some_and(|m| x < m)
             {
-                errs.push(format!("at {path}: {n} is below {}", obj["minimum"]));
+                errs.push(Violation::new(
+                    path,
+                    "minimum",
+                    format!("the number is below {}", obj["minimum"]),
+                ));
             }
             if obj
                 .get("maximum")
                 .and_then(Value::as_f64)
                 .is_some_and(|m| x > m)
             {
-                errs.push(format!("at {path}: {n} is above {}", obj["maximum"]));
+                errs.push(Violation::new(
+                    path,
+                    "maximum",
+                    format!("the number is above {}", obj["maximum"]),
+                ));
             }
         }
         if let Value::Array(items) = inst {
@@ -254,7 +315,22 @@ impl<'a> Schemas<'a> {
                 .and_then(Value::as_u64)
                 .is_some_and(|m| (items.len() as u64) < m)
             {
-                errs.push(format!("at {path}: fewer than {} items", obj["minItems"]));
+                errs.push(Violation::new(
+                    path,
+                    "minItems",
+                    format!("fewer than {} items", obj["minItems"]),
+                ));
+            }
+            if obj
+                .get("maxItems")
+                .and_then(Value::as_u64)
+                .is_some_and(|m| (items.len() as u64) > m)
+            {
+                errs.push(Violation::new(
+                    path,
+                    "maxItems",
+                    format!("more than {} items", obj["maxItems"]),
+                ));
             }
             if obj.get("uniqueItems") == Some(&Value::Bool(true)) {
                 let dup = items
@@ -262,7 +338,11 @@ impl<'a> Schemas<'a> {
                     .enumerate()
                     .any(|(i, x)| items[..i].contains(x));
                 if dup {
-                    errs.push(format!("at {path}: the items are not unique"));
+                    errs.push(Violation::new(
+                        path,
+                        "uniqueItems",
+                        "the items are not unique".into(),
+                    ));
                 }
             }
             if let Some(s) = obj.get("items") {
@@ -275,7 +355,11 @@ impl<'a> Schemas<'a> {
             if let Some(Value::Array(req)) = obj.get("required") {
                 for r in req.iter().filter_map(Value::as_str) {
                     if !map.contains_key(r) {
-                        errs.push(format!("at {path}: {r:?} is a required property"));
+                        errs.push(Violation::new(
+                            path,
+                            "required",
+                            format!("{r:?} is a required property"),
+                        ));
                     }
                 }
             }
@@ -289,7 +373,11 @@ impl<'a> Schemas<'a> {
                             .filter_map(Value::as_str)
                         {
                             if !map.contains_key(n) {
-                                errs.push(format!("at {path}: {k:?} needs {n:?}"));
+                                errs.push(Violation::new(
+                                    path,
+                                    "dependentRequired",
+                                    format!("{k:?} needs {n:?}"),
+                                ));
                             }
                         }
                     }
@@ -299,10 +387,10 @@ impl<'a> Schemas<'a> {
                 for k in map.keys() {
                     let mut sub = Vec::new();
                     self.eval(root, ps, &Value::String(k.clone()), path, &next, &mut sub);
-                    errs.extend(
-                        sub.into_iter()
-                            .map(|e| format!("{e} (property name {k:?})")),
-                    );
+                    errs.extend(sub.into_iter().map(|mut e| {
+                        e.message = format!("{} (property name {k:?})", e.message);
+                        e
+                    }));
                 }
             }
             let props = obj.get("properties").and_then(Value::as_object);
@@ -320,7 +408,15 @@ impl<'a> Schemas<'a> {
                         continue;
                     }
                     seen.names.insert(k.clone());
-                    self.eval(root, ap, v, &at(path, k), &next, errs);
+                    if ap == &Value::Bool(false) {
+                        errs.push(Violation::new(
+                            &at(path, k),
+                            "additionalProperties",
+                            "the property is not allowed".into(),
+                        ));
+                    } else {
+                        self.eval(root, ap, v, &at(path, k), &next, errs);
+                    }
                 }
                 seen.all = true;
             }
@@ -330,7 +426,7 @@ impl<'a> Schemas<'a> {
                 continue;
             };
             let mut ok = 0;
-            let mut branch_errs: Vec<Vec<String>> = Vec::new();
+            let mut branch_errs: Vec<Vec<Violation>> = Vec::new();
             for s in list {
                 let mut sub = Vec::new();
                 let sn = self.eval(root, s, inst, path, &next, &mut sub);
@@ -345,13 +441,17 @@ impl<'a> Schemas<'a> {
             match key {
                 "anyOf" if ok == 0 => {
                     let first = branch_errs.into_iter().next().unwrap_or_default();
-                    errs.push(format!(
-                        "at {path}: no alternative of anyOf matches ({})",
-                        first.join("; ")
+                    let why: Vec<String> = first.iter().map(Violation::line).collect();
+                    errs.push(Violation::new(
+                        path,
+                        "anyOf",
+                        format!("no alternative of anyOf matches ({})", why.join("; ")),
                     ));
                 }
-                "oneOf" if ok != 1 => errs.push(format!(
-                    "at {path}: {ok} alternatives of oneOf match, one is needed"
+                "oneOf" if ok != 1 => errs.push(Violation::new(
+                    path,
+                    "oneOf",
+                    format!("{ok} alternatives of oneOf match, one is needed"),
                 )),
                 _ => {}
             }
@@ -362,7 +462,11 @@ impl<'a> Schemas<'a> {
                     continue;
                 }
                 if u == &Value::Bool(false) {
-                    errs.push(format!("at {path}: the property {k:?} is not allowed"));
+                    errs.push(Violation::new(
+                        &at(path, k),
+                        "unevaluatedProperties",
+                        "the property is not allowed".into(),
+                    ));
                 } else {
                     self.eval(root, u, v, &at(path, k), &next, errs);
                 }
@@ -371,6 +475,45 @@ impl<'a> Schemas<'a> {
         }
         seen
     }
+}
+
+/// Validate `instance` against one self-contained `schema` (its `$ref`s point into itself) and return every
+/// violation, in the order found. The generated document schemas of a pack are checked this way.
+pub fn violations_of(schema: &Value, instance: &Value) -> Vec<Violation> {
+    const NAME: &str = "generated.schema.json";
+    let set = HashMap::from([(NAME, schema.clone())]);
+    Schemas::new(&set).violations(NAME, instance)
+}
+
+/// The keywords of `schema` that the validator neither evaluates nor ignores on purpose (the `x-` annotations and
+/// the names under `properties` and `$defs` are no keywords). A generator of schemas must make this empty.
+pub fn unsupported_keywords(schema: &Value) -> Vec<String> {
+    fn walk(v: &Value, in_names: bool, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                for (k, x) in m {
+                    if !in_names
+                        && !k.starts_with("x-")
+                        && !EVALUATED_KEYWORDS.contains(&k.as_str())
+                        && !IGNORED_KEYWORDS.contains(&k.as_str())
+                        && !out.contains(k)
+                    {
+                        out.push(k.clone());
+                    }
+                    let names = !in_names
+                        && matches!(k.as_str(), "properties" | "$defs" | "dependentRequired");
+                    if !k.starts_with("x-") || in_names {
+                        walk(x, names, out);
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, false, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(schema, false, &mut out);
+    out
 }
 
 fn type_matches(name: &str, v: &Value) -> bool {
@@ -491,7 +634,7 @@ mod tests {
         assert!(check(base.clone(), json!({"e": "x", "k": 1, "d": 0})).is_empty());
         let e = check(base.clone(), json!({"e": "x", "z": 1}));
         assert_eq!(e.len(), 1);
-        assert!(e[0].contains("the property \"z\" is not allowed"), "{e:?}");
+        assert!(e[0].contains("the property is not allowed"), "{e:?}");
         assert_eq!(
             check(base, json!({"k": 1})).len(),
             1,
@@ -559,6 +702,41 @@ mod tests {
             s.validate("a.schema.json", &json!("x"), 0).len(),
             0,
             "the limit cuts the list"
+        );
+    }
+
+    #[test]
+    fn a_violation_has_a_pointer_a_keyword_and_a_message_without_the_value() {
+        let schema = json!({"type": "object", "properties": {
+            "a": {"type": "array", "maxItems": 2, "items": {"type": "integer"}},
+            "s": {"type": "string", "pattern": "^x+$"}, "n": {"maximum": 5}, "k/~": {"type": "null"}},
+            "required": ["req"], "additionalProperties": false});
+        let doc =
+            json!({"a": [1, 2, 3, "bad"], "s": "secret-value", "n": 99999, "k/~": 1, "zz": 0});
+        let mut v = violations_of(&schema, &doc);
+        v.sort_by(|x, y| (&x.path, x.keyword).cmp(&(&y.path, y.keyword)));
+        let got: Vec<(&str, &str)> = v.iter().map(|x| (x.path.as_str(), x.keyword)).collect();
+        assert_eq!(
+            got,
+            [
+                ("", "required"),
+                ("/a", "maxItems"),
+                ("/a/3", "type"),
+                ("/k~1~0", "type"),
+                ("/n", "maximum"),
+                ("/s", "pattern"),
+                ("/zz", "additionalProperties"),
+            ]
+        );
+        let all: String = v.iter().map(Violation::line).collect();
+        assert!(
+            !all.contains("secret-value") && !all.contains("99999"),
+            "{all}"
+        );
+        assert_eq!(unsupported_keywords(&schema), Vec::<String>::new());
+        assert_eq!(
+            unsupported_keywords(&json!({"properties": {"multipleOf": {"multipleOf": 2}}})),
+            ["multipleOf"]
         );
     }
 }

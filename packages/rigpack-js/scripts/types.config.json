@@ -14,6 +14,7 @@
     { "file": "convert.schema.json", "name": "ConvertOutput", "out": "convert.ts" },
     { "file": "diff.schema.json", "name": "DiffOutput", "out": "diff.ts" },
     { "file": "dump.schema.json", "name": "DumpOutput", "out": "dump.ts" },
+    { "file": "document_validation.schema.json", "name": "DocumentValidation", "out": "document_validation.ts" },
     { "file": "machine_results.schema.json", "name": "MachineResult", "out": "machine_results.ts" }
   ]
 }

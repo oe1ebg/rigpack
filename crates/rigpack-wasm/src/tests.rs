@@ -644,3 +644,50 @@ fn a_masked_document_builds_with_a_fresh_seed_each_time_and_an_edit_re_masks() {
     assert_eq!(facts["settings"]["callsign"], "OE1ABC");
     assert_eq!(facts["settings"]["gain"], 3);
 }
+
+/// ADR 0033 WP6 (capability F38): the generated document schema and the validation of an export.
+#[test]
+fn the_document_schema_and_the_validation_work_over_the_compiled_in_packs() {
+    ready();
+    let doc = export(&blank(), false).unwrap();
+    let schema = document_schema("tc_image", false, Some("toyclone"), None).unwrap();
+    assert_eq!(
+        schema["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    assert_eq!(schema["x-rigpack"]["mode"], "plain");
+    let exact = document_schema("tc_image", true, None, Some("a")).unwrap();
+    assert_eq!(exact["x-rigpack"]["layout"], "a");
+    assert_eq!(exact["x-rigpack"]["mode"], "lossless");
+    let ok = validate_document(&doc, false, None, None).unwrap();
+    assert_eq!(ok["valid"], true);
+    assert_eq!(ok["violations"], json!([]));
+    let mut bad = doc.clone();
+    bad["settings"]["squelch"] = json!("loud-secret-text");
+    let r = validate_document(&bad, false, None, None).unwrap();
+    assert_eq!(r["valid"], false);
+    assert_eq!(r["violations"][0]["path"], "/settings/squelch");
+    assert_eq!(r["violations"][0]["keyword"], "type");
+    assert!(!r.to_string().contains("loud-secret-text"));
+    // the errors
+    assert_eq!(
+        validate_document(&doc, false, Some("no_pack"), None)
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+    assert_eq!(
+        document_schema("no_format", false, None, None)
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+    let mut no_format = doc.clone();
+    no_format.as_object_mut().unwrap().remove("source");
+    assert_eq!(
+        validate_document(&no_format, false, None, None)
+            .unwrap_err()
+            .kind,
+        "document"
+    );
+}

@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use serde_json::{Map, Value};
 
 use rigpack_codec::check::{codes, CheckRule, Ctx, Finding, Severity};
+use rigpack_codec::doc_schema::SchemaCtx;
 use rigpack_codec::dump::View;
 use rigpack_codec::format::container::{apply_container_fields, verify_checksums};
 use rigpack_codec::format::copies::{
@@ -151,6 +152,10 @@ impl Format for TcImage {
         IMAGE
     }
 
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
+    }
+
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {
         detect_in(IMAGE, IMAGE_MAGIC, IMAGE_MODEL_AT, bytes)
     }
@@ -214,6 +219,10 @@ impl TcContainer {
 impl Format for TcContainer {
     fn key(&self) -> &'static str {
         CONTAINER
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {
@@ -333,6 +342,10 @@ impl TcBanner {
 impl Format for TcBanner {
     fn key(&self) -> &'static str {
         BANNER
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {
@@ -494,6 +507,10 @@ impl TcLinked {
 impl Format for TcLinked {
     fn key(&self) -> &'static str {
         LINKED
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {

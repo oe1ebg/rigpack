@@ -250,6 +250,36 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
             file_dump,
         ),
         def(
+            "file_schema",
+            FILE,
+            "The generated JSON Schema (draft 2020-12) of the documents that a format exports, built from the dictionaries of its pack. Without `layout` it merges every layout of the format.",
+            props(
+                vec![
+                    ("format", st("The format key.")),
+                    ("lossless", bo("The schema of a lossless export (default plain).")),
+                    ("pack", st("The pack that owns the format (needed when two packs have a format of that key).")),
+                    ("layout", st("The exact schema of one layout.")),
+                ],
+                &["format"],
+            ),
+            file_schema,
+        ),
+        def(
+            "file_validate",
+            FILE,
+            "Check a document file (JSON or YAML) against the generated schema of its format. The result lists each violation with a JSON Pointer path and the schema keyword; no message repeats a value of the document.",
+            props(
+                vec![
+                    ("path", st("Path of the document (JSON or YAML).")),
+                    ("lossless", bo("Validate as a lossless export (default plain).")),
+                    ("pack", st("The pack (default: the document's own).")),
+                    ("format", st("The format key (default: `source.format`).")),
+                ],
+                &["path"],
+            ),
+            file_validate,
+        ),
+        def(
             "convert",
             FILE_OUT,
             "Convert a file or document into a new file of another format or pack.",
@@ -997,6 +1027,34 @@ fn doc_settings_set(c: &mut Ctx, a: &Args) -> Result<Value, String> {
 }
 
 // ---- file tools ------------------------------------------------------------------------------------------------------
+
+fn file_schema(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = argv(&["schema"]);
+    if flag(a, "lossless") {
+        v.push("--lossless".into());
+    }
+    for key in ["pack", "layout"] {
+        if let Some(t) = opt_s(a, key) {
+            v.push(format!("--{key}={t}"));
+        }
+    }
+    v.extend(["--".into(), req_s(a, "format")?.to_owned()]);
+    finish(&c.cli(&v), &[OK])
+}
+
+fn file_validate(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = argv(&["validate"]);
+    if flag(a, "lossless") {
+        v.push("--lossless".into());
+    }
+    for key in ["pack", "format"] {
+        if let Some(t) = opt_s(a, key) {
+            v.push(format!("--{key}={t}"));
+        }
+    }
+    v.extend(["--".into(), req_s(a, "path")?.to_owned()]);
+    finish(&c.cli(&v), &[OK, FAILED])
+}
 
 fn file_detect(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&detect_argv(req_s(a, "path")?)), &[OK])
