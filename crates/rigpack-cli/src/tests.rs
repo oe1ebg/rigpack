@@ -1076,7 +1076,7 @@ fn capture_import_needs_an_identity_option_and_the_actions_are_listed() {
     let o = cli(&["capture", "list", "nowhere"]);
     assert_eq!(o.code, NOT_IMPLEMENTED);
     assert!(
-        o.err.contains("decode") && o.err.contains("import"),
+        o.err.contains("decode") && o.err.contains("import") && o.err.contains("export"),
         "{}",
         o.err
     );
@@ -1090,6 +1090,50 @@ fn capture_import_needs_an_identity_option_and_the_actions_are_listed() {
         "{}",
         h.out
     );
+}
+
+/// A made-up capture text: a send, an answer, a timeout.
+const CAPTURE_TEXT: &str = "0 send 54433f0d0a path=read entry=ident\n5 recv 54434f4b\n9 timeout\n";
+
+#[test]
+fn capture_export_and_import_round_trip_a_capture_and_report_a_cut() {
+    let d = Dir::new("pcapng-unit");
+    let text = d.put("cap.txt", CAPTURE_TEXT.as_bytes());
+    let out = d.path("cap.pcapng");
+    let o = cli(&["capture", "export", "--json", "--out", &out, &text]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let j: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(
+        (j["events"].as_u64(), j["cut_off"].as_bool()),
+        (Some(3), Some(false))
+    );
+    // an existing output is refused and left alone; --force overwrites it
+    let o = cli(&["capture", "export", "--out", &out, &text]);
+    assert_ne!(o.code, OK);
+    let o = cli(&["capture", "export", "--force", "--out", &out, &text]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    // import needs no model for a pcapng
+    let o = cli(&["capture", "import", "--json", &out]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let j: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(j["events"], 3);
+    assert_eq!(j["transcript"]["events"][1]["recv"], "54434f4b");
+    // cut inside the last block
+    let bytes = d.get("cap.pcapng");
+    let cut = d.put("cut.pcapng", &bytes[..bytes.len() - 3]);
+    let o = cli(&["capture", "import", "--json", &cut]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let j: Value = serde_json::from_str(o.out.trim()).unwrap();
+    assert_eq!(
+        (j["events"].as_u64(), j["cut_off"].as_bool()),
+        (Some(2), Some(true))
+    );
+    // a text that is no capture fails naming the file
+    let junk = d.put("junk.txt", b"hello\n");
+    let o = cli(&["capture", "export", "--out", &d.path("x"), &junk]);
+    assert_eq!(o.code, FAILED);
+    assert!(o.err.contains("junk.txt"), "{}", o.err);
+    assert!(!d.has("x"));
 }
 
 #[test]

@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 14
+PLANNED_COUNT = 13
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -683,7 +683,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P50', 'P51']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():
@@ -717,3 +717,17 @@ def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
     assert 'candidate: maybe a product feature' in next(line for line in caps if line.startswith('| P52 |'))
     for ident in NEW_ROWS:
         assert re.search(r'\b%s\b' % ident, adr), ident
+
+
+def test_capability_row_p50_is_covered_and_names_tests_in_both_tiers():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P50 |'))
+    assert row.endswith('| covered |')
+    for name in ('tests::pcapng', 'tests::wire_log', 'capture_pcapng.rs', '--wire-log', 'test_conformance_capture.py',
+                 'conformance/toyclone/capture_export/', 'cut at every byte position'):
+        assert name in row, name
+    # the named integration files exist
+    for rel in ('crates/rigpack-io/tests/integration/capture_pcapng.rs',
+                'crates/rigpack-cli/tests/integration/capture_pcapng.rs',
+                'products/testkit/py/tests/integration/test_conformance_capture.py',
+                'products/testkit/py/tests/unit/test_capture.py'):
+        assert (ROOT / rel).is_file(), rel

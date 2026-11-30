@@ -23,6 +23,7 @@
 #![cfg(feature = "integration")]
 
 mod capture_import;
+mod capture_pcapng;
 mod core;
 #[path = "../../src/tests/doubles.rs"]
 mod doubles;

@@ -21,8 +21,8 @@ use rigpack_io::capture_import::ImportReport;
 use rigpack_io::report::{error_json, identify_json, read_json};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::{
-    pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, IoError, ReadImage,
-    Report, RestoreError, RestoreReport, SerialOpener, SystemClock,
+    pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, EventLog, IoError,
+    Kind, ReadImage, Report, RestoreError, RestoreReport, SerialOpener, SystemClock,
 };
 use rigpack_proto::{
     classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol, ReadMode,
@@ -652,15 +652,22 @@ struct Watched<O> {
     inner: O,
     sink: Sink,
     hosts: Vec<rigpack_proto::HostValue>,
+    /// The wire log of the run (P50), a passive second tap.
+    wire: Option<EventLog<std::fs::File>>,
 }
 
 impl Opener for Watched<Box<dyn Opener>> {
     fn open(&mut self) -> std::result::Result<Box<dyn StreamTransport>, IoError> {
         let t = self.inner.open()?;
         self.sink.opened();
-        Ok(Box::new(
-            Tap::capture(DynStream(t), self.sink.clone()).redacting(self.hosts.clone()),
-        ))
+        let t: Box<dyn StreamTransport> =
+            Box::new(Tap::capture(DynStream(t), self.sink.clone()).redacting(self.hosts.clone()));
+        match &self.wire {
+            Some(log) => Ok(Box::new(
+                Tap::wire(DynStream(t), log, Kind::Stream)?.redacting(self.hosts.clone()),
+            )),
+            None => Ok(t),
+        }
     }
 }
 
@@ -668,9 +675,14 @@ impl PacketOpener for Watched<Box<dyn PacketOpener>> {
     fn open(&mut self) -> std::result::Result<Box<dyn PacketTransport>, IoError> {
         let t = self.inner.open()?;
         self.sink.opened();
-        Ok(Box::new(
-            Tap::capture(DynPacket(t), self.sink.clone()).redacting(self.hosts.clone()),
-        ))
+        let t: Box<dyn PacketTransport> =
+            Box::new(Tap::capture(DynPacket(t), self.sink.clone()).redacting(self.hosts.clone()));
+        match &self.wire {
+            Some(log) => Ok(Box::new(
+                Tap::wire(DynPacket(t), log, Kind::Packet)?.redacting(self.hosts.clone()),
+            )),
+            None => Ok(t),
+        }
     }
 }
 
@@ -697,6 +709,8 @@ pub(crate) struct Watch {
     buffered: Option<SharedBuf>,
     /// The host values of this run, replaced with the placeholder in the capture (P33).
     hosts: Vec<rigpack_proto::HostValue>,
+    /// The wire log of the run, when `--wire-log` asks (P50).
+    wire: Option<EventLog<std::fs::File>>,
 }
 
 impl Watch {
@@ -738,6 +752,31 @@ impl Watch {
             sink,
             buffered,
             hosts: Vec::new(),
+            wire: None,
+        }
+    }
+
+    /// `--wire-log FILE` (P50): create the log (its section header is written and flushed now) so that every
+    /// transport of the run appends to it. The caller has refused an existing file already ([`overwrite_ok`]).
+    pub(crate) fn wire_log(mut self, call: &mut Call, path: Option<&str>) -> Result<Watch> {
+        let Some(path) = path else {
+            return Ok(self);
+        };
+        let made = std::fs::File::create(path)
+            .map_err(|e| IoError::Io {
+                operation: "wire-log".into(),
+                source: e,
+            })
+            .and_then(|f| EventLog::create(f, None));
+        match made {
+            Ok(log) => {
+                self.wire = Some(log);
+                Ok(self)
+            }
+            Err(e) => {
+                line(call.err, &format!("{path}: {e}"));
+                Err(FAILED)
+            }
         }
     }
 
@@ -752,6 +791,7 @@ impl Watch {
             inner,
             sink: self.sink.clone(),
             hosts: self.hosts.clone(),
+            wire: self.wire.clone(),
         })
     }
 
@@ -760,6 +800,7 @@ impl Watch {
             inner,
             sink: self.sink.clone(),
             hosts: self.hosts.clone(),
+            wire: self.wire.clone(),
         })
     }
 
@@ -920,8 +961,11 @@ fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Res
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force"), "--force")?;
     }
+    if let Some(c) = v.one("wire-log") {
+        overwrite_ok(call, c, v.flag("force"), "--force")?;
+    }
     let port = resolve_port(call, io, entry, FAILED)?;
-    let watch = Watch::new(io, v.one("capture"), None);
+    let watch = Watch::new(io, v.one("capture"), None).wire_log(call, v.one("wire-log"))?;
     let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
     let result = opened.identify(entry, &mut *io.clock);
     let saved = watch.finish(call.err);
@@ -1007,6 +1051,9 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force"), "--force")?;
     }
+    if let Some(c) = v.one("wire-log") {
+        overwrite_ok(call, c, v.flag("force"), "--force")?;
+    }
     let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
     let dir = backup_dir::prepare(io, name, v.one("backup-dir")).map_err(|m| {
         line(call.err, &format!("refused: {m}"));
@@ -1016,7 +1063,8 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         io,
         v.one("capture"),
         v.flag("progress").then_some((READ_PHASES, expected.size)),
-    );
+    )
+    .wire_log(call, v.one("wire-log"))?;
     let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
     let options = DriverOptions {
         backup_dir: Some(dir),

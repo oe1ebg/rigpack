@@ -6,7 +6,9 @@
 //!   sent frame the gate's verdict: the path and the admitting entry (P12). [`parse_capture`] reads the lines back
 //!   into a transcript.
 //!
-//! Neither exposes the transport inside: there is no way to send around the wrapper.
+//! A third sink, [`crate::wire_log`], writes pcapng blocks that are flushed one by one (P50).
+//!
+//! None exposes the transport inside: there is no way to send around the wrapper.
 //!
 //! Capture format, one event per line (`#` starts a comment):
 //!
@@ -28,8 +30,9 @@ use crate::transcript::{
     control_from_json, control_to_json, redact_bytes, Event, Kind, Redaction, Transcript,
 };
 use crate::transport::{Control, PacketTransport, StreamTransport};
+use crate::wire_log::{EventLog, WireSink};
 
-mod sealed {
+pub(crate) mod sealed {
     use super::*;
 
     /// Where a wrapper reports its events. Sealed: the two sinks of this module.
@@ -165,6 +168,17 @@ impl<T, W: Write> Tap<T, Lines<W>> {
     /// Give back the writer.
     pub fn into_writer(self) -> W {
         self.sink.0
+    }
+}
+
+impl<T, W: Write> Tap<T, WireSink<W>> {
+    /// Log what happens on `inner` to the wire log `log` (a passive sink: it sees what the transport already did and
+    /// sends nothing). Writes the interface block of `kind` when the log has none for it yet.
+    pub fn wire(inner: T, log: &EventLog<W>, kind: Kind) -> Result<Tap<T, WireSink<W>>> {
+        Ok(Tap {
+            inner,
+            sink: WireSink::open(log, kind)?,
+        })
     }
 }
 

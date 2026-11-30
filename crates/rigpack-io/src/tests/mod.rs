@@ -18,6 +18,7 @@ mod generated_driver;
 mod generation;
 mod hex;
 mod packet_stream;
+pub(crate) mod pcapng;
 mod purge;
 mod report;
 mod serial;
@@ -27,6 +28,7 @@ mod usb;
 #[cfg(feature = "usb")]
 mod usb_layout;
 mod variant;
+mod wire_log;
 
 /// A frame the toyclone read gate admits (the ident request).
 pub(crate) fn ident() -> GatedFrame {

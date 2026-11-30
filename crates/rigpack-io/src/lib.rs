@@ -11,6 +11,8 @@
 //! * [`capture`]: a recorder and a debug capture, with the gate's verdict for each sent frame (P12).
 //! * [`capture_import`]: the offline import of a foreign capture (a USB monitor capture or a wire log): frames, pairs, the
 //!   frames no step explains, the rebuilt image and the compare with the read plan; it sends nothing (P37).
+//! * [`pcapng`] and [`wire_log`]: pcapng export and import of transcripts, and a crash-safe wire log that writes and
+//!   flushes one block per event (P50).
 //! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
 //! * [`backup_dir`]: the default backup folder rules of ADR 0022, pure and usable from wasm.
 //! * [`hex`]: the hex encoding of both.
@@ -41,6 +43,7 @@ pub mod explain;
 pub mod fake;
 pub mod hex;
 pub mod packet_stream;
+pub mod pcapng;
 pub mod report;
 #[cfg(feature = "serial")]
 pub mod serial;
@@ -49,6 +52,7 @@ pub mod transcript;
 pub mod transport;
 #[cfg(feature = "usb")]
 pub mod usb;
+pub mod wire_log;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
@@ -63,11 +67,13 @@ pub use fake::{
 };
 pub use hex::HexError;
 pub use packet_stream::PacketStream;
+pub use pcapng::PcapngRead;
 pub use report::{RestartWait, RestoreDone, RestorePlan, RestoreReport};
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Redaction, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
+pub use wire_log::{EventLog, WireSink};
 
 /// An owned stream transport of any kind, as a transport itself: what an [`Opener`] hands out, ready to be wrapped
 /// (a [`Tap`] around it, say). It forwards every operation; it adds no way to send around the gate.

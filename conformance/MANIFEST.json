@@ -65,6 +65,22 @@
    "sha256": "b95a74ef22bf02e04119bab9bdaeb9ec0ce6ba087f6ed24f26bd7f663aea5452",
    "size": 1734
   },
+  "toyclone/capture_export/expected.json": {
+   "sha256": "d9781c361c976b78ca53a91ccf300228090aef96a1ac59b8d8d9302419bf4ba6",
+   "size": 342
+  },
+  "toyclone/capture_export/session.cut.pcapng": {
+   "sha256": "05c2edf99e2dd6adac042e05e9afdf7093ba7175f3fa5fa73e9ee1958a61ef34",
+   "size": 1702
+  },
+  "toyclone/capture_export/session.pcapng": {
+   "sha256": "bf3fae3784731d0bedf94215cb1c927b1348133aa83f8b8531f8b3924935a197",
+   "size": 3408
+  },
+  "toyclone/capture_export/session.transcript.json": {
+   "sha256": "9345717ba39c7c62d29e408759ec93871574bb2f557d2db96f6b9e25795e785c",
+   "size": 4878
+  },
   "toyclone/capture_import/full_read.usb.expected.json": {
    "sha256": "279ca391a8c3ca916ff1fea3ca584140e762c1c164209f61c0ed3e649d6b3835",
    "size": 6757

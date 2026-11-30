@@ -300,6 +300,34 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
             convert,
         ),
         def(
+            "capture_export",
+            FILE_OUT,
+            "Write a transcript (JSON), a debug capture (text) or a pcapng wire log as a NEW pcapng file. Opens no port and sends nothing. A wire log that ends inside a block is exported up to its last complete block, and the result says where it was cut off.",
+            props(
+                vec![
+                    ("path", st("Path of the transcript, the debug capture or the wire log.")),
+                    ("output", output_arg()),
+                    ("force", bo(FORCE)),
+                ],
+                &["path", "output"],
+            ),
+            capture_export,
+        ),
+        def(
+            "capture_import",
+            FILE_OUT,
+            "Turn a pcapng file or a wire log (found by content) into a transcript. A log cut off by a crash reads up to its last complete block and the result gives `cut_off` and the byte offset `cut_offset`. Without `output` the transcript is in the result; with it a NEW file is written. Opens no port and sends nothing.",
+            props(
+                vec![
+                    ("path", st("Path of the pcapng file or wire log.")),
+                    ("output", output_arg()),
+                    ("force", bo(FORCE)),
+                ],
+                &["path"],
+            ),
+            capture_import,
+        ),
+        def(
             "lookup_key",
             LOOKUP,
             "Find the dictionary entries of the packs whose key, or identifier field, is `key` (case-insensitive).",
@@ -918,6 +946,32 @@ fn lookup_command(c: &mut Ctx, a: &Args) -> Result<Value, String> {
 
 fn lookup_version(c: &mut Ctx, _: &Args) -> Result<Value, String> {
     lookup_run(c, argv(&["version"]))
+}
+
+fn capture_export(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let (path, output) = (req_s(a, "path")?, req_s(a, "output")?);
+    new_output(output, flag(a, "force"))?;
+    let mut words = argv(&["capture", "export"]);
+    words.push(format!("--out={output}"));
+    if flag(a, "force") {
+        words.push("--force".into());
+    }
+    words.extend(["--".into(), path.to_owned()]);
+    finish(&c.cli(&words), &[OK])
+}
+
+fn capture_import(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let path = req_s(a, "path")?;
+    let mut words = argv(&["capture", "import"]);
+    if let Some(output) = opt_s(a, "output") {
+        new_output(output, flag(a, "force"))?;
+        words.push(format!("--out={output}"));
+        if flag(a, "force") {
+            words.push("--force".into());
+        }
+    }
+    words.extend(["--".into(), path.to_owned()]);
+    finish(&c.cli(&words), &[OK])
 }
 
 fn lookup_link(c: &mut Ctx, a: &Args) -> Result<Value, String> {

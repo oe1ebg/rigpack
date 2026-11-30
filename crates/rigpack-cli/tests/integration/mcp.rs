@@ -22,7 +22,7 @@ use crate::common::{
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 24] = [
+const READ_ONLY: [&str; 26] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -33,6 +33,8 @@ const READ_ONLY: [&str; 24] = [
     "file_schema",
     "file_validate",
     "convert",
+    "capture_export",
+    "capture_import",
     "lookup_key",
     "lookup_search",
     "lookup_command",
@@ -1434,6 +1436,49 @@ fn a_restore_plan_of_the_new_file_container_is_refused_and_a_changed_file_voids_
         assert_eq!(c.opened(), 0);
         let t = c.err("radio_restore_plan", json!({"file": copy}));
         assert!(t.contains("port"), "{t}");
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+// ---- the capture tools (P50) -------------------------------------------------------------------------------------------
+
+#[test]
+fn the_capture_tools_export_and_import_the_fixtures_and_report_the_cut() {
+    let fixture = |n: &str| {
+        conformance(&format!("toyclone/capture_export/{n}"))
+            .to_string_lossy()
+            .into_owned()
+    };
+    let (transcript, pcap, cut) = (
+        fixture("session.transcript.json"),
+        fixture("session.pcapng"),
+        fixture("session.cut.pcapng"),
+    );
+    let want: Value = serde_json::from_slice(
+        &std::fs::read(conformance("toyclone/capture_export/expected.json")).unwrap(),
+    )
+    .unwrap();
+    let d = Dir::new("mcp-capture");
+    let (out, bad) = (d.path("out.pcapng"), d.path("bad.pcapng"));
+    let mut broken = std::fs::read(&pcap).unwrap();
+    broken[8] = 0;
+    std::fs::write(&bad, broken).unwrap();
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let v = c.ok("capture_export", json!({"path": transcript, "output": out}));
+        assert_eq!(v["events"], want["event_count"]);
+        assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&pcap).unwrap());
+        let t = c.err("capture_export", json!({"path": transcript, "output": out}));
+        assert!(t.contains("exists already"), "{t}");
+        let v = c.ok("capture_import", json!({"path": cut}));
+        assert_eq!(v["cut_off"], true);
+        assert_eq!(v["cut_offset"], want["cut_offset"]);
+        assert_eq!(
+            v["transcript"]["events"].as_array().unwrap().len() as u64,
+            want["complete_events_of_cut"].as_u64().unwrap()
+        );
+        let t = c.err("capture_import", json!({"path": bad}));
+        assert!(t.contains("byte 0"), "{t}");
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }
