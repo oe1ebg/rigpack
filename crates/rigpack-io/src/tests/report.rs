@@ -501,7 +501,7 @@ fn restore_plan() -> RestorePlan {
 
 #[test]
 fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
-    let j = restore_json(&RestoreReport::DryRun(restore_plan()));
+    let j = restore_json(&RestoreReport::DryRun(Box::new(restore_plan())));
     ok("restore_report", &j);
     let names: Vec<&str> = j["steps"]
         .as_array()
@@ -542,7 +542,7 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
             },
         },
     };
-    let j = restore_json(&RestoreReport::Done(done.clone()));
+    let j = restore_json(&RestoreReport::Done(Box::new(done.clone())));
     ok("restore_report", &j);
     assert_eq!(j["kind"], "restore");
     assert_eq!(
@@ -551,7 +551,18 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
     );
     let mut dry = done;
     dry.live_set.report = LiveReport::DryRun(restore_plan().live_set);
-    ok("restore_report", &restore_json(&RestoreReport::Done(dry)));
+    ok(
+        "restore_report",
+        &restore_json(&RestoreReport::Done(Box::new(dry))),
+    );
+}
+
+#[test]
+fn the_restore_report_is_no_larger_than_its_plan_plus_a_pointer() {
+    assert!(
+        std::mem::size_of::<RestoreReport>()
+            <= std::mem::size_of::<RestorePlan>() + std::mem::size_of::<usize>()
+    );
 }
 
 #[test]
