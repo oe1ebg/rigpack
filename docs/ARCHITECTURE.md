@@ -92,6 +92,14 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   link as a drain receive followed by the typed `Control::Purge`, and a declared `reset` as modem lines off and on plus a
   settle sleep. None of them sends a frame or passes the gate; the drained bytes are kept in the session end and in a
   capture. The serial transport also sets the pack's flow control when it opens.
+- An interface and endpoint table (P51): `usb.layouts` (schema 0.3.19) adds product ids of the vendor id, each with its own
+  interface and bulk endpoints; the top-level fields stay the row of `match.product_id`. The opener finds the device by
+  the vendor id and any product id of the table, and refuses a device of the vendor id whose product id has no row
+  (`usb-layout-mismatch`, the device is never opened). After the open, and before any configuration, claim, reset or
+  transfer, it reads the device descriptor (`UsbDevice::layout`, on the nusb backend from the active configuration) and
+  checks the row's interface and its bulk OUT, bulk IN and observed IN endpoints; any difference is the same error. On a
+  composite device only the row's interface is claimed, an OS driver on another interface is left alone, and a reset
+  (which resets every interface) is refused.
 - A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 
