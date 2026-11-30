@@ -26,6 +26,9 @@ mod args;
 mod backup_dir;
 mod builtin;
 mod capture_cmd;
+pub use capture_cmd::{
+    export_bytes as capture_export_bytes, import_bytes as capture_import_bytes, CaptureFileError,
+};
 mod convert_cmd;
 mod edit_cmd;
 mod export_cmd;

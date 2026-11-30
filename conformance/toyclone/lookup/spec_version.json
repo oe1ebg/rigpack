@@ -28,7 +28,7 @@
     "capture_import.schema.json": "0.1.0",
     "check.schema.json": "0.1.0",
     "check_report.schema.json": "0.1.0",
-    "cli_results.schema.json": "0.1.5",
+    "cli_results.schema.json": "0.1.6",
     "common.schema.json": "0.1.1",
     "conversion.schema.json": "0.1.1",
     "convert.schema.json": "0.1.0",

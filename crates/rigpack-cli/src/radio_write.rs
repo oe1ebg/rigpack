@@ -51,6 +51,9 @@ fn write_run(
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force-capture"), "--force-capture")?;
     }
+    if let Some(c) = v.one("wire-log") {
+        overwrite_ok(call, c, v.flag("force-capture"), "--force-capture")?;
+    }
     // the sources of this run (schema 0.3.14, P33): a dry run uses the fixed ones and needs no host value; a live write
     // takes the real ones with the caller's host name and adapter address as values only
     let sources = if live {
@@ -79,7 +82,8 @@ fn write_run(
         v.one("capture"),
         v.flag("progress").then_some((WRITE_PHASES, size)),
     )
-    .redacting(hosts);
+    .redacting(hosts)
+    .wire_log(call, v.one("wire-log"))?;
     let mut opened = openers(call, io, entry, v.one("port"), &watch, !live)?;
     let options = DriverOptions {
         live,

@@ -88,9 +88,31 @@ pub enum IoError {
         /// What is wrong.
         message: String,
     },
+    /// A pcapng file is malformed (`pcapng`): the byte offset of the faulty block and its name.
+    #[error("pcapng at byte {offset}, {block}: {message}")]
+    Pcapng {
+        /// The start offset of the faulty block.
+        offset: usize,
+        /// The block or region name (`section header`, `interface description`, `enhanced packet`, `option`, ...).
+        block: String,
+        /// What is wrong.
+        message: String,
+    },
 }
 
 impl IoError {
+    pub(crate) fn pcapng(
+        offset: usize,
+        block: impl Into<String>,
+        message: impl Into<String>,
+    ) -> IoError {
+        IoError::Pcapng {
+            offset,
+            block: block.into(),
+            message: message.into(),
+        }
+    }
+
     pub(crate) fn capture(location: impl Into<String>, message: impl Into<String>) -> IoError {
         IoError::Capture {
             location: location.into(),

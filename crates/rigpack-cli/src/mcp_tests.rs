@@ -354,7 +354,7 @@ fn product_configurations_that_clash_or_break_the_declaration_are_refused() {
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
 
-const READ_ONLY: [&str; 22] = [
+const READ_ONLY: [&str; 24] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -363,6 +363,8 @@ const READ_ONLY: [&str; 22] = [
     "file_diff",
     "file_dump",
     "convert",
+    "capture_export",
+    "capture_import",
     "lookup_key",
     "lookup_search",
     "lookup_command",

@@ -8,12 +8,15 @@
 //! * The file functions run the codec of the product's kit ([`api`]).
 //! * `ports`, `read`, `write` and `restore` run as the product's command line commands, in process ([`radio`]). Python gets their
 //!   JSON results. It gets no machine and no frame, and there is no second session loop.
+//! * `capture_export` and `capture_import` convert a recorded session to and from pcapng ([`capture`]), like the radio
+//!   functions outside the binding dictionary (P50).
 //! * Nothing is loaded at run time: no function, environment variable, file or Python argument supplies a pack, a
 //!   spec, a dictionary, an allowlist or a gate rule.
 //!
 //! A product crate (a `cdylib` with a `#[pymodule]`) calls [`init`] with its static product.
 
 mod api;
+mod capture;
 mod convert;
 mod errors;
 pub mod radio;
@@ -63,6 +66,8 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         radio::write,
         radio::restore,
         radio::identify,
+        capture::capture_export,
+        capture::capture_import,
     );
     errors::register(m)?;
     m.add("__version__", product.version)?;

@@ -7,6 +7,7 @@
 #![cfg(feature = "integration")]
 
 mod capture_import;
+mod capture_pcapng;
 mod common;
 mod convert;
 mod docs;
