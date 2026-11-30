@@ -49,6 +49,8 @@ mod opt {
     pub const REGION: &str = "--region";
     pub const ID: &str = "--id";
     pub const SUB: &str = "--sub";
+    pub const ENTRY: &str = "--entry";
+    pub const OUT_DIR: &str = "--out-dir";
     pub const INCLUDE_PRIVATE: &str = "--include-private";
 }
 
@@ -252,6 +254,40 @@ pub fn read_record_with<'py>(
         format!("{}={}", opt::ID, a.id),
         format!("{}={}", opt::SUB, a.sub),
     ];
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// What `files_list` and `files_export` need, as typed values. `export` is the entry index and the output folder of an
+/// export; `None` lists the files.
+pub struct FilesArgs<'a> {
+    pub radio: &'a str,
+    pub model: &'a str,
+    pub port: Option<&'a str>,
+    pub export: Option<(u32, &'a std::path::Path)>,
+}
+
+/// The file session of the radio, read-only: the product's `files list --json` or `files export --json`.
+pub fn files_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &FilesArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec![
+        "files".into(),
+        if a.export.is_some() { "export" } else { "list" }.into(),
+        opt::JSON.into(),
+        opt::RADIO.into(),
+        a.radio.into(),
+        format!("{}={}", opt::MODEL, a.model),
+    ];
+    if let Some((entry, dir)) = a.export {
+        tail.push(format!("{}={}", opt::ENTRY, entry));
+        tail.push(format!("{}={}", opt::OUT_DIR, dir.display()));
+    }
     if let Some(p) = a.port {
         tail.extend([opt::PORT.into(), p.into()]);
     }
@@ -543,6 +579,50 @@ pub fn read_record<'py>(
             port,
         };
         read_record_with(py, &mut RadioIo::system(), &args)
+    })
+}
+
+/// The files of the radio `radio` (model `model`), read-only: a list of index, name and size. Nothing is saved.
+#[pyfunction]
+#[pyo3(signature = (radio, model, *, port=None))]
+pub fn files_list<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    port: Option<&str>,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = FilesArgs {
+            radio,
+            model,
+            port,
+            export: None,
+        };
+        files_with(py, &mut RadioIo::system(), &args)
+    })
+}
+
+/// Export the file `entry` of the list of the radio `radio` (model `model`) into the existing folder `out_dir`, under
+/// the file's name. A different existing file is never overwritten (`export-exists-different`); an identical one is
+/// reported as already present. There is no delete or write of a radio file.
+#[pyfunction]
+#[pyo3(signature = (radio, model, entry, out_dir, *, port=None))]
+pub fn files_export<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    entry: u32,
+    out_dir: std::path::PathBuf,
+    port: Option<&str>,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = FilesArgs {
+            radio,
+            model,
+            port,
+            export: Some((entry, out_dir.as_path())),
+        };
+        files_with(py, &mut RadioIo::system(), &args)
     })
 }
 

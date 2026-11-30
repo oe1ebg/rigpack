@@ -67,6 +67,8 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         radio::read,
         radio::read_diagnostic,
         radio::read_record,
+        radio::files_list,
+        radio::files_export,
         radio::device_info,
         radio::write,
         radio::restore,

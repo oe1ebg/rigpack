@@ -1,0 +1,52 @@
+{
+ "description": "The export of file 2 (0 bytes): no chunk read. Session 1: files.",
+ "driver": {
+  "action": "export",
+  "bytes": "toypacket/files/entry_2.bin",
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "index": 2,
+  "path": "read",
+  "scenario": "export_2",
+  "session": "files"
+ },
+ "events": [
+  {
+   "send": "a5000855017a5200000000cf"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d5017a00f9"
+  },
+  {
+   "send": "a5000855027a00000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a50005d5027a0003fe"
+  },
+  {
+   "send": "a5000855037a000002000081"
+  },
+  {
+   "at": 15,
+   "recv": "a50013d5037a0002000067616d6d612e646174202020d6"
+  },
+  {
+   "send": "a5001155047a000000000967616d6d612e646174fc"
+  },
+  {
+   "at": 20,
+   "recv": "a50006d5047a000000fe"
+  },
+  {
+   "send": "a5000855067a000000000082"
+  },
+  {
+   "at": 25,
+   "recv": "a50004d5067a00fe"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 8
+PLANNED_COUNT = 7
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -683,7 +683,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P46', 'P47', 'P50', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P42', 'P46', 'P47', 'P50', 'P51']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():

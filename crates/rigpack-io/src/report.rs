@@ -182,6 +182,68 @@ pub struct RecordBytes {
     pub sha256: String,
 }
 
+/// One entry of a radio's file list (schema 0.3.23, P42).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileItem {
+    /// The index in the list.
+    pub index: usize,
+    /// The name.
+    pub name: String,
+    /// The size in bytes.
+    pub size: usize,
+}
+
+/// The result of a file list (schema 0.3.23, P42): nothing is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileList {
+    /// The identity the session expected.
+    pub identity: Identity,
+    /// The entries, in list order.
+    pub entries: Vec<FileItem>,
+}
+
+/// The result of a file export (schema 0.3.23, P42): the file is stored in the output folder under its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileExport {
+    /// The identity the session expected.
+    pub identity: Identity,
+    /// The index in the list.
+    pub index: usize,
+    /// The name.
+    pub name: String,
+    /// The size in bytes.
+    pub size: usize,
+    /// The stored file.
+    pub path: std::path::PathBuf,
+    /// The SHA-256 of the file bytes, hex.
+    pub sha256: String,
+    /// Whether an identical file was already there and was not rewritten.
+    pub already_present: bool,
+}
+
+/// The JSON form of a file list (`files` of the schema).
+pub fn files_json(l: &FileList) -> Value {
+    json!({
+        "kind": "files",
+        "identity": identity(&l.identity),
+        "entries": l.entries.iter().map(|e| json!({"index": e.index, "name": e.name, "size": e.size})).collect::<Vec<_>>(),
+    })
+}
+
+/// The JSON form of a file export (`file_export` of the schema). The file bytes are not in it.
+pub fn file_export_json(x: &FileExport) -> Value {
+    json!({
+        "kind": "file-export",
+        "identity": identity(&x.identity),
+        "index": x.index,
+        "name": x.name,
+        "size": x.size,
+        "path": path(&x.path),
+        "sha256": x.sha256,
+        "already_present": x.already_present,
+    })
+}
+
 /// The JSON form of a diagnostic read (`diagnostic` of the schema). The blob is not in it.
 pub fn diagnostic_json(d: &DiagnosticBlob) -> Value {
     json!({
@@ -433,6 +495,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "live-link-not-opted-in"
         | "backup-not-radio-read"
         | "restore-not-declared"
+        | "file-change-refused"
         | "image-size-plan" => 4,
         _ => 1,
     }

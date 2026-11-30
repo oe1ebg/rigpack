@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.9",
-  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared.",
+  "x-schema-version": "0.1.10",
+  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared. Schema 0.1.10 (ADR 0033, P42): the file list result (kind files) and the file export result (kind file-export), and the driver error codes file-change-refused, export-dir-missing, export-exists-different and file-name-unsafe.",
   "oneOf": [
     {
       "$ref": "#/$defs/report"
@@ -16,6 +16,12 @@
     },
     {
       "$ref": "#/$defs/record"
+    },
+    {
+      "$ref": "#/$defs/files"
+    },
+    {
+      "$ref": "#/$defs/file_export"
     },
     {
       "$ref": "#/$defs/identify"
@@ -568,6 +574,10 @@
             "restore-not-declared",
             "restore-restart-timeout",
             "read-not-declared",
+            "file-change-refused",
+            "export-dir-missing",
+            "export-exists-different",
+            "file-name-unsafe",
             "pack",
             "io",
             "backup-io"
@@ -782,6 +792,94 @@
         },
         "sha256": {
           "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "files": {
+      "description": "Schema 0.1.10. The files of a radio, in list order: index, name and size. Nothing is saved.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "entries"
+      ],
+      "properties": {
+        "kind": {
+          "const": "files"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "index",
+              "name",
+              "size"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "file_export": {
+      "description": "Schema 0.1.10. One file of a radio, exported into the output folder under its name. `already_present` is true when an identical file was there and was not rewritten.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "index",
+        "name",
+        "size",
+        "path",
+        "sha256",
+        "already_present"
+      ],
+      "properties": {
+        "kind": {
+          "const": "file-export"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "already_present": {
+          "type": "boolean"
         }
       }
     }

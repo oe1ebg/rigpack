@@ -421,6 +421,33 @@ pub enum DriverError {
     /// (schema 0.3.20, P40 and P46). Nothing was opened.
     #[error("read-not-declared: {0}")]
     ReadNotDeclared(String),
+    /// A delete or a write of a radio file was asked for (schema 0.3.23, P42). The file session is read-only: nothing
+    /// was opened and nothing was sent.
+    #[error(
+        "file-change-refused: {action} of a radio file is refused; the file session is read-only"
+    )]
+    FileChangeRefused {
+        /// The refused action (`delete` or `write`).
+        action: String,
+    },
+    /// The output folder of a file export does not exist (schema 0.3.23, P42). Nothing was opened.
+    #[error("export-dir-missing: the output folder {path:?} does not exist")]
+    ExportDirMissing {
+        /// The folder named by the caller.
+        path: std::path::PathBuf,
+    },
+    /// A different file of the exported name is in the output folder; it is never overwritten (schema 0.3.23, P42).
+    #[error("export-exists-different: {path} exists with other content")]
+    ExportExistsDifferent {
+        /// The existing file.
+        path: std::path::PathBuf,
+    },
+    /// The name of a radio file is not a plain file name (schema 0.3.23, P42). Nothing was written.
+    #[error("file-name-unsafe: the file name {name:?} is not a plain file name")]
+    FileNameUnsafe {
+        /// The name the radio reported.
+        name: String,
+    },
     /// The radio did not answer an identify probe within the declared limit after the image write (schema 0.3.17, P31).
     #[error("restore-restart-timeout: no answer within {limit_ms} ms after {probes} probes")]
     RestoreRestartTimeout {
@@ -504,6 +531,10 @@ impl DriverError {
             DriverError::BackupNotRadioRead { .. } => "backup-not-radio-read",
             DriverError::RestoreNotDeclared(_) => "restore-not-declared",
             DriverError::ReadNotDeclared(_) => "read-not-declared",
+            DriverError::FileChangeRefused { .. } => "file-change-refused",
+            DriverError::ExportDirMissing { .. } => "export-dir-missing",
+            DriverError::ExportExistsDifferent { .. } => "export-exists-different",
+            DriverError::FileNameUnsafe { .. } => "file-name-unsafe",
             DriverError::RestoreRestartTimeout { .. } => "restore-restart-timeout",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",

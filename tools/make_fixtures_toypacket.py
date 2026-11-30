@@ -976,6 +976,7 @@ def build_fixtures():
     files.update(padded_write_files())
     files.update(diagnostic_files())
     files.update(record_files())
+    files.update(files_files())
     files.update(device_info_files())
     files.update(schema_cases('toypacket', files))
     return files
@@ -2130,6 +2131,108 @@ def record_fixtures():
 def record_files():
     return {'toypacket/record/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in record_fixtures().items()}
+
+
+# ---- the file-management session (schema 0.3.23, P42): conformance/toypacket/files/<scenario>/01-files.json
+# A read-only session: open it in the read mode, ask for the number of files, ask for each entry (name and size), select a
+# file by name, read it in chunks of 32 bytes addressed by chunk index, close. The three files are made up: 100, 64 and 0
+# bytes. A delete or a write is refused by the driver before anything is opened (no event).
+FILE_OPEN, FILE_COUNT, FILE_ENTRY, FILE_SELECT, FILE_READ, FILE_CLOSE = 0x5501, 0x5502, 0x5503, 0x5504, 0x5505, 0x5506
+FILE_READ_MODE = 0x52
+FILE_CHUNK = 32
+FILES = [('alpha.dat', 100), ('beta.dat', 64), ('gamma.dat', 0)]
+
+
+def file_content(index):
+    return bytes((i * 7 + index * 13 + 5) % 251 for i in range(FILES[index][1]))
+
+
+def f_session(index=None, listed=False, select_size=None, short_chunk=False, until=None):
+    """The session of a file list (index None) or of the export of file `index`. `until` stops the recording after that
+    many sent frames (a run that ended with a failure)."""
+    rec = Recorder()
+    sent = [0]
+
+    def send(frame):
+        sent[0] += 1
+        rec.send(frame)
+
+    def done():
+        return until is not None and sent[0] >= until
+
+    send(message(FILE_OPEN, FILE_READ_MODE))
+    rec.recv(answer(FILE_OPEN))
+    send(message(FILE_COUNT, NORMAL))
+    rec.recv(answer(FILE_COUNT, bytes([len(FILES)])))
+    if index is None:
+        for i, (name, size) in enumerate(FILES):
+            send(message(FILE_ENTRY, NORMAL, i))
+            rec.recv(answer(FILE_ENTRY, bytes([i]) + struct.pack('>H', size) + ('%-12s' % name).encode('ascii')))
+    elif index < len(FILES):
+        name, size = FILES[index]
+        send(message(FILE_ENTRY, NORMAL, index))
+        rec.recv(answer(FILE_ENTRY, bytes([index]) + struct.pack('>H', size) + ('%-12s' % name).encode('ascii')))
+        send(message(FILE_SELECT, NORMAL, 0, len(name), name.encode('ascii')))
+        rec.recv(answer(FILE_SELECT, struct.pack('>H', size if select_size is None else select_size)))
+        if select_size is None:
+            data = file_content(index)
+            for n, a in enumerate(range(0, size, FILE_CHUNK)):
+                length = min(FILE_CHUNK, size - a)
+                send(message(FILE_READ, NORMAL, n, length))
+                chunk = data[a:a + length]
+                rec.recv(answer(FILE_READ, struct.pack('>H', n) + (chunk[:-1] if short_chunk else chunk)))
+                if short_chunk:
+                    return rec
+    else:
+        return rec
+    send(message(FILE_CLOSE, NORMAL))
+    rec.recv(answer(FILE_CLOSE))
+    return rec
+
+
+def files_fixtures():
+    """-> {'<scenario>/01-files.json': transcript}."""
+    entries = [{'index': i, 'name': n, 'size': s} for i, (n, s) in enumerate(FILES)]
+    out = {}
+    for name, text, action, index, expect, rec_args in (
+            ('list', 'The list of the three files: open in the read mode, the count, each entry, close.',
+             'list', None, 'ok', {}),
+            ('export_0', 'The export of file 0 (100 bytes): the entry, the select by name, four chunk reads of at most '
+             '32 bytes addressed 0 to 3, close.', 'export', 0, 'ok', {'index': 0}),
+            ('export_1', 'The export of file 1 (64 bytes, an exact multiple of the chunk size): two chunk reads.',
+             'export', 1, 'ok', {'index': 1}),
+            ('export_2', 'The export of file 2 (0 bytes): no chunk read.', 'export', 2, 'ok', {'index': 2}),
+            ('index_out_of_range', 'File index 3 is above the count of 3: the run ends after the count answer, '
+             'before any entry request.', 'export', 3, 'machine-failed', {'index': 3}),
+            ('select_size_over_max', 'The select answer reports 300 bytes, above the declared maximum of 256: the run '
+             'ends before any chunk read.', 'export', 0, 'machine-failed', {'index': 0, 'select_size': 300}),
+            ('chunk_ends_early', 'The first chunk answer holds one byte less than asked: the run ends at the chunk '
+             'step.', 'export', 0, 'machine-failed', {'index': 0, 'short_chunk': True}),
+            ('refused_delete', 'A delete of a file is refused by the driver with file-change-refused before anything '
+             'is opened (the transcript has no event).', 'delete', 0, 'file-change-refused', None),
+            ('refused_write', 'A write of a file is refused by the driver with file-change-refused before anything is '
+             'opened (the transcript has no event).', 'write', 0, 'file-change-refused', None)):
+        rec = f_session(**rec_args) if rec_args is not None else None
+        driver = {'scenario': name, 'session': 'files', 'path': 'read', 'image': F_NORMAL, 'expect': expect,
+                  'corrupt_at': None, 'action': action}
+        if action in ('export', 'delete', 'write'):
+            driver['index'] = index
+        if action == 'list':
+            driver['entries'] = entries
+        if expect == 'ok' and action == 'export':
+            driver['bytes'] = 'toypacket/files/entry_%d.bin' % index
+        out['%s/01-files.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: files.' % text,
+            'events': rec.events if rec else [], 'driver': driver}
+    return out
+
+
+def files_files():
+    files = {'toypacket/files/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in files_fixtures().items()}
+    for i in range(len(FILES)):
+        files['toypacket/files/entry_%d.bin' % i] = file_content(i)
+    return files
 
 
 # ---- the device-info read (schema 0.3.21, P47): conformance/toypacket/device_info/<scenario>/

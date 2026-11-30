@@ -479,6 +479,7 @@ pub struct Protocol {
     diagnostic: Option<crate::diagnostic_read::DiagnosticDecl>,
     prepared: Option<crate::prepared_read::PreparedDecl>,
     record: Option<crate::record_read::RecordDecl>,
+    files: Option<crate::file_session::FileDecl>,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
 }
 
@@ -569,6 +570,7 @@ impl Protocol {
         let diagnostic = crate::diagnostic_read::check(v, &f.steps, &f.framings)?;
         let prepared = crate::prepared_read::check(v, &f.steps, &f.framings)?;
         let record = crate::record_read::check(v, &f.steps)?;
+        let files = crate::file_session::check(v, &f.steps)?;
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
@@ -594,6 +596,7 @@ impl Protocol {
             diagnostic,
             prepared,
             record,
+            files,
             device_info,
         })
     }
@@ -650,6 +653,11 @@ impl Protocol {
     /// The record read declaration (schema 0.3.19, P46), when the spec has one.
     pub fn record_read(&self) -> Option<&crate::record_read::RecordDecl> {
         self.record.as_ref()
+    }
+
+    /// The file session declaration (schema 0.3.23, P42), when the spec has one.
+    pub fn file_session(&self) -> Option<&crate::file_session::FileDecl> {
+        self.files.as_ref()
     }
 
     /// The device-info declaration (schema 0.3.21, P47), when the spec has one.

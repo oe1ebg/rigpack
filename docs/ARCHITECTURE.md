@@ -99,6 +99,12 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   record read saves nothing; the read mode `prepared` takes the image size from the prepare answer. The CLI has
   `read-diagnostic` and `read-record`, the MCP read-only tier `radio_read_diagnostic` and `radio_read_record`, Python
   `read_diagnostic` and `read_record`; wasm and JS only know the mode name `prepared`.
+- The read-only file session (P42): `file_session` (schema 0.3.23) declares open, count, entry, optional select, chunk and
+  close steps; `FileSession` in `rigpack-proto` lists the entries or exports one in chunks, with pack hooks. The driver
+  (`Driver::files`, `driver/files.rs`) runs it as a side read on the one session core behind the read-path gate and
+  stores an export in the caller's folder under the entry's name; a delete or a write is refused with
+  `file-change-refused` before anything is opened. The CLI has `files list|export`, the MCP read-only tier
+  `radio_files_list` and `radio_files_export`, Python `files_list` and `files_export`; wasm and JS have none of them.
 - Device info (P47): `device_info` (schema 0.3.21) declares named, typed entries (ASCII or UTF-16LE text, `uint` of 1 to 4 bytes, `bytes`) taken from records of the record read, each with an optional `private` flag. The sans-IO decoding is in `rigpack-proto` (`device_info.rs`); the read is in `rigpack-io` (`device_info.rs`), outside the driver: it reads each needed record once through the public record read, so it uses only the read-allowlist entry of the record read and changes no gate, write policy or driver. Private entries are left out of the result (their names are listed) unless the caller asks. Their bytes are replaced with the placeholder byte in every recording (transcript recorder, debug capture, wire log) whether or not they were asked for: the tap counts the received bytes from the first byte after the request of a record that holds a private entry (`PrivateMask`), and a recorder keeps each span as a redaction of kind `private` (transcript schema 0.1.3). The CLI has `device-info` (`--include-private`, `--wire-log`), the MCP read-only tier `radio_device_info` (`include_private`), Python `device_info`. A record read of a record that holds a private entry is refused in the shells.
 - An interface and endpoint table (P51): `usb.layouts` (schema 0.3.19) adds product ids of the vendor id, each with its own
   interface and bulk endpoints; the top-level fields stay the row of `match.product_id`. The opener finds the device by

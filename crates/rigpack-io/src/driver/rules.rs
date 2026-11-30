@@ -178,6 +178,47 @@ pub(crate) fn check_record(
     }
 }
 
+/// The pack's file session declaration (schema 0.3.23, P42): a pack without one is `read-not-declared`.
+pub(crate) fn check_files(decl: Option<rigpack_proto::FileDecl>) -> Result<(), DriverError> {
+    decl.map(drop)
+        .ok_or_else(|| not_declared("the pack has no file session".to_string()))
+}
+
+/// A radio file's name must be a plain file name before anything is stored under it: not empty, not `.` or `..`, and
+/// without a path separator, a drive colon or a control character (`file-name-unsafe`).
+pub(crate) fn check_file_name(name: &str) -> Result<(), DriverError> {
+    let plain = !matches!(name, "" | "." | "..")
+        && !name
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':') || c.is_control());
+    match plain {
+        true => Ok(()),
+        false => Err(DriverError::FileNameUnsafe {
+            name: name.to_string(),
+        }),
+    }
+}
+
+/// The entries of a file list's outcome, in list order (key: the index, value: the name and the size). Another
+/// outcome is a `pack` error.
+pub(crate) fn file_items(outcome: Outcome) -> Result<Vec<crate::report::FileItem>, DriverError> {
+    let Outcome::Values(values) = outcome else {
+        return Err(DriverError::Pack(ProtoError::Spec {
+            step: rigpack_proto::file_session::REGION.to_string(),
+            message: "the file list did not end with the entries".to_string(),
+        }));
+    };
+    Ok(values
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, v))| crate::report::FileItem {
+            index,
+            name: v["name"].as_str().unwrap_or_default().to_string(),
+            size: v["size"].as_u64().unwrap_or_default() as usize,
+        })
+        .collect())
+}
+
 /// The live record of a live set: `<id>-live-<sha256 of the record>.json` in `dir` and its text.
 pub(crate) fn live_record(
     dir: &Path,

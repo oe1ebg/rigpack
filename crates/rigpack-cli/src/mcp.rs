@@ -3,7 +3,7 @@
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
 //! refuse to overwrite one unless `force`), the lookup group (`lookup_key`, `lookup_search`, `lookup_command`,
 //! `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
-//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record` and `radio_device_info`.
+//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record`, `radio_files_list`, `radio_files_export` and `radio_device_info`.
 //! The lookup tools run the lookup subcommands and the doc tools call the glue of `edit_cmd` (the one the `channels`
 //! and `settings` subcommands use): they return values, write no file and open no port. The tool table is fixed when the
 //! server starts and every input schema is closed. The write tier
@@ -517,6 +517,36 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 &["radio", "model", "id"],
             ),
             radio_read_record,
+        ),
+        def(
+            "radio_files_list",
+            RADIO,
+            "List the files of a radio of the product (read-only file session, read allowlist only): index, name and size. Nothing is saved. There is no tool that deletes or writes a file of a radio.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                ],
+                &["radio", "model"],
+            ),
+            radio_files_list,
+        ),
+        def(
+            "radio_files_export",
+            RADIO,
+            "Export one file of a radio of the product by its index in the list (read-only file session, read allowlist only) into an existing output folder, under the file's name. A different existing file is never overwritten; an identical one is reported as already present. The bytes are not in the result; the path and the SHA-256 are.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("entry", json!({"type": "integer", "minimum": 0, "description": "The index of the file in the list (radio_files_list)."})),
+                    ("out_dir", st("The existing folder the file is stored in.")),
+                ],
+                &["radio", "model", "entry", "out_dir"],
+            ),
+            radio_files_export,
         ),
         def(
             "radio_device_info",
@@ -1462,6 +1492,22 @@ fn radio_read_record(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&v), &[OK])
 }
 
+fn radio_files_list(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = side_read_argv("files", a)?;
+    v.insert(1, "list".to_string());
+    finish(&c.cli(&v), &[OK])
+}
+
+fn radio_files_export(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let entry = u32_arg(a, "entry")?.ok_or("missing argument `entry`")?;
+    let out_dir = req_s(a, "out_dir")?;
+    let mut v = side_read_argv("files", a)?;
+    v.insert(1, "export".to_string());
+    v.push(format!("--entry={entry}"));
+    v.push(format!("--out-dir={out_dir}"));
+    finish(&c.cli(&v), &[OK])
+}
+
 fn radio_device_info(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     if !matches!(a.get("include_private"), None | Some(Value::Bool(_))) {
         return Err("include_private: not a boolean".to_string());
@@ -1681,7 +1727,7 @@ fn instructions(product: &Product, write: bool) -> String {
         "This server has the write tier: radio_write_plan is a dry run that returns a single-use plan token, and \
          radio_write needs that token; a live write takes a full backup read into the server's backup folder first."
     } else {
-        "This server is read-only: it has file tools, radio_list_ports, radio_identify, radio_read, radio_read_diagnostic, radio_read_record and radio_device_info, and no tool that writes to a radio."
+        "This server is read-only: it has file tools, radio_list_ports, radio_identify, radio_read, radio_read_diagnostic, radio_read_record, radio_files_list, radio_files_export and radio_device_info, and no tool that writes to a radio."
     };
     format!(
         "{} {}: files of the product's radios and the radios themselves. {tier} Tools that change a document \

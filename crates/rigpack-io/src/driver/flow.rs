@@ -134,7 +134,7 @@ pub(super) fn and<'a, A, B: 'a>(
 // ------------------------------------------------------------------ the leaves
 
 /// Is the backup folder usable.
-fn folder<'a>(path: PathBuf) -> BoxFlow<'a, bool> {
+pub(super) fn folder<'a>(path: PathBuf) -> BoxFlow<'a, bool> {
     ask(Step::Folder(path), |event| match event {
         Event::Folder { usable } => Ok(Ok(usable)),
         event => Err(event),

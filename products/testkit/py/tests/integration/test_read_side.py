@@ -33,7 +33,9 @@ def model_of(driver):
 
 def test_the_fake_export_set_is_the_old_set_plus_the_side_reads_and_device_info():
     old = {"ports", "read", "write", "restore", "identify"}
-    assert {n for n in dir(fake) if not n.startswith("_")} == old | {"read_diagnostic", "read_record", "device_info"}
+    assert {n for n in dir(fake) if not n.startswith("_")} == old | {
+        "read_diagnostic", "read_record", "files_list", "files_export", "device_info"
+    }
 
 
 def test_every_side_read_scenario_is_collected():
@@ -123,3 +125,63 @@ def test_a_prepared_read_ends_as_the_scenario_records(scenario, tmp_path):
         fake.read("toyclone", **args)
     assert e.value.code == p["expect"]
     assert not out.exists()
+
+
+# ---- the read-only file session (schema 0.3.23, P42) ----
+
+FILES = sorted(p.name for p in (PACKET / "files").iterdir() if p.is_dir())
+
+
+def test_the_files_list_returns_the_three_entries(tmp_path):
+    d = meta("files", "list")
+    result, opens, sent = fake.files_list("toypacket", model_of(d), packet=transcripts("files", "list"))
+    validate("machine_results.schema.json#/$defs/files", result)
+    assert [(e["index"], e["name"], e["size"]) for e in result["entries"]] == [
+        (0, "alpha.dat", 100), (1, "beta.dat", 64), (2, "gamma.dat", 0)
+    ]
+    assert opens == 1 and {p for p, _ in sent} == {"read"}
+
+
+@pytest.mark.parametrize("scenario", ["export_0", "export_1", "export_2"])
+def test_a_files_export_stores_the_entry_and_its_bytes_equal_the_fixture(scenario, tmp_path):
+    d = meta("files", scenario)
+    result, opens, sent = fake.files_export(
+        "toypacket", model_of(d), d["index"], str(tmp_path), packet=transcripts("files", scenario)
+    )
+    validate("machine_results.schema.json#/$defs/file_export", result)
+    want = (CORPUS / d["bytes"]).read_bytes()
+    assert (tmp_path / result["name"]).read_bytes() == want
+    assert result["size"] == len(want) and result["already_present"] is False
+    assert {p for p, _ in sent} == {"read"}
+
+
+def test_an_export_onto_a_different_existing_file_raises_and_leaves_it_unchanged(tmp_path):
+    d = meta("files", "export_0")
+    (tmp_path / "alpha.dat").write_bytes(b"other")
+    with pytest.raises(rk.DriverError) as e:
+        fake.files_export("toypacket", model_of(d), 0, str(tmp_path), packet=transcripts("files", "export_0"))
+    assert e.value.code == "export-exists-different"
+    assert (tmp_path / "alpha.dat").read_bytes() == b"other"
+
+
+@pytest.mark.parametrize("scenario", ["index_out_of_range", "select_size_over_max", "chunk_ends_early"])
+def test_a_failed_files_export_raises_and_stores_nothing(scenario, tmp_path):
+    d = meta("files", scenario)
+    with pytest.raises(rk.DriverError) as e:
+        fake.files_export("toypacket", model_of(d), d["index"], str(tmp_path), packet=transcripts("files", scenario))
+    assert e.value.code == d["expect"] == "machine-failed"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_missing_output_folder_is_refused_before_anything_is_opened(tmp_path):
+    d = meta("files", "export_0")
+    with pytest.raises(rk.DriverError) as e:
+        fake.files_export(
+            "toypacket", model_of(d), 0, str(tmp_path / "missing"), packet=transcripts("files", "export_0")
+        )
+    assert e.value.code == "export-dir-missing" and e.value.opens == 0 and e.value.sent == []
+
+
+def test_the_kit_has_no_delete_or_write_of_radio_files():
+    for mod in (rk, fake):
+        assert not [n for n in dir(mod) if "file" in n and ("delete" in n or "write" in n)]

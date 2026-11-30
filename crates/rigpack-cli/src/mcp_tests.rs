@@ -372,7 +372,7 @@ fn product_configurations_that_clash_or_break_the_declaration_are_refused() {
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
 
-const READ_ONLY: [&str; 29] = [
+const READ_ONLY: [&str; 31] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -401,6 +401,8 @@ const READ_ONLY: [&str; 29] = [
     "radio_read",
     "radio_read_diagnostic",
     "radio_read_record",
+    "radio_files_list",
+    "radio_files_export",
     "radio_device_info",
 ];
 
@@ -879,6 +881,48 @@ fn the_side_read_tools_are_read_only_radio_tools_with_closed_numeric_inputs() {
             assert!(t.schema["properties"]["live"].is_null(), "{name}");
         }
     }
+}
+
+#[test]
+fn the_files_tools_are_read_only_radio_tools_and_no_tool_changes_a_radio_file() {
+    for allow_write in [false, true] {
+        let tools = table(&PLAIN, allow_write).unwrap();
+        for (name, required) in [
+            ("radio_files_list", vec!["radio", "model"]),
+            (
+                "radio_files_export",
+                vec!["radio", "model", "entry", "out_dir"],
+            ),
+        ] {
+            let t = tools.iter().find(|t| t.name == name).unwrap();
+            assert!(t.tier.starts_with("read-only"), "{name}");
+            let want: Vec<&str> = t.schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert_eq!(want, required, "{name}");
+            assert!(t.schema["properties"]["live"].is_null(), "{name}");
+            assert!(t.schema["properties"]["backup_dir"].is_null(), "{name}");
+        }
+        assert!(tools.iter().all(|t| !(t.name.contains("files")
+            && (t.name.contains("delete") || t.name.contains("write")))));
+    }
+    let (c, mut io) = Counted::new();
+    let tools = table(&PLAIN, false).unwrap();
+    let mut ctx = Ctx {
+        product: &PLAIN,
+        io: &mut io,
+        write: None,
+    };
+    let a = args(json!({"radio": "r", "model": "m", "entry": "1", "out_dir": "d"}));
+    assert!(call(&mut ctx, &tools, "radio_files_export", &a)
+        .unwrap_err()
+        .contains("entry"));
+    let a = args(json!({"radio": "r", "model": "m", "out_dir": "d"}));
+    assert!(call(&mut ctx, &tools, "radio_files_export", &a).is_err());
+    assert_eq!(c.opens.get(), 0);
 }
 
 #[test]

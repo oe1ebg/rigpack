@@ -567,7 +567,11 @@ fn a_command_outside_the_allowlist_never_reaches_the_transport() {
     let listed = |c: u16, m: u8| {
         matches!(
             (c, m),
-            (cmd::ENTER, mode::PROGRAMMING) | (cmd::IDENT | cmd::LEAVE, mode::NORMAL)
+            (cmd::ENTER, mode::PROGRAMMING)
+                | (
+                    cmd::IDENT | cmd::LEAVE | cmd::FILE_COUNT | cmd::FILE_ENTRY | cmd::FILE_CLOSE,
+                    mode::NORMAL
+                )
         )
     };
     let mut refused = 0;

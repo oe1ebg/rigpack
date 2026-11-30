@@ -31,6 +31,26 @@ def test_every_file_is_under_conformance_toypacket(files):
                          for p in files)
 
 
+def test_the_file_session_scenarios_are_generated_with_their_driver_metadata_and_bytes(files):
+    names = ['list', 'export_0', 'export_1', 'export_2', 'index_out_of_range', 'select_size_over_max',
+             'chunk_ends_early', 'refused_delete', 'refused_write']
+    for name in names:
+        doc = json.loads(files['toypacket/files/%s/01-files.json' % name])
+        assert doc['driver']['session'] == 'files' and doc['driver']['path'] == 'read', name
+        assert doc['driver']['expect'] in ('ok', 'machine-failed', 'file-change-refused'), name
+    for i, size in enumerate((100, 64, 0)):
+        assert files['toypacket/files/entry_%d.bin' % i] == tp.file_content(i) and len(tp.file_content(i)) == size
+        doc = json.loads(files['toypacket/files/export_%d/01-files.json' % i])
+        assert doc['driver']['bytes'] == 'toypacket/files/entry_%d.bin' % i
+    for name in ('refused_delete', 'refused_write'):
+        assert json.loads(files['toypacket/files/%s/01-files.json' % name])['events'] == []
+    # the exported frames are only the declared file-session requests: no programming mode, no image read or write
+    for name in ('list', 'export_0', 'export_1', 'export_2'):
+        for e in json.loads(files['toypacket/files/%s/01-files.json' % name])['events']:
+            if 'send' in e:
+                assert 0x5501 <= int(e['send'][6:10], 16) <= 0x5506
+
+
 def test_the_committed_files_are_what_the_generator_makes(files):
     for rel, data in files.items():
         assert (ROOT / 'conformance' / rel).read_bytes() == data, rel

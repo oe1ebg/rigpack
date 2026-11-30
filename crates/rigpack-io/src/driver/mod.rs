@@ -130,6 +130,12 @@
 //! opened. A diagnostic read needs an existing backup folder and saves the region bytes there as a diagnostic blob
 //! under the backup-file rules, never as an image backup; a record read needs no folder and saves nothing.
 //!
+//! [`Driver::files`] and [`Driver::files_packets`] run the read-only file session of a radio ([`files`], schema
+//! 0.3.23, P42): a [`FileRequest`] lists the files or exports one into a folder the caller names, on one read-path
+//! session named `files`. A delete or a write is refused with `file-change-refused` before anything is checked or
+//! opened. A pack without a `file_session` is `read-not-declared`, and a missing export folder `export-dir-missing`,
+//! before anything is opened. An exported file is stored under its name with the store rules of a backup file.
+//!
 //! [`Driver::identify`] and [`Driver::identify_packets`] read which radio answers ([`identify`], ADR 0023): the pack's
 //! identify machine on one read-path session named `identify`, behind the read-path gate of the empty session (the
 //! gate of the rate search's probe). The id, the packet receive size, the machine and the gate are checked before
@@ -173,6 +179,9 @@
 
 mod backup;
 mod exchange;
+mod files;
+#[cfg(test)]
+mod files_tests;
 mod flow;
 pub(crate) mod identify;
 pub(crate) mod link;
@@ -219,6 +228,7 @@ use rigpack_spec::Region;
 
 use crate::error::DriverError;
 use crate::transport::{Opener, PacketOpener};
+pub use files::{refuse_file_change, FileRequest, FileResult};
 use link::{LinkOpener, Streams};
 pub use link::{PacketLink, SessionLink, StreamLink};
 pub use live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
@@ -422,6 +432,9 @@ type BackupState = Option<(Vec<u8>, bool)>;
 /// A machine factory of a pack.
 type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
+/// The export machine of a file and the handle of the exported entry's name.
+type ExportMachine = Result<(Box<dyn Machine>, rigpack_proto::FileName), ProtoError>;
+
 /// The functions of a pack type, so the logic is not generic.
 #[derive(Clone, Copy)]
 pub(crate) struct PackFns {
@@ -443,6 +456,12 @@ pub(crate) struct PackFns {
     pub(crate) diagnostic_decl: fn() -> Option<rigpack_proto::DiagnosticDecl>,
     /// The pack's record read declaration ([`DriverPack::record_decl`]): `None` without one.
     pub(crate) record_decl: fn() -> Option<rigpack_proto::RecordDecl>,
+    /// The machine of the file list ([`DriverPack::files_list_machine`], P42).
+    pub(crate) files_list: fn() -> MachineResult,
+    /// The machine of the export of a file by index and its name handle ([`DriverPack::files_export_machine`], P42).
+    pub(crate) files_export: fn(usize) -> ExportMachine,
+    /// The pack's file session declaration ([`DriverPack::file_decl`]): `None` without one.
+    pub(crate) file_decl: fn() -> Option<rigpack_proto::FileDecl>,
     /// The identity of a grown image: its size is the image's length.
     pub(crate) grown_identity: fn(&[u8]) -> Option<Identity>,
     pub(crate) write: fn(&Identity, ApprovedImage) -> MachineResult,
@@ -617,6 +636,9 @@ impl<P: DriverPack + 'static> Driver<P> {
             record: P::record_machine,
             diagnostic_decl: P::diagnostic_decl,
             record_decl: P::record_decl,
+            files_list: P::files_list_machine,
+            files_export: P::files_export_machine,
+            file_decl: P::file_decl,
             grown_identity: P::grown_identity,
             write: P::write_machine,
             regions: P::regions,
@@ -835,6 +857,34 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<crate::report::RecordBytes, DriverError> {
         side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
+    }
+
+    /// Run the file request `request` on a radio of `identity` over stream transports (schema 0.3.23, P42; [`files`]):
+    /// list the files, or export one by index into the folder the request names. The session is read-only: a delete
+    /// or a write is `file-change-refused` before anything is checked or opened. A pack without a file session is
+    /// `read-not-declared` and a missing export folder `export-dir-missing`, both before anything is opened. One
+    /// read-path session named `files` runs the pack's machine; nothing is retried or reopened. The [`DriverOptions`]
+    /// do not affect it.
+    pub fn files(
+        &self,
+        identity: &Identity,
+        request: &FileRequest,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<FileResult, DriverError> {
+        files::run(&Self::fns(), identity, request, &mut Streams(opener), clock)
+    }
+
+    /// [`Driver::files`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's USB
+    /// settings. A delete or a write is refused before that size is looked up.
+    pub fn files_packets(
+        &self,
+        identity: &Identity,
+        request: &FileRequest,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<FileResult, DriverError> {
+        files::run_packets(&Self::fns(), identity, request, opener, clock)
     }
 
     /// Read the live items `keys` of a radio of `identity` over stream transports, on one read-path session with the

@@ -57,9 +57,10 @@ pub mod wire_log;
 
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
-    pack_gate, run_session, save_backup, Clock, Driver, DriverOptions, DryRunPlan, Interrupt,
-    PacketLink, PlannedSession, RateFound, ReadImage, Report, SavedBackup, SessionEnd, SessionLink,
-    SessionPath, StreamLink, SystemClock, Unchanged, Written,
+    pack_gate, refuse_file_change, run_session, save_backup, Clock, Driver, DriverOptions,
+    DryRunPlan, FileRequest, FileResult, Interrupt, PacketLink, PlannedSession, RateFound,
+    ReadImage, Report, SavedBackup, SessionEnd, SessionLink, SessionPath, StreamLink, SystemClock,
+    Unchanged, Written,
 };
 pub use error::{DriverError, IoError, RestoreError, RestoreStep, Result};
 pub use fake::{
@@ -70,8 +71,8 @@ pub use hex::HexError;
 pub use packet_stream::PacketStream;
 pub use pcapng::PcapngRead;
 pub use report::{
-    diagnostic_json, record_json, DiagnosticBlob, RecordBytes, RestartWait, RestoreDone,
-    RestorePlan, RestoreReport,
+    diagnostic_json, file_export_json, files_json, record_json, DiagnosticBlob, FileExport,
+    FileItem, FileList, RecordBytes, RestartWait, RestoreDone, RestorePlan, RestoreReport,
 };
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};

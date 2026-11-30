@@ -187,6 +187,30 @@ pub trait DriverPack: GatePack {
         })
     }
 
+    /// The machine of the file list (schema 0.3.23, P42): it ends with `Done(Outcome::Values(..))`, one item per entry.
+    /// The default is a pack error: the pack has no file session.
+    fn files_list_machine() -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "file_session".to_string(),
+            message: "the pack has no file session".to_string(),
+        })
+    }
+
+    /// The machine of the export of the file `index` (schema 0.3.23, P42): it ends with `Done(Outcome::Image)` of the
+    /// file bytes, and sets the returned name handle to the entry's name when it accepts the entry answer. The default
+    /// is a pack error: the pack has no file session.
+    fn files_export_machine(_index: usize) -> Result<(Box<dyn Machine>, crate::FileName)> {
+        Err(ProtoError::Spec {
+            step: "file_session".to_string(),
+            message: "the pack has no file session".to_string(),
+        })
+    }
+
+    /// The file session declaration of the pack: `None` when it declares none.
+    fn file_decl() -> Option<crate::FileDecl> {
+        None
+    }
+
     /// The declared diagnostic regions, record ids and sub-selectors of the pack, for the driver's check before
     /// anything is opened: `None` when the pack declares no such read.
     fn diagnostic_decl() -> Option<crate::DiagnosticDecl> {
