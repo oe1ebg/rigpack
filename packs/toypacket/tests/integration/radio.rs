@@ -19,7 +19,8 @@ use rigpack_io::{
 use rigpack_pack_toypacket::driver::worst_case_stream;
 use rigpack_pack_toypacket::proto::{
     announce_message, cmd, diagnostic_read, message, mode, protocol, read_entries, read_fixed,
-    read_image, read_sized, record_read, write_image, IMAGE_LENGTH, PASSWORD, TRANSFER_LENGTH,
+    read_image, read_sized, record_read, request_framing, write_image, write_padded, IMAGE_LENGTH,
+    PASSWORD, TRANSFER_LENGTH,
 };
 use rigpack_pack_toypacket::seal::compress;
 use rigpack_pack_toypacket::TpGate;
@@ -841,6 +842,65 @@ fn a_request_outside_the_image_is_served_as_no_data_frame() {
     assert_eq!(served.len(), 1);
     assert!(served[0].frame.is_empty());
     assert_eq!(left, vec![Vec::<u8>::new()], "only the empty serve is left");
+}
+
+// ---------------------------------------------------------------------------------------------- the padded write
+
+/// The recorded padded write of `conformance/toypacket/padded_write/` (schema 0.3.22, P38) against the padded machine of
+/// the pack: it sends the recorded frames in the recorded order, every stream block as a frame of the padded request
+/// framing that passes the strict check, and every frame is admitted on the write path by the entry of its kind, the
+/// padded blocks by `wr_block_padded`.
+#[test]
+fn the_padded_write_sends_the_recorded_frames_and_the_gate_admits_each_on_its_entry() {
+    let dir = conformance().join("toypacket/padded_write/success");
+    let write_doc = json_file(&dir.join("02-write.json"));
+    let backup = image_at("padded_write/radio_pd_normal.tpimg");
+    let image = image_at("padded_write/radio_pd_edit.tpimg");
+    let g = session_gate(
+        GatePath::Write,
+        &[],
+        Some("TP1A"),
+        Some(compress(&image).len() as u64),
+    )
+    .unwrap();
+    let mut m = write_padded(approve(&backup, image).unwrap()).unwrap();
+    let mut queue: VecDeque<Vec<u8>> = VecDeque::new();
+    let take = |actions: Vec<Action>, queue: &mut VecDeque<Vec<u8>>| {
+        for a in actions {
+            if let Action::Send(f) = a {
+                queue.push_back(f);
+            }
+        }
+    };
+    take(m.start(0), &mut queue);
+    let framing = request_framing();
+    let (mut padded, mut plain) = (0, 0);
+    for e in write_doc["events"].as_array().unwrap() {
+        if let Some(h) = e.get("send").and_then(Value::as_str) {
+            let want = unhex(h);
+            let got = queue.pop_front().expect("the machine sends a frame");
+            assert_eq!(got, want, "the frame the recording sends");
+            let admitted = g.check(&got).unwrap_or_else(|r| panic!("{h}: {r}"));
+            if got.len() == framing.size() {
+                let valid = framing.strict_valid(&got).expect("a strict padded frame");
+                assert_eq!(valid[3..5], cmd::WRITE.to_be_bytes());
+                assert_eq!(admitted.entry(), "wr_block_padded");
+                assert_eq!(
+                    admitted.bytes(),
+                    &got[..],
+                    "the whole padded frame is gated"
+                );
+                padded += 1;
+            } else {
+                assert_ne!(admitted.entry(), "wr_block_padded");
+                plain += 1;
+            }
+        } else if let Some(h) = e.get("recv").and_then(Value::as_str) {
+            take(m.feed(&unhex(h), 1), &mut queue);
+        }
+    }
+    assert!(queue.is_empty(), "no frame beyond the recording");
+    assert!(padded > 0 && plain == 7, "{padded} padded, {plain} plain");
 }
 
 /// The scenarios of a folder of `conformance/toypacket/` (one document per scenario folder, `01-<session>.json`).

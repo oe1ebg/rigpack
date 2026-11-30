@@ -182,7 +182,7 @@ pub struct RecordBytes {
     pub sha256: String,
 }
 
-/// One entry of a radio's file list (schema 0.3.22, P42).
+/// One entry of a radio's file list (schema 0.3.23, P42).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileItem {
     /// The index in the list.
@@ -193,7 +193,7 @@ pub struct FileItem {
     pub size: usize,
 }
 
-/// The result of a file list (schema 0.3.22, P42): nothing is saved.
+/// The result of a file list (schema 0.3.23, P42): nothing is saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileList {
     /// The identity the session expected.
@@ -202,7 +202,7 @@ pub struct FileList {
     pub entries: Vec<FileItem>,
 }
 
-/// The result of a file export (schema 0.3.22, P42): the file is stored in the output folder under its name.
+/// The result of a file export (schema 0.3.23, P42): the file is stored in the output folder under its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileExport {
     /// The identity the session expected.

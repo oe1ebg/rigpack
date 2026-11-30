@@ -973,6 +973,7 @@ def build_fixtures():
     files.update(radio_files())
     files.update(driver_files())
     files.update(request_write_files())
+    files.update(padded_write_files())
     files.update(diagnostic_files())
     files.update(record_files())
     files.update(files_files())
@@ -1946,6 +1947,55 @@ def request_write_files():
     return files
 
 
+# ---- the padded write (schema 0.3.22, P38): conformance/toypacket/padded_write/<scenario>/NN-<session>.json
+# The model TP1A with the made-up firmware PD-1.0 writes its stream blocks in the padded request framing
+# packet_request_fixed_padded of packs/toypacket/spec/protocol.json: the valid bytes are the whole packet of the block
+# (its own checksum included), followed by padding up to the frame size and a sum8 over every byte before it. Every other
+# frame of the write is a plain packet, and the radio answers every frame with a plain packet.
+PD_FIRMWARE = b'PD-1.0'.ljust(8, b' ')
+
+
+def request_framing():
+    """The made-up padded request framing, read from the dictionary of the pack (the one place that holds it)."""
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    framing = {f['key']: f for f in proto['framings']}['packet_request_fixed_padded']
+    assert framing['kind'] == 'fixed_padded' and framing['checksum'] == {'kind': 'sum8', 'start': 0,
+                                                                           'coverage': 'padded'}
+    assert (framing['length_offset'], framing['length_width'], framing['byte_order'], framing['adjust']) == (
+        1, 2, 'be', 4)
+    return framing
+
+
+def padded_request(packet):
+    """The padded frame of a request packet: the packet, the pad byte up to the last byte, the sum8 of the rest."""
+    framing = request_framing()
+    size, pad = framing['size'], bytes.fromhex(framing['pad_byte'])
+    assert len(packet) <= size - 1
+    frame = bytes(packet) + pad * (size - 1 - len(packet))
+    return frame + bytes([sum(frame) & 0xFF])
+
+
+def padded_images():
+    """(normal, edited): the radio's image before and after the padded write, both with the firmware PD-1.0."""
+    normal, edited, _, _ = radio_images()
+    return edit(normal, 8, PD_FIRMWARE), edit(edited, 8, PD_FIRMWARE)
+
+
+def d_padded_write(radio, new):
+    """The write session: like d_write, but every stream block goes out padded."""
+    rec = Recorder()
+    read_events(rec, radio)
+    stream = compress(new)
+    rec.send(announce_request(len(stream), len(new)))
+    rec.recv(answer(ANNOUNCE))
+    for a, chunk in stream_blocks(stream):
+        rec.send(padded_request(message(WRITE, NORMAL, a, len(chunk), chunk)))
+        rec.recv(answer(WRITE, struct.pack('>HH', a, len(chunk))))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
 # ---- the diagnostic region read (schema 0.3.20, P40): conformance/toypacket/diagnostic/<scenario>/01-diagnostic.json
 # A mode of its own: enter it, ask for the size of a numbered region, read the region in chunks of 32 bytes, leave. The
 # blob is saved by the driver apart from image backups. Region 1 has 100 bytes, region 2 has 40 (both made up); the
@@ -1981,6 +2031,35 @@ def d_diagnostic(region, reported=None):
     rec.send(message(LEAVE, NORMAL))
     rec.recv(answer(LEAVE))
     return rec
+
+
+def padded_write_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the padded write scenario."""
+    normal, edited = padded_images()
+    f_edit = 'toypacket/padded_write/radio_pd_edit.tpimg'
+    n_blocks = len(stream_blocks(compress(edited)))
+    text = ('A live padded write of radio_pd_edit to a radio that holds radio_pd_normal (TP1A, firmware PD-1.0): the %d '
+            'stream blocks go out as 80-byte padded frames, every other frame as a plain packet, then the read-back is '
+            'equal.' % n_blocks)
+    sessions = [('backup', 'read', d_read(normal)), ('write', 'write', d_padded_write(normal, edited)),
+                ('read-back', 'read', d_read(edited))]
+    out = {}
+    for i, (session, path, rec) in enumerate(sessions, 1):
+        out['success/%02d-%s.json' % (i, session)] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+            'events': rec.events,
+            'driver': {'scenario': 'success', 'session': session, 'path': path, 'image': f_edit, 'expect': 'ok',
+                       'corrupt_at': None}}
+    return out
+
+
+def padded_write_files():
+    files = {'toypacket/padded_write/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in padded_write_fixtures().items()}
+    normal, edited = padded_images()
+    files['toypacket/padded_write/radio_pd_normal.tpimg'] = normal
+    files['toypacket/padded_write/radio_pd_edit.tpimg'] = edited
+    return files
 
 
 def diagnostic_fixtures():
@@ -2054,7 +2133,7 @@ def record_files():
             for k, v in record_fixtures().items()}
 
 
-# ---- the file-management session (schema 0.3.22, P42): conformance/toypacket/files/<scenario>/01-files.json
+# ---- the file-management session (schema 0.3.23, P42): conformance/toypacket/files/<scenario>/01-files.json
 # A read-only session: open it in the read mode, ask for the number of files, ask for each entry (name and size), select a
 # file by name, read it in chunks of 32 bytes addressed by chunk index, close. The three files are made up: 100, 64 and 0
 # bytes. A delete or a write is refused by the driver before anything is opened (no event).

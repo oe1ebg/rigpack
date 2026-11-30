@@ -1,4 +1,4 @@
-//! The read-only file-management session (schema 0.3.22, capability P42): list the files of a radio and read one.
+//! The read-only file-management session (schema 0.3.23, capability P42): list the files of a radio and read one.
 //!
 //! * [`FileDecl`] is the `file_session` object of `protocol.json`: the open, count, entry, optional select, chunk and
 //!   close steps, the chunk size and addressing, and the limits of the radio's answers. It has no field for a write,
@@ -83,7 +83,7 @@ pub(crate) fn check(v: &Value, steps: &[StepDef]) -> Result<Option<FileDecl>> {
     };
     if crate::link::version_of(v).is_some_and(|x| x < SINCE) {
         return Err(bad(
-            "file_session needs a schema_version of 0.3.22 or above".to_string(),
+            "file_session needs a schema_version of 0.3.23 or above".to_string(),
         ));
     }
     let d: FileDecl = serde_json::from_value(raw.clone()).map_err(|e| bad(e.to_string()))?;

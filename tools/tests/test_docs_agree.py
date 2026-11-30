@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 8
+PLANNED_COUNT = 7
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -161,7 +161,7 @@ def test_capability_shape_check_catches_damage():
         cells[3] = 'R99'
         copy[f3] = ' | '.join(cells)
 
-    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P38 |'))
+    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P39 |'))
     p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
 
     def planned_to_covered(copy):
@@ -683,7 +683,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P40', 'P41', 'P42', 'P46', 'P47', 'P50', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P42', 'P46', 'P47', 'P50', 'P51']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():
@@ -731,3 +731,36 @@ def test_capability_row_p50_is_covered_and_names_tests_in_both_tiers():
                 'products/testkit/py/tests/integration/test_conformance_capture.py',
                 'products/testkit/py/tests/unit/test_capture.py'):
         assert (ROOT / rel).is_file(), rel
+
+
+def test_capability_row_p38_is_covered_and_names_tests_of_both_packages_in_both_tiers():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P38 |'))
+    assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('tests::fixed_padded', 'tests::padded_gate', 'radio_tests::padded_write', 'test_protocol_gate.py',
+                 'conformance/toyclone/gate/corpus.json', 'conformance/toypacket/padded_write/', 'tests/integration/radio.rs',
+                 'rigpack-proto', 'rigpack-pack-toypacket'):
+        assert name in row, name
+
+
+def test_the_adr_index_records_approval_a_of_adr_0033_with_its_date():
+    row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [0033]('))
+    assert 'approval (a) given on 2026-11-30' in row
+    assert row.startswith('| [0033](%s) | Capability rows from the 1.0 oracle check | accepted (owner, 2026-11-29)' % ADR33)
+    assert row.endswith('| 2026-11-28 |')
+
+
+def test_safety_states_the_padded_request_rule_of_invariant_1():
+    inv1 = norm(next(line for line in read('docs/SAFETY.md').splitlines() if line.startswith('1. ')))
+    for sentence in (
+            'an allow entry that names a compile-time `request_framing` admits only a frame of exactly that framing\'s size, '
+            'whose length field gives a valid length inside the frame, whose every byte from the valid length up to the '
+            'checksum is the declared pad byte, and whose last byte is the sum8 of the declared coverage',
+            'its match, opt-in, targets, session bounds and refinement then decide on the valid bytes exactly as they '
+            'decide an unpadded frame, and any mismatch means the entry does not match',
+            'Such an entry never admits an unpadded frame, and an entry without `request_framing` sees the whole frame as before',
+            'Deny entries are checked against the whole frame and against the valid bytes, so padding can neither carry nor '
+            'hide a command',
+            'The gated frame is the whole padded frame'):
+        assert sentence in inv1, sentence
+    inv10 = norm(next(line for line in read('docs/SAFETY.md').splitlines() if line.startswith('10. **Differential')))
+    assert 'the corpus holds padded cases of the padded request form' in inv10

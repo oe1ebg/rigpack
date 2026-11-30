@@ -17,6 +17,8 @@
 //! * A fixed padded read (schema 0.3.18, P38): [`FakeRadio::with_fixed_answers`] makes it answer each block read in the
 //!   fixed padded framing, per block with a checksum over the padding, over the valid bytes only, or over neither.
 //!
+//! * A padded write (schema 0.3.22, P38): [`FakeRadio::with_padded_writes`] makes it take stream blocks only in the
+//!   padded request framing; an unpadded block, or a padded one that fails the strict check, is refused.
 //! * A diagnostic mode (schema 0.3.20, P40): `diag enter` opens it, `diag size` and `diag read` answer for the numbered
 //!   regions of [`diagnostic_blob`], and `leave` closes it. [`FakeRadio::with_diagnostic_size`] makes the radio report
 //!   another size for a region. A record is a table entry of the image, read by `read entry`.
@@ -28,8 +30,8 @@ use std::collections::VecDeque;
 
 use crate::image::read_layout;
 use crate::proto::{
-    answer, checksum, cmd, fixed_answer, message, mode, CLASS_MAINTENANCE, CLASS_NORMAL, PASSWORD,
-    SELECTOR, STATUS_NAK, STATUS_OK, SYNC,
+    answer, checksum, cmd, fixed_answer, message, mode, request_framing, CLASS_MAINTENANCE,
+    CLASS_NORMAL, PASSWORD, SELECTOR, STATUS_NAK, STATUS_OK, SYNC,
 };
 use crate::seal::decompress;
 use crate::tp_spec;
@@ -111,13 +113,15 @@ pub struct FakeRadio {
     fixed: Option<Vec<FixedStyle>>,
     /// How many block reads the radio has answered.
     reads: usize,
+    /// Whether the radio takes stream blocks only in the padded request framing (schema 0.3.22, P38).
+    padded_writes: bool,
     /// Whether the radio is in its diagnostic mode.
     diag: bool,
     /// The size the radio reports for a region instead of its own.
     diag_size: Option<(u8, u16)>,
     /// Whether the radio serves a record read outside the programming mode.
     open_records: bool,
-    /// Whether the file session is open (schema 0.3.22).
+    /// Whether the file session is open (schema 0.3.23).
     files: bool,
     /// The selected file.
     file_sel: Option<usize>,
@@ -127,7 +131,7 @@ pub struct FakeRadio {
     file_short: bool,
 }
 
-/// The made-up files of the fake radio: name and size (schema 0.3.22, P42).
+/// The made-up files of the fake radio: name and size (schema 0.3.23, P42).
 pub const FILES: [(&str, usize); 3] = [("alpha.dat", 100), ("beta.dat", 64), ("gamma.dat", 0)];
 
 /// The content of the made-up file `index`.
@@ -196,6 +200,7 @@ impl FakeRadio {
             asked_end: false,
             fixed: None,
             reads: 0,
+            padded_writes: false,
             diag: false,
             diag_size: None,
             open_records: false,
@@ -204,6 +209,14 @@ impl FakeRadio {
             file_select: None,
             file_short: false,
         }
+    }
+
+    /// The same radio taking every stream block only in the padded request framing (schema 0.3.22, P38): a block
+    /// that is not a frame of exactly the framing's size with a valid length, pure padding and the declared sum8 is
+    /// refused; an accepted one is handled by its valid bytes (the whole packet).
+    pub fn with_padded_writes(mut self) -> FakeRadio {
+        self.padded_writes = true;
+        self
     }
 
     /// The same radio answering every block read in the fixed padded framing (schema 0.3.18, P38): block `i` in the
@@ -359,6 +372,18 @@ impl FakeRadio {
     }
 
     fn respond(&mut self, packet: &[u8]) -> Option<(u16, Vec<u8>)> {
+        let valid;
+        let packet = if self.padded_writes && packet.get(3..5) == Some(&cmd::WRITE.to_be_bytes()) {
+            match request_framing().strict_valid(packet) {
+                Some(v) => {
+                    valid = v.to_vec();
+                    &valid[..]
+                }
+                None => return Self::nak(cmd::WRITE),
+            }
+        } else {
+            packet
+        };
         let n = packet.len();
         if n < 11 || packet[0] != SYNC || word(&packet[1..3]) + 4 != n {
             return None;
@@ -423,7 +448,7 @@ impl FakeRadio {
                     None => Self::nak(command),
                 };
             }
-            // the file session of schema 0.3.22 (P42) needs no programming mode; it is read only
+            // the file session of schema 0.3.23 (P42) needs no programming mode; it is read only
             cmd::FILE_OPEN if p.len() == 8 && md == mode::FILE_READ => {
                 self.files = true;
                 return ok(&[]);

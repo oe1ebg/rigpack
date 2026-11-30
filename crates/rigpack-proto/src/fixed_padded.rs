@@ -249,6 +249,19 @@ impl FixedPadded {
         })
     }
 
+    /// The strict check of a request frame (schema 0.3.22, P38): the valid bytes of `frame` when it has exactly the
+    /// size of the framing, a length field that gives a valid length inside the frame, only the pad byte from the valid
+    /// length up to the checksum, and the sum8 of the declared coverage (never the other one) as its last byte.
+    /// Anything else gives `None`. [`FixedPadded::parse`] is the lenient check of an answer.
+    pub fn strict_valid<'a>(&self, frame: &'a [u8]) -> Option<&'a [u8]> {
+        let checked = self.check(frame).ok()?;
+        let valid = checked.valid.len();
+        let pad = frame[valid..self.d.size - 1]
+            .iter()
+            .all(|&b| b == self.d.pad_byte);
+        (checked.variant == self.d.checksum.coverage && pad).then(|| &frame[..valid])
+    }
+
     /// Parse one frame: the valid bytes and the coverage that verified (the declared one when both do).
     pub fn parse(&self, frame: &[u8]) -> Result<PaddedFrame> {
         self.check(frame).map_err(|f| match f {

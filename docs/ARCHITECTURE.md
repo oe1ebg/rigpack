@@ -99,7 +99,7 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   record read saves nothing; the read mode `prepared` takes the image size from the prepare answer. The CLI has
   `read-diagnostic` and `read-record`, the MCP read-only tier `radio_read_diagnostic` and `radio_read_record`, Python
   `read_diagnostic` and `read_record`; wasm and JS only know the mode name `prepared`.
-- The read-only file session (P42): `file_session` (schema 0.3.22) declares open, count, entry, optional select, chunk and
+- The read-only file session (P42): `file_session` (schema 0.3.23) declares open, count, entry, optional select, chunk and
   close steps; `FileSession` in `rigpack-proto` lists the entries or exports one in chunks, with pack hooks. The driver
   (`Driver::files`, `driver/files.rs`) runs it as a side read on the one session core behind the read-path gate and
   stores an export in the caller's folder under the entry's name; a delete or a write is refused with
@@ -114,6 +114,12 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   checks the row's interface and its bulk OUT, bulk IN and observed IN endpoints; any difference is the same error. On a
   composite device only the row's interface is claimed, an OS driver on another interface is left alone, and a reset
   (which resets every interface) is refused.
+- Padded requests (P38, schema 0.3.22): an allow entry of the gate may name `request_framing`, the key of a `fixed_padded`
+  framing of the pack. The entry then admits only a frame of that framing's size with a valid length, pure pad bytes up
+  to the checksum and the sum8 of the declared coverage; its match, opt-in, targets, bounds and refinement decide on the
+  valid bytes, and deny entries are checked against the whole frame and the valid bytes. The gated frame is the whole
+  padded frame. The member comes only from the compiled-in protocol; the Rust gate loader and the Python twin refuse the
+  same bad uses, and the driver does not change.
 - A small internal backend trait carries every device call. `nusb_backend.rs` is the only file that forwards to `nusb`
   (excluded from the coverage floor); `fake.rs` serves the tests and the integration tier.
 

@@ -655,7 +655,7 @@ impl Protocol {
         self.record.as_ref()
     }
 
-    /// The file session declaration (schema 0.3.22, P42), when the spec has one.
+    /// The file session declaration (schema 0.3.23, P42), when the spec has one.
     pub fn file_session(&self) -> Option<&crate::file_session::FileDecl> {
         self.files.as_ref()
     }

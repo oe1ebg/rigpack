@@ -522,14 +522,14 @@ record read, so the request frames are the ones the existing read-allowlist entr
 allowlist entry. A record read of a record that holds a private entry is refused. toypacket declares a made-up list over three
 table entries with a made-up serial and owner as private entries.
 
-### The read-only file session (schema 0.3.22, ADR 0033, P42)
+### The read-only file session (schema 0.3.23, ADR 0033, P42)
 
-`protocol.schema.json` 0.3.22 adds the optional `file_session` object: a read-only file-management session of a radio.
+`protocol.schema.json` 0.3.23 adds the optional `file_session` object: a read-only file-management session of a radio.
 It names six steps of the protocol (`open_step`, `count_step`, `entry_step`, an optional `select_step`, `chunk_step` and
 `close_step`; all different), the `chunk_size` and the `chunk_address` (`index`: the chunk number, or `offset`: the byte
 offset), and the limits of the radio's answers (`max_entries`, `max_name_length`, `max_file_size`; none of them 0), with
 `evidence`, `source` and an optional `doc`. It has no field for a write, a delete or an upload, and a schema version below
-0.3.22 refuses it (region `file_session`). The machine (`FileSession`) opens the session, reads the count (above
+0.3.23 refuses it (region `file_session`). The machine (`FileSession`) opens the session, reads the count (above
 `max_entries` fails at the count step), lists the entries (an answer for another index, an empty or too long name, or a
 size above `max_file_size` fails at the entry step), or exports one entry by its index in chunks (select by name when the
 pack declares a select step, the selected size must equal the listed size; a chunk of the wrong address or length fails at
@@ -1433,8 +1433,7 @@ the stream framer `FixedPaddedFramer`, the stream offset of the frame's first by
 them. A machine step with this framing ends its run with the reason `checksum` on the first and keeps the existing
 reason for the second. The largest answer for the timing rules is `size`. Both variants are frames of the declared size
 on the wire; they differ only in what the checksum covers. A shorter unpadded form on the wire is not built. The padded
-request form, which the gate would have to admit, is left to WP13 (it needs the owner's approval); the gate, the write
-policy and the driver do not change.
+request form, which the gate admits, is the second part of P38 (schema 0.3.22, the next section).
 
 toypacket declares one made-up fixed padded framing (`[?]`): `packet_answer_fixed_padded` (80 bytes, the length field
 of the packet envelope with `adjust` 3, pad byte `5a`, a `padded` sum8), the step `read_block_fixed` and the sequence
@@ -1443,6 +1442,38 @@ entry admits. `read_fixed()` checks each answer through the rigpack-proto parse 
 radio answers in the fixed framing with `with_fixed_answers` (per block: padded, unpadded or neither). The recorded
 sequences `read_fixed` (answers in both variants) and `error_fixed_checksum` are made by `tools/make_fixtures.py`, which
 reads the framing constants from the dictionary of the pack.
+
+### Padded requests in the gate (schema 0.3.22, capability P38, ADR 0033 WP13, approval (a))
+
+`protocol.schema.json` 0.3.22 is an additive step of 0.3.21: every 0.3.x dictionary stays valid. It adds one optional
+string member to a gate entry, `request_framing`: the key of a `fixed_padded` entry of the pack's `framings`. An allow
+entry (a `read_allowlist` or a `write_set` entry) that names it admits only the padded form of a request. It matches a
+frame only when all of these hold: the frame has exactly the framing's `size`; the length field gives a valid length
+inside the frame; every byte from the valid length up to the checksum is the `pad_byte`; the last byte is the sum8 of the
+declared `coverage` (the other coverage is refused, unlike the lenient check of an answer). The entry's `match`, `opt_in`,
+`targets`, session bounds and `refinement` then decide on the valid bytes exactly as they decide an unpadded frame; any
+mismatch means the entry does not match. Such an entry never admits the unpadded valid bytes, an entry without
+`request_framing` sees the whole frame as before, and the frame that reaches the transport is the whole padded frame.
+Deny entries are checked against the whole frame and against the valid bytes of every frame that passes the check of a
+framing that an allow entry names, so padding can neither carry nor hide a command. A pack none of whose entries names a
+`request_framing` decides every frame as before.
+
+The Rust loader refuses, naming the entry id: `request_framing` in a file whose `schema_version` is below 0.3.22; a key
+that names no declared framing; a framing that is not of kind `fixed_padded`; and `request_framing` on a deny entry. The
+Python twin `tools/protocol_gate.py` refuses the same rule sets with the same messages and decides the same way.
+Nothing at run time takes a framing, a pad byte or a `request_framing`: the member is read only from the compiled-in
+protocol.
+
+toyclone declares made-up data (`[?]`): the framing `tc_padded_request` (32 bytes, pad byte `a5`, a `padded` sum8), the
+layouts `tc_pad_cmd` and `tc_pad_data`, the entries `rd_padded` and `wr_padded` (the write one with the `image_length`
+bound) and the deny entry `dn_padded_tail`. The padded cases are appended to the gate corpus after every other case.
+toypacket declares the framing `packet_request_fixed_padded` (80 bytes; the valid bytes are a whole packet including its
+own checksum), the entry `wr_block_padded` (the match and the targets of `wr_block` plus `request_framing`) and the
+sequence `tp_write_padded`. The pack's own `DriverPack` selects `write_padded` for the model `TP1A` with the made-up
+firmware `PD-1.0`; every other identity keeps `write_image`, and no schema construct declares which identity writes
+padded. Only the stream blocks go out padded. The fake radio of that firmware (`with_padded_writes`) takes a stream block
+only in a frame that passes the strict check (`FixedPadded::strict_valid`) and refuses an unpadded one. The recorded
+session is `conformance/toypacket/padded_write/`.
 
 ### Restore declarations (schema 0.3.17, capability P31)
 
