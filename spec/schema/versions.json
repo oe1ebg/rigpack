@@ -27,7 +27,7 @@
     },
     "cli_results.schema.json": {
       "version": "0.1.6",
-      "sha256": "fe356037e1d34a464d5d438953f8f37be56211adbab8dd7969ba34b241e75b74"
+      "sha256": "559579392db3839d8068b4bbd36caf87cbcb60be476b31c8e93b38208dcc69d5"
     },
     "common.schema.json": {
       "version": "0.1.1",
@@ -91,7 +91,7 @@
     },
     "mcp_results.schema.json": {
       "version": "0.1.8",
-      "sha256": "4eacc1fdbd6362f2a032a847a8c3443b724c5cd51cdf19c5f2032729f9e8aaa8"
+      "sha256": "d7011fc6f605437fcecf4a609361a5b55e5263fe901cfd07a929d6d41c3d52a0"
     },
     "normalisation.schema.json": {
       "version": "0.1.0",

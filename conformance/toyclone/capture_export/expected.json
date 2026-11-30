@@ -1,0 +1,9 @@
+{
+ "complete_events_of_cut": 15,
+ "cut_length": 1702,
+ "cut_offset": 1676,
+ "description": "The made-up toyclone session of session.transcript.json as pcapng, and the same session as a wire log cut off inside the packet block of event `complete_events_of_cut` (counted from 0).",
+ "event_count": 31,
+ "full_length": 3408,
+ "kind": "stream"
+}

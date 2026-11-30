@@ -14,7 +14,7 @@ PY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
-RADIO = {"ports", "read", "read_diagnostic", "read_record", "write", "restore", "identify"}
+RADIO = {"ports", "read", "read_diagnostic", "read_record", "write", "restore", "identify", "capture_export", "capture_import"}
 LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings", "channel_lists"}
 
 

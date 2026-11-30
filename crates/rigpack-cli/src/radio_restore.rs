@@ -80,6 +80,9 @@ fn restore_run(
     if let Some(c) = v.one("capture") {
         overwrite_ok(call, c, v.flag("force-capture"), "--force-capture")?;
     }
+    if let Some(c) = v.one("wire-log") {
+        overwrite_ok(call, c, v.flag("force-capture"), "--force-capture")?;
+    }
     let sources = if live {
         let host = v.one("host-name").map(|s| s.as_bytes().to_vec());
         let adapter = match v.one("adapter-address").map(parse_hex).transpose() {
@@ -100,7 +103,8 @@ fn restore_run(
         io,
         v.one("capture"),
         v.flag("progress").then_some((RESTORE_PHASES, size)),
-    );
+    )
+    .wire_log(call, v.one("wire-log"))?;
     let mut opened = openers(call, io, entry, v.one("port"), &watch, !live)?;
     let options = DriverOptions {
         live,

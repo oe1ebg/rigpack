@@ -53,6 +53,7 @@ import zlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import protocol_gate  # noqa: E402  (the reference twin decides the gate corpus)
 import make_fixtures_toypacket  # noqa: E402  (the second synthetic pack: conformance/toypacket/)
+import make_fixtures_pcapng  # noqa: E402  (pcapng export of a toyclone session: conformance/toyclone/capture_export/)
 import make_fixtures_captures  # noqa: E402  (foreign captures of toyclone reads: conformance/toyclone/capture_import/)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -2386,6 +2387,7 @@ def build_fixtures():
     files.update(make_fixtures_toypacket.schema_cases('toyclone', files))
     files.update(convert_fixtures(images, blob))
     files.update(make_fixtures_captures.fixtures(sys.modules[__name__]))
+    files.update(make_fixtures_pcapng.fixtures(files))
     return files
 
 

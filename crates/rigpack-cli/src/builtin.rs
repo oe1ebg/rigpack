@@ -299,6 +299,11 @@ static IDENTIFY: CommandSpec = CommandSpec {
         ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
         ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::option(
+            "wire-log",
+            FILE,
+            "Write the session as a pcapng wire log, one flushed block per event (kept up to a crash)",
+        ),
         ArgSpec::flag("force", "Overwrite an existing capture file"),
     ],
     rest: false,
@@ -331,6 +336,11 @@ static READ: CommandSpec = CommandSpec {
         ),
         ArgSpec::flag("force", "Overwrite an existing image or capture file"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::option(
+            "wire-log",
+            FILE,
+            "Write the session as a pcapng wire log, one flushed block per event (kept up to a crash)",
+        ),
         ArgSpec::flag("progress", "Show the progress on stderr"),
     ],
     rest: false,
@@ -420,6 +430,11 @@ static WRITE: CommandSpec = CommandSpec {
         ),
         ArgSpec::flag("progress", "Show the progress on stderr"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::option(
+            "wire-log",
+            FILE,
+            "Write the session as a pcapng wire log, one flushed block per event (kept up to a crash)",
+        ),
         ArgSpec::flag("force-capture", "Overwrite an existing capture file"),
     ],
     rest: false,
@@ -456,6 +471,11 @@ static RESTORE: CommandSpec = CommandSpec {
         ),
         ArgSpec::flag("progress", "Show the progress on stderr"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
+        ArgSpec::option(
+            "wire-log",
+            FILE,
+            "Write the session as a pcapng wire log, one flushed block per event (kept up to a crash)",
+        ),
         ArgSpec::flag("force-capture", "Overwrite an existing capture file"),
     ],
     rest: false,
@@ -463,9 +483,9 @@ static RESTORE: CommandSpec = CommandSpec {
 
 static CAPTURE: CommandSpec = CommandSpec {
     name: "capture",
-    help: "Work with a capture: `capture decode FILE` lists the host frames of a debug capture with the gate verdicts; `capture import FILE` analyses a foreign capture offline",
+    help: "Work with a capture: `capture decode FILE` lists the host frames of a debug capture with the gate verdicts; `capture import FILE` analyses a foreign capture offline, or turns a pcapng wire log into a recorded session; `capture export FILE --out OUT` writes a recorded session or a capture as pcapng",
     args: &[
-        ArgSpec::positional("action", ValueType::Text, "decode or import"),
+        ArgSpec::positional("action", ValueType::Text, "decode, import or export"),
         ArgSpec::positional("file", FILE, "A debug capture file or a recorded session"),
         ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
         ArgSpec::option(
@@ -483,6 +503,13 @@ static CAPTURE: CommandSpec = CommandSpec {
             FILE,
             "import: the image the read should rebuild (its identity is the one of the replay)",
         ),
+        ArgSpec::option(
+            "out",
+            FILE,
+            "export: the pcapng file to write; import of a pcapng: the recorded session file (default: stdout)",
+        )
+        .short('o'),
+        ArgSpec::flag("force", "Overwrite an existing --out file"),
     ],
     rest: false,
 };

@@ -833,6 +833,18 @@
       "x-group": "radio-write",
       "x-tier": "write"
     },
+    "capture_export": {
+      "description": "The result of the tool `capture_export`: the CLI's `--json` result of the same call. Schema 0.1.7 (P50).",
+      "$ref": "cli_results.schema.json#/$defs/capture_export",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "capture_import": {
+      "description": "The result of the tool `capture_import`: the CLI's `--json` result of the same call. Schema 0.1.7 (P50).",
+      "$ref": "cli_results.schema.json#/$defs/capture_import_result",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
     "lookup_key": {
       "description": "The result of the tool `lookup_key`: the CLI's `--json` result of the same call.",
       "$ref": "cli_results.schema.json#/$defs/lookup",

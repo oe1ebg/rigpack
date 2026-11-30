@@ -1750,3 +1750,96 @@ fn a_failed_restart_names_its_step_and_exits_with_the_code_of_its_error() {
         (Some("restore-restart-timeout"), Some("restart"))
     );
 }
+
+// --- the wire log (P50) -----------------------------------------------------------------------------------------
+
+fn wire_events(d: &Dir, name: &str) -> rigpack_io::PcapngRead {
+    let r = rigpack_io::pcapng::import(&d.get(name)).unwrap();
+    assert_eq!(
+        r.cut_off, None,
+        "a finished run leaves a log that is not cut off"
+    );
+    r
+}
+
+#[test]
+fn an_identify_and_a_read_wire_log_read_to_the_frames_of_the_capture_text() {
+    let d = Dir::new("wire-identify");
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let o = rig.run(&[
+        "identify",
+        "--radio",
+        "toyclone",
+        "--port",
+        "p",
+        "--capture",
+        &d.path("cap"),
+        "--wire-log",
+        &d.path("wire"),
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let cap = parse_capture(&String::from_utf8(d.get("cap")).unwrap(), Kind::Stream).unwrap();
+    assert!(!cap.events.is_empty());
+    assert_eq!(wire_events(&d, "wire").transcript.events, cap.events);
+    // the same run without the log sends the same frames
+    let bare = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let o = bare.run(&["identify", "--radio", "toyclone", "--port", "p"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert_eq!(rig.sent(), bare.sent());
+
+    let rig = Rig::new(transcripts("toyclone", "success")[..1].to_vec(), vec![]);
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let mut args = read_args("toyclone", "TC1A", &d.path("img"), &d.path("bk"));
+    args.extend([
+        "--capture".to_string(),
+        d.path("rcap"),
+        "--wire-log".to_string(),
+        d.path("rwire"),
+    ]);
+    let o = go(&rig, &args);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let cap = parse_capture(&String::from_utf8(d.get("rcap")).unwrap(), Kind::Stream).unwrap();
+    assert_eq!(wire_events(&d, "rwire").transcript.events, cap.events);
+}
+
+#[test]
+fn an_existing_wire_log_is_refused_before_any_open_and_force_overwrites_it() {
+    let d = Dir::new("wire-exists");
+    std::fs::write(d.0.join("wire"), b"keep").unwrap();
+    let rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+    let args = [
+        "identify",
+        "--radio",
+        "toyclone",
+        "--port",
+        "p",
+        "--wire-log",
+        &d.path("wire"),
+    ];
+    let o = rig.run(&args);
+    assert_eq!((o.code, rig.opens()), (1, 0), "{}", o.err);
+    assert!(rig.sent().is_empty());
+    assert_eq!(d.get("wire"), b"keep");
+    let mut forced = args.to_vec();
+    forced.push("--force");
+    assert_eq!(rig.run(&forced).code, 0);
+    assert!(!wire_events(&d, "wire").transcript.events.is_empty());
+    // a write names its own overwrite flag
+    let image = image_of("toyclone", "success");
+    let rig = Rig::none();
+    let o = rig.run(&["write", &image, "--wire-log", &d.path("wire")]);
+    assert_eq!(o.code, 1);
+    assert!(o.err.contains("--force-capture"), "{}", o.err);
+}
+
+#[test]
+fn a_dry_run_write_leaves_a_log_with_no_events() {
+    let d = Dir::new("wire-dry");
+    let rig = Rig::none();
+    let image = image_of("toyclone", "success");
+    let o = rig.run(&["write", &image, "--wire-log", &d.path("wire")]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let r = wire_events(&d, "wire");
+    assert!(r.transcript.events.is_empty());
+    assert_eq!(rig.opens(), 0);
+}

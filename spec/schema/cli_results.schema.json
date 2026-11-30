@@ -3,7 +3,7 @@
   "$id": "https://rigpack.invalid/spec/schema/cli_results.schema.json",
   "title": "The JSON forms of the radio-side CLI results",
   "x-schema-version": "0.1.6",
-  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, the decoded frames of `capture decode` with the pack gate's verdict for each host frame, and the result of `capture import`. The lookup subcommands (`lookup`, `search`, `describe`, `version`, `link`) and the edit subcommands (`channels`, `settings`) print the result values of the binding API (ADR 0031), one definition each. The driver results are in machine_results.schema.json.",
+  "description": "What the radio subcommands of rigpack-cli print with --json that is not a driver result (SPEC R13): one port of `ports`, the decoded frames of `capture decode` with the pack gate's verdict for each host frame, the result of `capture import` (a foreign-capture analysis, or the transcript of a pcapng or wire-log input, P50) and the result of `capture export`. The lookup subcommands (`lookup`, `search`, `describe`, `version`, `link`) and the edit subcommands (`channels`, `settings`) print the result values of the binding API (ADR 0031), one definition each. The driver results are in machine_results.schema.json.",
   "oneOf": [
     {
       "$ref": "#/$defs/ports"
@@ -12,7 +12,10 @@
       "$ref": "#/$defs/capture_decode"
     },
     {
-      "$ref": "#/$defs/capture_import"
+      "$ref": "#/$defs/capture_import_result"
+    },
+    {
+      "$ref": "#/$defs/capture_export"
     },
     {
       "$ref": "#/$defs/restore"
@@ -543,6 +546,101 @@
               }
             }
           }
+        }
+      }
+    },
+    "capture_import_result": {
+      "description": "Schema 0.1.6. `capture import`: the analysis of a foreign capture, or the transcript of a pcapng or wire-log input (detected by content).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/capture_import"
+        },
+        {
+          "$ref": "#/$defs/capture_import_pcapng"
+        }
+      ]
+    },
+    "capture_import_pcapng": {
+      "description": "Schema 0.1.6 (P50). `capture import` of a pcapng or wire-log input: the transcript it holds, written to `--out` (then `output` names the file) or carried here as `transcript` when no output is named. A log that ends inside a block reads up to its last complete block: `cut_off` is true and `cut_offset` is the byte offset where the incomplete block starts. Nothing is sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "kind",
+        "events",
+        "cut_off",
+        "cut_offset",
+        "output"
+      ],
+      "properties": {
+        "format": {
+          "const": "pcapng"
+        },
+        "kind": {
+          "enum": [
+            "stream",
+            "packet"
+          ]
+        },
+        "events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cut_off": {
+          "type": "boolean"
+        },
+        "cut_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transcript": {
+          "type": "object"
+        }
+      }
+    },
+    "capture_export": {
+      "description": "Schema 0.1.6 (P50). The result of `capture export`: a transcript, a debug capture or a pcapng wire log written as pcapng. Nothing is sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "events",
+        "output",
+        "cut_off",
+        "cut_offset"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "stream",
+            "packet"
+          ]
+        },
+        "events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output": {
+          "type": "string"
+        },
+        "cut_off": {
+          "type": "boolean"
+        },
+        "cut_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
         }
       }
     },
