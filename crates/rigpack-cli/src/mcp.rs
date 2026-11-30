@@ -824,6 +824,20 @@ fn new_output(path: &str, force: bool) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// The builder of a scratch directory: mode 0o700 on unix.
+#[cfg(unix)]
+fn scratch_builder() -> std::fs::DirBuilder {
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
+/// The builder of a scratch directory: a plain one where there is no mode.
+#[cfg(not(unix))]
+fn scratch_builder() -> std::fs::DirBuilder {
+    std::fs::DirBuilder::new()
+}
+
 /// A scratch directory that is removed when it goes out of scope.
 pub(crate) struct Scratch(PathBuf);
 
@@ -831,9 +845,7 @@ impl Scratch {
     /// A new, empty directory that only this user can enter (a name that exists already is never reused).
     pub(crate) fn new() -> Result<Scratch, String> {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = scratch_builder();
         for _ in 0..100 {
             let dir = std::env::temp_dir().join(format!(
                 "rigpack-mcp-{}-{}",
