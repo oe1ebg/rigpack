@@ -428,6 +428,32 @@ static READ_RECORD: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static DEVICE_INFO: CommandSpec = CommandSpec {
+    name: "device-info",
+    help: "Read the device-info entries of the radio (private entries are left out unless --include-private)",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::flag(
+            "include-private",
+            "Also show the private entries (they stay placeholder bytes in every capture and wire log)",
+        ),
+        ArgSpec::option(
+            "wire-log",
+            FILE,
+            "Write the session as a pcapng wire log, one flushed block per event (private bytes are placeholders)",
+        ),
+        ArgSpec::flag("force", "Overwrite an existing wire log"),
+    ],
+    rest: false,
+};
+
 static WRITE: CommandSpec = CommandSpec {
     name: "write",
     help: "Write a file to the radio (a dry run unless --live)",
@@ -557,7 +583,7 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 27] = [
+static BUILTINS: [&CommandSpec; 28] = [
     &DETECT,
     &CHECK,
     &INFO,
@@ -581,6 +607,7 @@ static BUILTINS: [&CommandSpec; 27] = [
     &READ_DIAGNOSTIC,
     &READ_RECORD,
     &FILES,
+    &DEVICE_INFO,
     &WRITE,
     &RESTORE,
     &CAPTURE,
@@ -714,6 +741,7 @@ pub(crate) fn run(
         }
         "read-record" => radio_read::read_record(&mut call, io, product.radios),
         "files" => radio_files::files(&mut call, io, product.radios),
+        "device-info" => radio_read::device_info(&mut call, io, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "restore" => radio_restore::restore(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),

@@ -24,7 +24,8 @@ def test_generation_is_deterministic(files):
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/request_write/',
-                                                          'toypacket/diagnostic/', 'toypacket/record/', 'toypacket/edits/',
+                                                          'toypacket/diagnostic/', 'toypacket/record/', 'toypacket/device_info/',
+                                                          'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
                                                       'toypacket/ui_e2e/', 'toypacket/schema/'))
                          for p in files)
@@ -908,3 +909,78 @@ def test_the_diagnostic_and_record_scenarios_hold_the_declared_frames_and_blobs(
     for name in ('undeclared_id', 'undeclared_sub'):
         doc = json.loads(files['toypacket/record/%s/01-record.json' % name])
         assert doc['events'] == [] and doc['driver']['expect'] == 'read-not-declared'
+
+
+# ---- the device-info scenarios (schema 0.3.21, P47)
+
+def device_info_docs(files, scenario):
+    base = 'toypacket/device_info/%s/' % scenario
+    return {p[len(base):]: json.loads(d) for p, d in files.items() if p.startswith(base)}
+
+
+def test_the_device_info_scenarios_are_three_sessions_with_their_expected_output(files):
+    ok = device_info_docs(files, 'ok')
+    assert sorted(ok) == ['01-record.json', '02-record.json', '03-record.json', 'expected.json',
+                          'redacted/01-record.json', 'redacted/02-record.json', 'redacted/03-record.json']
+    decl = tp.device_info_decl()
+    assert [(d['driver']['id'], d['driver']['sub']) for d in
+            (ok['01-record.json'], ok['02-record.json'], ok['03-record.json'])] == tp.device_info_records()
+    for n in ('01', '02', '03'):
+        events = ok['%s-record.json' % n]['events']
+        assert len(events) == 2 and 'send' in events[0] and 'recv' in events[1]
+    exp = ok['expected.json']
+    names = [e['name'] for e in decl['entries']]
+    private = [e['name'] for e in decl['entries'] if e.get('private')]
+    assert len(private) == 2
+    assert [e['name'] for e in exp['with_private']['entries']] == names
+    assert exp['with_private']['left_out'] == []
+    assert [e['name'] for e in exp['without_private']['entries']] == [n for n in names if n not in private]
+    assert exp['without_private']['left_out'] == private
+    assert [e['name'] for e in exp['with_private']['entries'] if e['private']] == private
+    assert {e['type'] for e in exp['with_private']['entries']} == {'text', 'uint', 'bytes'}
+    values = {e['name']: e['value'] for e in exp['with_private']['entries']}
+    assert values['info.model_name'] == 'TPDEVICE' and values['info.revision'] == 258
+    assert values['info.serial'] == 'SN4711' and values['info.owner'] == 'Mx Owl' and values['info.label'] == 'Toy'
+    assert values['info.build'] == 0x00010203 and values['info.tag'] == 'a1b2c3d4'
+    assert 'SN4711' not in json.dumps(exp['without_private']) and 'Mx Owl' not in json.dumps(exp['without_private'])
+
+
+def test_the_expected_redacted_transcripts_hold_the_placeholder_at_exactly_the_private_spans(files):
+    ok = device_info_docs(files, 'ok')
+    decl = tp.device_info_decl()
+    spans = {(e['id'], e['sub']): [] for e in decl['entries']}
+    for e in decl['entries']:
+        if e.get('private'):
+            spans[(e['id'], e['sub'])].append((e['name'], decl['answer_offset'] + e['offset'], e['length']))
+    for n, key in zip(('01', '02', '03'), tp.device_info_records()):
+        plain = bytes.fromhex(ok['%s-record.json' % n]['events'][1]['recv'])
+        red = ok['redacted/%s-record.json' % n]
+        got = bytes.fromhex(red['events'][1]['recv'])
+        assert red['events'][0] == ok['%s-record.json' % n]['events'][0]
+        inside = {i for _, off, ln in spans[key] for i in range(off, off + ln)}
+        assert len(got) == len(plain)
+        for i, (a, b) in enumerate(zip(plain, got)):
+            assert b == (tp.PLACEHOLDER if i in inside else a)
+        want = [{'key': name, 'kind': 'private', 'event': 1, 'offset': off, 'size': ln} for name, off, ln in spans[key]]
+        assert red.get('redactions', []) == want
+    assert 'SN4711'.encode().hex() not in json.dumps(ok['redacted/01-record.json'])
+    assert 'Mx Owl'.encode('utf-16-le').hex() not in json.dumps(ok['redacted/02-record.json'])
+
+
+def test_the_short_answer_scenario_cuts_the_first_record_and_names_the_entry(files):
+    s = device_info_docs(files, 'short_answer')
+    assert s['expected.json']['error_contains'] == 'info.revision'
+    first = bytes.fromhex(s['01-record.json']['events'][1]['recv'])
+    full = bytes.fromhex(device_info_docs(files, 'ok')['01-record.json']['events'][1]['recv'])
+    assert len(first) < len(full)
+    decl = tp.device_info_decl()
+    revision = [e for e in decl['entries'] if e['name'] == 'info.revision'][0]
+    assert len(first) - decl['answer_offset'] - 1 < revision['offset'] + revision['length']
+
+
+def test_the_device_info_declaration_is_made_up_and_marked_as_a_guess():
+    decl = tp.device_info_decl()
+    assert decl['evidence'] == '?' and all(e['evidence'] == '?' for e in decl['entries'])
+    assert {e['type'] for e in decl['entries']} == {'text', 'uint', 'bytes'}
+    assert {e['encoding'] for e in decl['entries'] if e['type'] == 'text'} == {'ascii', 'utf16le'}
+    assert len({(e['id'], e['sub']) for e in decl['entries'] if e.get('private')}) == 2

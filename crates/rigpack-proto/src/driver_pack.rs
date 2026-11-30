@@ -187,7 +187,7 @@ pub trait DriverPack: GatePack {
         })
     }
 
-    /// The machine of the file list (schema 0.3.21, P42): it ends with `Done(Outcome::Values(..))`, one item per entry.
+    /// The machine of the file list (schema 0.3.22, P42): it ends with `Done(Outcome::Values(..))`, one item per entry.
     /// The default is a pack error: the pack has no file session.
     fn files_list_machine() -> Result<Box<dyn Machine>> {
         Err(ProtoError::Spec {
@@ -196,7 +196,7 @@ pub trait DriverPack: GatePack {
         })
     }
 
-    /// The machine of the export of the file `index` (schema 0.3.21, P42): it ends with `Done(Outcome::Image)` of the
+    /// The machine of the export of the file `index` (schema 0.3.22, P42): it ends with `Done(Outcome::Image)` of the
     /// file bytes, and sets the returned name handle to the entry's name when it accepts the entry answer. The default
     /// is a pack error: the pack has no file session.
     fn files_export_machine(_index: usize) -> Result<(Box<dyn Machine>, crate::FileName)> {
@@ -219,6 +219,11 @@ pub trait DriverPack: GatePack {
 
     /// The record declaration of the pack: `None` when it declares no record read.
     fn record_decl() -> Option<crate::RecordDecl> {
+        None
+    }
+
+    /// The device-info declaration of the pack (schema 0.3.21, P47): `None` when it declares none.
+    fn device_info_decl() -> Option<crate::DeviceInfoDecl> {
         None
     }
 

@@ -1,4 +1,4 @@
-//! The read-only file session (SPEC G3, R10; schema 0.3.21, capability P42): list the files of a radio, or export one
+//! The read-only file session (SPEC G3, R10; schema 0.3.22, capability P42): list the files of a radio, or export one
 //! by index into a folder the caller names, on one read-path session of the session core.
 //!
 //! A [`FileRequest`] carries list, export, delete and write. Delete and write are refused with `file-change-refused`

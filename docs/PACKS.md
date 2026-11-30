@@ -506,14 +506,30 @@ toypacket declares a diagnostic read (two regions of different sizes, chunks of 
 table entries; toyclone declares a prepared read (the answer to `TCPREP?` may come late). All values are made up and
 marked as guesses.
 
-### The read-only file session (schema 0.3.21, ADR 0033, P42)
+### The device-info list (schema 0.3.21, ADR 0033, P47)
 
-`protocol.schema.json` 0.3.21 adds the optional `file_session` object: a read-only file-management session of a radio.
+`protocol.schema.json` 0.3.21 is an additive step of 0.3.20. It adds the optional top-level `device_info` object: `answer_offset`
+(where the record bytes start in the answer frame of a record read), a list of `entries`, `evidence` and `source`. Each entry has a
+lower-case dotted `name`, a `type` (`text` with an `encoding` of `ascii` or `utf16le`; `uint` with a `size` of 1 to 4 and an `order`
+of `big` or `little`; `bytes`), the record `id` and `sub` it comes from, an `offset` and a `length` in the record bytes, an optional
+`private` flag (default false), `evidence` and `doc`. The Rust loader refuses a file below 0.3.21, a protocol without `record_read`,
+an entry whose record id or sub-selector is not declared there, an entry that reaches past the record's `max_length`, a duplicate
+name, an empty list, a `uint` whose length is not its size and a `utf16le` text of odd length, naming `device_info` and the entry.
+
+A text value ends at its first zero code unit; the zero padding after it is dropped. A private entry stays out of the output unless
+the caller asks, and its bytes are placeholder bytes in every transcript, debug capture and wire log. The device-info read uses the
+record read, so the request frames are the ones the existing read-allowlist entry of the record read admits; the list adds no
+allowlist entry. A record read of a record that holds a private entry is refused. toypacket declares a made-up list over three
+table entries with a made-up serial and owner as private entries.
+
+### The read-only file session (schema 0.3.22, ADR 0033, P42)
+
+`protocol.schema.json` 0.3.22 adds the optional `file_session` object: a read-only file-management session of a radio.
 It names six steps of the protocol (`open_step`, `count_step`, `entry_step`, an optional `select_step`, `chunk_step` and
 `close_step`; all different), the `chunk_size` and the `chunk_address` (`index`: the chunk number, or `offset`: the byte
 offset), and the limits of the radio's answers (`max_entries`, `max_name_length`, `max_file_size`; none of them 0), with
 `evidence`, `source` and an optional `doc`. It has no field for a write, a delete or an upload, and a schema version below
-0.3.21 refuses it (region `file_session`). The machine (`FileSession`) opens the session, reads the count (above
+0.3.22 refuses it (region `file_session`). The machine (`FileSession`) opens the session, reads the count (above
 `max_entries` fails at the count step), lists the entries (an answer for another index, an empty or too long name, or a
 size above `max_file_size` fails at the entry step), or exports one entry by its index in chunks (select by name when the
 pack declares a select step, the selected size must equal the listed size; a chunk of the wrong address or length fails at

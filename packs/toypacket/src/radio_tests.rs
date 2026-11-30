@@ -2471,7 +2471,7 @@ fn the_new_read_frames_are_read_entries_and_no_write_set_entry() {
     assert!(g.check(&message(cmd::DIAG_ENTER, 0x4D, 0, 0, &[])).is_err());
 }
 
-// ---- the file-management session (schema 0.3.21, P42) ----
+// ---- the file-management session (schema 0.3.22, P42) ----
 
 #[test]
 fn the_file_list_and_exports_run_on_the_read_path_and_send_only_declared_frames() {

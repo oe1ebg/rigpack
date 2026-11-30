@@ -109,7 +109,7 @@ pub mod cmd {
     pub const DIAG_SIZE: u16 = 0x5402;
     /// Read a chunk of a diagnostic region; the mode field holds the region number, the address field the offset.
     pub const DIAG_READ: u16 = 0x5403;
-    /// Open the file session; the mode field says how (schema 0.3.21, P42).
+    /// Open the file session; the mode field says how (schema 0.3.22, P42).
     pub const FILE_OPEN: u16 = 0x5501;
     /// Ask for the number of files.
     pub const FILE_COUNT: u16 = 0x5502;
@@ -137,7 +137,7 @@ pub mod mode {
     pub const UNSAFE_LEAVE: u8 = 0xEE;
     /// The diagnostic mode (enter, schema 0.3.20).
     pub const DIAGNOSTIC: u8 = 0x44;
-    /// The read mode of the file session (schema 0.3.21).
+    /// The read mode of the file session (schema 0.3.22).
     pub const FILE_READ: u8 = 0x52;
     /// A write mode of the file session: the gate admits no frame with it.
     pub const FILE_WRITE: u8 = 0x57;
@@ -865,7 +865,7 @@ pub fn record_read(id: u32, sub: u32) -> Result<RecordRead<TpRecord>, ProtoError
     RecordRead::read(protocol(), id, sub, TpRecord)
 }
 
-/// The hooks of the file session (schema 0.3.21, P42): made-up frames. A name is ASCII, padded with spaces in the
+/// The hooks of the file session (schema 0.3.22, P42): made-up frames. A name is ASCII, padded with spaces in the
 /// answer; the chunk address is the chunk index.
 pub struct TpFiles;
 
@@ -963,12 +963,12 @@ impl FileHooks for TpFiles {
     }
 }
 
-/// A machine that lists the files of the radio (schema 0.3.21, P42). The outcome is `Values`: one item per entry.
+/// A machine that lists the files of the radio (schema 0.3.22, P42). The outcome is `Values`: one item per entry.
 pub fn files_list() -> Result<FileSession<TpFiles>, ProtoError> {
     FileSession::list(protocol(), TpFiles)
 }
 
-/// A machine that exports the file `index` of the list (schema 0.3.21, P42). The outcome is `Image` of the bytes.
+/// A machine that exports the file `index` of the list (schema 0.3.22, P42). The outcome is `Image` of the bytes.
 pub fn files_export(index: usize) -> Result<FileSession<TpFiles>, ProtoError> {
     FileSession::export(protocol(), index, TpFiles)
 }

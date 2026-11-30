@@ -18,10 +18,12 @@
 //! * A pcapng of another tool imports as well: packets with direction flags become sends and recvs at their time
 //!   (`if_tsresol` is honoured, default microseconds). Unknown blocks are skipped. Both byte orders are read.
 
-use rigpack_proto::{GeneratedKind, Millis};
+use rigpack_proto::Millis;
 
 use crate::error::{IoError, Result};
-use crate::transcript::{control_from_json, control_to_json, Event, Kind, Redaction, Transcript};
+use crate::transcript::{
+    control_from_json, control_to_json, Event, Kind, Redaction, RedactionKind, Transcript,
+};
 
 /// The link type of a stream transcript (`LINKTYPE_USER0`).
 pub const LINKTYPE_STREAM: u16 = 147;
@@ -233,15 +235,6 @@ fn resolution(value: Option<&[u8]>, offset: usize) -> Result<u128> {
     Ok(base.pow(n))
 }
 
-fn host_kind(name: &str) -> Option<GeneratedKind> {
-    match name {
-        "host_name" => Some(GeneratedKind::HostName),
-        "adapter_address" => Some(GeneratedKind::AdapterAddress),
-        "local_time" => Some(GeneratedKind::LocalTime),
-        _ => None,
-    }
-}
-
 fn is_rigpack_comment(text: &str) -> bool {
     text == "timeout"
         || text == "disconnect"
@@ -421,7 +414,7 @@ fn packet(
         } else if let Some(rest) = c.strip_prefix("redacted ") {
             let w: Vec<&str> = rest.split_whitespace().collect();
             let parsed = match w[..] {
-                [key, kind, off, size] => host_kind(kind)
+                [key, kind, off, size] => RedactionKind::parse(kind)
                     .zip(off.parse::<usize>().ok())
                     .zip(size.parse::<usize>().ok())
                     .map(|((kind, offset), size)| Redaction {

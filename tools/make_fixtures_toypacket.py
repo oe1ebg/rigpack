@@ -976,6 +976,7 @@ def build_fixtures():
     files.update(diagnostic_files())
     files.update(record_files())
     files.update(files_files())
+    files.update(device_info_files())
     files.update(schema_cases('toypacket', files))
     return files
 
@@ -2053,7 +2054,7 @@ def record_files():
             for k, v in record_fixtures().items()}
 
 
-# ---- the file-management session (schema 0.3.21, P42): conformance/toypacket/files/<scenario>/01-files.json
+# ---- the file-management session (schema 0.3.22, P42): conformance/toypacket/files/<scenario>/01-files.json
 # A read-only session: open it in the read mode, ask for the number of files, ask for each entry (name and size), select a
 # file by name, read it in chunks of 32 bytes addressed by chunk index, close. The three files are made up: 100, 64 and 0
 # bytes. A delete or a write is refused by the driver before anything is opened (no event).
@@ -2153,6 +2154,123 @@ def files_files():
     for i in range(len(FILES)):
         files['toypacket/files/entry_%d.bin' % i] = file_content(i)
     return files
+
+
+# ---- the device-info read (schema 0.3.21, P47): conformance/toypacket/device_info/<scenario>/
+# Each record that the declared entries need is read in a session of its own (NN-record.json, unredacted, for replay).
+# `expected.json` holds the output without and with include-private, computed here from the declaration in
+# packs/toypacket/spec/protocol.json and the made-up record table below (a twin of the fake radio's table).
+# `redacted/NN-record.json` is the transcript that a recorder must write: the bytes of the private entries are the
+# placeholder byte 0x2a, each span is a redaction of kind `private`.
+PLACEHOLDER = 0x2a
+DEVICE_INFO_TABLE = {   # (table, entry): the made-up record
+    (1, 4): b'TPDEVICE' + bytes([0x01, 0x02]) + b'SN4711',
+    (2, 5): 'Toy'.encode('utf-16-le').ljust(12, b'\0') + 'Mx Owl'.encode('utf-16-le'),
+    (3, 6): bytes([0x03, 0x02, 0x01, 0x00, 0xa1, 0xb2, 0xc3, 0xd4]) + bytes(8),
+}
+
+
+def device_info_decl():
+    d = json.loads((ROOT / 'packs' / PACK / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    return d['device_info']
+
+
+def decode_info(entry, record):
+    """The value of one entry from the record bytes (twin of the decoding in rigpack-proto)."""
+    raw = record[entry['offset']:entry['offset'] + entry['length']]
+    assert len(raw) == entry['length'], entry['name']
+    if entry['type'] == 'text':
+        if entry['encoding'] == 'ascii':
+            return raw.split(b'\0', 1)[0].decode('ascii')
+        units = [raw[i:i + 2] for i in range(0, len(raw), 2)]
+        kept = []
+        for u in units:
+            if u == b'\0\0':
+                break
+            kept.append(u)
+        return b''.join(kept).decode('utf-16-le')
+    if entry['type'] == 'uint':
+        return int.from_bytes(raw, entry['order'])
+    return raw.hex()
+
+
+def device_info_result(record_of, include_private):
+    decl = device_info_decl()
+    entries, left_out = [], []
+    for e in decl['entries']:
+        private = bool(e.get('private'))
+        if private and not include_private:
+            left_out.append(e['name'])
+            continue
+        entries.append({'name': e['name'], 'type': e['type'], 'value': decode_info(e, record_of[(e['id'], e['sub'])]),
+                        'private': private})
+    return {'pack': PACK, 'model': 'TP1A', 'entries': entries, 'left_out': left_out}
+
+
+def device_info_records():
+    """The distinct records (table, entry) in declaration order."""
+    out = []
+    for e in device_info_decl()['entries']:
+        if (e['id'], e['sub']) not in out:
+            out.append((e['id'], e['sub']))
+    return out
+
+
+def redact_record_events(events, table, entry):
+    """The events of one record session with the private bytes replaced, and the redactions of kind private."""
+    decl = device_info_decl()
+    spans = [(e['name'], decl['answer_offset'] + e['offset'], e['length']) for e in decl['entries']
+             if e.get('private') and (e['id'], e['sub']) == (table, entry)]
+    out, redactions = [], []
+    for i, ev in enumerate(events):
+        if 'recv' in ev and spans:
+            frame = bytearray.fromhex(ev['recv'])
+            for name, off, n in spans:
+                frame[off:off + n] = bytes([PLACEHOLDER]) * n
+                redactions.append({'key': name, 'kind': 'private', 'event': i, 'offset': off, 'size': n})
+            ev = dict(ev, recv=bytes(frame).hex())
+        out.append(ev)
+    return out, redactions
+
+
+def device_info_session(table, entry, record, short=None):
+    rec = Recorder()
+    rec.send(entry_request(table, entry))
+    data = record if short is None else record[:short]
+    rec.recv(answer(RENTRY, bytes([table]) + struct.pack('>H', entry) + bytes([len(data)]) + data))
+    return rec.events
+
+
+def device_info_files():
+    out = {}
+
+    def dump(path, value):
+        out['toypacket/device_info/' + path] = (json.dumps(value, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+    for scenario, short in (('ok', None), ('short_answer', 9)):
+        for n, (table, entry) in enumerate(device_info_records(), 1):
+            cut = short if (short is not None and n == 1) else None
+            events = device_info_session(table, entry, DEVICE_INFO_TABLE[(table, entry)], cut)
+            driver = {'scenario': scenario, 'session': 'record', 'path': 'read', 'image': F_NORMAL,
+                      'id': table, 'sub': entry, 'expect': 'ok'}
+            text = ('A device-info session: record %d sub %d, one request and one answer%s.'
+                    % (table, entry, ' (a short answer)' if cut else ''))
+            dump('%s/%02d-record.json' % (scenario, n), {
+                'schema_version': SCHEMA_VERSION, 'description': text, 'events': events, 'driver': driver})
+            red, spans = redact_record_events(events, table, entry)
+            doc = {'schema_version': SCHEMA_VERSION, 'description': text + ' Private bytes redacted.',
+                   'events': red}
+            if spans:
+                doc['redactions'] = spans
+            dump('%s/redacted/%02d-record.json' % (scenario, n), doc)
+    dump('ok/expected.json', {
+        'description': 'The output of the device-info read of the ok scenario, without and with include-private.',
+        'without_private': device_info_result(DEVICE_INFO_TABLE, False),
+        'with_private': device_info_result(DEVICE_INFO_TABLE, True)})
+    dump('short_answer/expected.json', {
+        'description': 'The first record answers with 9 bytes: the entry that needs byte 10 is named in the error.',
+        'error_contains': 'info.revision'})
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- lookup cases

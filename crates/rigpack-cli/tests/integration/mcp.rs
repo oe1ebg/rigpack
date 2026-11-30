@@ -22,7 +22,7 @@ use crate::common::{
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 30] = [
+const READ_ONLY: [&str; 31] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -53,6 +53,7 @@ const READ_ONLY: [&str; 30] = [
     "radio_read_record",
     "radio_files_list",
     "radio_files_export",
+    "radio_device_info",
 ];
 
 // ---- the session driver ------------------------------------------------------------------------------------------------
@@ -852,6 +853,58 @@ fn radio_files_list_and_export_go_through_the_cli_on_the_fakes_and_no_delete_too
         let _ = std::fs::remove_file(out.join("alpha.dat"));
     }
     let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn radio_device_info_leaves_private_entries_out_unless_asked_and_validates() {
+    let tp_model =
+        tp_identity(&std::fs::read(conformance("toypacket/proto/radio_normal.tpimg")).unwrap())
+            .unwrap()
+            .model;
+    let expected: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(conformance("toypacket/device_info/ok/expected.json")).unwrap(),
+    )
+    .unwrap();
+    for flags in [vec![], vec!["--allow-write"]] {
+        for (args_extra, key) in [
+            (json!({}), "without_private"),
+            (json!({"include_private": false}), "without_private"),
+            (json!({"include_private": true}), "with_private"),
+        ] {
+            let rig = Rig::new(
+                vec![],
+                (1..=3)
+                    .map(|n| {
+                        packet_session(&format!("toypacket/device_info/ok/{n:02}-record.json"))
+                    })
+                    .collect(),
+            );
+            let (m, want, extra) = (tp_model.clone(), expected[key].clone(), args_extra.clone());
+            let e = session(&rig, &flags, move |c| {
+                assert!(c.names().iter().any(|x| x == "radio_device_info"));
+                let t = c.err(
+                    "radio_device_info",
+                    json!({"radio": "toypacket", "model": m, "include_private": "yes"}),
+                );
+                assert!(t.contains("include_private"), "{t}");
+                assert_eq!(c.opened(), 0);
+                let mut a = json!({"radio": "toypacket", "model": m});
+                for (k, v) in extra.as_object().unwrap() {
+                    a[k] = v.clone();
+                }
+                let v = c.ok("radio_device_info", a);
+                assert_result(MCP_SCHEMA, Some("radio_device_info"), &v, "device info");
+                assert_eq!(v, want);
+                let text = v.to_string();
+                assert_eq!(text.contains("SN4711"), key == "with_private");
+            });
+            assert_eq!(e.code, 0, "{key}: {}", e.err);
+            assert!(rig
+                .sent()
+                .iter()
+                .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+        }
+    }
 }
 
 #[test]

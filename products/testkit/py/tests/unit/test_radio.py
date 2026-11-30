@@ -23,7 +23,7 @@ def image(tmp_path):
 
 def test_the_fake_module_is_built_for_the_tests():
     assert {n for n in dir(fake) if not n.startswith("_")} == {
-        "ports", "read", "read_diagnostic", "read_record", "files_list", "files_export", "write", "restore",
+        "ports", "read", "read_diagnostic", "read_record", "files_list", "files_export", "device_info", "write", "restore",
         "identify",
     }
 
@@ -251,3 +251,18 @@ def test_a_prepared_read_mode_is_accepted_by_the_signature_and_an_unknown_one_is
     with pytest.raises(rk.RequestError):
         fake.read("toyclone", "TC1A", out=str(out), port="p", mode="prepared-ish")
     assert not out.exists()
+
+
+def test_device_info_of_an_unknown_radio_or_model_is_a_request_error_and_needs_its_selectors():
+    for call in (
+        lambda: fake.device_info("no-such-radio", "TC1A"),
+        lambda: fake.device_info("toyclone", "NO-SUCH-MODEL", port="p"),
+        lambda: rk.device_info("no-such-radio", "TC1A"),
+    ):
+        with pytest.raises(rk.RequestError):
+            call()
+    for fn in (rk.device_info, fake.device_info):
+        with pytest.raises(TypeError):
+            fn("toypacket")
+        with pytest.raises(TypeError):
+            fn("toypacket", "TP1A", True)

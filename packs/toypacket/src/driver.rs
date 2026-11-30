@@ -224,6 +224,10 @@ impl DriverPack for TpGate {
         protocol().record_read().cloned()
     }
 
+    fn device_info_decl() -> Option<rigpack_proto::DeviceInfoDecl> {
+        protocol().device_info().cloned()
+    }
+
     fn grown_identity(image: &[u8]) -> Option<Identity> {
         grown_identity(image)
     }

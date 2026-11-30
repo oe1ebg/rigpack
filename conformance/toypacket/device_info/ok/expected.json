@@ -1,0 +1,92 @@
+{
+ "description": "The output of the device-info read of the ok scenario, without and with include-private.",
+ "with_private": {
+  "entries": [
+   {
+    "name": "info.model_name",
+    "private": false,
+    "type": "text",
+    "value": "TPDEVICE"
+   },
+   {
+    "name": "info.revision",
+    "private": false,
+    "type": "uint",
+    "value": 258
+   },
+   {
+    "name": "info.serial",
+    "private": true,
+    "type": "text",
+    "value": "SN4711"
+   },
+   {
+    "name": "info.label",
+    "private": false,
+    "type": "text",
+    "value": "Toy"
+   },
+   {
+    "name": "info.owner",
+    "private": true,
+    "type": "text",
+    "value": "Mx Owl"
+   },
+   {
+    "name": "info.build",
+    "private": false,
+    "type": "uint",
+    "value": 66051
+   },
+   {
+    "name": "info.tag",
+    "private": false,
+    "type": "bytes",
+    "value": "a1b2c3d4"
+   }
+  ],
+  "left_out": [],
+  "model": "TP1A",
+  "pack": "toypacket"
+ },
+ "without_private": {
+  "entries": [
+   {
+    "name": "info.model_name",
+    "private": false,
+    "type": "text",
+    "value": "TPDEVICE"
+   },
+   {
+    "name": "info.revision",
+    "private": false,
+    "type": "uint",
+    "value": 258
+   },
+   {
+    "name": "info.label",
+    "private": false,
+    "type": "text",
+    "value": "Toy"
+   },
+   {
+    "name": "info.build",
+    "private": false,
+    "type": "uint",
+    "value": 66051
+   },
+   {
+    "name": "info.tag",
+    "private": false,
+    "type": "bytes",
+    "value": "a1b2c3d4"
+   }
+  ],
+  "left_out": [
+   "info.serial",
+   "info.owner"
+  ],
+  "model": "TP1A",
+  "pack": "toypacket"
+ }
+}

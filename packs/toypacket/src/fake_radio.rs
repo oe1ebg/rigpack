@@ -117,7 +117,7 @@ pub struct FakeRadio {
     diag_size: Option<(u8, u16)>,
     /// Whether the radio serves a record read outside the programming mode.
     open_records: bool,
-    /// Whether the file session is open (schema 0.3.21).
+    /// Whether the file session is open (schema 0.3.22).
     files: bool,
     /// The selected file.
     file_sel: Option<usize>,
@@ -127,7 +127,7 @@ pub struct FakeRadio {
     file_short: bool,
 }
 
-/// The made-up files of the fake radio: name and size (schema 0.3.21, P42).
+/// The made-up files of the fake radio: name and size (schema 0.3.22, P42).
 pub const FILES: [(&str, usize); 3] = [("alpha.dat", 100), ("beta.dat", 64), ("gamma.dat", 0)];
 
 /// The content of the made-up file `index`.
@@ -423,7 +423,7 @@ impl FakeRadio {
                     None => Self::nak(command),
                 };
             }
-            // the file session of schema 0.3.21 (P42) needs no programming mode; it is read only
+            // the file session of schema 0.3.22 (P42) needs no programming mode; it is read only
             cmd::FILE_OPEN if p.len() == 8 && md == mode::FILE_READ => {
                 self.files = true;
                 return ok(&[]);
@@ -574,8 +574,12 @@ impl FakeRadio {
         }
     }
 
-    /// The record `entry` of the table `table` of the image, by the directory.
+    /// The record `entry` of the table `table` of the image, by the directory. The made-up device-info records
+    /// ([`device_info_record`]) answer from their own table.
     fn entry(&self, table: u8, entry: usize) -> Option<Vec<u8>> {
+        if let Some(record) = device_info_record(table, entry) {
+            return Some(record);
+        }
         let layout = read_layout(tp_spec(), &self.image).ok()?;
         let e = layout.entries.iter().find(|e| e.id == i64::from(table))?;
         if entry >= e.count || e.record_size > 255 {
@@ -584,4 +588,40 @@ impl FakeRadio {
         let at = e.offset + entry * e.record_size;
         self.image.get(at..at + e.record_size).map(<[u8]>::to_vec)
     }
+}
+
+/// The made-up values of the device-info records (schema 0.3.21, P47): `(table, entry, record bytes)`. The text of a
+/// text field is zero padded; the serial and the owner are the private entries of the list.
+pub const DEVICE_INFO_RECORDS: [(u8, usize, &[u8]); 3] = [
+    (
+        1,
+        4,
+        &[
+            b'T', b'P', b'D', b'E', b'V', b'I', b'C', b'E', 0x01, 0x02, b'S', b'N', b'4', b'7',
+            b'1', b'1',
+        ],
+    ),
+    (
+        2,
+        5,
+        &[
+            b'T', 0, b'o', 0, b'y', 0, 0, 0, 0, 0, 0, 0, b'M', 0, b'x', 0, b' ', 0, b'O', 0, b'w',
+            0, b'l', 0,
+        ],
+    ),
+    (
+        3,
+        6,
+        &[
+            0x03, 0x02, 0x01, 0x00, 0xa1, 0xb2, 0xc3, 0xd4, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+];
+
+/// The made-up device-info record of the table `table` and the entry `entry`, when it is one.
+pub fn device_info_record(table: u8, entry: usize) -> Option<Vec<u8>> {
+    DEVICE_INFO_RECORDS
+        .iter()
+        .find(|(t, e, _)| *t == table && *e == entry)
+        .map(|(_, _, r)| r.to_vec())
 }

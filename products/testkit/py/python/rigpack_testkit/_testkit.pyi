@@ -185,6 +185,13 @@ def files_export(
     *,
     port: Optional[str] = None,
 ) -> Dict[str, Any]: ...
+def device_info(
+    radio: str,
+    model: str,
+    *,
+    port: Optional[str] = None,
+    include_private: bool = False,
+) -> Dict[str, Any]: ...
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None
 ) -> Dict[str, Any]: ...

@@ -131,7 +131,7 @@
 //! under the backup-file rules, never as an image backup; a record read needs no folder and saves nothing.
 //!
 //! [`Driver::files`] and [`Driver::files_packets`] run the read-only file session of a radio ([`files`], schema
-//! 0.3.21, P42): a [`FileRequest`] lists the files or exports one into a folder the caller names, on one read-path
+//! 0.3.22, P42): a [`FileRequest`] lists the files or exports one into a folder the caller names, on one read-path
 //! session named `files`. A delete or a write is refused with `file-change-refused` before anything is checked or
 //! opened. A pack without a `file_session` is `read-not-declared`, and a missing export folder `export-dir-missing`,
 //! before anything is opened. An exported file is stored under its name with the store rules of a backup file.
@@ -859,7 +859,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
     }
 
-    /// Run the file request `request` on a radio of `identity` over stream transports (schema 0.3.21, P42; [`files`]):
+    /// Run the file request `request` on a radio of `identity` over stream transports (schema 0.3.22, P42; [`files`]):
     /// list the files, or export one by index into the folder the request names. The session is read-only: a delete
     /// or a write is `file-change-refused` before anything is checked or opened. A pack without a file session is
     /// `read-not-declared` and a missing export folder `export-dir-missing`, both before anything is opened. One

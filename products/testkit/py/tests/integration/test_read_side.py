@@ -31,10 +31,10 @@ def model_of(driver):
     return rk.detect((CORPUS / driver["image"]).read_bytes())["model"]
 
 
-def test_the_fake_export_set_is_the_old_set_plus_the_side_reads():
+def test_the_fake_export_set_is_the_old_set_plus_the_side_reads_and_device_info():
     old = {"ports", "read", "write", "restore", "identify"}
     assert {n for n in dir(fake) if not n.startswith("_")} == old | {
-        "read_diagnostic", "read_record", "files_list", "files_export"
+        "read_diagnostic", "read_record", "files_list", "files_export", "device_info"
     }
 
 
@@ -127,7 +127,7 @@ def test_a_prepared_read_ends_as_the_scenario_records(scenario, tmp_path):
     assert not out.exists()
 
 
-# ---- the read-only file session (schema 0.3.21, P42) ----
+# ---- the read-only file session (schema 0.3.22, P42) ----
 
 FILES = sorted(p.name for p in (PACKET / "files").iterdir() if p.is_dir())
 

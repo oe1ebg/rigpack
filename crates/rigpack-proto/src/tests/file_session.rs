@@ -1,4 +1,4 @@
-//! The file-management session (schema 0.3.21, capability P42).
+//! The file-management session (schema 0.3.22, capability P42).
 
 use serde_json::{json, Value};
 
@@ -14,7 +14,7 @@ const STEPS: [&str; 6] = [
 
 fn base(edit: impl FnOnce(&mut Value)) -> Result<Protocol, ProtoError> {
     let mut v = demo_json();
-    v["schema_version"] = Value::from("0.3.21");
+    v["schema_version"] = Value::from("0.3.22");
     for f in v["framings"].as_array_mut().unwrap() {
         if f["key"] == "line" {
             f["max_length"] = Value::from(80);
@@ -383,7 +383,7 @@ fn the_loader_refuses_a_wrong_file_declaration() {
     );
     let m = refusal(base(|v| v["schema_version"] = Value::from("0.3.20")));
     assert!(
-        m.starts_with("file_session:") && m.contains("0.3.21"),
+        m.starts_with("file_session:") && m.contains("0.3.22"),
         "{m}"
     );
     for k in [
@@ -405,7 +405,7 @@ fn the_loader_refuses_a_wrong_file_declaration() {
 fn the_semantic_check_refuses_a_zero_limit_in_the_region() {
     let v = {
         let mut v = demo_json();
-        v["schema_version"] = Value::from("0.3.21");
+        v["schema_version"] = Value::from("0.3.22");
         v["file_session"] = json!({
             "open_step": "a", "count_step": "b", "entry_step": "c", "chunk_step": "d", "close_step": "e",
             "chunk_size": 0, "chunk_address": "index", "max_entries": 1, "max_name_length": 1, "max_file_size": 1

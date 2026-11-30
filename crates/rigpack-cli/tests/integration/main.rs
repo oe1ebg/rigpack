@@ -10,6 +10,7 @@ mod capture_import;
 mod capture_pcapng;
 mod common;
 mod convert;
+mod device_info;
 mod docs;
 mod extension;
 mod mcp;

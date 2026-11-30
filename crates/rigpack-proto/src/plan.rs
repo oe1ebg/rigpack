@@ -480,6 +480,7 @@ pub struct Protocol {
     prepared: Option<crate::prepared_read::PreparedDecl>,
     record: Option<crate::record_read::RecordDecl>,
     files: Option<crate::file_session::FileDecl>,
+    device_info: Option<crate::device_info::DeviceInfoDecl>,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -570,6 +571,7 @@ impl Protocol {
         let prepared = crate::prepared_read::check(v, &f.steps, &f.framings)?;
         let record = crate::record_read::check(v, &f.steps)?;
         let files = crate::file_session::check(v, &f.steps)?;
+        let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -595,6 +597,7 @@ impl Protocol {
             prepared,
             record,
             files,
+            device_info,
         })
     }
 
@@ -652,9 +655,14 @@ impl Protocol {
         self.record.as_ref()
     }
 
-    /// The file session declaration (schema 0.3.21, P42), when the spec has one.
+    /// The file session declaration (schema 0.3.22, P42), when the spec has one.
     pub fn file_session(&self) -> Option<&crate::file_session::FileDecl> {
         self.files.as_ref()
+    }
+
+    /// The device-info declaration (schema 0.3.21, P47), when the spec has one.
+    pub fn device_info(&self) -> Option<&crate::device_info::DeviceInfoDecl> {
+        self.device_info.as_ref()
     }
 
     /// The USB settings, when the spec has a `usb` object.

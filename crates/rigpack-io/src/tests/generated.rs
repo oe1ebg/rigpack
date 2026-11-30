@@ -103,7 +103,7 @@ fn a_transcript_holds_no_host_value_and_a_replay_with_the_same_values_is_exact()
         t.redactions[0],
         Redaction {
             key: "name".into(),
-            kind: GeneratedKind::HostName,
+            kind: crate::transcript::RedactionKind::Host(GeneratedKind::HostName),
             event: 0,
             offset: 2,
             size: 10

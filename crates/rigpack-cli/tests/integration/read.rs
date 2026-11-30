@@ -537,7 +537,7 @@ mod side_reads {
         );
         assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
     }
-    // ---- the read-only file session (schema 0.3.21, P42) ----
+    // ---- the read-only file session (schema 0.3.22, P42) ----
 
     fn files_rig(scenario: &str) -> Rig {
         Rig::new(

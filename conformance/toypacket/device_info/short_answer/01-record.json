@@ -1,0 +1,22 @@
+{
+ "description": "A device-info session: record 1 sub 4, one request and one answer (a short answer).",
+ "driver": {
+  "expect": "ok",
+  "id": 1,
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "scenario": "short_answer",
+  "session": "record",
+  "sub": 4
+ },
+ "events": [
+  {
+   "send": "a5000751027a000100047e"
+  },
+  {
+   "at": 5,
+   "recv": "a50011d1027a000100040954504445564943450166"
+  }
+ ],
+ "schema_version": "0.1.0"
+}
