@@ -149,6 +149,64 @@ pub fn read_json(r: &ReadImage) -> Value {
     })
 }
 
+/// The result of a diagnostic region read (schema 0.3.20, P40): the blob saved in the backup folder as a diagnostic
+/// blob, never as an image backup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticBlob {
+    /// The identity the session expected.
+    pub identity: Identity,
+    /// The region number.
+    pub region: u32,
+    /// The blob bytes (not in the JSON).
+    pub data: Vec<u8>,
+    /// The saved blob file.
+    pub file: std::path::PathBuf,
+    /// Its JSON sidecar.
+    pub sidecar: std::path::PathBuf,
+    /// The SHA-256 of the blob, hex.
+    pub sha256: String,
+}
+
+/// The result of a record read (schema 0.3.20, P46): nothing is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordBytes {
+    /// The identity the session expected.
+    pub identity: Identity,
+    /// The record id.
+    pub id: u32,
+    /// The sub-selector.
+    pub sub: u32,
+    /// The record bytes.
+    pub data: Vec<u8>,
+    /// The SHA-256 of the record bytes, hex.
+    pub sha256: String,
+}
+
+/// The JSON form of a diagnostic read (`diagnostic` of the schema). The blob is not in it.
+pub fn diagnostic_json(d: &DiagnosticBlob) -> Value {
+    json!({
+        "kind": "diagnostic",
+        "identity": identity(&d.identity),
+        "region": d.region,
+        "bytes": d.data.len(),
+        "file": path(&d.file),
+        "sidecar": path(&d.sidecar),
+        "sha256": d.sha256,
+    })
+}
+
+/// The JSON form of a record read (`record` of the schema).
+pub fn record_json(r: &RecordBytes) -> Value {
+    json!({
+        "kind": "record",
+        "identity": identity(&r.identity),
+        "id": r.id,
+        "sub": r.sub,
+        "hex": crate::hex::encode(&r.data),
+        "sha256": r.sha256,
+    })
+}
+
 /// The JSON form of an identify result (`identify` of the schema). `firmware` is `""` and `size` is 0 where the pack
 /// could not tell them.
 pub fn identify_json(i: &Identity) -> Value {

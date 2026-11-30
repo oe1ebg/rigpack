@@ -15,8 +15,9 @@ use crate::driver::{
     Unchanged, Written,
 };
 use crate::report::{
-    error_json, identify_json, live_detail_json, live_report_json, live_set_detail_json,
-    live_values_json, read_json, report_json, LiveDetail, LiveItemStatus,
+    diagnostic_json, error_json, identify_json, live_detail_json, live_report_json,
+    live_set_detail_json, live_values_json, read_json, record_json, report_json, DiagnosticBlob,
+    LiveDetail, LiveItemStatus, RecordBytes,
 };
 use crate::report::{
     restore_error_json, restore_json, RestartWait, RestoreDone, RestorePlan, RestoreReport,
@@ -293,6 +294,7 @@ fn every_variant() -> Vec<DriverError> {
             state: "other".into(),
         },
         DriverError::RestoreNotDeclared("the model TC1A".into()),
+        DriverError::ReadNotDeclared("the diagnostic region 9".into()),
         DriverError::RestoreRestartTimeout {
             limit_ms: 600,
             probes: 6,
@@ -348,6 +350,7 @@ fn every_variant_is_listed() {
             | DriverError::LiveRestored { .. }
             | DriverError::BackupNotRadioRead { .. }
             | DriverError::RestoreNotDeclared(_)
+            | DriverError::ReadNotDeclared(_)
             | DriverError::RestoreRestartTimeout { .. }
             | DriverError::Pack(_)
             | DriverError::Io(_)
@@ -597,4 +600,35 @@ fn the_failure_of_each_step_is_a_driver_error_that_names_the_step() {
         );
         assert!(e.to_string().starts_with(code));
     }
+}
+
+#[test]
+fn the_diagnostic_and_record_results_follow_their_definitions() {
+    let d = DiagnosticBlob {
+        identity: id(),
+        region: 2,
+        data: vec![1, 2, 3],
+        file: PathBuf::from("dir/diag-blob.bin"),
+        sidecar: PathBuf::from("dir/diag-blob.bin.json"),
+        sha256: SHA.to_string(),
+    };
+    let j = diagnostic_json(&d);
+    ok("diagnostic", &j);
+    assert_eq!(
+        (j["kind"].as_str(), j["bytes"].as_u64()),
+        (Some("diagnostic"), Some(3))
+    );
+    assert_eq!(j["region"], 2);
+    assert!(j.get("data").is_none());
+    let r = RecordBytes {
+        identity: id(),
+        id: 1,
+        sub: 4,
+        data: vec![0xab, 0x01],
+        sha256: SHA.to_string(),
+    };
+    let j = record_json(&r);
+    ok("record", &j);
+    assert_eq!(j["hex"], "ab01");
+    assert_eq!((j["id"].as_u64(), j["sub"].as_u64()), (Some(1), Some(4)));
 }

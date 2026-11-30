@@ -46,8 +46,9 @@ use serde_json::Value;
 use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
 use rigpack_proto::{
-    send_served, Action, AnswerError, ApprovedImage, Block, Coverage, FixedPadded, Identity,
-    Millis, Outcome, ProtoError, Protocol, Reason, Reply, RequestServer, RequestWrite,
+    send_served, Action, AnswerError, ApprovedImage, Block, Coverage, DiagnosticHooks,
+    DiagnosticRead, FixedPadded, Identity, Millis, Outcome, ProtoError, Protocol, Reason,
+    RecordHooks, RecordRead, Reply, RequestServer, RequestWrite,
 };
 
 use crate::driver::ident_identity;
@@ -102,6 +103,12 @@ pub mod cmd {
     pub const REQUEST: u16 = 0x5203;
     /// Set the clock (needs the opt-in `tp_clock`).
     pub const CLOCK: u16 = 0x5301;
+    /// Enter the diagnostic mode (schema 0.3.20, P40).
+    pub const DIAG_ENTER: u16 = 0x5401;
+    /// Ask for the size of a diagnostic region; the mode field holds the region number.
+    pub const DIAG_SIZE: u16 = 0x5402;
+    /// Read a chunk of a diagnostic region; the mode field holds the region number, the address field the offset.
+    pub const DIAG_READ: u16 = 0x5403;
 }
 
 /// The values of the mode field.
@@ -114,6 +121,8 @@ pub mod mode {
     pub const MAINTENANCE: u8 = 0x4D;
     /// An unsafe mode value of leave: denied by the gate.
     pub const UNSAFE_LEAVE: u8 = 0xEE;
+    /// The diagnostic mode (enter, schema 0.3.20).
+    pub const DIAGNOSTIC: u8 = 0x44;
 }
 
 /// The sum of the bytes, modulo 256.
@@ -744,4 +753,96 @@ pub fn write_requested(decl: RequestWrite, image: ApprovedImage) -> Result<TpMac
 /// maintenance identity fails the machine at the ident step.
 pub fn identify() -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_identify", Job::Identify)
+}
+
+/// The hooks of the diagnostic read (schema 0.3.20, P40): the frames are packets of the plain layout, the mode field of
+/// a size query and of a chunk read holds the region number.
+pub struct TpDiagnostic;
+
+impl DiagnosticHooks for TpDiagnostic {
+    fn enter_frame(&self) -> Vec<u8> {
+        message(cmd::DIAG_ENTER, mode::DIAGNOSTIC, 0, 0, &[])
+    }
+
+    fn enter_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        match check_answer(cmd::DIAG_ENTER, frame)? {
+            [] => Ok(()),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+
+    fn size_frame(&self, region: u32) -> Vec<u8> {
+        message(cmd::DIAG_SIZE, region as u8, 0, 0, &[])
+    }
+
+    fn size_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        check_answer(cmd::DIAG_SIZE, frame).map(<[u8]>::to_vec)
+    }
+
+    fn chunk_frame(&self, region: u32, offset: usize, length: usize) -> Vec<u8> {
+        message(
+            cmd::DIAG_READ,
+            region as u8,
+            offset as u16,
+            length as u16,
+            &[],
+        )
+    }
+
+    fn chunk_answer(
+        &self,
+        frame: &[u8],
+        offset: usize,
+        length: usize,
+    ) -> Result<Vec<u8>, AnswerError> {
+        let body = check_answer(cmd::DIAG_READ, frame)?;
+        if body.len() < 4 || body[..4] != message_head(offset as u16, length as u16) {
+            return Err(AnswerError::Unexpected);
+        }
+        Ok(body[4..].to_vec())
+    }
+
+    fn leave_frame(&self) -> Vec<u8> {
+        message(cmd::LEAVE, mode::NORMAL, 0, 0, &[])
+    }
+
+    fn leave_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        match check_answer(cmd::LEAVE, frame)? {
+            [] => Ok(()),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+}
+
+/// A machine that reads the diagnostic region `region` (schema 0.3.20, P40). The outcome is `Image` of the region
+/// bytes; the driver saves it as a diagnostic blob, never as an image.
+pub fn diagnostic_read(region: u32) -> Result<DiagnosticRead<TpDiagnostic>, ProtoError> {
+    DiagnosticRead::read(protocol(), region, TpDiagnostic)
+}
+
+/// The hooks of the record read (schema 0.3.20, P46): the table id is the record id, the entry id the sub-selector.
+pub struct TpRecord;
+
+impl RecordHooks for TpRecord {
+    fn request_frame(&self, id: u32, sub: u32) -> Vec<u8> {
+        entry_message(id as u8, sub as u16)
+    }
+
+    fn record_answer(&self, id: u32, sub: u32, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        let body = check_answer(cmd::READ_ENTRY, frame)?;
+        let ok = body.len() >= 4
+            && body[0] == id as u8
+            && body[1..3] == (sub as u16).to_be_bytes()
+            && body.len() == 4 + body[3] as usize;
+        if ok {
+            Ok(body[4..].to_vec())
+        } else {
+            Err(AnswerError::Unexpected)
+        }
+    }
+}
+
+/// A machine that reads the record `id` and `sub` (schema 0.3.20, P46). The outcome is `Image` of the record bytes.
+pub fn record_read(id: u32, sub: u32) -> Result<RecordRead<TpRecord>, ProtoError> {
+    RecordRead::read(protocol(), id, sub, TpRecord)
 }

@@ -547,6 +547,25 @@ def test_the_radio_started_scenarios_follow_the_schema_and_hold_the_radio_first_
     assert never['events'][-1] == {'tick': mf.RADIO_STARTED_FIRST_FRAME_MS}
 
 
+def test_the_prepared_scenarios_follow_the_schema_and_send_no_block_request_without_an_answer_in_time(files):
+    import jsonschema
+    schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
+    docs = {n: json.loads(files['toyclone/prepared/%s.json' % n]) for n in ('success', 'missing_answer', 'late_answer')}
+    for doc in docs.values():
+        jsonschema.validate(doc, schema)
+        assert doc['schema_version'] == mf.PREPARED_SCHEMA_VERSION and doc['prepared']['mode'] == 'prepared'
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    sends = [e['send'] for e in docs['success']['events'] if 'send' in e]
+    assert sends[0] == mf.PREPARE_REQ.hex() and len(sends) == 1 + len(mf.p_blocks())
+    first = [e for e in docs['success']['events'] if 'recv' in e][0]
+    assert first['at'] <= mf.PREPARE_WAIT_MS and bytes.fromhex(first['recv']) == mf.prepare_answer(len(basic))
+    for n in ('missing_answer', 'late_answer'):
+        assert [e['send'] for e in docs[n]['events'] if 'send' in e] == [mf.PREPARE_REQ.hex()]
+    assert docs['missing_answer']['events'][-1] == {'tick': mf.PREPARE_WAIT_MS}
+    late = [e for e in docs['late_answer']['events'] if 'recv' in e][0]
+    assert late['at'] > mf.PREPARE_WAIT_MS
+
+
 def test_the_generation_scenarios_follow_the_transcript_schema_and_speak_their_generation(files):
     import jsonschema
     schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))

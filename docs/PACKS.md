@@ -468,6 +468,42 @@ the protocol. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming `
 
 The schema refuses an address outside the IN range. toypacket declares a made-up 0x83 (decimal 131), marked as a guess.
 
+### Diagnostic, prepared and record reads (schema 0.3.20, ADR 0033, P40, P41 and P46)
+
+`protocol.schema.json` 0.3.20 is an additive step of 0.3.19: every 0.3.x dictionary stays valid. It adds three optional
+top-level declarations, each with `evidence`, `source` and `doc` like the other protocol declarations. Their frames are
+entries of the pack's own `read_allowlist`; no `write_set` entry and no opt-in admits them, and nothing at run time adds
+one. The Rust loader (`rigpack-proto`) refuses, naming the declaration and the offending key or value:
+
+- any of the three in a dictionary whose `schema_version` is below 0.3.20 (the message names 0.3.20);
+- a step key that does not exist, a size field of a width other than 1, 2 or 4 or one that does not end inside the
+  largest answer of its step.
+
+`diagnostic_read` (P40) describes a mode of its own: `enter_step`, `size_step` with `size_offset`, `size_width` and
+`size_byte_order` (where the region size sits in the body of the size answer), `read_step`, `chunk_size`, `leave_step` and
+`regions`, each with a `number` and a `max_size`. The loader also refuses a `chunk_size` of 0 or above the largest region,
+a region number declared twice and a region of size 0. The machine (`DiagnosticRead`) sends the enter frame and the size
+query, ends with an error before any chunk read when the size is 0 or above the region's maximum, otherwise reads the
+region in chunks (the last may be shorter) and leaves. The driver saves the blob in the backup folder under the backup-file
+rules, with a name that marks it as a diagnostic blob of the pack and region; it is never an image and is never compared
+with one.
+
+`prepared_read` (P41) takes the total size of a read from the answer to a prepare step: `prepare_step`, `wait_ms` (the
+declared wait for that answer, at least 1), `size_offset`, `size_width`, `size_byte_order`, `min_size`, `max_size`,
+`block_step` and `block_size`. The loader refuses a `wait_ms` of 0, a zero size limit and a `min_size` above `max_size`.
+The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
+the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
+`prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
+pack's `DriverPack::prepared_machine`; its default is a pack error.
+
+`record_read` (P46) declares one `step` and the `records`, each with an `id`, its allowed `sub_selectors` (at least one) and
+a `max_length`. The loader refuses a record id declared twice. The machine (`RecordRead`) reads one record by id and
+sub-selector; an answer over `max_length`, or one for another id, fails the run at the record step. Nothing is saved.
+
+toypacket declares a diagnostic read (two regions of different sizes, chunks of 32 bytes) and a record read over its
+table entries; toyclone declares a prepared read (the answer to `TCPREP?` may come late). All values are made up and
+marked as guesses.
+
 ### The USB interface and endpoint table (schema 0.3.19, ADR 0033, P51)
 
 `protocol.schema.json` 0.3.19 is an additive step of 0.3.18: every 0.3.x dictionary stays valid. It adds one optional

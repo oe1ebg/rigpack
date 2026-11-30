@@ -440,6 +440,24 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Enter the made-up diagnostic mode (read path only).",
+     "key": "rd_diag_enter",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Ask for the size of diagnostic region 1 to 15 (the mode field holds the region number).",
+     "key": "rd_diag_size",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Read a chunk of at most 64 bytes of a diagnostic region (the mode field holds the region number, the address field the offset).",
+     "key": "rd_diag_chunk",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Leave programming mode (the normal mode value only).",
      "key": "rd_leave",
      "section": "read_allowlist"
@@ -488,6 +506,18 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. Enters the diagnostic mode of the toy packet device.",
+     "key": "diag_enter",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. Asks for the size of a numbered diagnostic region.",
+     "key": "diag_size",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Announce a transfer: the compressed stream length and the image length.",
      "key": "wr_announce",
      "section": "write_set"
@@ -505,8 +535,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 81,
-   "total": 81
+   "shown": 86,
+   "total": 86
   }
  },
  "name": "search_limit_clamp",

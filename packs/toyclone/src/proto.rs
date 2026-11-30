@@ -15,7 +15,8 @@ use serde_json::Value;
 
 use rigpack_proto::{
     AnswerError, ApprovedImage, Block, BlockClone, BlockHooks, Identify, IdentifyHooks, ItemDef,
-    ItemHooks, LiveMemory, ProtoError, Protocol, RadioStarted, RadioStartedHooks,
+    ItemHooks, LiveMemory, PreparedHooks, PreparedRead, ProtoError, Protocol, RadioStarted,
+    RadioStartedHooks,
 };
 
 use crate::toyclone_spec;
@@ -360,4 +361,45 @@ impl IdentifyHooks for TcIdentify {
 /// The identify machine: the ident, then the variant query for the models the protocol declares.
 pub fn identify_machine() -> Result<Identify<TcIdentify>, ProtoError> {
     Identify::new(protocol(), TcIdentify)
+}
+
+/// The made-up prepare request of the prepared read (schema 0.3.20, P41).
+pub const PREPARE_REQUEST: &[u8] = b"TCPREP?\r\n";
+
+/// The text that starts the answer to the prepare request: the size follows (2 bytes, big endian), then CR LF.
+pub const PREPARE_ANSWER: &[u8] = b"TCPREP=";
+
+/// The hooks of the prepared read: the prepare frame, the answer that carries the size, and the block reads of the
+/// plain clone.
+pub struct TcPrepared;
+
+impl PreparedHooks for TcPrepared {
+    fn prepare_frame(&self) -> Vec<u8> {
+        PREPARE_REQUEST.to_vec()
+    }
+
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        match frame.strip_suffix(b"\r\n") {
+            Some(body) if body.starts_with(PREPARE_ANSWER) => Ok(body.to_vec()),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        TcHooks.read_request(&Block { address, length })
+    }
+
+    fn block_answer(
+        &self,
+        address: u32,
+        length: usize,
+        frame: &[u8],
+    ) -> Result<Vec<u8>, AnswerError> {
+        TcHooks.read_answer(&Block { address, length }, frame)
+    }
+}
+
+/// A machine that reads the image whose size comes from the answer to the prepare request (schema 0.3.20, P41).
+pub fn prepared_read() -> Result<PreparedRead<TcPrepared>, ProtoError> {
+    PreparedRead::read(protocol(), TcPrepared)
 }

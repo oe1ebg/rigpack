@@ -452,6 +452,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "The made-up prepare request TCPREP? (read path only).",
+     "key": "rd_prepare",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Made up: after the image write a TC1C restarts. The restore run probes it with the identify machine every 100 ms for at most 2000 ms, then sets the squelch level (a temporary item) and last the backlight code (the opted-in link item).",
      "key": "restore_tc1c",
      "section": "restore"
@@ -508,6 +514,12 @@
      "dictionary": "toyclone/protocol",
      "doc": "The made-up rate-change request TCRATE 25000, answered TCRATE OK at the old rate.",
      "key": "rate_change",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. The prepare request; its answer carries the size of the read and may come late.",
+     "key": "prepare",
      "section": "steps"
     },
     {
@@ -571,8 +583,8 @@
      "section": "rules"
     }
    ],
-   "shown": 92,
-   "total": 92
+   "shown": 94,
+   "total": 94
   }
  },
  "name": "search_limit_clamp",

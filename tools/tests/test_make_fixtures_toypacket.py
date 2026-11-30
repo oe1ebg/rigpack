@@ -23,7 +23,8 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/request_write/', 'toypacket/edits/',
+                                                      'toypacket/driver/', 'toypacket/request_write/',
+                                                          'toypacket/diagnostic/', 'toypacket/record/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
                                                       'toypacket/ui_e2e/'))
                          for p in files)
@@ -865,3 +866,25 @@ def test_the_fixed_padded_error_sequence_fails_with_checksum_at_the_bad_block(fi
     big = [bytes.fromhex(e['recv']) for e in seq['events'] if 'recv' in e and len(e['recv']) // 2 == tp.FIXED_SIZE]
     assert [_fixed_coverage(f) for f in big] == [{'padded'}, set()]
     assert len(frames_of(seq)) == 4
+
+
+def test_the_diagnostic_and_record_scenarios_hold_the_declared_frames_and_blobs(files):
+    import jsonschema
+    schema = json.loads((tp.ROOT / 'spec' / 'schema' / 'transcript.schema.json').read_text(encoding='utf-8'))
+    for region in (1, 2):
+        doc = json.loads(files['toypacket/diagnostic/region_%d/01-diagnostic.json' % region])
+        jsonschema.validate(doc, schema)
+        blob = files['toypacket/diagnostic/region_%d.bin' % region]
+        assert blob == tp.diagnostic_blob(region) and doc['driver']['blob'].endswith('region_%d.bin' % region)
+        chunks = [e for e in doc['events'] if 'send' in e and bytes.fromhex(e['send'])[3:5] == bytes([0x54, 0x03])]
+        assert len(chunks) == -(-len(blob) // tp.DIAG_CHUNK)
+    for name in ('size_over_max', 'size_zero'):
+        events = json.loads(files['toypacket/diagnostic/%s/01-diagnostic.json' % name])['events']
+        assert len([e for e in events if 'send' in e]) == 2      # the enter and the size query only
+    undeclared = json.loads(files['toypacket/diagnostic/undeclared_region/01-diagnostic.json'])
+    assert undeclared['events'] == [] and undeclared['driver']['expect'] == 'read-not-declared'
+    ok = json.loads(files['toypacket/record/record_1_0/01-record.json'])
+    assert len(ok['events']) == 2 and ok['driver']['record'] in ok['events'][1]['recv']
+    for name in ('undeclared_id', 'undeclared_sub'):
+        doc = json.loads(files['toypacket/record/%s/01-record.json' % name])
+        assert doc['events'] == [] and doc['driver']['expect'] == 'read-not-declared'

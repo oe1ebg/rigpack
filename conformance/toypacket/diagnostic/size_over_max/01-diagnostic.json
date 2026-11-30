@@ -1,0 +1,29 @@
+{
+ "description": "The radio reports 129 bytes for region 1, above the declared maximum of 128: the run ends after the size answer, before any chunk read; nothing is saved. Session 1: diagnostic.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "machine-failed",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "region": 1,
+  "scenario": "size_over_max",
+  "session": "diagnostic"
+ },
+ "events": [
+  {
+   "send": "a5000854017a4400000000c0"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d4017a00f8"
+  },
+  {
+   "send": "a5000854027a01000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a50006d4027a0000817c"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

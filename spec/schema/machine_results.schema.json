@@ -2,14 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.8",
-  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string.",
+  "x-schema-version": "0.1.9",
+  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared.",
   "oneOf": [
     {
       "$ref": "#/$defs/report"
     },
     {
       "$ref": "#/$defs/read"
+    },
+    {
+      "$ref": "#/$defs/diagnostic"
+    },
+    {
+      "$ref": "#/$defs/record"
     },
     {
       "$ref": "#/$defs/identify"
@@ -561,6 +567,7 @@
             "backup-not-radio-read",
             "restore-not-declared",
             "restore-restart-timeout",
+            "read-not-declared",
             "pack",
             "io",
             "backup-io"
@@ -702,6 +709,81 @@
           "$ref": "#/$defs/live_set"
         }
       ]
+    },
+    "diagnostic": {
+      "description": "Schema 0.1.9. A diagnostic region read: the blob is saved in the backup folder as a diagnostic blob of the pack and region, never as an image backup. The blob bytes are not in the JSON.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "region",
+        "bytes",
+        "file",
+        "sidecar",
+        "sha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "diagnostic"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "region": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "file": {
+          "type": "string"
+        },
+        "sidecar": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "record": {
+      "description": "Schema 0.1.9. A record read by id and sub-selector. Nothing is saved.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity",
+        "id",
+        "sub",
+        "hex",
+        "sha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "record"
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sub": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hex": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})*$"
+        },
+        "sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
     }
   }
 }

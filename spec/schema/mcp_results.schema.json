@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
   "title": "The results of the MCP tools",
-  "x-schema-version": "0.1.6",
+  "x-schema-version": "0.1.7",
   "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, doc, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
   "$defs": {
     "error_result": {
@@ -573,6 +573,18 @@
     "radio_read": {
       "$ref": "machine_results.schema.json#/$defs/read",
       "description": "Read the image of a radio and save it.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_read_diagnostic": {
+      "$ref": "machine_results.schema.json#/$defs/diagnostic",
+      "description": "Read a numbered diagnostic region of a radio and save the blob in the backup folder.",
+      "x-group": "radio-read",
+      "x-tier": "read-only"
+    },
+    "radio_read_record": {
+      "$ref": "machine_results.schema.json#/$defs/record",
+      "description": "Read one binary record of a radio by id and sub-selector.",
       "x-group": "radio-read",
       "x-tier": "read-only"
     },

@@ -50,8 +50,8 @@ export interface ReadOptions {
   radio: string;
   /** The model code whose image to read. */
   model: string;
-  /** How the read runs: `plan` (the default), `radio-started` or `grown`. Another text is a request error. */
-  mode?: 'plan' | 'radio-started' | 'grown';
+  /** How the read runs: `plan` (the default), `radio-started`, `grown` or `prepared`. Another text is a request error. */
+  mode?: 'plan' | 'radio-started' | 'grown' | 'prepared';
   transport: Transport;
   backup?: BackupOption;
   /** Told of the plain progress of the read; it changes nothing that is sent. */

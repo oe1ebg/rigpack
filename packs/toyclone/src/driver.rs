@@ -217,6 +217,10 @@ impl DriverPack for TcGate {
         }
     }
 
+    fn prepared_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        crate::proto::prepared_read().map(|m| Box::new(m) as _)
+    }
+
     fn radio_started_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         clone_read_radio_started().map(|m| Box::new(m) as _)
     }

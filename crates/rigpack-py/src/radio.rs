@@ -141,7 +141,7 @@ pub struct ReadArgs<'a> {
     pub out: Option<&'a std::path::Path>,
     pub backup_dir: Option<&'a std::path::Path>,
     pub force: bool,
-    /// How the read runs: `plan` (the default), `radio-started` or `grown`. The CLI refuses another text as a usage
+    /// How the read runs: `plan` (the default), `radio-started`, `grown` or `prepared`. The CLI refuses another text as a usage
     /// error, which this binding raises as its request error.
     pub mode: Option<&'a str>,
 }

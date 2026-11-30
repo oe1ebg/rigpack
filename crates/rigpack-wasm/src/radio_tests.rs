@@ -589,7 +589,13 @@ fn an_unknown_read_mode_is_a_request_error_before_the_registry_is_asked() {
     assert_eq!(e.kind, "request");
     assert!(e.message.contains("read mode"), "{}", e.message);
     // a known mode (or none) reaches the registry, which the unit tier never registers
-    for mode in [None, Some("plan"), Some("radio-started"), Some("grown")] {
+    for mode in [
+        None,
+        Some("plan"),
+        Some("radio-started"),
+        Some("grown"),
+        Some("prepared"),
+    ] {
         let e = match RadioSession::read_mode("a", "b", None, mode) {
             Err(e) => e,
             Ok(_) => panic!("{mode:?}"),

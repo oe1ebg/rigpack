@@ -366,7 +366,7 @@ impl RadioSession {
         Self::read_mode_in(cell, radio, model, backup_dir, ReadMode::Plan)
     }
 
-    /// [`RadioSession::read`] with the read mode named by the caller: `plan` (the default), `radio-started` or `grown`
+    /// [`RadioSession::read`] with the read mode named by the caller: `plan` (the default), `radio-started`, `grown` or `prepared`
     /// (ADR 0032). `None` is `plan`; another text is a request error before anything is made.
     pub fn read_mode(
         radio: &str,

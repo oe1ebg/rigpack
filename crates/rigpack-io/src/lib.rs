@@ -63,7 +63,10 @@ pub use fake::{
 };
 pub use hex::HexError;
 pub use packet_stream::PacketStream;
-pub use report::{RestartWait, RestoreDone, RestorePlan, RestoreReport};
+pub use report::{
+    diagnostic_json, record_json, DiagnosticBlob, RecordBytes, RestartWait, RestoreDone,
+    RestorePlan, RestoreReport,
+};
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
 pub use transcript::{Event, Kind, Redaction, Transcript};
