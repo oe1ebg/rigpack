@@ -1116,13 +1116,16 @@ mod packets {
                 &mut b.clock(),
             ));
             let id = TpGate::identity(&edited()).unwrap();
-            let expected = plan(
+            let mut expected = plan(
                 &crate::driver::block_plan_of(TpGate::PROTOCOL).unwrap(),
                 id.clone(),
                 172,
                 p.missing.clone(),
                 false,
             );
+            // `plan` leaves the model status to the driver; TP1A is verified in the pack
+            assert_eq!(p.model_status, rigpack_spec::ModelStatus::Verified);
+            expected.model_status = p.model_status;
             assert_eq!(p, expected);
             assert_eq!(id.model, "TP1A");
             let blocks: Vec<(&str, GatePath, usize, usize)> = p

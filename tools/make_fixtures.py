@@ -567,11 +567,9 @@ def fixture_images():
                    lock=1111, squelch=2, step_hz=12500, scan=[0, 1], timeout_s=60, title='All slots')
     # the made-up diagnostic model TC1E (schema 0.3.13): layout a, the image of the drift scenario
     e_edit = dict(a_edit, model='TC1E')
-    # the made-up restart model TC1F (unverified, P43): the image the unverified-model driver scenarios write
-    f_edit = dict(a_edit, model='TC1F', firmware=RESTORE_FIRMWARE)
     return {'image_a_basic': a_basic, 'image_a_empty': a_empty, 'image_a_edit': a_edit,
             'image_b_basic': b_basic, 'image_b_unverified': b_unver, 'image_a_full': a_full,
-            'image_e_edit': e_edit, 'image_f_edit': f_edit}
+            'image_e_edit': e_edit}
 
 
 def blob_pattern(n):
@@ -959,8 +957,8 @@ def driver_fixtures(images):
     e_basic, e_edit = edited(basic, 4, b'TC1E'), image_bytes(images['image_e_edit'])
     f_e_edit = 'toyclone/files/image_e_edit.tcimg'
     # P43 (schema 0.3.24): the unverified model TC1F (layout a, generation 2)
-    f_f_edit = 'toyclone/files/image_f_edit.tcimg'
-    f_radio, f_new = image_bytes(restore_radio(images)), image_bytes(images['image_f_edit'])
+    f_f_edit = 'toyclone/restore/inputs/image_f_edit.tcimg'
+    f_radio, f_new = image_bytes(restore_radio(images)), image_bytes(restore_image(images))
     f_answer = ('TCOK2 TC1F %s\r\n' % RESTORE_FIRMWARE).encode()
     f_backup = ('backup', 'read', r_g2(d_read(f_radio, ident=f_answer)))
     f_write = [f_backup, ('write', 'write', r_g2(d_write(f_radio, f_new, size=RESTORE_IMAGE_SIZE, ident=f_answer))),
@@ -1047,6 +1045,7 @@ def driver_fixtures(images):
                 driver['confirm_variant'] = True
             if name == 'unverified_allowed':
                 driver['allow_unverified'] = True
+                driver['tolerance'] = []   # TC1F declares no read-back masks
             if name == 'identify':
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':
@@ -1233,10 +1232,12 @@ def r_g2(rec):
 
 
 def restore_inputs(images):
-    """-> {'<name>': bytes} of the restore inputs: the two containers of the made-up model TC1F."""
+    """-> {'<name>': bytes} of the restore inputs: the two containers and the plain image of the made-up model TC1F
+    (generation 2: its firmware is not in the known list of the check, so the image is not a file fixture)."""
     edit = restore_image(images)
     blob = blob_pattern(BLOB)
-    return {'container_radio_read.tcx': container_bytes(edit, 2, 'TCW 2.2.0', blob, 3, 'radio_read'),
+    return {'image_f_edit.tcimg': image_bytes(edit),
+            'container_radio_read.tcx': container_bytes(edit, 2, 'TCW 2.2.0', blob, 3, 'radio_read'),
             'container_new_file.tcx': container_bytes(edit, 2, 'TCW 2.2.0', blob, 0, 'new_file')}
 
 
@@ -2267,7 +2268,7 @@ def build_fixtures():
     for name, im in images.items():
         data, plain, lossless, sec = expected_for_image(im, name)
         found = []
-        if im['model'] in ('TC1C', 'TC1F'):
+        if im['model'] == 'TC1C':
             found.append(finding('unverified-model', 'model_status', 4, 'tc_image', 'model code is not verified'))
         put_fixture(name, '.tcimg', data, plain, lossless, sec, detect_doc(data, 'tc_image', im['layout'], im['model']),
                     findings_doc(name, 'tc_image', name, 'none', found))

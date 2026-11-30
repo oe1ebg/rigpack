@@ -530,20 +530,20 @@
    "size": 5170
   },
   "toyclone/driver/unverified_allowed/01-backup.json": {
-   "sha256": "0b9b2b46cfa87965dc9432fe7304fa316aed7a699ed0f38aa0dcd2c6101c4b73",
-   "size": 5270
+   "sha256": "c32b7ff0232ad0bd793278066be3048b1858b16c53cf96fbb3648f64d4d04682",
+   "size": 5298
   },
   "toyclone/driver/unverified_allowed/02-write.json": {
-   "sha256": "943e76dd1acf03ebae9b4f4c544fd6676cfc5c038b98ccd071b1225232ec816a",
-   "size": 5957
+   "sha256": "31d34df9974fb14322c4fb40fefa09cb276df8010da2d293d24ef2d2cf497291",
+   "size": 5985
   },
   "toyclone/driver/unverified_allowed/03-read-back.json": {
-   "sha256": "e42e62d0852858935164a9cef956f8e3d59bdeb6fed8325b16addfc6334de870",
-   "size": 5276
+   "sha256": "31a771514f7a2fbd81b1638d1ef3d34185352f1681e85376a637f8df62251e10",
+   "size": 5304
   },
   "toyclone/driver/unverified_refused/01-backup.json": {
-   "sha256": "a3419453a64d16a82af1d7c42bde9d0e714290ae25e005059679d079c2bda425",
-   "size": 5317
+   "sha256": "74db5234c65613ceefb2e1d9f4884f9477822970aad5892fa71d8a1cb1ba09b1",
+   "size": 5326
   },
   "toyclone/driver/variant_confirmed/01-backup.json": {
    "sha256": "c1ab83613b2f8338d21956273f560145c8c88374fd950b07218b919a94e7758c",
@@ -903,30 +903,6 @@
   },
   "toyclone/files/image_e_edit.tcimg": {
    "sha256": "28431a2b599005d7aa38097f89a730bbc7d419570a109164b255c7d8a67188b3",
-   "size": 1734
-  },
-  "toyclone/files/image_f_edit.detect.json": {
-   "sha256": "96c81e728c01eecbffac984c83789b6ff6059f2a583dd90448ca1ea5612477e9",
-   "size": 145
-  },
-  "toyclone/files/image_f_edit.findings.json": {
-   "sha256": "6ca68b61acc26c0ea88872546aaf25510d6ccd26a823d8e0e586f079f1e27767",
-   "size": 338
-  },
-  "toyclone/files/image_f_edit.lossless.json": {
-   "sha256": "ac4b6fe3f1ba1c3432e6609e41ddcd14852c01018d5b15374345dd92b738c77f",
-   "size": 21696
-  },
-  "toyclone/files/image_f_edit.plain.json": {
-   "sha256": "c4c122f93220e9f3e4b045d909754f5b3ef38a70ed15e7ed5a827fa2d969117a",
-   "size": 21213
-  },
-  "toyclone/files/image_f_edit.secrets.json": {
-   "sha256": "f69918247fa19537d082d767b502555f85d27d705c7d345d49597dc09600b200",
-   "size": 222
-  },
-  "toyclone/files/image_f_edit.tcimg": {
-   "sha256": "94bac11a91bf543fcb7cafb3ce32e761ec427bc329b050f74d2c4fd8bbb7c769",
    "size": 1734
   },
   "toyclone/files/linked_copy_diff.detect.json": {
@@ -1532,6 +1508,10 @@
   "toyclone/restore/inputs/container_radio_read.tcx": {
    "sha256": "6e20e193f3d4634e2d3b7158e115ef20ce10834d0f344377db5b4f02a81ffcac",
    "size": 1948
+  },
+  "toyclone/restore/inputs/image_f_edit.tcimg": {
+   "sha256": "94bac11a91bf543fcb7cafb3ce32e761ec427bc329b050f74d2c4fd8bbb7c769",
+   "size": 1734
   },
   "toyclone/restore/live_set_failed/01-backup.json": {
    "sha256": "1b7639d55fd0806756f95bc6d924d3922c1d66d4daf368e8bc95f33f2571008a",

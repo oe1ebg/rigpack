@@ -447,6 +447,7 @@ pub fn items_of(items: Option<&Bound<'_, pyo3::types::PyDict>>) -> PyResult<Vec<
 
 /// Restore the backup file `file` to the radio: the image write, the wait for the radio's restart and the live sets of
 /// `items`, in the order the pack declares. A dry run (the three-step plan) unless `live`.
+#[allow(clippy::too_many_arguments)]
 #[pyfunction]
 #[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false))]
 pub fn restore<'py>(

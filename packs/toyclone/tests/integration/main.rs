@@ -660,7 +660,6 @@ mod fake_radio {
             ("image_a_edit.tcimg", "TC1A", "1.01", 1734),
             ("image_a_empty.tcimg", "TC1A", "1.00", 1734),
             ("image_e_edit.tcimg", "TC1E", "1.01", 1734),
-            ("image_f_edit.tcimg", "TC1F", "2.10", 1734),
             ("image_b_basic.tcimg", "TC1B", "1.10", 3334),
             ("image_b_unverified.tcimg", "TC1C", "1.10", 3334),
         ];
@@ -759,7 +758,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 23);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

@@ -222,6 +222,30 @@ fn every_variant() -> Vec<DriverError> {
             before: 1,
             after: 2,
         },
+        DriverError::ModelAccessRefused {
+            code: "model-unverified",
+            model: "TC1A".into(),
+            status: "unverified",
+            message: "TC1A: unverified".into(),
+        },
+        DriverError::ModelAccessRefused {
+            code: "model-unknown",
+            model: "TC1A".into(),
+            status: "unknown",
+            message: "TC1A: unknown".into(),
+        },
+        DriverError::ModelAccessRefused {
+            code: "model-write-not-allowed",
+            model: "TC1A".into(),
+            status: "verified",
+            message: "TC1A: verified".into(),
+        },
+        DriverError::ModelAccessRefused {
+            code: "model-read-not-allowed",
+            model: "TC1A".into(),
+            status: "verified",
+            message: "TC1A: verified".into(),
+        },
         DriverError::FirmwareMismatch {
             radio: "1".into(),
             image: "2".into(),
@@ -345,6 +369,7 @@ fn every_variant_is_listed() {
             | DriverError::GateRefused { .. }
             | DriverError::ModelMismatch { .. }
             | DriverError::VariantConfirmationRequired { .. }
+            | DriverError::ModelAccessRefused { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }

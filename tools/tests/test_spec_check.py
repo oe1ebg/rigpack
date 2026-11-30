@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.23' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.24' in x
                for x in problems_of(tree))
 
 
@@ -637,7 +637,7 @@ def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_
 def test_the_capture_import_schema_is_versioned_and_its_usb_fixtures_are_validated(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['capture_import.schema.json']['version'] == '0.1.0'
-    assert versions['cli_results.schema.json']['version'] == '0.1.6'
+    assert versions['cli_results.schema.json']['version'] == '0.1.7'
     assert problems_of(tree) == []
     p = tree / 'spec' / 'schema' / 'capture_import.schema.json'
     schema = load(p)

@@ -5,10 +5,11 @@
   "allow_unverified": true,
   "corrupt_at": null,
   "expect": "ok",
-  "image": "toyclone/files/image_f_edit.tcimg",
+  "image": "toyclone/restore/inputs/image_f_edit.tcimg",
   "path": "write",
   "scenario": "unverified_allowed",
-  "session": "write"
+  "session": "write",
+  "tolerance": []
  },
  "events": [
   {

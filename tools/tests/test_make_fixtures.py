@@ -63,7 +63,7 @@ def test_the_manifest_has_a_hash_for_every_other_file(files):
 
 def test_every_fixture_has_its_expectations(files):
     names = [p for p in files if p.startswith('toyclone/files/') and p.endswith(('.tcimg', '.tcx'))]
-    assert len(names) == 11
+    assert len(names) == 10
     for p in names:
         stem = p.rsplit('.', 1)[0]
         for ext in ('plain', 'lossless', 'secrets', 'detect', 'findings'):
@@ -222,11 +222,11 @@ def test_apply_extras_reaches_list_elements():
 
 
 def test_the_verified_and_unverified_models_follow_the_version_dictionary(files):
-    """P43: TC1E became verified (no finding), TC1F is unverified (restart model), TC1C stays unverified."""
+    """P43: TC1E became verified (no finding), TC1C stays unverified; TC1F (unverified) has no file fixture."""
     version = json.loads((mf.ROOT / 'packs/toyclone/spec/version.json').read_text(encoding='utf-8'))
     listed = {m['code']: m['verified'] for m in version['models']}
     assert listed == {'TC1A': True, 'TC1B': True, 'TC1C': False, 'TC1D': True, 'TC1E': True, 'TC1F': False}
-    for name, model in (('image_e_edit', 'TC1E'), ('image_f_edit', 'TC1F'), ('image_b_unverified', 'TC1C')):
+    for name, model in (('image_e_edit', 'TC1E'), ('image_b_unverified', 'TC1C')):
         d = json.loads(files['toyclone/files/%s.detect.json' % name])
         want = 'verified' if listed[model] else 'unverified'
         assert d['model_status'] == want, name
@@ -239,7 +239,7 @@ def test_the_unverified_driver_scenarios_carry_the_flag_only_where_it_writes(fil
     allowed = json.loads(files['toyclone/driver/unverified_allowed/01-backup.json'])['driver']
     assert refused['expect'] == 'model-unverified' and 'allow_unverified' not in refused
     assert allowed['expect'] == 'ok' and allowed['allow_unverified'] is True
-    assert refused['image'] == allowed['image'] == 'toyclone/files/image_f_edit.tcimg'
+    assert refused['image'] == allowed['image'] == 'toyclone/restore/inputs/image_f_edit.tcimg'
     assert not any(p.startswith('toyclone/driver/unverified_refused/0') and p.endswith('-write.json') for p in files)
     for kind, key in (('live_set', 'live_set'), ('restore', 'restore')):
         refused = [p for p in files if p.startswith('toyclone/%s/unverified_refused/' % kind)]

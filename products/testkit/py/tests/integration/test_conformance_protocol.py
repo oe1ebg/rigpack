@@ -26,7 +26,10 @@ GROWN = {"grown_read", "grown_read_over_max"}
 # an identity read has no image: it is checked by its own test below, not as a write or an image read
 NO_IMAGE = {"identify"}
 SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GROWN]
-READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE and first_session(*c)["image"]]
+# the unverified-model scenarios are of generation 2: a read knows the model, not the firmware, so it sends the
+# generation 1 ident request; the write tests above run them (the write takes the generation from the image firmware)
+GEN2_WRITES = {"unverified_refused", "unverified_allowed"}
+READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GEN2_WRITES and first_session(*c)["image"]]
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4,
@@ -261,7 +264,7 @@ def test_a_live_restore_of_an_unverified_model_raises_model_unverified_without_t
 
 
 def test_a_dry_run_write_of_an_unverified_model_reports_the_status_and_the_flag():
-    image = CORPUS / "toyclone" / "files" / "image_f_edit.tcimg"
+    image = CORPUS / "toyclone" / "restore" / "inputs" / "image_f_edit.tcimg"
     for flag in (False, True):
         plan, opens, sent = fake.write(str(image), allow_unverified=flag)
         assert plan["model_status"] == "unverified" and plan["allow_unverified"] is flag
