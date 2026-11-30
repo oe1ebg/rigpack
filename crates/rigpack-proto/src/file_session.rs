@@ -22,7 +22,7 @@ use crate::machine::{AnswerError, Core, Flow, Resolved};
 use crate::plan::{Protocol, StepDef};
 
 /// The schema version that introduced `file_session`.
-const SINCE: (u64, u64, u64) = (0, 3, 22);
+const SINCE: (u64, u64, u64) = (0, 3, 23);
 
 /// The region name of every refusal of the declaration.
 pub const REGION: &str = "file_session";
