@@ -18,6 +18,11 @@
 //! * An operating-system driver that holds the declared interface refuses the session
 //!   ([`IoError::InterfaceHeld`](crate::IoError::InterfaceHeld)) before any frame. Nothing is ever detached: the device
 //!   trait and [`UsbOperation`] have no such operation.
+//! * The interface and endpoint table (`usb.layouts`, P51): the opener finds a device by the vendor id and any product
+//!   id of the table, refuses a device of the vendor id whose product id has no row
+//!   ([`IoError::UsbLayoutMismatch`](crate::IoError::UsbLayoutMismatch)), and checks the opened device's descriptor
+//!   against the row before any configuration, claim, reset or transfer. On a composite device only the row's
+//!   interface is claimed, and a reset (which resets every interface) is refused.
 //! * A declared `observed_endpoint_in` is read without waiting after every send and receive. Its packets go to the
 //!   opener's observation log ([`UsbOpener::observations`]) and never reach the protocol.
 //!
@@ -159,6 +164,101 @@ pub(crate) struct DeviceEntry {
     pub product_id: u16,
 }
 
+/// The transfer type of an endpoint as a device descriptor declares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferKind {
+    /// A control endpoint.
+    Control,
+    /// An isochronous endpoint.
+    Isochronous,
+    /// A bulk endpoint.
+    Bulk,
+    /// An interrupt endpoint.
+    Interrupt,
+}
+
+impl TransferKind {
+    fn name(self) -> &'static str {
+        match self {
+            TransferKind::Control => "control",
+            TransferKind::Isochronous => "isochronous",
+            TransferKind::Bulk => "bulk",
+            TransferKind::Interrupt => "interrupt",
+        }
+    }
+}
+
+/// One endpoint of an interface descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointLayout {
+    /// The endpoint address (the direction is bit 7).
+    pub address: u8,
+    /// The transfer type.
+    pub kind: TransferKind,
+}
+
+/// One interface of the active configuration, with its endpoints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceLayout {
+    /// The interface number.
+    pub number: u8,
+    /// The endpoints of the interface.
+    pub endpoints: Vec<EndpointLayout>,
+}
+
+/// Check a device's interface and endpoint layout against the row of its product id. `Err` names what did not match.
+pub(crate) fn check_layout(
+    product_id: u16,
+    row: &rigpack_proto::UsbLayout,
+    found: &[InterfaceLayout],
+) -> Result<()> {
+    let mismatch = |detail: String| IoError::UsbLayoutMismatch { product_id, detail };
+    let Some(iface) = found.iter().find(|i| i.number == row.interface) else {
+        return Err(mismatch(format!(
+            "interface {} is missing on the device",
+            row.interface
+        )));
+    };
+    let mut wanted = vec![
+        ("endpoint_out", row.endpoint_out, false),
+        ("endpoint_in", row.endpoint_in, true),
+    ];
+    if let Some(o) = row.observed_endpoint_in {
+        wanted.push(("observed_endpoint_in", o, true));
+    }
+    for (name, address, input) in wanted {
+        let direction = |a: u8| if a & 0x80 != 0 { "IN" } else { "OUT" };
+        match iface.endpoints.iter().find(|e| e.address == address) {
+            Some(e) if e.kind == TransferKind::Bulk => {}
+            Some(e) => {
+                return Err(mismatch(format!(
+                    "{name} {address:#04x} on interface {} is a {} endpoint, expected bulk",
+                    row.interface,
+                    e.kind.name()
+                )))
+            }
+            None => {
+                let other = iface.endpoints.iter().find(|e| {
+                    e.address & 0x0f == address & 0x0f && (e.address & 0x80 != 0) != input
+                });
+                return Err(mismatch(match other {
+                    Some(e) => format!(
+                        "{name} {address:#04x} on interface {} has the wrong direction: found {}, expected {}",
+                        row.interface,
+                        direction(e.address),
+                        direction(address)
+                    ),
+                    None => format!(
+                        "{name} {address:#04x} is missing on interface {}",
+                        row.interface
+                    ),
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The device calls of the transport. One implementation forwards to nusb; the fake serves the tests.
 pub(crate) trait UsbDevice {
     fn set_configuration(&mut self, configuration: u8) -> Result<()>;
@@ -173,6 +273,9 @@ pub(crate) trait UsbDevice {
     /// Collect one packet that has already arrived on `endpoint`, without waiting: `None` when nothing is there.
     fn bulk_in_poll(&mut self, endpoint: u8, buffer_size: usize) -> Result<Option<Vec<u8>>>;
     fn now(&self) -> Millis;
+    /// The interfaces of the active configuration with their endpoints (the device descriptor), read without any
+    /// configuration, claim or transfer.
+    fn layout(&mut self) -> Result<Vec<InterfaceLayout>>;
 }
 
 /// The bus calls of the opener.

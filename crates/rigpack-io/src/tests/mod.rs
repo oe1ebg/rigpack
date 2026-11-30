@@ -24,6 +24,8 @@ mod serial;
 mod transcript;
 #[cfg(feature = "usb")]
 mod usb;
+#[cfg(feature = "usb")]
+mod usb_layout;
 mod variant;
 
 /// A frame the toyclone read gate admits (the ident request).

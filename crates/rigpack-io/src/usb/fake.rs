@@ -11,7 +11,9 @@ use std::rc::Rc;
 
 use rigpack_proto::{GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest};
 
-use super::{DeviceEntry, UsbBackend, UsbDevice, UsbOpener};
+use super::{
+    DeviceEntry, EndpointLayout, InterfaceLayout, TransferKind, UsbBackend, UsbDevice, UsbOpener,
+};
 use crate::driver::Clock;
 use crate::error::{IoError, Result};
 
@@ -30,6 +32,8 @@ struct Dev {
     vendor_id: u16,
     product_id: u16,
     max_packet: usize,
+    /// The scripted layout; `None` describes one interface that matches the row of the product id.
+    layout: Option<Vec<InterfaceLayout>>,
 }
 
 /// Answers one OUT transfer: the IN steps it causes, in order (none for no answer).
@@ -62,6 +66,8 @@ struct State {
     side_responder: Option<(u8, Responder)>,
     controls: Vec<(VendorRequest, String)>,
     control_answers: VecDeque<Vec<u8>>,
+    /// The settings of the opener made by [`FakeUsb::opener`]: the layout of a plain device comes from them.
+    settings: Option<UsbSettings>,
 }
 
 /// The scripting and inspection handle of the fake backend. Clones share the state.
@@ -88,7 +94,25 @@ impl FakeUsb {
             vendor_id,
             product_id,
             max_packet,
+            layout: None,
         });
+        address
+    }
+
+    /// Plug in a device with a scripted layout (a composite device, or one that matches no row); returns its bus
+    /// address. `interfaces` is what its descriptor lists.
+    pub fn plug_with_layout(
+        &self,
+        vendor_id: u16,
+        product_id: u16,
+        max_packet: usize,
+        interfaces: Vec<InterfaceLayout>,
+    ) -> u64 {
+        let address = self.plug(vendor_id, product_id, max_packet);
+        let mut s = self.state.borrow_mut();
+        if let Some(d) = s.devices.iter_mut().find(|d| d.address == address) {
+            d.layout = Some(interfaces);
+        }
         address
     }
 
@@ -110,6 +134,7 @@ impl FakeUsb {
                 vendor_id,
                 product_id,
                 max_packet,
+                layout: None,
             },
         ));
     }
@@ -237,6 +262,7 @@ impl FakeUsb {
 
     /// An opener over this fake with the settings and the clock.
     pub fn opener(&self, settings: UsbSettings, clock: Box<dyn Clock>) -> UsbOpener {
+        self.state.borrow_mut().settings = Some(settings.clone());
         UsbOpener::new(settings, Box::new(self.clone()), clock)
     }
 }
@@ -413,5 +439,31 @@ impl UsbDevice for FakeDevice {
 
     fn now(&self) -> Millis {
         self.state.borrow().now
+    }
+
+    fn layout(&mut self) -> Result<Vec<InterfaceLayout>> {
+        self.alive()?;
+        if let Some(l) = &self.dev.layout {
+            return Ok(l.clone());
+        }
+        let s = self.state.borrow();
+        let row = s
+            .settings
+            .as_ref()
+            .and_then(|u| u.layout(self.dev.product_id));
+        let bulk = |address| EndpointLayout {
+            address,
+            kind: TransferKind::Bulk,
+        };
+        Ok(row
+            .map(|r| {
+                let mut endpoints = vec![bulk(r.endpoint_out), bulk(r.endpoint_in)];
+                endpoints.extend(r.observed_endpoint_in.map(bulk));
+                vec![InterfaceLayout {
+                    number: r.interface,
+                    endpoints,
+                }]
+            })
+            .unwrap_or_default())
     }
 }

@@ -125,7 +125,7 @@ pub use request_write::{
 };
 pub use restore::{Restore, RestoreSet};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
-pub use usb_settings::{Reenumeration, UsbMatch, UsbSettings};
+pub use usb_settings::{Reenumeration, UsbLayout, UsbMatch, UsbSettings};
 pub use variant::{PlannedVariant, VariantPair, VariantSet};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};
 
