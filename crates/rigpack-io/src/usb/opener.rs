@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use rigpack_proto::{Millis, UsbSettings};
 
-use super::{PlainUsb, UsbAdapter, UsbBackend, UsbPacketTransport};
+use super::{check_layout, PlainUsb, UsbAdapter, UsbBackend, UsbPacketTransport};
 use crate::driver::Clock;
 use crate::error::{IoError, Result};
 use crate::transport::{PacketOpener, PacketTransport};
@@ -80,39 +80,58 @@ impl UsbOpener {
         self
     }
 
-    /// One search: the address of the single matching device, `None` when there is none.
-    fn search(&mut self) -> Result<Option<u64>> {
+    /// One search: the address and product id of the single device of the vendor id with a row in the table, `None`
+    /// when there is none. A device of the vendor id without a row is noted in `unknown`.
+    fn search(&mut self, unknown: &mut Option<u16>) -> Result<Option<(u64, u16)>> {
         let want = self.settings.device;
-        let found: Vec<u64> = self
-            .backend
-            .list()?
-            .into_iter()
-            .filter(|d| d.vendor_id == want.vendor_id && d.product_id == want.product_id)
-            .map(|d| d.address)
+        let rows = self.settings.product_ids();
+        let listed = self.backend.list()?;
+        let found: Vec<(u64, u16)> = listed
+            .iter()
+            .filter(|d| d.vendor_id == want.vendor_id && rows.contains(&d.product_id))
+            .map(|d| (d.address, d.product_id))
             .collect();
+        if found.is_empty() {
+            if let Some(d) = listed
+                .iter()
+                .find(|d| d.vendor_id == want.vendor_id && !rows.contains(&d.product_id))
+            {
+                *unknown = Some(d.product_id);
+            }
+        }
         match found.as_slice() {
             [] => Ok(None),
             [one] => Ok(Some(*one)),
             many => Err(IoError::AmbiguousDevice {
                 vendor_id: want.vendor_id,
-                product_id: want.product_id,
+                product_id: many[0].1,
                 count: many.len(),
             }),
         }
     }
 
-    fn find(&mut self) -> Result<u64> {
+    fn find(&mut self) -> Result<(u64, u16)> {
         let (attempts, interval) = match (self.opened_before, self.settings.reenumeration) {
             (true, Some(r)) => (r.attempts, Some(r.interval_ms)),
             _ => (1, None),
         };
+        let mut unknown = None;
         for _ in 0..attempts {
             if let Some(ms) = interval {
                 self.clock.sleep(ms);
             }
-            if let Some(address) = self.search()? {
-                return Ok(address);
+            if let Some(found) = self.search(&mut unknown)? {
+                return Ok(found);
             }
+        }
+        if let Some(product_id) = unknown {
+            return Err(IoError::UsbLayoutMismatch {
+                product_id,
+                detail: format!(
+                    "a device {:04x}:{product_id:04x} was found, but the product id has no row in the pack's usb table; it was not opened",
+                    self.settings.device.vendor_id
+                ),
+            });
         }
         Err(IoError::DeviceNotFound {
             vendor_id: self.settings.device.vendor_id,
@@ -124,15 +143,27 @@ impl UsbOpener {
 
 impl PacketOpener for UsbOpener {
     fn open(&mut self) -> Result<Box<dyn PacketTransport>> {
-        let address = self.find()?;
-        let device = self.backend.open(address)?;
+        let (address, product_id) = self.find()?;
+        let settings = self
+            .settings
+            .for_product(product_id)
+            .expect("the search only finds product ids with a row");
+        let row = self
+            .settings
+            .layout(product_id)
+            .expect("the search only finds product ids with a row");
+        let mut device = self.backend.open(address)?;
+        // the descriptor check comes before any configuration, claim, reset or transfer
+        let layout = device.layout()?;
+        check_layout(product_id, &row, &layout)?;
         let mut transport = UsbPacketTransport::new(
             device,
-            self.settings.clone(),
+            settings.clone(),
             Rc::clone(&self.adapter),
             Rc::clone(&self.observed),
         );
-        for op in self.adapter.setup(&self.settings) {
+        transport.set_interfaces(layout.len());
+        for op in self.adapter.setup(&settings) {
             transport.run(op)?;
         }
         self.opened_before = true;

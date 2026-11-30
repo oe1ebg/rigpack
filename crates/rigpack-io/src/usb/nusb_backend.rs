@@ -12,7 +12,9 @@ use nusb::transfer::{
 use nusb::{Device, DeviceInfo, Endpoint, Interface, MaybeFuture};
 use rigpack_proto::{GatedVendorRequest, Millis, VendorData};
 
-use super::{DeviceEntry, UsbBackend, UsbDevice};
+use nusb::descriptors::TransferType;
+
+use super::{DeviceEntry, EndpointLayout, InterfaceLayout, TransferKind, UsbBackend, UsbDevice};
 use crate::error::{IoError, Result};
 
 /// The system's USB stack. A listed device is kept by the number of its listing, so that `open` opens the one that
@@ -207,6 +209,40 @@ impl UsbDevice for NusbDevice {
                 Ok(data)
             }
         }
+    }
+
+    fn layout(&mut self) -> Result<Vec<InterfaceLayout>> {
+        let configuration = self
+            .device
+            .active_configuration()
+            .map_err(|e| IoError::Io {
+                operation: "read the configuration descriptor".to_string(),
+                source: std::io::Error::other(e.to_string()),
+            })?;
+        Ok(configuration
+            .interfaces()
+            .filter_map(|group| {
+                let number = group.interface_number();
+                group
+                    .alt_settings()
+                    .find(|alt| alt.alternate_setting() == 0)
+                    .map(|alt| InterfaceLayout {
+                        number,
+                        endpoints: alt
+                            .endpoints()
+                            .map(|e| EndpointLayout {
+                                address: e.address(),
+                                kind: match e.transfer_type() {
+                                    TransferType::Control => TransferKind::Control,
+                                    TransferType::Isochronous => TransferKind::Isochronous,
+                                    TransferType::Bulk => TransferKind::Bulk,
+                                    TransferType::Interrupt => TransferKind::Interrupt,
+                                },
+                            })
+                            .collect(),
+                    })
+            })
+            .collect())
     }
 
     fn now(&self) -> Millis {
