@@ -974,6 +974,9 @@ def build_fixtures():
     files.update(driver_files())
     files.update(request_write_files())
     files.update(padded_write_files())
+    files.update(diagnostic_files())
+    files.update(record_files())
+    files.update(device_info_files())
     files.update(schema_cases('toypacket', files))
     return files
 
@@ -1943,7 +1946,7 @@ def request_write_files():
     return files
 
 
-# ---- the padded write (schema 0.3.20, P38): conformance/toypacket/padded_write/<scenario>/NN-<session>.json
+# ---- the padded write (schema 0.3.22, P38): conformance/toypacket/padded_write/<scenario>/NN-<session>.json
 # The model TP1A with the made-up firmware PD-1.0 writes its stream blocks in the padded request framing
 # packet_request_fixed_padded of packs/toypacket/spec/protocol.json: the valid bytes are the whole packet of the block
 # (its own checksum included), followed by padding up to the frame size and a sum8 over every byte before it. Every other
@@ -1992,6 +1995,43 @@ def d_padded_write(radio, new):
     return rec
 
 
+# ---- the diagnostic region read (schema 0.3.20, P40): conformance/toypacket/diagnostic/<scenario>/01-diagnostic.json
+# A mode of its own: enter it, ask for the size of a numbered region, read the region in chunks of 32 bytes, leave. The
+# blob is saved by the driver apart from image backups. Region 1 has 100 bytes, region 2 has 40 (both made up); the
+# declared maxima are 128 and 64.
+DIAG_ENTER, DIAG_SIZE, DIAG_READ = 0x5401, 0x5402, 0x5403
+DIAGNOSTIC_MODE = 0x44
+DIAG_CHUNK = 32
+DIAG_REGIONS = {1: (100, 3, 1), 2: (40, 5, 2)}      # region: (size, multiplier, offset) of the made-up blob bytes
+F_NORMAL = 'toypacket/proto/radio_normal.tpimg'
+
+
+def diagnostic_blob(region):
+    size, a, b = DIAG_REGIONS[region]
+    return bytes((i * a + b) % 251 for i in range(size))
+
+
+def d_diagnostic(region, reported=None):
+    """The session of a diagnostic read: enter the mode, the size query, the chunk reads, leave. A reported size that is
+    not the region's (an oversize, or zero) ends the run after the size answer."""
+    blob = diagnostic_blob(region)
+    rec = Recorder()
+    rec.send(message(DIAG_ENTER, DIAGNOSTIC_MODE))
+    rec.recv(answer(DIAG_ENTER))
+    rec.send(message(DIAG_SIZE, region))
+    size = len(blob) if reported is None else reported
+    rec.recv(answer(DIAG_SIZE, struct.pack('>H', size)))
+    if reported is not None:
+        return rec
+    for a in range(0, len(blob), DIAG_CHUNK):
+        n = min(DIAG_CHUNK, len(blob) - a)
+        rec.send(message(DIAG_READ, region, a, n))
+        rec.recv(answer(DIAG_READ, struct.pack('>HH', a, n) + blob[a:a + n]))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
 def padded_write_fixtures():
     """-> {'<scenario>/<NN>-<session>.json': transcript} of the padded write scenario."""
     normal, edited = padded_images()
@@ -2019,6 +2059,194 @@ def padded_write_files():
     files['toypacket/padded_write/radio_pd_normal.tpimg'] = normal
     files['toypacket/padded_write/radio_pd_edit.tpimg'] = edited
     return files
+
+
+def diagnostic_fixtures():
+    """-> {'<scenario>/01-diagnostic.json': transcript}."""
+    out = {}
+    for name, text, region, reported, events, expect in (
+            ('region_1', 'A diagnostic read of region 1 (100 bytes, 4 chunk reads of at most 32 bytes): the blob is '
+             'saved in the backup folder as a diagnostic blob.', 1, None, None, 'ok'),
+            ('region_2', 'A diagnostic read of region 2 (40 bytes, 2 chunk reads): a region of a different size.', 2,
+             None, None, 'ok'),
+            ('size_over_max', 'The radio reports 129 bytes for region 1, above the declared maximum of 128: the run '
+             'ends after the size answer, before any chunk read; nothing is saved.', 1, 129, None, 'machine-failed'),
+            ('size_zero', 'The radio reports a size of 0 for region 1: the run ends after the size answer, before any '
+             'chunk read; nothing is saved.', 1, 0, None, 'machine-failed'),
+            ('undeclared_region', 'Region 9 is not declared by the pack: the driver ends with read-not-declared before '
+             'anything is opened (the transcript has no event).', 9, None, [], 'read-not-declared')):
+        rec = d_diagnostic(region, reported) if events is None else None
+        driver = {'scenario': name, 'session': 'diagnostic', 'path': 'read', 'image': F_NORMAL, 'expect': expect,
+                  'corrupt_at': None, 'region': region}
+        if expect == 'ok':
+            driver['blob'] = 'toypacket/diagnostic/region_%d.bin' % region
+        out['%s/01-diagnostic.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: diagnostic.' % text,
+            'events': rec.events if rec else [], 'driver': driver}
+    return out
+
+
+def diagnostic_files():
+    files = {'toypacket/diagnostic/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in diagnostic_fixtures().items()}
+    for region in DIAG_REGIONS:
+        files['toypacket/diagnostic/region_%d.bin' % region] = diagnostic_blob(region)
+    return files
+
+
+# ---- the record read (schema 0.3.20, P46): conformance/toypacket/record/<scenario>/01-record.json
+# One request by id and sub-selector; the id is the table id and the sub-selector the entry id of the read-entry request.
+# The declared records are id 1 (sub-selectors 0 and 1, at most 16 bytes), id 2 (sub-selector 1, 24) and id 3 (0, 16).
+RECORD_AT = {(1, 0): (56, 16), (1, 1): (72, 16), (2, 1): (140, 20), (3, 0): (160, 12)}
+
+
+def record_fixtures():
+    """-> {'<scenario>/01-record.json': transcript}."""
+    normal = radio_images()[0]
+    out = {}
+    for name, text, rid, sub, expect in (
+            ('record_1_0', 'A record read of id 1, sub-selector 0: one request and one answer; nothing is saved.',
+             1, 0, 'ok'),
+            ('record_2_1', 'A record read of id 2, sub-selector 1 (a record of 20 bytes).', 2, 1, 'ok'),
+            ('undeclared_id', 'Record id 9 is not declared: read-not-declared before anything is opened.', 9, 0,
+             'read-not-declared'),
+            ('undeclared_sub', 'Sub-selector 7 of record id 1 is not declared: read-not-declared before anything is '
+             'opened.', 1, 7, 'read-not-declared')):
+        rec = Recorder()
+        driver = {'scenario': name, 'session': 'record', 'path': 'read', 'image': F_NORMAL, 'expect': expect,
+                  'corrupt_at': None, 'id': rid, 'sub': sub}
+        if expect == 'ok':
+            at, n = RECORD_AT[(rid, sub)]
+            record = normal[at:at + n]
+            rec.send(entry_request(rid, sub))
+            rec.recv(answer(RENTRY, bytes([rid]) + struct.pack('>H', sub) + bytes([len(record)]) + record))
+            driver['record'] = record.hex()
+        out['%s/01-record.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: record.' % text,
+            'events': rec.events, 'driver': driver}
+    return out
+
+
+def record_files():
+    return {'toypacket/record/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in record_fixtures().items()}
+
+
+# ---- the device-info read (schema 0.3.21, P47): conformance/toypacket/device_info/<scenario>/
+# Each record that the declared entries need is read in a session of its own (NN-record.json, unredacted, for replay).
+# `expected.json` holds the output without and with include-private, computed here from the declaration in
+# packs/toypacket/spec/protocol.json and the made-up record table below (a twin of the fake radio's table).
+# `redacted/NN-record.json` is the transcript that a recorder must write: the bytes of the private entries are the
+# placeholder byte 0x2a, each span is a redaction of kind `private`.
+PLACEHOLDER = 0x2a
+DEVICE_INFO_TABLE = {   # (table, entry): the made-up record
+    (1, 4): b'TPDEVICE' + bytes([0x01, 0x02]) + b'SN4711',
+    (2, 5): 'Toy'.encode('utf-16-le').ljust(12, b'\0') + 'Mx Owl'.encode('utf-16-le'),
+    (3, 6): bytes([0x03, 0x02, 0x01, 0x00, 0xa1, 0xb2, 0xc3, 0xd4]) + bytes(8),
+}
+
+
+def device_info_decl():
+    d = json.loads((ROOT / 'packs' / PACK / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    return d['device_info']
+
+
+def decode_info(entry, record):
+    """The value of one entry from the record bytes (twin of the decoding in rigpack-proto)."""
+    raw = record[entry['offset']:entry['offset'] + entry['length']]
+    assert len(raw) == entry['length'], entry['name']
+    if entry['type'] == 'text':
+        if entry['encoding'] == 'ascii':
+            return raw.split(b'\0', 1)[0].decode('ascii')
+        units = [raw[i:i + 2] for i in range(0, len(raw), 2)]
+        kept = []
+        for u in units:
+            if u == b'\0\0':
+                break
+            kept.append(u)
+        return b''.join(kept).decode('utf-16-le')
+    if entry['type'] == 'uint':
+        return int.from_bytes(raw, entry['order'])
+    return raw.hex()
+
+
+def device_info_result(record_of, include_private):
+    decl = device_info_decl()
+    entries, left_out = [], []
+    for e in decl['entries']:
+        private = bool(e.get('private'))
+        if private and not include_private:
+            left_out.append(e['name'])
+            continue
+        entries.append({'name': e['name'], 'type': e['type'], 'value': decode_info(e, record_of[(e['id'], e['sub'])]),
+                        'private': private})
+    return {'pack': PACK, 'model': 'TP1A', 'entries': entries, 'left_out': left_out}
+
+
+def device_info_records():
+    """The distinct records (table, entry) in declaration order."""
+    out = []
+    for e in device_info_decl()['entries']:
+        if (e['id'], e['sub']) not in out:
+            out.append((e['id'], e['sub']))
+    return out
+
+
+def redact_record_events(events, table, entry):
+    """The events of one record session with the private bytes replaced, and the redactions of kind private."""
+    decl = device_info_decl()
+    spans = [(e['name'], decl['answer_offset'] + e['offset'], e['length']) for e in decl['entries']
+             if e.get('private') and (e['id'], e['sub']) == (table, entry)]
+    out, redactions = [], []
+    for i, ev in enumerate(events):
+        if 'recv' in ev and spans:
+            frame = bytearray.fromhex(ev['recv'])
+            for name, off, n in spans:
+                frame[off:off + n] = bytes([PLACEHOLDER]) * n
+                redactions.append({'key': name, 'kind': 'private', 'event': i, 'offset': off, 'size': n})
+            ev = dict(ev, recv=bytes(frame).hex())
+        out.append(ev)
+    return out, redactions
+
+
+def device_info_session(table, entry, record, short=None):
+    rec = Recorder()
+    rec.send(entry_request(table, entry))
+    data = record if short is None else record[:short]
+    rec.recv(answer(RENTRY, bytes([table]) + struct.pack('>H', entry) + bytes([len(data)]) + data))
+    return rec.events
+
+
+def device_info_files():
+    out = {}
+
+    def dump(path, value):
+        out['toypacket/device_info/' + path] = (json.dumps(value, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+    for scenario, short in (('ok', None), ('short_answer', 9)):
+        for n, (table, entry) in enumerate(device_info_records(), 1):
+            cut = short if (short is not None and n == 1) else None
+            events = device_info_session(table, entry, DEVICE_INFO_TABLE[(table, entry)], cut)
+            driver = {'scenario': scenario, 'session': 'record', 'path': 'read', 'image': F_NORMAL,
+                      'id': table, 'sub': entry, 'expect': 'ok'}
+            text = ('A device-info session: record %d sub %d, one request and one answer%s.'
+                    % (table, entry, ' (a short answer)' if cut else ''))
+            dump('%s/%02d-record.json' % (scenario, n), {
+                'schema_version': SCHEMA_VERSION, 'description': text, 'events': events, 'driver': driver})
+            red, spans = redact_record_events(events, table, entry)
+            doc = {'schema_version': SCHEMA_VERSION, 'description': text + ' Private bytes redacted.',
+                   'events': red}
+            if spans:
+                doc['redactions'] = spans
+            dump('%s/redacted/%02d-record.json' % (scenario, n), doc)
+    dump('ok/expected.json', {
+        'description': 'The output of the device-info read of the ok scenario, without and with include-private.',
+        'without_private': device_info_result(DEVICE_INFO_TABLE, False),
+        'with_private': device_info_result(DEVICE_INFO_TABLE, True)})
+    dump('short_answer/expected.json', {
+        'description': 'The first record answers with 9 bytes: the entry that needs byte 10 is named in the error.',
+        'error_contains': 'info.revision'})
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- lookup cases

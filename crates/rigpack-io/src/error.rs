@@ -417,6 +417,10 @@ pub enum DriverError {
     /// (schema 0.3.17, P31). Nothing was opened, also in a dry run.
     #[error("restore-not-declared: {0}")]
     RestoreNotDeclared(String),
+    /// A diagnostic region, a record id or a sub-selector that the pack does not declare, or a pack without that read
+    /// (schema 0.3.20, P40 and P46). Nothing was opened.
+    #[error("read-not-declared: {0}")]
+    ReadNotDeclared(String),
     /// The radio did not answer an identify probe within the declared limit after the image write (schema 0.3.17, P31).
     #[error("restore-restart-timeout: no answer within {limit_ms} ms after {probes} probes")]
     RestoreRestartTimeout {
@@ -499,6 +503,7 @@ impl DriverError {
             DriverError::LiveRestored { error, .. } => error.code(),
             DriverError::BackupNotRadioRead { .. } => "backup-not-radio-read",
             DriverError::RestoreNotDeclared(_) => "restore-not-declared",
+            DriverError::ReadNotDeclared(_) => "read-not-declared",
             DriverError::RestoreRestartTimeout { .. } => "restore-restart-timeout",
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",

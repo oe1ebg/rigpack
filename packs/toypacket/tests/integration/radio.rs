@@ -18,9 +18,9 @@ use rigpack_io::{
 };
 use rigpack_pack_toypacket::driver::worst_case_stream;
 use rigpack_pack_toypacket::proto::{
-    announce_message, cmd, message, mode, protocol, read_entries, read_fixed, read_image,
-    read_sized, request_framing, write_image, write_padded, IMAGE_LENGTH, PASSWORD,
-    TRANSFER_LENGTH,
+    announce_message, cmd, diagnostic_read, message, mode, protocol, read_entries, read_fixed,
+    read_image, read_sized, record_read, request_framing, write_image, write_padded, IMAGE_LENGTH,
+    PASSWORD, TRANSFER_LENGTH,
 };
 use rigpack_pack_toypacket::seal::compress;
 use rigpack_pack_toypacket::TpGate;
@@ -139,6 +139,16 @@ fn build(seq: &Value) -> Built {
         "read_image" => read(Box::new(read_image().unwrap())),
         "read_sized" => read(Box::new(read_sized().unwrap())),
         "read_fixed" => read(Box::new(read_fixed().unwrap())),
+        "diagnostic_read" => read(Box::new(
+            diagnostic_read(inputs["region"].as_u64().unwrap() as u32).unwrap(),
+        )),
+        "record_read" => read(Box::new(
+            record_read(
+                inputs["id"].as_u64().unwrap() as u32,
+                inputs["sub"].as_u64().unwrap() as u32,
+            )
+            .unwrap(),
+        )),
         "read_entries" => {
             let list: Vec<(u8, u16)> = inputs["entries"]
                 .as_array()
@@ -832,7 +842,7 @@ fn a_request_outside_the_image_is_served_as_no_data_frame() {
 
 // ---------------------------------------------------------------------------------------------- the padded write
 
-/// The recorded padded write of `conformance/toypacket/padded_write/` (schema 0.3.20, P38) against the padded machine of
+/// The recorded padded write of `conformance/toypacket/padded_write/` (schema 0.3.22, P38) against the padded machine of
 /// the pack: it sends the recorded frames in the recorded order, every stream block as a frame of the padded request
 /// framing that passes the strict check, and every frame is admitted on the write path by the entry of its kind, the
 /// padded blocks by `wr_block_padded`.
@@ -887,4 +897,88 @@ fn the_padded_write_sends_the_recorded_frames_and_the_gate_admits_each_on_its_en
     }
     assert!(queue.is_empty(), "no frame beyond the recording");
     assert!(padded > 0 && plain == 7, "{padded} padded, {plain} plain");
+}
+
+/// The scenarios of a folder of `conformance/toypacket/` (one document per scenario folder, `01-<session>.json`).
+fn scenario_docs(folder: &str, session: &str) -> Vec<(String, Value)> {
+    let dir = conformance().join("toypacket").join(folder);
+    let mut v: Vec<(String, Value)> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                json_file(&p.join(format!("01-{session}.json"))),
+            )
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+#[test]
+fn the_diagnostic_scenarios_replay_through_the_machine_with_the_recorded_frames() {
+    let docs = scenario_docs("diagnostic", "diagnostic");
+    assert_eq!(docs.len(), 5);
+    for (name, doc) in &docs {
+        let d = &doc["driver"];
+        if d["expect"] == "read-not-declared" {
+            // nothing is opened: the pack has no machine for the region and the transcript has no event
+            assert!(doc["events"].as_array().unwrap().is_empty(), "{name}");
+            assert!(diagnostic_read(d["region"].as_u64().unwrap() as u32).is_err());
+            continue;
+        }
+        let region = d["region"].as_u64().unwrap();
+        let outcome = if d["expect"] == "ok" {
+            json!({"done": {"image": d["blob"].as_str().unwrap().trim_start_matches("toypacket/")}})
+        } else {
+            let size = if name == "size_zero" { 0 } else { 129 };
+            json!({"failed": {"reason": "unexpected-answer", "step": "diagnostic_read", "address": null,
+                              "key": format!("size {size} of region {region} (1 to 128)")}})
+        };
+        let seq = json!({"machine": "diagnostic_read", "inputs": {"region": region},
+                         "events": doc["events"], "outcome": outcome});
+        let sends = doc["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e.get("send").is_some())
+            .count();
+        for chunk in [0, 1] {
+            let r = replay(&seq, chunk);
+            assert_eq!(r.outcome, expected(&seq), "{name} (chunk {chunk})");
+            assert_eq!(r.sent, sends, "{name} (chunk {chunk})");
+            assert!(
+                r.backup.is_none(),
+                "{name}: a diagnostic read saves no backup action"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_record_scenarios_replay_through_the_machine_with_the_recorded_frames() {
+    let docs = scenario_docs("record", "record");
+    assert_eq!(docs.len(), 4);
+    for (name, doc) in &docs {
+        let d = &doc["driver"];
+        if d["expect"] == "read-not-declared" {
+            assert!(doc["events"].as_array().unwrap().is_empty(), "{name}");
+            let (id, sub) = (d["id"].as_u64().unwrap(), d["sub"].as_u64().unwrap());
+            assert!(record_read(id as u32, sub as u32).is_err(), "{name}");
+            continue;
+        }
+        let seq = json!({"machine": "record_read", "inputs": {"id": d["id"], "sub": d["sub"]},
+                         "events": doc["events"]});
+        for chunk in [0, 1] {
+            let r = replay(&seq, chunk);
+            assert_eq!(
+                r.outcome,
+                Action::Done(Outcome::Image(unhex(d["record"].as_str().unwrap()))),
+                "{name} (chunk {chunk})"
+            );
+            assert_eq!(r.sent, 1, "{name}");
+        }
+    }
 }

@@ -6,7 +6,7 @@
 //! a check finds, which frames may be sent) is taken in the kit's crates, from the specs the product compiled in.
 //!
 //! * The file functions run the codec of the product's kit ([`api`]).
-//! * `ports`, `read`, `write` and `restore` run as the product's command line commands, in process ([`radio`]). Python gets their
+//! * `ports`, `read`, `read_diagnostic`, `read_record`, `device_info`, `write` and `restore` run as the product's command line commands, in process ([`radio`]). Python gets their
 //!   JSON results. It gets no machine and no frame, and there is no second session loop.
 //! * `capture_export` and `capture_import` convert a recorded session to and from pcapng ([`capture`]), like the radio
 //!   functions outside the binding dictionary (P50).
@@ -65,6 +65,9 @@ pub fn init(m: &Bound<'_, PyModule>, product: &'static Product) -> PyResult<()> 
         api::document_from_yaml_text,
         radio::ports,
         radio::read,
+        radio::read_diagnostic,
+        radio::read_record,
+        radio::device_info,
         radio::write,
         radio::restore,
         radio::identify,

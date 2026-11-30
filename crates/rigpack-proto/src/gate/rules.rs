@@ -3,7 +3,7 @@
 //! It is the check of gate rules: it refuses an invalid rule set with an error that names the entry id. The reference
 //! twin's loader in `tools/protocol_gate.py` refuses the same rule sets; `tools/spec_check.py` does not check gate rules.
 //!
-//! The `request_framing` member of an allow entry (schema 0.3.20, capability P38, ADR 0033 approval (a)) names a
+//! The `request_framing` member of an allow entry (schema 0.3.22, capability P38, ADR 0033 approval (a)) names a
 //! `fixed_padded` framing of the same dictionary. Reading it here is the only place framing data enters the gate.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +28,7 @@ pub(crate) struct Entry {
     pub refinement: Option<String>,
     pub targets: Option<Vec<String>>,
     pub except: Vec<String>,
-    /// The request framing (schema 0.3.20): the entry decides only frames that pass its strict check, on their valid
+    /// The request framing (schema 0.3.22): the entry decides only frames that pass its strict check, on their valid
     /// bytes. Always `None` on a deny entry.
     pub framing: Option<FixedPadded>,
 }
@@ -498,7 +498,7 @@ impl Loader {
         if !versioned {
             self.bad(
                 &e.id,
-                "request_framing needs a schema_version of 0.3.20 or above".into(),
+                "request_framing needs a schema_version of 0.3.22 or above".into(),
             );
             return None;
         }
@@ -658,7 +658,7 @@ impl Rules {
             layouts: BTreeMap::new(),
         };
         l.layouts(raw.frame_layouts);
-        let versioned = !crate::link::version_of(v).is_some_and(|x| x < (0, 3, 20));
+        let versioned = !crate::link::version_of(v).is_some_and(|x| x < (0, 3, 22));
         let framings: BTreeMap<String, &Value> = raw
             .framings
             .iter()

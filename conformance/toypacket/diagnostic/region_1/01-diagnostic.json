@@ -1,0 +1,65 @@
+{
+ "description": "A diagnostic read of region 1 (100 bytes, 4 chunk reads of at most 32 bytes): the blob is saved in the backup folder as a diagnostic blob. Session 1: diagnostic.",
+ "driver": {
+  "blob": "toypacket/diagnostic/region_1.bin",
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "region": 1,
+  "scenario": "region_1",
+  "session": "diagnostic"
+ },
+ "events": [
+  {
+   "send": "a5000854017a4400000000c0"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d4017a00f8"
+  },
+  {
+   "send": "a5000854027a01000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a50006d4027a0000645f"
+  },
+  {
+   "send": "a5000854037a01000000209f"
+  },
+  {
+   "at": 15,
+   "recv": "a50028d4037a00000000200104070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e2e"
+  },
+  {
+   "send": "a5000854037a0100200020bf"
+  },
+  {
+   "at": 20,
+   "recv": "a50028d4037a00002000206164676a6d707376797c7f8285888b8e9194979a9da0a3a6a9acafb2b5b8bbbe4e"
+  },
+  {
+   "send": "a5000854037a0100400020df"
+  },
+  {
+   "at": 25,
+   "recv": "a50028d4037a0000400020c1c4c7cacdd0d3d6d9dcdfe2e5e8ebeef1f4f7fa0205080b0e1114171a1d2023aa"
+  },
+  {
+   "send": "a5000854037a0100600004e3"
+  },
+  {
+   "at": 30,
+   "recv": "a5000cd4037a000060000426292c2f10"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 35,
+   "recv": "a50004d0027a00f5"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

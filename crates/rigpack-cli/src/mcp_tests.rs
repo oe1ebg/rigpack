@@ -372,7 +372,7 @@ fn product_configurations_that_clash_or_break_the_declaration_are_refused() {
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
 
-const READ_ONLY: [&str; 26] = [
+const READ_ONLY: [&str; 29] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -399,6 +399,9 @@ const READ_ONLY: [&str; 26] = [
     "radio_list_ports",
     "radio_identify",
     "radio_read",
+    "radio_read_diagnostic",
+    "radio_read_record",
+    "radio_device_info",
 ];
 
 #[test]
@@ -839,7 +842,7 @@ fn the_read_tool_lists_an_optional_mode_enum_in_the_read_only_tier() {
     assert!(t.tier.starts_with("read-only"));
     assert_eq!(
         t.schema["properties"]["mode"]["enum"],
-        json!(["plan", "radio-started", "grown"])
+        json!(["plan", "radio-started", "grown", "prepared"])
     );
     let required: Vec<&str> = t.schema["required"]
         .as_array()
@@ -848,6 +851,60 @@ fn the_read_tool_lists_an_optional_mode_enum_in_the_read_only_tier() {
         .filter_map(Value::as_str)
         .collect();
     assert!(!required.contains(&"mode"));
+}
+
+#[test]
+fn the_side_read_tools_are_read_only_radio_tools_with_closed_numeric_inputs() {
+    for allow_write in [false, true] {
+        let tools = table(&PLAIN, allow_write).unwrap();
+        for (name, number, extra) in [
+            ("radio_read_diagnostic", "region", None),
+            ("radio_read_record", "id", Some("sub")),
+        ] {
+            let t = tools.iter().find(|t| t.name == name).unwrap();
+            assert!(t.tier.starts_with("read-only"), "{name}");
+            assert_eq!(t.schema["properties"][number]["type"], "integer", "{name}");
+            let required: Vec<&str> = t.schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert_eq!(required, ["radio", "model", number], "{name}");
+            if let Some(e) = extra {
+                assert_eq!(t.schema["properties"][e]["type"], "integer", "{name}");
+            }
+            // no backup folder and no live flag can be asked for
+            assert!(t.schema["properties"]["backup_dir"].is_null(), "{name}");
+            assert!(t.schema["properties"]["live"].is_null(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_bad_region_id_or_sub_is_a_tool_error_and_opens_nothing() {
+    let (c, mut io) = Counted::new();
+    let tools = table(&PLAIN, false).unwrap();
+    let mut ctx = Ctx {
+        product: &PLAIN,
+        io: &mut io,
+        write: None,
+    };
+    for bad in [json!("1"), json!(-1), json!(1.5), json!(4_294_967_296_u64)] {
+        let a = args(json!({"radio": "r", "model": "m", "region": bad}));
+        let e = call(&mut ctx, &tools, "radio_read_diagnostic", &a).unwrap_err();
+        assert!(e.contains("region"), "{e}");
+        let a = args(json!({"radio": "r", "model": "m", "id": bad}));
+        let e = call(&mut ctx, &tools, "radio_read_record", &a).unwrap_err();
+        assert!(e.contains("id"), "{e}");
+        let a = args(json!({"radio": "r", "model": "m", "id": 1, "sub": bad}));
+        let e = call(&mut ctx, &tools, "radio_read_record", &a).unwrap_err();
+        assert!(e.contains("sub"), "{e}");
+    }
+    let a = args(json!({"radio": "r", "model": "m"}));
+    assert!(call(&mut ctx, &tools, "radio_read_diagnostic", &a).is_err());
+    assert!(call(&mut ctx, &tools, "radio_read_record", &a).is_err());
+    assert_eq!(c.opens.get(), 0);
 }
 
 #[test]
@@ -1068,4 +1125,43 @@ fn a_doc_tool_edit_of_a_masked_document_leaves_no_stored_seed_and_the_seed_is_no
     let section = set["document"]["settings"].as_object().unwrap();
     assert_eq!(section["gain"], 3);
     assert!(!section.contains_key("callsign_seed") && !section.contains_key("passcode_seed"));
+}
+
+#[test]
+fn radio_device_info_is_a_read_only_tool_with_a_boolean_include_private() {
+    for allow_write in [false, true] {
+        let tools = table(&PLAIN, allow_write).unwrap();
+        let t = tools
+            .iter()
+            .find(|t| t.name == "radio_device_info")
+            .unwrap();
+        assert!(t.tier.starts_with("read-only"));
+        assert_eq!(t.schema["properties"]["include_private"]["type"], "boolean");
+        let required: Vec<&str> = t.schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(required, ["radio", "model"]);
+        assert!(t.schema["properties"]["backup_dir"].is_null());
+        assert!(t.schema["properties"]["live"].is_null());
+    }
+}
+
+#[test]
+fn a_non_boolean_include_private_is_a_tool_error_and_opens_nothing() {
+    let (c, mut io) = Counted::new();
+    let tools = table(&PLAIN, false).unwrap();
+    let mut ctx = Ctx {
+        product: &PLAIN,
+        io: &mut io,
+        write: None,
+    };
+    for bad in [json!("true"), json!(1), json!([]), json!({})] {
+        let a = args(json!({"radio": "r", "model": "m", "include_private": bad}));
+        let e = call(&mut ctx, &tools, "radio_device_info", &a).unwrap_err();
+        assert!(e.contains("include_private"), "{e}");
+    }
+    assert_eq!(c.opens.get(), 0);
 }

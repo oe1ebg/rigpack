@@ -249,7 +249,7 @@ impl FixedPadded {
         })
     }
 
-    /// The strict check of a request frame (schema 0.3.20, P38): the valid bytes of `frame` when it has exactly the
+    /// The strict check of a request frame (schema 0.3.22, P38): the valid bytes of `frame` when it has exactly the
     /// size of the framing, a length field that gives a valid length inside the frame, only the pad byte from the valid
     /// length up to the checksum, and the sum8 of the declared coverage (never the other one) as its last byte.
     /// Anything else gives `None`. [`FixedPadded::parse`] is the lenient check of an answer.

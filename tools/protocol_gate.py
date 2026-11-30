@@ -8,7 +8,7 @@ bounds). It also decides USB vendor control requests against the `vendor_control
 `Gate.check_vendor`. It does not implement pack refinements: an entry that names one is decided by its kit matcher alone, so the
 twin admits at least what the Rust gate admits.
 
-The padded request form (schema 0.3.20, capability P38, ADR 0033 approval (a)): an allow entry with a `request_framing`
+The padded request form (schema 0.3.22, capability P38, ADR 0033 approval (a)): an allow entry with a `request_framing`
 (the key of a `fixed_padded` framing) decides only a frame that passes the strict check of that framing (`strict_valid`),
 on its valid bytes, and never matches any other frame. Deny entries see the whole frame and the valid bytes under every
 framing an allow entry names whose strict check the frame passes.
@@ -271,8 +271,8 @@ def strict_valid(framing, frame):
 
 
 def _versioned(proto):
-    """True when the dictionary's schema_version admits request_framing (0.3.20 or above)."""
-    return tuple(int(x) for x in proto['schema_version'].split('.')) >= (0, 3, 20)
+    """True when the dictionary's schema_version admits request_framing (0.3.22 or above)."""
+    return tuple(int(x) for x in proto['schema_version'].split('.')) >= (0, 3, 22)
 
 
 # ---------------------------------------------------------------------------------------------- the loader
@@ -341,7 +341,7 @@ class _Loader:
             return
         key = e['request_framing']
         if not _versioned(self.proto):
-            self.bad(e['id'], 'request_framing needs a schema_version of 0.3.20 or above')
+            self.bad(e['id'], 'request_framing needs a schema_version of 0.3.22 or above')
         elif key not in framings:
             self.bad(e['id'], 'request_framing names the undeclared framing %s' % key)
         elif framings[key]['kind'] != 'fixed_padded':

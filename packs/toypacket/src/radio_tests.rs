@@ -2383,7 +2383,7 @@ mod request_driven {
 
 // ---------------------------------------------------------------------------------------------- padded write
 
-/// The padded write (schema 0.3.20, P38): the machine of the identity TP1A with the made-up firmware PD-1.0 sends its
+/// The padded write (schema 0.3.22, P38): the machine of the identity TP1A with the made-up firmware PD-1.0 sends its
 /// stream blocks in the padded request framing, the kit's gate admits each on the entry `wr_block_padded`, and the fake
 /// radio of that firmware takes only that form.
 mod padded_write {
@@ -2545,4 +2545,124 @@ mod padded_write {
         let read = pack_gate::<TpGate>(GatePath::Read, &pd_identity()).unwrap();
         assert!(read.check(&padded).is_err());
     }
+}
+
+// ---- the diagnostic region read and the record read (schema 0.3.20, P40 and P46) ----
+
+#[test]
+fn a_diagnostic_region_is_read_in_chunks_on_the_read_path() {
+    use crate::fake_radio::diagnostic_blob;
+    for (region, size) in [(1u32, 100usize), (2, 40)] {
+        let blob = diagnostic_blob(region).unwrap();
+        assert_eq!(blob.len(), size);
+        let mut m = proto::diagnostic_read(region).unwrap();
+        let out = run(&mut m, &mut radio(base()));
+        assert_eq!(out.end(), &Action::Done(Outcome::Image(blob)));
+        // enter, size, ceil(size / 32) chunk reads, leave
+        assert_eq!(out.sent().len(), 3 + size.div_ceil(32));
+        assert!(out
+            .acts()
+            .iter()
+            .all(|a| !matches!(a, Action::SaveBackup(_))));
+        // every frame was admitted by an entry of the read allowlist
+        let g = gate(GatePath::Read);
+        let ids: Vec<String> = out
+            .sent()
+            .iter()
+            .map(|f| g.check(f).unwrap().entry().to_string())
+            .collect();
+        assert_eq!(&ids[..2], ["rd_diag_enter", "rd_diag_size"]);
+        assert!(ids[2..ids.len() - 1].iter().all(|i| i == "rd_diag_chunk"));
+        assert_eq!(ids.last().unwrap(), "rd_leave");
+    }
+    // an undeclared region is no machine
+    assert!(proto::diagnostic_read(3).is_err());
+}
+
+#[test]
+fn a_diagnostic_size_above_the_maximum_or_zero_stops_before_any_chunk() {
+    for (region, size) in [(1u8, 129u16), (2, 65), (1, 0)] {
+        let mut m = proto::diagnostic_read(u32::from(region)).unwrap();
+        let out = run(
+            &mut m,
+            &mut radio(base()).with_diagnostic_size(region, size),
+        );
+        let f = out.failure();
+        assert_eq!(
+            (f.reason, f.step.as_str()),
+            (Reason::UnexpectedAnswer, "diagnostic_read")
+        );
+        assert!(f.key.as_deref().unwrap().contains(&format!("size {size}")));
+        assert_eq!(out.sent().len(), 2);
+    }
+}
+
+#[test]
+fn a_broken_diagnostic_answer_fails_the_run() {
+    let mut m = proto::diagnostic_read(1).unwrap();
+    let out = run(&mut m, &mut radio(base()).with_fault(Fault::Nak(2)));
+    assert_eq!(
+        (out.failure().reason, out.failure().step.as_str()),
+        (Reason::Nak, "diag_read")
+    );
+    // a radio that is not in the diagnostic mode refuses the size query
+    let mut m = proto::diagnostic_read(1).unwrap();
+    let out = run(&mut m, &mut radio(base()).with_fault(Fault::NoAnswer(0)));
+    assert_eq!(out.failure().step, "diag_enter");
+}
+
+#[test]
+fn a_record_is_read_by_id_and_sub_selector_on_the_read_path() {
+    let image = base();
+    let mut m = proto::record_read(1, 0).unwrap();
+    let out = run(&mut m, &mut radio(image.clone()).with_open_records());
+    assert_eq!(
+        out.end(),
+        &Action::Done(Outcome::Image(
+            image[CHANNELS_AT..CHANNELS_AT + 16].to_vec()
+        ))
+    );
+    assert_eq!(out.sent().len(), 1);
+    let g = gate(GatePath::Read);
+    assert_eq!(g.check(&out.sent()[0]).unwrap().entry(), "rd_entry");
+    // a refusal of the radio names the step and the record
+    let mut m = proto::record_read(1, 1).unwrap();
+    let out = run(
+        &mut m,
+        &mut radio(image).with_open_records().with_fault(Fault::Nak(0)),
+    );
+    assert_eq!(out.failure().step, "read_entry");
+    assert_eq!(out.failure().key.as_deref(), Some("1/1"));
+    assert!(proto::record_read(1, 9).is_err());
+    assert!(proto::record_read(9, 0).is_err());
+}
+
+#[test]
+fn the_new_read_frames_are_read_entries_and_no_write_set_entry() {
+    let spec = crate::tp_spec().dictionary("protocol.json").unwrap();
+    let write: Vec<&str> = spec["write_set"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    let read: Vec<&str> = spec["read_allowlist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    for id in ["rd_diag_enter", "rd_diag_size", "rd_diag_chunk"] {
+        assert!(read.contains(&id) && !write.contains(&id), "{id}");
+    }
+    // no new entry has an opt-in
+    for e in spec["read_allowlist"].as_array().unwrap() {
+        assert!(e.get("opt_in").is_none(), "{e}");
+    }
+    // the diagnostic frames are admitted on the read path; a mode outside the entry is refused
+    let g = gate(GatePath::Read);
+    assert!(g.check(&message(cmd::DIAG_SIZE, 1, 0, 0, &[])).is_ok());
+    assert!(g.check(&message(cmd::DIAG_SIZE, 16, 0, 0, &[])).is_err());
+    assert!(g.check(&message(cmd::DIAG_READ, 1, 0, 65, &[])).is_err());
+    assert!(g.check(&message(cmd::DIAG_ENTER, 0x4D, 0, 0, &[])).is_err());
 }

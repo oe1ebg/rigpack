@@ -3,7 +3,7 @@
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
 //! refuse to overwrite one unless `force`), the lookup group (`lookup_key`, `lookup_search`, `lookup_command`,
 //! `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
-//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify` and `radio_read`.
+//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record` and `radio_device_info`.
 //! The lookup tools run the lookup subcommands and the doc tools call the glue of `edit_cmd` (the one the `channels`
 //! and `settings` subcommands use): they return values, write no file and open no port. The tool table is fixed when the
 //! server starts and every input schema is closed. The write tier
@@ -103,7 +103,7 @@ fn mode_prop() -> Value {
     json!({
         "type": "string",
         "enum": ReadMode::NAMES,
-        "description": "How the read runs: plan (default, the host asks for every block), radio-started (the person at the radio starts the send; the call reports a progress notice first when the request carries a progress token) or grown (the total size comes from the first block, within the pack's limits).",
+        "description": "How the read runs: plan (default, the host asks for every block), radio-started (the person at the radio starts the send; the call reports a progress notice first when the request carries a progress token) grown (the total size comes from the first block, within the pack's limits) or prepared (the total size comes from the answer to a prepare request, within the pack's limits).",
     })
 }
 
@@ -486,6 +486,52 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 &["radio", "model", "output"],
             ),
             radio_read,
+        ),
+        def(
+            "radio_read_diagnostic",
+            RADIO,
+            "Read a numbered diagnostic region of a radio of the product (read allowlist only) and save the blob in the backup folder (never as an image backup). The blob bytes are not in the result; the file, its sidecar and the SHA-256 are.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("region", json!({"type": "integer", "minimum": 0, "description": "The diagnostic region number the pack declares."})),
+                ],
+                &["radio", "model", "region"],
+            ),
+            radio_read_diagnostic,
+        ),
+        def(
+            "radio_read_record",
+            RADIO,
+            "Read one binary record of a radio of the product (read allowlist only) by id and sub-selector. Nothing is saved; the bytes are returned as hex.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("id", json!({"type": "integer", "minimum": 0, "description": "The record id the pack declares."})),
+                    ("sub", json!({"type": "integer", "minimum": 0, "description": "The sub-selector (default 0)."})),
+                ],
+                &["radio", "model", "id"],
+            ),
+            radio_read_record,
+        ),
+        def(
+            "radio_device_info",
+            RADIO,
+            "Read the declared device-info entries of a radio of the product (read allowlist only). Private entries are left out and listed by name unless include_private is true. Nothing is saved.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("include_private", json!({"type": "boolean", "description": "Also return the private entries, each marked private (default false)."})),
+                ],
+                &["radio", "model"],
+            ),
+            radio_device_info,
         ),
     ]
 }
@@ -1374,6 +1420,59 @@ fn radio_read(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&read_argv(a, output)?), &[OK])
 }
 
+/// A whole-number argument of a call (a JSON integer from 0 to `u32::MAX`), or the tool error of any other value.
+/// A missing optional one is `None`.
+fn u32_arg(a: &Args, k: &str) -> Result<Option<u32>, String> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| format!("{k}: {v} is not a whole number from 0 to {}", u32::MAX)),
+    }
+}
+
+/// The words of a side read after the subcommand name: `--radio`, `--model`, `--port`.
+fn side_read_argv(name: &str, a: &Args) -> Result<Vec<String>, String> {
+    let mut v = argv(&[name]);
+    v.push(format!("--radio={}", req_s(a, "radio")?));
+    v.push(format!("--model={}", req_s(a, "model")?));
+    if let Some(port) = opt_s(a, "port") {
+        v.push(format!("--port={port}"));
+    }
+    Ok(v)
+}
+
+fn radio_read_diagnostic(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let region = u32_arg(a, "region")?.ok_or("missing argument `region`")?;
+    let mut v = side_read_argv("read-diagnostic", a)?;
+    v.push(format!("--region={region}"));
+    finish(&c.cli(&v), &[OK])
+}
+
+fn radio_read_record(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let id = u32_arg(a, "id")?.ok_or("missing argument `id`")?;
+    let sub = u32_arg(a, "sub")?;
+    let mut v = side_read_argv("read-record", a)?;
+    v.push(format!("--id={id}"));
+    if let Some(sub) = sub {
+        v.push(format!("--sub={sub}"));
+    }
+    finish(&c.cli(&v), &[OK])
+}
+
+fn radio_device_info(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    if !matches!(a.get("include_private"), None | Some(Value::Bool(_))) {
+        return Err("include_private: not a boolean".to_string());
+    }
+    let mut v = side_read_argv("device-info", a)?;
+    if flag(a, "include_private") {
+        v.push("--include-private".to_string());
+    }
+    finish(&c.cli(&v), &[OK])
+}
+
 // ---- the server ------------------------------------------------------------------------------------------------------
 
 /// One tool call, sent from the protocol thread to the calling thread.
@@ -1582,7 +1681,7 @@ fn instructions(product: &Product, write: bool) -> String {
         "This server has the write tier: radio_write_plan is a dry run that returns a single-use plan token, and \
          radio_write needs that token; a live write takes a full backup read into the server's backup folder first."
     } else {
-        "This server is read-only: it has file tools, radio_list_ports, radio_identify and radio_read, and no tool that writes to a radio."
+        "This server is read-only: it has file tools, radio_list_ports, radio_identify, radio_read, radio_read_diagnostic, radio_read_record and radio_device_info, and no tool that writes to a radio."
     };
     format!(
         "{} {}: files of the product's radios and the radios themselves. {tier} Tools that change a document \

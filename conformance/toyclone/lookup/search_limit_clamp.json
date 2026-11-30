@@ -476,6 +476,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "The made-up prepare request TCPREP? (read path only).",
+     "key": "rd_prepare",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Made up. A padded read request of the made-up address: only the padded form of the framing tc_padded_request is admitted, never the unpadded valid bytes.",
      "key": "rd_padded",
      "section": "read_allowlist"
@@ -538,6 +544,12 @@
      "dictionary": "toyclone/protocol",
      "doc": "The made-up rate-change request TCRATE 25000, answered TCRATE OK at the old rate.",
      "key": "rate_change",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. The prepare request; its answer carries the size of the read and may come late.",
+     "key": "prepare",
      "section": "steps"
     },
     {
@@ -607,8 +619,8 @@
      "section": "rules"
     }
    ],
-   "shown": 98,
-   "total": 98
+   "shown": 100,
+   "total": 100
   }
  },
  "name": "search_limit_clamp",

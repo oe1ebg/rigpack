@@ -1,0 +1,29 @@
+{
+ "description": "The radio never answers the prepare request: the wait of 1500 ms ends with machine-failed at the step prepare, and no block request is sent.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "5443505245503f0d0a"
+  },
+  {
+   "tick": 1500
+  }
+ ],
+ "prepared": {
+  "delay_ms": null,
+  "expect": "machine-failed",
+  "image": "toyclone/files/image_a_basic.tcimg",
+  "mode": "prepared",
+  "scenario": "missing_answer",
+  "wait_ms": 1500
+ },
+ "schema_version": "0.1.1"
+}

@@ -584,7 +584,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.20");
+        assert_eq!(spec["schema_version"], "0.3.22");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -3251,4 +3251,133 @@ fn the_choice_to_regenerate_is_made_per_model() {
     assert_eq!(d["slots"][0]["next"], 9);
     d["slots"][0]["next"] = json!(77);
     assert_eq!(import_of(&h, &d)[LK_SLOTS + 1], 77);
+}
+
+// ------------------------------------------------------------------------- prepared read (schema 0.3.20, P41)
+
+mod prepared {
+    use rigpack_proto::{
+        Action, DriverPack, Gate, GatePath, Machine, Millis, Outcome, ReadMode, Reason, Session,
+    };
+
+    use super::blank;
+    use crate::fake_radio::FakeRadio;
+    use crate::gate::TcGate;
+    use crate::proto::{prepared_read, protocol, IMAGE_LENGTH, PREPARE_REQUEST};
+
+    fn gate() -> Gate<TcGate> {
+        let size = protocol().block_plan().unwrap().image_size as u64;
+        Gate::<TcGate>::new(
+            GatePath::Read,
+            &Session {
+                opt_ins: &[],
+                target: None,
+                bounds: &[(IMAGE_LENGTH, size)],
+            },
+        )
+        .unwrap()
+    }
+
+    /// Run the prepared machine against the fake: every frame is checked by the read-path gate; an answer arrives
+    /// after the fake's delay, and a silent radio gets a tick far past every deadline.
+    fn run(radio: &mut FakeRadio) -> (Vec<Vec<u8>>, Action) {
+        let g = gate();
+        let mut m = prepared_read().unwrap();
+        let mut now: Millis = 0;
+        let mut batch = m.start(now);
+        let mut sent = Vec::new();
+        loop {
+            if let Some(end) = batch
+                .iter()
+                .find(|a| matches!(a, Action::Done(_) | Action::Failed(_)))
+            {
+                return (sent, end.clone());
+            }
+            let frame = batch
+                .iter()
+                .rev()
+                .find_map(|a| match a {
+                    Action::Send(f) => Some(f.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            g.check(&frame).unwrap();
+            sent.push(frame.clone());
+            batch = match radio.answer(&frame) {
+                Some(a) => {
+                    now += radio.answer_delay();
+                    m.feed(&a, now)
+                }
+                None => {
+                    now += 100_000;
+                    m.tick(now)
+                }
+            };
+        }
+    }
+
+    #[test]
+    fn the_size_comes_from_the_prepare_answer_inside_the_wait() {
+        let image = blank(b"TC1A");
+        for delay in [0, 700, 1500] {
+            let mut radio = FakeRadio::new(image.clone()).with_prepare_delay(delay);
+            let (sent, end) = run(&mut radio);
+            assert_eq!(end, Action::Done(Outcome::Image(image.clone())), "{delay}");
+            assert_eq!(sent[0], PREPARE_REQUEST);
+            assert_eq!(sent.len(), 1 + image.len().div_ceil(256));
+        }
+    }
+
+    #[test]
+    fn a_missing_or_late_answer_fails_at_the_prepare_step_and_sends_no_block_read() {
+        for radio in [
+            FakeRadio::new(blank(b"TC1A")).without_prepare_answer(),
+            FakeRadio::new(blank(b"TC1A")).with_prepare_delay(1501),
+        ] {
+            let mut radio = radio;
+            let (sent, end) = run(&mut radio);
+            let Action::Failed(f) = end else {
+                panic!("{end:?}")
+            };
+            assert_eq!((f.reason, f.step.as_str()), (Reason::Timeout, "prepare"));
+            assert_eq!(sent, vec![PREPARE_REQUEST.to_vec()]);
+        }
+    }
+
+    #[test]
+    fn a_size_outside_the_limits_fails_at_the_size_source() {
+        for size in [255u16, 1735] {
+            let mut radio = FakeRadio::new(blank(b"TC1A")).with_prepare_size(size);
+            let (sent, end) = run(&mut radio);
+            let Action::Failed(f) = end else {
+                panic!("{end:?}")
+            };
+            assert_eq!(f.step, "prepared_read.size");
+            assert_eq!(sent.len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_pack_names_the_machine_and_the_other_packs_do_not() {
+        let id = TcGate::identity(&blank(b"TC1A")).unwrap();
+        assert!(TcGate::prepared_machine(&id).is_ok());
+        assert_eq!(ReadMode::parse("prepared"), Some(ReadMode::Prepared));
+        assert_eq!(ReadMode::Prepared.name(), "prepared");
+    }
+
+    #[test]
+    fn the_prepare_frame_is_a_read_entry_and_no_write_set_entry() {
+        let spec = crate::toyclone_spec().dictionary("protocol.json").unwrap();
+        let entry = |list: &str| -> Vec<String> {
+            spec[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert!(entry("read_allowlist").contains(&"rd_prepare".to_string()));
+        assert!(!entry("write_set").contains(&"rd_prepare".to_string()));
+        assert_eq!(gate().check(PREPARE_REQUEST).unwrap().entry(), "rd_prepare");
+    }
 }

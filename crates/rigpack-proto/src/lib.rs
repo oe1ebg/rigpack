@@ -24,6 +24,8 @@
 //! * [`live_set`]: the live-set options, the temporary and the link items (schema 0.3.16, P30).
 //! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
+//! * [`diagnostic_read`], [`prepared_read`], [`record_read`]: the diagnostic region read, the read sized by a prepare
+//!   answer and the record read by id (schema 0.3.20, P40, P41, P46).
 //! * [`live_memory`]: the live-memory machine (one command per item).
 //!
 //! # Actions and their order
@@ -56,6 +58,8 @@
 
 pub mod action;
 pub mod block_clone;
+pub mod device_info;
+pub mod diagnostic_read;
 pub mod driver_pack;
 pub mod error;
 pub mod fixed_padded;
@@ -69,9 +73,11 @@ pub mod live_memory;
 pub mod live_set;
 pub mod machine;
 pub mod plan;
+pub mod prepared_read;
 pub mod purge;
 pub mod radio_clone;
 pub mod readback;
+pub mod record_read;
 pub mod request_write;
 pub mod restore;
 pub mod timing;
@@ -86,6 +92,10 @@ pub use action::{
     Action, Failure, ItemResult, Millis, Outcome, Parity, Reason, Served, TransportSettings,
 };
 pub use block_clone::{BlockClone, BlockHooks};
+pub use device_info::{
+    decode_entry, DeviceEntry, DeviceInfoDecl, EntryType, InfoValue, TextEncoding, UintOrder,
+};
+pub use diagnostic_read::{DiagnosticDecl, DiagnosticHooks, DiagnosticRead, DiagnosticRegion};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
 pub use fixed_padded::{Coverage, FixedPadded, FixedPaddedDef, PaddedChecksum, PaddedFrame};
@@ -114,11 +124,13 @@ pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
     ReadGrowth, SequenceKind, RATE_CHANGE_STEP,
 };
+pub use prepared_read::{PreparedDecl, PreparedHooks, PreparedRead};
 pub use purge::{PurgeDecl, ResetDecl};
 pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
 pub use readback::{
     DriftCheck, Mask, Readback, ReadbackSet, Rewritten, SecretView, Span, Tolerance, ToleranceKind,
 };
+pub use record_read::{RecordDecl, RecordDef, RecordHooks, RecordRead};
 pub use request_write::{
     send_served, DataFrame, FrameDecl, Reply, Request, RequestServer, RequestWrite,
     RequestWriteSet, ServeRefusal, ZeroCount,

@@ -470,6 +470,58 @@ the protocol. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming `
 
 The schema refuses an address outside the IN range. toypacket declares a made-up 0x83 (decimal 131), marked as a guess.
 
+### Diagnostic, prepared and record reads (schema 0.3.20, ADR 0033, P40, P41 and P46)
+
+`protocol.schema.json` 0.3.20 is an additive step of 0.3.19: every 0.3.x dictionary stays valid. It adds three optional
+top-level declarations, each with `evidence`, `source` and `doc` like the other protocol declarations. Their frames are
+entries of the pack's own `read_allowlist`; no `write_set` entry and no opt-in admits them, and nothing at run time adds
+one. The Rust loader (`rigpack-proto`) refuses, naming the declaration and the offending key or value:
+
+- any of the three in a dictionary whose `schema_version` is below 0.3.20 (the message names 0.3.20);
+- a step key that does not exist, a size field of a width other than 1, 2 or 4 or one that does not end inside the
+  largest answer of its step.
+
+`diagnostic_read` (P40) describes a mode of its own: `enter_step`, `size_step` with `size_offset`, `size_width` and
+`size_byte_order` (where the region size sits in the body of the size answer), `read_step`, `chunk_size`, `leave_step` and
+`regions`, each with a `number` and a `max_size`. The loader also refuses a `chunk_size` of 0 or above the largest region,
+a region number declared twice and a region of size 0. The machine (`DiagnosticRead`) sends the enter frame and the size
+query, ends with an error before any chunk read when the size is 0 or above the region's maximum, otherwise reads the
+region in chunks (the last may be shorter) and leaves. The driver saves the blob in the backup folder under the backup-file
+rules, with a name that marks it as a diagnostic blob of the pack and region; it is never an image and is never compared
+with one.
+
+`prepared_read` (P41) takes the total size of a read from the answer to a prepare step: `prepare_step`, `wait_ms` (the
+declared wait for that answer, at least 1), `size_offset`, `size_width`, `size_byte_order`, `min_size`, `max_size`,
+`block_step` and `block_size`. The loader refuses a `wait_ms` of 0, a zero size limit and a `min_size` above `max_size`.
+The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
+the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
+`prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
+pack's `DriverPack::prepared_machine`; its default is a pack error.
+
+`record_read` (P46) declares one `step` and the `records`, each with an `id`, its allowed `sub_selectors` (at least one) and
+a `max_length`. The loader refuses a record id declared twice. The machine (`RecordRead`) reads one record by id and
+sub-selector; an answer over `max_length`, or one for another id, fails the run at the record step. Nothing is saved.
+
+toypacket declares a diagnostic read (two regions of different sizes, chunks of 32 bytes) and a record read over its
+table entries; toyclone declares a prepared read (the answer to `TCPREP?` may come late). All values are made up and
+marked as guesses.
+
+### The device-info list (schema 0.3.21, ADR 0033, P47)
+
+`protocol.schema.json` 0.3.21 is an additive step of 0.3.20. It adds the optional top-level `device_info` object: `answer_offset`
+(where the record bytes start in the answer frame of a record read), a list of `entries`, `evidence` and `source`. Each entry has a
+lower-case dotted `name`, a `type` (`text` with an `encoding` of `ascii` or `utf16le`; `uint` with a `size` of 1 to 4 and an `order`
+of `big` or `little`; `bytes`), the record `id` and `sub` it comes from, an `offset` and a `length` in the record bytes, an optional
+`private` flag (default false), `evidence` and `doc`. The Rust loader refuses a file below 0.3.21, a protocol without `record_read`,
+an entry whose record id or sub-selector is not declared there, an entry that reaches past the record's `max_length`, a duplicate
+name, an empty list, a `uint` whose length is not its size and a `utf16le` text of odd length, naming `device_info` and the entry.
+
+A text value ends at its first zero code unit; the zero padding after it is dropped. A private entry stays out of the output unless
+the caller asks, and its bytes are placeholder bytes in every transcript, debug capture and wire log. The device-info read uses the
+record read, so the request frames are the ones the existing read-allowlist entry of the record read admits; the list adds no
+allowlist entry. A record read of a record that holds a private entry is refused. toypacket declares a made-up list over three
+table entries with a made-up serial and owner as private entries.
+
 ### The USB interface and endpoint table (schema 0.3.19, ADR 0033, P51)
 
 `protocol.schema.json` 0.3.19 is an additive step of 0.3.18: every 0.3.x dictionary stays valid. It adds one optional
@@ -1362,7 +1414,7 @@ the stream framer `FixedPaddedFramer`, the stream offset of the frame's first by
 them. A machine step with this framing ends its run with the reason `checksum` on the first and keeps the existing
 reason for the second. The largest answer for the timing rules is `size`. Both variants are frames of the declared size
 on the wire; they differ only in what the checksum covers. A shorter unpadded form on the wire is not built. The padded
-request form, which the gate admits, is the second part of P38 (schema 0.3.20, the next section).
+request form, which the gate admits, is the second part of P38 (schema 0.3.22, the next section).
 
 toypacket declares one made-up fixed padded framing (`[?]`): `packet_answer_fixed_padded` (80 bytes, the length field
 of the packet envelope with `adjust` 3, pad byte `5a`, a `padded` sum8), the step `read_block_fixed` and the sequence
@@ -1372,9 +1424,9 @@ radio answers in the fixed framing with `with_fixed_answers` (per block: padded,
 sequences `read_fixed` (answers in both variants) and `error_fixed_checksum` are made by `tools/make_fixtures.py`, which
 reads the framing constants from the dictionary of the pack.
 
-### Padded requests in the gate (schema 0.3.20, capability P38, ADR 0033 WP13, approval (a))
+### Padded requests in the gate (schema 0.3.22, capability P38, ADR 0033 WP13, approval (a))
 
-`protocol.schema.json` 0.3.20 is an additive step of 0.3.19: every 0.3.x dictionary stays valid. It adds one optional
+`protocol.schema.json` 0.3.22 is an additive step of 0.3.21: every 0.3.x dictionary stays valid. It adds one optional
 string member to a gate entry, `request_framing`: the key of a `fixed_padded` entry of the pack's `framings`. An allow
 entry (a `read_allowlist` or a `write_set` entry) that names it admits only the padded form of a request. It matches a
 frame only when all of these hold: the frame has exactly the framing's `size`; the length field gives a valid length
@@ -1387,7 +1439,7 @@ Deny entries are checked against the whole frame and against the valid bytes of 
 framing that an allow entry names, so padding can neither carry nor hide a command. A pack none of whose entries names a
 `request_framing` decides every frame as before.
 
-The Rust loader refuses, naming the entry id: `request_framing` in a file whose `schema_version` is below 0.3.20; a key
+The Rust loader refuses, naming the entry id: `request_framing` in a file whose `schema_version` is below 0.3.22; a key
 that names no declared framing; a framing that is not of kind `fixed_padded`; and `request_framing` on a deny entry. The
 Python twin `tools/protocol_gate.py` refuses the same rule sets with the same messages and decides the same way.
 Nothing at run time takes a framing, a pad byte or a `request_framing`: the member is read only from the compiled-in

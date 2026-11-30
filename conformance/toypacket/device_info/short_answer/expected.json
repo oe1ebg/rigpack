@@ -1,0 +1,4 @@
+{
+ "description": "The first record answers with 9 bytes: the entry that needs byte 10 is named in the error.",
+ "error_contains": "info.revision"
+}

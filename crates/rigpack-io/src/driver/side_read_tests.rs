@@ -1,0 +1,644 @@
+//! The prepared read (P41), the diagnostic region read (P40) and the record read (P46) of the driver (SPEC G3, R10;
+//! schema 0.3.20): a toyclone fake radio whose prepare answer comes late (or never), and the toypacket fake radio's
+//! diagnostic regions and records. Every frame goes through a read-path gate; no read builds a write-path gate or
+//! calls the write factory or the image policy. Data-free: the images are built by the test bench.
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use rigpack_codec::format::walker::sha256_hex;
+use rigpack_pack_toyclone::fake_radio::FakeRadio;
+use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toypacket::fake_radio::{diagnostic_blob, FakeRadio as PacketRadio, Who};
+use rigpack_pack_toypacket::{tp_spec, TpGate};
+use rigpack_proto::{
+    ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine, Millis,
+    ProtoError, ReadMode, Reason,
+};
+use serde_json::Value;
+
+use super::exchange::GateFn;
+use super::link::Streams;
+use super::{side_read, PackFns};
+use crate::tests::bench::{edited, held, Bench, PacketBench, LATENCY};
+use crate::{
+    Clock, Control, Driver, DriverError, DriverOptions, IoError, Opener, Report, SentFrame,
+    StreamTransport,
+};
+
+/// The made-up `wait_ms` of the toyclone prepared read.
+const WAIT_MS: Millis = 1500;
+
+// ------------------------------------------------------------------ a stream line whose answers may come late
+
+/// A toyclone fake radio behind stream lines on a virtual clock: each answer comes after the radio's own delay.
+#[derive(Clone)]
+struct Line {
+    radio: Rc<RefCell<FakeRadio>>,
+    now: Rc<Cell<Millis>>,
+    opens: Rc<Cell<usize>>,
+    sent: Rc<RefCell<Vec<SentFrame>>>,
+}
+
+impl Line {
+    fn new(radio: FakeRadio) -> Line {
+        Line {
+            radio: Rc::new(RefCell::new(radio)),
+            now: Rc::default(),
+            opens: Rc::default(),
+            sent: Rc::default(),
+        }
+    }
+
+    fn entries(&self) -> Vec<String> {
+        self.sent.borrow().iter().map(|f| f.entry.clone()).collect()
+    }
+}
+
+impl Clock for Line {
+    fn sleep(&mut self, ms: Millis) {
+        self.now.set(self.now.get() + ms);
+    }
+}
+
+struct LineLink {
+    line: Line,
+    pending: Option<(Millis, Vec<u8>)>,
+    calls: usize,
+}
+
+impl Opener for Line {
+    fn open(&mut self) -> crate::Result<Box<dyn StreamTransport>> {
+        self.opens.set(self.opens.get() + 1);
+        self.radio.borrow_mut().reopen();
+        Ok(Box::new(LineLink {
+            line: self.clone(),
+            pending: None,
+            calls: 0,
+        }))
+    }
+}
+
+impl LineLink {
+    fn step(&mut self) {
+        self.calls += 1;
+        assert!(self.calls < 10_000, "the driver keeps using the line");
+    }
+}
+
+impl StreamTransport for LineLink {
+    fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
+        self.step();
+        let f = SentFrame {
+            path: frame.path(),
+            entry: frame.entry().to_string(),
+            bytes: frame.into_send(),
+        };
+        let mut radio = self.line.radio.borrow_mut();
+        let answer = radio.answer(&f.bytes);
+        let at = self.line.now.get() + LATENCY + radio.answer_delay();
+        self.line.sent.borrow_mut().push(f);
+        self.pending = answer.map(|a| (at, a));
+        Ok(())
+    }
+
+    fn recv(&mut self, deadline: Millis) -> crate::Result<Vec<u8>> {
+        self.step();
+        let now = &self.line.now;
+        match self.pending.take() {
+            Some((at, bytes)) if at <= deadline => {
+                now.set(now.get().max(at));
+                Ok(bytes)
+            }
+            pending => {
+                self.pending = pending;
+                now.set(now.get().max(deadline));
+                Err(IoError::Timeout)
+            }
+        }
+    }
+
+    fn now(&self) -> Millis {
+        self.line.now.get()
+    }
+
+    fn apply(&mut self, _control: Control) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------------ helpers
+
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-driver-side-read-{}-{name}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn absent(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-driver-side-read-{}-absent-{name}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+fn options(dir: &Path) -> DriverOptions {
+    DriverOptions {
+        backup_dir: Some(dir.to_path_buf()),
+        ..DriverOptions::default()
+    }
+}
+
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn no_write(_: &Identity, _: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+    panic!("a read never calls the write factory")
+}
+
+fn no_policy(_: &[u8], _: Vec<u8>) -> Result<ApprovedImage, DriverError> {
+    panic!("a read never calls the image policy")
+}
+
+fn tc_read_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<GateFn, ProtoError> {
+    assert_eq!(path, GatePath::Read, "a read builds no write-path gate");
+    (Driver::<TcGate>::fns().gate)(path, identity, narrowed)
+}
+
+fn tp_read_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<GateFn, ProtoError> {
+    assert_eq!(path, GatePath::Read, "a read builds no write-path gate");
+    (Driver::<TpGate>::fns().gate)(path, identity, narrowed)
+}
+
+/// The table of a pack for a read: a write factory, an image policy and a write-path gate are never used.
+fn read_only(mut pack: PackFns, gate: super::GateOf) -> PackFns {
+    pack.write = no_write;
+    pack.approve = no_policy;
+    pack.gate = gate;
+    pack
+}
+
+fn tc_read_only() -> PackFns {
+    read_only(Driver::<TcGate>::fns(), tc_read_gate)
+}
+
+fn tp_read_only() -> PackFns {
+    read_only(Driver::<TpGate>::fns(), tp_read_gate)
+}
+
+fn tc1a() -> Identity {
+    TcGate::identity(&held()).unwrap()
+}
+
+// ------------------------------------------------------------------ prepared (P41)
+
+fn prepared(pack: PackFns, dir: &Path, line: &Line) -> Result<crate::ReadImage, DriverError> {
+    let core = super::step::Core::new(super::flow::read(
+        pack,
+        options(dir),
+        tc1a(),
+        None,
+        ReadMode::Prepared,
+    ));
+    let mut opener = line.clone();
+    super::session::pump(
+        core,
+        &mut super::session::StreamLines(&mut Streams(&mut opener)),
+        &mut line.clone(),
+    )
+}
+
+#[test]
+fn a_prepared_read_takes_the_size_from_the_delayed_answer_and_saves_the_image() {
+    let dir = folder("prepared");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(WAIT_MS - 100));
+    let r = prepared(tc_read_only(), &dir, &line).unwrap();
+    assert_eq!(r.image, held());
+    assert_eq!(r.identity, tc1a());
+    assert_eq!(fs::read(&r.backup).unwrap(), held());
+    let sidecar: Value = serde_json::from_slice(&fs::read(&r.sidecar).unwrap()).unwrap();
+    assert_eq!(sidecar["sha256"], sha256_hex(&held()));
+    let entries = line.entries();
+    assert_eq!(entries[0], "rd_prepare");
+    assert_eq!(entries.len(), 1 + held().len().div_ceil(256));
+    assert!(line.sent.borrow().iter().all(|f| f.path == GatePath::Read));
+    assert_eq!(line.opens.get(), 1);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_public_entry_runs_a_prepared_read() {
+    let dir = folder("prepared-public");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut opener = line.clone();
+    let r = Driver::<TcGate>::new(options(&dir))
+        .read_with(&tc1a(), ReadMode::Prepared, &mut opener, &mut line.clone())
+        .unwrap();
+    assert_eq!(r.image, held());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_missing_or_late_prepare_answer_ends_with_machine_failed_and_no_block_request() {
+    for (name, radio) in [
+        ("missing", FakeRadio::new(held()).without_prepare_answer()),
+        (
+            "late",
+            FakeRadio::new(held()).with_prepare_delay(WAIT_MS + 1),
+        ),
+    ] {
+        let dir = folder(name);
+        let line = Line::new(radio);
+        let e = prepared(tc_read_only(), &dir, &line).unwrap_err();
+        match &e {
+            DriverError::MachineFailed { session, failure } => {
+                assert_eq!(*session, "read", "{name}");
+                assert_eq!(failure.reason, Reason::Timeout, "{name}");
+                assert_eq!(failure.step, "prepare", "{name}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        assert_eq!(line.entries(), ["rd_prepare"], "{name}: no block request");
+        assert!(files(&dir).is_empty(), "{name}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_prepared_size_that_is_not_the_identity_size_is_a_size_mismatch_and_saves_nothing() {
+    let dir = folder("prepared-small");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_size(512));
+    let e = prepared(tc_read_only(), &dir, &line).unwrap_err();
+    assert_eq!(e.code(), "size-mismatch", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_pack_without_a_prepared_read_ends_with_a_pack_error_before_any_frame() {
+    let dir = folder("no-prepared");
+    let b = PacketBench::holding(tp_image());
+    let mut opener = b.clone();
+    let e = Driver::<TpGate>::new(options(&dir))
+        .read_packets_with(&tp_id(), ReadMode::Prepared, &mut opener, &mut b.clock())
+        .unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(b.frames().is_empty());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn no_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    panic!("a write never runs the prepared read")
+}
+
+#[test]
+fn a_write_and_its_backup_read_and_read_back_never_use_the_prepared_read() {
+    let dir = folder("write");
+    let mut pack = Driver::<TcGate>::fns();
+    pack.prepared = no_prepared;
+    let bench = Bench::new(FakeRadio::new(held()));
+    let options = DriverOptions {
+        live: true,
+        reconnect_attempts: 1,
+        reconnect_delay_ms: 0,
+        ..options(&dir)
+    };
+    let mut opener = bench.clone();
+    let r = super::run(
+        &pack,
+        &options,
+        edited(),
+        &mut Streams(&mut opener),
+        &mut bench.clock(),
+    )
+    .unwrap();
+    assert!(matches!(r, Report::Written(_)), "{r:?}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ toypacket
+
+/// A made-up TP-1 image of the plan's size.
+fn tp_image() -> Vec<u8> {
+    let doc = serde_json::json!({
+        "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+        "directory": [
+            {"table": "channels", "flags": 0, "record_size": 16},
+            {"table": "zones", "flags": 0, "record_size": 20},
+            {"table": "settings", "flags": 0, "record_size": 12}],
+        "channels": [
+            {"freq_khz": 446006, "name": "Home", "mode": "NFM", "power": 2, "dwell_ms": 300},
+            {"freq_khz": 145500, "name": "Rel", "mode": "FM", "power": 1, "dwell_ms": 0},
+            {"freq_khz": 433500, "name": "Dor1", "mode": 7, "power": 3, "dwell_ms": 5000},
+            {"freq_khz": 118250, "name": "Air", "mode": "AM", "power": 0, "dwell_ms": 120}],
+        "zones": [
+            {"name": "Local", "members": 3, "first_channel": 0, "locked": false, "depth": 2},
+            {"name": "Far", "members": 1, "first_channel": 3, "locked": true, "depth": 8}],
+        "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+    });
+    rigpack_pack_toypacket::image::encode(&rigpack_pack_toypacket::tp_codec(), &doc).unwrap()
+}
+
+fn tp_id() -> Identity {
+    TpGate::identity(&tp_image()).unwrap()
+}
+
+fn tp_bench() -> PacketBench {
+    PacketBench::new(PacketRadio::new(tp_image(), Who::Normal).with_open_records())
+}
+
+// ------------------------------------------------------------------ diagnostic (P40)
+
+fn diagnostic(pack: &PackFns, b: &PacketBench, dir: &Path, region: u32) -> DiagnosticResult {
+    let mut opener = b.clone();
+    side_read::read_diagnostic_packets(
+        pack,
+        &options(dir),
+        &tp_id(),
+        region,
+        &mut opener,
+        &mut b.clock(),
+    )
+}
+
+type DiagnosticResult = Result<crate::DiagnosticBlob, DriverError>;
+
+#[test]
+fn a_declared_region_is_read_on_the_read_path_and_saved_as_a_diagnostic_blob() {
+    for (region, chunks) in [(1u32, 4usize), (2, 2)] {
+        let dir = folder(&format!("diag-{region}"));
+        let b = tp_bench();
+        let d = diagnostic(&tp_read_only(), &b, &dir, region).unwrap();
+        let blob = diagnostic_blob(region).unwrap();
+        assert_eq!(d.data, blob);
+        assert_eq!((d.region, &d.identity), (region, &tp_id()));
+        assert_eq!(d.sha256, sha256_hex(&blob));
+        assert_eq!(fs::read(&d.file).unwrap(), blob);
+        let name = d.file.file_name().unwrap().to_string_lossy().into_owned();
+        let stem = format!("{}-diagnostic-{region}-{}", TpGate::ID, d.sha256);
+        assert_eq!(name, format!("{stem}.bin"));
+        assert_ne!(name, format!("{}-{}.img", TpGate::ID, d.sha256));
+        assert_eq!(files(&dir), [format!("{stem}.bin"), format!("{stem}.json")]);
+        let sidecar: Value = serde_json::from_slice(&fs::read(&d.sidecar).unwrap()).unwrap();
+        assert_eq!(sidecar["kind"], "diagnostic");
+        assert_eq!(sidecar["region"], region);
+        assert_eq!(sidecar["size"], blob.len());
+        assert_eq!(sidecar["sha256"], d.sha256);
+        // enter, size, ceil(size / chunk) chunk reads, leave; all on the read path
+        let entries = b.entries();
+        assert_eq!(entries.len(), 3 + chunks, "{entries:?}");
+        assert_eq!(&entries[..2], ["rd_diag_enter", "rd_diag_size"]);
+        assert!(entries[2..2 + chunks].iter().all(|e| e == "rd_diag_chunk"));
+        assert!(b.frames().iter().all(|f| f.path == GatePath::Read));
+        assert_eq!(b.opens.get(), 1);
+        // the same blob again keeps the equal files
+        let again = diagnostic(&tp_read_only(), &tp_bench(), &dir, region).unwrap();
+        assert_eq!(again.file, d.file);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_different_blob_of_the_same_name_is_never_overwritten() {
+    let dir = folder("diag-different");
+    let sha = sha256_hex(&diagnostic_blob(2).unwrap());
+    let file = dir.join(format!("{}-diagnostic-2-{sha}.bin", TpGate::ID));
+    fs::write(&file, b"other").unwrap();
+    let e = diagnostic(&tp_read_only(), &tp_bench(), &dir, 2).unwrap_err();
+    assert_eq!(e.code(), "backup-exists-different", "{e}");
+    assert_eq!(fs::read(&file).unwrap(), b"other");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_undeclared_region_or_a_pack_without_the_read_ends_with_read_not_declared_and_opens_nothing() {
+    let dir = folder("diag-undeclared");
+    let b = tp_bench();
+    let e = diagnostic(&tp_read_only(), &b, &dir, 3).unwrap_err();
+    assert_eq!(e.code(), "read-not-declared", "{e}");
+    assert!(e.to_string().contains("region 3"), "{e}");
+    assert_eq!(b.opens.get(), 0);
+    // a pack without a diagnostic read, through the public stream entry
+    let line = Line::new(FakeRadio::new(held()));
+    let mut opener = line.clone();
+    let e = Driver::<TcGate>::new(options(&dir))
+        .read_diagnostic(&tc1a(), 1, &mut opener, &mut line.clone())
+        .unwrap_err();
+    assert_eq!(e.code(), "read-not-declared", "{e}");
+    assert_eq!(line.opens.get(), 0);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_diagnostic_read_without_a_backup_folder_opens_nothing() {
+    let b = tp_bench();
+    let missing = absent("diag");
+    let mut opener = b.clone();
+    let e = Driver::<TpGate>::new(options(&missing))
+        .read_diagnostic_packets(&tp_id(), 1, &mut opener, &mut b.clock())
+        .unwrap_err();
+    assert_eq!(e.code(), "backup-dir-missing", "{e}");
+    assert_eq!(b.opens.get(), 0);
+    // no folder at all
+    let e = side_read::read_diagnostic_packets(
+        &tp_read_only(),
+        &DriverOptions::default(),
+        &tp_id(),
+        1,
+        &mut b.clone(),
+        &mut b.clock(),
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "backup-dir-missing", "{e}");
+    assert_eq!(b.opens.get(), 0);
+}
+
+#[test]
+fn a_size_answer_above_the_maximum_fails_the_session_and_saves_nothing() {
+    let dir = folder("diag-oversize");
+    let b =
+        PacketBench::new(PacketRadio::new(tp_image(), Who::Normal).with_diagnostic_size(1, 129));
+    let e = diagnostic(&tp_read_only(), &b, &dir, 1).unwrap_err();
+    assert!(
+        matches!(&e, DriverError::MachineFailed { session: "diagnostic", failure } if failure.step == "diagnostic_read"),
+        "{e:?}"
+    );
+    assert!(!b.entries().iter().any(|e| e == "rd_diag_chunk"));
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn broken_diagnostic(_: u32) -> Result<Box<dyn Machine>, ProtoError> {
+    Err(ProtoError::Spec {
+        step: "diagnostic_read".to_string(),
+        message: "test".to_string(),
+    })
+}
+
+fn broken_record(_: u32, _: u32) -> Result<Box<dyn Machine>, ProtoError> {
+    Err(ProtoError::Spec {
+        step: "record_read".to_string(),
+        message: "test".to_string(),
+    })
+}
+
+#[test]
+fn a_machine_the_pack_cannot_build_or_a_bad_pack_id_is_a_pack_error_before_anything_is_opened() {
+    let dir = folder("diag-pack");
+    let mut pack = tp_read_only();
+    pack.diagnostic = broken_diagnostic;
+    pack.record = broken_record;
+    let b = tp_bench();
+    assert_eq!(diagnostic(&pack, &b, &dir, 1).unwrap_err().code(), "pack");
+    let e = side_read::read_record_packets(&pack, &tp_id(), 1, 0, &mut b.clone(), &mut b.clock())
+        .unwrap_err();
+    assert_eq!(e.code(), "pack");
+    let mut pack = tp_read_only();
+    pack.id = "Not A Key";
+    assert_eq!(diagnostic(&pack, &b, &dir, 1).unwrap_err().code(), "pack");
+    // a pack without USB settings cannot run a packet read
+    let mut tc = tc_read_only();
+    tc.protocol = without_usb();
+    let e = side_read::read_diagnostic_packets(
+        &tc,
+        &options(&dir),
+        &tc1a(),
+        1,
+        &mut b.clone(),
+        &mut b.clock(),
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "pack");
+    let e = side_read::read_record_packets(&tc, &tc1a(), 1, 0, &mut b.clone(), &mut b.clock())
+        .unwrap_err();
+    assert_eq!(e.code(), "pack");
+    assert_eq!(b.opens.get(), 0);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// toyclone's protocol without its usb object: a pack that cannot run a packet session.
+fn without_usb() -> &'static str {
+    let mut v: Value = serde_json::from_str(TcGate::PROTOCOL).unwrap();
+    assert!(v.as_object_mut().unwrap().remove("usb").is_some());
+    Box::leak(v.to_string().into_boxed_str())
+}
+
+// ------------------------------------------------------------------ record (P46)
+
+/// The bytes of entry `index` of the table with id `table` in `image`.
+fn table_entry(image: &[u8], table: i64, index: usize) -> Vec<u8> {
+    let layout = rigpack_pack_toypacket::image::read_layout(tp_spec(), image).unwrap();
+    let e = layout.entries.iter().find(|e| e.id == table).unwrap();
+    let at = e.offset + index * e.record_size;
+    image[at..at + e.record_size].to_vec()
+}
+
+#[test]
+fn a_declared_record_is_read_on_the_read_path_and_nothing_is_saved() {
+    let dir = folder("record");
+    for (id, sub) in [(1u32, 0u32), (1, 1), (2, 1)] {
+        let b = tp_bench();
+        let mut opener = b.clone();
+        let r = side_read::read_record_packets(
+            &tp_read_only(),
+            &tp_id(),
+            id,
+            sub,
+            &mut opener,
+            &mut b.clock(),
+        )
+        .unwrap();
+        let want = table_entry(&tp_image(), i64::from(id), sub as usize);
+        assert_eq!(r.data, want, "{id}/{sub}");
+        assert_eq!((r.id, r.sub, &r.identity), (id, sub, &tp_id()));
+        assert_eq!(r.sha256, sha256_hex(&want));
+        assert_eq!(b.entries(), ["rd_entry"]);
+        assert!(b.frames().iter().all(|f| f.path == GatePath::Read));
+        assert_eq!(b.opens.get(), 1);
+    }
+    // the public entry, with a backup folder in its options: the folder is left untouched
+    let b = tp_bench();
+    let mut opener = b.clone();
+    let r = Driver::<TpGate>::new(options(&dir))
+        .read_record_packets(&tp_id(), 1, 0, &mut opener, &mut b.clock())
+        .unwrap();
+    assert_eq!(r.data.len(), 16);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_undeclared_id_or_sub_selector_or_a_pack_without_the_read_opens_nothing() {
+    for (id, sub, said) in [
+        (9u32, 0u32, "record id 9"),
+        (1, 9, "sub-selector 9"),
+        (2, 0, "sub-selector 0"),
+    ] {
+        let b = tp_bench();
+        let e = side_read::read_record_packets(
+            &tp_read_only(),
+            &tp_id(),
+            id,
+            sub,
+            &mut b.clone(),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "read-not-declared", "{e}");
+        assert!(e.to_string().contains(said), "{e}");
+        assert_eq!(b.opens.get(), 0);
+    }
+    // a pack without a record read, through the public stream entry
+    let line = Line::new(FakeRadio::new(held()));
+    let mut opener = line.clone();
+    let e = Driver::<TcGate>::new(DriverOptions::default())
+        .read_record(&tc1a(), 1, 0, &mut opener, &mut line.clone())
+        .unwrap_err();
+    assert_eq!(e.code(), "read-not-declared", "{e}");
+    assert!(e.to_string().contains("no record read"), "{e}");
+    assert_eq!(line.opens.get(), 0);
+}
+
+#[test]
+fn a_refused_record_read_ends_with_machine_failed_naming_the_record_session() {
+    // the radio refuses a record read outside its programming mode
+    let b = PacketBench::holding(tp_image());
+    let e = side_read::read_record_packets(
+        &tp_read_only(),
+        &tp_id(),
+        1,
+        0,
+        &mut b.clone(),
+        &mut b.clock(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&e, DriverError::MachineFailed { session: "record", failure } if failure.step == "read_entry"),
+        "{e:?}"
+    );
+}

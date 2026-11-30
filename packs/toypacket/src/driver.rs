@@ -11,7 +11,7 @@
 //!   TP1A with the made-up firmware RQ-1.0), `write_machine` is [`crate::proto::write_requested`] and
 //!   [`DriverPack::request_write`] returns the declaration the driver checks each data frame with. Every other identity
 //!   keeps the host-driven [`crate::proto::write_image`].
-//! * A padded write (schema 0.3.20, P38): for the model TP1A with the made-up firmware PD-1.0, `write_machine` is
+//! * A padded write (schema 0.3.22, P38): for the model TP1A with the made-up firmware PD-1.0, `write_machine` is
 //!   [`crate::proto::write_padded`], which sends the stream blocks in the padded request framing. Every other identity
 //!   keeps [`crate::proto::write_image`].
 //! * The grown identity ([`grown_identity`], ADR 0032) is the identity of an image whose length the header declares
@@ -38,8 +38,8 @@ use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, identify, protocol, read_image, read_sized, write_image, write_padded, write_requested,
-    writes_padded, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
+    cmd, diagnostic_read, identify, protocol, read_image, read_sized, record_read, write_image,
+    write_padded, write_requested, writes_padded, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -192,6 +192,26 @@ impl DriverPack for TpGate {
 
     fn growing_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         read_sized().map(|m| Box::new(m) as _)
+    }
+
+    fn diagnostic_machine(region: u32) -> Result<Box<dyn Machine>, ProtoError> {
+        diagnostic_read(region).map(|m| Box::new(m) as _)
+    }
+
+    fn record_machine(id: u32, sub: u32) -> Result<Box<dyn Machine>, ProtoError> {
+        record_read(id, sub).map(|m| Box::new(m) as _)
+    }
+
+    fn diagnostic_decl() -> Option<rigpack_proto::DiagnosticDecl> {
+        protocol().diagnostic_read().cloned()
+    }
+
+    fn record_decl() -> Option<rigpack_proto::RecordDecl> {
+        protocol().record_read().cloned()
+    }
+
+    fn device_info_decl() -> Option<rigpack_proto::DeviceInfoDecl> {
+        protocol().device_info().cloned()
     }
 
     fn grown_identity(image: &[u8]) -> Option<Identity> {

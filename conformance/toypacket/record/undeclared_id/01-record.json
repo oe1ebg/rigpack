@@ -1,0 +1,15 @@
+{
+ "description": "Record id 9 is not declared: read-not-declared before anything is opened. Session 1: record.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "read-not-declared",
+  "id": 9,
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "scenario": "undeclared_id",
+  "session": "record",
+  "sub": 0
+ },
+ "events": [],
+ "schema_version": "0.1.0"
+}

@@ -1,8 +1,8 @@
 """The test product of rigpack's Python binding (SPEC R12, ADR 0024): the synthetic packs toyclone and toypacket.
 
 The functions take ``bytes`` (also ``bytearray`` and ``memoryview``) and plain-data documents (``dict``) and return plain
-data. Every call runs the codec of the compiled kit; nothing is loaded at run time. ``ports``, ``read``, ``write`` and
-``identify`` run as the product's command line commands and return their JSON results: Python gets no machine and sends no frame.
+data. Every call runs the codec of the compiled kit; nothing is loaded at run time. ``ports``, ``read``, ``read_diagnostic``,
+``read_record``, ``device_info``, ``write`` and ``identify`` run as the product's command line commands and return their JSON results: Python gets no machine and sends no frame.
 A failure is an exception of the class ``RigpackError`` or one of its subclasses, one per ``error_kinds`` entry of
 ``spec/dictionary/binding_api.json``.
 """
@@ -34,6 +34,7 @@ from rigpack_testkit._testkit import (
     command_describe,
     convert,
     detect,
+    device_info,
     dict_lookup,
     dict_search,
     diff,
@@ -47,6 +48,8 @@ from rigpack_testkit._testkit import (
     link_settings,
     ports,
     read,
+    read_diagnostic,
+    read_record,
     regions,
     restore,
     settings_get,
@@ -83,6 +86,7 @@ __all__ = [
     "command_describe",
     "convert",
     "detect",
+    "device_info",
     "dict_lookup",
     "dict_search",
     "diff",
@@ -96,6 +100,8 @@ __all__ = [
     "link_settings",
     "ports",
     "read",
+    "read_diagnostic",
+    "read_record",
     "regions",
     "restore",
     "settings_get",

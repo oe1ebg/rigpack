@@ -37,6 +37,7 @@
 pub mod backup_dir;
 pub mod capture;
 pub mod capture_import;
+pub mod device_info;
 pub mod driver;
 pub mod error;
 pub mod explain;
@@ -68,10 +69,13 @@ pub use fake::{
 pub use hex::HexError;
 pub use packet_stream::PacketStream;
 pub use pcapng::PcapngRead;
-pub use report::{RestartWait, RestoreDone, RestorePlan, RestoreReport};
+pub use report::{
+    diagnostic_json, record_json, DiagnosticBlob, RecordBytes, RestartWait, RestoreDone,
+    RestorePlan, RestoreReport,
+};
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
-pub use transcript::{Event, Kind, Redaction, Transcript};
+pub use transcript::{Event, Kind, Redaction, RedactionKind, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 pub use wire_log::{EventLog, WireSink};
 

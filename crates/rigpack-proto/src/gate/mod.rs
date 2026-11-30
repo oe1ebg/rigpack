@@ -30,7 +30,7 @@
 //! * Otherwise the refusal names the first entry that matched but was not enabled (`OptInDisabled`) or that a session
 //!   bound refused (`BoundExceeded`), else `NotAdmitted`.
 //!
-//! # The padded request form (schema 0.3.20, capability P38, ADR 0033 approval (a))
+//! # The padded request form (schema 0.3.22, capability P38, ADR 0033 approval (a))
 //!
 //! * An allow entry with a `request_framing` (a `fixed_padded` framing of the dictionary) decides only a frame that
 //!   passes the strict check of that framing ([`crate::fixed_padded::FixedPadded::strict_valid`]: exactly its size, a

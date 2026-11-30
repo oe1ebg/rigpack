@@ -2,6 +2,8 @@
 //! protocol (`testkit`).
 
 mod clone;
+mod device_info;
+mod diagnostic_read;
 mod explain;
 mod fixed_padded;
 mod framer;
@@ -12,9 +14,11 @@ mod link;
 mod live;
 mod padded_gate;
 mod plan;
+mod prepared_read;
 mod purge;
 mod radio_clone;
 mod readback;
+mod record_read;
 mod timing;
 mod variant;
 mod write_policy;

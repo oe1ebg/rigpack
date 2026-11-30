@@ -678,6 +678,12 @@ def test_request_framing_is_checked_by_the_loader():
         entry(d, 'rd_padded')['request_framing'] = 'tc_other'
 
     assert any(p.startswith('rd_padded: request_framing needs a schema_version') for p in toy_after(old))
+    for version in ('0.3.20', '0.3.21'):
+        def older(d, version=version):
+            d['schema_version'] = version
+
+        assert any(p.startswith('rd_padded: request_framing needs a schema_version of 0.3.22 or above')
+                   for p in toy_after(older))
     assert any(p.startswith('rd_padded: request_framing names the undeclared framing no_such_framing')
                for p in toy_after(undeclared))
     assert any(p.startswith('rd_padded: request_framing names tc_other, which is not a fixed_padded framing')

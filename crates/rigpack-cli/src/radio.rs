@@ -18,7 +18,8 @@ use std::time::Instant;
 use rigpack_codec::Kit;
 use rigpack_io::capture::Tap;
 use rigpack_io::capture_import::ImportReport;
-use rigpack_io::report::{error_json, identify_json, read_json};
+use rigpack_io::device_info::{DeviceInfo, DeviceInfoError, PrivateMask};
+use rigpack_io::report::{error_json, identify_json, read_json, DiagnosticBlob, RecordBytes};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::{
     pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, EventLog, IoError,
@@ -51,6 +52,46 @@ type ReadPacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError>;
+type DiagnosticFn = fn(
+    DriverOptions,
+    &Identity,
+    u32,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<DiagnosticBlob, DriverError>;
+type DiagnosticPacketsFn = fn(
+    DriverOptions,
+    &Identity,
+    u32,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+) -> std::result::Result<DiagnosticBlob, DriverError>;
+type RecordFn = fn(
+    &Identity,
+    u32,
+    u32,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<RecordBytes, DriverError>;
+type RecordPacketsFn = fn(
+    &Identity,
+    u32,
+    u32,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+) -> std::result::Result<RecordBytes, DriverError>;
+type DeviceInfoFn = fn(
+    &Identity,
+    bool,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<DeviceInfo, DeviceInfoError>;
+type DeviceInfoPacketsFn = fn(
+    &Identity,
+    bool,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+) -> std::result::Result<DeviceInfo, DeviceInfoError>;
 type IdentifyFn = fn(&mut dyn Opener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
 type IdentifyPacketsFn =
     fn(&mut dyn PacketOpener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
@@ -101,6 +142,46 @@ fn read_packets_of<P: DriverPack + 'static>(
     c: &mut dyn Clock,
 ) -> std::result::Result<ReadImage, DriverError> {
     Driver::<P>::new(o).read_packets_with(i, m, op, c)
+}
+
+fn read_diagnostic_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    i: &Identity,
+    region: u32,
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<DiagnosticBlob, DriverError> {
+    Driver::<P>::new(o).read_diagnostic(i, region, op, c)
+}
+
+fn read_diagnostic_packets_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    i: &Identity,
+    region: u32,
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+) -> std::result::Result<DiagnosticBlob, DriverError> {
+    Driver::<P>::new(o).read_diagnostic_packets(i, region, op, c)
+}
+
+fn read_record_of<P: DriverPack + 'static>(
+    i: &Identity,
+    id: u32,
+    sub: u32,
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<RecordBytes, DriverError> {
+    Driver::<P>::new(DriverOptions::default()).read_record(i, id, sub, op, c)
+}
+
+fn read_record_packets_of<P: DriverPack + 'static>(
+    i: &Identity,
+    id: u32,
+    sub: u32,
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+) -> std::result::Result<RecordBytes, DriverError> {
+    Driver::<P>::new(DriverOptions::default()).read_record_packets(i, id, sub, op, c)
 }
 
 fn identify_of<P: DriverPack + 'static>(
@@ -176,6 +257,15 @@ pub struct RadioEntry {
     protocol: &'static str,
     read: ReadFn,
     read_packets: ReadPacketsFn,
+    read_diagnostic: DiagnosticFn,
+    read_diagnostic_packets: DiagnosticPacketsFn,
+    read_record: RecordFn,
+    read_record_packets: RecordPacketsFn,
+    device_info: DeviceInfoFn,
+    device_info_packets: DeviceInfoPacketsFn,
+    declares_device_info: fn() -> bool,
+    holds_private: fn(u32, u32) -> bool,
+    private_mask: fn() -> Option<PrivateMask>,
     hints: fn() -> Vec<String>,
     identify: IdentifyFn,
     identify_packets: IdentifyPacketsFn,
@@ -200,6 +290,15 @@ impl RadioEntry {
             protocol: P::PROTOCOL,
             read: read_of::<P>,
             read_packets: read_packets_of::<P>,
+            read_diagnostic: read_diagnostic_of::<P>,
+            read_diagnostic_packets: read_diagnostic_packets_of::<P>,
+            read_record: read_record_of::<P>,
+            read_record_packets: read_record_packets_of::<P>,
+            device_info: rigpack_io::device_info::read_device_info::<P>,
+            device_info_packets: rigpack_io::device_info::read_device_info_packets::<P>,
+            declares_device_info: || P::device_info_decl().is_some(),
+            holds_private: rigpack_io::device_info::holds_private::<P>,
+            private_mask: PrivateMask::of_pack::<P>,
             hints: P::radio_started_hints,
             identify: identify_of::<P>,
             identify_packets: identify_packets_of::<P>,
@@ -217,6 +316,21 @@ impl RadioEntry {
     /// The id of the entry: the id of its pack type.
     pub fn id(&self) -> &'static str {
         self.id
+    }
+
+    /// Whether the pack declares a device-info list (schema 0.3.21, P47).
+    pub(crate) fn declares_device_info(&self) -> bool {
+        (self.declares_device_info)()
+    }
+
+    /// The private device-info spans of the pack, as a mask for the taps of a run: `None` without private entries.
+    pub(crate) fn private_mask(&self) -> Option<PrivateMask> {
+        (self.private_mask)()
+    }
+
+    /// Whether the record `(id, sub)` holds a private device-info entry.
+    pub(crate) fn holds_private(&self, id: u32, sub: u32) -> bool {
+        (self.holds_private)(id, sub)
     }
 
     /// The operator hints of the pack's radio-started read: what the person at the radio does, in order.
@@ -654,6 +768,8 @@ struct Watched<O> {
     hosts: Vec<rigpack_proto::HostValue>,
     /// The wire log of the run (P50), a passive second tap.
     wire: Option<EventLog<std::fs::File>>,
+    /// The private device-info spans that every tap replaces with the placeholder (P47).
+    private: Option<PrivateMask>,
 }
 
 impl Opener for Watched<Box<dyn Opener>> {
@@ -664,7 +780,9 @@ impl Opener for Watched<Box<dyn Opener>> {
             Box::new(Tap::capture(DynStream(t), self.sink.clone()).redacting(self.hosts.clone()));
         match &self.wire {
             Some(log) => Ok(Box::new(
-                Tap::wire(DynStream(t), log, Kind::Stream)?.redacting(self.hosts.clone()),
+                Tap::wire(DynStream(t), log, Kind::Stream)?
+                    .redacting(self.hosts.clone())
+                    .masking(self.private.clone()),
             )),
             None => Ok(t),
         }
@@ -679,7 +797,9 @@ impl PacketOpener for Watched<Box<dyn PacketOpener>> {
             Box::new(Tap::capture(DynPacket(t), self.sink.clone()).redacting(self.hosts.clone()));
         match &self.wire {
             Some(log) => Ok(Box::new(
-                Tap::wire(DynPacket(t), log, Kind::Packet)?.redacting(self.hosts.clone()),
+                Tap::wire(DynPacket(t), log, Kind::Packet)?
+                    .redacting(self.hosts.clone())
+                    .masking(self.private.clone()),
             )),
             None => Ok(t),
         }
@@ -711,6 +831,8 @@ pub(crate) struct Watch {
     hosts: Vec<rigpack_proto::HostValue>,
     /// The wire log of the run, when `--wire-log` asks (P50).
     wire: Option<EventLog<std::fs::File>>,
+    /// The private device-info spans of the run (P47).
+    private: Option<PrivateMask>,
 }
 
 impl Watch {
@@ -753,6 +875,7 @@ impl Watch {
             buffered,
             hosts: Vec::new(),
             wire: None,
+            private: None,
         }
     }
 
@@ -786,12 +909,20 @@ impl Watch {
         self
     }
 
+    /// The private device-info spans of the run: every capture and wire log of this watch holds placeholder bytes
+    /// there (P47).
+    pub(crate) fn masking(mut self, mask: Option<PrivateMask>) -> Watch {
+        self.private = mask;
+        self
+    }
+
     pub(crate) fn stream(&self, inner: Box<dyn Opener>) -> Box<dyn Opener> {
         Box::new(Watched {
             inner,
             sink: self.sink.clone(),
             hosts: self.hosts.clone(),
             wire: self.wire.clone(),
+            private: self.private.clone(),
         })
     }
 
@@ -801,6 +932,7 @@ impl Watch {
             sink: self.sink.clone(),
             hosts: self.hosts.clone(),
             wire: self.wire.clone(),
+            private: self.private.clone(),
         })
     }
 
@@ -846,6 +978,56 @@ impl Opened {
         match self {
             Opened::Stream(o) => (entry.read)(options, expected, mode, &mut **o, clock),
             Opened::Packet(o) => (entry.read_packets)(options, expected, mode, &mut **o, clock),
+        }
+    }
+
+    /// Read a diagnostic region over the transport kind of the radio.
+    pub(crate) fn read_diagnostic(
+        &mut self,
+        entry: &RadioEntry,
+        options: DriverOptions,
+        identity: &Identity,
+        region: u32,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<DiagnosticBlob, DriverError> {
+        match self {
+            Opened::Stream(o) => {
+                (entry.read_diagnostic)(options, identity, region, &mut **o, clock)
+            }
+            Opened::Packet(o) => {
+                (entry.read_diagnostic_packets)(options, identity, region, &mut **o, clock)
+            }
+        }
+    }
+
+    /// Read a record over the transport kind of the radio.
+    pub(crate) fn read_record(
+        &mut self,
+        entry: &RadioEntry,
+        identity: &Identity,
+        id: u32,
+        sub: u32,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<RecordBytes, DriverError> {
+        match self {
+            Opened::Stream(o) => (entry.read_record)(identity, id, sub, &mut **o, clock),
+            Opened::Packet(o) => (entry.read_record_packets)(identity, id, sub, &mut **o, clock),
+        }
+    }
+
+    /// The device-info read over the transport kind of the radio.
+    pub(crate) fn device_info(
+        &mut self,
+        entry: &RadioEntry,
+        identity: &Identity,
+        include_private: bool,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<DeviceInfo, DeviceInfoError> {
+        match self {
+            Opened::Stream(o) => (entry.device_info)(identity, include_private, &mut **o, clock),
+            Opened::Packet(o) => {
+                (entry.device_info_packets)(identity, include_private, &mut **o, clock)
+            }
         }
     }
 

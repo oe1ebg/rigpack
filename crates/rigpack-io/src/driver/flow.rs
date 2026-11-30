@@ -400,7 +400,7 @@ fn usable_dir<'a>(dir: Option<PathBuf>) -> BoxFlow<'a, Option<PathBuf>> {
 }
 
 /// The backup folder of the options, which must be usable (`backup-dir-missing`).
-fn backup_dir<'a>(options: &DriverOptions) -> BoxFlow<'a, PathBuf> {
+pub(super) fn backup_dir<'a>(options: &DriverOptions) -> BoxFlow<'a, PathBuf> {
     let path = options.backup_dir.clone();
     usable_dir(options.backup_dir.clone())
         .then(move |dir| done(dir.ok_or(DriverError::BackupDirMissing { path })))

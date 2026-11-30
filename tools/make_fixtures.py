@@ -1347,6 +1347,65 @@ def radio_started_fixtures(images):
     return out
 
 
+# ---- the prepared-read scenarios (conformance/toyclone/prepared/, SPEC R10, capability P41, schema 0.3.20)
+# A made-up radio that answers the prepare request TCPREP? with its image size after a delay. The transcript is what a
+# read of the mode prepared sees: the line settings, the prepare frame, the answer (late or never in the failures) and
+# then the block reads up to the size of the answer. The declared wait for the answer is 1500 ms.
+PREPARED_SCHEMA_VERSION = '0.1.1'
+PREPARE_REQ = b'TCPREP?\r\n'
+PREPARE_WAIT_MS = 1500   # the made-up wait_ms of the prepared_read declaration
+PREPARED_DELAY_MS = 700  # the delay of the answer of the success scenario
+
+
+def prepare_answer(size):
+    return b'TCPREP=' + struct.pack('>H', size) + b'\r\n'
+
+
+def prepared_fixtures(images):
+    """-> {'<scenario>.json': transcript} of the prepared-read scenarios."""
+    basic = image_bytes(images['image_a_basic'])
+    image = 'toyclone/files/image_a_basic.tcimg'
+    out = {}
+
+    def doc(name, description, rec, expect, delay):
+        info = {'image': image, 'scenario': name, 'mode': 'prepared', 'wait_ms': PREPARE_WAIT_MS, 'delay_ms': delay,
+                'expect': expect}
+        return {'schema_version': PREPARED_SCHEMA_VERSION, 'description': description, 'events': rec.events,
+                'prepared': info}
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(PREPARE_REQ)
+    rec.now = PREPARED_DELAY_MS
+    rec.recv(prepare_answer(len(basic)))
+    for a, n in p_blocks():
+        rec.send(p_read_req(a, n))
+        rec.recv(p_read_ans(a, basic[a:a + n]), PROTO_CHUNK)
+    out['success.json'] = doc(
+        'success', 'A prepared read: the radio answers the prepare request with its size of %d bytes after %d ms, '
+        'inside the wait of %d ms; only then are the blocks read up to that size.'
+        % (len(basic), PREPARED_DELAY_MS, PREPARE_WAIT_MS), rec, 'ok', PREPARED_DELAY_MS)
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(PREPARE_REQ)
+    rec.tick(PREPARE_WAIT_MS)
+    out['missing_answer.json'] = doc(
+        'missing_answer', 'The radio never answers the prepare request: the wait of %d ms ends with machine-failed '
+        'at the step prepare, and no block request is sent.' % PREPARE_WAIT_MS, rec, 'machine-failed', None)
+
+    rec = Recorder()
+    rec.events.append({'control': dict(DRIVER_LINE)})
+    rec.send(PREPARE_REQ)
+    rec.now = PREPARE_WAIT_MS
+    rec.recv(prepare_answer(len(basic)))
+    out['late_answer.json'] = doc(
+        'late_answer', 'The radio answers the prepare request 5 ms after the wait of %d ms: the run ends with '
+        'machine-failed at the step prepare, and no block request is sent.' % PREPARE_WAIT_MS, rec,
+        'machine-failed', PREPARE_WAIT_MS + 5)
+    return out
+
+
 # ---- the timing scenarios (conformance/toyclone/timing/, SPEC R10, capabilities P23 and P24, schema 0.3.9)
 # Made-up cable behaviors that the declared timing and retry of the sequences clone_read_timed and clone_write_timed
 # answer: a first answer that comes late, a lost block answer, an ident answer that repeats itself, and a write
@@ -1618,7 +1677,7 @@ def gate_frames():
     return out
 
 
-# The made-up padded request framing tc_padded_request of the toyclone protocol (schema 0.3.20, capability P38): 32
+# The made-up padded request framing tc_padded_request of the toyclone protocol (schema 0.3.22, capability P38): 32
 # bytes, the valid length in byte 1, padding of PAD_BYTE up to the last byte, a trailing sum8 over everything before it.
 PAD_SIZE = 32
 PAD_BYTE = 0xA5
@@ -2375,6 +2434,8 @@ def build_fixtures():
         files['toyclone/restore/inputs/' + name] = data
     for rel, doc in purge_fixtures(images).items():
         put_json('toyclone/purge/' + rel, doc)
+    for rel, doc in prepared_fixtures(images).items():
+        put_json('toyclone/prepared/' + rel, doc)
     for rel, doc in timing_fixtures(images).items():
         put_json('toyclone/timing/' + rel, doc)
     for rel, doc in generation_fixtures(images).items():

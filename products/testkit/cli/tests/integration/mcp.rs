@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::common::{command, files, s, Dir};
 
-const READ_ONLY: [&str; 26] = [
+const READ_ONLY: [&str; 29] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -36,6 +36,9 @@ const READ_ONLY: [&str; 26] = [
     "radio_list_ports",
     "radio_identify",
     "radio_read",
+    "radio_read_diagnostic",
+    "radio_read_record",
+    "radio_device_info",
 ];
 
 const WRITE: [&str; 4] = [

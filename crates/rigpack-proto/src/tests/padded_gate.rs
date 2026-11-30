@@ -1,4 +1,4 @@
-//! The padded request form in the gate (schema 0.3.20, capability P38, ADR 0033 WP13, approval (a)) on the testkit demo
+//! The padded request form in the gate (schema 0.3.22, capability P38, ADR 0033 WP13, approval (a)) on the testkit demo
 //! protocol with one made-up `fixed_padded` framing: the loader refusals of `request_framing`, the strict check, the
 //! decision on the valid bytes, the deny rule on both the whole frame and the valid bytes, and `explain`.
 
@@ -24,10 +24,10 @@ fn framing(coverage: &str) -> Value {
     })
 }
 
-/// The demo dictionary at 0.3.20 with the padded framing, two layouts for its valid bytes and the padded entries.
+/// The demo dictionary at 0.3.22 with the padded framing, two layouts for its valid bytes and the padded entries.
 fn padded_json(coverage: &str) -> Value {
     let mut v = demo_json();
-    v["schema_version"] = json!("0.3.20");
+    v["schema_version"] = json!("0.3.22");
     v["framings"]
         .as_array_mut()
         .unwrap()
@@ -245,11 +245,13 @@ fn a_request_framing_naming_a_fixed_padded_framing_loads_on_both_allow_lists() {
 
 #[test]
 fn the_loader_refuses_each_bad_use_of_request_framing_naming_the_entry() {
-    let (id, m) = refused(|v| v["schema_version"] = json!("0.3.19"));
-    assert!(
-        id.starts_with("p_") && m.contains("request_framing") && m.contains("0.3.20"),
-        "{id}: {m}"
-    );
+    for old in ["0.3.19", "0.3.20", "0.3.21"] {
+        let (id, m) = refused(|v| v["schema_version"] = json!(old));
+        assert!(
+            id.starts_with("p_") && m.contains("request_framing") && m.contains("0.3.22"),
+            "{old} {id}: {m}"
+        );
+    }
     let (id, m) =
         refused(|v| entry(v, "read_allowlist", "p_read")["request_framing"] = json!("nowhere"));
     assert_eq!(id, "p_read");

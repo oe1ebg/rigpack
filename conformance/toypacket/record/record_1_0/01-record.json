@@ -1,0 +1,24 @@
+{
+ "description": "A record read of id 1, sub-selector 0: one request and one answer; nothing is saved. Session 1: record.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "id": 1,
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "record": "36ce060048006f006d00650001021e00",
+  "scenario": "record_1_0",
+  "session": "record",
+  "sub": 0
+ },
+ "events": [
+  {
+   "send": "a5000751027a000100007a"
+  },
+  {
+   "at": 5,
+   "recv": "a50018d1027a000100001036ce060048006f006d00650001021e00cf"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

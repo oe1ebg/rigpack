@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.20",
+ "schema_version": "0.3.22",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -200,6 +200,16 @@
     "capture"
    ],
    "doc": "The made-up rate-change request TCRATE 25000, answered TCRATE OK at the old rate."
+  },
+  {
+   "key": "prepare",
+   "framing": "ident_line",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The prepare request; its answer carries the size of the read and may come late."
   },
   {
    "key": "read_block",
@@ -952,6 +962,18 @@
     "capture"
    ],
    "doc": "A made-up diagnostic read, only with the opt-in tc_diagnostics."
+  },
+  {
+   "id": "rd_prepare",
+   "match": {
+    "kind": "literal",
+    "bytes": "5443505245503f0d0a"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "The made-up prepare request TCPREP? (read path only)."
   },
   {
    "id": "rd_padded",
@@ -1722,5 +1744,21 @@
     "capture"
    ]
   }
- ]
+ ],
+ "prepared_read": {
+  "prepare_step": "prepare",
+  "wait_ms": 1500,
+  "size_offset": 7,
+  "size_width": 2,
+  "size_byte_order": "be",
+  "min_size": 256,
+  "max_size": 1734,
+  "block_step": "read_block",
+  "block_size": 256,
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up prepared read of the toy clone radio: the answer to TCPREP? is TCPREP= and the size (2 bytes, big endian), and may take up to 1500 ms."
+ }
 }

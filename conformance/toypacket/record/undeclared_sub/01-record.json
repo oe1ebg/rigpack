@@ -1,0 +1,15 @@
+{
+ "description": "Sub-selector 7 of record id 1 is not declared: read-not-declared before anything is opened. Session 1: record.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "read-not-declared",
+  "id": 1,
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "scenario": "undeclared_sub",
+  "session": "record",
+  "sub": 7
+ },
+ "events": [],
+ "schema_version": "0.1.0"
+}

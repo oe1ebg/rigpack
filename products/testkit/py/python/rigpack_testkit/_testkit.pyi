@@ -152,7 +152,31 @@ def read(
     out: Optional[PathLike] = None,
     backup_dir: Optional[PathLike] = None,
     force: bool = False,
+    # `mode` is "plan" (the default), "radio-started", "grown" or "prepared"; another text is a RequestError.
     mode: Optional[str] = None,
+) -> Dict[str, Any]: ...
+def read_diagnostic(
+    radio: str,
+    model: str,
+    region: int,
+    *,
+    port: Optional[str] = None,
+    backup_dir: Optional[PathLike] = None,
+) -> Dict[str, Any]: ...
+def read_record(
+    radio: str,
+    model: str,
+    id: int,
+    sub: int,
+    *,
+    port: Optional[str] = None,
+) -> Dict[str, Any]: ...
+def device_info(
+    radio: str,
+    model: str,
+    *,
+    port: Optional[str] = None,
+    include_private: bool = False,
 ) -> Dict[str, Any]: ...
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None
