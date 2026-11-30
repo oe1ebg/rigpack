@@ -42,6 +42,7 @@ mod progress;
 mod radio;
 mod radio_restore;
 mod radio_write;
+mod schema_cmd;
 mod seed;
 mod util;
 mod verify;

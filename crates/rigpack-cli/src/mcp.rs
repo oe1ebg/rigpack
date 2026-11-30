@@ -250,6 +250,36 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
             file_dump,
         ),
         def(
+            "file_schema",
+            FILE,
+            "The generated JSON Schema (draft 2020-12) of the documents that a format exports, built from the dictionaries of its pack. Without `layout` it merges every layout of the format.",
+            props(
+                vec![
+                    ("format", st("The format key.")),
+                    ("lossless", bo("The schema of a lossless export (default plain).")),
+                    ("pack", st("The pack that owns the format (needed when two packs have a format of that key).")),
+                    ("layout", st("The exact schema of one layout.")),
+                ],
+                &["format"],
+            ),
+            file_schema,
+        ),
+        def(
+            "file_validate",
+            FILE,
+            "Check a document file (JSON or YAML) against the generated schema of its format. The result lists each violation with a JSON Pointer path and the schema keyword; no message repeats a value of the document.",
+            props(
+                vec![
+                    ("path", st("Path of the document (JSON or YAML).")),
+                    ("lossless", bo("Validate as a lossless export (default plain).")),
+                    ("pack", st("The pack (default: the document's own).")),
+                    ("format", st("The format key (default: `source.format`).")),
+                ],
+                &["path"],
+            ),
+            file_validate,
+        ),
+        def(
             "convert",
             FILE_OUT,
             "Convert a file or document into a new file of another format or pack.",
@@ -822,6 +852,20 @@ fn new_output(path: &str, force: bool) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// The builder of a scratch directory: mode 0o700 on unix.
+#[cfg(unix)]
+fn scratch_builder() -> std::fs::DirBuilder {
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
+/// The builder of a scratch directory: a plain one where there is no mode.
+#[cfg(not(unix))]
+fn scratch_builder() -> std::fs::DirBuilder {
+    std::fs::DirBuilder::new()
+}
+
 /// A scratch directory that is removed when it goes out of scope.
 pub(crate) struct Scratch(PathBuf);
 
@@ -829,9 +873,7 @@ impl Scratch {
     /// A new, empty directory that only this user can enter (a name that exists already is never reused).
     pub(crate) fn new() -> Result<Scratch, String> {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = scratch_builder();
         for _ in 0..100 {
             let dir = std::env::temp_dir().join(format!(
                 "rigpack-mcp-{}-{}",
@@ -1051,6 +1093,34 @@ fn doc_settings_set(c: &mut Ctx, a: &Args) -> Result<Value, String> {
 }
 
 // ---- file tools ------------------------------------------------------------------------------------------------------
+
+fn file_schema(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = argv(&["schema"]);
+    if flag(a, "lossless") {
+        v.push("--lossless".into());
+    }
+    for key in ["pack", "layout"] {
+        if let Some(t) = opt_s(a, key) {
+            v.push(format!("--{key}={t}"));
+        }
+    }
+    v.extend(["--".into(), req_s(a, "format")?.to_owned()]);
+    finish(&c.cli(&v), &[OK])
+}
+
+fn file_validate(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = argv(&["validate"]);
+    if flag(a, "lossless") {
+        v.push("--lossless".into());
+    }
+    for key in ["pack", "format"] {
+        if let Some(t) = opt_s(a, key) {
+            v.push(format!("--{key}={t}"));
+        }
+    }
+    v.extend(["--".into(), req_s(a, "path")?.to_owned()]);
+    finish(&c.cli(&v), &[OK, FAILED])
+}
 
 fn file_detect(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&detect_argv(req_s(a, "path")?)), &[OK])

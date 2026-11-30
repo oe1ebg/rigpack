@@ -38,6 +38,7 @@ from rigpack_testkit._testkit import (
     dict_search,
     diff,
     document_from_yaml,
+    document_schema,
     document_to_yaml,
     dump,
     export,
@@ -51,6 +52,7 @@ from rigpack_testkit._testkit import (
     settings_get,
     settings_set,
     spec_version,
+    validate_document,
     write,
 )
 
@@ -85,6 +87,7 @@ __all__ = [
     "dict_search",
     "diff",
     "document_from_yaml",
+    "document_schema",
     "document_to_yaml",
     "dump",
     "export",
@@ -98,5 +101,6 @@ __all__ = [
     "settings_get",
     "settings_set",
     "spec_version",
+    "validate_document",
     "write",
 ]

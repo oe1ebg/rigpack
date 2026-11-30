@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use rigpack_spec::{Error, Region, Result, Spec};
 
 use crate::detect::Detected;
+use crate::doc_schema::SchemaCtx;
 use crate::document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
 use crate::dump::View;
 use crate::mask::SeedSource;
@@ -124,6 +125,14 @@ pub trait Format: Send + Sync {
         _seeds: Option<&dyn SeedSource>,
     ) -> Result<Vec<u8>> {
         self.import(doc, options)
+    }
+
+    /// The JSON Schema of the documents this format exports in `layout`, in the mode of `ctx` (ADR 0033 WP6, F38).
+    /// Default: the generic generator over the regions of the format. A format whose code puts together regions of
+    /// several formats or adds document keys overrides it by calling the helpers of [`crate::doc_schema`] over its
+    /// own dictionary entries.
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<Value> {
+        crate::doc_schema::generic_document(ctx, self.key(), layout)
     }
 
     /// The views `dump` and `diff` look at: the file itself, plus any embedded image or decoded body. Default: the

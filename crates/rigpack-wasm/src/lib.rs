@@ -175,6 +175,40 @@ pub fn convert(
     built(run(api::convert(&document, to_pack, to, &options))?)
 }
 
+/// The generated JSON Schema of the documents that `format` exports (ADR 0033 WP6). `pack` and `layout` are optional
+/// (undefined or null).
+#[wasm_bindgen(js_name = documentSchema)]
+pub fn document_schema(
+    format: &str,
+    lossless: bool,
+    id: Option<String>,
+    layout: Option<String>,
+) -> Result<JsValue, JsValue> {
+    plain(&run(api::document_schema(
+        format,
+        lossless,
+        id.as_deref(),
+        layout.as_deref(),
+    ))?)
+}
+
+/// Check a document against the generated schema of its pack and format. `id` (the pack) and `format` are optional.
+#[wasm_bindgen(js_name = validateDocument)]
+pub fn validate_document(
+    document: JsValue,
+    lossless: bool,
+    id: Option<String>,
+    format: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    plain(&run(api::validate_document(
+        &document,
+        lossless,
+        id.as_deref(),
+        format.as_deref(),
+    ))?)
+}
+
 /// `limit` and `id` are optional (undefined or null). The id only selects one of the packs compiled in.
 #[wasm_bindgen(js_name = dictLookup)]
 pub fn dict_lookup(key: &str, limit: Option<f64>, id: Option<String>) -> Result<JsValue, JsValue> {

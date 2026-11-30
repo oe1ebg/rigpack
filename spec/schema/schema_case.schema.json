@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/schema_case.schema.json",
+  "title": "conformance/<pack>/schema/<case>.json: one invalid export",
+  "x-schema-version": "0.1.0",
+  "description": "One invalid export of a pack (ADR 0033 WP6): a fixture export with exactly one known mutation, the format and mode it is validated in, and the violations (path and keyword) that the generated document schema must report for it. The expectation follows from the mutation, never from the code under test. `mutated` names the changed value or key as text: no output of any shell may contain it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "description",
+    "format",
+    "lossless",
+    "document",
+    "mutated",
+    "violations",
+    "schema_version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "format": {
+      "type": "string",
+      "description": "The format key the document is validated against."
+    },
+    "lossless": {
+      "type": "boolean",
+      "description": "Validate in the lossless mode (else plain)."
+    },
+    "document": {
+      "type": "object",
+      "description": "The mutated export."
+    },
+    "mutated": {
+      "type": "string",
+      "description": "The value or key that the mutation put in, as text."
+    },
+    "violations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "keyword"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "RFC 6901 JSON Pointer; the empty string is the root."
+          },
+          "keyword": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "schema_version": {
+      "type": "string"
+    }
+  }
+}

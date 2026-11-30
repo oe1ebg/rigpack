@@ -48,6 +48,11 @@ pub struct Out {
 }
 
 impl Out {
+    /// Stdout as one JSON value (the `schema` subcommand prints one pretty-printed value).
+    pub fn json_lines_pretty(&self) -> Value {
+        serde_json::from_str(&self.out).unwrap_or_else(|e| panic!("{:?}: {e}", self.out))
+    }
+
     /// The lines of stdout, each one a JSON value.
     pub fn json_lines(&self) -> Vec<Value> {
         self.out

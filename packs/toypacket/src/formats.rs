@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
+use rigpack_codec::doc_schema::SchemaCtx;
 use rigpack_codec::dump::View;
 use rigpack_codec::format::walker::{from_hex, At};
 use rigpack_codec::format::{decoded_parse, Format};
@@ -73,6 +74,10 @@ impl Format for TpImage {
         IMAGE
     }
 
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
+    }
+
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {
         detect_image(bytes)
     }
@@ -104,6 +109,10 @@ pub struct TpContainer;
 impl Format for TpContainer {
     fn key(&self) -> &'static str {
         CONTAINER
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {
@@ -209,6 +218,10 @@ pub struct TpSealed;
 impl Format for TpSealed {
     fn key(&self) -> &'static str {
         SEALED
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {

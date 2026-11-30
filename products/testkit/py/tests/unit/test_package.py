@@ -70,7 +70,7 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
-    assert len(available()) == 23
+    assert len(available()) == 25
     assert planned() == set()
     assert with_shells_key() == set()
     for name in available():
@@ -219,7 +219,7 @@ def test_the_binding_sources_load_nothing_at_run_time():
             # no public function takes a spec, a pack or an allowlist; the lookup functions take a pack *id* that
             # only selects among the compiled packs (ADR 0031)
             for m in re.finditer(r"pub fn (\w+)(?:<[^>]*>)?\(([^)]*)\)", code, re.S):
-                if m.group(1) in LOOKUP:
+                if m.group(1) in LOOKUP | {"document_schema", "validate_document"}:
                     continue
                 for param in re.findall(r"\b(\w+)\s*:", m.group(2)):
                     assert param not in {"spec", "pack", "allowlist", "read_allowlist", "write_set", "gate", "dictionary"}, (path, param)

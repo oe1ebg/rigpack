@@ -8,6 +8,7 @@
 //! * [`document`]: the radio document, export and import options, parsed files.
 //! * [`edit`]: table edits with renumbering of references and derived values (R21).
 //! * [`edit_api`]: the six edit functions of the shells (channel lists, channels, settings) over a parsed file.
+//! * [`doc_schema`]: the generated JSON Schema of a pack's documents and the validation of an export (ADR 0033 WP6).
 //! * [`lookup`]: dictionary lookup and search, versions and command description (ADR 0031).
 //! * [`secrets`]: secret fields (R20).
 //! * [`mask`]: keyed masking of fields and the injectable seed source (ADR 0033 WP5).
@@ -25,6 +26,7 @@ pub mod defaults;
 pub mod dependencies;
 pub mod detect;
 pub mod diff;
+pub mod doc_schema;
 pub mod document;
 pub mod dump;
 pub mod edit;
@@ -42,6 +44,8 @@ pub mod template;
 pub mod volatile;
 pub mod yaml;
 
+#[cfg(test)]
+mod doc_schema_tests;
 #[cfg(test)]
 mod lookup_tests;
 #[cfg(test)]

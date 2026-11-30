@@ -255,3 +255,51 @@ describe('the serial link', () => {
     expect(kindOf(() => rigpack.linkSettings('toypacket'))).toBe('unsupported');
   });
 });
+
+/** A document whose parts a test changes. */
+interface MutableDocument {
+  settings: Record<string, unknown>;
+  source?: unknown;
+}
+
+describe('the document schema (ADR 0033 WP6)', () => {
+  it('gives the schema of a format and validates an export against it', () => {
+    const schema = rigpack.documentSchema('tc_image');
+    expect(schema['$schema']).toBe('https://json-schema.org/draft/2020-12/schema');
+    const lossless = rigpack.documentSchema('tc_image', { lossless: true, pack: 'toyclone' });
+    expect(JSON.stringify(lossless)).toContain('unknown_hex');
+    const exact = rigpack.documentSchema('tc_image', { layout: 'a' });
+    expect((exact['x-rigpack'] as { layout: string }).layout).toBe('a');
+    const doc = rigpack.exportDocument(blankImage());
+    const ok = rigpack.validateDocument(doc);
+    expect(ok.valid).toBe(true);
+    expect(ok.violations).toEqual([]);
+    expect(rigpack.validateDocument(rigpack.exportDocument(blankImage(), { lossless: true }), { lossless: true }).valid).toBe(
+      true,
+    );
+  });
+
+  it('reports a defect with its path and keyword and never repeats the value', () => {
+    const doc = rigpack.exportDocument(blankImage()) as unknown as MutableDocument;
+    doc.settings.squelch = 'loud-secret-text';
+    const r = rigpack.validateDocument(doc as never);
+    expect(r.valid).toBe(false);
+    expect(r.violations.map((v) => [v.path, v.keyword])).toEqual([['/settings/squelch', 'type']]);
+    expect(JSON.stringify(r)).not.toContain('loud-secret-text');
+  });
+
+  it('throws request for an unknown format, pack, layout or option and document for a document without a format', () => {
+    expect(kindOf(() => rigpack.documentSchema('no_such_format'))).toBe('request');
+    expect(kindOf(() => rigpack.documentSchema('tc_image', { layout: 'zz' }))).toBe('request');
+    expect(kindOf(() => rigpack.documentSchema('tc_image', { bogus: 1 } as never))).toBe('request');
+    const doc = rigpack.exportDocument(blankImage()) as unknown as MutableDocument;
+    expect(kindOf(() => rigpack.validateDocument(doc as never, { pack: 'nope' }))).toBe('request');
+    expect(kindOf(() => rigpack.validateDocument(doc as never, { format: 'no_such_format' }))).toBe('request');
+    expect(kindOf(() => rigpack.validateDocument(doc as never, { bogus: 1 } as never))).toBe('request');
+    delete doc.source;
+    expect(kindOf(() => rigpack.validateDocument(doc as never))).toBe('document');
+    expect(rigpack.validateDocument(doc as never, { format: 'tc_image' }).violations.map((v) => v.keyword)).toEqual([
+      'required',
+    ]);
+  });
+});

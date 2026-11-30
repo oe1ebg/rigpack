@@ -20,6 +20,11 @@ impl FieldType for TcDigits {
         "tc_digits"
     }
 
+    fn value_schema(&self, field: &Field) -> Value {
+        // a digit string of at most two digits per byte: the digits, `*` and `#`
+        serde_json::json!({"type": "string", "pattern": "^[0-9*#]*$", "maxLength": field.size * 2})
+    }
+
     fn decode(&self, _field: &Field, bytes: &[u8]) -> Result<Value> {
         let mut text = String::new();
         let mut ended = false;

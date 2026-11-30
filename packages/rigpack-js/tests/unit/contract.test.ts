@@ -24,7 +24,7 @@ const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPor
 describe('the functions of the package and the dictionary', () => {
   it('are the available functions of the js shell, in camelCase, and the radio functions, and nothing else', () => {
     expect(exportedFunctions()).toEqual([...availableFor('js'), ...RADIO_FUNCTIONS].sort());
-    expect(exportedFunctions()).toHaveLength(23 + RADIO_FUNCTIONS.length);
+    expect(exportedFunctions()).toHaveLength(25 + RADIO_FUNCTIONS.length);
   });
 
   it('are exported by the built wasm module too (every available function of the wasm shell)', () => {
@@ -34,7 +34,7 @@ describe('the functions of the package and the dictionary', () => {
 
   it('has no function restricted to some shells and no planned function; every available function is exported', () => {
     for (const f of Object.values(contract.functions)) expect(f.shells).toBeUndefined();
-    expect(functionsWith('available')).toHaveLength(23);
+    expect(functionsWith('available')).toHaveLength(25);
     expect(functionsWith('planned')).toEqual([]);
     const names = new Set(Object.keys(rigpack));
     for (const name of availableFor('js')) expect(names.has(name), name).toBe(true);

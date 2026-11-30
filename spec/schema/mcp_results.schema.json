@@ -529,7 +529,12 @@
                 "type": "string"
               },
               "class": {
-                "enum": ["programming", "candidate", "excluded", "unclassified"]
+                "enum": [
+                  "programming",
+                  "candidate",
+                  "excluded",
+                  "unclassified"
+                ]
               },
               "offered": {
                 "type": "boolean"
@@ -892,6 +897,18 @@
       "description": "The result of the tool `doc_settings_set`: the CLI's `--json` result of the same call.",
       "$ref": "cli_results.schema.json#/$defs/settings_set",
       "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "file_schema": {
+      "description": "The result of the tool `file_schema`: the CLI's `schema` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/schema",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_validate": {
+      "description": "The result of the tool `file_validate`: the CLI's `validate` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/validate",
+      "x-group": "files",
       "x-tier": "read-only"
     }
   }

@@ -1275,6 +1275,63 @@
         }
       },
       "description": "An entry field that its condition locks."
+    },
+    "schema": {
+      "description": "`schema`: the generated JSON Schema (draft 2020-12) of the documents a format exports, in plain or lossless mode (ADR 0033 WP6). It is self-contained and names the pack, the format, the mode and the layouts in `x-rigpack`.",
+      "type": "object",
+      "required": [
+        "$schema",
+        "x-rigpack"
+      ],
+      "properties": {
+        "$schema": {
+          "const": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "x-rigpack": {
+          "type": "object",
+          "required": [
+            "pack",
+            "format",
+            "mode",
+            "layout",
+            "spec_version"
+          ],
+          "properties": {
+            "pack": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string"
+            },
+            "mode": {
+              "enum": [
+                "plain",
+                "lossless"
+              ]
+            },
+            "layout": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "spec_version": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "validate": {
+      "description": "`validate`: the result of checking a document against the generated schema of its format.",
+      "$ref": "document_validation.schema.json"
     }
   }
 }

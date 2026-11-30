@@ -25,7 +25,7 @@ def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/request_write/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
-                                                      'toypacket/ui_e2e/'))
+                                                      'toypacket/ui_e2e/', 'toypacket/schema/'))
                          for p in files)
 
 

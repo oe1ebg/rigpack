@@ -71,23 +71,21 @@ fn entries_carry_the_pack_id_and_the_link_of_the_protocol() {
 #[test]
 fn the_default_folder_comes_from_the_shared_resolver() {
     let cell = registered();
-    let home = base().join("home-a");
-    let home = home.to_str().unwrap();
+    // synthetic values of the simulated platform, compared as strings
+    let home = "/srv/unit-user";
     let got = default_backup_dir_in(&cell, "linux", Some(home), None, None).unwrap();
-    assert_eq!(
-        PathBuf::from(got),
-        PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("unit-product")
-            .join("backups")
-    );
-    let xdg = base().join("xdg-a");
-    let xdg = xdg.to_str().unwrap();
+    assert_eq!(got, "/srv/unit-user/.local/share/unit-product/backups");
+    let xdg = "/srv/xdg-a";
     let got = default_backup_dir_in(&cell, "linux", Some(home), Some(xdg), None).unwrap();
-    assert!(got.ends_with("backups") && got.starts_with(xdg), "{got}");
+    assert_eq!(got, "/srv/xdg-a/unit-product/backups");
     let got = default_backup_dir_in(&cell, "darwin", Some(home), None, None).unwrap();
-    assert!(got.contains("Application Support"), "{got}");
+    assert_eq!(
+        got,
+        "/srv/unit-user/Library/Application Support/unit-product/backups"
+    );
+    let drive = format!("{}:\\unit\\roaming", 'C');
+    let got = default_backup_dir_in(&cell, "win32", None, None, Some(&drive)).unwrap();
+    assert_eq!(got, format!("{drive}\\unit-product\\backups"));
     // a Windows platform name judges the value as a Windows path, whatever the host is
     let unc = format!("{0}{0}host{0}share", '\\');
     let got = default_backup_dir_in(&cell, "win32", None, None, Some(&unc)).unwrap();
