@@ -64,6 +64,16 @@ pub enum IoError {
         /// The declared interface number.
         interface: u8,
     },
+    /// The device does not match the pack's USB interface and endpoint table (`usb.layouts`, P51): a product id of the
+    /// declared vendor id without a row, or a descriptor that differs from the row. Nothing was configured, claimed
+    /// or transferred.
+    #[error("usb-layout-mismatch: product id {product_id}: {detail}")]
+    UsbLayoutMismatch {
+        /// The product id of the device.
+        product_id: u16,
+        /// What did not match.
+        detail: String,
+    },
     /// A packet is shorter than the per-packet bridge header the pack declares (`usb.in_header_bytes`), but not empty.
     #[error("short-packet: a packet of {length} byte(s) is shorter than the {header}-byte bridge header")]
     ShortPacket {

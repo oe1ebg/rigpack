@@ -374,6 +374,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. The answer of a fixed block read: always 80 bytes. The valid bytes are the packet envelope of packet_answer without its checksum (sync byte, payload length, payload; the frame holds the length plus 3 bytes), followed by padding of the made-up byte 5a up to the last byte, a sum8 over the bytes before it. The declared checksum covers the padding; a radio may sum only the valid bytes, and both are accepted.",
+     "key": "packet_answer_fixed_padded",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Made up. A random value of four bytes in the table area.",
      "key": "tp_gen_random",
      "section": "generated"
@@ -452,6 +458,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. The whole image by address, like tp_read_image, with the block answers in a fixed padded frame.",
+     "key": "tp_read_fixed",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "The identity read: enter, ident, leave; no block is read.",
      "key": "tp_identify",
      "section": "sequences"
@@ -466,6 +478,12 @@
      "dictionary": "toypacket/protocol",
      "doc": "Made up. The radio's request for a slice of the image in a request-driven write.",
      "key": "request_block",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The block read whose answer is a fixed padded frame.",
+     "key": "read_block_fixed",
      "section": "steps"
     },
     {
@@ -487,8 +505,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 78,
-   "total": 78
+   "shown": 81,
+   "total": 81
   }
  },
  "name": "search_limit_clamp",
