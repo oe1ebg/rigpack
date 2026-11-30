@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.17",
+ "schema_version": "0.3.20",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -99,6 +99,26 @@
     "capture"
    ],
    "doc": "Live commands and their answers end with CR."
+  },
+  {
+   "key": "tc_padded_request",
+   "kind": "fixed_padded",
+   "size": 32,
+   "length_offset": 1,
+   "length_width": 1,
+   "byte_order": "be",
+   "adjust": 0,
+   "pad_byte": "a5",
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "coverage": "padded"
+   },
+   "doc": "Made up. A padded request: always 32 bytes. The valid bytes (kind byte, valid length, the command) are followed by padding of the made-up byte a5 up to the last byte, a sum8 over all bytes before it. The length field is the valid length itself, header included.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "block_plan": {
@@ -673,6 +693,69 @@
     "capture"
    ],
    "doc": "A live set form: key, a space, a decimal value, CR."
+  },
+  {
+   "key": "tc_pad_cmd",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "kind",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "vlen",
+     "offset": 1,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 2,
+     "width": 2,
+     "byte_order": "be"
+    }
+   ],
+   "doc": "Made up. The valid bytes of a padded read request: kind byte, valid length, address (big endian). It has no checksum of its own: the padded framing has one.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_pad_data",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "kind",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "vlen",
+     "offset": 1,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 2,
+     "width": 2,
+     "byte_order": "be"
+    },
+    {
+     "name": "length",
+     "offset": 4,
+     "width": 1
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 5
+   },
+   "doc": "Made up. The valid bytes of a padded block write: kind byte, valid length, address (big endian), data length, the data; the frame is the data length plus 5. It has no checksum of its own: the padded framing has one.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "opt_ins": [
@@ -869,6 +952,42 @@
     "capture"
    ],
    "doc": "A made-up diagnostic read, only with the opt-in tc_diagnostics."
+  },
+  {
+   "id": "rd_padded",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_pad_cmd",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 80
+     },
+     {
+      "frame_length": [
+       4,
+       4
+      ]
+     },
+     {
+      "field": "vlen",
+      "equals": 4
+     },
+     {
+      "field": "address",
+      "range": [
+       0,
+       1734
+      ]
+     }
+    ]
+   },
+   "request_framing": "tc_padded_request",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. A padded read request of the made-up address: only the padded form of the framing tc_padded_request is admitted, never the unpadded valid bytes."
   }
  ],
  "write_set": [
@@ -1057,6 +1176,41 @@
     "capture"
    ],
    "doc": "The end frame of a clone write of generation 2."
+  },
+  {
+   "id": "wr_padded",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_pad_data",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 81
+     },
+     {
+      "field": "length",
+      "range": [
+       1,
+       16
+      ]
+     },
+     {
+      "address_range": {
+       "address": "address",
+       "length": "length",
+       "lo": 0,
+       "hi": 1734,
+       "bound": "image_length"
+      }
+     }
+    ]
+   },
+   "request_framing": "tc_padded_request",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. A padded block write inside the image: only the padded form of the framing tc_padded_request is admitted, never the unpadded valid bytes; the session bound image_length caps the end."
   }
  ],
  "deny": [
@@ -1076,6 +1230,41 @@
     "capture"
    ],
    "doc": "Every live set form is refused unless one of the listed set entries admits it."
+  },
+  {
+   "id": "dn_padded_tail",
+   "match": {
+    "kind": "structured",
+    "layout": "tc_pad_cmd",
+    "where": [
+     {
+      "field": "kind",
+      "equals": 80
+     },
+     {
+      "frame_length": [
+       4,
+       4
+      ]
+     },
+     {
+      "field": "vlen",
+      "equals": 4
+     },
+     {
+      "field": "address",
+      "range": [
+       1728,
+       1734
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. A padded read request of the last made-up addresses is refused: the deny entry matches the valid bytes of the padded frame."
   }
  ],
  "image_policy": {

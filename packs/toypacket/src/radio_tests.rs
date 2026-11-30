@@ -270,10 +270,21 @@ fn run_as<P: DriverPack + 'static>(
     backup: &[u8],
     chunk: usize,
 ) -> Run {
+    run_as_id::<P>(m, radio, path, backup, chunk, &tp1a())
+}
+
+/// [`run_as`] for the identity `id` instead of the plain TP1A.
+fn run_as_id<P: DriverPack + 'static>(
+    m: &mut dyn Machine,
+    radio: &mut FakeRadio,
+    path: GatePath,
+    backup: &[u8],
+    chunk: usize,
+    id: &Identity,
+) -> Run {
     let log: Log = Rc::default();
-    let id = tp1a();
     let dir = backup_dir();
-    let saved = save_backup::<P>(&dir, &id, backup).unwrap();
+    let saved = save_backup::<P>(&dir, id, backup).unwrap();
     let on = match path {
         GatePath::Read => SessionPath::Read,
         GatePath::Write => SessionPath::Write(&saved),
@@ -291,7 +302,7 @@ fn run_as<P: DriverPack + 'static>(
         inner: m,
         log: Rc::clone(&log),
     };
-    let result = run_session::<P>("run", on, &id, &mut machine, &mut link, &mut NoWait);
+    let result = run_session::<P>("run", on, id, &mut machine, &mut link, &mut NoWait);
     drop(link);
     drop(machine);
     fs::remove_dir_all(&dir).unwrap();
@@ -1837,6 +1848,29 @@ mod through_the_driver {
     }
 
     #[test]
+    fn a_padded_write_through_the_driver_dry_run_and_live_ends_ok_with_every_block_admitted_padded()
+    {
+        use super::padded_write::{pd_base, pd_edited};
+        let line = Line::new(FakeRadio::new(pd_base(), Who::Normal).with_padded_writes());
+        let Ok(Report::DryRun(p)) = write::<TpGate>(&line, "pd-dry", pd_edited(), false) else {
+            panic!("not a dry run")
+        };
+        let blocks = p.sessions[1].write_blocks;
+        assert!(blocks > 0);
+        assert_eq!(line.opens.get(), 0);
+        let w = match write::<TpGate>(&line, "pd-live", pd_edited(), true) {
+            Ok(Report::Written(w)) => w,
+            other => panic!("{other:?}"),
+        };
+        // the backup is read first, the read-back compares equal and the radio holds the approved image
+        assert_eq!(line.radio.borrow().image(), pd_edited().as_slice());
+        assert!(w.backup.file_name().is_some());
+        assert_eq!(line.entries("wr_block_padded"), blocks);
+        assert_eq!(line.entries("wr_block"), 0);
+        assert_eq!(line.entries("rd_block"), 9);
+    }
+
+    #[test]
     fn a_dry_run_of_a_toypacket_image_opens_nothing() {
         let line = Line::new(FakeRadio::new(base(), Who::Normal));
         let Ok(Report::DryRun(p)) = write::<TpGate>(&line, "dry", edited(), false) else {
@@ -2344,5 +2378,171 @@ mod request_driven {
             seen.last(),
             Some(Seen::Failed(Reason::UnexpectedAnswer))
         ));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- padded write
+
+/// The padded write (schema 0.3.20, P38): the machine of the identity TP1A with the made-up firmware PD-1.0 sends its
+/// stream blocks in the padded request framing, the kit's gate admits each on the entry `wr_block_padded`, and the fake
+/// radio of that firmware takes only that form.
+mod padded_write {
+    use super::*;
+
+    use crate::proto::{
+        padded_request, request_framing, write_padded, writes_padded, PADDED_FIRMWARE,
+    };
+
+    fn pd_doc(name: &str) -> Value {
+        let mut d = doc(two_zones(), name);
+        d["header"]["firmware"] = json!(PADDED_FIRMWARE);
+        d
+    }
+
+    pub(super) fn pd_base() -> Vec<u8> {
+        image::encode(&tp_codec(), &pd_doc("Dor1")).unwrap()
+    }
+
+    pub(super) fn pd_edited() -> Vec<u8> {
+        image::encode(&tp_codec(), &pd_doc("Xyz9")).unwrap()
+    }
+
+    fn pd_identity() -> Identity {
+        identity(&pd_base()).unwrap()
+    }
+
+    fn padded_radio() -> FakeRadio {
+        FakeRadio::new(pd_base(), Who::Normal).with_padded_writes()
+    }
+
+    fn block_frames(run: &Run) -> Vec<Vec<u8>> {
+        run.sent()
+            .into_iter()
+            .filter(|f| f.get(3..5) == Some(&cmd::WRITE.to_be_bytes()[..]) || f.len() == 80)
+            .collect()
+    }
+
+    #[test]
+    fn only_the_made_up_firmware_of_a_listed_model_writes_padded() {
+        assert!(writes_padded(&pd_identity()));
+        assert!(!writes_padded(&tp1a()));
+        let other = Identity {
+            model: "TP1B".into(),
+            ..pd_identity()
+        };
+        assert!(!writes_padded(&other));
+    }
+
+    #[test]
+    fn the_driver_pack_selects_the_padded_machine_for_that_identity_only() {
+        for (id, padded) in [(pd_identity(), true), (tp1a(), false)] {
+            let backup = if padded { pd_base() } else { base() };
+            let new = if padded { pd_edited() } else { edited() };
+            let mut m =
+                <TpGate as DriverPack>::write_machine(&id, approve(&backup, new).unwrap()).unwrap();
+            let mut r = FakeRadio::new(backup.clone(), Who::Normal);
+            if padded {
+                r = r.with_padded_writes();
+            }
+            let out = run_as_id::<TpGate>(m.as_mut(), &mut r, GatePath::Write, &backup, 0, &id);
+            assert_eq!(out.end(), &Action::Done(Outcome::Completed), "{padded}");
+            let blocks = block_frames(&out);
+            assert!(!blocks.is_empty());
+            assert!(blocks.iter().all(|f| (f.len() == 80) == padded));
+        }
+    }
+
+    #[test]
+    fn a_padded_write_ends_ok_and_every_block_is_a_strict_padded_frame_the_gate_admitted() {
+        for chunk in [0, 1] {
+            let (backup, new) = (pd_base(), pd_edited());
+            let mut m = write_padded(approve(&backup, new.clone()).unwrap()).unwrap();
+            let mut r = padded_radio();
+            let out = run_as_id::<TpGate>(
+                &mut m,
+                &mut r,
+                GatePath::Write,
+                &backup,
+                chunk,
+                &pd_identity(),
+            );
+            assert_eq!(out.end(), &Action::Done(Outcome::Completed));
+            assert_eq!(r.image(), new);
+            let framing = request_framing();
+            let blocks = block_frames(&out);
+            assert!(!blocks.is_empty());
+            for f in blocks {
+                assert_eq!(f.len(), framing.size());
+                let valid = framing.strict_valid(&f).expect("a strict padded frame");
+                assert_eq!(padded_request(valid), f);
+                assert_eq!(payload(valid)[..2], cmd::WRITE.to_be_bytes());
+            }
+            // every other frame of the write stays an unpadded packet
+            let sent = out.sent();
+            let others = sent.iter().filter(|f| f.len() != 80);
+            assert!(others.count() >= 4);
+        }
+    }
+
+    #[test]
+    fn the_radio_of_that_firmware_refuses_an_unpadded_block_and_the_write_ends_with_a_nak() {
+        let (backup, new) = (pd_base(), pd_edited());
+        let mut m = write_image(approve(&backup, new).unwrap()).unwrap();
+        let mut r = padded_radio();
+        let out = run_as_id::<TpGate>(&mut m, &mut r, GatePath::Write, &backup, 0, &pd_identity());
+        assert_eq!(out.failure().reason, Reason::Nak);
+        assert_eq!(r.image(), pd_base());
+    }
+
+    #[test]
+    fn the_fake_radio_takes_only_blocks_that_pass_the_strict_check() {
+        let announce = announce_message(10, 172);
+        let enter = message(
+            cmd::ENTER,
+            mode::PROGRAMMING,
+            0,
+            PASSWORD.len() as u16,
+            PASSWORD,
+        );
+        let block = message(cmd::WRITE, mode::NORMAL, 0, 2, &[1, 2]);
+        let good = padded_request(&block);
+        let ok = |r: &mut FakeRadio, f: &[u8]| match r.handle(f) {
+            Reply::Packet(p) => p[6] == proto::STATUS_OK,
+            other => panic!("{other:?}"),
+        };
+        let mut bad_pad = good.clone();
+        bad_pad[70] = 0;
+        let sum = bad_pad[..79].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        bad_pad[79] = sum;
+        let mut bad_sum = good.clone();
+        bad_sum[79] ^= 1;
+        for (frame, accepted) in [
+            (good.clone(), true),
+            (block.clone(), false),
+            (bad_pad, false),
+            (bad_sum, false),
+            (good[..79].to_vec(), false),
+        ] {
+            let mut r = padded_radio();
+            assert!(ok(&mut r, &enter));
+            assert!(ok(&mut r, &announce));
+            assert_eq!(ok(&mut r, &frame), accepted);
+        }
+    }
+
+    #[test]
+    fn a_dry_run_gates_every_padded_block_on_the_write_path() {
+        let g = pack_gate::<TpGate>(GatePath::Write, &pd_identity()).unwrap();
+        let framing = request_framing();
+        let block = message(cmd::WRITE, mode::NORMAL, 0, 4, &[1, 2, 3, 4]);
+        let padded = padded_request(&block);
+        let admitted = g.check(&padded).unwrap();
+        assert_eq!(admitted.entry(), "wr_block_padded");
+        assert_eq!(admitted.bytes(), &padded[..]);
+        assert_eq!(framing.strict_valid(&padded), Some(&block[..]));
+        // the unpadded packet is still the business of wr_block, and a padded frame is not admitted as one
+        assert_eq!(g.check(&block).unwrap().entry(), "wr_block");
+        let read = pack_gate::<TpGate>(GatePath::Read, &pd_identity()).unwrap();
+        assert!(read.check(&padded).is_err());
     }
 }

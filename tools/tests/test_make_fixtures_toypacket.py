@@ -23,7 +23,8 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/request_write/', 'toypacket/edits/',
+                                                      'toypacket/driver/', 'toypacket/request_write/', 'toypacket/padded_write/',
+                                                      'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
                                                       'toypacket/ui_e2e/', 'toypacket/schema/'))
                          for p in files)
@@ -709,6 +710,55 @@ def test_the_request_driven_images_carry_the_made_up_firmware_and_the_files_are_
     assert 'toypacket/request_write/radio_rq_edit.tpimg' not in other
 
 
+def test_the_padded_write_session_sends_every_stream_block_in_the_padded_request_framing(files):
+    doc = json.loads(files['toypacket/padded_write/success/02-write.json'])
+    framing = tp.request_framing()
+    assert (framing['size'], framing['pad_byte'], framing['adjust']) == (80, '5a', 4)
+    sends = [bytes.fromhex(e['send']) for e in doc['events'] if 'send' in e]
+    padded = [f for f in sends if len(f) == 80]
+    plain = [f for f in sends if len(f) != 80]
+    stream = tp.compress(tp.padded_images()[1])
+    blocks = tp.stream_blocks(stream)
+    assert len(padded) == len(blocks) > 0 and len(plain) == 7
+    for frame, (a, chunk) in zip(padded, blocks):
+        packet = tp.message(tp.WRITE, tp.NORMAL, a, len(chunk), chunk)
+        assert frame == tp.padded_request(packet)
+        assert frame[:len(packet)] == packet and set(frame[len(packet):-1]) == {0x5A}
+        assert frame[-1] == sum(frame[:-1]) & 0xFF
+        assert int.from_bytes(frame[1:3], 'big') + 4 == len(packet)
+    # every other frame, and every answer, is a plain packet
+    assert all(f[0] == 0xA5 and f[-1] == sum(f[:-1]) & 0xFF and len(f) < 80 for f in plain)
+
+
+def test_the_padded_write_scenario_has_its_sessions_images_and_manifest_entries(files):
+    normal, edited = tp.padded_images()
+    assert normal[8:16] == b'PD-1.0  ' and edited[8:16] == b'PD-1.0  '
+    assert files['toypacket/padded_write/radio_pd_normal.tpimg'] == normal
+    assert files['toypacket/padded_write/radio_pd_edit.tpimg'] == edited
+    names = sorted(k for k in files if k.startswith('toypacket/padded_write/success/'))
+    assert [k.rsplit('/', 1)[1] for k in names] == ['01-backup.json', '02-write.json', '03-read-back.json']
+    for k in names:
+        d = json.loads(files[k])
+        assert d['driver']['image'] == 'toypacket/padded_write/radio_pd_edit.tpimg' and d['driver']['expect'] == 'ok'
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    mine = [k for k in files if k.startswith('toypacket/padded_write/')]
+    assert len(mine) == 2 + 3
+    for k in mine:
+        assert k in manifest and tp.sha(files[k]) == manifest[k]['sha256']
+
+
+def test_the_toypacket_padded_entry_has_the_match_and_the_targets_of_the_block_write():
+    proto = json.loads((ROOT / 'packs/toypacket/spec/protocol.json').read_text(encoding='utf-8'))
+    ws = {e['id']: e for e in proto['write_set']}
+    assert ws['wr_block_padded']['match'] == ws['wr_block']['match']
+    assert ws['wr_block_padded']['targets'] == ws['wr_block']['targets']
+    assert ws['wr_block_padded']['request_framing'] == 'packet_request_fixed_padded'
+    assert 'request_framing' not in ws['wr_block']
+    framings = {f['key']: f for f in proto['framings']}
+    assert framings['packet_request_fixed_padded']['kind'] == 'fixed_padded'
+    assert framings['packet_request_fixed_padded']['evidence'] == '?' and 'Made up' in framings['packet_request_fixed_padded']['doc']
+
+
 def test_the_named_files_hold_groups_members_and_a_reference_by_position(files):
     """F34: TPNM, the model, the pin, four groups, five members; the document shows {index, name}."""
     for name, (model, pin, groups, members) in tp.NAMED_FIXTURES.items():
@@ -836,7 +886,8 @@ def _fixed_coverage(frame):
 def test_the_fixed_padded_constants_come_from_the_dictionary_of_the_pack():
     proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
     framings = [f for f in proto['framings'] if f['kind'] == 'fixed_padded']
-    assert [f['key'] for f in framings] == ['packet_answer_fixed_padded'] and tp.FIXED == framings[0]
+    assert [f['key'] for f in framings] == ['packet_answer_fixed_padded', 'packet_request_fixed_padded']
+    assert tp.FIXED == framings[0] and tp.request_framing() == framings[1]
     assert (tp.FIXED_SIZE, tp.FIXED_PAD) == (framings[0]['size'], bytes.fromhex(framings[0]['pad_byte']))
     assert tp.FIXED_PAD != b'\x00'
     steps = [s['key'] for s in proto['steps'] if s['framing'] == 'packet_answer_fixed_padded']

@@ -30,6 +30,18 @@
 //! * Otherwise the refusal names the first entry that matched but was not enabled (`OptInDisabled`) or that a session
 //!   bound refused (`BoundExceeded`), else `NotAdmitted`.
 //!
+//! # The padded request form (schema 0.3.20, capability P38, ADR 0033 approval (a))
+//!
+//! * An allow entry with a `request_framing` (a `fixed_padded` framing of the dictionary) decides only a frame that
+//!   passes the strict check of that framing ([`crate::fixed_padded::FixedPadded::strict_valid`]: exactly its size, a
+//!   valid length inside the frame, only the pad byte from the valid length up to the checksum, the sum8 of the
+//!   declared coverage only). Its match, opt-in, targets, session bounds and refinement then decide on the valid
+//!   bytes, exactly as for an unpadded frame. A frame that fails the check does not match the entry, so the entry never
+//!   admits the unpadded valid bytes. An entry without `request_framing` sees the whole frame.
+//! * Deny entries see the whole frame and, for every framing an allow entry names whose strict check the frame
+//!   passes, its valid bytes: a match on either denies (the `except` rule is unchanged). The gated frame is always the
+//!   whole frame.
+//!
 //! # Vendor control requests (schema 0.3.3, ADR 0015)
 //!
 //! * The rules are the pack's `vendor_control` table. A [`VendorRequest`] is admitted on the gate's path only when an
@@ -348,7 +360,14 @@ fn decide(
         if removed {
             continue;
         }
-        let (verdict, view) = e.matcher.eval(frame, &env);
+        let subject = match &e.framing {
+            None => frame,
+            Some(f) => match f.strict_valid(frame) {
+                Some(valid) => valid,
+                None => continue,
+            },
+        };
+        let (verdict, view) = e.matcher.eval(subject, &env);
         let closed = e.opt_in.as_ref().filter(|o| !open.contains(*o));
         let refusal = match (verdict, closed) {
             (Verdict::No, _) => continue,
@@ -373,10 +392,16 @@ fn decide(
         };
         soft.get_or_insert(refusal);
     }
+    let subjects: Vec<&[u8]> = std::iter::once(frame)
+        .chain(rules.padded.iter().filter_map(|f| f.strict_valid(frame)))
+        .collect();
     for d in &rules.deny {
         let lifted =
             !admitters.is_empty() && admitters.iter().all(|a| d.except.iter().any(|x| x == a));
-        if d.matcher.eval(frame, &env).0 != Verdict::No && !lifted {
+        let matched = subjects
+            .iter()
+            .any(|s| d.matcher.eval(s, &env).0 != Verdict::No);
+        if matched && !lifted {
             return Err(Refusal::Denied { deny: d.id.clone() });
         }
     }

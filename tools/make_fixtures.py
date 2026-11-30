@@ -1614,6 +1614,72 @@ def gate_frames():
               write[:-2] + write[-1:], p_seal(p_head(0x57, 0, 5) + bytes(4)), b'VOL 7', b'VOL 7\r\r', b'VOL 7a\r',
               b'VOL \r', b'TC?\r', b'TCEND\n']
     out += [('broken_framing', f) for f in broken]
+    out += padded_gate_frames()
+    return out
+
+
+# The made-up padded request framing tc_padded_request of the toyclone protocol (schema 0.3.20, capability P38): 32
+# bytes, the valid length in byte 1, padding of PAD_BYTE up to the last byte, a trailing sum8 over everything before it.
+PAD_SIZE = 32
+PAD_BYTE = 0xA5
+
+
+def pad_valid_read(address):
+    """The valid bytes of a padded read request: kind 0x50, valid length 4, address."""
+    return bytes([0x50, 4]) + address.to_bytes(2, 'big')
+
+
+def pad_valid_write(address, data):
+    """The valid bytes of a padded block write: kind 0x51, valid length, address, data length, data."""
+    return bytes([0x51, 5 + len(data)]) + address.to_bytes(2, 'big') + bytes([len(data)]) + data
+
+
+def pad_frame(valid, vlen=None, pad=PAD_BYTE, size=PAD_SIZE, coverage='padded', fix=True):
+    """A padded frame: valid bytes (length field set to `vlen`, default the true length), padding, checksum."""
+    body = bytearray(valid)
+    body[1] = len(valid) if vlen is None else vlen
+    frame = bytearray(body) + bytes([pad]) * (size - 1 - len(body)) + b'\x00'
+    if fix:
+        end = size - 1 if coverage == 'padded' else len(body)
+        frame[-1] = sum(frame[:end]) & 0xFF
+    return bytes(frame)
+
+
+def padded_gate_frames():
+    """Padded cases, appended after every other case, under the existing classes only."""
+    out = []
+    read, write = pad_valid_read(0x0010), pad_valid_write(0x0020, bytes(range(1, 9)))
+    good_read, good_write = pad_frame(read), pad_frame(write)
+    out += [('mutated', good_read), ('boundary', good_write)]
+    out += [('mutated', pad_frame(pad_valid_read(a))) for a in (0, 1734, 1735)]
+    out += [('boundary', pad_frame(pad_valid_write(a, bytes(n)))) for a, n in
+            ((0, 1), (1730, 4), (1731, 4), (1022, 4), (1024 - 8, 8), (1024 - 7, 8), (0, 16), (0, 17))]
+    out += [('mutated', pad_frame(pad_valid_read(a))) for a in (1727, 1728, 1734)]
+    cmd_in_pad = bytearray(good_read)
+    cmd_in_pad[4:4 + len(p_read_req(0, 16))] = p_read_req(0, 16)
+    cmd_in_pad[-1] = sum(cmd_in_pad[:-1]) & 0xFF
+    end_in_pad = bytearray(good_read)
+    end_in_pad[4:4 + len(END_REQ)] = END_REQ
+    end_in_pad[-1] = sum(end_in_pad[:-1]) & 0xFF
+    out += [('wrong_mode', pad_frame(read, pad=0x00)),
+            ('wrong_mode', pad_frame(read, pad=0xA5)[:4] + b'\xa6' + pad_frame(read, pad=0xA5)[5:-1]
+             + bytes([(sum(pad_frame(read)[:-1]) + 1) & 0xFF])),
+            ('wrong_mode', pad_frame(read, coverage='unpadded')),
+            ('wrong_mode', pad_frame(write, coverage='unpadded')),
+            ('wrong_mode', read), ('wrong_mode', write),
+            ('wrong_mode', bytes(cmd_in_pad)), ('wrong_mode', bytes(end_in_pad)),
+            ('wrong_mode', pad_frame(read, pad=0x41))]
+    for vlen in (3, 5, 2, 1, 0, 31, 32, 255):
+        out.append(('broken_framing', pad_frame(read, vlen=vlen)))
+    out += [('broken_framing', pad_frame(write, vlen=len(write) - 1)),
+            ('broken_framing', pad_frame(write, vlen=len(write) + 1)),
+            ('broken_framing', good_read[:-1] + bytes([good_read[-1] ^ 1])),
+            ('broken_framing', good_write[:-1] + bytes([good_write[-1] ^ 0xFF])),
+            ('broken_framing', good_read[:-1]), ('broken_framing', good_read + b'\x00'),
+            ('broken_framing', good_write[:-1]), ('broken_framing', good_write + bytes([PAD_BYTE])),
+            ('broken_framing', pad_frame(read, size=PAD_SIZE - 1)), ('broken_framing', pad_frame(read, size=PAD_SIZE + 1)),
+            ('broken_framing', pad_frame(read, fix=False))]
+    out += [('mutated', good_write), ('mutated', good_read)]
     return out
 
 

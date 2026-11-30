@@ -26,6 +26,9 @@
 //!   the compressed stream in blocks (an address and a length of a write block address the stream, not the image)
 //!   and leaves; the radio installs the image when it leaves.
 //!
+//! * [`write_padded`] (schema 0.3.20, P38): [`write_image`] with the stream blocks in the fixed padded request framing
+//!   `packet_request_fixed_padded`; the pack's driver selects it for the identity of [`writes_padded`] only.
+//!
 //! * [`write_requested`] (schema 0.3.15, P26): the request-driven write of an identity the protocol's `request_write`
 //!   declares. It reads and saves the full backup like [`write_image`], then the radio asks for slices of the image: a
 //!   request with an address and a count. The machine answers each with one data frame (a write block whose address and
@@ -80,6 +83,13 @@ pub const READ_SIZED_STEP: &str = "read_block_sized";
 pub const READ_FIXED_STEP: &str = "read_block_fixed";
 /// The framing of the fixed block read.
 pub const FIXED_FRAMING: &str = "packet_answer_fixed_padded";
+
+/// The framing of the padded stream blocks of [`write_padded`] (schema 0.3.20).
+pub const REQUEST_FRAMING: &str = "packet_request_fixed_padded";
+/// The model of the one identity that writes padded (a listed model).
+pub const PADDED_MODEL: &str = "TP1A";
+/// The made-up firmware of that identity.
+pub const PADDED_FIRMWARE: &str = "PD-1.0";
 
 /// The command codes of the requests (an answer carries the code with the top bit set).
 pub mod cmd {
@@ -212,6 +222,28 @@ pub fn fixed_answer(packet: &[u8], coverage: Coverage) -> Vec<u8> {
         .expect("an answer packet fits the fixed frame")
 }
 
+/// The fixed padded framing of the stream blocks of [`write_padded`].
+pub fn request_framing() -> FixedPadded {
+    FixedPadded::from_def(
+        protocol()
+            .framing(REQUEST_FRAMING)
+            .expect("the toypacket protocol has the padded request framing"),
+    )
+    .expect("the framing is fixed padded")
+}
+
+/// The padded form of the request packet `packet` (its own checksum stays in the valid bytes).
+pub fn padded_request(packet: &[u8]) -> Vec<u8> {
+    request_framing()
+        .build(packet)
+        .expect("a stream block packet fits the padded request frame")
+}
+
+/// Whether an identity writes padded: the made-up firmware of a listed model.
+pub fn writes_padded(identity: &Identity) -> bool {
+    identity.model == PADDED_MODEL && identity.firmware == PADDED_FIRMWARE
+}
+
 /// The hex text of bytes.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -261,6 +293,8 @@ pub struct TpMachine {
     served_at: (u16, u16),
     served: usize,
     leave: Resolved,
+    /// Whether the stream blocks go out in the padded request framing (schema 0.3.20).
+    padded: bool,
 }
 
 impl TpMachine {
@@ -330,6 +364,7 @@ impl TpMachine {
             },
             served_at: (0, 0),
             served: 0,
+            padded: false,
             job,
             phase: Phase::Enter,
             stream: Vec::new(),
@@ -423,13 +458,16 @@ impl TpMachine {
             Phase::Stream(i) => match self.stream.get(i).copied() {
                 Some(b) => {
                     let a = b.address as usize;
-                    let f = message(
+                    let mut f = message(
                         cmd::WRITE,
                         mode::NORMAL,
                         b.address as u16,
                         b.length as u16,
                         &self.compressed[a..a + b.length],
                     );
+                    if self.padded {
+                        f = padded_request(&f);
+                    }
                     if let Some(step) = &self.write {
                         self.core.send(out, now, step, f, (Some(b.address), None));
                     }
@@ -726,6 +764,15 @@ pub fn read_entries(entries: &[(u8, u16)]) -> Result<TpMachine, ProtoError> {
 /// ([`crate::driver::approve`]).
 pub fn write_image(image: ApprovedImage) -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_write_image", Job::Write(image))
+}
+
+/// A machine that writes an approved image like [`write_image`] (sequence `tp_write_padded`, schema 0.3.20, P38), but
+/// sends every stream block in the padded request framing: the whole packet as the valid bytes, padding, a trailing
+/// sum8. All other frames of the write stay plain packets. Only [`writes_padded`] identities use it.
+pub fn write_padded(image: ApprovedImage) -> Result<TpMachine, ProtoError> {
+    let mut m = TpMachine::build("tp_write_padded", Job::Write(image))?;
+    m.padded = true;
+    Ok(m)
 }
 
 /// A machine that writes an approved image to the radio at the radio's requests (the sequence of the declaration `decl`,

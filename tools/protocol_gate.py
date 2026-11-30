@@ -8,6 +8,11 @@ bounds). It also decides USB vendor control requests against the `vendor_control
 `Gate.check_vendor`. It does not implement pack refinements: an entry that names one is decided by its kit matcher alone, so the
 twin admits at least what the Rust gate admits.
 
+The padded request form (schema 0.3.20, capability P38, ADR 0033 approval (a)): an allow entry with a `request_framing`
+(the key of a `fixed_padded` framing) decides only a frame that passes the strict check of that framing (`strict_valid`),
+on its valid bytes, and never matches any other frame. Deny entries see the whole frame and the valid bytes under every
+framing an allow entry names whose strict check the frame passes.
+
 The check of gate rules is the Rust loader in crates/rigpack-proto/src/gate/. The loader part here (`problems`, `load`)
 is its reference twin and refuses the same rule sets with the same messages. tools/spec_check.py does not call it.
 
@@ -243,6 +248,33 @@ def layout_fields(layout):
     return {f['name'] for f in layout['fields']}
 
 
+# ---------------------------------------------------------------------------------------------- the padded form
+
+def strict_valid(framing, frame):
+    """The valid bytes of `frame` under the fixed_padded `framing` when the frame has exactly its size, a length field
+    that gives a valid length from the end of the field to size - 1, only the pad byte from the valid length up to the
+    checksum, and the sum8 of the declared coverage (never the other one) as its last byte; else None."""
+    size, o, w = framing['size'], framing['length_offset'], framing['length_width']
+    if len(frame) != size:
+        return None
+    order = 'little' if framing['byte_order'] == 'le' else 'big'
+    valid = int.from_bytes(frame[o:o + w], order) + framing['adjust']
+    if not o + w <= valid <= size - 1:
+        return None
+    if any(b != int(framing['pad_byte'], 16) for b in frame[valid:size - 1]):
+        return None
+    ck = framing['checksum']
+    end = size - 1 if ck['coverage'] == 'padded' else valid
+    if sum(frame[ck['start']:end]) & 0xFF != frame[size - 1]:
+        return None
+    return frame[:valid]
+
+
+def _versioned(proto):
+    """True when the dictionary's schema_version admits request_framing (0.3.20 or above)."""
+    return tuple(int(x) for x in proto['schema_version'].split('.')) >= (0, 3, 20)
+
+
 # ---------------------------------------------------------------------------------------------- the loader
 
 def _pair(v):
@@ -278,15 +310,17 @@ class _Loader:
                 seen.add(e['id'])
                 if n < len(ALLOW_LISTS):
                     allow.add(e['id'])
+        framings = {f['key']: f for f in p.get('framings', [])}
         for name in ALLOW_LISTS:
             for e in p.get(name, []):
+                self.check_request_framing(e, framings)
                 if 'except' in e:
                     self.bad(e['id'], 'except is only for deny entries')
                 if 'opt_in' in e and e['opt_in'] not in opt_ins:
                     self.bad(e['id'], 'names the undeclared opt-in %s' % e['opt_in'])
                 self.check_match(e['id'], e['match'])
         for e in p.get('deny', []):
-            for k in ('refinement', 'opt_in', 'targets'):
+            for k in ('refinement', 'opt_in', 'targets', 'request_framing'):
                 if k in e:
                     self.bad(e['id'], 'a deny entry cannot carry %s' % k)
             for x in e.get('except', []):
@@ -301,6 +335,17 @@ class _Loader:
                      % (usb['in_header_bytes'], usb['in_buffer_size']))
         self.check_policy(p.get('image_policy'), p.get('block_plan'))
         return self.out
+
+    def check_request_framing(self, e, framings):
+        if 'request_framing' not in e:
+            return
+        key = e['request_framing']
+        if not _versioned(self.proto):
+            self.bad(e['id'], 'request_framing needs a schema_version of 0.3.20 or above')
+        elif key not in framings:
+            self.bad(e['id'], 'request_framing names the undeclared framing %s' % key)
+        elif framings[key]['kind'] != 'fixed_padded':
+            self.bad(e['id'], 'request_framing names %s, which is not a fixed_padded framing' % key)
 
     def check_vendor_entry(self, e, opt_ins):
         who = e['id']
@@ -489,6 +534,9 @@ class Gate:
         lists = ('write_set', 'read_allowlist') if path == 'write' else ('read_allowlist',)
         self.entries = [e for name in lists for e in proto.get(name, [])]
         self.deny = proto.get('deny', [])
+        self.framings = {f['key']: f for f in proto.get('framings', [])}
+        named = [e['request_framing'] for name in ALLOW_LISTS for e in proto.get(name, []) if 'request_framing' in e]
+        self.padded = [self.framings[k] for k in dict.fromkeys(named)]
         vendor = proto.get('vendor_control', {})
         self.vendor = [e for e in vendor.get('requests', []) if path in e['paths']]
         self.vendor_deny = vendor.get('deny', [])
@@ -549,7 +597,12 @@ class Gate:
         for e in self.entries:
             if self.target is not None and 'targets' in e and self.target not in e['targets']:
                 continue
-            v = self.verdict(e['match'], frame)
+            subject = frame
+            if 'request_framing' in e:
+                subject = strict_valid(self.framings[e['request_framing']], frame)
+                if subject is None:
+                    continue
+            v = self.verdict(e['match'], subject)
             if v is False:
                 continue
             if 'opt_in' in e and e['opt_in'] not in self.open:
@@ -559,8 +612,10 @@ class Gate:
             else:
                 admitters.append(e)
         ids = [e['id'] for e in admitters]
+        subjects = [frame] + [v for v in (strict_valid(f, frame) for f in self.padded) if v is not None]
         for d in self.deny:
-            if self.verdict(d['match'], frame) is not False and not (ids and set(ids) <= set(d.get('except', []))):
+            matched = any(self.verdict(d['match'], s) is not False for s in subjects)
+            if matched and not (ids and set(ids) <= set(d.get('except', []))):
                 return dict(decision='refuse', refusal='denied', deny=d['id'])
         if admitters:
             return dict(decision='admit', entry=ids[0], path=self.path, refinement='refinement' in admitters[0])

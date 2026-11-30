@@ -10,6 +10,7 @@ mod generation;
 mod growing_read;
 mod link;
 mod live;
+mod padded_gate;
 mod plan;
 mod purge;
 mod radio_clone;
