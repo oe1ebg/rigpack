@@ -476,6 +476,9 @@ pub struct Protocol {
     request_write: crate::request_write::RequestWriteSet,
     live_set: crate::live_set::LiveSetSet,
     restore: crate::restore::RestoreSet,
+    diagnostic: Option<crate::diagnostic_read::DiagnosticDecl>,
+    prepared: Option<crate::prepared_read::PreparedDecl>,
+    record: Option<crate::record_read::RecordDecl>,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -562,6 +565,9 @@ impl Protocol {
         let request_write = crate::request_write::load(v)?;
         let live_set = crate::live_set::load(v)?;
         let restore = crate::restore::load(v, &live_set)?;
+        let diagnostic = crate::diagnostic_read::check(v, &f.steps, &f.framings)?;
+        let prepared = crate::prepared_read::check(v, &f.steps, &f.framings)?;
+        let record = crate::record_read::check(v, &f.steps)?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
@@ -583,6 +589,9 @@ impl Protocol {
             request_write,
             live_set,
             restore,
+            diagnostic,
+            prepared,
+            record,
         })
     }
 
@@ -623,6 +632,21 @@ impl Protocol {
     /// The restore declarations (schema 0.3.17): each scoped by model; empty when the spec declares none.
     pub fn restore(&self) -> &crate::restore::RestoreSet {
         &self.restore
+    }
+
+    /// The diagnostic read declaration (schema 0.3.19, P40), when the spec has one.
+    pub fn diagnostic_read(&self) -> Option<&crate::diagnostic_read::DiagnosticDecl> {
+        self.diagnostic.as_ref()
+    }
+
+    /// The prepared read declaration (schema 0.3.19, P41), when the spec has one.
+    pub fn prepared_read(&self) -> Option<&crate::prepared_read::PreparedDecl> {
+        self.prepared.as_ref()
+    }
+
+    /// The record read declaration (schema 0.3.19, P46), when the spec has one.
+    pub fn record_read(&self) -> Option<&crate::record_read::RecordDecl> {
+        self.record.as_ref()
     }
 
     /// The USB settings, when the spec has a `usb` object.

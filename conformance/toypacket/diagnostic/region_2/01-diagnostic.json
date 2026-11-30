@@ -1,0 +1,51 @@
+{
+ "description": "A diagnostic read of region 2 (40 bytes, 2 chunk reads): a region of a different size. Session 1: diagnostic.",
+ "driver": {
+  "blob": "toypacket/diagnostic/region_2.bin",
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "region": 2,
+  "scenario": "region_2",
+  "session": "diagnostic"
+ },
+ "events": [
+  {
+   "send": "a5000854017a4400000000c0"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d4017a00f8"
+  },
+  {
+   "send": "a5000854027a02000000007f"
+  },
+  {
+   "at": 10,
+   "recv": "a50006d4027a00002823"
+  },
+  {
+   "send": "a5000854037a0200000020a0"
+  },
+  {
+   "at": 15,
+   "recv": "a50028d4037a000000002002070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d2e"
+  },
+  {
+   "send": "a5000854037a0200200008a8"
+  },
+  {
+   "at": 20,
+   "recv": "a50010d4037a0000200008a2a7acb1b6bbc0c5ca"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 25,
+   "recv": "a50004d0027a00f5"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

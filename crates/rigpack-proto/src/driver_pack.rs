@@ -82,11 +82,14 @@ pub enum ReadMode {
     RadioStarted,
     /// The total size comes from the first block, within the limits of `read_growth`.
     Grown,
+    /// The total size comes from the answer to a prepare step (schema 0.3.20, P41): the pack's
+    /// [`DriverPack::prepared_machine`].
+    Prepared,
 }
 
 impl ReadMode {
     /// The names of the modes, as the shells and the bindings spell them.
-    pub const NAMES: [&'static str; 3] = ["plan", "radio-started", "grown"];
+    pub const NAMES: [&'static str; 4] = ["plan", "radio-started", "grown", "prepared"];
 
     /// The name of the mode.
     pub fn name(self) -> &'static str {
@@ -94,6 +97,7 @@ impl ReadMode {
             ReadMode::Plan => "plan",
             ReadMode::RadioStarted => "radio-started",
             ReadMode::Grown => "grown",
+            ReadMode::Prepared => "prepared",
         }
     }
 
@@ -103,6 +107,7 @@ impl ReadMode {
             "plan" => Some(ReadMode::Plan),
             "radio-started" => Some(ReadMode::RadioStarted),
             "grown" => Some(ReadMode::Grown),
+            "prepared" => Some(ReadMode::Prepared),
             _ => None,
         }
     }
@@ -152,6 +157,45 @@ pub trait DriverPack: GatePack {
             step: "read_growth".to_string(),
             message: "the pack has no growing read".to_string(),
         })
+    }
+
+    /// The machine of a prepared read (schema 0.3.20, P41): the size comes from the answer to the prepare step after
+    /// the declared wait; it ends with `Done(Outcome::Image)` of that size, or fails with `timeout` at the prepare step
+    /// or `unexpected-answer` at the size source, before any block read. The default is a pack error.
+    fn prepared_machine(_identity: &Identity) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "prepared_read".to_string(),
+            message: "the pack has no prepared read".to_string(),
+        })
+    }
+
+    /// The machine of a diagnostic read of `region` (schema 0.3.20, P40): it ends with `Done(Outcome::Image)` of the
+    /// region bytes. The default is a pack error: the pack has no diagnostic read.
+    fn diagnostic_machine(_region: u32) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "diagnostic_read".to_string(),
+            message: "the pack has no diagnostic read".to_string(),
+        })
+    }
+
+    /// The machine of a record read of `id` and `sub` (schema 0.3.20, P46): it ends with `Done(Outcome::Image)` of the
+    /// record bytes. The default is a pack error: the pack has no record read.
+    fn record_machine(_id: u32, _sub: u32) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "record_read".to_string(),
+            message: "the pack has no record read".to_string(),
+        })
+    }
+
+    /// The declared diagnostic regions, record ids and sub-selectors of the pack, for the driver's check before
+    /// anything is opened: `None` when the pack declares no such read.
+    fn diagnostic_decl() -> Option<crate::DiagnosticDecl> {
+        None
+    }
+
+    /// The record declaration of the pack: `None` when it declares no record read.
+    fn record_decl() -> Option<crate::RecordDecl> {
+        None
     }
 
     /// The identity of a grown image, whose length may differ from the plan's: `size` is the image length. `None`

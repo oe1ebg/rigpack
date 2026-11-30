@@ -1,0 +1,24 @@
+{
+ "description": "A record read of id 2, sub-selector 1 (a record of 20 bytes). Session 1: record.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "id": 2,
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "record": "4600650072006e007a006f006e00650001030108",
+  "scenario": "record_2_1",
+  "session": "record",
+  "sub": 1
+ },
+ "events": [
+  {
+   "send": "a5000751027a000200017c"
+  },
+  {
+   "at": 5,
+   "recv": "a5001cd1027a00020001144600650072006e007a006f006e0065000103010879"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

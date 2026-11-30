@@ -1,0 +1,14 @@
+{
+ "description": "Region 9 is not declared by the pack: the driver ends with read-not-declared before anything is opened (the transcript has no event). Session 1: diagnostic.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "read-not-declared",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "region": 9,
+  "scenario": "undeclared_region",
+  "session": "diagnostic"
+ },
+ "events": [],
+ "schema_version": "0.1.0"
+}

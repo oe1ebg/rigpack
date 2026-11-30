@@ -973,6 +973,8 @@ def build_fixtures():
     files.update(radio_files())
     files.update(driver_files())
     files.update(request_write_files())
+    files.update(diagnostic_files())
+    files.update(record_files())
     files.update(schema_cases('toypacket', files))
     return files
 
@@ -1940,6 +1942,114 @@ def request_write_files():
     files['toypacket/request_write/radio_rq_normal.tpimg'] = normal
     files['toypacket/request_write/radio_rq_edit.tpimg'] = edited
     return files
+
+
+# ---- the diagnostic region read (schema 0.3.20, P40): conformance/toypacket/diagnostic/<scenario>/01-diagnostic.json
+# A mode of its own: enter it, ask for the size of a numbered region, read the region in chunks of 32 bytes, leave. The
+# blob is saved by the driver apart from image backups. Region 1 has 100 bytes, region 2 has 40 (both made up); the
+# declared maxima are 128 and 64.
+DIAG_ENTER, DIAG_SIZE, DIAG_READ = 0x5401, 0x5402, 0x5403
+DIAGNOSTIC_MODE = 0x44
+DIAG_CHUNK = 32
+DIAG_REGIONS = {1: (100, 3, 1), 2: (40, 5, 2)}      # region: (size, multiplier, offset) of the made-up blob bytes
+F_NORMAL = 'toypacket/proto/radio_normal.tpimg'
+
+
+def diagnostic_blob(region):
+    size, a, b = DIAG_REGIONS[region]
+    return bytes((i * a + b) % 251 for i in range(size))
+
+
+def d_diagnostic(region, reported=None):
+    """The session of a diagnostic read: enter the mode, the size query, the chunk reads, leave. A reported size that is
+    not the region's (an oversize, or zero) ends the run after the size answer."""
+    blob = diagnostic_blob(region)
+    rec = Recorder()
+    rec.send(message(DIAG_ENTER, DIAGNOSTIC_MODE))
+    rec.recv(answer(DIAG_ENTER))
+    rec.send(message(DIAG_SIZE, region))
+    size = len(blob) if reported is None else reported
+    rec.recv(answer(DIAG_SIZE, struct.pack('>H', size)))
+    if reported is not None:
+        return rec
+    for a in range(0, len(blob), DIAG_CHUNK):
+        n = min(DIAG_CHUNK, len(blob) - a)
+        rec.send(message(DIAG_READ, region, a, n))
+        rec.recv(answer(DIAG_READ, struct.pack('>HH', a, n) + blob[a:a + n]))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def diagnostic_fixtures():
+    """-> {'<scenario>/01-diagnostic.json': transcript}."""
+    out = {}
+    for name, text, region, reported, events, expect in (
+            ('region_1', 'A diagnostic read of region 1 (100 bytes, 4 chunk reads of at most 32 bytes): the blob is '
+             'saved in the backup folder as a diagnostic blob.', 1, None, None, 'ok'),
+            ('region_2', 'A diagnostic read of region 2 (40 bytes, 2 chunk reads): a region of a different size.', 2,
+             None, None, 'ok'),
+            ('size_over_max', 'The radio reports 129 bytes for region 1, above the declared maximum of 128: the run '
+             'ends after the size answer, before any chunk read; nothing is saved.', 1, 129, None, 'machine-failed'),
+            ('size_zero', 'The radio reports a size of 0 for region 1: the run ends after the size answer, before any '
+             'chunk read; nothing is saved.', 1, 0, None, 'machine-failed'),
+            ('undeclared_region', 'Region 9 is not declared by the pack: the driver ends with read-not-declared before '
+             'anything is opened (the transcript has no event).', 9, None, [], 'read-not-declared')):
+        rec = d_diagnostic(region, reported) if events is None else None
+        driver = {'scenario': name, 'session': 'diagnostic', 'path': 'read', 'image': F_NORMAL, 'expect': expect,
+                  'corrupt_at': None, 'region': region}
+        if expect == 'ok':
+            driver['blob'] = 'toypacket/diagnostic/region_%d.bin' % region
+        out['%s/01-diagnostic.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: diagnostic.' % text,
+            'events': rec.events if rec else [], 'driver': driver}
+    return out
+
+
+def diagnostic_files():
+    files = {'toypacket/diagnostic/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in diagnostic_fixtures().items()}
+    for region in DIAG_REGIONS:
+        files['toypacket/diagnostic/region_%d.bin' % region] = diagnostic_blob(region)
+    return files
+
+
+# ---- the record read (schema 0.3.20, P46): conformance/toypacket/record/<scenario>/01-record.json
+# One request by id and sub-selector; the id is the table id and the sub-selector the entry id of the read-entry request.
+# The declared records are id 1 (sub-selectors 0 and 1, at most 16 bytes), id 2 (sub-selector 1, 24) and id 3 (0, 16).
+RECORD_AT = {(1, 0): (56, 16), (1, 1): (72, 16), (2, 1): (140, 20), (3, 0): (160, 12)}
+
+
+def record_fixtures():
+    """-> {'<scenario>/01-record.json': transcript}."""
+    normal = radio_images()[0]
+    out = {}
+    for name, text, rid, sub, expect in (
+            ('record_1_0', 'A record read of id 1, sub-selector 0: one request and one answer; nothing is saved.',
+             1, 0, 'ok'),
+            ('record_2_1', 'A record read of id 2, sub-selector 1 (a record of 20 bytes).', 2, 1, 'ok'),
+            ('undeclared_id', 'Record id 9 is not declared: read-not-declared before anything is opened.', 9, 0,
+             'read-not-declared'),
+            ('undeclared_sub', 'Sub-selector 7 of record id 1 is not declared: read-not-declared before anything is '
+             'opened.', 1, 7, 'read-not-declared')):
+        rec = Recorder()
+        driver = {'scenario': name, 'session': 'record', 'path': 'read', 'image': F_NORMAL, 'expect': expect,
+                  'corrupt_at': None, 'id': rid, 'sub': sub}
+        if expect == 'ok':
+            at, n = RECORD_AT[(rid, sub)]
+            record = normal[at:at + n]
+            rec.send(entry_request(rid, sub))
+            rec.recv(answer(RENTRY, bytes([rid]) + struct.pack('>H', sub) + bytes([len(record)]) + record))
+            driver['record'] = record.hex()
+        out['%s/01-record.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: record.' % text,
+            'events': rec.events, 'driver': driver}
+    return out
+
+
+def record_files():
+    return {'toypacket/record/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in record_fixtures().items()}
 
 
 # ---------------------------------------------------------------------------------------------- lookup cases

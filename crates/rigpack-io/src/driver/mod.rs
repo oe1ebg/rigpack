@@ -113,13 +113,22 @@
 //! [`ReadMode`] (ADR 0032): the plan read (the default, which [`Driver::read`] runs), a radio-started read (the pack's
 //! radio-started machine, which waits for the radio's first frame on the injected clock and acknowledges each data
 //! frame on the read-path gate) or a grown read (the pack's growing machine; the size rule uses the grown total, which
-//! must lie inside the `read_growth` limits and equal the size of the pack's grown identity). A pack without the
+//! must lie inside the `read_growth` limits and equal the size of the pack's grown identity) or a prepared read (the
+//! pack's prepared machine, schema 0.3.20, P41: the size comes from the answer to the prepare step after the declared
+//! wait, before any block read; a missing or late answer is `machine-failed` naming the prepare step, and the size
+//! and identity rules apply to the image read). A pack without the
 //! machine of the mode, or a grown read of a pack without `read_growth`, is a `pack` error. A write and its backup
 //! read and read-back always use the plan read (the privileged read for a model with a secret view). Nothing is
 //! reconnected or reopened. The only retry of the kit is here: a read whose sequence declares `retry.block_read`
 //! (schema 0.3.9) repeats a failed block read, the same gated
 //! frame, at most its limit times, after a drain and a pause of the session core. A write (its backup read included),
 //! a live get or set and a probe never send a frame twice.
+//!
+//! [`Driver::read_diagnostic`] and [`Driver::read_record`] (and their packet forms) read a numbered diagnostic region
+//! (P40) or one record by id and sub-selector (P46) on one read-path session ([`side_read`], schema 0.3.20). A pack
+//! without the read, or a region, id or sub-selector it does not declare, is `read-not-declared` before anything is
+//! opened. A diagnostic read needs an existing backup folder and saves the region bytes there as a diagnostic blob
+//! under the backup-file rules, never as an image backup; a record read needs no folder and saves nothing.
 //!
 //! [`Driver::identify`] and [`Driver::identify_packets`] read which radio answers ([`identify`], ADR 0023): the pack's
 //! identify machine on one read-path session named `identify`, behind the read-path gate of the empty session (the
@@ -187,6 +196,9 @@ mod served;
 #[cfg(test)]
 mod served_tests;
 pub(crate) mod session;
+mod side_read;
+#[cfg(test)]
+mod side_read_tests;
 pub mod step;
 #[cfg(test)]
 mod step_tests;
@@ -421,6 +433,16 @@ pub(crate) struct PackFns {
     pub(crate) radio_started: fn(&Identity) -> MachineResult,
     /// The machine of a grown read ([`ReadMode::Grown`]).
     pub(crate) growing: fn(&Identity) -> MachineResult,
+    /// The machine of a prepared read ([`ReadMode::Prepared`], P41).
+    pub(crate) prepared: fn(&Identity) -> MachineResult,
+    /// The machine of a diagnostic read of a region ([`DriverPack::diagnostic_machine`], P40).
+    pub(crate) diagnostic: fn(u32) -> MachineResult,
+    /// The machine of a record read of an id and a sub-selector ([`DriverPack::record_machine`], P46).
+    pub(crate) record: fn(u32, u32) -> MachineResult,
+    /// The pack's diagnostic read declaration ([`DriverPack::diagnostic_decl`]): `None` without one.
+    pub(crate) diagnostic_decl: fn() -> Option<rigpack_proto::DiagnosticDecl>,
+    /// The pack's record read declaration ([`DriverPack::record_decl`]): `None` without one.
+    pub(crate) record_decl: fn() -> Option<rigpack_proto::RecordDecl>,
     /// The identity of a grown image: its size is the image's length.
     pub(crate) grown_identity: fn(&[u8]) -> Option<Identity>,
     pub(crate) write: fn(&Identity, ApprovedImage) -> MachineResult,
@@ -590,6 +612,11 @@ impl<P: DriverPack + 'static> Driver<P> {
             read: P::read_machine,
             radio_started: P::radio_started_machine,
             growing: P::growing_machine,
+            prepared: P::prepared_machine,
+            diagnostic: P::diagnostic_machine,
+            record: P::record_machine,
+            diagnostic_decl: P::diagnostic_decl,
+            record_decl: P::record_decl,
             grown_identity: P::grown_identity,
             write: P::write_machine,
             regions: P::regions,
@@ -744,6 +771,70 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
+    }
+
+    /// Read the diagnostic region `region` of a radio of `identity` over stream transports (schema 0.3.20, P40;
+    /// [`side_read`]), on one read-path session, and save the region bytes in the backup folder as a diagnostic blob
+    /// (never as an image backup). A pack without a diagnostic read, or a region it does not declare, is
+    /// `read-not-declared` before anything is opened; a missing backup folder is `backup-dir-missing`. Needs no live
+    /// flag, builds no write-path gate and never calls the write factory or the image policy.
+    pub fn read_diagnostic(
+        &self,
+        identity: &Identity,
+        region: u32,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<crate::report::DiagnosticBlob, DriverError> {
+        let streams = &mut Streams(opener);
+        side_read::read_diagnostic(
+            &Self::fns(),
+            &self.options,
+            identity,
+            region,
+            streams,
+            clock,
+        )
+    }
+
+    /// [`Driver::read_diagnostic`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's
+    /// USB settings, and a pack without them fails with a `pack` error before anything is opened.
+    pub fn read_diagnostic_packets(
+        &self,
+        identity: &Identity,
+        region: u32,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<crate::report::DiagnosticBlob, DriverError> {
+        let options = &self.options;
+        side_read::read_diagnostic_packets(&Self::fns(), options, identity, region, opener, clock)
+    }
+
+    /// Read the record `id` with the sub-selector `sub` of a radio of `identity` over stream transports (schema
+    /// 0.3.20, P46; [`side_read`]), on one read-path session. A pack without a record read, or an id or sub-selector
+    /// it does not declare, is `read-not-declared` before anything is opened. Needs no live flag and no backup folder,
+    /// saves nothing, builds no write-path gate and never calls the write factory or the image policy. The
+    /// [`DriverOptions`] do not affect it.
+    pub fn read_record(
+        &self,
+        identity: &Identity,
+        id: u32,
+        sub: u32,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+    ) -> Result<crate::report::RecordBytes, DriverError> {
+        side_read::read_record(&Self::fns(), identity, id, sub, &mut Streams(opener), clock)
+    }
+
+    /// [`Driver::read_record`] over packet transports.
+    pub fn read_record_packets(
+        &self,
+        identity: &Identity,
+        id: u32,
+        sub: u32,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<crate::report::RecordBytes, DriverError> {
+        side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
     }
 
     /// Read the live items `keys` of a radio of `identity` over stream transports, on one read-path session with the

@@ -487,7 +487,7 @@ pub fn identify(radio: &str) -> Result<Session, JsValue> {
 }
 
 /// A read of the registered radio of this model code; `backup_dir` is the folder the pump named. `mode` is `plan` (the
-/// default), `radio-started` or `grown`; another text is a request error.
+/// default), `radio-started`, `grown` or `prepared`; another text is a request error.
 #[wasm_bindgen]
 pub fn read(
     radio: &str,

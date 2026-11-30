@@ -92,6 +92,13 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   link as a drain receive followed by the typed `Control::Purge`, and a declared `reset` as modem lines off and on plus a
   settle sleep. None of them sends a frame or passes the gate; the drained bytes are kept in the session end and in a
   capture. The serial transport also sets the pack's flow control when it opens.
+- Diagnostic, prepared and record reads (P40, P41, P46): `diagnostic_read`, `prepared_read` and `record_read` (schema
+  0.3.20) are three read declarations with their own sans-IO machines in `rigpack-proto`. Every frame of them is an entry
+  of the pack's `read_allowlist`, the driver runs them on the one session core with `run_session`, and the read-path gate
+  admits them like any other read frame. A diagnostic blob is saved in the backup folder apart from image backups; a
+  record read saves nothing; the read mode `prepared` takes the image size from the prepare answer. The CLI has
+  `read-diagnostic` and `read-record`, the MCP read-only tier `radio_read_diagnostic` and `radio_read_record`, Python
+  `read_diagnostic` and `read_record`; wasm and JS only know the mode name `prepared`.
 - An interface and endpoint table (P51): `usb.layouts` (schema 0.3.19) adds product ids of the vendor id, each with its own
   interface and bulk endpoints; the top-level fields stay the row of `match.product_id`. The opener finds the device by
   the vendor id and any product id of the table, and refuses a device of the vendor id whose product id has no row

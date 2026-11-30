@@ -17,6 +17,10 @@
 //! * A fixed padded read (schema 0.3.18, P38): [`FakeRadio::with_fixed_answers`] makes it answer each block read in the
 //!   fixed padded framing, per block with a checksum over the padding, over the valid bytes only, or over neither.
 //!
+//! * A diagnostic mode (schema 0.3.20, P40): `diag enter` opens it, `diag size` and `diag read` answer for the numbered
+//!   regions of [`diagnostic_blob`], and `leave` closes it. [`FakeRadio::with_diagnostic_size`] makes the radio report
+//!   another size for a region. A record is a table entry of the image, read by `read entry`.
+//!
 //! Error injection: no answer, a short answer, a wrong checksum, a refusal or a disconnect, at the packet with a
 //! given index. The fake holds no clock and does no I/O.
 
@@ -107,6 +111,22 @@ pub struct FakeRadio {
     fixed: Option<Vec<FixedStyle>>,
     /// How many block reads the radio has answered.
     reads: usize,
+    /// Whether the radio is in its diagnostic mode.
+    diag: bool,
+    /// The size the radio reports for a region instead of its own.
+    diag_size: Option<(u8, u16)>,
+    /// Whether the radio serves a record read outside the programming mode.
+    open_records: bool,
+}
+
+/// The made-up diagnostic region `region` of the fake radio: region 1 has 100 bytes, region 2 has 40, any other none.
+pub fn diagnostic_blob(region: u32) -> Option<Vec<u8>> {
+    let (n, a, b) = match region {
+        1 => (100usize, 3usize, 1usize),
+        2 => (40, 5, 2),
+        _ => return None,
+    };
+    Some((0..n).map(|i| ((i * a + b) % 251) as u8).collect())
 }
 
 /// The fixed padded frame of the answer packet `packet` in `style`.
@@ -155,6 +175,9 @@ impl FakeRadio {
             asked_end: false,
             fixed: None,
             reads: 0,
+            diag: false,
+            diag_size: None,
+            open_records: false,
         }
     }
 
@@ -220,6 +243,18 @@ impl FakeRadio {
                 b.copy_from_slice(&total.to_le_bytes()[..f.size.min(4)]);
             }
         }
+        self
+    }
+
+    /// The same radio serving a record read (a table entry) outside the programming mode (schema 0.3.20, P46).
+    pub fn with_open_records(mut self) -> FakeRadio {
+        self.open_records = true;
+        self
+    }
+
+    /// The same radio reporting `size` for the diagnostic region `region` (an oversize or a zero size, say).
+    pub fn with_diagnostic_size(mut self, region: u8, size: u16) -> FakeRadio {
+        self.diag_size = Some((region, size));
         self
     }
 
@@ -309,6 +344,53 @@ impl FakeRadio {
             } else {
                 Self::nak(command)
             };
+        }
+        match command {
+            cmd::DIAG_ENTER if p.len() == 8 && md == mode::DIAGNOSTIC => {
+                self.diag = true;
+                return ok(&[]);
+            }
+            cmd::DIAG_SIZE if self.diag && p.len() == 8 => {
+                let size = match (self.diag_size, diagnostic_blob(u32::from(md))) {
+                    (Some((r, n)), _) if r == md => Some(n),
+                    (_, Some(blob)) => Some(blob.len() as u16),
+                    _ => None,
+                };
+                return match size {
+                    Some(n) => ok(&n.to_be_bytes()),
+                    None => Self::nak(command),
+                };
+            }
+            cmd::DIAG_READ if self.diag && p.len() == 8 => {
+                let (a, l) = (word(&p[4..6]), word(&p[6..8]));
+                let data = diagnostic_blob(u32::from(md))
+                    .and_then(|b| b.get(a..a + l).map(<[u8]>::to_vec));
+                return match data {
+                    Some(data) if l > 0 => {
+                        let mut body = p[4..8].to_vec();
+                        body.extend_from_slice(&data);
+                        ok(&body)
+                    }
+                    _ => Self::nak(command),
+                };
+            }
+            // an opt-in radio serves a record read as one request of its own, without the programming mode (schema 0.3.20, P46)
+            cmd::READ_ENTRY if self.open_records && !self.entered && p.len() == 7 => {
+                return match self.entry(p[4], word(&p[5..7])) {
+                    Some(record) => {
+                        let mut body = p[4..7].to_vec();
+                        body.push(record.len() as u8);
+                        body.extend_from_slice(&record);
+                        ok(&body)
+                    }
+                    None => Self::nak(command),
+                };
+            }
+            cmd::LEAVE if self.diag && !self.entered && p.len() == 8 && md == mode::NORMAL => {
+                self.diag = false;
+                return ok(&[]);
+            }
+            _ => {}
         }
         if !self.entered {
             return Self::nak(command);

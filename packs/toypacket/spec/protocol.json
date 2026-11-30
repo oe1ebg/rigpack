@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.19",
+ "schema_version": "0.3.20",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -214,6 +214,36 @@
     "capture"
    ],
    "doc": "Made up. The block read whose answer is a fixed padded frame."
+  },
+  {
+   "key": "diag_enter",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Enters the diagnostic mode of the toy packet device."
+  },
+  {
+   "key": "diag_size",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Asks for the size of a numbered diagnostic region."
+  },
+  {
+   "key": "diag_read",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Reads a chunk of a numbered diagnostic region."
   },
   {
    "key": "leave",
@@ -866,6 +896,127 @@
    "doc": "A read of one table entry by table id and entry id."
   },
   {
+   "id": "rd_diag_enter",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21505
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 68
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Enter the made-up diagnostic mode (read path only)."
+  },
+  {
+   "id": "rd_diag_size",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21506
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "range": [
+         1,
+         15
+        ]
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Ask for the size of diagnostic region 1 to 15 (the mode field holds the region number)."
+  },
+  {
+   "id": "rd_diag_chunk",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21507
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "range": [
+         1,
+         15
+        ]
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       },
+       {
+        "field": "length",
+        "range": [
+         1,
+         64
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Read a chunk of at most 64 bytes of a diagnostic region (the mode field holds the region number, the address field the offset)."
+  },
+  {
    "id": "rd_leave",
    "match": {
     "kind": "structured",
@@ -1331,5 +1482,67 @@
     "capture"
    ]
   }
- ]
+ ],
+ "diagnostic_read": {
+  "enter_step": "diag_enter",
+  "size_step": "diag_size",
+  "size_offset": 0,
+  "size_width": 2,
+  "size_byte_order": "be",
+  "read_step": "diag_read",
+  "chunk_size": 32,
+  "leave_step": "leave",
+  "regions": [
+   {
+    "number": 1,
+    "max_size": 128,
+    "doc": "Made-up region 1."
+   },
+   {
+    "number": 2,
+    "max_size": 64,
+    "doc": "Made-up region 2."
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up diagnostic read of the toy packet device: it has two numbered regions of different sizes, read in chunks of 32 bytes."
+ },
+ "record_read": {
+  "step": "read_entry",
+  "records": [
+   {
+    "id": 1,
+    "sub_selectors": [
+     0,
+     1
+    ],
+    "max_length": 16,
+    "doc": "Made-up record 1."
+   },
+   {
+    "id": 2,
+    "sub_selectors": [
+     1
+    ],
+    "max_length": 24,
+    "doc": "Made-up record 2."
+   },
+   {
+    "id": 3,
+    "sub_selectors": [
+     0
+    ],
+    "max_length": 16,
+    "doc": "Made-up record 3."
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up record read by table id and entry id of the toy packet device."
+ }
 }

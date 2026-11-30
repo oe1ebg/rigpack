@@ -10,7 +10,7 @@ use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
     capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
-    radio_restore, radio_write, schema_cmd, Call, Extension, Product, NOT_IMPLEMENTED,
+    radio_read, radio_restore, radio_write, schema_cmd, Call, Extension, Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -332,7 +332,7 @@ static READ: CommandSpec = CommandSpec {
         ArgSpec::option(
             "mode",
             ValueType::Text,
-            "How the read runs: plan (default), radio-started or grown",
+            "How the read runs: plan (default), radio-started, grown or prepared",
         ),
         ArgSpec::flag("force", "Overwrite an existing image or capture file"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),
@@ -342,6 +342,60 @@ static READ: CommandSpec = CommandSpec {
             "Write the session as a pcapng wire log, one flushed block per event (kept up to a crash)",
         ),
         ArgSpec::flag("progress", "Show the progress on stderr"),
+    ],
+    rest: false,
+};
+
+static READ_DIAGNOSTIC: CommandSpec = CommandSpec {
+    name: "read-diagnostic",
+    help: "Read a numbered diagnostic region of the radio and save the blob in the backup folder",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::option(
+            "region",
+            ValueType::Text,
+            "The diagnostic region number (a whole number from 0)",
+        )
+        .required(),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "Save the blob here (default: the product's backup folder in the user's data folder)",
+        ),
+    ],
+    rest: false,
+};
+
+static READ_RECORD: CommandSpec = CommandSpec {
+    name: "read-record",
+    help: "Read one binary record of the radio by id and sub-selector (nothing is saved)",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::option(
+            "id",
+            ValueType::Text,
+            "The record id (a whole number from 0)",
+        )
+        .required(),
+        ArgSpec::option(
+            "sub",
+            ValueType::Text,
+            "The sub-selector (a whole number from 0, default 0)",
+        ),
     ],
     rest: false,
 };
@@ -475,10 +529,33 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 24] = [
-    &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &SCHEMA, &VALIDATE, &LOOKUP,
-    &SEARCH, &DESCRIBE, &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE,
-    &RESTORE, &CAPTURE, &MCP,
+static BUILTINS: [&CommandSpec; 26] = [
+    &DETECT,
+    &CHECK,
+    &INFO,
+    &DUMP,
+    &DIFF,
+    &EXPORT,
+    &IMPORT,
+    &CONVERT,
+    &SCHEMA,
+    &VALIDATE,
+    &LOOKUP,
+    &SEARCH,
+    &DESCRIBE,
+    &VERSION,
+    &LINK,
+    &CHANNELS,
+    &SETTINGS,
+    &PORTS,
+    &IDENTIFY,
+    &READ,
+    &READ_DIAGNOSTIC,
+    &READ_RECORD,
+    &WRITE,
+    &RESTORE,
+    &CAPTURE,
+    &MCP,
 ];
 
 /// The reason the product's extensions cannot be used, if so.
@@ -603,6 +680,10 @@ pub(crate) fn run(
         "ports" => radio::ports(&mut call, io),
         "identify" => radio::identify(&mut call, io, product.radios),
         "read" => radio::read(&mut call, io, product.name, product.radios),
+        "read-diagnostic" => {
+            radio_read::read_diagnostic(&mut call, io, product.name, product.radios)
+        }
+        "read-record" => radio_read::read_record(&mut call, io, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "restore" => radio_restore::restore(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),

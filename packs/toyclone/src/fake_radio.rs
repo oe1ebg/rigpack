@@ -42,7 +42,8 @@ use rigpack_proto::{Block, BlockHooks, Millis, RadioStartedHooks};
 use crate::diag::{DIAG_MODEL, DIAG_REQUEST};
 use crate::driver::regions_of_model;
 use crate::proto::{
-    checksum, protocol, TcHooks, END_G2, IDENT_G2, IDENT_MODEL, RATE_ACK, VARIANT_QUERY,
+    checksum, protocol, TcHooks, END_G2, IDENT_G2, IDENT_MODEL, PREPARE_ANSWER, PREPARE_REQUEST,
+    RATE_ACK, VARIANT_QUERY,
 };
 use crate::toyclone_spec;
 
@@ -77,6 +78,15 @@ enum Start {
     Never,
 }
 
+/// How the radio answers the prepare request of a prepared read (schema 0.3.20, P41).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prepare {
+    /// The answer comes after this many milliseconds (0: at once).
+    After(Millis),
+    /// The radio never answers.
+    Silent,
+}
+
 /// The fake radio.
 #[derive(Debug, Clone)]
 pub struct FakeRadio {
@@ -106,6 +116,8 @@ pub struct FakeRadio {
     stray_due: bool,
     first_delay: Millis,
     delay: Millis,
+    prepare: Prepare,
+    prepare_size: Option<u16>,
     answered: bool,
     lose_read: Option<usize>,
     reads: usize,
@@ -183,6 +195,8 @@ impl FakeRadio {
             stray: Vec::new(),
             stray_due: false,
             first_delay: 0,
+            prepare: Prepare::After(0),
+            prepare_size: None,
             delay: 0,
             answered: false,
             lose_read: None,
@@ -287,6 +301,24 @@ impl FakeRadio {
     /// The first answer of the radio comes `ms` milliseconds after the request on the bench's fake clock.
     pub fn with_first_answer_delay(mut self, ms: Millis) -> FakeRadio {
         self.first_delay = ms;
+        self
+    }
+
+    /// The radio answers the prepare request `ms` milliseconds late (read back with [`FakeRadio::answer_delay`]).
+    pub fn with_prepare_delay(mut self, ms: Millis) -> FakeRadio {
+        self.prepare = Prepare::After(ms);
+        self
+    }
+
+    /// The radio never answers the prepare request.
+    pub fn without_prepare_answer(mut self) -> FakeRadio {
+        self.prepare = Prepare::Silent;
+        self
+    }
+
+    /// The radio reports `size` in its prepare answer instead of the size of its image.
+    pub fn with_prepare_size(mut self, size: u16) -> FakeRadio {
+        self.prepare_size = Some(size);
         self
     }
 
@@ -515,7 +547,9 @@ impl FakeRadio {
     /// radio is gone).
     pub fn answer(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
         let answer = self.answer_now(frame);
-        self.delay = if answer.is_some() && !self.answered {
+        self.delay = if let (true, Prepare::After(ms)) = (frame == PREPARE_REQUEST, self.prepare) {
+            ms
+        } else if answer.is_some() && !self.answered {
             self.first_delay
         } else {
             0
@@ -529,6 +563,16 @@ impl FakeRadio {
             return None;
         }
         let hooks = TcHooks;
+        if frame == PREPARE_REQUEST {
+            if self.prepare == Prepare::Silent {
+                return None;
+            }
+            let size = self.prepare_size.unwrap_or(self.image.len() as u16);
+            let mut a = PREPARE_ANSWER.to_vec();
+            a.extend_from_slice(&size.to_be_bytes());
+            a.extend_from_slice(b"\r\n");
+            return Some(a);
+        }
         if self.start == Start::Sends && self.sent > 0 {
             let previous = protocol()
                 .block_plan()

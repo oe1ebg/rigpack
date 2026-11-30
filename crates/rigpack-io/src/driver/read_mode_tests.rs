@@ -639,7 +639,9 @@ fn a_pack_without_a_growing_machine_ends_with_a_pack_error_before_any_frame() {
 #[test]
 fn the_session_core_reads_the_normal_image_in_the_plan_and_the_grown_mode() {
     for mode in [ReadMode::Plan, ReadMode::Grown] {
-        let dir = folder(mode.name());
+        // A name of its own: tests run in parallel in one process, and a
+        // shared folder name lets one test remove another's folder.
+        let dir = folder(&format!("core-{}", mode.name()));
         let b = PacketBench::holding(tp_image());
         let r = grown_in(&b, &dir, mode);
         assert_eq!(r.image, tp_image());

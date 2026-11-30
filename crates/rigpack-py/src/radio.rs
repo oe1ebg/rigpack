@@ -1,4 +1,5 @@
-//! The radio operations of the binding: `ports`, `read`, `write` and `restore` (decision D1 of ADR 0024).
+//! The radio operations of the binding: `ports`, `read`, `read_diagnostic`, `read_record`, `write` and `restore` (decision D1
+//! of ADR 0024).
 //!
 //! Each one runs in-process as the product's own command line command with `--json`, through `rigpack_cli::run_with`. That
 //! is the shell's path through the one public driver and its one session loop. Python gets the JSON result, and no
@@ -45,6 +46,9 @@ mod opt {
     pub const HOST_NAME: &str = "--host-name";
     pub const ADAPTER_ADDRESS: &str = "--adapter-address";
     pub const SET: &str = "--set";
+    pub const REGION: &str = "--region";
+    pub const ID: &str = "--id";
+    pub const SUB: &str = "--sub";
 }
 
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
@@ -141,7 +145,7 @@ pub struct ReadArgs<'a> {
     pub out: Option<&'a std::path::Path>,
     pub backup_dir: Option<&'a std::path::Path>,
     pub force: bool,
-    /// How the read runs: `plan` (the default), `radio-started` or `grown`. The CLI refuses another text as a usage
+    /// How the read runs: `plan` (the default), `radio-started`, `grown` or `prepared`. The CLI refuses another text as a usage
     /// error, which this binding raises as its request error.
     pub mode: Option<&'a str>,
 }
@@ -183,6 +187,72 @@ pub fn read_with<'py>(
     }
     if let Some(m) = a.mode {
         tail.push(format!("{}={m}", opt::MODE));
+    }
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// What `read_diagnostic` needs, as typed values.
+pub struct DiagnosticArgs<'a> {
+    pub radio: &'a str,
+    pub model: &'a str,
+    pub region: u32,
+    pub port: Option<&'a str>,
+    /// The existing folder that takes the diagnostic blob; without it the product's default backup folder.
+    pub backup_dir: Option<&'a std::path::Path>,
+}
+
+/// Read the diagnostic region `region` of the radio: the product's `read-diagnostic --json`. The blob is saved in the
+/// backup folder as a diagnostic blob; its bytes are not in the result.
+pub fn read_diagnostic_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &DiagnosticArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec![
+        "read-diagnostic".into(),
+        opt::JSON.into(),
+        opt::RADIO.into(),
+        a.radio.into(),
+        format!("{}={}", opt::MODEL, a.model),
+        format!("{}={}", opt::REGION, a.region),
+    ];
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    if let Some(d) = a.backup_dir {
+        tail.extend([opt::BACKUP_DIR.into(), text(py, d, "backup_dir")?.into()]);
+    }
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// What `read_record` needs, as typed values.
+pub struct RecordArgs<'a> {
+    pub radio: &'a str,
+    pub model: &'a str,
+    pub id: u32,
+    pub sub: u32,
+    pub port: Option<&'a str>,
+}
+
+/// Read the record `id` with the sub-selector `sub` of the radio: the product's `read-record --json`. Nothing is saved.
+pub fn read_record_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &RecordArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec![
+        "read-record".into(),
+        opt::JSON.into(),
+        opt::RADIO.into(),
+        a.radio.into(),
+        format!("{}={}", opt::MODEL, a.model),
+        format!("{}={}", opt::ID, a.id),
+        format!("{}={}", opt::SUB, a.sub),
+    ];
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
     }
     let ran = execute(py, tail, io)?;
     one(py, ran)
@@ -392,6 +462,54 @@ pub fn read<'py>(
             mode,
         };
         read_with(py, &mut RadioIo::system(), &args)
+    })
+}
+
+/// Read the diagnostic region `region` of the radio `radio` (model `model`). The blob is saved in `backup_dir`, an
+/// existing folder, or the product's default folder; the result names the file, its size and its hash.
+#[pyfunction]
+#[pyo3(signature = (radio, model, region, *, port=None, backup_dir=None))]
+pub fn read_diagnostic<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    region: u32,
+    port: Option<&str>,
+    backup_dir: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = DiagnosticArgs {
+            radio,
+            model,
+            region,
+            port,
+            backup_dir: backup_dir.as_deref(),
+        };
+        read_diagnostic_with(py, &mut RadioIo::system(), &args)
+    })
+}
+
+/// Read the record `id` with the sub-selector `sub` of the radio `radio` (model `model`). Nothing is saved; the result
+/// carries the record bytes as hex.
+#[pyfunction]
+#[pyo3(signature = (radio, model, id, sub, *, port=None))]
+pub fn read_record<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    id: u32,
+    sub: u32,
+    port: Option<&str>,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = RecordArgs {
+            radio,
+            model,
+            id,
+            sub,
+            port,
+        };
+        read_record_with(py, &mut RadioIo::system(), &args)
     })
 }
 

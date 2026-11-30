@@ -111,6 +111,73 @@ pub(crate) fn backup_files(
     })
 }
 
+/// The files of a diagnostic blob (P40) of `region`, read from a radio of `identity`, in `dir`, named with the pack
+/// id `pack_id`: `<pack id>-diagnostic-<region>-<sha256>.bin` and its JSON sidecar of the same stem (kind, pack,
+/// model, firmware, region, size, sha256, rigpack version). The name never has the form of an image backup.
+pub(crate) fn diagnostic_files(
+    dir: &Path,
+    pack_id: &str,
+    identity: &Identity,
+    region: u32,
+    blob: &[u8],
+) -> BackupFiles {
+    let sha256 = sha256_hex(blob);
+    let stem = format!("{pack_id}-diagnostic-{region}-{sha256}");
+    let meta = json!({
+        "kind": "diagnostic",
+        "pack": pack_id,
+        "model": identity.model,
+        "firmware": identity.firmware,
+        "region": region,
+        "size": blob.len(),
+        "sha256": sha256,
+        "rigpack_version": env!("CARGO_PKG_VERSION"),
+    });
+    BackupFiles {
+        image: dir.join(format!("{stem}.bin")),
+        image_bytes: blob.to_vec(),
+        sidecar: dir.join(format!("{stem}.json")),
+        sidecar_bytes: format!("{meta:#}\n").into_bytes(),
+        sha256,
+    }
+}
+
+/// A read the pack does not declare: `read-not-declared`.
+fn not_declared(what: String) -> DriverError {
+    DriverError::ReadNotDeclared(what)
+}
+
+/// `region` against the pack's diagnostic read declaration: a pack without one, or a region it does not declare, is
+/// `read-not-declared`.
+pub(crate) fn check_region(
+    decl: Option<rigpack_proto::DiagnosticDecl>,
+    region: u32,
+) -> Result<(), DriverError> {
+    let decl = decl.ok_or_else(|| not_declared("the pack has no diagnostic read".to_string()))?;
+    decl.region(region)
+        .map(drop)
+        .ok_or_else(|| not_declared(format!("diagnostic region {region} is not declared")))
+}
+
+/// `id` and `sub` against the pack's record read declaration: a pack without one, an id it does not declare or a
+/// sub-selector the id does not allow is `read-not-declared`.
+pub(crate) fn check_record(
+    decl: Option<rigpack_proto::RecordDecl>,
+    id: u32,
+    sub: u32,
+) -> Result<(), DriverError> {
+    let decl = decl.ok_or_else(|| not_declared("the pack has no record read".to_string()))?;
+    let record = decl
+        .record(id)
+        .ok_or_else(|| not_declared(format!("record id {id} is not declared")))?;
+    match record.sub_selectors.contains(&sub) {
+        true => Ok(()),
+        false => Err(not_declared(format!(
+            "sub-selector {sub} of record id {id} is not declared"
+        ))),
+    }
+}
+
 /// The live record of a live set: `<id>-live-<sha256 of the record>.json` in `dir` and its text.
 pub(crate) fn live_record(
     dir: &Path,
@@ -405,6 +472,8 @@ pub(crate) enum ReadRule {
     RadioStarted,
     /// The grown read: the pack's growing machine and grown identity; the size lies inside these limits.
     Grown(ReadGrowth),
+    /// The prepared read (P41): the pack's prepared machine, its identity and the plan's size.
+    Prepared,
 }
 
 /// The rule of `mode` for the pack's `protocol.json`: a grown read needs its `block_plan.read_growth` (`pack`).
@@ -412,6 +481,7 @@ pub(crate) fn read_rule(protocol: &str, mode: ReadMode) -> Result<ReadRule, Driv
     match mode {
         ReadMode::Plan => Ok(ReadRule::Plan),
         ReadMode::RadioStarted => Ok(ReadRule::RadioStarted),
+        ReadMode::Prepared => Ok(ReadRule::Prepared),
         ReadMode::Grown => block_plan_of(protocol)?
             .growth
             .map(ReadRule::Grown)
@@ -434,6 +504,7 @@ impl ReadRule {
             ReadRule::Plan => pack.read,
             ReadRule::RadioStarted => pack.radio_started,
             ReadRule::Grown(_) => pack.growing,
+            ReadRule::Prepared => pack.prepared,
         }
     }
 
@@ -454,7 +525,9 @@ impl ReadRule {
                     ..expected.clone()
                 },
             ),
-            ReadRule::Plan | ReadRule::RadioStarted => ((pack.identity)(image), expected.clone()),
+            ReadRule::Plan | ReadRule::RadioStarted | ReadRule::Prepared => {
+                ((pack.identity)(image), expected.clone())
+            }
         }
     }
 }
