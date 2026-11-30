@@ -6,6 +6,7 @@
 //!   which must accept files) and never as an image backup.
 //! * `read-record` saves nothing and needs no backup folder.
 
+use rigpack_io::device_info::DeviceInfoError;
 use rigpack_io::report::{diagnostic_json, record_json};
 use rigpack_io::DriverOptions;
 
@@ -125,6 +126,16 @@ fn record_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Resul
         );
         return Err(NOT_IMPLEMENTED);
     };
+    if entry.holds_private(id, sub) {
+        line(
+            call.err,
+            &format!(
+                "{}: refused: record {id} sub {sub} holds a private device-info entry; use device-info",
+                entry.id()
+            ),
+        );
+        return Err(REFUSED);
+    }
     let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
     let watch = Watch::new(io, None, None);
     let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
@@ -153,6 +164,76 @@ fn record_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Resul
                     .collect::<String>()
             ),
         );
+    }
+    Ok(crate::OK)
+}
+
+/// `device-info` (schema 0.3.21, P47): the declared device-info entries of one radio. Private entries are left out
+/// unless `--include-private`; the bytes of private entries are placeholder bytes in every capture and wire log.
+pub(crate) fn device_info(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> u8 {
+    match device_info_run(call, io, radios) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn device_info_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8> {
+    let v = call.values;
+    let entry = pick(call, radios, v.one("radio"), None)?;
+    let model = v.one("model").unwrap_or_default();
+    let Some(expected) = entry.expected(model) else {
+        line(
+            call.err,
+            &format!("{}: unknown model code {model:?}", entry.id()),
+        );
+        return Err(NOT_IMPLEMENTED);
+    };
+    if !entry.declares_device_info() {
+        line(
+            call.err,
+            &format!(
+                "{}: refused: the pack declares no device-info read",
+                entry.id()
+            ),
+        );
+        return Err(REFUSED);
+    }
+    if let Some(c) = v.one("wire-log") {
+        crate::radio::overwrite_ok(call, c, v.flag("force"), "--force")?;
+    }
+    let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
+    let watch = Watch::new(io, None, None)
+        .wire_log(call, v.one("wire-log"))?
+        .masking(entry.private_mask());
+    let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
+    let result = opened.device_info(entry, &expected, v.flag("include-private"), &mut *io.clock);
+    watch.finish(call.err);
+    let info = match result {
+        Ok(i) => i,
+        Err(DeviceInfoError::Read(e)) => return Ok(driver_failed(call, &e)),
+        Err(e) => {
+            line(call.err, &format!("{}: {e}", entry.id()));
+            return Ok(crate::FAILED);
+        }
+    };
+    if call.json {
+        line(call.out, &info.to_json().to_string());
+    } else {
+        for e in &info.entries {
+            let mark = if e.private { " (private)" } else { "" };
+            line(
+                call.out,
+                &format!("{}{mark} [{}]: {}", e.name, e.kind, e.value.display()),
+            );
+        }
+        if !info.left_out.is_empty() {
+            line(
+                call.out,
+                &format!(
+                    "left out (private; --include-private shows them): {}",
+                    info.left_out.join(", ")
+                ),
+            );
+        }
     }
     Ok(crate::OK)
 }

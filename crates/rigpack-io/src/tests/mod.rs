@@ -10,6 +10,7 @@ mod backup_dir;
 pub(crate) mod bench;
 mod capture;
 mod capture_import;
+mod device_info;
 pub(crate) mod doubles;
 mod driver;
 mod fake;

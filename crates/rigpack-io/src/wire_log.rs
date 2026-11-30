@@ -13,9 +13,10 @@ use std::rc::Rc;
 use rigpack_proto::{HostValue, Millis};
 
 use crate::capture::sealed::Sink;
+use crate::device_info::PrivateSpan;
 use crate::error::{IoError, Result};
 use crate::pcapng::{event_time, interface_block, packet_block, section_header};
-use crate::transcript::{redact_bytes, Event, Kind, Redaction};
+use crate::transcript::{redact_bytes, Event, Kind, Redaction, RedactionKind};
 
 struct State<W> {
     writer: W,
@@ -70,6 +71,7 @@ pub struct WireSink<W> {
     log: EventLog<W>,
     interface: u32,
     hosts: Vec<HostValue>,
+    private: Vec<PrivateSpan>,
 }
 
 impl<W: Write> WireSink<W> {
@@ -87,6 +89,7 @@ impl<W: Write> WireSink<W> {
             log: log.clone(),
             interface: interface as u32,
             hosts: Vec::new(),
+            private: Vec::new(),
         })
     }
 }
@@ -96,20 +99,30 @@ impl<W: Write> Sink for WireSink<W> {
         let mut st = self.log.0.borrow_mut();
         let index = st.events;
         let mut event = event;
-        let mut spans = Vec::new();
+        let mut spans: Vec<Redaction> = std::mem::take(&mut self.private)
+            .into_iter()
+            .map(|(key, offset, size)| Redaction {
+                key,
+                kind: RedactionKind::Private,
+                event: index,
+                offset,
+                size,
+            })
+            .collect();
         if let Event::Send(b) | Event::Recv { bytes: b, .. } = &mut event {
             let (red, found) = redact_bytes(b, &self.hosts);
             *b = red;
-            spans = found
-                .into_iter()
-                .map(|(key, kind, offset, size)| Redaction {
-                    key,
-                    kind,
-                    event: index,
-                    offset,
-                    size,
-                })
-                .collect();
+            spans.extend(
+                found
+                    .into_iter()
+                    .map(|(key, kind, offset, size)| Redaction {
+                        key,
+                        kind: RedactionKind::Host(kind),
+                        event: index,
+                        offset,
+                        size,
+                    }),
+            );
         }
         let time = event_time(&event, &mut st.last);
         let refs: Vec<&Redaction> = spans.iter().collect();
@@ -121,5 +134,9 @@ impl<W: Write> Sink for WireSink<W> {
 
     fn redact_hosts(&mut self, values: Vec<HostValue>) {
         self.hosts = values;
+    }
+
+    fn private_spans(&mut self, spans: Vec<PrivateSpan>) {
+        self.private = spans;
     }
 }

@@ -49,6 +49,7 @@ mod opt {
     pub const REGION: &str = "--region";
     pub const ID: &str = "--id";
     pub const SUB: &str = "--sub";
+    pub const INCLUDE_PRIVATE: &str = "--include-private";
 }
 
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
@@ -253,6 +254,38 @@ pub fn read_record_with<'py>(
     ];
     if let Some(p) = a.port {
         tail.extend([opt::PORT.into(), p.into()]);
+    }
+    let ran = execute(py, tail, io)?;
+    one(py, ran)
+}
+
+/// What `device_info` needs, as typed values.
+pub struct DeviceInfoArgs<'a> {
+    pub radio: &'a str,
+    pub model: &'a str,
+    pub port: Option<&'a str>,
+    pub include_private: bool,
+}
+
+/// Read the declared device-info entries of the radio: the product's `device-info --json`. Private entries are left
+/// out (and listed by name) unless `include_private`.
+pub fn device_info_with<'py>(
+    py: Python<'py>,
+    io: &mut RadioIo,
+    a: &DeviceInfoArgs<'_>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut tail: Vec<String> = vec![
+        "device-info".into(),
+        opt::JSON.into(),
+        opt::RADIO.into(),
+        a.radio.into(),
+        format!("{}={}", opt::MODEL, a.model),
+    ];
+    if let Some(p) = a.port {
+        tail.extend([opt::PORT.into(), p.into()]);
+    }
+    if a.include_private {
+        tail.push(opt::INCLUDE_PRIVATE.into());
     }
     let ran = execute(py, tail, io)?;
     one(py, ran)
@@ -510,6 +543,28 @@ pub fn read_record<'py>(
             port,
         };
         read_record_with(py, &mut RadioIo::system(), &args)
+    })
+}
+
+/// Read the declared device-info entries of the radio `radio` (model `model`). Private entries are left out and
+/// listed by name unless `include_private`.
+#[pyfunction]
+#[pyo3(signature = (radio, model, *, port=None, include_private=false))]
+pub fn device_info<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    port: Option<&str>,
+    include_private: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    guard(py, || {
+        let args = DeviceInfoArgs {
+            radio,
+            model,
+            port,
+            include_private,
+        };
+        device_info_with(py, &mut RadioIo::system(), &args)
     })
 }
 

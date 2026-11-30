@@ -47,13 +47,44 @@ pub enum Event {
 /// The byte that replaces a redacted host value in a transcript or a debug capture (schema 0.1.2).
 pub const PLACEHOLDER: u8 = 0x2a;
 
-/// A span of a host value (host name, adapter address, local time) that a recorder replaced with [`PLACEHOLDER`].
+/// The kind of a redacted span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedactionKind {
+    /// A host value (host name, adapter address, local time): it has an injected value that a replay puts back.
+    Host(GeneratedKind),
+    /// The bytes of a private device-info entry (schema 0.1.3): received bytes without an injected value.
+    Private,
+}
+
+impl RedactionKind {
+    /// The name of the kind in a transcript and in a wire log.
+    pub fn name(&self) -> &'static str {
+        match self {
+            RedactionKind::Host(k) => k.name(),
+            RedactionKind::Private => "private",
+        }
+    }
+
+    /// The kind of this name.
+    pub fn parse(name: &str) -> Option<RedactionKind> {
+        match name {
+            "host_name" => Some(RedactionKind::Host(GeneratedKind::HostName)),
+            "adapter_address" => Some(RedactionKind::Host(GeneratedKind::AdapterAddress)),
+            "local_time" => Some(RedactionKind::Host(GeneratedKind::LocalTime)),
+            "private" => Some(RedactionKind::Private),
+            _ => None,
+        }
+    }
+}
+
+/// A span of a host value (host name, adapter address, local time) or of a private entry that a recorder replaced with
+/// [`PLACEHOLDER`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redaction {
-    /// The key of the generated value.
+    /// The key of the generated value, or the name of the private entry.
     pub key: String,
-    /// The kind of the generated value (a host kind).
-    pub kind: GeneratedKind,
+    /// The kind of the span.
+    pub kind: RedactionKind,
     /// The index of the event.
     pub event: usize,
     /// The byte offset in the frame of that event.
@@ -203,7 +234,7 @@ impl Transcript {
                     .into_iter()
                     .map(|(key, kind, offset, size)| Redaction {
                         key,
-                        kind,
+                        kind: RedactionKind::Host(kind),
                         event: i,
                         offset,
                         size,
@@ -218,7 +249,11 @@ impl Transcript {
     /// that differs from the recorded one makes the replay fail at the first frame that carries it.
     pub fn restored(&self, values: &[HostValue]) -> Result<Transcript> {
         let mut t = self.clone();
-        for r in &self.redactions {
+        for r in self
+            .redactions
+            .iter()
+            .filter(|r| r.kind != RedactionKind::Private)
+        {
             let value = values
                 .iter()
                 .find(|v| v.key == r.key)
@@ -277,11 +312,10 @@ impl Transcript {
             .flatten()
             .map(|r| Redaction {
                 key: r["key"].as_str().unwrap_or_default().to_string(),
-                kind: match r["kind"].as_str() {
-                    Some("adapter_address") => GeneratedKind::AdapterAddress,
-                    Some("local_time") => GeneratedKind::LocalTime,
-                    _ => GeneratedKind::HostName,
-                },
+                kind: r["kind"]
+                    .as_str()
+                    .and_then(RedactionKind::parse)
+                    .unwrap_or(RedactionKind::Host(GeneratedKind::HostName)),
                 event: r["event"].as_u64().unwrap_or_default() as usize,
                 offset: r["offset"].as_u64().unwrap_or_default() as usize,
                 size: r["size"].as_u64().unwrap_or_default() as usize,
@@ -335,7 +369,10 @@ impl Transcript {
                 Some(Event::Recv { bytes, .. }) => Some(bytes),
                 _ => None,
             };
-            let fixed = rigpack_proto::fixed_host_bytes(r.kind, r.size);
+            let RedactionKind::Host(kind) = r.kind else {
+                continue;
+            };
+            let fixed = rigpack_proto::fixed_host_bytes(kind, r.size);
             if let (Some(b), Some(v)) = (slot, fixed) {
                 if let Some(s) = b.get_mut(r.offset..r.offset + r.size) {
                     s.copy_from_slice(&v);
