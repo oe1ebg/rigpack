@@ -37,6 +37,7 @@
 pub mod backup_dir;
 pub mod capture;
 pub mod capture_import;
+pub mod device_info;
 pub mod driver;
 pub mod error;
 pub mod explain;
@@ -74,7 +75,7 @@ pub use report::{
 };
 #[cfg(feature = "serial")]
 pub use serial::{describe_ports, list_ports, SerialOpener, SerialTransport};
-pub use transcript::{Event, Kind, Redaction, Transcript};
+pub use transcript::{Event, Kind, Redaction, RedactionKind, Transcript};
 pub use transport::{Control, Opener, PacketOpener, PacketTransport, StreamTransport};
 pub use wire_log::{EventLog, WireSink};
 

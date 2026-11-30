@@ -506,6 +506,22 @@ toypacket declares a diagnostic read (two regions of different sizes, chunks of 
 table entries; toyclone declares a prepared read (the answer to `TCPREP?` may come late). All values are made up and
 marked as guesses.
 
+### The device-info list (schema 0.3.21, ADR 0033, P47)
+
+`protocol.schema.json` 0.3.21 is an additive step of 0.3.20. It adds the optional top-level `device_info` object: `answer_offset`
+(where the record bytes start in the answer frame of a record read), a list of `entries`, `evidence` and `source`. Each entry has a
+lower-case dotted `name`, a `type` (`text` with an `encoding` of `ascii` or `utf16le`; `uint` with a `size` of 1 to 4 and an `order`
+of `big` or `little`; `bytes`), the record `id` and `sub` it comes from, an `offset` and a `length` in the record bytes, an optional
+`private` flag (default false), `evidence` and `doc`. The Rust loader refuses a file below 0.3.21, a protocol without `record_read`,
+an entry whose record id or sub-selector is not declared there, an entry that reaches past the record's `max_length`, a duplicate
+name, an empty list, a `uint` whose length is not its size and a `utf16le` text of odd length, naming `device_info` and the entry.
+
+A text value ends at its first zero code unit; the zero padding after it is dropped. A private entry stays out of the output unless
+the caller asks, and its bytes are placeholder bytes in every transcript, debug capture and wire log. The device-info read uses the
+record read, so the request frames are the ones the existing read-allowlist entry of the record read admits; the list adds no
+allowlist entry. A record read of a record that holds a private entry is refused. toypacket declares a made-up list over three
+table entries with a made-up serial and owner as private entries.
+
 ### The USB interface and endpoint table (schema 0.3.19, ADR 0033, P51)
 
 `protocol.schema.json` 0.3.19 is an additive step of 0.3.18: every 0.3.x dictionary stays valid. It adds one optional

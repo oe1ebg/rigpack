@@ -1,0 +1,22 @@
+{
+ "description": "A device-info session: record 2 sub 5, one request and one answer. Private bytes redacted.",
+ "events": [
+  {
+   "send": "a5000751027a0002000580"
+  },
+  {
+   "at": 5,
+   "recv": "a50020d1027a000200051854006f0079000000000000002a2a2a2a2a2a2a2a2a2a2a2a84"
+  }
+ ],
+ "redactions": [
+  {
+   "event": 1,
+   "key": "info.owner",
+   "kind": "private",
+   "offset": 23,
+   "size": 12
+  }
+ ],
+ "schema_version": "0.1.0"
+}

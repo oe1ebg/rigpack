@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.20",
+ "schema_version": "0.3.21",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -1517,7 +1517,8 @@
     "id": 1,
     "sub_selectors": [
      0,
-     1
+     1,
+     4
     ],
     "max_length": 16,
     "doc": "Made-up record 1."
@@ -1525,7 +1526,8 @@
    {
     "id": 2,
     "sub_selectors": [
-     1
+     1,
+     5
     ],
     "max_length": 24,
     "doc": "Made-up record 2."
@@ -1533,7 +1535,8 @@
    {
     "id": 3,
     "sub_selectors": [
-     0
+     0,
+     6
     ],
     "max_length": 16,
     "doc": "Made-up record 3."
@@ -1544,5 +1547,95 @@
    "capture"
   ],
   "doc": "Made-up record read by table id and entry id of the toy packet device."
+ },
+ "device_info": {
+  "answer_offset": 11,
+  "entries": [
+   {
+    "name": "info.model_name",
+    "type": "text",
+    "encoding": "ascii",
+    "id": 1,
+    "sub": 4,
+    "offset": 0,
+    "length": 8,
+    "evidence": "?",
+    "doc": "Made-up model name, ASCII, zero padded."
+   },
+   {
+    "name": "info.revision",
+    "type": "uint",
+    "size": 2,
+    "order": "big",
+    "id": 1,
+    "sub": 4,
+    "offset": 8,
+    "length": 2,
+    "evidence": "?",
+    "doc": "Made-up revision number."
+   },
+   {
+    "name": "info.serial",
+    "type": "text",
+    "encoding": "ascii",
+    "private": true,
+    "id": 1,
+    "sub": 4,
+    "offset": 10,
+    "length": 6,
+    "evidence": "?",
+    "doc": "Made-up serial number; private."
+   },
+   {
+    "name": "info.label",
+    "type": "text",
+    "encoding": "utf16le",
+    "id": 2,
+    "sub": 5,
+    "offset": 0,
+    "length": 12,
+    "evidence": "?",
+    "doc": "Made-up label, UTF-16LE, zero padded."
+   },
+   {
+    "name": "info.owner",
+    "type": "text",
+    "encoding": "utf16le",
+    "private": true,
+    "id": 2,
+    "sub": 5,
+    "offset": 12,
+    "length": 12,
+    "evidence": "?",
+    "doc": "Made-up owner name, UTF-16LE; private."
+   },
+   {
+    "name": "info.build",
+    "type": "uint",
+    "size": 4,
+    "order": "little",
+    "id": 3,
+    "sub": 6,
+    "offset": 0,
+    "length": 4,
+    "evidence": "?",
+    "doc": "Made-up build number."
+   },
+   {
+    "name": "info.tag",
+    "type": "bytes",
+    "id": 3,
+    "sub": 6,
+    "offset": 4,
+    "length": 4,
+    "evidence": "?",
+    "doc": "Made-up raw tag bytes."
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up device-info list of the toy packet device, taken from three table entries of the record read."
  }
 }

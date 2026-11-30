@@ -3,7 +3,7 @@
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
 //! refuse to overwrite one unless `force`), the lookup group (`lookup_key`, `lookup_search`, `lookup_command`,
 //! `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
-//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic` and `radio_read_record`.
+//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record` and `radio_device_info`.
 //! The lookup tools run the lookup subcommands and the doc tools call the glue of `edit_cmd` (the one the `channels`
 //! and `settings` subcommands use): they return values, write no file and open no port. The tool table is fixed when the
 //! server starts and every input schema is closed. The write tier
@@ -517,6 +517,21 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 &["radio", "model", "id"],
             ),
             radio_read_record,
+        ),
+        def(
+            "radio_device_info",
+            RADIO,
+            "Read the declared device-info entries of a radio of the product (read allowlist only). Private entries are left out and listed by name unless include_private is true. Nothing is saved.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("include_private", json!({"type": "boolean", "description": "Also return the private entries, each marked private (default false)."})),
+                ],
+                &["radio", "model"],
+            ),
+            radio_device_info,
         ),
     ]
 }
@@ -1447,6 +1462,17 @@ fn radio_read_record(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&v), &[OK])
 }
 
+fn radio_device_info(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    if !matches!(a.get("include_private"), None | Some(Value::Bool(_))) {
+        return Err("include_private: not a boolean".to_string());
+    }
+    let mut v = side_read_argv("device-info", a)?;
+    if flag(a, "include_private") {
+        v.push("--include-private".to_string());
+    }
+    finish(&c.cli(&v), &[OK])
+}
+
 // ---- the server ------------------------------------------------------------------------------------------------------
 
 /// One tool call, sent from the protocol thread to the calling thread.
@@ -1655,7 +1681,7 @@ fn instructions(product: &Product, write: bool) -> String {
         "This server has the write tier: radio_write_plan is a dry run that returns a single-use plan token, and \
          radio_write needs that token; a live write takes a full backup read into the server's backup folder first."
     } else {
-        "This server is read-only: it has file tools, radio_list_ports, radio_identify, radio_read, radio_read_diagnostic and radio_read_record, and no tool that writes to a radio."
+        "This server is read-only: it has file tools, radio_list_ports, radio_identify, radio_read, radio_read_diagnostic, radio_read_record and radio_device_info, and no tool that writes to a radio."
     };
     format!(
         "{} {}: files of the product's radios and the radios themselves. {tier} Tools that change a document \

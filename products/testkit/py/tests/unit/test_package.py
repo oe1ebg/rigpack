@@ -14,7 +14,7 @@ PY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
-RADIO = {"ports", "read", "read_diagnostic", "read_record", "write", "restore", "identify", "capture_export", "capture_import"}
+RADIO = {"ports", "read", "read_diagnostic", "read_record", "device_info", "write", "restore", "identify", "capture_export", "capture_import"}
 LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings", "channel_lists"}
 
 
@@ -165,6 +165,15 @@ def test_read_diagnostic_and_read_record_have_the_cli_parameters():
     ]
 
 
+def test_device_info_has_the_cli_parameters():
+    assert native_signature(pkg.device_info) == [
+        ("radio", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("model", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("port", "KEYWORD_ONLY", None),
+        ("include_private", "KEYWORD_ONLY", False),
+    ]
+
+
 def test_confirm_variant_is_keyword_only_and_false_by_default():
     sig = {n: (k, d) for n, k, d in native_signature(pkg.write)}
     assert sig["confirm_variant"] == ("KEYWORD_ONLY", False)
@@ -252,7 +261,7 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--host-name", "--adapter-address", "--set", "--region", "--id", "--sub"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--host-name", "--adapter-address", "--set", "--region", "--id", "--sub", "--include-private"}
     assert set(re.findall(r'"(ports|read|read-diagnostic|read-record|write|restore|identify)"\.into\(\)', radio)) == {
         "ports", "read", "read-diagnostic", "read-record", "write", "restore", "identify"
     }

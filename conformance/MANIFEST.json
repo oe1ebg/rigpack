@@ -78,7 +78,7 @@
    "size": 3408
   },
   "toyclone/capture_export/session.transcript.json": {
-   "sha256": "9345717ba39c7c62d29e408759ec93871574bb2f557d2db96f6b9e25795e785c",
+   "sha256": "cbb849cc2de8097cf81a2302c976ea3804854ac1e40f06fda0785abd8776206f",
    "size": 4878
   },
   "toyclone/capture_import/full_read.usb.expected.json": {
@@ -1318,7 +1318,7 @@
    "size": 1119
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "303f10a5978ca032d09a5d15e701d7ceae8bec2281616b52a528a05597cf0a6d",
+   "sha256": "52203174ceb828406da1c5d6ba065cca2840ef638f488ad573b7ec0ed1f5ffbf",
    "size": 1869
   },
   "toyclone/normalisation/step_above.json": {
@@ -2044,6 +2044,62 @@
   "toypacket/check/zero_region_nonzero.tpimg": {
    "sha256": "fbdbb4eb7cb7ef106d4c03979c7365abdacfce508a0fdca1b43c605bd9456cf5",
    "size": 172
+  },
+  "toypacket/device_info/ok/01-record.json": {
+   "sha256": "5fae4997129624dd118dd938c615476a3f871ea7eae0e29772c3a2eee7872cb6",
+   "size": 436
+  },
+  "toypacket/device_info/ok/02-record.json": {
+   "sha256": "08c03d2bddd1fc99d80fa25506c92e3a97aaffb610a732ac9799be4e20ccc146",
+   "size": 452
+  },
+  "toypacket/device_info/ok/03-record.json": {
+   "sha256": "aec4bd1ba06a9da5dc611824ca47fbd4c600b6d336c9582e887b01fe70bca412",
+   "size": 436
+  },
+  "toypacket/device_info/ok/expected.json": {
+   "sha256": "7b755c763a03bc0ec1f05de083638ecd62166aac0a8264ae2533132fef913779",
+   "size": 1564
+  },
+  "toypacket/device_info/ok/redacted/01-record.json": {
+   "sha256": "5d4fc901315ad8effb2a69c6ce42065e2738252ea4f61740156a88a60a45c77d",
+   "size": 414
+  },
+  "toypacket/device_info/ok/redacted/02-record.json": {
+   "sha256": "6c348246e0d5d598abb96d380b8c553722be7aec0f4d82787b415a56ec01aaef",
+   "size": 430
+  },
+  "toypacket/device_info/ok/redacted/03-record.json": {
+   "sha256": "a195ae70025ac17b22e51366c490951312acb6258b02539b53873c9ba67d73ec",
+   "size": 293
+  },
+  "toypacket/device_info/short_answer/01-record.json": {
+   "sha256": "4eaebb2ef6034438fe6250b215ed99dc43b6f82a5fadab3a01c4a6ef168f90e7",
+   "size": 449
+  },
+  "toypacket/device_info/short_answer/02-record.json": {
+   "sha256": "6813bd91f43995806aec37ed1139f030f85800eb0997a82c95f830d42d3d7e98",
+   "size": 462
+  },
+  "toypacket/device_info/short_answer/03-record.json": {
+   "sha256": "1525d5be7437060b9cc87a6ad947f77de1645f226da057147585e68419ba8f2c",
+   "size": 446
+  },
+  "toypacket/device_info/short_answer/expected.json": {
+   "sha256": "c441721cf3d356afe8bb1a117023dc1032e8eb69f015952e9ee6c27aff85bff1",
+   "size": 149
+  },
+  "toypacket/device_info/short_answer/redacted/01-record.json": {
+   "sha256": "ad1f7fdae162a1b47bc5f03268ba413fb2eab7e6b435f1cf1be17e4ecc6b21f6",
+   "size": 429
+  },
+  "toypacket/device_info/short_answer/redacted/02-record.json": {
+   "sha256": "6c348246e0d5d598abb96d380b8c553722be7aec0f4d82787b415a56ec01aaef",
+   "size": 430
+  },
+  "toypacket/device_info/short_answer/redacted/03-record.json": {
+   "sha256": "a195ae70025ac17b22e51366c490951312acb6258b02539b53873c9ba67d73ec",
+   "size": 293
   },
   "toypacket/diagnostic/region_1.bin": {
    "sha256": "a161d34072f6f705048758fa3c3a27ebeedae4e9672fa9c9df76243949cea4da",
@@ -2810,7 +2866,7 @@
    "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "840d69dd3932667fcb9ba33791baf0101ca0da3e3617a82d073d5aa6068797bd",
+   "sha256": "bf929d121e8eca75e8347e89b848870c9f8fdf21156f3178f00a6fd44908f1c9",
    "size": 1872
   },
   "toypacket/ports/link_settings_unknown_pack.json": {

@@ -1,6 +1,6 @@
 //! The fake radios of the Python tests (feature `fake-radios`, off by default; ADR 0024 decision D6).
 //!
-//! The submodule `_fake` has `ports`, `read`, `read_diagnostic`, `read_record`, `write`, `restore` and `identify` with the parameters of the real ones plus the recorded
+//! The submodule `_fake` has `ports`, `read`, `read_diagnostic`, `read_record`, `device_info`, `write`, `restore` and `identify` with the parameters of the real ones plus the recorded
 //! sessions to play (`stream` for a serial radio, `packet` for a USB radio) and a `data_base` folder. They run the same
 //! path as the real ones, `rigpack_cli::run_with`, with a `RadioIo` whose openers play the transcripts. They return the
 //! result with the number of opens and the frames the fakes were sent. A failure is raised with the attributes `opens`
@@ -18,9 +18,9 @@ use rigpack_io::{
     StreamTransport, Transcript,
 };
 use rigpack_py::radio::{
-    identify_with, items_of, ports_with, read_diagnostic_with, read_record_with, read_with,
-    restore_with, write_with, DiagnosticArgs, IdentifyArgs, ReadArgs, RecordArgs, RestoreArgs,
-    WriteArgs,
+    device_info_with, identify_with, items_of, ports_with, read_diagnostic_with, read_record_with,
+    read_with, restore_with, write_with, DeviceInfoArgs, DiagnosticArgs, IdentifyArgs, ReadArgs,
+    RecordArgs, RestoreArgs, WriteArgs,
 };
 use serde_json::Value;
 
@@ -276,6 +276,31 @@ fn read_record<'py>(
     rig.finish(py, r)
 }
 
+/// `device_info` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (radio, model, *, port=None, include_private=false, stream=None, packet=None, data_base=None))]
+#[allow(clippy::too_many_arguments)]
+fn device_info<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    port: Option<&str>,
+    include_private: bool,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let args = DeviceInfoArgs {
+        radio,
+        model,
+        port,
+        include_private,
+    };
+    let r = rigpack_py::guard(py, || device_info_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
 /// `write` over the fakes.
 #[pyfunction]
 #[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, stream=None, packet=None, data_base=None))]
@@ -366,6 +391,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(read, &sub)?)?;
     sub.add_function(wrap_pyfunction!(read_diagnostic, &sub)?)?;
     sub.add_function(wrap_pyfunction!(read_record, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(device_info, &sub)?)?;
     sub.add_function(wrap_pyfunction!(write, &sub)?)?;
     sub.add_function(wrap_pyfunction!(restore, &sub)?)?;
     sub.add_function(wrap_pyfunction!(identify, &sub)?)?;

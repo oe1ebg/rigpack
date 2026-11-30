@@ -24,10 +24,12 @@ use std::io::Write;
 
 use rigpack_proto::{GatedFrame, HostValue, Millis};
 
+use crate::device_info::{MaskState, PrivateMask, PrivateSpan};
 use crate::error::{IoError, Result};
 use crate::hex;
 use crate::transcript::{
-    control_from_json, control_to_json, redact_bytes, Event, Kind, Redaction, Transcript,
+    control_from_json, control_to_json, redact_bytes, Event, Kind, Redaction, RedactionKind,
+    Transcript,
 };
 use crate::transport::{Control, PacketTransport, StreamTransport};
 use crate::wire_log::{EventLog, WireSink};
@@ -47,6 +49,10 @@ pub(crate) mod sealed {
 
         /// The host values `(key, bytes)` this sink replaces with the placeholder (P33).
         fn redact_hosts(&mut self, values: Vec<HostValue>);
+
+        /// The private spans `(entry name, offset, size)` that the tap has already replaced in the bytes of the event
+        /// that follows (P47). A sink that keeps redactions records them with the kind `private`.
+        fn private_spans(&mut self, _spans: Vec<PrivateSpan>) {}
     }
 }
 use sealed::Sink;
@@ -57,11 +63,21 @@ pub struct Events {
     events: Vec<Event>,
     hosts: Vec<HostValue>,
     redactions: Vec<Redaction>,
+    private: Vec<PrivateSpan>,
 }
 
 impl Sink for Events {
     fn event(&mut self, _: Millis, mut event: Event, _: Option<(String, String)>) -> Result<()> {
         let index = self.events.len();
+        for (key, offset, size) in self.private.drain(..) {
+            self.redactions.push(Redaction {
+                key,
+                kind: RedactionKind::Private,
+                event: index,
+                offset,
+                size,
+            });
+        }
         let bytes = match &mut event {
             Event::Send(b) => Some(b),
             Event::Recv { bytes, .. } => Some(bytes),
@@ -73,7 +89,7 @@ impl Sink for Events {
             for (key, kind, offset, size) in spans {
                 self.redactions.push(Redaction {
                     key,
-                    kind,
+                    kind: RedactionKind::Host(kind),
                     event: index,
                     offset,
                     size,
@@ -86,6 +102,10 @@ impl Sink for Events {
 
     fn redact_hosts(&mut self, values: Vec<HostValue>) {
         self.hosts = values;
+    }
+
+    fn private_spans(&mut self, spans: Vec<PrivateSpan>) {
+        self.private = spans;
     }
 }
 
@@ -132,6 +152,7 @@ impl<W: Write> Sink for Lines<W> {
 pub struct Tap<T, S> {
     inner: T,
     sink: S,
+    private: Option<MaskState>,
 }
 
 /// A transport that records a [`Transcript`].
@@ -145,6 +166,7 @@ impl<T> Tap<T, Events> {
         Tap {
             inner,
             sink: Events::default(),
+            private: None,
         }
     }
 
@@ -162,6 +184,7 @@ impl<T, W: Write> Tap<T, Lines<W>> {
         Tap {
             inner,
             sink: Lines(writer, Vec::new()),
+            private: None,
         }
     }
 
@@ -178,6 +201,7 @@ impl<T, W: Write> Tap<T, WireSink<W>> {
         Ok(Tap {
             inner,
             sink: WireSink::open(log, kind)?,
+            private: None,
         })
     }
 }
@@ -193,12 +217,40 @@ impl<T, S: Sink> Tap<T, S> {
         self.sink.redact_hosts(values);
         self
     }
+
+    /// Replace the bytes of the private device-info entries of `mask` with the placeholder in every received frame
+    /// that answers a masked request, before the sink sees it (P47). The caller of the transport still gets the real
+    /// bytes. A recorder keeps each replaced span with the entry name and the kind `private`.
+    pub fn masking(mut self, mask: Option<PrivateMask>) -> Self {
+        self.private = mask.map(|m| m.state());
+        self
+    }
+
+    /// A frame went out: the mask arms on a masked request.
+    fn note_sent(&mut self, bytes: &[u8]) {
+        if let Some(p) = self.private.as_mut() {
+            p.sent(bytes);
+        }
+    }
+
+    /// The bytes of a received event with the private spans replaced; the sink is told about the spans.
+    fn mask_received(&mut self, bytes: &[u8]) -> Vec<u8> {
+        match self.private.as_mut() {
+            Some(p) => {
+                let (out, spans) = p.received(bytes);
+                self.sink.private_spans(spans);
+                out
+            }
+            None => bytes.to_vec(),
+        }
+    }
 }
 
 impl<T: StreamTransport, S: Sink> StreamTransport for Tap<T, S> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         let (bytes, v) = (frame.bytes().to_vec(), verdict(&frame));
         self.inner.send(frame)?;
+        self.note_sent(&bytes);
         self.sink
             .event(self.inner.now(), Event::Send(bytes), Some(v))
     }
@@ -209,7 +261,7 @@ impl<T: StreamTransport, S: Sink> StreamTransport for Tap<T, S> {
         let event = match &got {
             Ok(bytes) => Event::Recv {
                 at,
-                bytes: bytes.clone(),
+                bytes: self.mask_received(bytes),
             },
             Err(IoError::Timeout) => Event::Tick(at),
             Err(IoError::Disconnected) => Event::Disconnect,
@@ -234,6 +286,7 @@ impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         let (bytes, v) = (frame.bytes().to_vec(), verdict(&frame));
         self.inner.send(frame)?;
+        self.note_sent(&bytes);
         self.sink
             .event(self.inner.now(), Event::Send(bytes), Some(v))
     }
@@ -244,7 +297,7 @@ impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
         let event = match &got {
             Ok(bytes) => Event::Recv {
                 at,
-                bytes: bytes.clone(),
+                bytes: self.mask_received(bytes),
             },
             Err(IoError::Timeout) => Event::Tick(at),
             Err(IoError::Disconnected) => Event::Disconnect,

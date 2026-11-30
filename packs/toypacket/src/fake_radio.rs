@@ -486,8 +486,12 @@ impl FakeRadio {
         }
     }
 
-    /// The record `entry` of the table `table` of the image, by the directory.
+    /// The record `entry` of the table `table` of the image, by the directory. The made-up device-info records
+    /// ([`device_info_record`]) answer from their own table.
     fn entry(&self, table: u8, entry: usize) -> Option<Vec<u8>> {
+        if let Some(record) = device_info_record(table, entry) {
+            return Some(record);
+        }
         let layout = read_layout(tp_spec(), &self.image).ok()?;
         let e = layout.entries.iter().find(|e| e.id == i64::from(table))?;
         if entry >= e.count || e.record_size > 255 {
@@ -496,4 +500,40 @@ impl FakeRadio {
         let at = e.offset + entry * e.record_size;
         self.image.get(at..at + e.record_size).map(<[u8]>::to_vec)
     }
+}
+
+/// The made-up values of the device-info records (schema 0.3.21, P47): `(table, entry, record bytes)`. The text of a
+/// text field is zero padded; the serial and the owner are the private entries of the list.
+pub const DEVICE_INFO_RECORDS: [(u8, usize, &[u8]); 3] = [
+    (
+        1,
+        4,
+        &[
+            b'T', b'P', b'D', b'E', b'V', b'I', b'C', b'E', 0x01, 0x02, b'S', b'N', b'4', b'7',
+            b'1', b'1',
+        ],
+    ),
+    (
+        2,
+        5,
+        &[
+            b'T', 0, b'o', 0, b'y', 0, 0, 0, 0, 0, 0, 0, b'M', 0, b'x', 0, b' ', 0, b'O', 0, b'w',
+            0, b'l', 0,
+        ],
+    ),
+    (
+        3,
+        6,
+        &[
+            0x03, 0x02, 0x01, 0x00, 0xa1, 0xb2, 0xc3, 0xd4, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+];
+
+/// The made-up device-info record of the table `table` and the entry `entry`, when it is one.
+pub fn device_info_record(table: u8, entry: usize) -> Option<Vec<u8>> {
+    DEVICE_INFO_RECORDS
+        .iter()
+        .find(|(t, e, _)| *t == table && *e == entry)
+        .map(|(_, _, r)| r.to_vec())
 }

@@ -31,9 +31,9 @@ def model_of(driver):
     return rk.detect((CORPUS / driver["image"]).read_bytes())["model"]
 
 
-def test_the_fake_export_set_is_the_old_set_plus_the_two_side_reads():
+def test_the_fake_export_set_is_the_old_set_plus_the_side_reads_and_device_info():
     old = {"ports", "read", "write", "restore", "identify"}
-    assert {n for n in dir(fake) if not n.startswith("_")} == old | {"read_diagnostic", "read_record"}
+    assert {n for n in dir(fake) if not n.startswith("_")} == old | {"read_diagnostic", "read_record", "device_info"}
 
 
 def test_every_side_read_scenario_is_collected():

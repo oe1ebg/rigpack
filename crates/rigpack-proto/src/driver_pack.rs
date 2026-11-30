@@ -198,6 +198,11 @@ pub trait DriverPack: GatePack {
         None
     }
 
+    /// The device-info declaration of the pack (schema 0.3.21, P47): `None` when it declares none.
+    fn device_info_decl() -> Option<crate::DeviceInfoDecl> {
+        None
+    }
+
     /// The identity of a grown image, whose length may differ from the plan's: `size` is the image length. `None`
     /// when the pack cannot tell. The default is none.
     fn grown_identity(_image: &[u8]) -> Option<Identity> {
