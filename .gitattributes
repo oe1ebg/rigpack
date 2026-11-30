@@ -5,3 +5,5 @@ conformance/** -text
 *.img binary
 *.bin binary
 *.dat binary
+# SPEC.notes.md is append-only: a local merge (also the factory gate's) keeps both sides' appended lines.
+SPEC.notes.md merge=union

@@ -2383,6 +2383,7 @@ def build_fixtures():
     files.update(make_fixtures_toypacket.port_cases('toyclone'))
     files.update(ui_e2e_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
+    files.update(make_fixtures_toypacket.schema_cases('toyclone', files))
     files.update(convert_fixtures(images, blob))
     files.update(make_fixtures_captures.fixtures(sys.modules[__name__]))
     return files

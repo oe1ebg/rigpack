@@ -375,9 +375,9 @@ pub struct RestoreDone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreReport {
     /// A dry run.
-    DryRun(RestorePlan),
+    DryRun(Box<RestorePlan>),
     /// A live run, all three steps done.
-    Done(RestoreDone),
+    Done(Box<RestoreDone>),
 }
 
 /// The JSON form of a restore result (`restore` of the schema): the three steps in order, each with its own result.

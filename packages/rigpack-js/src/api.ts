@@ -22,6 +22,7 @@ import type {
   DictLookupResult,
   DictSearchOptions,
   DictSearchResult,
+  DocumentSchemaOptions,
   DumpOptions,
   EditedFile,
   ExportDocumentOptions,
@@ -33,6 +34,7 @@ import type {
   SettingsSetOptions,
   SettingsSetResult,
   SpecVersionResult,
+  ValidateDocumentOptions,
 } from './generated/contract.js';
 import type {
   BuildResult,
@@ -40,6 +42,7 @@ import type {
   ConvertResult,
   Detected,
   DiffReport,
+  DocumentValidation,
   Info,
   RegionDump,
   RigpackDocument,
@@ -50,6 +53,7 @@ export type {
   ChannelsDeleteOptions,
   DictLookupOptions,
   DictSearchOptions,
+  DocumentSchemaOptions,
   ChannelsGetOptions,
   ChannelsSetOptions,
   CheckOptions,
@@ -57,6 +61,7 @@ export type {
   ExportDocumentOptions,
   SettingsGetOptions,
   SettingsSetOptions,
+  ValidateDocumentOptions,
 };
 export type { ExportDocumentOptions as ExportOptions };
 
@@ -258,6 +263,41 @@ export function documentToYaml(document: RigpackDocument): string {
 /** A document from its YAML text (JSON is YAML). */
 export function documentFromYaml(text: string): RigpackDocument {
   return guard(() => wasm.documentFromYaml(textArg(text, 'text')) as RigpackDocument);
+}
+
+/**
+ * The generated JSON Schema (draft 2020-12) of the documents that a format exports, in plain or, with `lossless`, lossless
+ * mode (ADR 0033 WP6). It is built from the pack's dictionaries and names the pack, format, mode and layouts under
+ * `x-rigpack`. Without `layout` it merges every layout of the format; `pack` is needed only when two packs have a format
+ * of that key.
+ */
+export function documentSchema(format: string, opts?: DocumentSchemaOptions): Record<string, unknown> {
+  return guard(() => {
+    const o = options('documentSchema', opts);
+    return wasm.documentSchema(
+      textArg(format, 'format'),
+      flag(o.lossless, 'lossless'),
+      optionalText(o.pack, 'pack'),
+      optionalText(o.layout, 'layout'),
+    ) as Record<string, unknown>;
+  });
+}
+
+/**
+ * Check a document against the generated schema of its pack and format. The format is `format` or the document's
+ * `source.format`, the pack `pack` or the document's `pack`, the mode `lossless` (default plain). Each violation names a
+ * JSON Pointer path and the schema keyword; no message repeats a value of the document.
+ */
+export function validateDocument(document: RigpackDocument, opts?: ValidateDocumentOptions): DocumentValidation {
+  return guard(() => {
+    const o = options('validateDocument', opts);
+    return wasm.validateDocument(
+      documentArg(document, 'document'),
+      flag(o.lossless, 'lossless'),
+      optionalText(o.pack, 'pack'),
+      optionalText(o.format, 'format'),
+    ) as DocumentValidation;
+  });
 }
 
 // ---- edits (ADR 0030) ----------------------------------------------------------------------------------------------------

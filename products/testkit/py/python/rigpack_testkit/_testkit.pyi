@@ -125,6 +125,20 @@ def settings_get(
 def settings_set(
     document: Document, setting: str, value: Any, *, template: Optional[Buffer] = None
 ) -> Dict[str, Any]: ...
+def document_schema(
+    format: str,
+    *,
+    lossless: bool = False,
+    pack: Optional[str] = None,
+    layout: Optional[str] = None,
+) -> Dict[str, Any]: ...
+def validate_document(
+    document: Document,
+    *,
+    lossless: bool = False,
+    pack: Optional[str] = None,
+    format: Optional[str] = None,
+) -> Dict[str, Any]: ...
 def document_to_yaml(document: Document) -> str: ...
 def document_from_yaml(text: str) -> Document: ...
 def ports(*, include_all: bool = False) -> List[Dict[str, Any]]: ...
@@ -136,7 +150,24 @@ def read(
     out: Optional[PathLike] = None,
     backup_dir: Optional[PathLike] = None,
     force: bool = False,
+    # `mode` is "plan" (the default), "radio-started", "grown" or "prepared"; another text is a RequestError.
     mode: Optional[str] = None,
+) -> Dict[str, Any]: ...
+def read_diagnostic(
+    radio: str,
+    model: str,
+    region: int,
+    *,
+    port: Optional[str] = None,
+    backup_dir: Optional[PathLike] = None,
+) -> Dict[str, Any]: ...
+def read_record(
+    radio: str,
+    model: str,
+    id: int,
+    sub: int,
+    *,
+    port: Optional[str] = None,
 ) -> Dict[str, Any]: ...
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None

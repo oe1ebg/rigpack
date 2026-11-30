@@ -3,7 +3,7 @@
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
 //! refuse to overwrite one unless `force`), the lookup group (`lookup_key`, `lookup_search`, `lookup_command`,
 //! `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
-//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify` and `radio_read`.
+//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic` and `radio_read_record`.
 //! The lookup tools run the lookup subcommands and the doc tools call the glue of `edit_cmd` (the one the `channels`
 //! and `settings` subcommands use): they return values, write no file and open no port. The tool table is fixed when the
 //! server starts and every input schema is closed. The write tier
@@ -250,6 +250,36 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
             file_dump,
         ),
         def(
+            "file_schema",
+            FILE,
+            "The generated JSON Schema (draft 2020-12) of the documents that a format exports, built from the dictionaries of its pack. Without `layout` it merges every layout of the format.",
+            props(
+                vec![
+                    ("format", st("The format key.")),
+                    ("lossless", bo("The schema of a lossless export (default plain).")),
+                    ("pack", st("The pack that owns the format (needed when two packs have a format of that key).")),
+                    ("layout", st("The exact schema of one layout.")),
+                ],
+                &["format"],
+            ),
+            file_schema,
+        ),
+        def(
+            "file_validate",
+            FILE,
+            "Check a document file (JSON or YAML) against the generated schema of its format. The result lists each violation with a JSON Pointer path and the schema keyword; no message repeats a value of the document.",
+            props(
+                vec![
+                    ("path", st("Path of the document (JSON or YAML).")),
+                    ("lossless", bo("Validate as a lossless export (default plain).")),
+                    ("pack", st("The pack (default: the document's own).")),
+                    ("format", st("The format key (default: `source.format`).")),
+                ],
+                &["path"],
+            ),
+            file_validate,
+        ),
+        def(
             "convert",
             FILE_OUT,
             "Convert a file or document into a new file of another format or pack.",
@@ -428,6 +458,37 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 &["radio", "model", "output"],
             ),
             radio_read,
+        ),
+        def(
+            "radio_read_diagnostic",
+            RADIO,
+            "Read a numbered diagnostic region of a radio of the product (read allowlist only) and save the blob in the backup folder (never as an image backup). The blob bytes are not in the result; the file, its sidecar and the SHA-256 are.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("region", json!({"type": "integer", "minimum": 0, "description": "The diagnostic region number the pack declares."})),
+                ],
+                &["radio", "model", "region"],
+            ),
+            radio_read_diagnostic,
+        ),
+        def(
+            "radio_read_record",
+            RADIO,
+            "Read one binary record of a radio of the product (read allowlist only) by id and sub-selector. Nothing is saved; the bytes are returned as hex.",
+            props(
+                vec![
+                    ("radio", st("The radio id of the product.")),
+                    ("model", st("The model code the radio is expected to be.")),
+                    ("port", st("Serial port of the radio. Absent, the one port that the radio's pack classes as programming is used (radio_list_ports shows the classes); with none or several the call is refused. Packet radios need none.")),
+                    ("id", json!({"type": "integer", "minimum": 0, "description": "The record id the pack declares."})),
+                    ("sub", json!({"type": "integer", "minimum": 0, "description": "The sub-selector (default 0)."})),
+                ],
+                &["radio", "model", "id"],
+            ),
+            radio_read_record,
         ),
     ]
 }
@@ -794,6 +855,20 @@ fn new_output(path: &str, force: bool) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// The builder of a scratch directory: mode 0o700 on unix.
+#[cfg(unix)]
+fn scratch_builder() -> std::fs::DirBuilder {
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
+/// The builder of a scratch directory: a plain one where there is no mode.
+#[cfg(not(unix))]
+fn scratch_builder() -> std::fs::DirBuilder {
+    std::fs::DirBuilder::new()
+}
+
 /// A scratch directory that is removed when it goes out of scope.
 pub(crate) struct Scratch(PathBuf);
 
@@ -801,9 +876,7 @@ impl Scratch {
     /// A new, empty directory that only this user can enter (a name that exists already is never reused).
     pub(crate) fn new() -> Result<Scratch, String> {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = scratch_builder();
         for _ in 0..100 {
             let dir = std::env::temp_dir().join(format!(
                 "rigpack-mcp-{}-{}",
@@ -997,6 +1070,34 @@ fn doc_settings_set(c: &mut Ctx, a: &Args) -> Result<Value, String> {
 }
 
 // ---- file tools ------------------------------------------------------------------------------------------------------
+
+fn file_schema(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = argv(&["schema"]);
+    if flag(a, "lossless") {
+        v.push("--lossless".into());
+    }
+    for key in ["pack", "layout"] {
+        if let Some(t) = opt_s(a, key) {
+            v.push(format!("--{key}={t}"));
+        }
+    }
+    v.extend(["--".into(), req_s(a, "format")?.to_owned()]);
+    finish(&c.cli(&v), &[OK])
+}
+
+fn file_validate(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let mut v = argv(&["validate"]);
+    if flag(a, "lossless") {
+        v.push("--lossless".into());
+    }
+    for key in ["pack", "format"] {
+        if let Some(t) = opt_s(a, key) {
+            v.push(format!("--{key}={t}"));
+        }
+    }
+    v.extend(["--".into(), req_s(a, "path")?.to_owned()]);
+    finish(&c.cli(&v), &[OK, FAILED])
+}
 
 fn file_detect(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&detect_argv(req_s(a, "path")?)), &[OK])
@@ -1250,6 +1351,48 @@ fn radio_read(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     finish(&c.cli(&read_argv(a, output)?), &[OK])
 }
 
+/// A whole-number argument of a call (a JSON integer from 0 to `u32::MAX`), or the tool error of any other value.
+/// A missing optional one is `None`.
+fn u32_arg(a: &Args, k: &str) -> Result<Option<u32>, String> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| format!("{k}: {v} is not a whole number from 0 to {}", u32::MAX)),
+    }
+}
+
+/// The words of a side read after the subcommand name: `--radio`, `--model`, `--port`.
+fn side_read_argv(name: &str, a: &Args) -> Result<Vec<String>, String> {
+    let mut v = argv(&[name]);
+    v.push(format!("--radio={}", req_s(a, "radio")?));
+    v.push(format!("--model={}", req_s(a, "model")?));
+    if let Some(port) = opt_s(a, "port") {
+        v.push(format!("--port={port}"));
+    }
+    Ok(v)
+}
+
+fn radio_read_diagnostic(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let region = u32_arg(a, "region")?.ok_or("missing argument `region`")?;
+    let mut v = side_read_argv("read-diagnostic", a)?;
+    v.push(format!("--region={region}"));
+    finish(&c.cli(&v), &[OK])
+}
+
+fn radio_read_record(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let id = u32_arg(a, "id")?.ok_or("missing argument `id`")?;
+    let sub = u32_arg(a, "sub")?;
+    let mut v = side_read_argv("read-record", a)?;
+    v.push(format!("--id={id}"));
+    if let Some(sub) = sub {
+        v.push(format!("--sub={sub}"));
+    }
+    finish(&c.cli(&v), &[OK])
+}
+
 // ---- the server ------------------------------------------------------------------------------------------------------
 
 /// One tool call, sent from the protocol thread to the calling thread.
@@ -1458,7 +1601,7 @@ fn instructions(product: &Product, write: bool) -> String {
         "This server has the write tier: radio_write_plan is a dry run that returns a single-use plan token, and \
          radio_write needs that token; a live write takes a full backup read into the server's backup folder first."
     } else {
-        "This server is read-only: it has file tools, radio_list_ports, radio_identify and radio_read, and no tool that writes to a radio."
+        "This server is read-only: it has file tools, radio_list_ports, radio_identify, radio_read, radio_read_diagnostic and radio_read_record, and no tool that writes to a radio."
     };
     format!(
         "{} {}: files of the product's radios and the radios themselves. {tier} Tools that change a document \

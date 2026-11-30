@@ -26,7 +26,7 @@ def test_every_file_is_under_conformance_toypacket(files):
                                                       'toypacket/driver/', 'toypacket/request_write/',
                                                           'toypacket/diagnostic/', 'toypacket/record/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
-                                                      'toypacket/ui_e2e/'))
+                                                      'toypacket/ui_e2e/', 'toypacket/schema/'))
                          for p in files)
 
 

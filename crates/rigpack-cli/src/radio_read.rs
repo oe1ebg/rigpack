@@ -1,0 +1,158 @@
+//! The `read-diagnostic` and `read-record` subcommands (schema 0.3.20, P40 and P46): side reads on the read path of
+//! one radio. Both go through the public driver, with the port rule of `read` ([`resolve_port`]): without `--port`
+//! the one programming port of the radio's own pack is used, with none or several the run is refused.
+//!
+//! * `read-diagnostic` saves the region blob in the backup folder (`--backup-dir` or the product's default folder,
+//!   which must accept files) and never as an image backup.
+//! * `read-record` saves nothing and needs no backup folder.
+
+use rigpack_io::report::{diagnostic_json, record_json};
+use rigpack_io::DriverOptions;
+
+use crate::backup_dir;
+use crate::radio::{driver_failed, openers, pick, resolve_port, RadioIo, Watch};
+use crate::util::line;
+use crate::{Call, RadioEntry, NOT_IMPLEMENTED, REFUSED};
+
+type Result<T> = std::result::Result<T, u8>;
+
+/// The value of a numeric option as a `u32`: a missing value is `None`; anything that is not one is a usage error,
+/// before any port is opened.
+fn number(call: &mut Call, name: &str) -> Result<Option<u32>> {
+    let Some(text) = call.values.one(name) else {
+        return Ok(None);
+    };
+    text.parse::<u32>().map(Some).map_err(|_| {
+        line(
+            call.err,
+            &format!(
+                "--{name}: {text:?} is not a whole number from 0 to {}",
+                u32::MAX
+            ),
+        );
+        NOT_IMPLEMENTED
+    })
+}
+
+fn required(call: &mut Call, name: &str) -> Result<u32> {
+    number(call, name)?.ok_or_else(|| {
+        line(call.err, &format!("--{name} is required"));
+        NOT_IMPLEMENTED
+    })
+}
+
+/// `read-diagnostic`.
+pub(crate) fn read_diagnostic(
+    call: &mut Call,
+    io: &mut RadioIo,
+    name: &str,
+    radios: &[RadioEntry],
+) -> u8 {
+    match diagnostic_run(call, io, name, radios) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn diagnostic_run(
+    call: &mut Call,
+    io: &mut RadioIo,
+    name: &str,
+    radios: &[RadioEntry],
+) -> Result<u8> {
+    let v = call.values;
+    let region = required(call, "region")?;
+    let entry = pick(call, radios, v.one("radio"), None)?;
+    let model = v.one("model").unwrap_or_default();
+    let Some(expected) = entry.expected(model) else {
+        line(
+            call.err,
+            &format!("{}: unknown model code {model:?}", entry.id()),
+        );
+        return Err(NOT_IMPLEMENTED);
+    };
+    let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
+    let dir = backup_dir::prepare(io, name, v.one("backup-dir")).map_err(|m| {
+        line(call.err, &format!("refused: {m}"));
+        REFUSED
+    })?;
+    let watch = Watch::new(io, None, None);
+    let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
+    let options = DriverOptions {
+        backup_dir: Some(dir),
+        ..DriverOptions::default()
+    };
+    let result = opened.read_diagnostic(entry, options, &expected, region, &mut *io.clock);
+    watch.finish(call.err);
+    let blob = match result {
+        Ok(b) => b,
+        Err(e) => return Ok(driver_failed(call, &e)),
+    };
+    if call.json {
+        line(call.out, &diagnostic_json(&blob).to_string());
+    } else {
+        line(
+            call.out,
+            &format!(
+                "read diagnostic region {} of model {}: {} bytes into {}; sha256 {}",
+                blob.region,
+                blob.identity.model,
+                blob.data.len(),
+                blob.file.display(),
+                blob.sha256
+            ),
+        );
+    }
+    Ok(crate::OK)
+}
+
+/// `read-record`.
+pub(crate) fn read_record(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> u8 {
+    match record_run(call, io, radios) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn record_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Result<u8> {
+    let v = call.values;
+    let id = required(call, "id")?;
+    let sub = number(call, "sub")?.unwrap_or(0);
+    let entry = pick(call, radios, v.one("radio"), None)?;
+    let model = v.one("model").unwrap_or_default();
+    let Some(expected) = entry.expected(model) else {
+        line(
+            call.err,
+            &format!("{}: unknown model code {model:?}", entry.id()),
+        );
+        return Err(NOT_IMPLEMENTED);
+    };
+    let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
+    let watch = Watch::new(io, None, None);
+    let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
+    let result = opened.read_record(entry, &expected, id, sub, &mut *io.clock);
+    watch.finish(call.err);
+    let record = match result {
+        Ok(r) => r,
+        Err(e) => return Ok(driver_failed(call, &e)),
+    };
+    if call.json {
+        line(call.out, &record_json(&record).to_string());
+    } else {
+        line(
+            call.out,
+            &format!(
+                "read record {} sub {} of model {}: {} bytes; sha256 {}; hex {}",
+                record.id,
+                record.sub,
+                record.identity.model,
+                record.data.len(),
+                record.sha256,
+                record
+                    .data
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ),
+        );
+    }
+    Ok(crate::OK)
+}

@@ -14,7 +14,7 @@ PY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGE = PY / "python" / "rigpack_testkit"
 RIGPACK_PY_SRC = ROOT / "crates" / "rigpack-py" / "src"
 TESTKIT_SRC = PY / "src"
-RADIO = {"ports", "read", "write", "restore", "identify"}
+RADIO = {"ports", "read", "read_diagnostic", "read_record", "write", "restore", "identify"}
 LOOKUP = {"dict_lookup", "dict_search", "spec_version", "command_describe", "classify_ports", "link_settings", "channel_lists"}
 
 
@@ -70,7 +70,7 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
-    assert len(available()) == 23
+    assert len(available()) == 25
     assert planned() == set()
     assert with_shells_key() == set()
     for name in available():
@@ -148,6 +148,23 @@ def test_read_and_write_have_the_listed_parameters():
     ]
 
 
+def test_read_diagnostic_and_read_record_have_the_cli_parameters():
+    assert native_signature(pkg.read_diagnostic) == [
+        ("radio", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("model", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("region", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("port", "KEYWORD_ONLY", None),
+        ("backup_dir", "KEYWORD_ONLY", None),
+    ]
+    assert native_signature(pkg.read_record) == [
+        ("radio", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("model", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("id", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("sub", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty),
+        ("port", "KEYWORD_ONLY", None),
+    ]
+
+
 def test_confirm_variant_is_keyword_only_and_false_by_default():
     sig = {n: (k, d) for n, k, d in native_signature(pkg.write)}
     assert sig["confirm_variant"] == ("KEYWORD_ONLY", False)
@@ -219,7 +236,7 @@ def test_the_binding_sources_load_nothing_at_run_time():
             # no public function takes a spec, a pack or an allowlist; the lookup functions take a pack *id* that
             # only selects among the compiled packs (ADR 0031)
             for m in re.finditer(r"pub fn (\w+)(?:<[^>]*>)?\(([^)]*)\)", code, re.S):
-                if m.group(1) in LOOKUP:
+                if m.group(1) in LOOKUP | {"document_schema", "validate_document"}:
                     continue
                 for param in re.findall(r"\b(\w+)\s*:", m.group(2)):
                     assert param not in {"spec", "pack", "allowlist", "read_allowlist", "write_set", "gate", "dictionary"}, (path, param)
@@ -235,8 +252,10 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--host-name", "--adapter-address", "--set"}
-    assert set(re.findall(r'"(ports|read|write|restore|identify)"\.into\(\)', radio)) == {"ports", "read", "write", "restore", "identify"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--host-name", "--adapter-address", "--set", "--region", "--id", "--sub"}
+    assert set(re.findall(r'"(ports|read|read-diagnostic|read-record|write|restore|identify)"\.into\(\)', radio)) == {
+        "ports", "read", "read-diagnostic", "read-record", "write", "restore", "identify"
+    }
 
 
 def test_every_fake_item_is_behind_the_feature_and_no_feature_is_on_by_default():

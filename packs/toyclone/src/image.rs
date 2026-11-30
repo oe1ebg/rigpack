@@ -4,6 +4,7 @@
 
 use serde_json::{Map, Value};
 
+use rigpack_codec::doc_schema::{self, SchemaCtx};
 use rigpack_codec::format::copies::{authoritative_bytes, derived_fields, only_derived};
 use rigpack_codec::format::walker::{
     apply_unknown_hex, segment, stored_index, unknown_entry_for, At, Codec, EncodeOptions,
@@ -27,6 +28,22 @@ fn section(record: &str) -> &'static str {
         "tc.lk_trailer" => "trailer",
         _ => "channels",
     }
+}
+
+/// The document section a record belongs to in the schema: the same as [`section`], and the records of the banner.
+fn schema_section(record: &str) -> String {
+    match record {
+        "tc.banner" | "tc.banner_values" => "banner".to_owned(),
+        _ => section(record).to_owned(),
+    }
+}
+
+/// The document schema of `format` in `layout`: the sections of its regions (and of the format it embeds), named by
+/// this pack's sections, and the attribute tables of the format. Every fact comes from the dictionaries.
+pub fn document_schema(ctx: &SchemaCtx, format: &str, layout: &str) -> Result<serde_json::Value> {
+    let mut sections = doc_schema::region_sections(ctx, format, layout, &schema_section)?;
+    doc_schema::attribute_sections(ctx, format, &mut sections);
+    doc_schema::document(ctx, format, layout, sections, Vec::new())
 }
 
 /// What decoding a part of a file produced.

@@ -22,7 +22,7 @@ use crate::common::{
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 22] = [
+const READ_ONLY: [&str; 26] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -30,6 +30,8 @@ const READ_ONLY: [&str; 22] = [
     "file_import",
     "file_diff",
     "file_dump",
+    "file_schema",
+    "file_validate",
     "convert",
     "lookup_key",
     "lookup_search",
@@ -45,6 +47,8 @@ const READ_ONLY: [&str; 22] = [
     "radio_list_ports",
     "radio_identify",
     "radio_read",
+    "radio_read_diagnostic",
+    "radio_read_record",
 ];
 
 // ---- the session driver ------------------------------------------------------------------------------------------------
@@ -261,6 +265,44 @@ fn without(v: &Value, keys: &[&str]) -> Value {
 }
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
+
+/// ADR 0033 WP6: `file_schema` and `file_validate` over a toy fixture's export and an invalid case, against the results schema.
+#[test]
+fn file_schema_and_file_validate_answer_like_the_commands() {
+    let work = Dir::new("mcp-schema");
+    let image = s(&files("toyclone", &["tcimg"])[0].1);
+    let doc = work.path("export.json");
+    assert_eq!(cli(&["export", &image, "-o", &doc]).code, 0);
+    let case = conformance("toyclone/schema/wrong_type.json");
+    let case_doc = work.path("case.json");
+    let c: Value = serde_json::from_slice(&std::fs::read(&case).unwrap()).unwrap();
+    std::fs::write(&case_doc, serde_json::to_vec(&c["document"]).unwrap()).unwrap();
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let v = c.ok(
+            "file_schema",
+            json!({"format": "tc_image", "lossless": true}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_schema"), &v, "schema");
+        assert_eq!(
+            v,
+            cli(&["schema", "tc_image", "--lossless"]).json_lines_pretty()
+        );
+        let v = c.ok("file_validate", json!({"path": doc}));
+        assert_result(MCP_SCHEMA, Some("file_validate"), &v, "validate");
+        assert_eq!(v["valid"], true);
+        let v = c.ok(
+            "file_validate",
+            json!({"path": case_doc, "format": "tc_image"}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_validate"), &v, "invalid");
+        assert_eq!(v["valid"], false);
+        assert_eq!(v["violations"][0]["path"], "/settings/squelch");
+        c.err("file_schema", json!({"format": "no_such_format"}));
+        c.err("file_validate", json!({"path": "/nonexistent/doc.json"}));
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
 
 #[test]
 fn lists_the_tools_per_flag_set() {
@@ -651,6 +693,85 @@ fn radio_list_ports_and_radio_read_go_through_the_cli_on_the_fakes() {
         .sent()
         .iter()
         .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+}
+
+fn packet_session(rel: &str) -> rigpack_io::Transcript {
+    let text = std::fs::read(conformance(rel)).unwrap();
+    rigpack_io::Transcript::from_json(&serde_json::from_slice(&text).unwrap()).unwrap()
+}
+
+#[test]
+fn radio_read_diagnostic_and_radio_read_record_go_through_the_cli_on_the_fakes() {
+    let tp_model =
+        tp_identity(&std::fs::read(conformance("toypacket/proto/radio_normal.tpimg")).unwrap())
+            .unwrap()
+            .model;
+    for flags in [vec![], vec!["--allow-write"]] {
+        let rig = Rig::new(
+            vec![],
+            vec![packet_session("toypacket/record/record_2_1/01-record.json")],
+        );
+        let m = tp_model.clone();
+        let flags_text = format!("{flags:?}");
+        let e = session(&rig, &flags, move |c| {
+            let names = c.names();
+            for n in ["radio_read_diagnostic", "radio_read_record"] {
+                assert!(names.iter().any(|x| x == n), "{n}");
+            }
+            // a bad value is a tool error and nothing is opened
+            let t = c.err(
+                "radio_read_diagnostic",
+                json!({"radio": "toypacket", "model": m, "region": -1}),
+            );
+            assert!(t.contains("region"), "{t}");
+            let t = c.err(
+                "radio_read_record",
+                json!({"radio": "toypacket", "model": m, "id": "x"}),
+            );
+            assert!(t.contains("id"), "{t}");
+            assert_eq!(c.opened(), 0);
+            let v = c.ok(
+                "radio_read_record",
+                json!({"radio": "toypacket", "model": m, "id": 2, "sub": 1}),
+            );
+            assert_result(MCP_SCHEMA, Some("radio_read_record"), &v, "record");
+            assert_eq!(v["hex"], "4600650072006e007a006f006e00650001030108");
+            assert_eq!((v["id"].as_u64(), v["sub"].as_u64()), (Some(2), Some(1)));
+        });
+        assert_eq!(e.code, 0, "{flags_text}: {}", e.err);
+        assert!(rig
+            .sent()
+            .iter()
+            .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+    }
+    // the diagnostic read saves its blob in the product's default backup folder of the rig
+    let rig = Rig::new(
+        vec![],
+        vec![packet_session(
+            "toypacket/diagnostic/region_1/01-diagnostic.json",
+        )],
+    );
+    let default = rig.default_backups();
+    let m = tp_model;
+    let e = session(&rig, &[], move |c| {
+        let v = c.ok(
+            "radio_read_diagnostic",
+            json!({"radio": "toypacket", "model": m, "region": 1}),
+        );
+        assert_result(MCP_SCHEMA, Some("radio_read_diagnostic"), &v, "diagnostic");
+        assert_eq!(v["region"], 1);
+        v["file"].as_str().unwrap().to_owned()
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(
+        std::path::Path::new(&e.value).starts_with(&default),
+        "{}",
+        e.value
+    );
+    assert_eq!(
+        std::fs::read(&e.value).unwrap(),
+        std::fs::read(conformance("toypacket/diagnostic/region_1.bin")).unwrap()
+    );
 }
 
 #[test]

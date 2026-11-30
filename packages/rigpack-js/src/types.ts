@@ -9,6 +9,7 @@ export type { InfoOutput as Info } from './generated/info.js';
 export type { BuildResult } from './generated/build_result.js';
 export type { ConvertResult } from './generated/convert.js';
 export type { DiffOutput as DiffReport } from './generated/diff.js';
+export type { DocumentValidation } from './generated/document_validation.js';
 export type { DumpOutput, RegionDump } from './generated/dump.js';
 export type {
   AppliedEffect,

@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use rigpack_codec::attributes;
+use rigpack_codec::doc_schema::SchemaCtx;
 use rigpack_codec::dump::View;
 use rigpack_codec::format::{apply_copies, Format};
 use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
@@ -59,6 +60,10 @@ impl TcNotes {
 impl Format for TcNotes {
     fn key(&self) -> &'static str {
         NOTES
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
     }
 
     fn detect(&self, bytes: &[u8]) -> Option<Detected> {

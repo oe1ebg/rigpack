@@ -141,7 +141,7 @@ fn run(b: &Bench, name: &str, file: &[u8]) -> Result<RestoreReport, RestoreError
 
 fn done_of(r: RestoreReport) -> crate::report::RestoreDone {
     match r {
-        RestoreReport::Done(d) => d,
+        RestoreReport::Done(d) => *d,
         other => panic!("{other:?}"),
     }
 }

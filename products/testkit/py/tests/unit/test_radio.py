@@ -22,7 +22,9 @@ def image(tmp_path):
 
 
 def test_the_fake_module_is_built_for_the_tests():
-    assert {n for n in dir(fake) if not n.startswith("_")} == {"ports", "read", "write", "restore", "identify"}
+    assert {n for n in dir(fake) if not n.startswith("_")} == {
+        "ports", "read", "read_diagnostic", "read_record", "write", "restore", "identify"
+    }
 
 
 def test_fake_ports_lists_names_unclassified_and_opens_nothing():
@@ -205,3 +207,46 @@ def test_restore_has_the_listed_parameters_and_a_live_restore_needs_a_port(image
     assert e.value.opens == 0 and e.value.sent == []
     with pytest.raises(rk.RequestError):
         fake.restore(str(image), items={"squelch": object()})
+
+
+def test_a_diagnostic_or_record_read_of_an_unknown_radio_or_model_is_a_request_error(tmp_path):
+    for call in (
+        lambda: fake.read_diagnostic("no-such-radio", "TC1A", 1, backup_dir=str(tmp_path)),
+        lambda: fake.read_diagnostic("toyclone", "NO-SUCH-MODEL", 1, port="p", backup_dir=str(tmp_path)),
+        lambda: fake.read_record("no-such-radio", "TC1A", 1, 0),
+        lambda: fake.read_record("toyclone", "NO-SUCH-MODEL", 1, 0, port="p"),
+        lambda: rk.read_diagnostic("no-such-radio", "TC1A", 1, backup_dir=tmp_path),
+        lambda: rk.read_record("no-such-radio", "TC1A", 1, 0),
+    ):
+        with pytest.raises(rk.RequestError):
+            call()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_serial_diagnostic_or_record_read_without_a_port_is_refused_before_any_open(tmp_path):
+    # a port is never invented: toyclone's own programming port is the only one `read` may pick, and the fake lists none
+    for call in (
+        lambda: fake.read_diagnostic("toyclone", "TC1A", 1, backup_dir=str(tmp_path)),
+        lambda: fake.read_record("toyclone", "TC1A", 1, 0),
+    ):
+        with pytest.raises(rk.RigpackError) as e:
+            call()
+        assert e.value.opens == 0 and e.value.sent == []
+
+
+def test_the_diagnostic_and_record_reads_need_their_selectors():
+    for fn in (rk.read_diagnostic, fake.read_diagnostic):
+        with pytest.raises(TypeError):
+            fn("toypacket", "TP1A")
+    for fn in (rk.read_record, fake.read_record):
+        with pytest.raises(TypeError):
+            fn("toypacket", "TP1A", 1)
+    with pytest.raises((TypeError, OverflowError)):
+        rk.read_record("toypacket", "TP1A", -1, 0)
+
+
+def test_a_prepared_read_mode_is_accepted_by_the_signature_and_an_unknown_one_is_not(tmp_path):
+    out = tmp_path / "out"
+    with pytest.raises(rk.RequestError):
+        fake.read("toyclone", "TC1A", out=str(out), port="p", mode="prepared-ish")
+    assert not out.exists()

@@ -10,7 +10,7 @@ use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
     capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
-    radio_restore, radio_write, Call, Extension, Product, NOT_IMPLEMENTED,
+    radio_read, radio_restore, radio_write, schema_cmd, Call, Extension, Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -181,6 +181,41 @@ static DESCRIBE: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static SCHEMA: CommandSpec = CommandSpec {
+    name: "schema",
+    help: "Print the generated JSON Schema of the documents a format exports",
+    args: &[
+        ArgSpec::positional("format", ValueType::Text, "The format key"),
+        ArgSpec::flag(
+            "lossless",
+            "The schema of a lossless export (default plain)",
+        ),
+        ArgSpec::option("pack", ValueType::Text, "The pack that owns the format"),
+        ArgSpec::option("layout", ValueType::Text, "The exact schema of one layout"),
+    ],
+    rest: false,
+};
+
+static VALIDATE: CommandSpec = CommandSpec {
+    name: "validate",
+    help: "Check a JSON or YAML document against the generated schema of its format",
+    args: &[
+        ArgSpec::positional("file", FILE, "A JSON or YAML document"),
+        ArgSpec::flag("lossless", "Validate as a lossless export (default plain)"),
+        ArgSpec::option(
+            "pack",
+            ValueType::Text,
+            "The pack (default: the document's)",
+        ),
+        ArgSpec::option(
+            "format",
+            ValueType::Text,
+            "The format key (default: source.format)",
+        ),
+    ],
+    rest: false,
+};
+
 static VERSION: CommandSpec = CommandSpec {
     name: "version",
     help: "Show the versions of the kit, its schemas and the packs",
@@ -301,6 +336,60 @@ static READ: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static READ_DIAGNOSTIC: CommandSpec = CommandSpec {
+    name: "read-diagnostic",
+    help: "Read a numbered diagnostic region of the radio and save the blob in the backup folder",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::option(
+            "region",
+            ValueType::Text,
+            "The diagnostic region number (a whole number from 0)",
+        )
+        .required(),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "Save the blob here (default: the product's backup folder in the user's data folder)",
+        ),
+    ],
+    rest: false,
+};
+
+static READ_RECORD: CommandSpec = CommandSpec {
+    name: "read-record",
+    help: "Read one binary record of the radio by id and sub-selector (nothing is saved)",
+    args: &[
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::option(
+            "id",
+            ValueType::Text,
+            "The record id (a whole number from 0)",
+        )
+        .required(),
+        ArgSpec::option(
+            "sub",
+            ValueType::Text,
+            "The sub-selector (a whole number from 0, default 0)",
+        ),
+    ],
+    rest: false,
+};
+
 static WRITE: CommandSpec = CommandSpec {
     name: "write",
     help: "Write a file to the radio (a dry run unless --live)",
@@ -413,9 +502,32 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 22] = [
-    &DETECT, &CHECK, &INFO, &DUMP, &DIFF, &EXPORT, &IMPORT, &CONVERT, &LOOKUP, &SEARCH, &DESCRIBE,
-    &VERSION, &LINK, &CHANNELS, &SETTINGS, &PORTS, &IDENTIFY, &READ, &WRITE, &RESTORE, &CAPTURE,
+static BUILTINS: [&CommandSpec; 26] = [
+    &DETECT,
+    &CHECK,
+    &INFO,
+    &DUMP,
+    &DIFF,
+    &EXPORT,
+    &IMPORT,
+    &CONVERT,
+    &SCHEMA,
+    &VALIDATE,
+    &LOOKUP,
+    &SEARCH,
+    &DESCRIBE,
+    &VERSION,
+    &LINK,
+    &CHANNELS,
+    &SETTINGS,
+    &PORTS,
+    &IDENTIFY,
+    &READ,
+    &READ_DIAGNOSTIC,
+    &READ_RECORD,
+    &WRITE,
+    &RESTORE,
+    &CAPTURE,
     &MCP,
 ];
 
@@ -529,6 +641,8 @@ pub(crate) fn run(
         "diff" => inspect::diff(&mut call),
         "export" => export_cmd::export(&mut call),
         "import" => import_cmd::import(&mut call),
+        "schema" => schema_cmd::schema(&mut call),
+        "validate" => schema_cmd::validate(&mut call),
         "lookup" => lookup_cmd::lookup_key(&mut call, product),
         "search" => lookup_cmd::search(&mut call, product),
         "describe" => lookup_cmd::describe(&mut call, product),
@@ -539,6 +653,10 @@ pub(crate) fn run(
         "ports" => radio::ports(&mut call, io),
         "identify" => radio::identify(&mut call, io, product.radios),
         "read" => radio::read(&mut call, io, product.name, product.radios),
+        "read-diagnostic" => {
+            radio_read::read_diagnostic(&mut call, io, product.name, product.radios)
+        }
+        "read-record" => radio_read::read_record(&mut call, io, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "restore" => radio_restore::restore(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),

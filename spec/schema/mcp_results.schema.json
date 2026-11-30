@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
   "title": "The results of the MCP tools",
-  "x-schema-version": "0.1.7",
+  "x-schema-version": "0.1.8",
   "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, doc, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
   "$defs": {
     "error_result": {
@@ -529,7 +529,12 @@
                 "type": "string"
               },
               "class": {
-                "enum": ["programming", "candidate", "excluded", "unclassified"]
+                "enum": [
+                  "programming",
+                  "candidate",
+                  "excluded",
+                  "unclassified"
+                ]
               },
               "offered": {
                 "type": "boolean"
@@ -892,6 +897,18 @@
       "description": "The result of the tool `doc_settings_set`: the CLI's `--json` result of the same call.",
       "$ref": "cli_results.schema.json#/$defs/settings_set",
       "x-group": "doc",
+      "x-tier": "read-only"
+    },
+    "file_schema": {
+      "description": "The result of the tool `file_schema`: the CLI's `schema` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/schema",
+      "x-group": "files",
+      "x-tier": "read-only"
+    },
+    "file_validate": {
+      "description": "The result of the tool `file_validate`: the CLI's `validate` result of the same call.",
+      "$ref": "cli_results.schema.json#/$defs/validate",
+      "x-group": "files",
       "x-tier": "read-only"
     }
   }

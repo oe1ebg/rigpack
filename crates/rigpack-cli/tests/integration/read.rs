@@ -172,3 +172,369 @@ fn an_unknown_region_lists_the_real_keys() {
     let keys = region_keys(&p);
     assert!(keys.iter().any(|k| k.contains('.')), "{keys:?}");
 }
+
+// ---- the side reads and the prepared read ------------------------------------------------------------------------
+
+mod side_reads {
+    use rigpack_io::Transcript;
+    use rigpack_pack_toypacket::driver::identity as tp_identity;
+    use rigpack_proto::GatePath;
+    use rigpack_spec::schema::validate_def;
+    use serde_json::Value;
+
+    use crate::common::{conformance, programming_port, transcripts, Dir, Out, Rig};
+
+    const TP_RADIO: &str = "toypacket/proto/radio_normal.tpimg";
+
+    fn machine_schema(def: &str, v: &Value) {
+        validate_def("machine_results.schema.json", def, v, def).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn session(rel: &str) -> Transcript {
+        let text = std::fs::read(conformance(rel)).unwrap();
+        Transcript::from_json(&serde_json::from_slice(&text).unwrap()).unwrap()
+    }
+
+    fn model() -> String {
+        tp_identity(&std::fs::read(conformance(TP_RADIO)).unwrap())
+            .unwrap()
+            .model
+    }
+
+    fn one(o: &Out) -> Value {
+        let lines = o.json_lines();
+        assert_eq!(lines.len(), 1, "{}", o.out);
+        lines.into_iter().next().unwrap()
+    }
+
+    fn diag_rig(scenario: &str) -> Rig {
+        Rig::new(
+            vec![],
+            vec![session(&format!(
+                "toypacket/diagnostic/{scenario}/01-diagnostic.json"
+            ))],
+        )
+    }
+
+    fn record_rig(scenario: &str) -> Rig {
+        Rig::new(
+            vec![],
+            vec![session(&format!(
+                "toypacket/record/{scenario}/01-record.json"
+            ))],
+        )
+    }
+
+    #[test]
+    fn read_diagnostic_saves_the_blob_and_prints_a_valid_result() {
+        let rig = diag_rig("region_1");
+        let d = Dir::new("diag-ok");
+        let m = model();
+        let o = rig.run(&[
+            "read-diagnostic",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--region",
+            "1",
+            "--backup-dir",
+            &d.path("bk"),
+        ]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        let j = one(&o);
+        machine_schema("diagnostic", &j);
+        assert_eq!(
+            (j["kind"].as_str(), j["region"].as_u64()),
+            (Some("diagnostic"), Some(1))
+        );
+        let want = std::fs::read(conformance("toypacket/diagnostic/region_1.bin")).unwrap();
+        assert_eq!(j["bytes"], want.len());
+        let file = j["file"].as_str().unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), want);
+        assert!(std::path::Path::new(j["sidecar"].as_str().unwrap()).exists());
+        assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+        assert!(rig.asked.borrow().is_empty());
+        assert_eq!(rig.packet.borrow().attempts(), 1);
+    }
+
+    #[test]
+    fn read_diagnostic_text_names_the_region_and_the_blob() {
+        let rig = diag_rig("region_2");
+        let d = Dir::new("diag-text");
+        let m = model();
+        let o = rig.run(&[
+            "read-diagnostic",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--region",
+            "2",
+            "--backup-dir",
+            &d.path("bk"),
+        ]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert!(
+            o.out.contains("region 2") && o.out.contains("40 bytes"),
+            "{}",
+            o.out
+        );
+    }
+
+    #[test]
+    fn read_diagnostic_of_an_undeclared_region_fails_before_anything_opens() {
+        let rig = diag_rig("undeclared_region");
+        let d = Dir::new("diag-undeclared");
+        let m = model();
+        let o = rig.run(&[
+            "read-diagnostic",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--region",
+            "9",
+            "--backup-dir",
+            &d.path("bk"),
+        ]);
+        assert_eq!(o.code, 1, "{}", o.err);
+        assert_eq!(one(&o)["code"], "read-not-declared");
+        assert_eq!(rig.opens(), 0);
+    }
+
+    #[test]
+    fn read_diagnostic_without_a_usable_backup_folder_is_refused_before_any_open() {
+        let rig = diag_rig("region_1");
+        let d = Dir::new("diag-badbk");
+        std::fs::write(d.0.join("file"), b"x").unwrap();
+        let m = model();
+        let o = rig.run(&[
+            "read-diagnostic",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--region",
+            "1",
+            "--backup-dir",
+            &d.path("file"),
+        ]);
+        assert_eq!(o.code, 4, "{}", o.err);
+        assert_eq!(rig.opens(), 0);
+    }
+
+    #[test]
+    fn read_record_prints_the_bytes_and_saves_nothing() {
+        for (scenario, id, sub, hex) in [
+            ("record_1_0", "1", None, "36ce060048006f006d00650001021e00"),
+            (
+                "record_2_1",
+                "2",
+                Some("1"),
+                "4600650072006e007a006f006e00650001030108",
+            ),
+        ] {
+            let rig = record_rig(scenario);
+            let m = model();
+            let mut args = vec![
+                "read-record",
+                "--json",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--id",
+                id,
+            ];
+            if let Some(s) = sub {
+                args.extend(["--sub", s]);
+            }
+            let o = rig.run(&args);
+            assert_eq!(o.code, 0, "{scenario}: {}", o.err);
+            let j = one(&o);
+            machine_schema("record", &j);
+            assert_eq!(j["hex"], hex, "{scenario}");
+            assert_eq!(j["id"], id.parse::<u64>().unwrap());
+            assert_eq!(j["sub"], sub.map_or(0, |s| s.parse::<u64>().unwrap()));
+            assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+            assert!(
+                !rig.default_backups().exists(),
+                "{scenario}: no backup folder"
+            );
+            let t = rig.run(&[
+                "read-record",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--id",
+                id,
+            ]);
+            assert_ne!(t.code, 2, "{scenario}: {}", t.err);
+        }
+    }
+
+    #[test]
+    fn read_record_text_has_the_hex() {
+        let rig = record_rig("record_1_0");
+        let m = model();
+        let o = rig.run(&[
+            "read-record",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--id",
+            "1",
+        ]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert!(
+            o.out.contains("36ce060048006f006d00650001021e00"),
+            "{}",
+            o.out
+        );
+    }
+
+    #[test]
+    fn read_record_of_an_undeclared_id_fails_before_anything_opens() {
+        let rig = record_rig("undeclared_id");
+        let m = model();
+        let o = rig.run(&[
+            "read-record",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--id",
+            "9",
+        ]);
+        assert_eq!(o.code, 1, "{}", o.err);
+        assert_eq!(one(&o)["code"], "read-not-declared");
+        assert_eq!(rig.opens(), 0);
+    }
+
+    #[test]
+    fn a_bad_region_id_or_sub_is_a_usage_error_before_anything_is_opened() {
+        let rig = Rig::none();
+        let m = model();
+        let d = Dir::new("side-bad");
+        for bad in ["abc", "-1", "1.5", "4294967296", ""] {
+            let o = rig.run(&[
+                "read-diagnostic",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--region",
+                bad,
+                "--backup-dir",
+                &d.path("bk"),
+            ]);
+            assert_eq!(o.code, 2, "region {bad:?}: {}", o.err);
+            let o = rig.run(&[
+                "read-record",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--id",
+                bad,
+            ]);
+            assert_eq!(o.code, 2, "id {bad:?}: {}", o.err);
+            let o = rig.run(&[
+                "read-record",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--id",
+                "1",
+                "--sub",
+                bad,
+            ]);
+            assert_eq!(o.code, 2, "sub {bad:?}: {}", o.err);
+        }
+        assert_eq!(rig.opens(), 0);
+        assert!(!d.has("bk"));
+    }
+
+    #[test]
+    fn the_side_reads_pick_the_one_programming_port_and_refuse_with_none() {
+        // toyclone declares neither side read: the run reaches the driver, which refuses before opening a line
+        let mut rig = Rig::new(transcripts("toyclone", "identify"), vec![]);
+        rig.ports = vec![programming_port("/dev/pick")];
+        let d = Dir::new("side-port");
+        let o = rig.run(&[
+            "read-record",
+            "--json",
+            "--radio",
+            "toyclone",
+            "--model",
+            "TC1A",
+            "--id",
+            "1",
+        ]);
+        assert_eq!(rig.asked.borrow().as_slice(), ["/dev/pick"]);
+        assert!(o.err.contains("/dev/pick"), "{}", o.err);
+        assert_eq!(one(&o)["code"], "read-not-declared");
+        let o = rig.run(&[
+            "read-diagnostic",
+            "--radio",
+            "toyclone",
+            "--model",
+            "TC1A",
+            "--region",
+            "1",
+            "--backup-dir",
+            &d.path("bk"),
+        ]);
+        assert_eq!(o.code, 1, "{}", o.err);
+        // none: refused with exit 2 and nothing is opened
+        let none = Rig::none();
+        let o = none.run(&[
+            "read-record",
+            "--radio",
+            "toyclone",
+            "--model",
+            "TC1A",
+            "--id",
+            "1",
+        ]);
+        assert_eq!(o.code, 2, "{}", o.err);
+        assert!(o.err.contains("--port"), "{}", o.err);
+        assert_eq!(none.opens(), 0);
+    }
+
+    #[test]
+    fn a_prepared_read_takes_the_size_from_the_prepare_answer() {
+        let rig = Rig::new(vec![session("toyclone/prepared/success.json")], vec![]);
+        let d = Dir::new("read-prepared");
+        let o = rig.run(&[
+            "read",
+            "--json",
+            "--port",
+            "/dev/fake",
+            "--radio",
+            "toyclone",
+            "--model",
+            "TC1A",
+            "--mode",
+            "prepared",
+            "-o",
+            &d.path("img"),
+            "--backup-dir",
+            &d.path("bk"),
+        ]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        machine_schema("read", &one(&o));
+        assert_eq!(
+            d.get("img"),
+            std::fs::read(conformance("toyclone/files/image_a_basic.tcimg")).unwrap()
+        );
+        assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+    }
+}

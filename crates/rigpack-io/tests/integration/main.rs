@@ -24,6 +24,7 @@
 
 mod capture_import;
 mod core;
+mod diagnostic_read;
 #[path = "../../src/tests/doubles.rs"]
 mod doubles;
 mod driver;
@@ -33,10 +34,12 @@ mod harness;
 mod identify;
 mod live_set;
 mod packet_driver;
+mod prepared_read;
 mod purge;
 mod radio_started;
 mod rate;
 mod read;
+mod record_read;
 mod request_write;
 mod restore;
 mod timing;

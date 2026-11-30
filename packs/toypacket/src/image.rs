@@ -7,7 +7,9 @@
 //! Every fact (record layouts, table names, table ids) comes from the spec (`fields.json`, `enums.json`); this code
 //! only says which section of the document a table goes to.
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
+
+use rigpack_codec::doc_schema::{self, SchemaCtx};
 
 use rigpack_codec::format::walker::{
     from_hex, hex, put_stored_at, stored_int, At, Codec, EncodeOptions,
@@ -385,6 +387,64 @@ fn decode_one(
         ));
     }
     Ok(m)
+}
+
+/// The document section a record belongs to in the schema.
+fn schema_section(record: &str) -> String {
+    match record {
+        "tp.header" | "tp.named_header" | "tp.masked_header" => "header".to_owned(),
+        "tp.container_header" | "tp.sealed_header" => "container".to_owned(),
+        "tp.group" => "groups".to_owned(),
+        "tp.member" => "members".to_owned(),
+        "tp.masked_settings" => "settings".to_owned(),
+        other => doc_schema::default_section(other),
+    }
+}
+
+/// The document schema of `format` in `layout`: the sections of its regions, and when the format is or embeds the image
+/// the directory and the tables that the format's `params` declare. Every fact comes from the dictionaries.
+pub fn document_schema(ctx: &SchemaCtx, format: &str, layout: &str) -> Result<Value> {
+    let spec = ctx.spec;
+    let mut sections = doc_schema::region_sections(ctx, format, layout, &schema_section)?;
+    let mut has_image = format == IMAGE;
+    let mut cur = spec.format(format);
+    while let Some(e) = cur.and_then(|d| d.embeds.as_deref()) {
+        has_image |= e == IMAGE;
+        cur = spec.format(e);
+    }
+    if has_image {
+        let entry = doc_schema::record_obj(ctx, "tp.dir_entry")?;
+        sections.insert(
+            "directory",
+            json!({"type": "array", "items": entry.schema()}),
+            true,
+        );
+        if let Some(Value::Object(tables)) = spec.format(IMAGE).map(|f| &f.params["tables"]) {
+            for (name, t) in tables {
+                let (Some(rec), Some(array)) = (t["record"].as_str(), t["array"].as_bool()) else {
+                    continue;
+                };
+                let mut obj = doc_schema::record_obj(ctx, rec)?;
+                // the size of a record is found at run time: a short record holds only the fields that fit
+                obj.relax();
+                if array {
+                    obj.insert("index", doc_schema::count_schema(), true);
+                    sections.insert(name, json!({"type": "array", "items": obj.schema()}), false);
+                } else {
+                    sections.insert(name, obj.schema(), false);
+                }
+            }
+        }
+    }
+    let mut extra = Vec::new();
+    if ctx.lossless && format != IMAGE && has_image {
+        extra.push((
+            "container.stream_hex".to_owned(),
+            doc_schema::hex_string(),
+            false,
+        ));
+    }
+    doc_schema::document(ctx, format, layout, sections, extra)
 }
 
 /// Decode an image into the sections of a radio document.
