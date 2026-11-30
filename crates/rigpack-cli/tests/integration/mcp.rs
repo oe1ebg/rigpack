@@ -22,7 +22,7 @@ use crate::common::{
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 28] = [
+const READ_ONLY: [&str; 30] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -51,6 +51,8 @@ const READ_ONLY: [&str; 28] = [
     "radio_read",
     "radio_read_diagnostic",
     "radio_read_record",
+    "radio_files_list",
+    "radio_files_export",
 ];
 
 // ---- the session driver ------------------------------------------------------------------------------------------------
@@ -774,6 +776,82 @@ fn radio_read_diagnostic_and_radio_read_record_go_through_the_cli_on_the_fakes()
         std::fs::read(&e.value).unwrap(),
         std::fs::read(conformance("toypacket/diagnostic/region_1.bin")).unwrap()
     );
+}
+
+#[test]
+fn radio_files_list_and_export_go_through_the_cli_on_the_fakes_and_no_delete_tool_exists() {
+    let tp_model =
+        tp_identity(&std::fs::read(conformance("toypacket/proto/radio_normal.tpimg")).unwrap())
+            .unwrap()
+            .model;
+    let out = std::env::temp_dir().join(format!("rigpack-mcp-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    let dir = out.to_string_lossy().into_owned();
+    for flags in [vec![], vec!["--allow-write"]] {
+        let rig = Rig::new(
+            vec![],
+            vec![
+                packet_session("toypacket/files/list/01-files.json"),
+                packet_session("toypacket/files/export_0/01-files.json"),
+            ],
+        );
+        let (m, d) = (tp_model.clone(), dir.clone());
+        let e = session(&rig, &flags, move |c| {
+            let names = c.names();
+            for n in ["radio_files_list", "radio_files_export"] {
+                assert!(names.iter().any(|x| x == n), "{n}");
+            }
+            assert!(!names
+                .iter()
+                .any(|x| x.contains("delete") && x.starts_with("radio_")));
+            assert!(!names.iter().any(|x| x.starts_with("radio_files_")
+                && x != "radio_files_list"
+                && x != "radio_files_export"));
+            let v = c.ok(
+                "radio_files_list",
+                json!({"radio": "toypacket", "model": m}),
+            );
+            assert_result(MCP_SCHEMA, Some("radio_files_list"), &v, "files");
+            assert_eq!(v["entries"][1]["name"], "beta.dat");
+            let v = c.ok(
+                "radio_files_export",
+                json!({"radio": "toypacket", "model": m, "entry": 0, "out_dir": d}),
+            );
+            assert_result(MCP_SCHEMA, Some("radio_files_export"), &v, "file-export");
+            assert_eq!(
+                std::fs::read(v["path"].as_str().unwrap()).unwrap(),
+                std::fs::read(conformance("toypacket/files/entry_0.bin")).unwrap()
+            );
+            // a bad entry is a tool error; an unlisted delete tool is the server's unknown-tool error
+            let t = c.err(
+                "radio_files_export",
+                json!({"radio": "toypacket", "model": m, "entry": -1, "out_dir": d}),
+            );
+            assert!(t.contains("entry"), "{t}");
+            let opened = c.opened();
+            let r = c.request(
+                "tools/call",
+                json!({"name": "radio_files_delete", "arguments": {"radio": "toypacket", "model": m}}),
+            );
+            assert_eq!(r["error"]["code"], -32602, "{r}");
+            assert!(
+                r["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("unknown tool"),
+                "{r}"
+            );
+            assert_eq!(c.opened(), opened);
+        });
+        assert_eq!(e.code, 0, "{flags:?}: {}", e.err);
+        assert!(rig
+            .sent()
+            .iter()
+            .all(|(p, _)| *p == rigpack_proto::GatePath::Read));
+        let _ = std::fs::remove_file(out.join("alpha.dat"));
+    }
+    let _ = std::fs::remove_dir_all(&out);
 }
 
 #[test]

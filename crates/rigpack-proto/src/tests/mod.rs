@@ -4,6 +4,7 @@
 mod clone;
 mod diagnostic_read;
 mod explain;
+mod file_session;
 mod fixed_padded;
 mod framer;
 mod gate;

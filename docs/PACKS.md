@@ -506,6 +506,25 @@ toypacket declares a diagnostic read (two regions of different sizes, chunks of 
 table entries; toyclone declares a prepared read (the answer to `TCPREP?` may come late). All values are made up and
 marked as guesses.
 
+### The read-only file session (schema 0.3.21, ADR 0033, P42)
+
+`protocol.schema.json` 0.3.21 adds the optional `file_session` object: a read-only file-management session of a radio.
+It names six steps of the protocol (`open_step`, `count_step`, `entry_step`, an optional `select_step`, `chunk_step` and
+`close_step`; all different), the `chunk_size` and the `chunk_address` (`index`: the chunk number, or `offset`: the byte
+offset), and the limits of the radio's answers (`max_entries`, `max_name_length`, `max_file_size`; none of them 0), with
+`evidence`, `source` and an optional `doc`. It has no field for a write, a delete or an upload, and a schema version below
+0.3.21 refuses it (region `file_session`). The machine (`FileSession`) opens the session, reads the count (above
+`max_entries` fails at the count step), lists the entries (an answer for another index, an empty or too long name, or a
+size above `max_file_size` fails at the entry step), or exports one entry by its index in chunks (select by name when the
+pack declares a select step, the selected size must equal the listed size; a chunk of the wrong address or length fails at
+the chunk step) and closes. After a failure it does not send the close frame. The pack supplies the frames and the parsing
+of the answers (`FileHooks`) and the driver hooks `files_list_machine`, `files_export_machine` (with the handle of the
+entry's name) and `file_decl`. Every frame is an entry of the pack's `read_allowlist`; no `write_set` entry is added, so an
+open in a write mode and a delete are refused by the gate. The driver (`Driver::files`) refuses a delete or a write with
+`file-change-refused` before anything is opened, stores an export in the caller's folder under the entry's name (a plain
+file name only, never overwriting a different file) and runs on the one session core. toypacket declares chunks of 32
+bytes by index, a select step and three made-up files of 100, 64 and 0 bytes. All values are made up.
+
 ### The USB interface and endpoint table (schema 0.3.19, ADR 0033, P51)
 
 `protocol.schema.json` 0.3.19 is an additive step of 0.3.18: every 0.3.x dictionary stays valid. It adds one optional

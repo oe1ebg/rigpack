@@ -117,6 +117,27 @@ pub struct FakeRadio {
     diag_size: Option<(u8, u16)>,
     /// Whether the radio serves a record read outside the programming mode.
     open_records: bool,
+    /// Whether the file session is open (schema 0.3.21).
+    files: bool,
+    /// The selected file.
+    file_sel: Option<usize>,
+    /// The size the radio reports for a selected file instead of its own.
+    file_select: Option<u16>,
+    /// Whether the radio answers a chunk with one byte too few.
+    file_short: bool,
+}
+
+/// The made-up files of the fake radio: name and size (schema 0.3.21, P42).
+pub const FILES: [(&str, usize); 3] = [("alpha.dat", 100), ("beta.dat", 64), ("gamma.dat", 0)];
+
+/// The content of the made-up file `index`.
+pub fn file_content(index: usize) -> Option<Vec<u8>> {
+    let (_, n) = *FILES.get(index)?;
+    Some(
+        (0..n)
+            .map(|i| ((i * 7 + index * 13 + 5) % 251) as u8)
+            .collect(),
+    )
 }
 
 /// The made-up diagnostic region `region` of the fake radio: region 1 has 100 bytes, region 2 has 40, any other none.
@@ -178,6 +199,10 @@ impl FakeRadio {
             diag: false,
             diag_size: None,
             open_records: false,
+            files: false,
+            file_sel: None,
+            file_select: None,
+            file_short: false,
         }
     }
 
@@ -255,6 +280,18 @@ impl FakeRadio {
     /// The same radio reporting `size` for the diagnostic region `region` (an oversize or a zero size, say).
     pub fn with_diagnostic_size(mut self, region: u8, size: u16) -> FakeRadio {
         self.diag_size = Some((region, size));
+        self
+    }
+
+    /// The same radio reporting `size` for every selected file (an oversize, say).
+    pub fn with_file_select_size(mut self, size: u16) -> FakeRadio {
+        self.file_select = Some(size);
+        self
+    }
+
+    /// The same radio ending every chunk one byte early.
+    pub fn with_short_chunks(mut self) -> FakeRadio {
+        self.file_short = true;
         self
     }
 
@@ -385,6 +422,57 @@ impl FakeRadio {
                     }
                     None => Self::nak(command),
                 };
+            }
+            // the file session of schema 0.3.21 (P42) needs no programming mode; it is read only
+            cmd::FILE_OPEN if p.len() == 8 && md == mode::FILE_READ => {
+                self.files = true;
+                return ok(&[]);
+            }
+            cmd::FILE_COUNT if self.files && p.len() == 8 => return ok(&[FILES.len() as u8]),
+            cmd::FILE_ENTRY if self.files && p.len() == 8 => {
+                return match FILES.get(word(&p[4..6])) {
+                    Some((name, size)) => {
+                        let mut body = vec![p[5]];
+                        body.extend_from_slice(&(*size as u16).to_be_bytes());
+                        body.extend_from_slice(format!("{name:<12}").as_bytes());
+                        ok(&body)
+                    }
+                    None => Self::nak(command),
+                };
+            }
+            cmd::FILE_SELECT if self.files && p.len() > 8 => {
+                let name = String::from_utf8_lossy(&p[8..]).to_string();
+                return match FILES.iter().position(|f| f.0 == name) {
+                    Some(i) => {
+                        self.file_sel = Some(i);
+                        let size = self.file_select.unwrap_or(FILES[i].1 as u16);
+                        ok(&size.to_be_bytes())
+                    }
+                    None => Self::nak(command),
+                };
+            }
+            cmd::FILE_READ if self.files && p.len() == 8 => {
+                let (n, l) = (word(&p[4..6]), word(&p[6..8]));
+                let content = self.file_sel.and_then(file_content).unwrap_or_default();
+                let at = n * 32;
+                let end = (at + l).min(content.len());
+                return match content.get(at..end) {
+                    Some(d) if l > 0 && !d.is_empty() => {
+                        let d = if self.file_short {
+                            &d[..d.len() - 1]
+                        } else {
+                            d
+                        };
+                        let mut body = p[4..6].to_vec();
+                        body.extend_from_slice(d);
+                        ok(&body)
+                    }
+                    _ => Self::nak(command),
+                };
+            }
+            cmd::FILE_CLOSE if self.files && p.len() == 8 => {
+                self.files = false;
+                return ok(&[]);
             }
             cmd::LEAVE if self.diag && !self.entered && p.len() == 8 && md == mode::NORMAL => {
                 self.diag = false;

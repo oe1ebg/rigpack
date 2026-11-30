@@ -15,9 +15,9 @@ use crate::driver::{
     Unchanged, Written,
 };
 use crate::report::{
-    diagnostic_json, error_json, identify_json, live_detail_json, live_report_json,
-    live_set_detail_json, live_values_json, read_json, record_json, report_json, DiagnosticBlob,
-    LiveDetail, LiveItemStatus, RecordBytes,
+    diagnostic_json, error_json, file_export_json, files_json, identify_json, live_detail_json,
+    live_report_json, live_set_detail_json, live_values_json, read_json, record_json, report_json,
+    DiagnosticBlob, FileExport, FileItem, FileList, LiveDetail, LiveItemStatus, RecordBytes,
 };
 use crate::report::{
     restore_error_json, restore_json, RestartWait, RestoreDone, RestorePlan, RestoreReport,
@@ -295,6 +295,18 @@ fn every_variant() -> Vec<DriverError> {
         },
         DriverError::RestoreNotDeclared("the model TC1A".into()),
         DriverError::ReadNotDeclared("the diagnostic region 9".into()),
+        DriverError::FileChangeRefused {
+            action: "delete".into(),
+        },
+        DriverError::ExportDirMissing {
+            path: PathBuf::from("out"),
+        },
+        DriverError::ExportExistsDifferent {
+            path: PathBuf::from("out/a.dat"),
+        },
+        DriverError::FileNameUnsafe {
+            name: "../a".into(),
+        },
         DriverError::RestoreRestartTimeout {
             limit_ms: 600,
             probes: 6,
@@ -351,6 +363,10 @@ fn every_variant_is_listed() {
             | DriverError::BackupNotRadioRead { .. }
             | DriverError::RestoreNotDeclared(_)
             | DriverError::ReadNotDeclared(_)
+            | DriverError::FileChangeRefused { .. }
+            | DriverError::ExportDirMissing { .. }
+            | DriverError::ExportExistsDifferent { .. }
+            | DriverError::FileNameUnsafe { .. }
             | DriverError::RestoreRestartTimeout { .. }
             | DriverError::Pack(_)
             | DriverError::Io(_)
@@ -642,4 +658,42 @@ fn the_diagnostic_and_record_results_follow_their_definitions() {
     ok("record", &j);
     assert_eq!(j["hex"], "ab01");
     assert_eq!((j["id"].as_u64(), j["sub"].as_u64()), (Some(1), Some(4)));
+}
+
+#[test]
+fn the_file_results_follow_their_definitions() {
+    let list = FileList {
+        identity: id(),
+        entries: vec![
+            FileItem {
+                index: 0,
+                name: "a.dat".into(),
+                size: 100,
+            },
+            FileItem {
+                index: 1,
+                name: "b.dat".into(),
+                size: 0,
+            },
+        ],
+    };
+    let j = files_json(&list);
+    ok("files", &j);
+    assert_eq!(j["entries"][1]["name"], "b.dat");
+    let x = FileExport {
+        identity: id(),
+        index: 0,
+        name: "a.dat".into(),
+        size: 100,
+        path: PathBuf::from("out/a.dat"),
+        sha256: SHA.to_string(),
+        already_present: true,
+    };
+    let j = file_export_json(&x);
+    ok("file_export", &j);
+    assert_eq!(
+        (j["kind"].as_str(), j["already_present"].as_bool()),
+        (Some("file-export"), Some(true))
+    );
+    assert!(j.get("data").is_none());
 }

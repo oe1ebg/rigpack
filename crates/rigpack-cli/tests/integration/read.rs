@@ -537,4 +537,170 @@ mod side_reads {
         );
         assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
     }
+    // ---- the read-only file session (schema 0.3.21, P42) ----
+
+    fn files_rig(scenario: &str) -> Rig {
+        Rig::new(
+            vec![],
+            vec![session(&format!(
+                "toypacket/files/{scenario}/01-files.json"
+            ))],
+        )
+    }
+
+    #[test]
+    fn files_list_prints_the_entries_and_a_valid_result() {
+        let rig = files_rig("list");
+        let m = model();
+        let o = rig.run(&[
+            "files",
+            "list",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+        ]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        let j = one(&o);
+        machine_schema("files", &j);
+        let names: Vec<&str> = j["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["alpha.dat", "beta.dat", "gamma.dat"]);
+        assert_eq!(j["entries"][0]["size"], 100);
+        assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+        let rig = files_rig("list");
+        let t = rig.run(&["files", "list", "--radio", "toypacket", "--model", &m]);
+        assert_eq!(t.code, 0, "{}", t.err);
+        assert!(t.out.contains("0\talpha.dat\t100"), "{}", t.out);
+    }
+
+    #[test]
+    fn files_export_stores_the_entry_and_reports_it() {
+        let rig = files_rig("export_0");
+        let d = Dir::new("files-export");
+        let m = model();
+        let out = d.path("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let args = [
+            "files",
+            "export",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--entry",
+            "0",
+            "--out-dir",
+            &out,
+        ];
+        let o = rig.run(&args);
+        assert_eq!(o.code, 0, "{}", o.err);
+        let j = one(&o);
+        machine_schema("file_export", &j);
+        let want = std::fs::read(conformance("toypacket/files/entry_0.bin")).unwrap();
+        assert_eq!(std::fs::read(j["path"].as_str().unwrap()).unwrap(), want);
+        assert_eq!(j["already_present"], false);
+        assert_eq!(j["name"], "alpha.dat");
+        // the text form, over an identical file
+        let rig = files_rig("export_0");
+        let t = rig.run(&[
+            "files",
+            "export",
+            "--radio",
+            "toypacket",
+            "--model",
+            &m,
+            "--entry",
+            "0",
+            "--out-dir",
+            &out,
+        ]);
+        assert_eq!(t.code, 0, "{}", t.err);
+        assert!(t.out.contains("already present"), "{}", t.out);
+    }
+
+    #[test]
+    fn files_delete_and_write_are_refused_before_any_port_is_opened() {
+        let m = model();
+        for action in ["delete", "write"] {
+            let rig = files_rig("refused_delete");
+            let o = rig.run(&[
+                "files",
+                action,
+                "--json",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+            ]);
+            assert_eq!(o.code, 4, "{action}: {}", o.err);
+            assert_eq!(one(&o)["code"], "file-change-refused");
+            assert_eq!(rig.opens(), 0);
+            assert!(rig.sent().is_empty());
+            let t = rig.run(&["files", action, "--radio", "toypacket", "--model", &m]);
+            assert!(
+                t.err.contains("file-change-refused") && t.err.contains("read-only"),
+                "{}",
+                t.err
+            );
+        }
+    }
+
+    #[test]
+    fn files_usage_errors_open_nothing() {
+        let m = model();
+        let rig = files_rig("list");
+        for args in [
+            vec![
+                "files",
+                "export",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--out-dir",
+                "x",
+            ],
+            vec![
+                "files",
+                "export",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--entry",
+                "0",
+            ],
+            vec![
+                "files",
+                "export",
+                "--radio",
+                "toypacket",
+                "--model",
+                &m,
+                "--entry",
+                "x",
+                "--out-dir",
+                "x",
+            ],
+            vec!["files", "rename", "--radio", "toypacket", "--model", &m],
+            vec!["files", "list", "--radio", "toypacket", "--model", "nope"],
+        ] {
+            let o = rig.run(&args);
+            assert_eq!(o.code, 2, "{args:?}: {}", o.err);
+        }
+        assert_eq!(rig.opens(), 0);
+    }
+
+    #[test]
+    fn the_files_help_says_the_session_is_read_only() {
+        let o = crate::common::cli(&["files", "--help"]);
+        assert!(o.out.contains("read-only"), "{}", o.out);
+    }
 }

@@ -48,7 +48,7 @@ pub(crate) const DIAGNOSTIC: &str = "diagnostic";
 pub(crate) const RECORD: &str = "record";
 
 /// The checks of steps 2 and 3 common to both reads: the id and the minimum firmware of `identity`.
-fn checked(pack: &PackFns, identity: &Identity) -> Result<(), DriverError> {
+pub(super) fn checked(pack: &PackFns, identity: &Identity) -> Result<(), DriverError> {
     check_id(pack.id).and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
 }
 

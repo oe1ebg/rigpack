@@ -2,7 +2,7 @@
 
 The functions take ``bytes`` (also ``bytearray`` and ``memoryview``) and plain-data documents (``dict``) and return plain
 data. Every call runs the codec of the compiled kit; nothing is loaded at run time. ``ports``, ``read``, ``read_diagnostic``,
-``read_record``, ``write`` and ``identify`` run as the product's command line commands and return their JSON results: Python gets no machine and sends no frame.
+``read_record``, ``files_list``, ``files_export``, ``write`` and ``identify`` run as the product's command line commands and return their JSON results: Python gets no machine and sends no frame.
 A failure is an exception of the class ``RigpackError`` or one of its subclasses, one per ``error_kinds`` entry of
 ``spec/dictionary/binding_api.json``.
 """
@@ -49,6 +49,8 @@ from rigpack_testkit._testkit import (
     read,
     read_diagnostic,
     read_record,
+    files_list,
+    files_export,
     regions,
     restore,
     settings_get,
@@ -100,6 +102,8 @@ __all__ = [
     "read",
     "read_diagnostic",
     "read_record",
+    "files_list",
+    "files_export",
     "regions",
     "restore",
     "settings_get",

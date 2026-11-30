@@ -171,6 +171,20 @@ def read_record(
     *,
     port: Optional[str] = None,
 ) -> Dict[str, Any]: ...
+def files_list(
+    radio: str,
+    model: str,
+    *,
+    port: Optional[str] = None,
+) -> Dict[str, Any]: ...
+def files_export(
+    radio: str,
+    model: str,
+    entry: int,
+    out_dir: PathLike,
+    *,
+    port: Optional[str] = None,
+) -> Dict[str, Any]: ...
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None
 ) -> Dict[str, Any]: ...

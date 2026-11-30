@@ -1,0 +1,74 @@
+{
+ "description": "The list of the three files: open in the read mode, the count, each entry, close. Session 1: files.",
+ "driver": {
+  "action": "list",
+  "corrupt_at": null,
+  "entries": [
+   {
+    "index": 0,
+    "name": "alpha.dat",
+    "size": 100
+   },
+   {
+    "index": 1,
+    "name": "beta.dat",
+    "size": 64
+   },
+   {
+    "index": 2,
+    "name": "gamma.dat",
+    "size": 0
+   }
+  ],
+  "expect": "ok",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "path": "read",
+  "scenario": "list",
+  "session": "files"
+ },
+ "events": [
+  {
+   "send": "a5000855017a5200000000cf"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d5017a00f9"
+  },
+  {
+   "send": "a5000855027a00000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a50005d5027a0003fe"
+  },
+  {
+   "send": "a5000855037a00000000007f"
+  },
+  {
+   "at": 15,
+   "recv": "a50013d5037a00000064616c7068612e6461742020203b"
+  },
+  {
+   "send": "a5000855037a000001000080"
+  },
+  {
+   "at": 20,
+   "recv": "a50013d5037a00010040626574612e64617420202020ce"
+  },
+  {
+   "send": "a5000855037a000002000081"
+  },
+  {
+   "at": 25,
+   "recv": "a50013d5037a0002000067616d6d612e646174202020d6"
+  },
+  {
+   "send": "a5000855067a000000000082"
+  },
+  {
+   "at": 30,
+   "recv": "a50004d5067a00fe"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

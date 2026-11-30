@@ -47,8 +47,8 @@ use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
 use rigpack_proto::{
     send_served, Action, AnswerError, ApprovedImage, Block, Coverage, DiagnosticHooks,
-    DiagnosticRead, FixedPadded, Identity, Millis, Outcome, ProtoError, Protocol, Reason,
-    RecordHooks, RecordRead, Reply, RequestServer, RequestWrite,
+    DiagnosticRead, FileEntry, FileHooks, FileSession, FixedPadded, Identity, Millis, Outcome,
+    ProtoError, Protocol, Reason, RecordHooks, RecordRead, Reply, RequestServer, RequestWrite,
 };
 
 use crate::driver::ident_identity;
@@ -109,6 +109,20 @@ pub mod cmd {
     pub const DIAG_SIZE: u16 = 0x5402;
     /// Read a chunk of a diagnostic region; the mode field holds the region number, the address field the offset.
     pub const DIAG_READ: u16 = 0x5403;
+    /// Open the file session; the mode field says how (schema 0.3.21, P42).
+    pub const FILE_OPEN: u16 = 0x5501;
+    /// Ask for the number of files.
+    pub const FILE_COUNT: u16 = 0x5502;
+    /// Ask for the name and size of a file; the address field holds the index.
+    pub const FILE_ENTRY: u16 = 0x5503;
+    /// Select a file by name (the name is the data).
+    pub const FILE_SELECT: u16 = 0x5504;
+    /// Read a chunk of the selected file; the address field holds the chunk index.
+    pub const FILE_READ: u16 = 0x5505;
+    /// Close the file session.
+    pub const FILE_CLOSE: u16 = 0x5506;
+    /// Made up: delete a file. The pack declares no step for it and no rule admits it: no machine ever sends it.
+    pub const FILE_DELETE: u16 = 0x5507;
 }
 
 /// The values of the mode field.
@@ -123,6 +137,10 @@ pub mod mode {
     pub const UNSAFE_LEAVE: u8 = 0xEE;
     /// The diagnostic mode (enter, schema 0.3.20).
     pub const DIAGNOSTIC: u8 = 0x44;
+    /// The read mode of the file session (schema 0.3.21).
+    pub const FILE_READ: u8 = 0x52;
+    /// A write mode of the file session: the gate admits no frame with it.
+    pub const FILE_WRITE: u8 = 0x57;
 }
 
 /// The sum of the bytes, modulo 256.
@@ -845,4 +863,112 @@ impl RecordHooks for TpRecord {
 /// A machine that reads the record `id` and `sub` (schema 0.3.20, P46). The outcome is `Image` of the record bytes.
 pub fn record_read(id: u32, sub: u32) -> Result<RecordRead<TpRecord>, ProtoError> {
     RecordRead::read(protocol(), id, sub, TpRecord)
+}
+
+/// The hooks of the file session (schema 0.3.21, P42): made-up frames. A name is ASCII, padded with spaces in the
+/// answer; the chunk address is the chunk index.
+pub struct TpFiles;
+
+fn be16(b: &[u8]) -> usize {
+    (usize::from(b[0]) << 8) | usize::from(b[1])
+}
+
+impl FileHooks for TpFiles {
+    fn open_frame(&self) -> Vec<u8> {
+        message(cmd::FILE_OPEN, mode::FILE_READ, 0, 0, &[])
+    }
+
+    fn open_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        match check_answer(cmd::FILE_OPEN, frame)? {
+            [] => Ok(()),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+
+    fn count_frame(&self) -> Vec<u8> {
+        message(cmd::FILE_COUNT, mode::NORMAL, 0, 0, &[])
+    }
+
+    fn count_answer(&self, frame: &[u8]) -> Result<usize, AnswerError> {
+        match check_answer(cmd::FILE_COUNT, frame)? {
+            [n] => Ok(usize::from(*n)),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+
+    fn entry_frame(&self, index: usize) -> Vec<u8> {
+        message(cmd::FILE_ENTRY, mode::NORMAL, index as u16, 0, &[])
+    }
+
+    fn entry_answer(&self, frame: &[u8]) -> Result<FileEntry, AnswerError> {
+        let body = check_answer(cmd::FILE_ENTRY, frame)?;
+        if body.len() < 3 {
+            return Err(AnswerError::Unexpected);
+        }
+        let name = String::from_utf8(body[3..].to_vec())
+            .map_err(|_| AnswerError::Unexpected)?
+            .trim_end_matches(' ')
+            .to_string();
+        Ok(FileEntry {
+            index: usize::from(body[0]),
+            name,
+            size: be16(&body[1..3]),
+        })
+    }
+
+    fn select_frame(&self, name: &str) -> Vec<u8> {
+        message(
+            cmd::FILE_SELECT,
+            mode::NORMAL,
+            0,
+            name.len() as u16,
+            name.as_bytes(),
+        )
+    }
+
+    fn select_answer(&self, frame: &[u8]) -> Result<usize, AnswerError> {
+        match check_answer(cmd::FILE_SELECT, frame)? {
+            [a, b] => Ok(be16(&[*a, *b])),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+
+    fn chunk_frame(&self, address: usize, length: usize) -> Vec<u8> {
+        message(
+            cmd::FILE_READ,
+            mode::NORMAL,
+            address as u16,
+            length as u16,
+            &[],
+        )
+    }
+
+    fn chunk_answer(&self, frame: &[u8]) -> Result<(usize, Vec<u8>), AnswerError> {
+        let body = check_answer(cmd::FILE_READ, frame)?;
+        if body.len() < 2 {
+            return Err(AnswerError::Unexpected);
+        }
+        Ok((be16(&body[..2]), body[2..].to_vec()))
+    }
+
+    fn close_frame(&self) -> Vec<u8> {
+        message(cmd::FILE_CLOSE, mode::NORMAL, 0, 0, &[])
+    }
+
+    fn close_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        match check_answer(cmd::FILE_CLOSE, frame)? {
+            [] => Ok(()),
+            _ => Err(AnswerError::Unexpected),
+        }
+    }
+}
+
+/// A machine that lists the files of the radio (schema 0.3.21, P42). The outcome is `Values`: one item per entry.
+pub fn files_list() -> Result<FileSession<TpFiles>, ProtoError> {
+    FileSession::list(protocol(), TpFiles)
+}
+
+/// A machine that exports the file `index` of the list (schema 0.3.21, P42). The outcome is `Image` of the bytes.
+pub fn files_export(index: usize) -> Result<FileSession<TpFiles>, ProtoError> {
+    FileSession::export(protocol(), index, TpFiles)
 }

@@ -1,0 +1,30 @@
+{
+ "description": "File index 3 is above the count of 3: the run ends after the count answer, before any entry request. Session 1: files.",
+ "driver": {
+  "action": "export",
+  "corrupt_at": null,
+  "expect": "machine-failed",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "index": 3,
+  "path": "read",
+  "scenario": "index_out_of_range",
+  "session": "files"
+ },
+ "events": [
+  {
+   "send": "a5000855017a5200000000cf"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d5017a00f9"
+  },
+  {
+   "send": "a5000855027a00000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a50005d5027a0003fe"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

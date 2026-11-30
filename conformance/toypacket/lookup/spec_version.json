@@ -11,7 +11,7 @@
  "expect": {
   "kind": "result",
   "result": {
-   "binding_api_version": "0.1.6",
+   "binding_api_version": "0.1.7",
    "kit_version": "0.1.0",
    "packs": [
     {
@@ -43,13 +43,13 @@
     "findings.schema.json": "0.1.0",
     "info.schema.json": "0.1.0",
     "lookup_case.schema.json": "0.1.0",
-    "machine_results.schema.json": "0.1.9",
-    "mcp_results.schema.json": "0.1.8",
+    "machine_results.schema.json": "0.1.10",
+    "mcp_results.schema.json": "0.1.9",
     "normalisation.schema.json": "0.1.0",
     "normalisation_case.schema.json": "0.1.0",
     "pack.schema.json": "0.1.0",
     "port_case.schema.json": "0.1.0",
-    "protocol.schema.json": "0.3.20",
+    "protocol.schema.json": "0.3.21",
     "schema_case.schema.json": "0.1.0",
     "transcript.schema.json": "0.1.2",
     "ui_e2e_case.schema.json": "0.1.1",

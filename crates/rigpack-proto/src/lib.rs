@@ -61,6 +61,7 @@ pub mod block_clone;
 pub mod diagnostic_read;
 pub mod driver_pack;
 pub mod error;
+pub mod file_session;
 pub mod fixed_padded;
 pub mod framer;
 pub mod gate;
@@ -94,6 +95,7 @@ pub use block_clone::{BlockClone, BlockHooks};
 pub use diagnostic_read::{DiagnosticDecl, DiagnosticHooks, DiagnosticRead, DiagnosticRegion};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
+pub use file_session::{ChunkAddress, FileDecl, FileEntry, FileHooks, FileName, FileSession};
 pub use fixed_padded::{Coverage, FixedPadded, FixedPaddedDef, PaddedChecksum, PaddedFrame};
 pub use framer::{
     framer_for, FixedFramer, FixedPaddedFramer, Framer, LengthFramer, PaddedFramer,

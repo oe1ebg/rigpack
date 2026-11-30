@@ -10,7 +10,8 @@ use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
     capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
-    radio_read, radio_restore, radio_write, schema_cmd, Call, Extension, Product, NOT_IMPLEMENTED,
+    radio_files, radio_read, radio_restore, radio_write, schema_cmd, Call, Extension, Product,
+    NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -373,6 +374,33 @@ static READ_DIAGNOSTIC: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static FILES: CommandSpec = CommandSpec {
+    name: "files",
+    help: "Read-only file management of the radio: `files list|export` (delete and write are refused; the session is read-only)",
+    args: &[
+        ArgSpec::positional("action", ValueType::Text, "list or export (delete and write are refused)"),
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be",
+        )
+        .required(),
+        ArgSpec::option(
+            "entry",
+            ValueType::Text,
+            "The index of the file in the list (export; a whole number from 0)",
+        ),
+        ArgSpec::option(
+            "out-dir",
+            FILE,
+            "The existing folder the exported file is stored in, under its name (export)",
+        ),
+    ],
+    rest: false,
+};
+
 static READ_RECORD: CommandSpec = CommandSpec {
     name: "read-record",
     help: "Read one binary record of the radio by id and sub-selector (nothing is saved)",
@@ -529,7 +557,7 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 26] = [
+static BUILTINS: [&CommandSpec; 27] = [
     &DETECT,
     &CHECK,
     &INFO,
@@ -552,6 +580,7 @@ static BUILTINS: [&CommandSpec; 26] = [
     &READ,
     &READ_DIAGNOSTIC,
     &READ_RECORD,
+    &FILES,
     &WRITE,
     &RESTORE,
     &CAPTURE,
@@ -684,6 +713,7 @@ pub(crate) fn run(
             radio_read::read_diagnostic(&mut call, io, product.name, product.radios)
         }
         "read-record" => radio_read::read_record(&mut call, io, product.radios),
+        "files" => radio_files::files(&mut call, io, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "restore" => radio_restore::restore(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),

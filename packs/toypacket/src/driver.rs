@@ -35,8 +35,8 @@ use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, diagnostic_read, identify, protocol, read_image, read_sized, record_read, write_image,
-    write_requested, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
+    cmd, diagnostic_read, files_export, files_list, identify, protocol, read_image, read_sized,
+    record_read, write_image, write_requested, IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -201,6 +201,23 @@ impl DriverPack for TpGate {
 
     fn diagnostic_decl() -> Option<rigpack_proto::DiagnosticDecl> {
         protocol().diagnostic_read().cloned()
+    }
+
+    fn files_list_machine() -> Result<Box<dyn Machine>, ProtoError> {
+        files_list().map(|m| Box::new(m) as _)
+    }
+
+    fn files_export_machine(
+        index: usize,
+    ) -> Result<(Box<dyn Machine>, rigpack_proto::FileName), ProtoError> {
+        files_export(index).map(|m| {
+            let name = m.name();
+            (Box::new(m) as Box<dyn Machine>, name)
+        })
+    }
+
+    fn file_decl() -> Option<rigpack_proto::FileDecl> {
+        protocol().file_session().cloned()
     }
 
     fn record_decl() -> Option<rigpack_proto::RecordDecl> {

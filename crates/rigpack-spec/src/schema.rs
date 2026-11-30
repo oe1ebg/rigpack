@@ -549,7 +549,7 @@ mod tests {
                 assert_eq!(tier, "read-only", "{name}");
             }
         }
-        assert_eq!(defs.len(), 45);
+        assert_eq!(defs.len(), 47);
     }
 
     #[test]

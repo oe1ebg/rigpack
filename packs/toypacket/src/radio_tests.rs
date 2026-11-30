@@ -1142,7 +1142,11 @@ fn the_maintenance_enter_and_the_unsafe_leave_are_denied_on_both_paths() {
 fn listed(cmd_: u16, md: u8) -> bool {
     matches!(
         (cmd_, md),
-        (cmd::ENTER, mode::PROGRAMMING) | (cmd::IDENT | cmd::LEAVE, mode::NORMAL)
+        (cmd::ENTER, mode::PROGRAMMING)
+            | (
+                cmd::IDENT | cmd::LEAVE | cmd::FILE_COUNT | cmd::FILE_ENTRY | cmd::FILE_CLOSE,
+                mode::NORMAL
+            )
     )
 }
 
@@ -2465,4 +2469,169 @@ fn the_new_read_frames_are_read_entries_and_no_write_set_entry() {
     assert!(g.check(&message(cmd::DIAG_SIZE, 16, 0, 0, &[])).is_err());
     assert!(g.check(&message(cmd::DIAG_READ, 1, 0, 65, &[])).is_err());
     assert!(g.check(&message(cmd::DIAG_ENTER, 0x4D, 0, 0, &[])).is_err());
+}
+
+// ---- the file-management session (schema 0.3.21, P42) ----
+
+#[test]
+fn the_file_list_and_exports_run_on_the_read_path_and_send_only_declared_frames() {
+    use crate::fake_radio::{file_content, FILES};
+    let mut m = proto::files_list().unwrap();
+    let out = run(&mut m, &mut radio(base()));
+    let Action::Done(Outcome::Values(items)) = out.end() else {
+        panic!("{:?}", out.end())
+    };
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].1, json!({"name": "alpha.dat", "size": 100}));
+    assert_eq!(items[2].1, json!({"name": "gamma.dat", "size": 0}));
+    // open, count, three entries, close
+    assert_eq!(out.sent().len(), 6);
+    let g = gate(GatePath::Read);
+    let ids: Vec<String> = out
+        .sent()
+        .iter()
+        .map(|f| g.check(f).unwrap().entry().to_string())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "rd_file_open",
+            "rd_file_count",
+            "rd_file_entry",
+            "rd_file_entry",
+            "rd_file_entry",
+            "rd_file_close"
+        ]
+    );
+    for (index, (_, size)) in FILES.iter().enumerate() {
+        let mut m = proto::files_export(index).unwrap();
+        let out = run(&mut m, &mut radio(base()));
+        assert_eq!(
+            out.end(),
+            &Action::Done(Outcome::Image(file_content(index).unwrap()))
+        );
+        assert_eq!(out.sent().len(), 5 + size.div_ceil(32));
+        let ids: Vec<String> = out
+            .sent()
+            .iter()
+            .map(|f| g.check(f).unwrap().entry().to_string())
+            .collect();
+        assert_eq!(
+            &ids[..4],
+            [
+                "rd_file_open",
+                "rd_file_count",
+                "rd_file_entry",
+                "rd_file_select"
+            ]
+        );
+        assert!(ids[4..ids.len() - 1].iter().all(|i| i == "rd_file_read"));
+        assert_eq!(ids.last().unwrap(), "rd_file_close");
+        // none of the frames enters programming mode or reads the image
+        for f in out.sent() {
+            let command = u16::from_be_bytes([f[3], f[4]]);
+            assert!(![cmd::ENTER, cmd::READ, cmd::WRITE, cmd::READ_ENTRY].contains(&command));
+        }
+        assert!(out
+            .acts()
+            .iter()
+            .all(|a| !matches!(a, Action::SaveBackup(_))));
+    }
+}
+
+#[test]
+fn an_open_in_a_write_mode_and_a_delete_are_refused_by_both_gates() {
+    let open_write = message(cmd::FILE_OPEN, mode::FILE_WRITE, 0, 0, &[]);
+    let delete = message(cmd::FILE_DELETE, mode::NORMAL, 0, 0, &[]);
+    for f in [&open_write, &delete] {
+        assert!(gate(GatePath::Read).check(f).is_err());
+        assert!(gate(GatePath::Write).check(f).is_err());
+    }
+    assert!(gate(GatePath::Read)
+        .check(&message(cmd::FILE_OPEN, mode::FILE_READ, 0, 0, &[]))
+        .is_ok());
+    // an entry index and a chunk length outside the rules
+    assert!(gate(GatePath::Read)
+        .check(&message(cmd::FILE_ENTRY, 0, 8, 0, &[]))
+        .is_err());
+    assert!(gate(GatePath::Read)
+        .check(&message(cmd::FILE_READ, 0, 0, 33, &[]))
+        .is_err());
+}
+
+#[test]
+fn a_file_select_over_the_maximum_or_a_short_chunk_fails_the_export() {
+    let mut m = proto::files_export(0).unwrap();
+    let out = run(&mut m, &mut radio(base()).with_file_select_size(300));
+    assert_eq!(out.failure().step, "file_select");
+    assert!(out.sent().iter().all(|f| f[4] != 0x05 || f[3] != 0x55));
+    let mut m = proto::files_export(0).unwrap();
+    let out = run(&mut m, &mut radio(base()).with_short_chunks());
+    assert_eq!(
+        (out.failure().reason, out.failure().step.as_str()),
+        (Reason::UnexpectedAnswer, "file_read")
+    );
+    let mut m = proto::files_export(3).unwrap();
+    let out = run(&mut m, &mut radio(base()));
+    assert_eq!(out.failure().step, "file_count");
+    assert_eq!(out.sent().len(), 2);
+    // an answer of the wrong form, and a radio that is not asked
+    let mut m = proto::files_list().unwrap();
+    let out = run(&mut m, &mut radio(base()).with_fault(Fault::Nak(1)));
+    assert_eq!(
+        (out.failure().reason, out.failure().step.as_str()),
+        (Reason::Nak, "file_count")
+    );
+    let mut fake = radio(base());
+    assert!(matches!(
+        fake.handle(&message(cmd::FILE_COUNT, 0, 0, 0, &[])),
+        Reply::Packet(p) if p[6] == proto::STATUS_NAK
+    ));
+}
+
+#[test]
+fn the_file_frames_are_read_entries_and_no_write_set_entry() {
+    let spec = crate::tp_spec().dictionary("protocol.json").unwrap();
+    let ids = |k: &str| -> Vec<String> {
+        spec[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (read, write) = (ids("read_allowlist"), ids("write_set"));
+    for id in [
+        "rd_file_open",
+        "rd_file_count",
+        "rd_file_entry",
+        "rd_file_select",
+        "rd_file_read",
+        "rd_file_close",
+    ] {
+        assert!(
+            read.contains(&id.to_string()) && !write.contains(&id.to_string()),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn the_file_hooks_refuse_a_malformed_answer() {
+    use rigpack_proto::{AnswerError, FileHooks};
+    let h = proto::TpFiles;
+    let ok = |c: u16, body: &[u8]| proto::answer(c, proto::STATUS_OK, body);
+    assert!(h.open_answer(&ok(cmd::FILE_OPEN, &[1])).is_err());
+    assert!(h.count_answer(&ok(cmd::FILE_COUNT, &[])).is_err());
+    assert!(h.entry_answer(&ok(cmd::FILE_ENTRY, &[0])).is_err());
+    assert!(h
+        .entry_answer(&ok(cmd::FILE_ENTRY, &[0, 0, 1, 0xFF]))
+        .is_err());
+    assert!(h.select_answer(&ok(cmd::FILE_SELECT, &[1])).is_err());
+    assert!(h.chunk_answer(&ok(cmd::FILE_READ, &[1])).is_err());
+    assert!(h.close_answer(&ok(cmd::FILE_CLOSE, &[1])).is_err());
+    assert_eq!(
+        h.close_answer(&ok(cmd::FILE_OPEN, &[])),
+        Err(AnswerError::Unexpected)
+    );
 }

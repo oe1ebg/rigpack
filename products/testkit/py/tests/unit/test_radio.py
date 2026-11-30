@@ -23,7 +23,8 @@ def image(tmp_path):
 
 def test_the_fake_module_is_built_for_the_tests():
     assert {n for n in dir(fake) if not n.startswith("_")} == {
-        "ports", "read", "read_diagnostic", "read_record", "write", "restore", "identify"
+        "ports", "read", "read_diagnostic", "read_record", "files_list", "files_export", "write", "restore",
+        "identify",
     }
 
 

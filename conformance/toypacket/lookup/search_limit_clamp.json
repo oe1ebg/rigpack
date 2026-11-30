@@ -458,6 +458,30 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Open the file session in the read mode only (any other mode value is not on the list).",
+     "key": "rd_file_open",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Ask for the number of files.",
+     "key": "rd_file_count",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Read one chunk of at most 32 bytes of the selected file.",
+     "key": "rd_file_read",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Close the file session.",
+     "key": "rd_file_close",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Leave programming mode (the normal mode value only).",
      "key": "rd_leave",
      "section": "read_allowlist"
@@ -518,6 +542,36 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. Opens the read-only file session of the toy packet device.",
+     "key": "file_open",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. Asks for the number of files.",
+     "key": "file_count",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. Asks for the name and size of one file by index.",
+     "key": "file_entry",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. Reads one chunk of the selected file by chunk index.",
+     "key": "file_read",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. Closes the file session.",
+     "key": "file_close",
+     "section": "steps"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Announce a transfer: the compressed stream length and the image length.",
      "key": "wr_announce",
      "section": "write_set"
@@ -535,8 +589,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 86,
-   "total": 86
+   "shown": 95,
+   "total": 95
   }
  },
  "name": "search_limit_clamp",

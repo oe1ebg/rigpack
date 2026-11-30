@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.20",
+ "schema_version": "0.3.21",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -244,6 +244,66 @@
     "capture"
    ],
    "doc": "Made up. Reads a chunk of a numbered diagnostic region."
+  },
+  {
+   "key": "file_open",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Opens the read-only file session of the toy packet device."
+  },
+  {
+   "key": "file_count",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Asks for the number of files."
+  },
+  {
+   "key": "file_entry",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Asks for the name and size of one file by index."
+  },
+  {
+   "key": "file_select",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Selects a file by name."
+  },
+  {
+   "key": "file_read",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Reads one chunk of the selected file by chunk index."
+  },
+  {
+   "key": "file_close",
+   "framing": "packet_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. Closes the file session."
   },
   {
    "key": "leave",
@@ -1017,6 +1077,237 @@
    "doc": "Read a chunk of at most 64 bytes of a diagnostic region (the mode field holds the region number, the address field the offset)."
   },
   {
+   "id": "rd_file_open",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21761
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 82
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Open the file session in the read mode only (any other mode value is not on the list)."
+  },
+  {
+   "id": "rd_file_count",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21762
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Ask for the number of files."
+  },
+  {
+   "id": "rd_file_entry",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21763
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       },
+       {
+        "field": "address",
+        "range": [
+         0,
+         7
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Ask for one file entry by index."
+  },
+  {
+   "id": "rd_file_select",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21764
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "field": "length",
+        "range": [
+         1,
+         16
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Select a file by name."
+  },
+  {
+   "id": "rd_file_read",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21765
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       },
+       {
+        "field": "length",
+        "range": [
+         1,
+         32
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Read one chunk of at most 32 bytes of the selected file."
+  },
+  {
+   "id": "rd_file_close",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 21766
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Close the file session."
+  },
+  {
    "id": "rd_leave",
    "match": {
     "kind": "structured",
@@ -1544,5 +1835,23 @@
    "capture"
   ],
   "doc": "Made-up record read by table id and entry id of the toy packet device."
+ },
+ "file_session": {
+  "open_step": "file_open",
+  "count_step": "file_count",
+  "entry_step": "file_entry",
+  "select_step": "file_select",
+  "chunk_step": "file_read",
+  "close_step": "file_close",
+  "chunk_size": 32,
+  "chunk_address": "index",
+  "max_entries": 8,
+  "max_name_length": 16,
+  "max_file_size": 256,
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up read-only file session of the toy packet device: a list of files by index, a select by name, and a read in chunks of 32 bytes addressed by chunk index."
  }
 }

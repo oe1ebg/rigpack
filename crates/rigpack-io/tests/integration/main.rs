@@ -29,6 +29,7 @@ mod diagnostic_read;
 #[path = "../../src/tests/doubles.rs"]
 mod doubles;
 mod driver;
+mod file_session;
 mod generation;
 mod grown_read;
 mod harness;

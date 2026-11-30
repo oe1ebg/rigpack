@@ -1,0 +1,15 @@
+{
+ "description": "A write of a file is refused by the driver with file-change-refused before anything is opened (the transcript has no event). Session 1: files.",
+ "driver": {
+  "action": "write",
+  "corrupt_at": null,
+  "expect": "file-change-refused",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "index": 0,
+  "path": "read",
+  "scenario": "refused_write",
+  "session": "files"
+ },
+ "events": [],
+ "schema_version": "0.1.0"
+}

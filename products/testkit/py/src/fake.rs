@@ -1,6 +1,6 @@
 //! The fake radios of the Python tests (feature `fake-radios`, off by default; ADR 0024 decision D6).
 //!
-//! The submodule `_fake` has `ports`, `read`, `read_diagnostic`, `read_record`, `write`, `restore` and `identify` with the parameters of the real ones plus the recorded
+//! The submodule `_fake` has `ports`, `read`, `read_diagnostic`, `read_record`, `files_list`, `files_export`, `write`, `restore` and `identify` with the parameters of the real ones plus the recorded
 //! sessions to play (`stream` for a serial radio, `packet` for a USB radio) and a `data_base` folder. They run the same
 //! path as the real ones, `rigpack_cli::run_with`, with a `RadioIo` whose openers play the transcripts. They return the
 //! result with the number of opens and the frames the fakes were sent. A failure is raised with the attributes `opens`
@@ -18,9 +18,9 @@ use rigpack_io::{
     StreamTransport, Transcript,
 };
 use rigpack_py::radio::{
-    identify_with, items_of, ports_with, read_diagnostic_with, read_record_with, read_with,
-    restore_with, write_with, DiagnosticArgs, IdentifyArgs, ReadArgs, RecordArgs, RestoreArgs,
-    WriteArgs,
+    files_with, identify_with, items_of, ports_with, read_diagnostic_with, read_record_with,
+    read_with, restore_with, write_with, DiagnosticArgs, FilesArgs, IdentifyArgs, ReadArgs,
+    RecordArgs, RestoreArgs, WriteArgs,
 };
 use serde_json::Value;
 
@@ -276,6 +276,55 @@ fn read_record<'py>(
     rig.finish(py, r)
 }
 
+/// `files_list` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (radio, model, *, port=None, stream=None, packet=None, data_base=None))]
+fn files_list<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    port: Option<&str>,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let args = FilesArgs {
+        radio,
+        model,
+        port,
+        export: None,
+    };
+    let r = rigpack_py::guard(py, || files_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
+/// `files_export` over the fakes.
+#[pyfunction]
+#[pyo3(signature = (radio, model, entry, out_dir, *, port=None, stream=None, packet=None, data_base=None))]
+#[allow(clippy::too_many_arguments)]
+fn files_export<'py>(
+    py: Python<'py>,
+    radio: &str,
+    model: &str,
+    entry: u32,
+    out_dir: PathBuf,
+    port: Option<&str>,
+    stream: Option<Vec<PathBuf>>,
+    packet: Option<Vec<PathBuf>>,
+    data_base: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
+    let args = FilesArgs {
+        radio,
+        model,
+        port,
+        export: Some((entry, out_dir.as_path())),
+    };
+    let r = rigpack_py::guard(py, || files_with(py, &mut rig.io(), &args));
+    rig.finish(py, r)
+}
+
 /// `write` over the fakes.
 #[pyfunction]
 #[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, stream=None, packet=None, data_base=None))]
@@ -366,6 +415,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(read, &sub)?)?;
     sub.add_function(wrap_pyfunction!(read_diagnostic, &sub)?)?;
     sub.add_function(wrap_pyfunction!(read_record, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(files_list, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(files_export, &sub)?)?;
     sub.add_function(wrap_pyfunction!(write, &sub)?)?;
     sub.add_function(wrap_pyfunction!(restore, &sub)?)?;
     sub.add_function(wrap_pyfunction!(identify, &sub)?)?;

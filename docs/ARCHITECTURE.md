@@ -99,6 +99,12 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   record read saves nothing; the read mode `prepared` takes the image size from the prepare answer. The CLI has
   `read-diagnostic` and `read-record`, the MCP read-only tier `radio_read_diagnostic` and `radio_read_record`, Python
   `read_diagnostic` and `read_record`; wasm and JS only know the mode name `prepared`.
+- The read-only file session (P42): `file_session` (schema 0.3.21) declares open, count, entry, optional select, chunk and
+  close steps; `FileSession` in `rigpack-proto` lists the entries or exports one in chunks, with pack hooks. The driver
+  (`Driver::files`, `driver/files.rs`) runs it as a side read on the one session core behind the read-path gate and
+  stores an export in the caller's folder under the entry's name; a delete or a write is refused with
+  `file-change-refused` before anything is opened. The CLI has `files list|export`, the MCP read-only tier
+  `radio_files_list` and `radio_files_export`, Python `files_list` and `files_export`; wasm and JS have none of them.
 - An interface and endpoint table (P51): `usb.layouts` (schema 0.3.19) adds product ids of the vendor id, each with its own
   interface and bulk endpoints; the top-level fields stay the row of `match.product_id`. The opener finds the device by
   the vendor id and any product id of the table, and refuses a device of the vendor id whose product id has no row

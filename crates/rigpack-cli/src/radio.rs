@@ -79,6 +79,18 @@ type RecordPacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
 ) -> std::result::Result<RecordBytes, DriverError>;
+type FilesFn = fn(
+    &Identity,
+    &rigpack_io::FileRequest,
+    &mut dyn Opener,
+    &mut dyn Clock,
+) -> std::result::Result<rigpack_io::FileResult, DriverError>;
+type FilesPacketsFn = fn(
+    &Identity,
+    &rigpack_io::FileRequest,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+) -> std::result::Result<rigpack_io::FileResult, DriverError>;
 type IdentifyFn = fn(&mut dyn Opener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
 type IdentifyPacketsFn =
     fn(&mut dyn PacketOpener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
@@ -171,6 +183,24 @@ fn read_record_packets_of<P: DriverPack + 'static>(
     Driver::<P>::new(DriverOptions::default()).read_record_packets(i, id, sub, op, c)
 }
 
+fn files_of<P: DriverPack + 'static>(
+    i: &Identity,
+    req: &rigpack_io::FileRequest,
+    op: &mut dyn Opener,
+    c: &mut dyn Clock,
+) -> std::result::Result<rigpack_io::FileResult, DriverError> {
+    Driver::<P>::new(DriverOptions::default()).files(i, req, op, c)
+}
+
+fn files_packets_of<P: DriverPack + 'static>(
+    i: &Identity,
+    req: &rigpack_io::FileRequest,
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+) -> std::result::Result<rigpack_io::FileResult, DriverError> {
+    Driver::<P>::new(DriverOptions::default()).files_packets(i, req, op, c)
+}
+
 fn identify_of<P: DriverPack + 'static>(
     op: &mut dyn Opener,
     c: &mut dyn Clock,
@@ -248,6 +278,8 @@ pub struct RadioEntry {
     read_diagnostic_packets: DiagnosticPacketsFn,
     read_record: RecordFn,
     read_record_packets: RecordPacketsFn,
+    files: FilesFn,
+    files_packets: FilesPacketsFn,
     hints: fn() -> Vec<String>,
     identify: IdentifyFn,
     identify_packets: IdentifyPacketsFn,
@@ -276,6 +308,8 @@ impl RadioEntry {
             read_diagnostic_packets: read_diagnostic_packets_of::<P>,
             read_record: read_record_of::<P>,
             read_record_packets: read_record_packets_of::<P>,
+            files: files_of::<P>,
+            files_packets: files_packets_of::<P>,
             hints: P::radio_started_hints,
             identify: identify_of::<P>,
             identify_packets: identify_packets_of::<P>,
@@ -956,6 +990,20 @@ impl Opened {
         match self {
             Opened::Stream(o) => (entry.read_record)(identity, id, sub, &mut **o, clock),
             Opened::Packet(o) => (entry.read_record_packets)(identity, id, sub, &mut **o, clock),
+        }
+    }
+
+    /// A file request over the transport kind of the radio.
+    pub(crate) fn files(
+        &mut self,
+        entry: &RadioEntry,
+        identity: &Identity,
+        request: &rigpack_io::FileRequest,
+        clock: &mut dyn Clock,
+    ) -> std::result::Result<rigpack_io::FileResult, DriverError> {
+        match self {
+            Opened::Stream(o) => (entry.files)(identity, request, &mut **o, clock),
+            Opened::Packet(o) => (entry.files_packets)(identity, request, &mut **o, clock),
         }
     }
 

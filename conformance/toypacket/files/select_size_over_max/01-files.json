@@ -1,0 +1,51 @@
+{
+ "description": "The select answer reports 300 bytes, above the declared maximum of 256: the run ends before any chunk read. Session 1: files.",
+ "driver": {
+  "action": "export",
+  "corrupt_at": null,
+  "expect": "machine-failed",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "index": 0,
+  "path": "read",
+  "scenario": "select_size_over_max",
+  "session": "files"
+ },
+ "events": [
+  {
+   "send": "a5000855017a5200000000cf"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d5017a00f9"
+  },
+  {
+   "send": "a5000855027a00000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a50005d5027a0003fe"
+  },
+  {
+   "send": "a5000855037a00000000007f"
+  },
+  {
+   "at": 15,
+   "recv": "a50013d5037a00000064616c7068612e6461742020203b"
+  },
+  {
+   "send": "a5001155047a0000000009616c7068612e646174ff"
+  },
+  {
+   "at": 20,
+   "recv": "a50006d5047a00012c2b"
+  },
+  {
+   "send": "a5000855067a000000000082"
+  },
+  {
+   "at": 25,
+   "recv": "a50004d5067a00fe"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

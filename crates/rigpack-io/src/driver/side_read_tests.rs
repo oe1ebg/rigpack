@@ -35,15 +35,15 @@ const WAIT_MS: Millis = 1500;
 
 /// A toyclone fake radio behind stream lines on a virtual clock: each answer comes after the radio's own delay.
 #[derive(Clone)]
-struct Line {
+pub(super) struct Line {
     radio: Rc<RefCell<FakeRadio>>,
     now: Rc<Cell<Millis>>,
-    opens: Rc<Cell<usize>>,
-    sent: Rc<RefCell<Vec<SentFrame>>>,
+    pub(super) opens: Rc<Cell<usize>>,
+    pub(super) sent: Rc<RefCell<Vec<SentFrame>>>,
 }
 
 impl Line {
-    fn new(radio: FakeRadio) -> Line {
+    pub(super) fn new(radio: FakeRadio) -> Line {
         Line {
             radio: Rc::new(RefCell::new(radio)),
             now: Rc::default(),
@@ -200,15 +200,15 @@ fn read_only(mut pack: PackFns, gate: super::GateOf) -> PackFns {
     pack
 }
 
-fn tc_read_only() -> PackFns {
+pub(super) fn tc_read_only() -> PackFns {
     read_only(Driver::<TcGate>::fns(), tc_read_gate)
 }
 
-fn tp_read_only() -> PackFns {
+pub(super) fn tp_read_only() -> PackFns {
     read_only(Driver::<TpGate>::fns(), tp_read_gate)
 }
 
-fn tc1a() -> Identity {
+pub(super) fn tc1a() -> Identity {
     TcGate::identity(&held()).unwrap()
 }
 
@@ -342,7 +342,7 @@ fn a_write_and_its_backup_read_and_read_back_never_use_the_prepared_read() {
 // ------------------------------------------------------------------ toypacket
 
 /// A made-up TP-1 image of the plan's size.
-fn tp_image() -> Vec<u8> {
+pub(super) fn tp_image() -> Vec<u8> {
     let doc = serde_json::json!({
         "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
         "directory": [
@@ -362,7 +362,7 @@ fn tp_image() -> Vec<u8> {
     rigpack_pack_toypacket::image::encode(&rigpack_pack_toypacket::tp_codec(), &doc).unwrap()
 }
 
-fn tp_id() -> Identity {
+pub(super) fn tp_id() -> Identity {
     TpGate::identity(&tp_image()).unwrap()
 }
 
