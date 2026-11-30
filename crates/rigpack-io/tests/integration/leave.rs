@@ -89,7 +89,12 @@ fn replay(name: &str) -> (DriverError, FakePacketOpener, Value, Raise) {
     let files = &all[name];
     let first = files[0].1["driver"].clone();
     let image = fs::read(root().join(first["image"].as_str().unwrap())).unwrap();
-    let dir = std::env::temp_dir().join(format!("rigpack-leave-it-{}-{name}", std::process::id()));
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-leave-it-{}-{n}-{name}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let transcripts: Vec<Transcript> = files

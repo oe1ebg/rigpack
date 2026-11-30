@@ -1353,11 +1353,13 @@ mod packets {
             let b = Bench::holding(held()).cut(cut);
             let e = err(write(&b, &format!("cut-write-{i}")));
             assert!(
-                matches!(&e, DriverError::WriteDisconnected { failure } if failure.reason == Reason::Disconnected),
+                matches!(&e, DriverError::Left { error, leave: crate::LeaveOutcome::Unsent }
+                    if matches!(&**error, DriverError::WriteDisconnected { failure } if failure.reason == Reason::Disconnected)),
                 "{e:?}"
             );
             assert_eq!(b.opens.get(), 2);
-            assert_eq!(b.after_cut.get(), 0);
+            // only the declared leave frame is handed once to the dead link (refused there)
+            assert_eq!(b.after_cut.get(), 1);
             assert_eq!(b.sleeps_of(DELAY), 0);
             assert!(b.sent.borrow().iter().all(|(l, _)| *l <= 2));
         }

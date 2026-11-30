@@ -1828,10 +1828,11 @@ mod through_the_driver {
         let line = Line::new(FakeRadio::new(base(), Who::Maintenance));
         let e = write::<TpGate>(&line, "maint", edited(), true).unwrap_err();
         assert!(
-            matches!(&e, DriverError::MachineFailed { session: "backup", failure } if failure.step == "ident" && failure.reason.code() == "unexpected-answer"),
+            matches!(&e, DriverError::Left { error, leave: rigpack_io::LeaveOutcome::Answered }
+                if matches!(&**error, DriverError::MachineFailed { session: "backup", failure } if failure.step == "ident" && failure.reason.code() == "unexpected-answer")),
             "{e:?}"
         );
-        assert_eq!(line.radio.borrow().packets(), 2);
+        assert_eq!(line.radio.borrow().packets(), 3);
         assert_eq!(line.opens.get(), 1);
         // an image with the maintenance identity is refused before anything is opened
         let line = Line::new(FakeRadio::new(base(), Who::Normal));
