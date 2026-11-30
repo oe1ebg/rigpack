@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.22",
+ "schema_version": "0.3.23",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -64,6 +64,26 @@
     "coverage": "padded"
    },
    "doc": "Made up. The answer of a fixed block read: always 80 bytes. The valid bytes are the packet envelope of packet_answer without its checksum (sync byte, payload length, payload; the frame holds the length plus 3 bytes), followed by padding of the made-up byte 5a up to the last byte, a sum8 over the bytes before it. The declared checksum covers the padding; a radio may sum only the valid bytes, and both are accepted.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "packet_request_fixed_padded",
+   "kind": "fixed_padded",
+   "size": 80,
+   "length_offset": 1,
+   "length_width": 2,
+   "byte_order": "be",
+   "adjust": 4,
+   "pad_byte": "5a",
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "coverage": "padded"
+   },
+   "doc": "Made up. The padded form of a request: always 80 bytes. The valid bytes are a whole packet envelope of the request, its own checksum included (the frame holds the length plus 4 bytes), followed by padding of the made-up byte 5a up to the last byte, a sum8 over all bytes before it. The radio of the padded firmware accepts only this form of a stream block.",
    "evidence": "?",
    "source": [
     "capture"
@@ -455,6 +475,27 @@
     "capture"
    ],
    "doc": "The request-driven write (schema 0.3.15): after the backup read the radio asks for slices of the image and the host answers each with a write block of exactly that slice."
+  },
+  {
+   "key": "tp_write_padded",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "read_block",
+    "announce",
+    "write_block",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable.",
+    "Keep the cable in place until the radio has restarted."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The write of an identity whose radio takes the stream blocks in a fixed padded frame (schema 0.3.22): the steps of tp_write_image, the blocks sent in the framing packet_request_fixed_padded."
   }
  ],
  "frame_layouts": [
@@ -1448,6 +1489,57 @@
     "capture"
    ],
    "doc": "A block of the compressed stream; the session bound transfer_length caps the end."
+  },
+  {
+   "id": "wr_block_padded",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 20994
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "field": "length",
+        "range": [
+         1,
+         64
+        ]
+       },
+       {
+        "address_range": {
+         "address": "address",
+         "length": "length",
+         "lo": 0,
+         "hi": 256,
+         "bound": "transfer_length"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    "TP1A",
+    "TP1B"
+   ],
+   "request_framing": "packet_request_fixed_padded",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The padded form of a block of the compressed stream: the match and the targets of wr_block, but only the frame of the framing packet_request_fixed_padded is admitted, never the unpadded valid bytes; the session bound transfer_length caps the end."
   },
   {
    "id": "wr_clock",

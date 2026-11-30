@@ -8966,6 +8966,3286 @@
     "path": "write",
     "refusal": "not_admitted"
    }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "50040000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "500406c7a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a588",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510600000100a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a575",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510906c20400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a554",
+   "twin": {
+    "bound": "image_length",
+    "decision": "refuse",
+    "entry": "wr_padded",
+    "refusal": "bound_exceeded"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510906c30400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a555",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510903fe0400000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a58d",
+   "twin": {
+    "bound": "image_length",
+    "decision": "refuse",
+    "entry": "wr_padded",
+    "refusal": "bound_exceeded"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510d03f8080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fb",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "510d03f9080000000000000000a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5fc",
+   "twin": {
+    "bound": "image_length",
+    "decision": "refuse",
+    "entry": "wr_padded",
+    "refusal": "bound_exceeded"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "511500001000000000000000000000000000000000a5a5a5a5a5a5a5a5a5a5e8",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_opt_in",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "read_without_bound",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_opt_in",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_target",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "boundary",
+   "config": "write_bound",
+   "frame": "51160000110000000000000000000000000000000000a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "500406bfa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a580",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "500406c0a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a581",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "500406c6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a587",
+   "twin": {
+    "decision": "refuse",
+    "deny": "dn_padded_tail",
+    "refusal": "denied"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "5004001000000000000000000000000000000000000000000000000000000064",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "50040010a6a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a564",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "50040010",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "50040010520000001062a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5b1",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "500400105443454e440d0aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cd",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_opt_in",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "read_without_bound",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_opt_in",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_target",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "wrong_mode",
+   "config": "write_bound",
+   "frame": "500400104141414141414141414141414141414141414141414141414141413f",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50030010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50050010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cc",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50020010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c9",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50010010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c8",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50000010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "501f0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50200010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5e7",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50ff0010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5c6",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "510c0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a543",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "510e0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a545",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5ca",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5bb",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb00",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544a5",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a526",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a570",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "broken_framing",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a500",
+   "twin": {
+    "decision": "refuse",
+    "path": "write",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "refuse",
+    "path": "read",
+    "refusal": "not_admitted"
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "510d0020080102030405060708a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a544",
+   "twin": {
+    "decision": "admit",
+    "entry": "wr_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "read_without_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "read",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_opt_in",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_target",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
+  },
+  {
+   "class": "mutated",
+   "config": "write_bound",
+   "frame": "50040010a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5cb",
+   "twin": {
+    "decision": "admit",
+    "entry": "rd_padded",
+    "path": "write",
+    "refinement": false
+   }
   }
  ],
  "classes": [

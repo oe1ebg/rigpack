@@ -339,6 +339,69 @@ def test_the_gate_corpus_records_refinements_and_every_refusal_kind(files):
     assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
 
 
+def test_the_padded_cases_come_after_every_other_case_under_the_existing_classes(files):
+    c = json.loads(files[GATE])
+    padded = mf.padded_gate_frames()
+    others = len(mf.gate_frames()) - len(padded)
+    n = len(c['configs'])
+    assert mf.gate_frames()[others:] == padded
+    assert all(cls in c['classes'] for cls, _ in padded)
+    tail = c['cases'][others * n:]
+    assert len(tail) == len(padded) * n
+    for i, case in enumerate(tail):
+        cls, frame = padded[i // n]
+        assert (case['class'], case['frame'], case['config']) == (cls, frame.hex(), c['configs'][i % n]['name'])
+    assert len(c['cases']) == (others + len(padded)) * n
+
+
+def _padded_decisions(files, frame):
+    c = json.loads(files[GATE])
+    return {x['config']: x['twin'] for x in c['cases'] if x['frame'] == frame.hex() and len(frame) == mf.PAD_SIZE}
+
+
+def test_the_padded_cases_cover_each_kind_under_read_and_write_configurations(files):
+    read, write = mf.pad_valid_read(0x10), mf.pad_valid_write(0x20, bytes(range(1, 9)))
+    good_read, good_write = mf.pad_frame(read), mf.pad_frame(write)
+    got = _padded_decisions(files, good_read)
+    assert {got[k]['entry'] for k in ('read', 'write')} == {'rd_padded'}
+    got = _padded_decisions(files, good_write)
+    assert got['write']['entry'] == 'wr_padded' and got['read']['refusal'] == 'not_admitted'
+    over = _padded_decisions(files, mf.pad_frame(mf.pad_valid_write(1022, bytes(4))))
+    assert over['write_bound']['refusal'] == 'bound_exceeded' and over['write']['decision'] == 'admit'
+    deny = _padded_decisions(files, mf.pad_frame(mf.pad_valid_read(1728)))
+    assert {deny[k]['deny'] for k in ('read', 'write')} == {'dn_padded_tail'}
+    assert {deny[k]['refusal'] for k in ('read', 'write')} == {'denied'}
+    refused = [mf.pad_frame(read, pad=0x00), mf.pad_frame(read, vlen=3), mf.pad_frame(read, vlen=5),
+               mf.pad_frame(read, vlen=2), mf.pad_frame(read, vlen=32), mf.pad_frame(read, fix=False),
+               mf.pad_frame(read, coverage='unpadded'), good_read[:-1], good_read + b'\x00']
+    for frame in refused:
+        c = json.loads(files[GATE])
+        assert {x['twin']['decision'] for x in c['cases'] if x['frame'] == frame.hex()} == {'refuse'}, frame.hex()
+    # the unpadded valid bytes are never admitted by the padded-only entries
+    for frame in (read, write):
+        c = json.loads(files[GATE])
+        assert {x['twin']['decision'] for x in c['cases'] if x['frame'] == frame.hex()} == {'refuse'}
+
+
+def test_padded_frames_are_built_with_the_padding_the_length_and_the_checksum_of_the_framing():
+    f = mf.pad_frame(mf.pad_valid_read(0x10))
+    assert len(f) == mf.PAD_SIZE == 32 and f[:4] == bytes([0x50, 4, 0, 0x10])
+    assert set(f[4:-1]) == {mf.PAD_BYTE} and f[-1] == sum(f[:-1]) & 0xFF
+    u = mf.pad_frame(mf.pad_valid_read(0x10), coverage='unpadded')
+    assert u[-1] == sum(u[:4]) & 0xFF and u[-1] != f[-1]
+    proto = json.loads((ROOT / 'packs/toyclone/spec/protocol.json').read_text(encoding='utf-8'))
+    framing = next(x for x in proto['framings'] if x['key'] == 'tc_padded_request')
+    assert (framing['kind'], framing['size'], framing['pad_byte'], framing['evidence']) == ('fixed_padded', 32, 'a5', '?')
+    assert 'Made up' in framing['doc']
+    named = {e['id']: e['request_framing'] for k in ('read_allowlist', 'write_set') for e in proto[k]
+             if 'request_framing' in e}
+    assert named == {'rd_padded': 'tc_padded_request', 'wr_padded': 'tc_padded_request'}
+    wr = next(e for e in proto['write_set'] if e['id'] == 'wr_padded')
+    assert wr['match']['where'][-1]['address_range']['bound'] == 'image_length'
+    assert all(e['evidence'] == '?' and 'Made up' in e['doc'] for e in proto['read_allowlist'] + proto['write_set']
+               + proto['deny'] if 'padded' in e['id'])
+
+
 def test_the_frame_generator_is_deterministic():
     assert mf.gate_frames() == mf.gate_frames()
     a, b = mf.Lcg(7), mf.Lcg(7)

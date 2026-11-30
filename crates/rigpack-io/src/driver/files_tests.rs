@@ -1,4 +1,4 @@
-//! The read-only file session of the driver (SPEC G3, R10; schema 0.3.22, P42): the toypacket fake radio's made-up
+//! The read-only file session of the driver (SPEC G3, R10; schema 0.3.23, P42): the toypacket fake radio's made-up
 //! file store. Every frame goes through the read-path gate of the pack's session; no request builds a write-path gate
 //! or calls the write factory or the image policy. A delete or a write is refused before anything is checked or
 //! opened. Data-free: the image is built by the test bench and the files are made up.

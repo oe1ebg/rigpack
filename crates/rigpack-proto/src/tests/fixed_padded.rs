@@ -172,6 +172,34 @@ fn parse_accepts_either_variant_and_reports_the_one_that_verified() {
 }
 
 #[test]
+fn the_strict_check_takes_only_the_declared_coverage_and_pure_padding() {
+    for (declared, other) in [("padded", "unpadded"), ("unpadded", "padded")] {
+        let f = pad(declared);
+        let frame = f.build(&[0x41, 0, 1, 2]).unwrap();
+        assert_eq!(f.strict_valid(&frame), Some(&frame[..4]));
+        // the other coverage's checksum is refused (the pad byte makes the two differ)
+        let wrong = pad(other).build(&[0x41, 0, 1, 2]).unwrap();
+        assert_ne!(wrong[7], frame[7]);
+        assert_eq!(f.strict_valid(&wrong), None);
+        // a changed pad byte with the checksum recomputed is refused
+        let mut bad = frame.clone();
+        bad[5] = 0x00;
+        let end = if declared == "padded" { 7 } else { 4 };
+        bad[7] = bad[..end].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        assert_eq!(f.strict_valid(&bad), None);
+        // a wrong size, a bad length and a bad checksum are refused
+        assert_eq!(f.strict_valid(&frame[..7]), None);
+        assert_eq!(f.strict_valid(&[frame.clone(), vec![0]].concat()), None);
+        let mut long = frame.clone();
+        long[1] = 200;
+        assert_eq!(f.strict_valid(&long), None);
+        let mut sum = frame.clone();
+        sum[7] ^= 1;
+        assert_eq!(f.strict_valid(&sum), None);
+    }
+}
+
+#[test]
 fn when_both_checksums_verify_the_declared_one_is_reported() {
     // pad byte 00: the padding sums to zero, so both coverages agree
     for (c, v) in [

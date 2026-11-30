@@ -178,7 +178,7 @@ pub(crate) fn check_record(
     }
 }
 
-/// The pack's file session declaration (schema 0.3.22, P42): a pack without one is `read-not-declared`.
+/// The pack's file session declaration (schema 0.3.23, P42): a pack without one is `read-not-declared`.
 pub(crate) fn check_files(decl: Option<rigpack_proto::FileDecl>) -> Result<(), DriverError> {
     decl.map(drop)
         .ok_or_else(|| not_declared("the pack has no file session".to_string()))

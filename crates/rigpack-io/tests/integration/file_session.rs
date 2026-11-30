@@ -1,4 +1,4 @@
-//! The read-only file-management session (SPEC G3, R10; schema 0.3.22, capability P42), against the recorded scenarios of
+//! The read-only file-management session (SPEC G3, R10; schema 0.3.23, capability P42), against the recorded scenarios of
 //! `conformance/toypacket/files/`: `Driver::files_packets` lists the files and exports one into an output folder on one
 //! read-path session; a delete or a write is refused before anything is opened, and a failed export stores nothing.
 

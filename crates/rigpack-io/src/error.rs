@@ -421,7 +421,7 @@ pub enum DriverError {
     /// (schema 0.3.20, P40 and P46). Nothing was opened.
     #[error("read-not-declared: {0}")]
     ReadNotDeclared(String),
-    /// A delete or a write of a radio file was asked for (schema 0.3.22, P42). The file session is read-only: nothing
+    /// A delete or a write of a radio file was asked for (schema 0.3.23, P42). The file session is read-only: nothing
     /// was opened and nothing was sent.
     #[error(
         "file-change-refused: {action} of a radio file is refused; the file session is read-only"
@@ -430,19 +430,19 @@ pub enum DriverError {
         /// The refused action (`delete` or `write`).
         action: String,
     },
-    /// The output folder of a file export does not exist (schema 0.3.22, P42). Nothing was opened.
+    /// The output folder of a file export does not exist (schema 0.3.23, P42). Nothing was opened.
     #[error("export-dir-missing: the output folder {path:?} does not exist")]
     ExportDirMissing {
         /// The folder named by the caller.
         path: std::path::PathBuf,
     },
-    /// A different file of the exported name is in the output folder; it is never overwritten (schema 0.3.22, P42).
+    /// A different file of the exported name is in the output folder; it is never overwritten (schema 0.3.23, P42).
     #[error("export-exists-different: {path} exists with other content")]
     ExportExistsDifferent {
         /// The existing file.
         path: std::path::PathBuf,
     },
-    /// The name of a radio file is not a plain file name (schema 0.3.22, P42). Nothing was written.
+    /// The name of a radio file is not a plain file name (schema 0.3.23, P42). Nothing was written.
     #[error("file-name-unsafe: the file name {name:?} is not a plain file name")]
     FileNameUnsafe {
         /// The name the radio reported.

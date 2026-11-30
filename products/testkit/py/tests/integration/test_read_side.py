@@ -127,7 +127,7 @@ def test_a_prepared_read_ends_as_the_scenario_records(scenario, tmp_path):
     assert not out.exists()
 
 
-# ---- the read-only file session (schema 0.3.22, P42) ----
+# ---- the read-only file session (schema 0.3.23, P42) ----
 
 FILES = sorted(p.name for p in (PACKET / "files").iterdir() if p.is_dir())
 

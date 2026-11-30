@@ -1,4 +1,4 @@
-//! The `files` subcommand (schema 0.3.22, P42): the read-only file session of one radio, on the read path.
+//! The `files` subcommand (schema 0.3.23, P42): the read-only file session of one radio, on the read path.
 //!
 //! * `files list` prints the files of the radio: index, name and size.
 //! * `files export --entry N --out-dir DIR` stores file N of the list in the existing folder DIR under its name. A

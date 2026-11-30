@@ -2,11 +2,13 @@
   "schema_version": 1,
   "publication": "pull-request",
   "stack": true,
+  "refresh_prs": true,
   "target_remote": "origin",
   "target_branch": "main",
   "spec_file": "SPEC.md",
   "requirement_pattern": "[RGK][0-9]+[a-z]?",
   "required_tools": ["just", "uv", "cargo", "pnpm"],
+  "leak_allow": ["TC1A", "TC1B", "TC1C", "TC1D", "TC1E", "TC1F", "TC1X", "TC9Z", "TP1A", "TP1B", "TP1C", "TP9Z"],
   "checks": [
     {"id": "unit", "argv": ["tools/ci.sh"], "timeout_seconds": 1200},
     {"id": "coverage", "argv": ["tools/ci.sh", "--integration", "--coverage"], "timeout_seconds": 3600}
