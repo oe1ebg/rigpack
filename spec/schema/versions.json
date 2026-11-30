@@ -110,8 +110,8 @@
       "sha256": "a12dceafd7ee43316e20f3faec7b9d05e725c1292de4bf5bd9e5afe63eb03aa8"
     },
     "protocol.schema.json": {
-      "version": "0.3.21",
-      "sha256": "42c945ea13db7d6188a42f438940ae2f0c982ea7b69e323f08f7369877cd414a"
+      "version": "0.3.22",
+      "sha256": "d9d09427d12b6f344ab33a0dd7d88c2c8172c9a319c31d67d8590b648224b87a"
     },
     "schema_case.schema.json": {
       "version": "0.1.0",

@@ -19,6 +19,12 @@
    "hits": [
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. A padded read request of the last made-up addresses is refused: the deny entry matches the valid bytes of the padded frame.",
+     "key": "dn_padded_tail",
+     "section": "deny"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Block read answers: kind byte, address, data length, data, checksum. The frame is the data length plus 6 bytes.",
      "key": "block_answer",
      "section": "framings"
@@ -36,8 +42,8 @@
      "section": "sequences"
     }
    ],
-   "shown": 3,
-   "total": 3
+   "shown": 4,
+   "total": 4
   }
  },
  "name": "search_words",

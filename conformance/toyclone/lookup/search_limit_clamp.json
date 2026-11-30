@@ -320,6 +320,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. A padded read request of the last made-up addresses is refused: the deny entry matches the valid bytes of the padded frame.",
+     "key": "dn_padded_tail",
+     "section": "deny"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "A block write: kind byte, address, data length, the data and the checksum; the frame is the data length plus 6.",
      "key": "tc_block_data",
      "section": "frame_layouts"
@@ -328,6 +334,18 @@
      "dictionary": "toyclone/protocol",
      "doc": "Made up. The host's acknowledgement of a block in a radio-started read: kind byte, address (big endian), checksum over everything before it.",
      "key": "tc_block_ack",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. The valid bytes of a padded read request: kind byte, valid length, address (big endian). It has no checksum of its own: the padded framing has one.",
+     "key": "tc_pad_cmd",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. The valid bytes of a padded block write: kind byte, valid length, address (big endian), data length, the data; the frame is the data length plus 5. It has no checksum of its own: the padded framing has one.",
+     "key": "tc_pad_data",
      "section": "frame_layouts"
     },
     {
@@ -346,6 +364,12 @@
      "dictionary": "toyclone/protocol",
      "doc": "Live commands and their answers end with CR.",
      "key": "live_line",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. A padded request: always 32 bytes. The valid bytes (kind byte, valid length, the command) are followed by padding of the made-up byte a5 up to the last byte, a sum8 over all bytes before it. The length field is the valid length itself, header included.",
+     "key": "tc_padded_request",
      "section": "framings"
     },
     {
@@ -458,6 +482,12 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. A padded read request of the made-up address: only the padded form of the framing tc_padded_request is admitted, never the unpadded valid bytes.",
+     "key": "rd_padded",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Made up: after the image write a TC1C restarts. The restore run probes it with the identify machine every 100 ms for at most 2000 ms, then sets the squelch level (a temporary item) and last the backlight code (the opted-in link item).",
      "key": "restore_tc1c",
      "section": "restore"
@@ -559,6 +589,12 @@
      "section": "write_set"
     },
     {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up. A padded block write inside the image: only the padded form of the framing tc_padded_request is admitted, never the unpadded valid bytes; the session bound image_length caps the end.",
+     "key": "wr_padded",
+     "section": "write_set"
+    },
+    {
      "dictionary": "toyclone/conversion",
      "doc": "The image of a container.",
      "key": "image_from_container",
@@ -583,8 +619,8 @@
      "section": "rules"
     }
    ],
-   "shown": 94,
-   "total": 94
+   "shown": 100,
+   "total": 100
   }
  },
  "name": "search_limit_clamp",

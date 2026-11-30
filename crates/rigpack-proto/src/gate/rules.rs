@@ -2,6 +2,9 @@
 //! header (schema 0.3.3, ADR 0015) of `protocol.json`, checked and compiled.
 //! It is the check of gate rules: it refuses an invalid rule set with an error that names the entry id. The reference
 //! twin's loader in `tools/protocol_gate.py` refuses the same rule sets; `tools/spec_check.py` does not check gate rules.
+//!
+//! The `request_framing` member of an allow entry (schema 0.3.22, capability P38, ADR 0033 approval (a)) names a
+//! `fixed_padded` framing of the same dictionary. Reading it here is the only place framing data enters the gate.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +16,8 @@ use super::matcher::{portable_regex, Matcher, Pred, Scalar};
 use super::vendor::{VendorDirection, VendorEntry};
 use super::GatePath;
 use crate::error::{ProtoError, Result};
-use crate::plan::SCHEMA;
+use crate::fixed_padded::FixedPadded;
+use crate::plan::{FramingDef, SCHEMA};
 
 /// An allow or deny entry, compiled.
 #[derive(Debug, Clone)]
@@ -24,6 +28,9 @@ pub(crate) struct Entry {
     pub refinement: Option<String>,
     pub targets: Option<Vec<String>>,
     pub except: Vec<String>,
+    /// The request framing (schema 0.3.22): the entry decides only frames that pass its strict check, on their valid
+    /// bytes. Always `None` on a deny entry.
+    pub framing: Option<FixedPadded>,
 }
 
 /// A part of the image policy: a static range or a resolver name.
@@ -47,6 +54,9 @@ pub(crate) struct Rules {
     pub read: Vec<Entry>,
     pub write: Vec<Entry>,
     pub deny: Vec<Entry>,
+    /// The distinct request framings the allow entries name, in dictionary order: deny entries also see the valid
+    /// bytes of a frame that passes the strict check of one of them.
+    pub padded: Vec<FixedPadded>,
     pub opt_ins: BTreeMap<String, Vec<GatePath>>,
     pub policy: Option<PolicyDef>,
     /// The `vendor_control.requests` entries, in dictionary order.
@@ -65,6 +75,7 @@ struct RawEntry {
     targets: Option<Vec<String>>,
     #[serde(rename = "except")]
     except_ids: Option<Vec<String>>,
+    request_framing: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +155,8 @@ struct RawUsb {
 struct Raw {
     #[serde(default)]
     frame_layouts: Vec<Layout>,
+    #[serde(default)]
+    framings: Vec<Value>,
     #[serde(default)]
     read_allowlist: Vec<RawEntry>,
     #[serde(default)]
@@ -474,6 +487,40 @@ impl Loader {
         })
     }
 
+    /// The request framing of an allow entry, checked: the schema version, a declared key, a `fixed_padded` framing.
+    fn request_framing(
+        &mut self,
+        e: &RawEntry,
+        versioned: bool,
+        framings: &BTreeMap<String, &Value>,
+    ) -> Option<FixedPadded> {
+        let key = e.request_framing.as_ref()?;
+        if !versioned {
+            self.bad(
+                &e.id,
+                "request_framing needs a schema_version of 0.3.22 or above".into(),
+            );
+            return None;
+        }
+        let Some(def) = framings.get(key) else {
+            self.bad(
+                &e.id,
+                format!("request_framing names the undeclared framing {key}"),
+            );
+            return None;
+        };
+        let framing = serde_json::from_value::<FramingDef>((*def).clone())
+            .ok()
+            .and_then(|d| FixedPadded::from_def(&d).ok());
+        if framing.is_none() {
+            self.bad(
+                &e.id,
+                format!("request_framing names {key}, which is not a fixed_padded framing"),
+            );
+        }
+        framing
+    }
+
     /// A `vendor_control` entry, checked: its ranges, its length bounds, its paths and its opt-in.
     fn vendor(&mut self, e: &RawVendor, opt_ins: &BTreeMap<String, Vec<GatePath>>) -> VendorEntry {
         let who = e.id.as_str();
@@ -611,6 +658,12 @@ impl Rules {
             layouts: BTreeMap::new(),
         };
         l.layouts(raw.frame_layouts);
+        let versioned = !crate::link::version_of(v).is_some_and(|x| x < (0, 3, 22));
+        let framings: BTreeMap<String, &Value> = raw
+            .framings
+            .iter()
+            .map(|f| (f["key"].as_str().unwrap_or_default().to_string(), f))
+            .collect();
         let opt_in_ids: Vec<String> = raw.opt_ins.iter().map(|o| o.id.clone()).collect();
         let opt_ins: BTreeMap<String, Vec<GatePath>> =
             raw.opt_ins.into_iter().map(|o| (o.id, o.paths)).collect();
@@ -646,9 +699,15 @@ impl Rules {
             .map(|e| &e.id)
             .collect();
         let mut compiled: [Vec<Entry>; 3] = Default::default();
+        let mut padded: Vec<FixedPadded> = Vec::new();
         for (n, list) in lists.iter().enumerate() {
             for e in list.iter() {
+                let mut framing = None;
                 if n < 2 {
+                    framing = l.request_framing(e, versioned, &framings);
+                    if let Some(f) = framing.as_ref().filter(|f| !padded.contains(f)) {
+                        padded.push(f.clone());
+                    }
                     if e.except_ids.is_some() {
                         l.bad(&e.id, "except is only for deny entries".into());
                     }
@@ -660,6 +719,7 @@ impl Rules {
                         ("refinement", e.refinement.is_some()),
                         ("opt_in", e.opt_in.is_some()),
                         ("targets", e.targets.is_some()),
+                        ("request_framing", e.request_framing.is_some()),
                     ];
                     for (k, _) in carried.iter().filter(|(_, has)| *has) {
                         l.bad(&e.id, format!("a deny entry cannot carry {k}"));
@@ -679,6 +739,7 @@ impl Rules {
                         refinement: e.refinement.clone(),
                         targets: e.targets.clone(),
                         except: e.except_ids.clone().unwrap_or_default(),
+                        framing,
                     });
                 }
             }
@@ -700,6 +761,7 @@ impl Rules {
             read,
             write,
             deny,
+            padded,
             opt_ins,
             policy,
             vendor,
