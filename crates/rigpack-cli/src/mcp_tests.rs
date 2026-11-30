@@ -277,6 +277,24 @@ fn mcp(product: &Product, flags: &[&str]) -> (u8, String, usize) {
     )
 }
 
+#[cfg(unix)]
+#[test]
+fn scratch_directory_is_0700_distinct_and_removed_on_drop() {
+    use std::os::unix::fs::PermissionsExt;
+    let a = Scratch::new().unwrap();
+    let b = Scratch::new().unwrap();
+    let (pa, pb) = (PathBuf::from(a.file("")), PathBuf::from(b.file("")));
+    assert_ne!(pa, pb);
+    assert!(pa.is_dir() && pb.is_dir());
+    let mode = std::fs::metadata(&pa).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    drop(a);
+    assert!(!pa.exists());
+    assert!(pb.exists());
+    drop(b);
+    assert!(!pb.exists());
+}
+
 #[test]
 fn bad_flag_sets_return_2_with_the_reason_and_serve_nothing() {
     let dir = Tmp::new("flags");
