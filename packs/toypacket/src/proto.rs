@@ -15,6 +15,10 @@
 //! * [`read_sized`]: the image whose total size comes from its header (schema 0.3.6): the first block, then the
 //!   blocks the grown plan adds; the block answers are padded. A header outside the declared limits fails the run
 //!   with `image-size` at the sized read step, address 0, before any further frame.
+//! * [`read_fixed`] (schema 0.3.18, P38): the whole image by address like [`read_image`], but each block answer is a
+//!   frame of the fixed padded framing: a fixed size, the valid bytes (an ordinary packet without its checksum),
+//!   padding and a trailing sum8 that covers the padding or only the valid bytes (either is accepted). An answer
+//!   that verifies under neither ends the run with `checksum` at the step and the block's address.
 //! * [`read_entries`]: table records by (table id, entry id); the outcome is `Values` with the key `<table>/<id>` and
 //!   the record bytes as a hex string.
 //! * [`write_image`]: only from an [`ApprovedImage`]. It reads the full backup, emits `SaveBackup`, compresses the
@@ -42,8 +46,8 @@ use serde_json::Value;
 use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
 use rigpack_proto::{
-    send_served, Action, AnswerError, ApprovedImage, Block, Identity, Millis, Outcome, ProtoError,
-    Protocol, Reason, Reply, RequestServer, RequestWrite,
+    send_served, Action, AnswerError, ApprovedImage, Block, Coverage, FixedPadded, Identity,
+    Millis, Outcome, ProtoError, Protocol, Reason, Reply, RequestServer, RequestWrite,
 };
 
 use crate::driver::ident_identity;
@@ -71,6 +75,11 @@ pub const PASSWORD: &[u8] = b"tp-pw1";
 
 /// The step of the sized read: its framing is padded.
 pub const READ_SIZED_STEP: &str = "read_block_sized";
+
+/// The step of the fixed block read: its framing is fixed padded (schema 0.3.18).
+pub const READ_FIXED_STEP: &str = "read_block_fixed";
+/// The framing of the fixed block read.
+pub const FIXED_FRAMING: &str = "packet_answer_fixed_padded";
 
 /// The command codes of the requests (an answer carries the code with the top bit set).
 pub mod cmd {
@@ -185,6 +194,24 @@ pub fn protocol() -> &'static Protocol {
     P.get_or_init(|| Protocol::from_spec(tp_spec()).expect("the toypacket protocol is valid"))
 }
 
+/// The fixed padded framing of the block answers of [`read_fixed`].
+pub fn fixed_framing() -> FixedPadded {
+    FixedPadded::from_def(
+        protocol()
+            .framing(FIXED_FRAMING)
+            .expect("the toypacket protocol has the fixed padded framing"),
+    )
+    .expect("the framing is fixed padded")
+}
+
+/// A fixed padded answer frame for the answer packet `packet` (its own checksum is dropped: the frame has its own),
+/// with the checksum of `coverage`.
+pub fn fixed_answer(packet: &[u8], coverage: Coverage) -> Vec<u8> {
+    fixed_framing()
+        .build_as(&packet[..packet.len() - 1], coverage)
+        .expect("an answer packet fits the fixed frame")
+}
+
 /// The hex text of bytes.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -193,6 +220,7 @@ pub fn hex(bytes: &[u8]) -> String {
 enum Job {
     Read,
     Sized,
+    Fixed,
     Entries(Vec<(u8, u16)>),
     Write(ApprovedImage),
     Served(Box<RequestServer>),
@@ -264,10 +292,10 @@ impl TpMachine {
             }
             _ => plan.read.clone(),
         };
-        let read_step = if matches!(job, Job::Sized) {
-            READ_SIZED_STEP
-        } else {
-            "read_block"
+        let read_step = match job {
+            Job::Sized => READ_SIZED_STEP,
+            Job::Fixed => READ_FIXED_STEP,
+            _ => "read_block",
         };
         Ok(TpMachine {
             core: Core::new(p.clone()),
@@ -505,6 +533,19 @@ impl TpMachine {
             Phase::Read(i) => {
                 let b = self.blocks[i];
                 let a = b.address as usize;
+                let rebuilt;
+                let frame = if matches!(self.job, Job::Fixed) {
+                    // the framer verified the frame; the valid bytes are a packet without its checksum
+                    let mut valid = fixed_framing()
+                        .parse(frame)
+                        .map_err(|_| AnswerError::Checksum)?
+                        .valid;
+                    valid.push(checksum(&valid));
+                    rebuilt = valid;
+                    &rebuilt[..]
+                } else {
+                    frame
+                };
                 let body = check_answer(cmd::READ, frame)?;
                 let head = message_head(b.address as u16, b.length as u16);
                 if body.len() != 4 + b.length || body[..4] != head {
@@ -630,7 +671,7 @@ impl Flow for TpMachine {
             }
             Phase::Leave => {
                 let outcome = match &self.job {
-                    Job::Read => Outcome::Image(std::mem::take(&mut self.image)),
+                    Job::Read | Job::Fixed => Outcome::Image(std::mem::take(&mut self.image)),
                     Job::Sized => {
                         let total = self
                             .blocks
@@ -665,6 +706,13 @@ pub fn read_image() -> Result<TpMachine, ProtoError> {
 /// size.
 pub fn read_sized() -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_read_sized", Job::Sized)
+}
+
+/// A machine that reads the whole image by address with every block answer in the fixed padded framing (sequence
+/// `tp_read_fixed`, schema 0.3.18, P38). It sends the same requests as [`read_image`]; an answer that verifies under
+/// neither coverage ends the run with `checksum` at the step `read_block_fixed`, with the block's address.
+pub fn read_fixed() -> Result<TpMachine, ProtoError> {
+    TpMachine::build("tp_read_fixed", Job::Fixed)
 }
 
 /// A machine that reads the table records `entries` (table id, entry id) from the radio (sequence

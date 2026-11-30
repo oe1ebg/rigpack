@@ -23,6 +23,8 @@ pub struct UsbPacketTransport {
     log: Rc<RefCell<Vec<Observation>>>,
     /// False once a read of the observed endpoint failed: observation stops for this transport.
     observing: bool,
+    /// The number of interfaces of the device's active configuration (0 until the opener sets it).
+    interfaces: usize,
 }
 
 /// The most packets one collection takes from the observed endpoint.
@@ -46,7 +48,24 @@ impl UsbPacketTransport {
             observing: settings.observed_endpoint_in.is_some(),
             log,
             settings,
+            interfaces: 0,
         }
+    }
+
+    /// Record how many interfaces the device has: a reset of a composite device is refused.
+    pub(crate) fn set_interfaces(&mut self, n: usize) {
+        self.interfaces = n;
+    }
+
+    /// A device reset resets every interface, so it is refused on a composite device.
+    fn reset_device(&mut self) -> Result<()> {
+        if self.interfaces > 1 {
+            return Err(IoError::Unsupported(format!(
+                "reset of a composite USB device ({} interfaces): a device reset resets every interface",
+                self.interfaces
+            )));
+        }
+        self.device.reset()
     }
 
     /// Collect the packets that have arrived on the observed endpoint, without waiting. An error ends the
@@ -98,7 +117,7 @@ impl UsbPacketTransport {
                 self.device.set_configuration(c).map(|()| Vec::new())
             }
             UsbOperation::ClaimInterface(i) => self.device.claim(i).map(|()| Vec::new()),
-            UsbOperation::Reset => self.device.reset().map(|()| Vec::new()),
+            UsbOperation::Reset => self.reset_device().map(|()| Vec::new()),
             UsbOperation::RecvTimeout(ms) => {
                 self.recv_timeout = ms;
                 Ok(Vec::new())
@@ -141,7 +160,7 @@ impl PacketTransport for UsbPacketTransport {
     }
 
     fn reset(&mut self) -> Result<()> {
-        self.guarded(|t| t.device.reset())
+        self.guarded(|t| t.reset_device())
     }
 
     fn vendor_requests(&self, control: &Control) -> Result<Vec<VendorRequest>> {
@@ -157,10 +176,10 @@ impl UsbPacketTransport {
     fn send_frame(&mut self, frame: GatedFrame) -> Result<()> {
         self.guarded(|t| {
             if !t.started {
-                t.started = true;
                 if t.settings.reset_on_start {
-                    t.device.reset()?;
+                    t.reset_device()?;
                 }
+                t.started = true;
             }
             let bytes = frame.bytes();
             let (ep, timeout) = (t.settings.endpoint_out, t.settings.send_timeout_ms);

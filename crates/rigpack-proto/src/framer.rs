@@ -1,12 +1,13 @@
 //! Pluggable framers: bytes are pushed in, complete frames come out, an incomplete rest stays buffered.
 //!
-//! Four kinds share the [`Framer`] trait: [`TerminatorFramer`] (a frame ends with a byte sequence),
+//! Five kinds share the [`Framer`] trait: [`TerminatorFramer`] (a frame ends with a byte sequence),
 //! [`LengthFramer`] (a frame holds its own length), [`PaddedFramer`] (a length-prefixed answer that the radio pads
-//! after the frame, schema 0.3.6) and [`FixedFramer`] (every frame has the same size). The spec's `framing` entry
-//! chooses one ([`framer_for`]). The frames that come out do not depend on how the bytes were split into pushes.
+//! after the frame, schema 0.3.6), [`FixedFramer`] (every frame has the same size) and [`FixedPaddedFramer`] (a fixed
+//! size with a valid length, padding and a trailing checksum, schema 0.3.18). The spec's `framing` entry chooses one ([`framer_for`]). The frames that come out do not depend on how the bytes were split into pushes.
 
 use crate::action::Millis;
 use crate::error::{ProtoError, Result};
+use crate::fixed_padded::{Fault, FixedPadded};
 use crate::plan::{ByteOrder, FramingDef, FramingKind};
 
 /// The buffer and the stream position that every framer keeps.
@@ -382,6 +383,58 @@ impl Framer for FixedFramer {
     }
 }
 
+/// Every frame has the same size, a valid-length field and padding up to a trailing sum8 (schema 0.3.18, P38).
+///
+/// A frame whose checksum verifies under neither coverage is a [`ProtoError::Checksum`]; a valid length that does not
+/// fit is a [`ProtoError::Framing`]. Both carry the stream offset of the frame's first byte and leave the buffer
+/// empty. The frames and errors do not depend on how the bytes were split into pushes.
+#[derive(Debug, Clone)]
+pub struct FixedPaddedFramer {
+    s: Stream,
+    frame: FixedPadded,
+}
+
+impl FixedPaddedFramer {
+    /// A framer for the frames of `frame`.
+    pub fn new(frame: FixedPadded) -> FixedPaddedFramer {
+        FixedPaddedFramer {
+            s: Stream::new(frame.key()),
+            frame,
+        }
+    }
+}
+
+impl Framer for FixedPaddedFramer {
+    fn stream(&mut self) -> &mut Stream {
+        &mut self.s
+    }
+
+    fn next_frame(&mut self) -> Result<Option<Vec<u8>>> {
+        let size = self.frame.size();
+        if self.s.buf.len() < size {
+            return Ok(None);
+        }
+        match self.frame.check(&self.s.buf[..size]) {
+            Ok(_) => Ok(Some(self.s.take(size))),
+            Err(Fault::Length(m)) => Err(self.s.error(m)),
+            Err(Fault::Checksum(m)) => {
+                let e = ProtoError::Checksum {
+                    step: self.s.name.clone(),
+                    offset: self.s.offset,
+                    message: m,
+                };
+                self.s.offset += self.s.buf.len() as u64;
+                self.s.buf.clear();
+                Err(e)
+            }
+        }
+    }
+
+    fn pending(&self) -> &[u8] {
+        &self.s.buf
+    }
+}
+
 /// The framer the spec's `framing` entry asks for.
 pub fn framer_for(def: &FramingDef) -> Box<dyn Framer> {
     match &def.kind {
@@ -415,5 +468,8 @@ pub fn framer_for(def: &FramingDef) -> Box<dyn Framer> {
             }
         }
         FramingKind::FixedSize { size } => Box::new(FixedFramer::new(&def.key, *size)),
+        FramingKind::FixedPadded(d) => {
+            Box::new(FixedPaddedFramer::new(FixedPadded::new(&def.key, *d)))
+        }
     }
 }

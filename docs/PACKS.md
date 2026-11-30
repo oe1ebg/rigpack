@@ -470,6 +470,30 @@ the protocol. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming `
 
 The schema refuses an address outside the IN range. toypacket declares a made-up 0x83 (decimal 131), marked as a guess.
 
+### The USB interface and endpoint table (schema 0.3.19, ADR 0033, P51)
+
+`protocol.schema.json` 0.3.19 is an additive step of 0.3.18: every 0.3.x dictionary stays valid. It adds one optional
+member to the `usb` object, `layouts`: an array (at least one row) of more product ids of `match.vendor_id`. Each row has
+`product_id`, `interface`, `endpoint_out`, `endpoint_in`, an optional `observed_endpoint_in`, and `evidence`, `source`
+and `doc` like the other `usb` members. The top-level `interface` and endpoints stay the row of `match.product_id`; a row
+without `observed_endpoint_in` observes nothing. The Rust loader (`UsbSettings`, `rigpack-proto`) refuses, naming
+`usb.layouts` and the product id of the row:
+
+- `layouts` in a dictionary whose `schema_version` is below 0.3.19 (the message names 0.3.19);
+- an `endpoint_out` with the direction bit set or the endpoint number 0, an `endpoint_in` with the direction bit clear or
+  the endpoint number 0;
+- an `observed_endpoint_in` that equals `endpoint_in` or is not an IN endpoint;
+- two rows with the same `product_id`, or a row whose `product_id` is `match.product_id`.
+
+The USB opener finds a device by the vendor id and any product id of the table. A device of the vendor id whose product id
+has no row is refused with `usb-layout-mismatch` and never opened. After a device is opened, and before any configuration,
+claim, reset or transfer, the opener reads its descriptor and checks that the row's interface exists and that the row's
+endpoints are bulk endpoints of the right direction on it (also without `layouts`: the top-level fields are a one-row
+table); a difference is refused with `usb-layout-mismatch`, naming the product id and what did not match. On a composite
+device (more than one interface) only the row's interface is claimed, and `reset_on_start` and a `Reset` control are
+refused, because a device reset resets every interface. toypacket declares one made-up row (product id 51967, interface 2,
+endpoints 0x04, 0x85 and 0x86), marked as a guess.
+
 ### Purge and port reset (schema 0.3.8, ADR 0032)
 
 `protocol.schema.json` 0.3.8 is an additive step of 0.3.7: every 0.3.x dictionary stays valid. A sequence may carry an
@@ -1312,6 +1336,42 @@ Real sources need no dependency: the random value is a nonce from std's randomly
 Transcripts (schema 0.1.2) and debug captures replace the bytes of the three host kinds in every sent and received frame with the placeholder byte `0x2a`; a transcript records each span (`key`, `kind`, `event`, `offset`, `size`) and a replay puts the fixed values back. Random and clock values stay in the clear. The search is by whole frame: a value that a frame boundary splits is not found.
 
 toypacket declares, for its model `TP1B` only (made up, `[?]`): `tp_gen_random` (offset 104, 4 bytes), `tp_gen_clock` (108, `u32_le`), `tp_gen_local_time` (112, 6 bytes), `tp_gen_host_name` (128, 10 bytes, pad `0x20`) and `tp_gen_adapter` (162, 6 bytes). The driver scenarios `generated_write`, `generated_readback_wrong`, `generated_readback_before_overlay` and `generated_readback_outside` cover them.
+
+### Fixed padded frames (schema 0.3.18, capability P38, ADR 0033 WP7)
+
+`protocol.schema.json` 0.3.18 is an additive step of 0.3.17: every 0.3.x dictionary stays valid. It adds the framing
+kind `fixed_padded`: a frame that always has `size` bytes, a valid-length field, padding and a trailing checksum.
+Members: `key`, `kind`, `size`, `length_offset`, `length_width` (1, 2 or 4), `byte_order`, `adjust`, `pad_byte` (one
+byte as two hex digits), `checksum` (`kind: sum8`, `start`, `coverage: padded | unpadded`), `evidence`, `source` and
+`doc`. The valid length is the length field's value plus `adjust`: the bytes ahead of the padding, header included. The
+padding of `pad_byte` runs from the valid length up to the checksum, which is the last byte. A `padded` checksum covers
+the bytes from `start` up to the checksum byte; an `unpadded` one covers the bytes from `start` up to the valid length.
+
+The Rust loader (`rigpack-proto`, module `fixed_padded`) refuses, with a `Spec` error that names the framing key: the
+framing in a file below schema 0.3.18 (the message names 0.3.18); a length field that does not lie inside the frame
+ahead of the checksum byte; a checksum `start` that is negative or lies after the end of the length field.
+
+`rigpack-proto` builds and parses such frames (sans-IO). `FixedPadded::build` takes the valid bytes (the header with a
+length field to fill, and the data), writes the valid length, pads with `pad_byte` and writes the sum8 of the declared
+coverage; valid bytes that do not fit ahead of the checksum, or a length the field cannot hold, are refused with an
+error that names the key. `FixedPadded::parse` checks the length field and accepts the frame when either coverage's
+checksum verifies; it returns the valid bytes and the coverage that verified (the declared one when both do). The
+padding content is not checked beyond the checksum. A frame that verifies under neither coverage is
+`ProtoError::Checksum`, a valid length that does not fit is `ProtoError::Framing`; both carry the framing key and, from
+the stream framer `FixedPaddedFramer`, the stream offset of the frame's first byte, and the buffer is empty after
+them. A machine step with this framing ends its run with the reason `checksum` on the first and keeps the existing
+reason for the second. The largest answer for the timing rules is `size`. Both variants are frames of the declared size
+on the wire; they differ only in what the checksum covers. A shorter unpadded form on the wire is not built. The padded
+request form, which the gate would have to admit, is left to WP13 (it needs the owner's approval); the gate, the write
+policy and the driver do not change.
+
+toypacket declares one made-up fixed padded framing (`[?]`): `packet_answer_fixed_padded` (80 bytes, the length field
+of the packet envelope with `adjust` 3, pad byte `5a`, a `padded` sum8), the step `read_block_fixed` and the sequence
+`tp_read_fixed` (enter, ident, the fixed block read, leave). Its requests are the block reads that the existing read
+entry admits. `read_fixed()` checks each answer through the rigpack-proto parse and accepts either variant; the fake
+radio answers in the fixed framing with `with_fixed_answers` (per block: padded, unpadded or neither). The recorded
+sequences `read_fixed` (answers in both variants) and `error_fixed_checksum` are made by `tools/make_fixtures.py`, which
+reads the framing constants from the dictionary of the pack.
 
 ### Restore declarations (schema 0.3.17, capability P31)
 

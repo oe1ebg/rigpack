@@ -16,9 +16,28 @@
  "expect": {
   "kind": "result",
   "result": {
-   "hits": [],
-   "shown": 0,
-   "total": 0
+   "hits": [
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The answer of a fixed block read: always 80 bytes. The valid bytes are the packet envelope of packet_answer without its checksum (sync byte, payload length, payload; the frame holds the length plus 3 bytes), followed by padding of the made-up byte 5a up to the last byte, a sum8 over the bytes before it. The declared checksum covers the padding; a radio may sum only the valid bytes, and both are accepted.",
+     "key": "packet_answer_fixed_padded",
+     "section": "framings"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The whole image by address, like tp_read_image, with the block answers in a fixed padded frame.",
+     "key": "tp_read_fixed",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The block read whose answer is a fixed padded frame.",
+     "key": "read_block_fixed",
+     "section": "steps"
+    }
+   ],
+   "shown": 3,
+   "total": 3
   }
  },
  "name": "search_words",
