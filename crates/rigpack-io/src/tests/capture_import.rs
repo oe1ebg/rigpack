@@ -313,6 +313,9 @@ impl Machine for TwoAtOnce {
 }
 
 impl DriverPack for Pipelined {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TcGate::model_access(model)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }

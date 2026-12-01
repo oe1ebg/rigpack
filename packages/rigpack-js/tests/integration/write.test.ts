@@ -103,14 +103,14 @@ const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none'])
 const GROWN = new Set(['grown_read', 'grown_read_over_max']);
 const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
-const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected']);
+const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'model-unverified', 'model-unknown', 'model-write-not-allowed', 'model-read-not-allowed', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
 const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
 
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -133,6 +133,7 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           live: true,
           allBlocks: (meta as { all_blocks?: boolean }).all_blocks === true,
           confirmVariant: (meta as { confirm_variant?: boolean }).confirm_variant === true,
+          allowUnverified: (meta as { allow_unverified?: boolean }).allow_unverified === true,
           // the caller's host values: the fixed sources' (the transcripts were recorded with them)
           ...((meta as { generated?: unknown }).generated === undefined ? {} : { hostName: 'fixed-host', adapterAddress: '02005e000001' }),
           backup: { dir },
@@ -229,6 +230,40 @@ describe('a variant difference of the model (P34)', () => {
       expect(result.variant_confirmed).toBe(confirmVariant);
       expect(t.fake.opens()).toBe(0);
     }
+  });
+});
+
+describe('an unverified model (P43)', () => {
+  const live = async (allowUnverified: unknown, scenario: string) => {
+    const dir = path.join(tempDir(), 'backups');
+    const t = fakeFor('toyclone', scenario, dir);
+    const r = await api
+      .write({
+        radio: radioOf('toyclone'),
+        image: imageOf('toyclone', scenario),
+        transport: t,
+        live: true,
+        ...(allowUnverified === undefined ? {} : { allowUnverified: allowUnverified as boolean }),
+        backup: { dir },
+      })
+      .catch((x: unknown) => x);
+    return { r, t };
+  };
+
+  it('is refused without allowUnverified, and a non-boolean value does not allow', async () => {
+    for (const value of [undefined, false, 'true', 1, {}]) {
+      const { r, t } = await live(value, 'unverified_refused');
+      expect(r, String(value)).toBeInstanceOf(RigpackError);
+      expect(r).toMatchObject({ kind: 'driver', code: 'model-unverified', exitCode: 4 });
+      expect((r as RigpackError).message).toContain('TC1F');
+      expect(pathsOf(t)).not.toContain('write');
+    }
+  });
+
+  it('is written and read back with allowUnverified true', async () => {
+    const { r, t } = await live(true, 'unverified_allowed');
+    expect(r).toMatchObject({ kind: 'written' });
+    expect(pathsOf(t)).toContain('write');
   });
 });
 

@@ -138,6 +138,7 @@
   }
  ],
  "restore": {
+  "allow_unverified": true,
   "expect": "model-mismatch",
   "failed_step": "live-set",
   "items": [

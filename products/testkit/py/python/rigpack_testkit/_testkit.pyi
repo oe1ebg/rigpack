@@ -202,6 +202,7 @@ def restore(
     items: Optional[Dict[str, Any]] = None,
     live: bool = False,
     backup_dir: Optional[PathLike] = None,
+    allow_unverified: bool = False,
 ) -> Dict[str, Any]: ...
 def write(
     path: PathLike,
@@ -214,4 +215,5 @@ def write(
     confirm_variant: bool = False,
     host_name: Optional[str] = None,
     adapter_address: Optional[str] = None,
+    allow_unverified: bool = False,
 ) -> Dict[str, Any]: ...

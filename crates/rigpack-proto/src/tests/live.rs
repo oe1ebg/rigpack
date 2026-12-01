@@ -143,6 +143,13 @@ mod driver_pack_defaults {
     }
 
     impl DriverPack for Bare {
+        fn model_access(_: &str) -> crate::ModelAccess {
+            crate::ModelAccess {
+                status: rigpack_spec::ModelStatus::Unknown,
+                read: true,
+                write: true,
+            }
+        }
         fn identity(_: &[u8]) -> Option<Identity> {
             None
         }

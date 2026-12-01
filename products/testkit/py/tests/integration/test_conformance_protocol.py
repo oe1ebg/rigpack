@@ -26,11 +26,14 @@ GROWN = {"grown_read", "grown_read_over_max"}
 # an identity read has no image: it is checked by its own test below, not as a write or an image read
 NO_IMAGE = {"identify"}
 SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GROWN]
-READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE and first_session(*c)["image"]]
+# the unverified-model scenarios are of generation 2: a read knows the model, not the firmware, so it sends the
+# generation 1 ident request; the write tests above run them (the write takes the generation from the image firmware)
+GEN2_WRITES = {"unverified_refused", "unverified_allowed"}
+READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GEN2_WRITES and first_session(*c)["image"]]
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4,
-        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4}
+        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4, "model-unverified": 4}
 
 
 def feed(pack, scenario):
@@ -58,7 +61,8 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     backup = tmp_path / "bk"
     backup.mkdir()
     args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")),
-                confirm_variant=bool(meta.get("confirm_variant")), **feed(pack, name))
+                confirm_variant=bool(meta.get("confirm_variant")),
+                allow_unverified=bool(meta.get("allow_unverified")), **feed(pack, name))
     if pack == "toyclone":
         args["port"] = "fake-port"
     if "generated" in meta:
@@ -231,7 +235,7 @@ def test_a_dry_run_restore_returns_the_three_step_plan_and_opens_nothing():
 def test_a_live_restore_on_the_fake_succeeds_and_sets_the_items_in_the_declared_order(tmp_path):
     result, opens, sent = fake.restore(
         str(RESTORE / "inputs" / "container_radio_read.tcx"), port="p", items=ITEMS, live=True,
-        backup_dir=str(tmp_path), stream=restore_sessions("full"))
+        backup_dir=str(tmp_path), allow_unverified=True, stream=restore_sessions("full"))
     assert result["kind"] == "restore" and opens > 0
     assert [s["step"] for s in result["steps"]] == ["write", "restart", "live-set"]
     frames = [bytes.fromhex(f[1]) for f in sent]
@@ -246,3 +250,24 @@ def test_a_restore_of_the_new_file_container_raises_backup_not_radio_read_before
         fake.restore(str(RESTORE / "inputs" / "container_new_file.tcx"), items=ITEMS, **extra)
     assert e.value.code == "backup-not-radio-read" and e.value.exit_code == 4
     assert e.value.opens == 0 and e.value.sent == []
+
+
+def test_a_live_restore_of_an_unverified_model_raises_model_unverified_without_the_keyword(tmp_path):
+    with pytest.raises(rk.DriverError) as e:
+        fake.restore(
+            str(RESTORE / "inputs" / "container_radio_read.tcx"), port="p", items=ITEMS, live=True,
+            backup_dir=str(tmp_path), stream=restore_sessions("unverified_refused"))
+    assert e.value.code == "model-unverified" and e.value.exit_code == 4
+    assert "TC1F" in str(e.value) and "unverified" in str(e.value)
+    # the backup read opened a line, and no frame went out on the write path
+    assert e.value.opens >= 1 and all(p == "read" for p, _ in e.value.sent)
+
+
+def test_a_dry_run_write_of_an_unverified_model_reports_the_status_and_the_flag():
+    image = CORPUS / "toyclone" / "restore" / "inputs" / "image_f_edit.tcimg"
+    for flag in (False, True):
+        plan, opens, sent = fake.write(str(image), allow_unverified=flag)
+        assert plan["model_status"] == "unverified" and plan["allow_unverified"] is flag
+        validate("machine_results.schema.json#/$defs/dry_run", plan)
+        assert (opens, sent) == (0, [])
+        assert any("allow-unverified" in m for m in plan["missing"]) is (not flag)

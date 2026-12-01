@@ -3381,3 +3381,24 @@ mod prepared {
         assert_eq!(gate().check(PREPARE_REQUEST).unwrap().entry(), "rd_prepare");
     }
 }
+
+/// P43: the model access the driver gets is the status of the version dictionary (the one detection reports) and the
+/// allowances of the protocol; toyclone's own protocol forbids nothing.
+#[test]
+fn the_model_access_is_the_detection_status_with_both_allowances_open() {
+    use rigpack_proto::DriverPack;
+    for (code, status) in [
+        ("TC1A", ModelStatus::Verified),
+        ("TC1B", ModelStatus::Verified),
+        ("TC1C", ModelStatus::Unverified),
+        ("TC1D", ModelStatus::Verified),
+        ("TC1E", ModelStatus::Verified),
+        ("TC1F", ModelStatus::Unverified),
+        ("TC9Z", ModelStatus::Unknown),
+    ] {
+        let a = crate::gate::TcGate::model_access(code);
+        assert_eq!(a.status, status, "{code}");
+        assert_eq!(a.status, toyclone_spec().model_status(code), "{code}");
+        assert!(a.read && a.write, "{code}");
+    }
+}

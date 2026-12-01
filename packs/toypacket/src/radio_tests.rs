@@ -1246,6 +1246,9 @@ impl GatePack for Narrow10 {
 }
 
 impl DriverPack for Narrow10 {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TpGate::model_access(model)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TpGate::identity(image)
     }
@@ -1786,6 +1789,9 @@ mod through_the_driver {
     }
 
     impl DriverPack for Overrun {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TpGate::model_access(model)
+        }
         fn identity(image: &[u8]) -> Option<Identity> {
             TpGate::identity(image)
         }

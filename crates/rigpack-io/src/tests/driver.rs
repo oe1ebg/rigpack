@@ -43,6 +43,7 @@ fn live(dir: &Path) -> DriverOptions {
         reconnect_delay_ms: 250,
         // the tests of a full write; `partial` is the same without the marker
         all_blocks: true,
+        allow_unverified: false,
         sources: None,
     }
 }
@@ -940,6 +941,9 @@ mod packets {
     }
 
     impl DriverPack for TpTest {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TpGate::model_access(model)
+        }
         fn identity(image: &[u8]) -> Option<Identity> {
             TpGate::identity(image)
         }
@@ -1112,13 +1116,16 @@ mod packets {
                 &mut b.clock(),
             ));
             let id = TpGate::identity(&edited()).unwrap();
-            let expected = plan(
+            let mut expected = plan(
                 &crate::driver::block_plan_of(TpGate::PROTOCOL).unwrap(),
                 id.clone(),
                 172,
                 p.missing.clone(),
                 false,
             );
+            // `plan` leaves the model status to the driver; TP1A is verified in the pack
+            assert_eq!(p.model_status, rigpack_spec::ModelStatus::Verified);
+            expected.model_status = p.model_status;
             assert_eq!(p, expected);
             assert_eq!(id.model, "TP1A");
             let blocks: Vec<(&str, GatePath, usize, usize)> = p
@@ -1710,6 +1717,9 @@ mod packets {
     }
 
     impl DriverPack for TpEscape {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TpGate::model_access(model)
+        }
         fn identity(image: &[u8]) -> Option<Identity> {
             TpGate::identity(image)
         }
@@ -2339,6 +2349,9 @@ mod session_api {
                 const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
             }
             impl DriverPack for $t {
+                fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+                    TcGate::model_access(model)
+                }
                 fn identity(image: &[u8]) -> Option<Identity> {
                     TcGate::identity(image)
                 }
@@ -2572,6 +2585,9 @@ mod session_api {
     }
 
     impl DriverPack for TcReadsWrite {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TcGate::model_access(model)
+        }
         fn identity(image: &[u8]) -> Option<Identity> {
             TcGate::identity(image)
         }

@@ -18,6 +18,7 @@
   }
  ],
  "restore": {
+  "allow_unverified": true,
   "expect": "restore-restart-timeout",
   "failed_step": "restart",
   "items": [

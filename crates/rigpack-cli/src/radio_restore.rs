@@ -109,6 +109,7 @@ fn restore_run(
     let options = DriverOptions {
         live,
         backup_dir: folder.as_ref().ok().cloned(),
+        allow_unverified: v.flag("allow-unverified"),
         sources: Some(sources),
         ..DriverOptions::default()
     };

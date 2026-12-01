@@ -12,7 +12,7 @@ import { MemoryTarget, RecordingTransport, ScriptedSession, errorEnd, okEnd, pac
 interface Asked {
   radio: string;
   image: Uint8Array;
-  options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean };
+  options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean };
 }
 
 function module(asked: Asked[], script: (StepOut | EndOut)[] = [okEnd({ kind: 'dry-run' })]): RadioModule {
@@ -89,11 +89,37 @@ describe('write passes the live flag only for the literal true', () => {
     expect(asked.at(-1)?.options.confirmVariant).toBe(false);
   });
 
+  it('passes allowUnverified only for the literal true and never keeps it for the next write', async () => {
+    const cases: [unknown, boolean][] = [
+      [true, true],
+      [undefined, false],
+      [false, false],
+      ['true', false],
+      [1, false],
+      [{}, false],
+    ];
+    const asked: Asked[] = [];
+    const api = radioApi(module(asked));
+    for (const [value, want] of cases) {
+      await api.write({
+        radio: 'radio-a',
+        image,
+        transport: new RecordingTransport('stream'),
+        allowUnverified: value as boolean,
+        backup: { dir: tempDir() },
+      });
+      expect(asked.at(-1)?.options.allowUnverified).toBe(want);
+    }
+    await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), allowUnverified: true, backup: { dir: tempDir() } });
+    await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), backup: { dir: tempDir() } });
+    expect(asked.at(-1)?.options.allowUnverified).toBe(false);
+  });
+
   it('names no folder when none is usable, and the radio comes from the registered list', async () => {
     const asked: Asked[] = [];
     const api = radioApi(module(asked));
     await api.write({ radio: 'radio-b', image, transport: new RecordingTransport('packet'), backup: { indexedDb: {} } });
-    expect(asked[0]).toEqual({ radio: 'radio-b', image, options: { live: false, allBlocks: false, confirmVariant: false } });
+    expect(asked[0]).toEqual({ radio: 'radio-b', image, options: { live: false, allBlocks: false, confirmVariant: false, allowUnverified: false } });
     await expect(api.write({ radio: 'nope', image, transport: new RecordingTransport('stream') })).rejects.toMatchObject({ kind: 'request' });
     await expect(api.write({ radio: 'radio-a', image, transport: new RecordingTransport('packet') })).rejects.toMatchObject({ kind: 'request' });
     expect(asked).toHaveLength(1);

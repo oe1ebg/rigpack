@@ -179,6 +179,12 @@ impl DriverPack for TpGate {
         identity(image)
     }
 
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        protocol()
+            .model_access()
+            .access(model, tp_spec().model_status(model))
+    }
+
     fn readback(identity: &Identity) -> Readback {
         protocol().readback().for_model(&identity.model)
     }

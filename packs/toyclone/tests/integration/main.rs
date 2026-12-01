@@ -626,6 +626,11 @@ mod fake_radio {
             "model_mismatch" => basic.with_model("TC1B"),
             "variant_unconfirmed" | "variant_confirmed" => basic.with_model("TC1D"),
             "firmware_mismatch" => basic.with_firmware("1.00"),
+            // P43: the made-up TC1F (unverified, generation 2), as the restore scenarios hold it
+            "unverified_refused" | "unverified_allowed" => basic
+                .with_model("TC1F")
+                .with_firmware("2.10")
+                .as_generation_2(),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
             "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
             "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
@@ -753,7 +758,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 23);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

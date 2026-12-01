@@ -43,6 +43,7 @@ mod opt {
     pub const LIVE: &str = "--live";
     pub const ALL_BLOCKS: &str = "--all-blocks";
     pub const CONFIRM_VARIANT: &str = "--confirm-variant";
+    pub const ALLOW_UNVERIFIED: &str = "--allow-unverified";
     pub const HOST_NAME: &str = "--host-name";
     pub const ADAPTER_ADDRESS: &str = "--adapter-address";
     pub const SET: &str = "--set";
@@ -337,6 +338,8 @@ pub struct WriteArgs<'a> {
     pub all_blocks: bool,
     /// The per-write confirmation of a variant difference (`--confirm-variant`).
     pub confirm_variant: bool,
+    /// The per-write permission to write a model that is listed but not verified (`--allow-unverified`).
+    pub allow_unverified: bool,
     /// The host name a live write lays into the image where the pack declares one (a value only).
     pub host_name: Option<&'a str>,
     /// The adapter address as hex digits, for a pack that declares one (a value only).
@@ -368,6 +371,9 @@ pub fn write_with<'py>(
     if a.confirm_variant {
         tail.push(opt::CONFIRM_VARIANT.into());
     }
+    if a.allow_unverified {
+        tail.push(opt::ALLOW_UNVERIFIED.into());
+    }
     // the host values: values only, they select nothing; the driver refuses one that does not fit
     if let Some(h) = a.host_name {
         tail.push(format!("{}={h}", opt::HOST_NAME));
@@ -391,6 +397,8 @@ pub struct RestoreArgs<'a> {
     pub items: Vec<(String, Value)>,
     pub live: bool,
     pub backup_dir: Option<&'a std::path::Path>,
+    /// The per-run permission to restore a model that is listed but not verified (`--allow-unverified`).
+    pub allow_unverified: bool,
 }
 
 /// Restore the backup file `path` to the radio: a dry run unless `live`. The three-step run is the driver's.
@@ -415,6 +423,9 @@ pub fn restore_with<'py>(
     if let Some(d) = a.backup_dir {
         tail.extend([opt::BACKUP_DIR.into(), text(py, d, "backup_dir")?.into()]);
     }
+    if a.allow_unverified {
+        tail.push(opt::ALLOW_UNVERIFIED.into());
+    }
     tail.push("--".into());
     tail.push(text(py, a.path, "file")?.into());
     let ran = execute(py, tail, io)?;
@@ -436,8 +447,9 @@ pub fn items_of(items: Option<&Bound<'_, pyo3::types::PyDict>>) -> PyResult<Vec<
 
 /// Restore the backup file `file` to the radio: the image write, the wait for the radio's restart and the live sets of
 /// `items`, in the order the pack declares. A dry run (the three-step plan) unless `live`.
+#[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false))]
 pub fn restore<'py>(
     py: Python<'py>,
     file: PathBuf,
@@ -446,6 +458,7 @@ pub fn restore<'py>(
     items: Option<&Bound<'py, pyo3::types::PyDict>>,
     live: bool,
     backup_dir: Option<PathBuf>,
+    allow_unverified: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let items = items_of(items)?;
     guard(py, || {
@@ -456,6 +469,7 @@ pub fn restore<'py>(
             items,
             live,
             backup_dir: backup_dir.as_deref(),
+            allow_unverified,
         };
         restore_with(py, &mut RadioIo::system(), &args)
     })
@@ -651,7 +665,7 @@ pub fn device_info<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false))]
 #[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
@@ -664,6 +678,7 @@ pub fn write<'py>(
     confirm_variant: bool,
     host_name: Option<&str>,
     adapter_address: Option<&str>,
+    allow_unverified: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let args = WriteArgs {
@@ -674,6 +689,7 @@ pub fn write<'py>(
             backup_dir: backup_dir.as_deref(),
             all_blocks,
             confirm_variant,
+            allow_unverified,
             host_name,
             adapter_address,
         };

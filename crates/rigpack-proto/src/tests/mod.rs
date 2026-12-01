@@ -13,6 +13,7 @@ mod generation;
 mod growing_read;
 mod link;
 mod live;
+mod model_access;
 mod padded_gate;
 mod plan;
 mod prepared_read;

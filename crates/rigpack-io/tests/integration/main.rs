@@ -37,6 +37,7 @@ mod harness;
 mod identify;
 mod leave;
 mod live_set;
+mod model_access;
 mod packet_driver;
 mod prepared_read;
 mod purge;

@@ -176,6 +176,12 @@ impl DriverPack for TcGate {
         identity(image)
     }
 
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        protocol()
+            .model_access()
+            .access(model, toyclone_spec().model_status(model))
+    }
+
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         match generation_key(identity)? {
             "g2" => clone_read_g2().map(|m| Box::new(m) as _),

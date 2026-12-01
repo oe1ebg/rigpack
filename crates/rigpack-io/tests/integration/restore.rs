@@ -26,12 +26,13 @@ impl Clock for NoClock {
     fn sleep(&mut self, _ms: rigpack_proto::Millis) {}
 }
 
-const SCENARIOS: [&str; 5] = [
+const SCENARIOS: [&str; 6] = [
     "full",
     "restart_timeout",
     "write_failed",
     "live_set_failed",
     "new_file_refused",
+    "unverified_refused",
 ];
 
 fn dir_of(scenario: &str) -> PathBuf {
@@ -229,6 +230,7 @@ fn a_failed_step_has_no_later_line() {
         ("write_failed", "read-back", "restart-probe"),
         ("restart_timeout", "restart-probe", "live-backup"),
         ("live_set_failed", "live-backup", "live-get"),
+        ("unverified_refused", "backup", "write"),
     ] {
         let all = sessions(scenario);
         let names: Vec<&str> = all

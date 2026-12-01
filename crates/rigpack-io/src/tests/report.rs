@@ -68,12 +68,16 @@ fn every_kind_follows_its_definition() {
             fields: vec!["f".into(), "g".into()],
         }],
         variant_confirmed: true,
+        model_status: rigpack_spec::ModelStatus::Unverified,
+        allow_unverified: true,
     };
     let j = report_json(&Report::DryRun(plan));
     assert_eq!(j["kind"], "dry-run");
     assert_eq!(j["variants"][0]["model"], "B");
     assert_eq!(j["variants"][0]["fields"], json!(["f", "g"]));
     assert_eq!(j["variant_confirmed"], true);
+    assert_eq!(j["model_status"], "unverified");
+    assert_eq!(j["allow_unverified"], true);
     ok("dry_run", &j);
     ok("report", &j);
 
@@ -218,6 +222,30 @@ fn every_variant() -> Vec<DriverError> {
             before: 1,
             after: 2,
         },
+        DriverError::ModelAccessRefused {
+            code: "model-unverified",
+            model: "TC1A".into(),
+            status: "unverified",
+            message: "TC1A: unverified".into(),
+        },
+        DriverError::ModelAccessRefused {
+            code: "model-unknown",
+            model: "TC1A".into(),
+            status: "unknown",
+            message: "TC1A: unknown".into(),
+        },
+        DriverError::ModelAccessRefused {
+            code: "model-write-not-allowed",
+            model: "TC1A".into(),
+            status: "verified",
+            message: "TC1A: verified".into(),
+        },
+        DriverError::ModelAccessRefused {
+            code: "model-read-not-allowed",
+            model: "TC1A".into(),
+            status: "verified",
+            message: "TC1A: verified".into(),
+        },
         DriverError::FirmwareMismatch {
             radio: "1".into(),
             image: "2".into(),
@@ -341,6 +369,7 @@ fn every_variant_is_listed() {
             | DriverError::GateRefused { .. }
             | DriverError::ModelMismatch { .. }
             | DriverError::VariantConfirmationRequired { .. }
+            | DriverError::ModelAccessRefused { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
@@ -554,6 +583,8 @@ fn restore_plan() -> RestorePlan {
             partial_write: false,
             variants: vec![],
             variant_confirmed: false,
+            model_status: rigpack_spec::ModelStatus::Verified,
+            allow_unverified: false,
         },
         limit_ms: 600,
         poll_ms: 100,

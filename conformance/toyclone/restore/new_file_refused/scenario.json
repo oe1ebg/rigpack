@@ -1,6 +1,7 @@
 {
  "description": "The container is in the new-file state: refused with backup-not-radio-read before any line opens, so the scenario has no transcript.",
  "restore": {
+  "allow_unverified": true,
   "expect": "backup-not-radio-read",
   "failed_step": null,
   "items": [

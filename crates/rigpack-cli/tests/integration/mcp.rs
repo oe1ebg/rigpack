@@ -1591,7 +1591,7 @@ fn a_restore_token_runs_the_whole_restore_once_and_is_not_a_write_token() {
     let file = restore_input("container_radio_read.tcx");
     let rig = restore_rig("full");
     let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
-        let args = json!({"file": file, "port": "/dev/fake", "items": {"backlight": "high", "squelch": 4}});
+        let args = json!({"file": file, "port": "/dev/fake", "items": {"backlight": "high", "squelch": 4}, "allow_unverified": true});
         let plan = c.ok("radio_restore_plan", args.clone());
         assert_result(MCP_SCHEMA, Some("radio_restore_plan"), &plan, "plan");
         assert_eq!(plan["kind"], "restore-dry-run");
@@ -1691,6 +1691,97 @@ fn the_capture_tools_export_and_import_the_fixtures_and_report_the_cut() {
         );
         let t = c.err("capture_import", json!({"path": bad}));
         assert!(t.contains("byte 0"), "{t}");
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+fn unverified_rig(scenario_name: &str) -> Rig {
+    Rig::new(
+        scenario("toyclone", scenario_name)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect(),
+        vec![],
+    )
+}
+
+#[test]
+fn a_plan_with_allow_unverified_lets_its_token_write_an_unverified_model_and_a_plan_without_it_never_does(
+) {
+    for allow in [false, true] {
+        let backup = Dir::new(&format!("mcp-unverified-{allow}"));
+        std::fs::create_dir(backup.0.join("bk")).unwrap();
+        let b = backup.path("bk");
+        let name = if allow {
+            "unverified_allowed"
+        } else {
+            "unverified_refused"
+        };
+        let rig = unverified_rig(name);
+        let image = image_of("toyclone", name);
+        let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+            let mut args = json!({"file": image, "port": "/dev/fake"});
+            if allow {
+                args["allow_unverified"] = json!(true);
+            }
+            let plan = c.ok("radio_write_plan", args);
+            assert_result(MCP_SCHEMA, Some("radio_write_plan"), &plan, "plan");
+            assert_eq!(plan["model_status"], "unverified");
+            assert_eq!(plan["allow_unverified"], allow);
+            if !allow {
+                assert!(
+                    plan["missing"].to_string().contains("allow-unverified"),
+                    "{plan}"
+                );
+            }
+            let token = plan["plan_token"].as_str().unwrap().to_owned();
+            // radio_write takes only the token: the value of the plan is the one that counts
+            let r = c.request(
+                "tools/call",
+                json!({"name": "radio_write", "arguments": {"token": "x", "allow_unverified": true}}),
+            );
+            assert_eq!(r["result"]["isError"], true, "{r}");
+            if allow {
+                let done = c.ok("radio_write", json!({"token": token}));
+                assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+                assert_eq!(done["kind"], "written");
+            } else {
+                let t = c.err("radio_write", json!({"token": token}));
+                assert!(
+                    t.contains("exit code 4") && t.contains("model-unverified"),
+                    "{t}"
+                );
+            }
+        });
+        assert_eq!(e.code, 0, "{}", e.err);
+        let writes = rig
+            .sent()
+            .iter()
+            .filter(|f| f.0 == rigpack_proto::GatePath::Write)
+            .count();
+        assert_eq!(writes > 0, allow);
+    }
+}
+
+#[test]
+fn allow_unverified_is_listed_on_the_write_tier_plan_tools_only() {
+    let backup = Dir::new("mcp-unverified-schema");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let rig = unverified_rig("unverified_refused");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let tools = c.request("tools/list", json!({}));
+        for t in tools["result"]["tools"].as_array().unwrap() {
+            let name = t["name"].as_str().unwrap();
+            let listed = t["inputSchema"]["properties"]
+                .as_object()
+                .is_some_and(|p| p.contains_key("allow_unverified"));
+            assert_eq!(
+                listed,
+                matches!(name, "radio_write_plan" | "radio_restore_plan"),
+                "{name}"
+            );
+        }
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }

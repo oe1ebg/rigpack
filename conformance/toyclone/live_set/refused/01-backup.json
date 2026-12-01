@@ -124,6 +124,7 @@
   }
  ],
  "live_set": {
+  "allow_unverified": true,
   "expect": "ok",
   "interrupt": null,
   "pairs": [

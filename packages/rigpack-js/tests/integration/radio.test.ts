@@ -82,7 +82,12 @@ const radioOf = (pack: string): string => {
 const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none']);
 const all = driverScenarios();
 const IDENTIFY = all.filter((c) => c.name === 'identify');
-const READS = all.filter((c) => !NO_API.has(c.name) && c.name !== 'identify' && Boolean(firstSession(c.pack, c.name).image));
+// the unverified-model scenarios are of generation 2: a read knows the model, not the firmware, so it would send the
+// generation 1 ident request; the write tests run them
+const GEN2_WRITES = new Set(['unverified_refused', 'unverified_allowed']);
+const READS = all.filter(
+  (c) => !NO_API.has(c.name) && !GEN2_WRITES.has(c.name) && c.name !== 'identify' && Boolean(firstSession(c.pack, c.name).image),
+);
 const READ_REFUSALS = new Set(['model-mismatch', 'size-mismatch', 'firmware-mismatch', 'machine-failed']);
 
 describe('the collected scenarios', () => {
@@ -96,7 +101,7 @@ describe('the collected scenarios', () => {
     const listed = new Set(all.map((c) => `${c.pack}/${c.name}`));
     const others = all.filter((c) => !IDENTIFY.includes(c) && !READS.includes(c));
     // what neither list takes is a rate scenario or has no image to read
-    for (const c of others) expect(NO_API.has(c.name) || !firstSession(c.pack, c.name).image, `${c.pack}/${c.name}`).toBe(true);
+    for (const c of others) expect(NO_API.has(c.name) || GEN2_WRITES.has(c.name) || !firstSession(c.pack, c.name).image, `${c.pack}/${c.name}`).toBe(true);
     expect(listed.size).toBe(all.length);
   });
 });

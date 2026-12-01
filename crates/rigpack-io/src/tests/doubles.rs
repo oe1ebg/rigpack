@@ -91,6 +91,9 @@ same_rules!(TcTamperedBackup);
 same_rules!(TcSendAfterDisconnect);
 
 impl DriverPack for TcNarrowRead {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TcGate::model_access(model)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
@@ -148,6 +151,9 @@ impl Machine for Tampered {
 }
 
 impl DriverPack for TcTamperedBackup {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TcGate::model_access(model)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
@@ -215,6 +221,9 @@ impl Machine for Resend {
 }
 
 impl DriverPack for TcSendAfterDisconnect {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TcGate::model_access(model)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
@@ -287,6 +296,9 @@ impl GatePack for TcBadPlan {
 }
 
 impl DriverPack for TcBadPlan {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TcGate::model_access(model)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
@@ -438,6 +450,9 @@ macro_rules! pack {
     ($t:ty, $read:expr, $write:expr, $probe:expr, $identify:expr) => {
         same_rules!($t);
         impl DriverPack for $t {
+            fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+                TcGate::model_access(model)
+            }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
@@ -547,4 +562,71 @@ pack!(
     TcGate::write_machine,
     TcGate::probe_machine,
     || TcGate::identify_machine().map(Twisted::boxed(save_backup_first))
+);
+
+/// A toyclone double whose model access is fixed for every model (P43, ADR 0033 approval (c)): the verification
+/// status and the two allowances. toyclone's own protocol forbids nothing, so the refusal of a forbidden path and of an
+/// unknown model is proven on these doubles, in both tiers. Everything else is toyclone's.
+macro_rules! access_double {
+    ($(#[$doc:meta])* $t:ident, $status:expr, $read:expr, $write:expr) => {
+        $(#[$doc])*
+        pub struct $t;
+        same_rules!($t);
+        impl DriverPack for $t {
+            fn model_access(_model: &str) -> rigpack_proto::ModelAccess {
+                rigpack_proto::ModelAccess {
+                    status: $status,
+                    read: $read,
+                    write: $write,
+                }
+            }
+            fn identity(image: &[u8]) -> Option<Identity> {
+                TcGate::identity(image)
+            }
+            fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+                TcGate::read_machine(identity)
+            }
+            fn write_machine(
+                identity: &Identity,
+                image: ApprovedImage,
+            ) -> Result<Box<dyn Machine>, ProtoError> {
+                TcGate::write_machine(identity, image)
+            }
+            fn session(identity: &Identity) -> Session<'_> {
+                TcGate::session(identity)
+            }
+            fn regions(identity: &Identity) -> &'static [Region] {
+                TcGate::regions(identity)
+            }
+        }
+    };
+}
+
+access_double!(
+    /// A verified model whose write allowance is false (the read is allowed).
+    TcWriteForbidden,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    false
+);
+access_double!(
+    /// A verified model whose read and write allowances are both false.
+    TcReadWriteForbidden,
+    rigpack_spec::ModelStatus::Verified,
+    false,
+    false
+);
+access_double!(
+    /// A model the pack identifies but its version dictionary does not list: the status is unknown.
+    TcStatusUnknown,
+    rigpack_spec::ModelStatus::Unknown,
+    true,
+    true
+);
+access_double!(
+    /// A model that is listed but not verified, whatever its model code says.
+    TcStatusUnverified,
+    rigpack_spec::ModelStatus::Unverified,
+    true,
+    true
 );

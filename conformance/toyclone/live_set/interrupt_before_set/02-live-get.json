@@ -19,6 +19,7 @@
   }
  ],
  "live_set": {
+  "allow_unverified": true,
   "expect": "live-interrupted",
   "interrupt": {
    "after_set_frames": 0

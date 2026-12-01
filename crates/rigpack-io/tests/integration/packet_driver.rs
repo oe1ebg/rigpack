@@ -316,6 +316,10 @@ impl rigpack_proto::DriverPack for Overrun {
         TpGate::identity(image)
     }
 
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TpGate::model_access(model)
+    }
+
     fn read_machine(
         identity: &rigpack_proto::Identity,
     ) -> rigpack_proto::Result<Box<dyn rigpack_proto::Machine>> {

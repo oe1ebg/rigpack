@@ -339,6 +339,7 @@ fn every_step_refuses_an_answer_of_another_step() {
         reconnect_delay_ms: 5,
         all_blocks: true,
         sources: None,
+        allow_unverified: false,
     };
     let cases: Vec<(&str, DriverError)> = vec![
         (

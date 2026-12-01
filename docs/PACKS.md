@@ -1487,3 +1487,26 @@ session is `conformance/toypacket/padded_write/`.
 A protocol dictionary may declare one optional `restore` array (ADR 0032), checked once by the Rust loader of `rigpack-proto`. Every entry has a `key`, the `models` it applies to (a model is listed in one entry only and is a model of the pack), the ordered `items` (keys of `items` with a set command, each once, at least one) of the live-set step, a `restart` object with `limit_ms` and `poll_ms` (`0 < poll_ms < limit_ms`), and `doc`, `evidence` and `source`. A link item of the model's live-set options must be the last item. `DriverPack::restore(identity)` returns the declaration of the identity's model; it is compiled in, and none by default (the model has no restore run). The caller supplies the values; the pack declares only the order and the restart bounds.
 
 `DriverPack::backup_state(file)` is the backup-file hook (F25): for a file of the pack's container format it returns the embedded image and whether the state marker is radio-read; it is none for a file without a marker (a raw image). The restore run accepts a file as a backup only when the state is radio-read or the file has no marker. The plain write does not look at the marker.
+
+## Model access (schema 0.3.24, capability P43)
+
+The driver refuses a write by the verification status of a model (SAFETY.md, invariant 6). The status comes from the
+`models` list of `version.json`: a model listed with `verified: true` is verified, one listed without it is
+unverified, and a model code that the pack identifies but does not list is unknown. A pack does not declare the status a
+second time.
+
+A pack's `protocol.json` may declare per model whether the image read and the write are allowed, with the optional
+top-level `model_access` array (needs `schema_version` 0.3.24 or above):
+
+```json
+"model_access": [
+  {"model": "XX1A", "read": true, "write": false, "doc": "read only until the write is proven"}
+]
+```
+
+A model without an entry is allowed on both paths. The loader refuses an entry whose model is not a model of the pack, a
+model listed twice, and an entry that allows the write but not the read (a write needs its backup read). Every
+`DriverPack` implements the required method `model_access(model)`, which returns the status and the two allowances; a
+pack builds it from `Spec::model_status` and `Protocol::model_access()`, so a pack cannot treat its models as verified
+by default. A model that is unverified is written only with the operator's explicit flag for that write; an unknown
+model and a model whose allowance is false are refused with or without it.

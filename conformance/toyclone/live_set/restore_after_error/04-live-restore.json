@@ -19,6 +19,7 @@
   }
  ],
  "live_set": {
+  "allow_unverified": true,
   "expect": "write-disconnected",
   "interrupt": null,
   "pairs": [

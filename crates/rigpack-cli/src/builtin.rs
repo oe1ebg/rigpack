@@ -472,6 +472,10 @@ static WRITE: CommandSpec = CommandSpec {
             "confirm-variant",
             "Confirm, for this write only, that the radio is a declared variant of the image's model (the dry run lists them)",
         ),
+        ArgSpec::flag(
+            "allow-unverified",
+            "Allow, for this run only, a model that is listed but not verified (a model the pack does not list, and a model whose declared allowance is false, stay refused)",
+        ),
         ArgSpec::option(
             "host-name",
             ValueType::Text,
@@ -512,6 +516,10 @@ static RESTORE: CommandSpec = CommandSpec {
             "backup-dir",
             FILE,
             "Save the radio's backup here instead of the default backup folder (needs --live)",
+        ),
+        ArgSpec::flag(
+            "allow-unverified",
+            "Allow, for this run only, a model that is listed but not verified (a model the pack does not list, and a model whose declared allowance is false, stay refused)",
         ),
         ArgSpec::option(
             "host-name",

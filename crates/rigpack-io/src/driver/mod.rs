@@ -177,6 +177,8 @@
 //! generic function by its best instantiation); the logic is in non-generic code over a table of the pack's
 //! functions.
 
+#[cfg(test)]
+mod access_tests;
 mod backup;
 mod exchange;
 mod files;
@@ -306,6 +308,12 @@ pub struct DriverOptions {
     /// ([`crate::sources`]). A live write of a model that declares generated values needs them
     /// (`generated-source-missing` otherwise); a model without declarations ignores them. A dry run never uses them.
     pub sources: Option<rigpack_proto::Snapshot>,
+    /// The explicit flag of this run that lets a model which the pack lists but has not verified be written (schema
+    /// 0.3.24, P43, ADR 0033 approval (c)). Off by default and never remembered across runs. It covers the image write,
+    /// the packet write, the restore's write step and the live set; a read needs no flag. It never lets a model the
+    /// pack does not list (`model-unknown`) or a forbidden allowance (`model-write-not-allowed`) pass, and it never
+    /// reaches a gate, the image policy, an allowlist or a write set.
+    pub allow_unverified: bool,
 }
 
 impl Default for DriverOptions {
@@ -317,6 +325,7 @@ impl Default for DriverOptions {
             reconnect_delay_ms: DEFAULT_RECONNECT_DELAY_MS,
             all_blocks: false,
             sources: None,
+            allow_unverified: false,
         }
     }
 }
@@ -353,6 +362,10 @@ pub struct DryRunPlan {
     pub variants: Vec<PlannedVariant>,
     /// This write carries the operator's confirmation of a declared variant difference.
     pub variant_confirmed: bool,
+    /// The verification status of the image's model, from the pack's version dictionary (P43).
+    pub model_status: rigpack_spec::ModelStatus,
+    /// This write carries the explicit flag [`DriverOptions::allow_unverified`] (P43).
+    pub allow_unverified: bool,
 }
 
 /// The result of a live write that was read back and compared.
@@ -516,6 +529,8 @@ pub(crate) struct PackFns {
     /// The backup-file hook of the pack ([`DriverPack::backup_state`], F25): the embedded image of a container and
     /// whether its state marker is radio-read.
     pub(crate) backup_state: fn(&[u8]) -> BackupState,
+    /// The compiled-in status and allowances of a model code ([`DriverPack::model_access`], schema 0.3.24, P43).
+    pub(crate) model_access: fn(&str) -> rigpack_proto::ModelAccess,
     /// Whether the run takes the caller's interrupt at every progress point of its sessions (ADR 0033 WP14): only the
     /// interruptible read and write entries set it. It is never a permission and widens no gate.
     pub(crate) interruptible: bool,
@@ -672,6 +687,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             live_set_options: P::live_set_options,
             restore: P::restore,
             backup_state: P::backup_state,
+            model_access: P::model_access,
             interruptible: false,
         }
     }

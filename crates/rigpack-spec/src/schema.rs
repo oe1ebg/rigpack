@@ -578,6 +578,8 @@ mod tests {
             "partial_write": false,
             "variants": [],
             "variant_confirmed": false,
+            "model_status": "verified",
+            "allow_unverified": false,
             "plan_token": "abc",
             "token_valid_seconds": 300,
             "file_sha256": "1".repeat(64),

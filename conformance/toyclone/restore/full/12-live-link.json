@@ -19,6 +19,7 @@
   }
  ],
  "restore": {
+  "allow_unverified": true,
   "expect": "ok",
   "failed_step": null,
   "items": [

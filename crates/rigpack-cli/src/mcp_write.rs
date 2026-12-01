@@ -74,6 +74,9 @@ pub(crate) struct WriteOptions {
     /// The plan carried the confirmation of a variant difference (`confirm_variant`); a token of a plan without it
     /// never confirms one.
     pub confirm_variant: bool,
+    /// The plan carried the explicit permission to write a model that is listed but not verified (P43,
+    /// `allow_unverified`); a token of a plan without it never allows one. The driver checks it; no gate sees it.
+    pub allow_unverified: bool,
 }
 
 impl std::fmt::Debug for WriteOptions {
@@ -81,6 +84,7 @@ impl std::fmt::Debug for WriteOptions {
         f.debug_struct("WriteOptions")
             .field("all_blocks", &self.all_blocks)
             .field("confirm_variant", &self.confirm_variant)
+            .field("allow_unverified", &self.allow_unverified)
             .field(
                 "host_values",
                 &(self.host_name.is_some(), self.adapter_address.is_some()),
@@ -250,6 +254,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("all_blocks", bo("Write every planned block, also those the backup says the radio already holds.")),
                     ("host_name", st("The host name a live write lays into the image where the pack declares one (a value only; the plan needs none, and a value that does not fit its declared size ends the write with generated-source-missing).")),
                     ("adapter_address", st("The adapter address, as hex digits, a live write lays into the image where the pack declares one (a value only).")),
+                    ("allow_unverified", bo("Allow, for this write only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a write ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_write takes no flag: only a plan made with this option lets its token pass that check.")),
                     ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
@@ -273,6 +278,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("file", st("Path of the backup file to restore (a radio-read container, or a raw image).")),
                     ("radio", st("The radio id of the product (default: the one radio whose file this is).")),
                     ("items", json!({"type": "object", "description": "The live items to set after the restart, key to value; the pack declares the order they are set in.", "additionalProperties": true})),
+                    ("allow_unverified", bo("Allow, for this restore only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a restore ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_restore takes no flag: only a plan made with this option lets its token pass that check.")),
                     ("host_name", st("The host name a live restore lays into the image where the pack declares one (a value only).")),
                     ("adapter_address", st("The adapter address, as hex digits, a live restore lays into the image where the pack declares one (a value only).")),
                 ],
@@ -358,6 +364,9 @@ pub(crate) fn write_argv(
     if options.confirm_variant {
         v.push("--confirm-variant".into());
     }
+    if options.allow_unverified {
+        v.push("--allow-unverified".into());
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -413,6 +422,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         host_name: opt_s(a, "host_name").map(str::to_owned),
         adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
         confirm_variant: flag(a, "confirm_variant"),
+        allow_unverified: flag(a, "allow_unverified"),
     };
     let (_scratch, copy) = private_copy(&bytes)?;
     let ran = c.cli(&write_argv(port.as_deref(), &radio, &options, None, &copy));
@@ -470,6 +480,9 @@ pub(crate) fn restore_argv(
             v.push(format!("--adapter-address={a}"));
         }
     }
+    if options.allow_unverified {
+        v.push("--allow-unverified".into());
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -501,6 +514,7 @@ fn radio_restore_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     let options = WriteOptions {
         host_name: opt_s(a, "host_name").map(str::to_owned),
         adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
+        allow_unverified: flag(a, "allow_unverified"),
         ..WriteOptions::default()
     };
     let (_scratch, copy) = private_copy(&bytes)?;

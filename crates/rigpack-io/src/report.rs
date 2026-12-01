@@ -65,6 +65,8 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "partial_write": p.partial_write,
         "variants": variants(p),
         "variant_confirmed": p.variant_confirmed,
+        "model_status": p.model_status,
+        "allow_unverified": p.allow_unverified,
     })
 }
 
@@ -390,6 +392,10 @@ pub fn error_json(e: &DriverError) -> Value {
         if let Some(leave) = e.leave() {
             o.insert("leave".to_string(), json!(leave.name()));
         }
+        if let DriverError::ModelAccessRefused { model, status, .. } = e {
+            o.insert("model".to_string(), json!(model));
+            o.insert("status".to_string(), json!(status));
+        }
         if let DriverError::LiveRestoreFailed {
             not_restored,
             original,
@@ -490,6 +496,10 @@ pub fn exit_of_code(code: &str) -> u8 {
         "gate-refused"
         | "model-mismatch"
         | "variant-confirmation-required"
+        | "model-unverified"
+        | "model-unknown"
+        | "model-write-not-allowed"
+        | "model-read-not-allowed"
         | "drift-detected"
         | "firmware-mismatch"
         | "firmware-below-minimum"
@@ -518,6 +528,10 @@ mod exit_tests {
             "gate-refused",
             "model-mismatch",
             "variant-confirmation-required",
+            "model-unverified",
+            "model-unknown",
+            "model-write-not-allowed",
+            "model-read-not-allowed",
             "drift-detected",
             "firmware-mismatch",
             "firmware-below-minimum",
