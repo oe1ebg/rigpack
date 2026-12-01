@@ -20,6 +20,9 @@
 //! A rule that has an entry in the pack's `check.json` takes code and severity from it; one without an entry uses
 //! the defaults of this module. Offsets are file offsets. Values of secret fields never appear in a message.
 //!
+//! A region that declares `in_use` (schema 0.1.15) gets the field-based undecoded ranges and the enum and range
+//! checks only in its records that are in use; no other rule changes.
+//!
 //! The regions are the run-time regions of the format (`Format::regions`) when the rule runs from a detected file,
 //! else those of the spec. A record is walked by its stride ([`record_stride`]): the record size of the spec for a
 //! region that equals its spec region, else the size of the region divided by its count. A field of a record that
@@ -283,6 +286,9 @@ fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
                     continue;
                 }
                 for i in 0..r.count.unwrap_or(1) {
+                    if unused(ctx, m, regions, (r, rsize), i) {
+                        continue;
+                    }
                     let at = m.base + r.offset + i * rsize + f.offset;
                     let Some(mut bytes) = ctx.bytes.get(at..at + f.size).map(<[u8]>::to_vec) else {
                         continue;
@@ -297,6 +303,51 @@ fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
             }
         }
     }
+}
+
+/// Does region `r` declare (`in_use`) that its stored record `i` is not in use? The bitmap is read in the region
+/// that holds its record, at the base of the mount; a field is read in the record itself. When the bytes cannot be
+/// read, or the field does not lie inside the stride, the record counts as in use, as does every record of a region
+/// without a declaration.
+fn unused(
+    ctx: &Ctx,
+    m: &Mount,
+    regions: &[Region],
+    (r, rsize): (&Region, usize),
+    i: usize,
+) -> bool {
+    let Some(u) = &r.in_use else { return false };
+    let spec = ctx.spec;
+    if let Some(f) = u.bitmap.as_deref().and_then(|k| spec.field(k)) {
+        let n = logical_index(r, i);
+        let Some(holder) = regions
+            .iter()
+            .find(|b| b.record.as_deref() == Some(&f.record) && b.count.is_none_or(|c| c == 1))
+        else {
+            return false;
+        };
+        let at = m.base + holder.offset + f.offset;
+        let Some(byte) = ctx.bytes.get(at..at + f.size).and_then(|b| b.get(n / 8)) else {
+            return false;
+        };
+        let bit = if f.bit_order.as_deref() == Some("msb0") {
+            7 - n % 8
+        } else {
+            n % 8
+        };
+        return byte & (1 << bit) == 0;
+    }
+    if let Some(f) = u.field.as_deref().and_then(|k| spec.field(k)) {
+        if f.offset + f.size > rsize {
+            return false;
+        }
+        let at = m.base + r.offset + i * rsize + f.offset;
+        let Some(bytes) = ctx.bytes.get(at..at + f.size) else {
+            return false;
+        };
+        return matches!(stored_int(f, bytes), Ok(Some(0)));
+    }
+    false
 }
 
 /// Where the record being walked sits in the document, for the path of a finding.
@@ -378,6 +429,9 @@ fn values(
             == 1;
     let table = spec.tables.iter().find(|t| t.record == record);
     for i in 0..r.count.unwrap_or(1) {
+        if unused(ctx, m, regions, (r, rsize), i) {
+            continue;
+        }
         let rec = m.base + r.offset + i * rsize;
         let loc = if !mounted {
             DocLoc::none()

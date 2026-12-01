@@ -265,6 +265,7 @@ fn the_locator_points_at_the_stored_record_that_holds_the_logical_entry() {
         authority: None,
         copy_transform: None,
         links: None,
+        in_use: None,
     };
     let view = |r: &rigpack_spec::Region| View {
         format: "demo_image".into(),

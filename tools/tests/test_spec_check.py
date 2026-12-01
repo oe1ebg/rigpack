@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.14'
+    assert versions['fields.schema.json']['version'] == '0.1.15'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -774,7 +774,7 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
     assert problems_of(tree) == []
     clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert clone['schema_version'] == '0.1.14' and packet['schema_version'] == '0.1.13'
+    assert clone['schema_version'] == '0.1.15' and packet['schema_version'] == '0.1.13'
     assert clone['attributes'][0]['encoding'] == 'utf8'
     assert any('name_field' in r for r in packet['references'])
     schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
@@ -844,7 +844,7 @@ def test_the_dependency_rules_follow_the_fields_schema(tmp_path):
 
 def test_the_mask_declarations_follow_the_fields_schema(tmp_path):
     """Schema 0.1.13: toypacket's two masks (one per function) pass; an unknown property, a missing property and a
-    function outside the enum fail. toyclone is at 0.1.14 without masks."""
+    function outside the enum fail. toyclone is at 0.1.15 without masks."""
     def make_tree(dest):
         shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
         shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')

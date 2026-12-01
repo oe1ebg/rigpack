@@ -1,0 +1,19 @@
+{
+ "base": "image_a_basic",
+ "case": "enum_in_unused_slot",
+ "findings": [
+  {
+   "code": "value",
+   "message": "mode code 5",
+   "offset": 136,
+   "path": "channels.2.mode",
+   "region": "tc_image.channels",
+   "rule": "field_enum",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "the mode code of the used channel 2 and of the stale slot 20 is 5, outside the table",
+ "schema_version": "0.1.0"
+}
