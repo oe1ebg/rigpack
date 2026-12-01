@@ -1998,7 +1998,7 @@ fn a_restore_plan_refuses_bad_or_undeclared_operator_values_and_issues_no_token(
         }
         let t = c.err(
             "radio_restore_plan",
-            json!({"file": file, "port": "/dev/fake", "allow_unverified": true, "operator_values": {"nope": 1}}),
+            json!({"file": file, "port": "/dev/fake", "allow_unverified": true, "items": {"squelch": 4}, "operator_values": {"nope": 1}}),
         );
         assert!(t.contains("operator-value-unknown"), "{t}");
         assert!(!t.contains("plan_token"), "{t}");
