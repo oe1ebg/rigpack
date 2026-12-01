@@ -1030,7 +1030,10 @@ def driver_fixtures(images):
         ('compat_as_is', 'The image is for the made-up model TC1E (image_e_edit) and the radio is a TC1A: the pack '
          'declares the pair (image TC1E, radio TC1A) as write as is (schema 0.3.25, P45). The written image is the '
          'image with the radio\'s model code at the declared position, the same bytes as image_a_edit, and the '
-         'read-back equals it.', f_e_edit, 'ok', ok + [('read-back', 'read', d_read(as_is))]),
+         'read-back equals it. The backup read runs before the radio\'s model is known, so it opens under the image\'s '
+         'model: it is the privileged read of a TC1E.', f_e_edit, 'ok',
+         [('backup', 'read', d_privileged_read(basic)), ('write', 'write', d_write(basic, edit)),
+          ('read-back', 'read', d_read(as_is))]),
         ('compat_convert', 'The image is for the unverified model TC1F (generation 2) and the radio is a TC1A of '
          'firmware %s: the pack declares the pair (image TC1F, radio TC1A) as convert by the rule image_scaled with '
          'offset_scale 1 (schema 0.3.25, P45), and the unverified image model needs allow_unverified. The converted '

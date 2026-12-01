@@ -549,18 +549,6 @@
               "doc": {
                 "type": "string"
               }
-            },
-            "if": {
-              "properties": {
-                "outcome": {
-                  "const": "convert"
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "conversion"
-              ]
             }
           }
         },

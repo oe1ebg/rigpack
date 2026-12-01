@@ -1,5 +1,5 @@
 {
- "description": "The image is for the made-up model TC1E (image_e_edit) and the radio is a TC1A: the pack declares the pair (image TC1E, radio TC1A) as write as is (schema 0.3.25, P45). The written image is the image with the radio's model code at the declared position, the same bytes as image_a_edit, and the read-back equals it. Session 1: backup.",
+ "description": "The image is for the made-up model TC1E (image_e_edit) and the radio is a TC1A: the pack declares the pair (image TC1E, radio TC1A) as write as is (schema 0.3.25, P45). The written image is the image with the radio's model code at the declared position, the same bytes as image_a_edit, and the read-back equals it. The backup read runs before the radio's model is known, so it opens under the image's model: it is the privileged read of a TC1E. Session 1: backup.",
  "driver": {
   "all_blocks": false,
   "compatibility": {
@@ -27,11 +27,11 @@
    }
   },
   {
-   "send": "54433f0d0a"
+   "send": "5443444941473f0d0a"
   },
   {
    "at": 5,
-   "recv": "54434f4b20544331410d0a"
+   "recv": "54434f4b20544331450d0a"
   },
   {
    "send": "520000010053"

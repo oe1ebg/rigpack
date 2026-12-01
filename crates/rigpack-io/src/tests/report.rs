@@ -250,6 +250,19 @@ fn every_variant() -> Vec<DriverError> {
             image: "b".into(),
             fields: vec!["f".into(), "g".into()],
         },
+        DriverError::ModelStringMismatch {
+            side: "image",
+            model: "a".into(),
+            offset: 8,
+            size: 4,
+            text: "b".into(),
+        },
+        DriverError::ModelConversionFailed {
+            radio: "a".into(),
+            image: "b".into(),
+            conversion: "c".into(),
+            reason: "r".into(),
+        },
         DriverError::DriftDetected {
             offset: 7,
             before: 1,
@@ -403,6 +416,8 @@ fn every_variant_is_listed() {
             | DriverError::ModelMismatch { .. }
             | DriverError::VariantConfirmationRequired { .. }
             | DriverError::ModelAccessRefused { .. }
+            | DriverError::ModelStringMismatch { .. }
+            | DriverError::ModelConversionFailed { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }

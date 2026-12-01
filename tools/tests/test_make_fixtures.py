@@ -530,6 +530,9 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
                 assert d['events'][0] == {'control': mf.DRIVER_LINE}
                 # a TC1E (schema 0.3.13) opens its sessions with the diagnostics request in the place of the ident
                 first = mf.DIAG_REQ if d['driver']['scenario'] == 'drift_refused' else mf.IDENT_REQ
+                # P45: the backup read runs before the radio's model is known, under the image's model (a TC1E)
+                if d['driver']['scenario'] == 'compat_as_is' and d['driver']['session'] == 'backup':
+                    first = mf.DIAG_REQ
                 # the TC1F scenarios (generation 2, P43) open with the ident of generation 2
                 if d['driver']['scenario'].startswith('unverified_') or d['driver']['scenario'] == 'compat_convert':
                     first = b'TC2?\r\n'

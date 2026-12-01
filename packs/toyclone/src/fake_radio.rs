@@ -137,6 +137,9 @@ pub struct FakeRadio {
     diagnostics: usize,
     /// The bits the radio flips at `offset` when it answers its second diagnostics request of a line.
     drift: Option<(usize, u8)>,
+    /// The radio answers the diagnostics request although its model is not the diagnostic one (P45: a backup read
+    /// that opens under the image's model before the radio's model is known).
+    diagnostics_any: bool,
     restart: Option<Option<usize>>,
     armed: Option<usize>,
     silent: Option<Option<usize>>,
@@ -213,6 +216,7 @@ impl FakeRadio {
             privileged: false,
             diagnostics: 0,
             drift: None,
+            diagnostics_any: false,
             restart: None,
             armed: None,
             silent: None,
@@ -251,6 +255,13 @@ impl FakeRadio {
     /// (a drift across the declared command). The count restarts when the line opens again ([`FakeRadio::reopen`]).
     pub fn drift_on_diagnostics(mut self, offset: usize, bits: u8) -> FakeRadio {
         self.drift = Some((offset, bits));
+        self
+    }
+
+    /// The radio answers the diagnostics request whatever its model is, and returns its stored bytes on a privileged
+    /// line: the backup read of a write whose image model has a secret view opens with that request (P45).
+    pub fn answering_diagnostics(mut self) -> FakeRadio {
+        self.diagnostics_any = true;
         self
     }
 
@@ -623,7 +634,7 @@ impl FakeRadio {
             }
             return Some(format!("TCOK {IDENT_MODEL}\r\n").into_bytes());
         }
-        if frame == DIAG_REQUEST && self.is_diagnostic_model() {
+        if frame == DIAG_REQUEST && (self.is_diagnostic_model() || self.diagnostics_any) {
             self.privileged = true;
             self.diagnostics += 1;
             if let Some((at, bits)) = self.drift.filter(|_| self.diagnostics == 2) {

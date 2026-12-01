@@ -51,12 +51,10 @@ fn backups(pack: &str) -> BTreeMap<String, (Value, Vec<u8>, String)> {
 /// What a read of the scenario's radio ends with: the write's checks on model and size stay, the firmware is not
 /// compared, and every later step of a write is not part of a read.
 fn read_expect<'a>(doc: &Value, write_expect: &'a str) -> &'a str {
-    // the confirmation of a variant difference applies to a write only: a read of such a radio is a model mismatch
-    if doc["driver"]["scenario"]
-        .as_str()
-        .unwrap()
-        .starts_with("variant_")
-    {
+    // the confirmation of a variant difference and a declared model compatibility (P45) apply to a write only: a read
+    // of such a radio is a model mismatch
+    let scenario = doc["driver"]["scenario"].as_str().unwrap();
+    if scenario.starts_with("variant_") || scenario.starts_with("compat_") {
         return "model-mismatch";
     }
     match write_expect {

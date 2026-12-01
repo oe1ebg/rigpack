@@ -633,6 +633,8 @@ mod fake_radio {
                 .as_generation_2(),
             // P45: the radio of the refused pair holds the model TC1F; the convert scenario runs on a generation 2 TC1A
             "compat_refused" => basic.with_model("TC1F"),
+            // the backup read opens under the image's model TC1E, with the diagnostics request
+            "compat_as_is" => basic.answering_diagnostics(),
             "compat_convert" => basic.with_firmware("2.10").as_generation_2(),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
             "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
