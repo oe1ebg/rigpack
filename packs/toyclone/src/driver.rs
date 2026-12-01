@@ -26,13 +26,19 @@
 //! * One declared variant pair (schema 0.3.12, capability P34): `TC1A` and the made-up model `TC1D`, which share layout
 //!   a and its size and differ only in the made-up variant fields of the protocol's `variant_set`. The pack hands that
 //!   set to the driver ([`DriverPack::variants`]); nothing else declares a pair.
+//! * Two declared model-compatibility pairs (schema 0.3.25, capability P45): the image model `TC1E` to the radio model
+//!   `TC1A` (write as is) and `TC1F` to `TC1A` (convert by the rule `image_scaled`, `offset_scale` 1), all in layout a,
+//!   with the model code of the image header as the one model-string position. The pack hands the set to the driver
+//!   ([`DriverPack::compat`]) and runs the named rule over the radio's backup ([`DriverPack::convert_image`]).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use rigpack_codec::{ConvertBase, Kit};
+
 use rigpack_proto::{
-    ApprovedImage, Choice, DriverPack, Identity, LiveSetOptions, Machine, ProtoError, Readback,
-    Restore, SequenceKind, Session, VariantSet,
+    ApprovedImage, Choice, CompatSet, DriverPack, Identity, LiveSetOptions, Machine, ProtoError,
+    Readback, Restore, SequenceKind, Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -195,6 +201,38 @@ impl DriverPack for TcGate {
 
     fn variants() -> VariantSet {
         protocol().variants().clone()
+    }
+
+    fn compat() -> CompatSet {
+        protocol().compat().clone()
+    }
+
+    fn convert_image(
+        conversion: &str,
+        params: &BTreeMap<String, i64>,
+        image: &[u8],
+        template: &[u8],
+    ) -> Result<Vec<u8>, ProtoError> {
+        static KIT: Kit = Kit::new(&[&crate::TOYCLONE]);
+        let fail = |e: rigpack_codec::Error| ProtoError::Spec {
+            step: "model_compatibility".to_string(),
+            message: e.to_string(),
+        };
+        let source = KIT.parse(image).map_err(fail)?;
+        let base = KIT.parse(template).map_err(fail)?;
+        let given = params
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::Value::from(*v)))
+            .collect();
+        KIT.convert_by_key(
+            &source,
+            crate::PACK_ID,
+            IMAGE,
+            conversion,
+            &ConvertBase::Template(&base, &given),
+        )
+        .map(|(bytes, _notes)| bytes)
+        .map_err(fail)
     }
 
     fn readback(identity: &Identity) -> Readback {

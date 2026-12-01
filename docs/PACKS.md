@@ -1510,3 +1510,35 @@ model listed twice, and an entry that allows the write but not the read (a write
 pack builds it from `Spec::model_status` and `Protocol::model_access()`, so a pack cannot treat its models as verified
 by default. A model that is unverified is written only with the operator's explicit flag for that write; an unknown
 model and a model whose allowance is false are refused with or without it.
+
+### Model compatibility (schema 0.3.25, P45)
+
+A pack's `protocol.json` may declare which model differences a write accepts, with the optional top-level
+`model_compatibility` object (needs `schema_version` 0.3.25 or above):
+
+```json
+"model_compatibility": {
+  "positions": [{"offset": 4, "size": 4}],
+  "pairs": [
+    {"image": "XX1E", "radio": "XX1A", "outcome": "write_as_is"},
+    {"image": "XX1F", "radio": "XX1A", "outcome": "convert", "conversion": "image_scaled", "params": {"offset_scale": 1}}
+  ]
+}
+```
+
+`positions` are the fixed places of the model string in an image. A pair is directed: `image` is the model of the file,
+`radio` the model the radio reports, and `(A, B)` does not allow `(B, A)`. The outcome of a `write_as_is` pair is that
+the image is written as it is, with the bytes at the positions taken from the radio's backup, so the radio keeps its
+model string; no writable or preserved range of the image policy is widened. The outcome of a `convert` pair is the
+result of exactly the named rule of the pack's `conversion.json`, with the fixed integer `params`, over the radio's
+backup as template. Every pair that is not declared stays a `model-mismatch`. The loader refuses the dictionary, and
+names the pair or the position, when the schema version is below 0.3.25, pairs are declared without a position, a
+position has size 0 or overlaps another, a pair names a model that the version dictionary does not list or names one
+model twice, a pair is listed twice or is also a declared variant pair, a `write_as_is` pair carries a `conversion` or
+`params`, or a `convert` pair names a rule that the pack does not declare, whose source format is not its target format,
+whose `params` miss a declared parameter, name an undeclared one or give a value outside its range. A `DriverPack`
+returns the set from `compat()` (default: empty) and runs a convert pair through `convert_image(rule, params, image,
+template)` (default: a refusal). The driver compares the texts at the positions (trailing NUL and space bytes trimmed)
+with each image's identity model first (`model-string-mismatch`), and a conversion that fails or whose result is not
+the radio's identity and model string ends with `model-conversion-failed`. The set is compile-time pack data: nothing at
+run time adds a pair, and the live set keeps its strict model equality.

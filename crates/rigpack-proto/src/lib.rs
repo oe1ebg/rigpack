@@ -58,6 +58,7 @@
 
 pub mod action;
 pub mod block_clone;
+pub mod compat;
 pub mod device_info;
 pub mod diagnostic_read;
 pub mod driver_pack;
@@ -94,6 +95,9 @@ pub use action::{
     Action, Failure, ItemResult, Millis, Outcome, Parity, Reason, Served, TransportSettings,
 };
 pub use block_clone::{BlockClone, BlockHooks};
+pub use compat::{
+    CompatKind, CompatOutcome, CompatPair, CompatResult, CompatSet, ModelPosition, PlannedCompat,
+};
 pub use device_info::{
     decode_entry, DeviceEntry, DeviceInfoDecl, EntryType, InfoValue, TextEncoding, UintOrder,
 };

@@ -630,3 +630,165 @@ access_double!(
     true,
     true
 );
+
+/// A toyclone double with its own model compatibility set (P45, ADR 0033 approval (e)) and its own conversion: the
+/// pairs and positions of the set, and what `convert_image` returns for the declared rule. toyclone's own pairs are
+/// proven with `TcGate`; these doubles prove the refusals and the order of the checks that its facts cannot reach.
+macro_rules! compat_double {
+    ($(#[$doc:meta])* $t:ident, $positions:expr, $pairs:expr, $convert:expr) => {
+        $(#[$doc])*
+        pub struct $t;
+        same_rules!($t);
+        impl DriverPack for $t {
+            fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+                TcGate::model_access(model)
+            }
+            fn identity(image: &[u8]) -> Option<Identity> {
+                TcGate::identity(image)
+            }
+            fn compat() -> rigpack_proto::CompatSet {
+                rigpack_proto::CompatSet::new($positions, $pairs)
+            }
+            fn convert_image(
+                conversion: &str,
+                params: &std::collections::BTreeMap<String, i64>,
+                image: &[u8],
+                template: &[u8],
+            ) -> Result<Vec<u8>, ProtoError> {
+                let f: fn(&str, &std::collections::BTreeMap<String, i64>, &[u8], &[u8]) -> Result<Vec<u8>, ProtoError> = $convert;
+                f(conversion, params, image, template)
+            }
+            fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+                TcGate::read_machine(identity)
+            }
+            fn write_machine(
+                identity: &Identity,
+                image: ApprovedImage,
+            ) -> Result<Box<dyn Machine>, ProtoError> {
+                TcGate::write_machine(identity, image)
+            }
+            fn session(identity: &Identity) -> Session<'_> {
+                TcGate::session(identity)
+            }
+            fn regions(identity: &Identity) -> &'static [Region] {
+                TcGate::regions(identity)
+            }
+        }
+    };
+}
+
+/// The model-string position of toyclone's header (the model code).
+pub fn tc_model_position() -> Vec<rigpack_proto::ModelPosition> {
+    vec![rigpack_proto::ModelPosition { offset: 4, size: 4 }]
+}
+
+/// A position of four bytes that no toyclone image holds a model code at (the header's firmware field), so every image
+/// disagrees with its identity model there.
+pub fn tc_wrong_position() -> Vec<rigpack_proto::ModelPosition> {
+    vec![rigpack_proto::ModelPosition { offset: 8, size: 4 }]
+}
+
+/// A declared pair of `image` and `radio`: write as is, or convert by the rule `image_scaled` with `offset_scale` 1.
+pub fn tc_pair(image: &str, radio: &str, convert: bool) -> rigpack_proto::CompatPair {
+    rigpack_proto::CompatPair {
+        image: image.to_string(),
+        radio: radio.to_string(),
+        outcome: if convert {
+            rigpack_proto::CompatOutcome::Convert {
+                conversion: "image_scaled".to_string(),
+                params: std::collections::BTreeMap::from([("offset_scale".to_string(), 1)]),
+            }
+        } else {
+            rigpack_proto::CompatOutcome::WriteAsIs
+        },
+    }
+}
+
+fn convert_by_toyclone(
+    conversion: &str,
+    params: &std::collections::BTreeMap<String, i64>,
+    image: &[u8],
+    template: &[u8],
+) -> Result<Vec<u8>, ProtoError> {
+    TcGate::convert_image(conversion, params, image, template)
+}
+
+fn convert_fails(
+    conversion: &str,
+    _params: &std::collections::BTreeMap<String, i64>,
+    _image: &[u8],
+    _template: &[u8],
+) -> Result<Vec<u8>, ProtoError> {
+    Err(ProtoError::Spec {
+        step: "model_compatibility".to_string(),
+        message: format!("the rule {conversion} fails"),
+    })
+}
+
+fn convert_keeps_the_image(
+    _conversion: &str,
+    _params: &std::collections::BTreeMap<String, i64>,
+    image: &[u8],
+    _template: &[u8],
+) -> Result<Vec<u8>, ProtoError> {
+    Ok(image.to_vec())
+}
+
+fn convert_cuts_the_image(
+    _conversion: &str,
+    _params: &std::collections::BTreeMap<String, i64>,
+    _image: &[u8],
+    template: &[u8],
+) -> Result<Vec<u8>, ProtoError> {
+    Ok(template[..template.len() - 1].to_vec())
+}
+
+compat_double!(
+    /// Write as is from TC1E to TC1A (the pair of toyclone, declared by the double), with toyclone's conversion.
+    TcPairAsIs,
+    tc_model_position(),
+    vec![tc_pair("TC1E", "TC1A", false)],
+    convert_by_toyclone
+);
+compat_double!(
+    /// A write-as-is pair from TC1A to the unverified TC1F: the declared pair's radio model needs the flag.
+    TcPairToUnverified,
+    tc_model_position(),
+    vec![tc_pair("TC1A", "TC1F", false)],
+    convert_by_toyclone
+);
+compat_double!(
+    /// A write-as-is pair from TC1A to TC1B: the models are of different layouts (a size difference).
+    TcPairAcrossSize,
+    tc_model_position(),
+    vec![tc_pair("TC1A", "TC1B", false)],
+    convert_by_toyclone
+);
+compat_double!(
+    /// A convert pair from TC1F to TC1A whose rule fails.
+    TcConvertFails,
+    tc_model_position(),
+    vec![tc_pair("TC1F", "TC1A", true)],
+    convert_fails
+);
+compat_double!(
+    /// A convert pair from TC1F to TC1A whose result is the unconverted image: it still has the model TC1F.
+    TcConvertKeepsImage,
+    tc_model_position(),
+    vec![tc_pair("TC1F", "TC1A", true)],
+    convert_keeps_the_image
+);
+compat_double!(
+    /// A convert pair from TC1F to TC1A whose result has one byte too few.
+    TcConvertWrongSize,
+    tc_model_position(),
+    vec![tc_pair("TC1F", "TC1A", true)],
+    convert_cuts_the_image
+);
+compat_double!(
+    /// A declared position at which no image holds its model code: every image disagrees with its identity model.
+    TcPairWrongText,
+    tc_wrong_position(),
+    vec![tc_pair("TC1E", "TC1A", false)],
+    convert_by_toyclone
+);

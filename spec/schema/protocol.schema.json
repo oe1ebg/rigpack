@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/protocol.schema.json",
   "title": "spec/protocol.json: the radio-neutral protocol facts of a pack",
-  "x-schema-version": "0.3.24",
-  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset), and (0.3.9, capability P23 and P24) the optional sequence timing (a first-answer wait, answer timeouts scaled to the time on the line, pauses before the end frame and between live sets) and retry (a bounded block-read retry in a read run and a bounded acceptance of a repeated start answer), and (0.3.10, capability P25) the sequence kind radio_started_clone with its radio_started object (the bound of the wait for the radio's first frame), and (0.3.13, capability P32) the optional readback object (per-bit read-back masks, commit-rewritten ranges, secret views with a privileged read, and drift checks, each scoped by model). and (0.3.14, capability P33) the optional generated array (values the driver generates at write time and lays into the image before the image policy: random, clock, host name, adapter address, local time, each scoped by model), and (0.3.15, capability P26) the optional request_write array (a write in which the radio requests an address and a count and the host answers with the data frame of exactly that slice of the approved image, scoped by model and firmware)., and (0.3.16, capability P30) the optional live_set array (the temporary items a live set restores to their backup value and the link-changing items it sets last with an opt-in, each scoped by model), and (0.3.17, capability P31) the optional restore array (the order of the live items a restore run sets after the image write, and the bounded wait for the radio's restart, each scoped by model), and (0.3.18, capability P38) the framing kind fixed_padded (a frame of a fixed size with a valid-length field, padding up to a trailing sum8 checksum that covers the padding or only the valid bytes), and (0.3.19, capability P51) the optional usb.layouts array (more product ids of the vendor id, each with its own interface and bulk endpoints, checked against the device descriptor before anything is claimed)., and (0.3.20, capabilities P40, P41 and P46) the optional diagnostic_read (a mode of its own, a size query and chunked reads of a numbered region), prepared_read (a read whose total size comes from a prepare answer after a declared wait) and record_read (a binary record by id and sub-selector), and (0.3.21, capability P47) the optional device_info (the declared list of device-info entries, private ones left out unless asked), and (0.3.22, capability P38, ADR 0033 approval (a)) the optional request_framing member of an allow entry of the gate (the key of a fixed_padded framing: the entry then admits only a padded frame of that framing), and (0.3.23, capability P42) the optional file_session (a read-only file-management session: open in the read mode, count, list entries, optionally select by name, read in chunks, close; no step to write or delete), and (0.3.24, capability P43, ADR 0033 approval (c)) the optional model_access (per model code, whether the image read and the write are allowed; the verification status is not declared here, it comes from the version dictionary). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
+  "x-schema-version": "0.3.25",
+  "description": "What the protocol machines and the gate of rigpack-proto need from a pack (SPEC R8, R9): the transport settings, the framing of frames, the block plan of a clone, the commands of live items, the steps with their timeouts, the sequences, and (0.2.0, ADR 0012) the gate rules (frame layouts, read allowlist, write set, deny, opt-ins) and the image-level write policy, and (0.3.0, ADR 0013) the optional usb settings of a packet transport, and (0.3.1) a pack may have usb and no serial transport, and a sequence may be of the kind packet, and (0.3.2) the optional rate_search (candidate serial rates and the probe sequence) and rate_change (the step that changes the rate inside a session, and the new rate), and (0.3.3, ADR 0015) the optional vendor_control table (the USB vendor control requests the gate admits, per path, and the ones it denies) and the optional usb.in_header_bytes (the per-packet IN header of a stream protocol over a packet transport), and (0.3.4, capability P8) the optional block_plan.partial_write (a block-clone write sends only the blocks that differ from the backup), and (0.3.5, ADR 0031) the optional ports array (rules that classify a serial port as programming, candidate or excluded) and the optional transport.flow_control, and (0.3.8, capability P21 and P22) the optional sequence purge (where the session core drains and purges stray serial input, and an optional port reset), and (0.3.9, capability P23 and P24) the optional sequence timing (a first-answer wait, answer timeouts scaled to the time on the line, pauses before the end frame and between live sets) and retry (a bounded block-read retry in a read run and a bounded acceptance of a repeated start answer), and (0.3.10, capability P25) the sequence kind radio_started_clone with its radio_started object (the bound of the wait for the radio's first frame), and (0.3.13, capability P32) the optional readback object (per-bit read-back masks, commit-rewritten ranges, secret views with a privileged read, and drift checks, each scoped by model). and (0.3.14, capability P33) the optional generated array (values the driver generates at write time and lays into the image before the image policy: random, clock, host name, adapter address, local time, each scoped by model), and (0.3.15, capability P26) the optional request_write array (a write in which the radio requests an address and a count and the host answers with the data frame of exactly that slice of the approved image, scoped by model and firmware)., and (0.3.16, capability P30) the optional live_set array (the temporary items a live set restores to their backup value and the link-changing items it sets last with an opt-in, each scoped by model), and (0.3.17, capability P31) the optional restore array (the order of the live items a restore run sets after the image write, and the bounded wait for the radio's restart, each scoped by model), and (0.3.18, capability P38) the framing kind fixed_padded (a frame of a fixed size with a valid-length field, padding up to a trailing sum8 checksum that covers the padding or only the valid bytes), and (0.3.19, capability P51) the optional usb.layouts array (more product ids of the vendor id, each with its own interface and bulk endpoints, checked against the device descriptor before anything is claimed)., and (0.3.20, capabilities P40, P41 and P46) the optional diagnostic_read (a mode of its own, a size query and chunked reads of a numbered region), prepared_read (a read whose total size comes from a prepare answer after a declared wait) and record_read (a binary record by id and sub-selector), and (0.3.21, capability P47) the optional device_info (the declared list of device-info entries, private ones left out unless asked), and (0.3.22, capability P38, ADR 0033 approval (a)) the optional request_framing member of an allow entry of the gate (the key of a fixed_padded framing: the entry then admits only a padded frame of that framing), and (0.3.23, capability P42) the optional file_session (a read-only file-management session: open in the read mode, count, list entries, optionally select by name, read in chunks, close; no step to write or delete), and (0.3.24, capability P43, ADR 0033 approval (c)) the optional model_access (per model code, whether the image read and the write are allowed; the verification status is not declared here, it comes from the version dictionary), and (0.3.25, capability P45, ADR 0033 approval (e)) the optional model_compatibility (fixed image positions that hold the model string, and directed pairs of an image model and a radio model, each with the outcome write_as_is or convert; a convert pair names a rule of the conversion dictionary with fixed parameters). Command texts, byte values, rates and timeouts are the pack's facts and are never in the kit's code. The schema checks the shape; the loaders (tools/spec_check.py, rigpack-proto) check match kinds, predicates, references and ranges and name the entry id of every problem.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -477,6 +477,108 @@
         }
       },
       "description": "(0.3.23, capability P42) A read-only file-management session: open in the read mode, count, list entries, optionally select by name, read in chunks, close. It has no field for a write, delete or upload step."
+    },
+    "model_compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "positions",
+        "pairs"
+      ],
+      "description": "(0.3.25, capability P45) Model compatibility rules: fixed positions of the model string in an image, and directed pairs (image model, radio model). A pair that is not declared is refused with model-mismatch. The loader refuses pairs without a position, an empty or overlapping position, a model that is not a model of the pack, a pair of one model with itself, a pair twice, a pair that is also a declared variant pair, a write_as_is pair with a conversion or params, and a convert pair whose conversion key, source or params do not fit a rule of the pack's conversion dictionary.",
+      "properties": {
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "offset",
+              "size"
+            ],
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "doc": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "image",
+              "radio",
+              "outcome"
+            ],
+            "properties": {
+              "image": {
+                "type": "string",
+                "minLength": 1
+              },
+              "radio": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outcome": {
+                "enum": [
+                  "write_as_is",
+                  "convert"
+                ]
+              },
+              "conversion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "doc": {
+                "type": "string"
+              }
+            },
+            "if": {
+              "properties": {
+                "outcome": {
+                  "const": "convert"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "conversion"
+              ]
+            }
+          }
+        },
+        "doc": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence"
+        },
+        "source": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/source"
+          }
+        }
+      }
     },
     "model_access": {
       "type": "array",

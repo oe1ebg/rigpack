@@ -11,10 +11,15 @@
 //!
 //! The model-access decision of P43 ([`access::decide`]) is the second rule of this module: a model's verification
 //! status, its declared allowances and the explicit per-run flag, decided before any write session exists.
+//!
+//! The model-compatibility decision of P45 ([`compat::decide`]) is the third: the image's model against the radio's,
+//! by the pack's compiled-in compatibility and variant sets, before the backup is saved.
 
 pub mod access;
+pub mod compat;
 
 pub use access::{decide as decide_model_access, status_word, AccessPath, AccessRefusal};
+pub use compat::{decide as decide_compat, CompatDecision, CompatRefusal, ModelTexts};
 
 use std::marker::PhantomData;
 use std::ops::Range;

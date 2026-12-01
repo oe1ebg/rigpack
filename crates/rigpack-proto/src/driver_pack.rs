@@ -49,6 +49,9 @@
 //! Every pack supplies the status and the allowances of its models through [`DriverPack::model_access`] (schema 0.3.24,
 //! P43); it has no default.
 //!
+//! A pack with model compatibility pairs (schema 0.3.25, P45, [`crate::compat`]) returns the set from
+//! [`DriverPack::compat`] and runs a convert pair's rule through [`DriverPack::convert_image`]; both default to nothing.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -139,6 +142,30 @@ pub trait DriverPack: GatePack {
     /// applies the write-policy decision to it. It is compile-time pack data, with no default, so a pack cannot
     /// silently treat its models as verified or unknown.
     fn model_access(model: &str) -> crate::model_access::ModelAccess;
+
+    /// The model compatibility set the pack declares (schema 0.3.25, P45, ADR 0033 approval (e)): the model-string
+    /// positions and the directed pairs of an image model and a radio model with the outcome write as is or convert. A
+    /// pair that is not declared is a `model-mismatch`. It is compile-time pack data: nothing at run time adds a pair
+    /// or changes an outcome. It defaults to the empty set.
+    fn compat() -> crate::compat::CompatSet {
+        crate::compat::CompatSet::default()
+    }
+
+    /// The image of a convert outcome (schema 0.3.25, P45): runs exactly the conversion rule `conversion` with the
+    /// declared `params` over `image` (the user's image), with the radio's backup `template` as the base, and returns the
+    /// converted image bytes. A pack that declares no convert pair needs no implementation: the default refuses.
+    fn convert_image(
+        conversion: &str,
+        params: &std::collections::BTreeMap<String, i64>,
+        image: &[u8],
+        template: &[u8],
+    ) -> Result<Vec<u8>> {
+        let _ = (params, image, template);
+        Err(ProtoError::Spec {
+            step: "model_compatibility".to_string(),
+            message: format!("this pack cannot run the conversion {conversion:?}"),
+        })
+    }
 
     /// A machine that reads the whole image of a radio of this identity (a backup or a read-back).
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>>;

@@ -848,6 +848,9 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         "drift_refused",
         "unverified_refused",
         "unverified_allowed",
+        "compat_refused",
+        "compat_as_is",
+        "compat_convert",
     ] {
         let sessions = scenario("toyclone", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -888,6 +891,11 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
                     "written"
                 };
                 assert_eq!(j["kind"], kind, "{name}");
+                // P45: the report names how the model difference was settled
+                match sessions[0].0["driver"].get("compatibility") {
+                    Some(want) => assert_eq!(&j["compatibility"], want, "{name}"),
+                    None => assert_eq!(j["compatibility"]["outcome"], "same-model", "{name}"),
+                }
                 // P32: the tolerance list is the scenario's recorded one, and the text report names each entry
                 if let Some(want) = sessions[0].0["driver"].get("tolerance") {
                     assert_eq!(&j["readback_tolerance"], want, "{name}");
@@ -1902,5 +1910,46 @@ fn a_restore_of_an_unverified_model_is_refused_without_the_flag_and_runs_with_it
         let plan = &j["steps"][0]["plan"];
         assert_eq!(plan["model_status"], "unverified");
         assert_eq!(plan["allow_unverified"], set);
+    }
+}
+
+#[test]
+fn a_compatibility_scenario_reports_its_outcome_in_json_and_text_and_a_dry_run_lists_the_pairs() {
+    for (name, outcome) in [
+        ("compat_as_is", "write-as-is"),
+        ("compat_convert", "convert"),
+    ] {
+        let sessions = scenario("toyclone", name);
+        let image = image_of("toyclone", name);
+        // the text report names the outcome and both models
+        let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+        let d = Dir::new(&format!("compat-text-{name}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let bk = d.path("bk");
+        let mut args = vec!["write", "--live", "--port", "p", "--backup-dir", &bk];
+        if name == "compat_convert" {
+            args.push("--allow-unverified");
+        }
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 0, "{name}: {} {}", o.out, o.err);
+        let line = format!(
+            "model compatibility: {outcome} (image {}, radio TC1A)",
+            if name == "compat_as_is" {
+                "TC1E"
+            } else {
+                "TC1F"
+            }
+        );
+        assert!(o.out.contains(&line), "{name}: {}", o.out);
+        // the dry run lists the pairs declared for the image's model
+        let rig = Rig::new(vec![], vec![]);
+        let o = rig.run(&["write", "--json", &image]);
+        assert_eq!(o.code, 0, "{name}: {} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("report", &j);
+        assert_eq!(j["compatibility"][0]["radio"], "TC1A", "{name}");
+        assert_eq!(j["compatibility"][0]["outcome"], outcome, "{name}");
+        assert_eq!(rig.opens(), 0);
     }
 }

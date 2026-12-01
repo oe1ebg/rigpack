@@ -7,11 +7,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
-use rigpack_proto::write_policy::{decide_model_access, AccessPath};
+use rigpack_proto::write_policy::{
+    decide_compat, decide_model_access, AccessPath, CompatDecision, CompatRefusal, ModelTexts,
+};
 use rigpack_proto::{
-    standing, BlockPlan, DriftCheck, GatePath, GeneratedValues, Identity, ItemResult,
-    LiveSetOptions, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode, Snapshot,
-    SourceError, Span, Standing, VariantSet, VendorRequest,
+    standing, BlockPlan, CompatResult, CompatSet, DriftCheck, GatePath, GeneratedValues, Identity,
+    ItemResult, LiveSetOptions, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode,
+    Snapshot, SourceError, Span, Standing, VariantSet, VendorRequest,
 };
 use rigpack_spec::{ModelStatus, Region};
 use serde_json::{json, Value};
@@ -329,6 +331,7 @@ pub(crate) fn plan(
         variant_confirmed: false,
         model_status: rigpack_spec::ModelStatus::Unknown,
         allow_unverified: false,
+        compatibility: Vec::new(),
     }
 }
 
@@ -410,11 +413,8 @@ pub(crate) fn check_identity(
     check_identity_variants(&VariantSet::default(), false, image, backup, backup_len)
 }
 
-/// Step 5 with the pack's variant set (P34, ADR 0027): the backup's identity against the image's. Equal models pass. A
-/// pair that `variants` declares passes when the write is `confirmed`; when it is not, the run ends with
-/// `variant-confirmation-required`, reported after the firmware and size checks so that those refusals keep their codes
-/// for a declared pair too. Any other model difference is a `model-mismatch` at once, confirmed or not. The
-/// confirmation changes nothing else.
+/// Step 5 with the pack's variant set (P34, ADR 0027) and no compatibility set: the backup's identity against the
+/// image's, by [`model_decision`]. Every model difference but a declared variant pair is a `model-mismatch`.
 pub(crate) fn check_identity_variants(
     variants: &VariantSet,
     confirmed: bool,
@@ -423,26 +423,162 @@ pub(crate) fn check_identity_variants(
     backup_len: usize,
 ) -> Result<(), DriverError> {
     let radio = backup.ok_or(DriverError::BackupUnknown)?;
-    let held = match radio.model == image.model {
-        true => None,
-        false => match variants.pair_fields(&image.model, &radio.model) {
-            Some(fields) if !confirmed => Some(DriverError::VariantConfirmationRequired {
+    model_decision(
+        &CompatSet::default(),
+        variants,
+        confirmed,
+        (image, &[]),
+        (&radio, &[]),
+        backup_len,
+    )
+    .map(drop)
+}
+
+/// The model decision of step 5 and the checks after it. The pure decision of the write policy
+/// ([`rigpack_proto::write_policy::compat::decide`]) runs first: `model-string-mismatch` (a text at a declared position
+/// that differs from its image's model), then equal models, a declared variant pair, a declared write-as-is or convert
+/// pair in this direction, and `model-mismatch` for every other difference. Then `firmware-mismatch` and
+/// `size-mismatch`, for a declared pair too. A variant pair without this write's confirmation ends with
+/// `variant-confirmation-required` after them, so those refusals keep their codes. `image` and `radio` carry the texts
+/// at the declared positions ([`CompatSet::texts`]).
+pub(crate) fn model_decision(
+    compat: &CompatSet,
+    variants: &VariantSet,
+    confirmed: bool,
+    image: (&Identity, &[Vec<u8>]),
+    radio: (&Identity, &[Vec<u8>]),
+    backup_len: usize,
+) -> Result<CompatDecision, DriverError> {
+    let ((image, image_texts), (radio, radio_texts)) = (image, radio);
+    let decision = decide_compat(
+        compat,
+        variants,
+        ModelTexts {
+            model: &image.model,
+            texts: image_texts,
+        },
+        ModelTexts {
+            model: &radio.model,
+            texts: radio_texts,
+        },
+    )
+    .map_err(|r| match r {
+        CompatRefusal::ModelString {
+            side,
+            model,
+            offset,
+            size,
+            text,
+        } => DriverError::ModelStringMismatch {
+            side,
+            model,
+            offset,
+            size,
+            text,
+        },
+        CompatRefusal::ModelMismatch { image, radio } => {
+            DriverError::ModelMismatch { radio, image }
+        }
+    })?;
+    let held = match &decision {
+        CompatDecision::Variant(fields) if !confirmed => {
+            Some(DriverError::VariantConfirmationRequired {
                 radio: radio.model.clone(),
                 image: image.model.clone(),
-                fields: fields.to_vec(),
-            }),
-            Some(_) => None,
-            None => return check_model(image, &radio),
-        },
+                fields: fields.clone(),
+            })
+        }
+        _ => None,
     };
     if radio.firmware != image.firmware {
         return Err(DriverError::FirmwareMismatch {
-            radio: radio.firmware,
+            radio: radio.firmware.clone(),
             image: image.firmware.clone(),
         });
     }
-    check_size(image, &radio, backup_len)?;
-    held.map_or(Ok(()), Err)
+    check_size(image, radio, backup_len)?;
+    held.map_or(Ok(decision), Err)
+}
+
+/// Step 5 of a write (P34, P45): `backup-unknown`, then a backup firmware below the pack's `minimum`
+/// (`firmware-below-minimum`), then [`model_decision`] with the pack's compatibility and variant sets and this write's
+/// confirmation, over the texts of the image and of the backup at the declared positions. Returns the radio's identity
+/// and the decision.
+pub(crate) fn check_compat(
+    compat: &CompatSet,
+    variants: &VariantSet,
+    confirmed: bool,
+    minimum: Option<String>,
+    image: (&Identity, &[u8]),
+    backup: (Option<Identity>, &[u8]),
+) -> Result<(Identity, CompatDecision), DriverError> {
+    let radio = backup.0.ok_or(DriverError::BackupUnknown)?;
+    check_minimum(minimum, &radio.firmware, false)?;
+    let decision = model_decision(
+        compat,
+        variants,
+        confirmed,
+        (image.0, &compat.texts(image.1)),
+        (&radio, &compat.texts(backup.1)),
+        backup.1.len(),
+    )?;
+    Ok((radio, decision))
+}
+
+/// The image a write sends after the decision of step 5 (P45), with the report of the decision and the identity the
+/// write runs under. Equal models and a variant pair keep the image and the image's identity. A write-as-is pair takes
+/// the radio's own bytes at the declared model-string positions ([`CompatSet::transfer`]); every other byte is the
+/// image. A convert pair runs the pack's [`super::PackFns::convert`] with exactly the declared rule and params over the
+/// backup as template; a failed rule, or a result that does not identify as the radio's identity (model, firmware,
+/// size), has another length or does not carry the radio's model at every declared position, is
+/// `model-conversion-failed`. Both pairs run under the radio's identity.
+pub(crate) fn compat_image(
+    pack: &PackFns,
+    decision: &CompatDecision,
+    image_identity: &Identity,
+    radio: Identity,
+    image: Vec<u8>,
+    backup: &[u8],
+) -> Result<(Identity, Vec<u8>, CompatResult), DriverError> {
+    let result = CompatResult {
+        image_model: image_identity.model.clone(),
+        radio_model: radio.model.clone(),
+        kind: decision.kind(),
+        conversion: decision.conversion().map(str::to_string),
+    };
+    let compat = (pack.compat)();
+    match decision {
+        CompatDecision::SameModel | CompatDecision::Variant(_) => {
+            Ok((image_identity.clone(), image, result))
+        }
+        CompatDecision::WriteAsIs => Ok((radio, compat.transfer(&image, backup), result)),
+        CompatDecision::Convert { conversion, params } => {
+            let fail = |reason: String| DriverError::ModelConversionFailed {
+                radio: radio.model.clone(),
+                image: image_identity.model.clone(),
+                conversion: conversion.clone(),
+                reason,
+            };
+            let out = (pack.convert)(conversion, params, &image, backup)
+                .map_err(|e| fail(e.to_string()))?;
+            let got = (pack.identity)(&out);
+            let texts_ok = compat
+                .texts(&out)
+                .iter()
+                .all(|t| t.as_slice() == radio.model.as_bytes());
+            match (got.as_ref() == Some(&radio)) & (out.len() == radio.size) & texts_ok {
+                true => Ok((radio, out, result)),
+                false => Err(fail(format!(
+                    "the converted image of {} bytes identifies as {got:?}, not as the radio's {} {} of {} \
+                     bytes with its model string",
+                    out.len(),
+                    radio.model,
+                    radio.firmware,
+                    radio.size
+                ))),
+            }
+        }
+    }
 }
 
 /// A firmware against the pack's declared `minimum`: a known firmware below it is `firmware-below-minimum`; a firmware
@@ -474,29 +610,9 @@ pub(crate) fn check_minimum(
 }
 
 /// Step 5 with the minimum: `backup-unknown`, then a backup firmware below the pack's `minimum`
-/// (`firmware-below-minimum`), then the identity check without a variant set: every model difference is a
-/// `model-mismatch` (the live set).
+/// (`firmware-below-minimum`), then the identity check without a variant or compatibility set: every model difference
+/// is a `model-mismatch` (the live set).
 pub(crate) fn check_backup(
-    minimum: Option<String>,
-    image: &Identity,
-    backup: Option<Identity>,
-    backup_len: usize,
-) -> Result<(), DriverError> {
-    check_backup_variants(
-        &VariantSet::default(),
-        false,
-        minimum,
-        image,
-        backup,
-        backup_len,
-    )
-}
-
-/// Step 5 of a write: `backup-unknown`, then a backup firmware below the pack's `minimum` (`firmware-below-minimum`),
-/// then [`check_identity_variants`] with the pack's variant set and this write's confirmation.
-pub(crate) fn check_backup_variants(
-    variants: &VariantSet,
-    confirmed: bool,
     minimum: Option<String>,
     image: &Identity,
     backup: Option<Identity>,
@@ -504,7 +620,13 @@ pub(crate) fn check_backup_variants(
 ) -> Result<(), DriverError> {
     let radio = backup.ok_or(DriverError::BackupUnknown)?;
     check_minimum(minimum, &radio.firmware, false)?;
-    check_identity_variants(variants, confirmed, image, Some(radio), backup_len)
+    check_identity_variants(
+        &VariantSet::default(),
+        false,
+        image,
+        Some(radio),
+        backup_len,
+    )
 }
 
 /// The rule of a read mode, decided before anything is opened.

@@ -805,6 +805,7 @@ DRIVER_LINE = {'kind': 'line', 'rate': 19200, 'data_bits': 8, 'parity': 'even', 
 DRIVER_CORRUPT_AT = 300            # a byte of the channel records, inverted after the write
 DRIVER_PARTIAL_CORRUPT_AT = 1000   # a byte in a block the partial write does not send, inverted after the write
 DRIVER_VOLATILE_AT = 1706 + 12     # the made-up idle counter of the spare region (layout a)
+COMPAT_POSITION = 4                # the declared model-string position of toyclone (schema 0.3.25): the header's model code
 
 
 def d_session(rate=None):
@@ -963,6 +964,15 @@ def driver_fixtures(images):
     f_backup = ('backup', 'read', r_g2(d_read(f_radio, ident=f_answer)))
     f_write = [f_backup, ('write', 'write', r_g2(d_write(f_radio, f_new, size=RESTORE_IMAGE_SIZE, ident=f_answer))),
                ('read-back', 'read', r_g2(d_read(f_new, size=RESTORE_IMAGE_SIZE, ident=f_answer)))]
+    # P45 (schema 0.3.25): the write-as-is pair (image TC1E, radio TC1A) writes the image with the radio's model code
+    # at the declared position (the bytes of image_a_edit); the convert pair (image TC1F, radio TC1A) writes the
+    # result of the rule image_scaled (offset_scale 1) over the radio's backup, a generation 2 TC1A.
+    as_is = edited(image_bytes(images['image_e_edit']), COMPAT_POSITION, basic[COMPAT_POSITION:COMPAT_POSITION + 4])
+    assert as_is == edit
+    c_radio, c_new = edited(f_radio, COMPAT_POSITION, b'TC1A'), edited(f_new, COMPAT_POSITION, b'TC1A')
+    c_answer = ('TCOK2 TC1A %s\r\n' % RESTORE_FIRMWARE).encode()
+    c_ok = [('backup', 'read', r_g2(d_read(c_radio, size=RESTORE_IMAGE_SIZE, ident=c_answer))),
+            ('write', 'write', r_g2(d_write(c_radio, c_new, size=RESTORE_IMAGE_SIZE, ident=c_answer)))]
     scenarios = [
         ('success', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal.', f_edit,
          'ok', ok + [('read-back', 'read', d_read(edit))]),
@@ -1013,6 +1023,19 @@ def driver_fixtures(images):
          'before any write-path frame.', f_f_edit, 'model-unverified', [f_backup]),
         ('unverified_allowed', 'The same radio as unverified_refused, with the explicit allow_unverified flag of this '
          'write: the write, the read-back and the compare run as for a verified model.', f_f_edit, 'ok', f_write),
+        ('compat_refused', 'The radio holds image_a_basic with the model code TC1F and the image is for TC1A: the pack '
+         'declares the pair the other way round (image TC1F, radio TC1A, schema 0.3.25, P45), so the run ends with '
+         'model-mismatch after the backup read, before any write-path frame.', f_edit, 'model-mismatch',
+         [('backup', 'read', d_read(edited(basic, 4, b'TC1F')))]),
+        ('compat_as_is', 'The image is for the made-up model TC1E (image_e_edit) and the radio is a TC1A: the pack '
+         'declares the pair (image TC1E, radio TC1A) as write as is (schema 0.3.25, P45). The written image is the '
+         'image with the radio\'s model code at the declared position, the same bytes as image_a_edit, and the '
+         'read-back equals it.', f_e_edit, 'ok', ok + [('read-back', 'read', d_read(as_is))]),
+        ('compat_convert', 'The image is for the unverified model TC1F (generation 2) and the radio is a TC1A of '
+         'firmware %s: the pack declares the pair (image TC1F, radio TC1A) as convert by the rule image_scaled with '
+         'offset_scale 1 (schema 0.3.25, P45), and the unverified image model needs allow_unverified. The converted '
+         'image is the rule\'s result over the radio\'s backup; the read-back equals it.' % RESTORE_FIRMWARE,
+         f_f_edit, 'ok', c_ok + [('read-back', 'read', r_g2(d_read(c_new, size=RESTORE_IMAGE_SIZE, ident=c_answer)))]),
         ('drift_refused', 'The radio is a TC1E, whose declared drift check reads %d bytes at %d, sends the '
          'diagnostics request and reads them again: byte %d changed across the command, so the run ends after the '
          'backup, before any write-path frame.' % (RB_DRIFT_SIZE, RB_DRIFT_AT, RB_DRIFTED_AT), f_e_edit,
@@ -1046,6 +1069,14 @@ def driver_fixtures(images):
             if name == 'unverified_allowed':
                 driver['allow_unverified'] = True
                 driver['tolerance'] = []   # TC1F declares no read-back masks
+            if name == 'compat_convert':
+                driver['allow_unverified'] = True
+            if name in ('compat_as_is', 'compat_convert'):
+                driver['compatibility'] = {'image_model': 'TC1E' if name == 'compat_as_is' else 'TC1F',
+                                           'radio_model': 'TC1A',
+                                           'outcome': 'write-as-is' if name == 'compat_as_is' else 'convert',
+                                           'conversion': None if name == 'compat_as_is' else 'image_scaled'}
+                driver['written'] = 'edit' if name == 'compat_as_is' else 'converted'
             if name == 'identify':
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':

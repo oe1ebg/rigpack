@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
-    ApprovedImage, BlockPlan, GatePath, GeneratedValues, Identity, Millis, ProtoError, RateSearch,
-    ReadMode, TransportSettings, VendorRequest,
+    ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
+    ProtoError, RateSearch, ReadMode, TransportSettings, VendorRequest,
 };
 use serde_json::Value;
 
@@ -19,9 +19,9 @@ use super::live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
 use super::live_declared;
 use super::readback;
 use super::rules::{
-    backup_files, block_plan_of, check_access, check_backup, check_backup_variants, check_id,
-    check_keys, check_link_opt_in, check_minimum, check_model, check_size, check_write_allowance,
-    compare_live, declared_rates, drift_of, gate_requests, identity_of, image_of, live_record,
+    backup_files, block_plan_of, check_access, check_backup, check_compat, check_id, check_keys,
+    check_link_opt_in, check_minimum, check_model, check_size, check_write_allowance, compare_live,
+    compat_image, declared_rates, drift_of, gate_requests, identity_of, image_of, live_record,
     live_sessions, missing, missing_access, overlay, packet_size, plan, plan_drift, protocol_of,
     read_rule, saved_backup, values_of, BackupFiles, ReadRule, SavedBackup, DRIFT_CHECK,
 };
@@ -527,6 +527,7 @@ pub(crate) fn write_variant<'a>(
                         done(Ok(Report::DryRun(DryRunPlan {
                             variants: (pack.variants)().variants_of(&planned.identity.model),
                             variant_confirmed,
+                            compatibility: (pack.compat)().planned_for(&planned.identity.model),
                             model_status,
                             allow_unverified: options.allow_unverified,
                             sessions: plan_drift(
@@ -588,9 +589,11 @@ struct Live {
 }
 
 impl Live {
-    /// Steps 4 to 7: the backup read, checked, saved, and the image approved. After the identity checks of step 5 the
-    /// model access of P43 decides on the radio's model and the image's, with this write's explicit flag, before the
-    /// backup is saved, before the drift check and before any write-path gate or the write factory.
+    /// Steps 4 to 7: the backup read, checked, saved, and the image approved. After the identity checks of step 5 (with
+    /// the model decision of P45) the model access of P43 decides on the radio's model and the image's, with this
+    /// write's explicit flag; then a write-as-is pair takes the radio's model string and a convert pair runs its rule
+    /// over the backup. All of it comes before the backup is saved, before the drift check and before any write-path
+    /// gate or the write factory. The image that comes out is the one the policy approves.
     fn write<'a>(self, identity: Identity, image: Vec<u8>) -> BoxFlow<'a, Report> {
         let pack = self.pack;
         let confirmed = self.variant_confirmed;
@@ -599,27 +602,25 @@ impl Live {
         open(self.receive)
             .then(move |()| full_read(pack, pack.read, id, "backup"))
             .then(move |backup| {
-                let radio = (pack.identity)(&backup);
-                let radio_model = radio.as_ref().map(|r| r.model.clone());
-                let checked = check_backup_variants(
+                let checked = check_compat(
+                    &(pack.compat)(),
                     &(pack.variants)(),
                     confirmed,
                     (pack.minimum)(),
-                    &identity,
-                    radio,
-                    backup.len(),
+                    (&identity, &image),
+                    ((pack.identity)(&backup), &backup),
                 )
-                .and_then(|()| {
+                .and_then(|(radio, decision)| {
                     // the backup identity is known here: the radio's model, then the image's
-                    radio_model
-                        .iter()
-                        .chain([&identity.model])
-                        .try_for_each(|m| check_access(&pack, m, AccessPath::Write, flag))
+                    [&radio.model, &identity.model]
+                        .into_iter()
+                        .try_for_each(|m| check_access(&pack, m, AccessPath::Write, flag))?;
+                    compat_image(&pack, &decision, &identity, radio, image, &backup)
                 });
-                and(checked, move |()| {
-                    save(&self.dir, pack.id, &identity, &backup).then(move |saved| {
+                and(checked, move |(run, image, compatibility)| {
+                    save(&self.dir, pack.id, &run, &backup).then(move |saved| {
                         and((pack.approve)(&backup, image), move |approved| {
-                            self.approved(identity, saved, approved)
+                            self.approved(run, saved, approved, compatibility)
                         })
                     })
                 })
@@ -632,6 +633,7 @@ impl Live {
         identity: Identity,
         saved: SavedBackup,
         approved: ApprovedImage,
+        compatibility: CompatResult,
     ) -> BoxFlow<'a, Report> {
         let Live {
             pack,
@@ -656,6 +658,7 @@ impl Live {
                 backup,
                 sidecar,
                 sha256,
+                compatibility,
             })));
         }
         let expected = approved.image().to_vec();
@@ -691,6 +694,7 @@ impl Live {
                             blocks_written: blocks,
                             readback_tolerance,
                             generated,
+                            compatibility,
                         })))
                     })
                 })

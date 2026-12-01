@@ -631,6 +631,9 @@ mod fake_radio {
                 .with_model("TC1F")
                 .with_firmware("2.10")
                 .as_generation_2(),
+            // P45: the radio of the refused pair holds the model TC1F; the convert scenario runs on a generation 2 TC1A
+            "compat_refused" => basic.with_model("TC1F"),
+            "compat_convert" => basic.with_firmware("2.10").as_generation_2(),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
             "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
             "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
@@ -758,7 +761,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 23);
+        assert_eq!(all.len(), 26);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

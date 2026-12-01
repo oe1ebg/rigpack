@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.22",
+ "schema_version": "0.3.25",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1566,6 +1566,38 @@
    "capture"
   ],
   "doc": "Made up. A radio that identifies as TC1B is asked TCVAR?; the error reply TCVAR ERR 7 means it is the sub-model TC1C, the normal answer TCVAR OK keeps TC1B."
+ },
+ "model_compatibility": {
+  "positions": [
+   {
+    "offset": 4,
+    "size": 4,
+    "doc": "Made up. The model code of the image header."
+   }
+  ],
+  "pairs": [
+   {
+    "image": "TC1E",
+    "radio": "TC1A",
+    "outcome": "write_as_is",
+    "doc": "Made up. An image of the secret-view model TC1E is written to a TC1A as it is; the radio keeps its own model code. Both are in layout a."
+   },
+   {
+    "image": "TC1F",
+    "radio": "TC1A",
+    "outcome": "convert",
+    "conversion": "image_scaled",
+    "params": {
+     "offset_scale": 1
+    },
+    "doc": "Made up. An image of the restart model TC1F is converted by the rule image_scaled (offset_scale 1) over the radio's backup. Both are in layout a."
+   }
+  ],
+  "doc": "Made up. Two directed model pairs of layout a; every other pair stays refused.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
  },
  "variant_set": {
   "fields": [

@@ -199,6 +199,34 @@ pub enum DriverError {
         /// The model of the image.
         image: String,
     },
+    /// An image's text at a model-string position the pack declares (schema 0.3.25, P45) differs from that image's
+    /// identity model. `side` is `image` or `radio` (the radio's backup). The run ends before any write-path frame.
+    #[error("model-string-mismatch: the {side} has the text {text:?} at offset {offset} (size {size}), but its model is {model}")]
+    ModelStringMismatch {
+        /// Whose image disagrees: `image` or `radio`.
+        side: &'static str,
+        /// The model of that image's identity.
+        model: String,
+        /// The offset of the declared position.
+        offset: usize,
+        /// The size of the declared position.
+        size: usize,
+        /// The text found there (lossy, trailing NUL and space bytes trimmed).
+        text: String,
+    },
+    /// The declared conversion of a model pair (schema 0.3.25, P45) failed, or its result does not identify as the
+    /// radio's identity or does not carry the radio's model string. The run ends before any write-path frame.
+    #[error("model-conversion-failed: the conversion {conversion} from model {image} to model {radio} failed: {reason}")]
+    ModelConversionFailed {
+        /// The model of the radio.
+        radio: String,
+        /// The model of the image.
+        image: String,
+        /// The key of the conversion rule.
+        conversion: String,
+        /// Why it failed.
+        reason: String,
+    },
     /// The radio's model and the image's model form a pair the pack declares as variants of each other (schema
     /// 0.3.12, P34, ADR 0027), and the operator did not confirm that difference for this write.
     #[error("variant-confirmation-required: the radio holds model {radio}, the image is for model {image}; the models differ only in {}, and this write needs the explicit variant confirmation", fields.join(", "))]
@@ -582,6 +610,8 @@ impl DriverError {
             DriverError::MachineFailed { .. } => "machine-failed",
             DriverError::GateRefused { .. } => "gate-refused",
             DriverError::ModelMismatch { .. } => "model-mismatch",
+            DriverError::ModelStringMismatch { .. } => "model-string-mismatch",
+            DriverError::ModelConversionFailed { .. } => "model-conversion-failed",
             DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
             DriverError::ModelAccessRefused { code, .. } => code,
             DriverError::DriftDetected { .. } => "drift-detected",

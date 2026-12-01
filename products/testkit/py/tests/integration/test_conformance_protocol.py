@@ -28,7 +28,7 @@ NO_IMAGE = {"identify"}
 SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GROWN]
 # the unverified-model scenarios are of generation 2: a read knows the model, not the firmware, so it sends the
 # generation 1 ident request; the write tests above run them (the write takes the generation from the image firmware)
-GEN2_WRITES = {"unverified_refused", "unverified_allowed"}
+GEN2_WRITES = {"unverified_refused", "unverified_allowed", "compat_convert"}
 READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GEN2_WRITES and first_session(*c)["image"]]
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
@@ -74,6 +74,11 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
         assert result["kind"] == ("unchanged" if expect == "unchanged" else "written")
         validate("machine_results.schema.json#/$defs/report", result)
         assert opens >= 1 and sent
+        # P45: how the model difference was settled; the scenario records the pairs it runs
+        if "compatibility" in meta:
+            assert result["compatibility"] == meta["compatibility"]
+        else:
+            assert result["compatibility"]["outcome"] == "same-model"
         # P32: a written report lists every declared entry; the scenario records the counts it ends with
         if expect == "ok" and "tolerance" in meta:
             assert result["readback_tolerance"] == meta["tolerance"]
@@ -271,3 +276,46 @@ def test_a_dry_run_write_of_an_unverified_model_reports_the_status_and_the_flag(
         validate("machine_results.schema.json#/$defs/dry_run", plan)
         assert (opens, sent) == (0, [])
         assert any("allow-unverified" in m for m in plan["missing"]) is (not flag)
+
+
+# ---- the model compatibility pairs (schema 0.3.25, P45): the scenarios compat_refused, compat_as_is, compat_convert
+
+
+def compat_args(tmp_path, scenario, **extra):
+    meta = first_session("toyclone", scenario)
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    args = dict(live=True, backup_dir=str(backup), port="fake-port", **feed("toyclone", scenario), **extra)
+    return CORPUS / meta["image"], args, backup
+
+
+def test_an_undeclared_pair_raises_model_mismatch_naming_both_models_and_saves_no_backup(tmp_path):
+    image, args, backup = compat_args(tmp_path, "compat_refused")
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), **args)
+    assert e.value.code == "model-mismatch" and e.value.exit_code == 4
+    assert "TC1A" in str(e.value) and "TC1F" in str(e.value)
+    assert e.value.opens == 1 and not list(backup.iterdir())
+    assert all(p == "read" for p, _ in e.value.sent)
+
+
+def test_a_convert_pair_writes_and_the_report_and_the_dry_run_name_the_rule(tmp_path):
+    image, args, backup = compat_args(tmp_path, "compat_convert", allow_unverified=True)
+    result, opens, sent = fake.write(str(image), **args)
+    assert result["kind"] == "written"
+    assert result["compatibility"] == {"image_model": "TC1F", "radio_model": "TC1A", "outcome": "convert",
+                                       "conversion": "image_scaled"}
+    validate("machine_results.schema.json#/$defs/report", result)
+    assert "write" in [p for p, _ in sent] and list(backup.iterdir())
+    plan, opens, sent = fake.write(str(image), port="fake-port", allow_unverified=True,
+                                   **feed("toyclone", "compat_convert"))
+    assert plan["kind"] == "dry-run" and opens == 0 and not sent
+    assert plan["compatibility"] == [{"radio": "TC1A", "outcome": "convert", "conversion": "image_scaled"}]
+    validate("machine_results.schema.json#/$defs/dry_run", plan)
+
+
+def test_a_write_as_is_pair_reports_write_as_is(tmp_path):
+    image, args, _ = compat_args(tmp_path, "compat_as_is")
+    result, _, _ = fake.write(str(image), **args)
+    assert result["compatibility"] == {"image_model": "TC1E", "radio_model": "TC1A", "outcome": "write-as-is",
+                                       "conversion": None}

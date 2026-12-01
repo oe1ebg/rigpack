@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use rigpack_proto::{GeneratedEntry, Identity, Tolerance};
+use rigpack_proto::{CompatResult, GeneratedEntry, Identity, PlannedCompat, Tolerance};
 use serde_json::{json, Value};
 
 use crate::driver::{
@@ -55,6 +55,32 @@ fn variants(p: &DryRunPlan) -> Value {
     )
 }
 
+/// The JSON of the declared pairs of the image's model (schema 0.1.13, P45): each radio model with its outcome and
+/// conversion key (null for write as is).
+fn planned_compat(list: &[PlannedCompat]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|c| {
+                json!({
+                    "radio": c.radio,
+                    "outcome": c.kind.name(),
+                    "conversion": c.conversion,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The JSON of how a write settled the model difference (schema 0.1.13, P45).
+pub fn compatibility_json(c: &CompatResult) -> Value {
+    json!({
+        "image_model": c.image_model,
+        "radio_model": c.radio_model,
+        "outcome": c.kind.name(),
+        "conversion": c.conversion,
+    })
+}
+
 fn dry_run(p: &DryRunPlan) -> Value {
     json!({
         "kind": "dry-run",
@@ -67,6 +93,7 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "variant_confirmed": p.variant_confirmed,
         "model_status": p.model_status,
         "allow_unverified": p.allow_unverified,
+        "compatibility": planned_compat(&p.compatibility),
     })
 }
 
@@ -117,6 +144,7 @@ fn written(w: &Written) -> Value {
         "blocks_written": w.blocks_written,
         "readback_tolerance": tolerance_json(&w.readback_tolerance),
         "generated": generated_json(&w.generated),
+        "compatibility": compatibility_json(&w.compatibility),
     })
 }
 
@@ -127,6 +155,7 @@ fn unchanged(u: &Unchanged) -> Value {
         "backup": path(&u.backup),
         "sidecar": path(&u.sidecar),
         "sha256": u.sha256,
+        "compatibility": compatibility_json(&u.compatibility),
     })
 }
 
@@ -495,6 +524,8 @@ pub fn exit_of_code(code: &str) -> u8 {
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
+        | "model-string-mismatch"
+        | "model-conversion-failed"
         | "variant-confirmation-required"
         | "model-unverified"
         | "model-unknown"
@@ -527,6 +558,8 @@ mod exit_tests {
         for c in [
             "gate-refused",
             "model-mismatch",
+            "model-string-mismatch",
+            "model-conversion-failed",
             "variant-confirmation-required",
             "model-unverified",
             "model-unknown",

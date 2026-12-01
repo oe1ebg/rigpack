@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 5
+PLANNED_COUNT = 4
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -446,7 +446,9 @@ def test_adr_0027_names_three_options_and_quotes_invariant_6():
                            'fields that the compiled-in pack declares and the operator confirmed that difference '
                            'explicitly for this write. ')
     for word in ('verification status', 'approval (c)', 'model-unverified', 'model-unknown', 'model-write-not-allowed',
-                 'model-read-not-allowed', '--allow-unverified', 'explicit', 'per write', 'No gate is widened'):
+                 'model-read-not-allowed', '--allow-unverified', 'explicit', 'per write', 'No gate is widened',
+                 'approval (e)', '2026-11-30', 'model_compatibility', 'write_as_is', 'model-conversion-failed',
+                 'model-string-mismatch', 'widened', 'compile-time pack data'):
         assert word in inv6, word
     for code in ('model-mismatch', 'firmware-mismatch', 'size-mismatch', 'backup-unknown'):
         assert code in adr, code
@@ -687,7 +689,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P46', 'P47', 'P50', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P45', 'P46', 'P47', 'P50', 'P51']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():
@@ -796,3 +798,16 @@ def test_safety_states_the_padded_request_rule_of_invariant_1():
         assert sentence in inv1, sentence
     inv10 = norm(next(line for line in read('docs/SAFETY.md').splitlines() if line.startswith('10. **Differential')))
     assert 'the corpus holds padded cases of the padded request form' in inv10
+
+
+def test_capability_row_p45_is_covered_and_names_tests_in_both_tiers():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P45 |'))
+    assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('tests::compat', 'write_policy', 'compat.rs', 'compat_refused', 'compat_as_is', 'compat_convert',
+                 'a_rule_runs_by_its_key', 'conformance/toyclone/driver/compat_convert/'):
+        assert name in row, name
+    for rel in ('crates/rigpack-io/tests/integration/compat.rs', 'crates/rigpack-proto/src/tests/compat.rs'):
+        assert (ROOT / rel).is_file(), rel
+    safety = read('docs/SAFETY.md')
+    inv6 = next(line for line in safety.splitlines() if line.startswith('6. '))
+    assert 'approval (e)' in inv6 and '2026-11-30' in inv6

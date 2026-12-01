@@ -180,6 +180,24 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                     ),
                 );
             }
+            if !p.compatibility.is_empty() {
+                let list: Vec<String> = p
+                    .compatibility
+                    .iter()
+                    .map(|c| match &c.conversion {
+                        Some(k) => format!("{} ({}, {})", c.radio, c.kind.name(), k),
+                        None => format!("{} ({})", c.radio, c.kind.name()),
+                    })
+                    .collect();
+                line(
+                    call.out,
+                    &format!(
+                        "  model {} is compatible with radio models: {}",
+                        p.identity.model,
+                        list.join("; ")
+                    ),
+                );
+            }
             let missing: Vec<&str> = p
                 .missing
                 .iter()
@@ -199,6 +217,16 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                     w.identity.model,
                     w.blocks_written,
                     w.backup.display()
+                ),
+            );
+            // P45: how the model difference was settled
+            line(
+                call.out,
+                &format!(
+                    "  model compatibility: {} (image {}, radio {})",
+                    w.compatibility.kind.name(),
+                    w.compatibility.image_model,
+                    w.compatibility.radio_model
                 ),
             );
             // P32: every declared mask and commit-rewritten range of the pack, with its count (0 included)
