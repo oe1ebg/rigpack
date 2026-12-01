@@ -581,6 +581,7 @@ mod tests {
             "model_status": "verified",
             "allow_unverified": false,
             "compatibility": [],
+            "preserve": {"kind": null, "sets": [], "kind_parts": null},
             "plan_token": "abc",
             "token_valid_seconds": 300,
             "file_sha256": "1".repeat(64),
