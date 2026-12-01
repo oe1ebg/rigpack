@@ -52,8 +52,12 @@ fn run(name: &str) -> Run {
         .map(|(_, d)| Transcript::from_json(d).unwrap())
         .collect();
     let mut opener = FakeOpener::new(transcripts);
-    let dir =
-        std::env::temp_dir().join(format!("rigpack-preserve-it-{}-{name}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-preserve-it-{}-{seq}-{name}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let driver = Driver::<TcGate>::new(DriverOptions {
