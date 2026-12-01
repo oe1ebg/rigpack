@@ -549,7 +549,21 @@
               "doc": {
                 "type": "string"
               }
-            }
+            },
+            "anyOf": [
+              {
+                "properties": {
+                  "outcome": {
+                    "const": "write_as_is"
+                  }
+                }
+              },
+              {
+                "required": [
+                  "conversion"
+                ]
+              }
+            ]
           }
         },
         "doc": {
