@@ -240,6 +240,18 @@ pub fn generated_json(list: &[GeneratedEntry]) -> Value {
     )
 }
 
+/// The JSON of the stored payload and plan of a written or unchanged report (schema 0.1.16, P49): the two files and
+/// their SHA-256, the payload's size. Never the bytes.
+pub fn stored_payload_json(s: &crate::driver::StoredPayload) -> Value {
+    json!({
+        "payload": path(&s.payload),
+        "sha256": s.sha256,
+        "size": s.size,
+        "plan": path(&s.plan),
+        "plan_sha256": s.plan_sha256,
+    })
+}
+
 fn written(w: &Written) -> Value {
     json!({
         "kind": "written",
@@ -254,6 +266,7 @@ fn written(w: &Written) -> Value {
         "compatibility": compatibility_json(&w.compatibility),
         "preserve": preserve_json(&w.preserve),
         "secret_guard": secret_guard_json(&w.secret_guard),
+        "stored_payload": stored_payload_json(&w.stored_payload),
     })
 }
 
@@ -266,6 +279,7 @@ fn unchanged(u: &Unchanged) -> Value {
         "sha256": u.sha256,
         "compatibility": compatibility_json(&u.compatibility),
         "preserve": preserve_json(&u.preserve),
+        "stored_payload": stored_payload_json(&u.stored_payload),
     })
 }
 

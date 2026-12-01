@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 2
+PLANNED_COUNT = 1
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -161,7 +161,7 @@ def test_capability_shape_check_catches_damage():
         cells[3] = 'R99'
         copy[f3] = ' | '.join(cells)
 
-    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P49 |'))
+    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
     p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
 
     def planned_to_covered(copy):
@@ -689,7 +689,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P44', 'P45', 'P46', 'P47', 'P48', 'P50', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P44', 'P45', 'P46', 'P47', 'P48', 'P49', 'P50', 'P51']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():
@@ -837,4 +837,17 @@ def test_capability_row_p48_is_covered_and_names_tests_in_both_tiers_and_safety_
     for text in ('### Secret guard (ADR 0033 WP18, P48)', '`secret-differs` (exit code 4)', 'never a byte value',
                  'It is off by default and never remembered', 'never a gate, an allowlist, a write set, the image policy',
                  'The restore run has no such option and does not run the guard'):
+        assert norm(text) in safety, text
+
+
+def test_capability_row_p49_is_covered_and_names_tests_in_both_tiers_and_safety_names_the_stored_payload():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P49 |'))
+    assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('driver::payload_tests', 'payload::the_stored_payload_equals_the_image', 'payload_stored',
+                 'payload_second', 'driver.rs', 'core.rs'):
+        assert name in row, name
+    safety = norm(read('docs/SAFETY.md'))
+    for text in ('### Stored payload and plan (ADR 0033 WP19, P49)', '`payload-exists-different`', '`payload-io`',
+                 'is never overwritten', 'A dry run stores nothing', 'before any write-path frame',
+                 'carry a required `stored_payload` record'):
         assert norm(text) in safety, text

@@ -226,6 +226,8 @@ describe('a failed store ends the write before any write-path send', () => {
   for (const [reason, code] of [
     ['different', 'backup-exists-different'],
     ['io', 'backup-io'],
+    ['different', 'payload-exists-different'],
+    ['io', 'payload-io'],
   ] as const) {
     it(`${reason} gives ${code}`, async () => {
       const target = new MemoryTarget();

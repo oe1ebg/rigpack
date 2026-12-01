@@ -223,7 +223,7 @@ fn a_write_as_is_pair_writes_the_users_image_with_the_radios_model_string() {
     );
     assert_eq!(r.bench.radio.borrow().image(), want.as_slice());
     assert!(r.bench.write_frames() > 0);
-    assert_eq!(r.saved, 2);
+    assert_eq!(r.saved, 4, "backup, sidecar, payload and plan");
 }
 
 #[test]

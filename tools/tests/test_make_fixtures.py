@@ -1,4 +1,5 @@
 """Unit tier for tools/make_fixtures.py (data-free: the fixtures are made up and generated in memory)."""
+import hashlib
 import json
 import pathlib
 import struct
@@ -476,6 +477,8 @@ DRIVER_EXPECT = {
     'compat_convert': ('ok', ['backup', 'write', 'read-back']),
     'secret_refused': ('secret-differs', ['backup']),
     'secret_allowed': ('ok', ['backup', 'write', 'read-back']),
+    'payload_stored': ('ok', ['backup', 'write', 'read-back']),
+    'payload_second': ('ok', ['backup', 'write', 'read-back']),
 }
 
 
@@ -752,7 +755,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 73
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 79
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
@@ -1535,3 +1538,22 @@ def test_the_secret_scenarios_hold_a_radio_that_differs_in_the_secret_range_and_
     for scenario, sessions in docs.items():
         if not scenario.startswith('secret_'):
             assert all('allow_secret_change' not in d['driver'] for _, d in sessions), scenario
+
+
+def test_the_payload_scenarios_pin_the_expected_payload_and_the_write_before(files):
+    docs = driver_docs(files)
+    want = {'payload_stored': 'image_a_edit', 'payload_second': 'image_a_basic'}
+    shas = {}
+    for scenario, image in want.items():
+        raw = (mf.ROOT / 'conformance' / 'toyclone' / 'files' / ('%s.tcimg' % image)).read_bytes()
+        for _, d in docs[scenario]:
+            assert d['driver']['image'] == 'toyclone/files/%s.tcimg' % image
+            assert d['driver']['payload_sha256'] == hashlib.sha256(raw).hexdigest()
+            assert d['driver']['expect'] == 'ok'
+        shas[scenario] = docs[scenario][0][1]['driver']['payload_sha256']
+    assert shas['payload_stored'] != shas['payload_second']
+    assert all('follows' not in d['driver'] for _, d in docs['payload_stored'])
+    assert all(d['driver']['follows'] == 'payload_stored' for _, d in docs['payload_second'])
+    for scenario, sessions in docs.items():
+        if not scenario.startswith('payload_'):
+            assert all('payload_sha256' not in d['driver'] for _, d in sessions), scenario

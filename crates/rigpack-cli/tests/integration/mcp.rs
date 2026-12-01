@@ -982,6 +982,11 @@ fn write_session(pack: &str, rig: &Rig, backup: &Dir) -> Ended<()> {
         let done = c.ok("radio_write", json!({"token": token}));
         assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
         assert_eq!(done["kind"], "written");
+        // P49: the exact payload and the plan are stored next to the backup and named in the result
+        let stored = &done["stored_payload"];
+        let payload = std::fs::read(stored["payload"].as_str().unwrap()).unwrap();
+        assert_eq!(stored["sha256"], sha(&payload));
+        assert!(std::path::Path::new(stored["plan"].as_str().unwrap()).starts_with(&dir));
         let opened = c.opened();
         assert!(opened > 0);
         assert!(
@@ -1168,6 +1173,39 @@ fn mcp_write_with(
     assert_eq!(e.code, 0, "{}", e.err);
     let r = out.lock().unwrap().take().unwrap();
     r
+}
+
+#[test]
+fn a_planted_different_payload_file_is_a_tool_error_with_its_code_and_no_write_frame() {
+    let done = mcp_write_of("toyclone", "payload_stored", "mcp-payload-probe").unwrap();
+    assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+    let name = std::path::Path::new(done["stored_payload"]["payload"].as_str().unwrap())
+        .file_name()
+        .unwrap()
+        .to_owned();
+    let backup = Dir::new("mcp-payload-planted");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let planted = backup.0.join("bk").join(name);
+    std::fs::write(&planted, b"other").unwrap();
+    let b = backup.path("bk");
+    let sessions: Vec<_> = scenario("toyclone", "payload_stored")
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    let rig = Rig::new(sessions, vec![]);
+    let image = image_of("toyclone", "payload_stored");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let plan = c.ok(
+            "radio_write_plan",
+            json!({"file": image, "port": "/dev/fake"}),
+        );
+        let token = plan["plan_token"].as_str().unwrap().to_owned();
+        let t = c.err("radio_write", json!({"token": token}));
+        assert!(t.contains("payload-exists-different"), "{t}");
+        assert_eq!(c.opened(), 1);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(std::fs::read(&planted).unwrap(), b"other");
 }
 
 #[test]

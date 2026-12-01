@@ -542,14 +542,14 @@ fn matches_expect(s: &Scenario, run: &Run) -> bool {
 fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
     let all = scenarios();
     let count = |pack: &str| all.iter().filter(|s| s.pack == pack).count();
-    assert_eq!((count("toyclone"), count("toypacket")), (31, 15));
+    assert_eq!((count("toyclone"), count("toypacket")), (33, 15));
     let files = |pack: &str| -> usize {
         all.iter()
             .filter(|s| s.pack == pack)
             .map(|s| s.files.len())
             .sum()
     };
-    assert_eq!((files("toyclone"), files("toypacket")), (73, 36));
+    assert_eq!((files("toyclone"), files("toypacket")), (79, 36));
     // the manifest is the list: its driver files are exactly the ones the scenarios hold
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
@@ -562,7 +562,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 73 + 36);
+    assert_eq!(listed, 79 + 36);
 }
 
 #[test]
@@ -602,7 +602,7 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
             replayed.1 += 1;
         }
     }
-    assert_eq!(replayed, (31, 15), "a skipped scenario fails the test");
+    assert_eq!(replayed, (33, 15), "a skipped scenario fails the test");
 }
 
 #[test]

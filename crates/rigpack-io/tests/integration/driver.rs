@@ -100,6 +100,8 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "firmware_mismatch",
             "model_mismatch",
             "partial_read_back_mismatch",
+            "payload_second",
+            "payload_stored",
             "preserve_clone",
             "preserve_merge",
             "preserve_readback_mismatch",
@@ -242,8 +244,9 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                     e.to_string().contains(&format!("offset {at}")),
                     "{what}: {e}"
                 );
-                // the backup was stored, and no frame went out on the write path
-                assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "{what}");
+                // the backup, the payload and the plan were stored (P49: before the drift check), and no frame went out on
+                // the write path
+                assert_eq!(fs::read_dir(&dir).unwrap().count(), 4, "{what}");
             } else if expect == "readback-mismatch" {
                 let at = first["corrupt_at"].as_u64().unwrap() as usize;
                 let e = result.unwrap_err().to_string();

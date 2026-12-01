@@ -195,14 +195,15 @@ fn an_unverified_model_is_refused_after_the_backup_checks_without_the_flag_and_w
     let (r, b, saved) = write(&pack(unverified, true), "unverified-flag", true, true);
     assert!(matches!(r, Ok(Report::Written(_))), "{r:?}");
     assert!(b.write_frames() > 0);
-    assert_eq!(saved, 2);
+    // the backup and its sidecar, the payload and the plan (P49)
+    assert_eq!(saved, 4);
 }
 
 #[test]
 fn a_verified_model_is_written_without_the_flag() {
     let (r, _, saved) = write(&pack(verified, true), "verified", true, false);
     assert!(matches!(r, Ok(Report::Written(_))), "{r:?}");
-    assert_eq!(saved, 2);
+    assert_eq!(saved, 4);
 }
 
 #[test]

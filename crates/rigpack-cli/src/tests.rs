@@ -330,6 +330,8 @@ fn every_driver_error_code_has_its_exit_code() {
         "machine-failed",
         "backup-unknown",
         "backup-exists-different",
+        "payload-exists-different",
+        "payload-io",
         "backup-digest",
         "write-disconnected",
         "send-after-disconnect",

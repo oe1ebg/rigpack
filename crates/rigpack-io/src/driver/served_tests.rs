@@ -842,8 +842,8 @@ fn a_live_request_driven_write_saves_the_backup_first_and_reads_back_after() {
     let first_write = log.iter().position(|l| l.starts_with("write ")).unwrap();
     assert_eq!(
         log[first_write - 1],
-        "files 2",
-        "backup and sidecar on disk before the first write frame: {log:?}"
+        "files 4",
+        "backup, sidecar, payload and plan on disk before the first write frame: {log:?}"
     );
     let blocks: Vec<&String> = log.iter().filter(|l| *l == "write wr_block").collect();
     assert_eq!(blocks.len(), 3, "every request served, the repeat too");
