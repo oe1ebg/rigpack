@@ -665,6 +665,8 @@ mod fake_radio {
             "preserve_readback_mismatch" => FakeRadio::new(preserve_radio()).hold_after_write(
                 fs::read(root().join("preserve/inputs/preserve_user.tcimg")).unwrap(),
             ),
+            // P49: the second write puts the basic image back to the radio that holds the edited one
+            "payload_second" => FakeRadio::new(file("image_a_edit.tcimg")),
             "rate_search_found" => basic.with_line_rate(12500),
             "rate_search_none" => basic.with_line_rate(9600),
             "rate_change" => basic.with_line_rate(19200),
@@ -777,7 +779,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 31);
+        assert_eq!(all.len(), 33);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

@@ -108,7 +108,8 @@ fn with_the_flag_the_write_goes_ahead_and_the_report_names_the_view_that_differe
     let report = result.unwrap();
     assert!(matches!(report, Report::Written(_)), "{report:?}");
     assert!(write_frames > 0);
-    assert_eq!((opened, saved), (3, 2));
+    // the backup and its sidecar, the payload and the plan (P49)
+    assert_eq!((opened, saved), (3, 4));
     let (doc, _, _) = scenario("secret_allowed");
     let s = &doc["driver"]["secret"];
     let j = report_json(&report);

@@ -116,6 +116,81 @@ pub(crate) fn backup_files(
     })
 }
 
+/// What the plan of a live write records besides its payload (P49).
+pub(crate) struct PlanFacts<'r> {
+    pub(crate) identity: &'r Identity,
+    pub(crate) backup_sha256: &'r str,
+    pub(crate) kind: Option<WriteKind>,
+    pub(crate) all_blocks: bool,
+    /// The blocks the write session sends, in order; empty for an unchanged stop.
+    pub(crate) blocks: &'r [rigpack_proto::Block],
+    pub(crate) compatibility: &'r CompatResult,
+    pub(crate) preserve: &'r PreserveRecord,
+    pub(crate) secret_guard: &'r super::SecretGuardRecord,
+    pub(crate) generated: &'r [rigpack_proto::GeneratedEntry],
+}
+
+/// The two files of a payload store (P49), named and filled, in the order the core asks the pump to store them.
+pub(crate) struct PayloadFiles {
+    pub(crate) payload: PathBuf,
+    pub(crate) payload_bytes: Vec<u8>,
+    pub(crate) plan: PathBuf,
+    pub(crate) plan_bytes: Vec<u8>,
+    pub(crate) stored: super::StoredPayload,
+}
+
+/// The payload and plan files of a live write in `dir`, named with the pack id `pack_id`: the payload
+/// `<pack id>-payload-<sha256>.bin` holds `payload`, the exact image the write session is built with; the plan
+/// `<pack id>-plan-<sha256 of the plan>.json` is deterministic UTF-8 JSON with no time stamp and no folder (the
+/// payload is named by its file name only), so equal runs give equal plan files. Neither name ends in `.img`, and
+/// neither can equal a backup or sidecar name. The pack id was checked by the backup save before.
+pub(crate) fn payload_files(
+    dir: &Path,
+    pack_id: &str,
+    payload: &[u8],
+    facts: &PlanFacts<'_>,
+) -> PayloadFiles {
+    use crate::report::{compatibility_json, generated_json, preserve_json, secret_guard_json};
+    let sha256 = sha256_hex(payload);
+    let file = format!("{pack_id}-payload-{sha256}.bin");
+    let doc = json!({
+        "kind": "write-plan",
+        "pack": pack_id,
+        "identity": {
+            "model": facts.identity.model,
+            "firmware": facts.identity.firmware,
+            "size": facts.identity.size,
+        },
+        "payload": {"file": file, "size": payload.len(), "sha256": sha256},
+        "backup_sha256": facts.backup_sha256,
+        "write_kind": facts.kind.map(WriteKind::name),
+        "all_blocks": facts.all_blocks,
+        "blocks": facts.blocks.iter().map(|b| json!({"offset": b.address, "size": b.length})).collect::<Vec<_>>(),
+        "compatibility": compatibility_json(facts.compatibility),
+        "preserve": preserve_json(facts.preserve),
+        "secret_guard": secret_guard_json(facts.secret_guard),
+        "generated": generated_json(facts.generated),
+        "rigpack_version": env!("CARGO_PKG_VERSION"),
+    });
+    let plan_bytes = format!("{doc:#}\n").into_bytes();
+    let plan_sha256 = sha256_hex(&plan_bytes);
+    let payload_path = dir.join(file);
+    let plan = dir.join(format!("{pack_id}-plan-{plan_sha256}.json"));
+    PayloadFiles {
+        stored: super::StoredPayload {
+            payload: payload_path.clone(),
+            sha256,
+            size: payload.len(),
+            plan: plan.clone(),
+            plan_sha256,
+        },
+        payload: payload_path,
+        payload_bytes: payload.to_vec(),
+        plan,
+        plan_bytes,
+    }
+}
+
 /// The files of a diagnostic blob (P40) of `region`, read from a radio of `identity`, in `dir`, named with the pack
 /// id `pack_id`: `<pack id>-diagnostic-<region>-<sha256>.bin` and its JSON sidecar of the same stem (kind, pack,
 /// model, firmware, region, size, sha256, rigpack version). The name never has the form of an image backup.

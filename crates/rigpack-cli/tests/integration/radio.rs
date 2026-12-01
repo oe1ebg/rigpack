@@ -856,6 +856,8 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         "preserve_readback_mismatch",
         "secret_refused",
         "secret_allowed",
+        "payload_stored",
+        "payload_second",
     ] {
         let sessions = scenario("toyclone", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -2109,4 +2111,93 @@ fn a_preserve_scenario_names_its_set_and_parts_in_text_and_a_dry_run_lists_the_d
         assert_eq!(j["preserve"]["kind_parts"].is_object(), clone, "{name}");
         assert_eq!(rig.opens(), 0);
     }
+}
+
+// --- the stored payload and plan (schema 0.1.16, P49) -------------------------------------------------------------
+
+fn payload_write(name: &str, bk_name: &str, d: &Dir, extra: &[&str]) -> (Out, Rig) {
+    let sessions = scenario("toyclone", name);
+    let rig = Rig::new(sessions.into_iter().map(|(_, t)| t).collect(), vec![]);
+    std::fs::create_dir_all(d.0.join(bk_name)).unwrap();
+    let bk = d.path(bk_name);
+    let image = image_of("toyclone", name);
+    let mut args = vec![
+        "write",
+        "--json",
+        "--port",
+        "p",
+        "--live",
+        "--backup-dir",
+        &bk,
+    ];
+    args.extend(extra);
+    args.push(&image);
+    let o = rig.run(&args);
+    (o, rig)
+}
+
+fn sha_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[test]
+fn a_live_write_prints_the_stored_payload_and_plan_and_the_text_names_them() {
+    let d = Dir::new("payload-cli");
+    let (o, _) = payload_write("payload_stored", "bk", &d, &[]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("report", &j);
+    let s = &j["stored_payload"];
+    let payload = std::fs::read(s["payload"].as_str().unwrap()).unwrap();
+    assert_eq!(s["sha256"], sha_hex(&payload));
+    assert_eq!(s["size"], payload.len());
+    let plan = std::fs::read(s["plan"].as_str().unwrap()).unwrap();
+    assert_eq!(s["plan_sha256"], sha_hex(&plan));
+    // the text form names both files
+    let d2 = Dir::new("payload-cli-text");
+    std::fs::create_dir(d2.0.join("bk")).unwrap();
+    let sessions = scenario("toyclone", "payload_stored");
+    let rig = Rig::new(sessions.into_iter().map(|(_, t)| t).collect(), vec![]);
+    let (bk, image) = (d2.path("bk"), image_of("toyclone", "payload_stored"));
+    let o = rig.run(&[
+        "write",
+        "--port",
+        "p",
+        "--live",
+        "--backup-dir",
+        &bk,
+        &image,
+    ]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    assert!(
+        o.out.contains("stored payload") && o.out.contains("plan "),
+        "{}",
+        o.out
+    );
+}
+
+#[test]
+fn a_planted_different_payload_file_ends_with_payload_exists_different_and_no_write_frame() {
+    let probe = Dir::new("payload-cli-probe");
+    let (o, _) = payload_write("payload_stored", "bk", &probe, &[]);
+    let name = std::path::Path::new(one_json(&o)["stored_payload"]["payload"].as_str().unwrap())
+        .file_name()
+        .unwrap()
+        .to_owned();
+    let d = Dir::new("payload-cli-planted");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let planted = d.0.join("bk").join(name);
+    std::fs::write(&planted, b"other").unwrap();
+    let (o, rig) = payload_write("payload_stored", "bk", &d, &[]);
+    assert_eq!(o.code, 1, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("driver_error", &j);
+    assert_eq!(j["code"], "payload-exists-different");
+    assert_eq!(std::fs::read(&planted).unwrap(), b"other");
+    assert_eq!(rig.opens(), 1);
+    assert!(rig.sent().iter().all(|f| f.0 == GatePath::Read));
 }

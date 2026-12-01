@@ -1,6 +1,7 @@
 // The JS write function and the pump over the test module's fake radios and the driver conformance scenarios (SPEC R16,
 // R10, G3; ADR 0028 step 3). The scenarios come from the conformance helpers; every path is built from a directory the tests
 // create under the platform's temp folder.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -110,7 +111,7 @@ const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert', 'preserve_merge', 'preserve_clone', 'preserve_readback_mismatch', 'secret_refused', 'secret_allowed']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert', 'preserve_merge', 'preserve_clone', 'preserve_readback_mismatch', 'secret_refused', 'secret_allowed', 'payload_stored', 'payload_second']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -198,8 +199,15 @@ describe('a live write over the fake radios, scenario by scenario', () => {
         expect((result as unknown as { readback_tolerance?: unknown }).readback_tolerance).toEqual(tolerance);
       }
       if (want === 'ok') {
-        // the backup and its sidecar were stored before the first write-path frame
-        expect(t.filesAtFirstWrite).toHaveLength(2);
+        // the backup and its sidecar, the payload and the plan (P49) were stored before the first write-path frame
+        expect(t.filesAtFirstWrite).toHaveLength(4);
+        const stored = (result as unknown as { stored_payload: { payload: string; sha256: string; size: number; plan: string; plan_sha256: string } }).stored_payload;
+        const payload = readFileSync(stored.payload);
+        expect(createHash('sha256').update(payload).digest('hex')).toBe(stored.sha256);
+        expect(payload.length).toBe(stored.size);
+        expect(createHash('sha256').update(readFileSync(stored.plan)).digest('hex')).toBe(stored.plan_sha256);
+        const expected = (meta as { payload_sha256?: string }).payload_sha256;
+        if (expected !== undefined) expect(stored.sha256).toBe(expected);
         expect(pathsOf(t)).toContain('write');
       } else {
         expect(pathsOf(t)).not.toContain('write');

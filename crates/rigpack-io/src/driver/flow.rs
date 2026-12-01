@@ -22,15 +22,15 @@ use super::rules::{
     backup_files, block_plan_of, check_access, check_backup, check_compat, check_id, check_keys,
     check_link_opt_in, check_minimum, check_model, check_size, check_write_allowance, compare_live,
     compat_image, declared_rates, drift_of, gate_requests, identity_of, image_of, live_record,
-    live_sessions, missing, missing_access, overlay, packet_size, plan, plan_drift, preserve_image,
-    protocol_of, read_rule, saved_backup, values_of, write_kind, BackupFiles, ReadRule,
-    SavedBackup, DRIFT_CHECK,
+    live_sessions, missing, missing_access, overlay, packet_size, payload_files, plan, plan_drift,
+    preserve_image, protocol_of, read_rule, saved_backup, values_of, write_kind, BackupFiles,
+    PayloadFiles, PlanFacts, ReadRule, SavedBackup, DRIFT_CHECK,
 };
 use super::served::{ServedCheck, Serving};
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
     DriverOptions, DryRunPlan, PackFns, PlannedSecretView, RateFound, ReadImage, Report,
-    SecretGuardRecord, SessionEnd, SessionPath, Unchanged, Written,
+    SecretGuardRecord, SessionEnd, SessionPath, StoredPayload, Unchanged, Written,
 };
 use crate::error::DriverError;
 use crate::transport::Control;
@@ -184,6 +184,37 @@ pub(super) fn store<'a>(path: PathBuf, bytes: Vec<u8>) -> BoxFlow<'a, ()> {
         })),
         event => Err(event),
     })
+}
+
+/// Store a payload or plan file (P49) under the store rules: a different existing file is `payload-exists-different`,
+/// a write or flush failure `payload-io`.
+fn store_payload<'a>(path: PathBuf, bytes: Vec<u8>) -> BoxFlow<'a, ()> {
+    let named = path.clone();
+    ask(Step::Store { path, bytes }, move |event| match event {
+        Event::Stored => Ok(Ok(())),
+        Event::StoreFailed(StoreFailure::Different) => {
+            Ok(Err(DriverError::PayloadExistsDifferent { path: named }))
+        }
+        Event::StoreFailed(StoreFailure::Io(source)) => Ok(Err(DriverError::PayloadIo {
+            path: named,
+            source,
+        })),
+        event => Err(event),
+    })
+}
+
+/// Store the payload, then the plan (P49): both answered as stored before the run goes on.
+fn store_files<'a>(files: PayloadFiles) -> BoxFlow<'a, StoredPayload> {
+    let PayloadFiles {
+        payload,
+        payload_bytes,
+        plan,
+        plan_bytes,
+        stored,
+    } = files;
+    store_payload(payload, payload_bytes)
+        .then(move |()| store_payload(plan, plan_bytes))
+        .then(move |()| done(Ok(stored)))
 }
 
 /// The link's vendor requests of a control.
@@ -698,7 +729,9 @@ impl Live {
             })
     }
 
-    /// Steps 7 to 10: the unchanged stop, or the write, the reconnect, the read-back and the compare.
+    /// Steps 7 to 10: the payload store (P49), then the unchanged stop, or the drift check, the write, the reconnect,
+    /// the read-back and the compare. The payload is the approved image after the all-blocks choice, the very bytes the
+    /// write session is built with; it and the plan are stored in the backup's folder before any further line opens.
     fn approved<'a>(
         self,
         identity: Identity,
@@ -709,32 +742,83 @@ impl Live {
         let Live {
             pack,
             options,
+            dir,
             block_plan,
             receive,
             decls,
             before,
+            kind,
             ..
         } = self;
         let approved = match options.all_blocks {
             true => approved.all_blocks(),
             false => approved,
         };
-        let blocks = block_plan.write_blocks(&approved).len();
-        // partial mode with nothing to write: stop after the approval, before any further line or the write factory
-        let partial = block_plan.partial_write & !approved.is_all_blocks();
-        if partial & (blocks == 0) & (approved.image() == approved.backup()) {
-            let (backup, sidecar, sha256) = saved.into_parts();
-            return done(Ok(Report::Unchanged(Unchanged {
-                identity,
-                backup,
-                sidecar,
-                sha256,
-                compatibility,
-                preserve,
-            })));
-        }
+        let write_blocks = block_plan.write_blocks(&approved);
+        let blocks = write_blocks.len();
         let expected = approved.image().to_vec();
         let generated = decls.entries(&before, &expected);
+        let files = payload_files(
+            &dir,
+            pack.id,
+            &expected,
+            &PlanFacts {
+                identity: &identity,
+                backup_sha256: saved.sha256(),
+                kind,
+                all_blocks: approved.is_all_blocks(),
+                blocks: &write_blocks,
+                compatibility: &compatibility,
+                preserve: &preserve,
+                secret_guard: &secret_guard,
+                generated: &generated,
+            },
+        );
+        store_files(files).then(move |stored_payload| {
+            // partial mode with nothing to write: stop after the store, before any further line or the write factory
+            let partial = block_plan.partial_write & !approved.is_all_blocks();
+            if partial & (blocks == 0) & (approved.image() == approved.backup()) {
+                let (backup, sidecar, sha256) = saved.into_parts();
+                return done(Ok(Report::Unchanged(Unchanged {
+                    identity,
+                    backup,
+                    sidecar,
+                    sha256,
+                    compatibility,
+                    preserve,
+                    stored_payload,
+                })));
+            }
+            Live::send(
+                pack,
+                options,
+                receive,
+                identity,
+                saved,
+                approved,
+                (blocks, expected, generated),
+                (compatibility, preserve, secret_guard, stored_payload),
+            )
+        })
+    }
+
+    /// Steps 8 to 10 after the store: the drift check, the write session, the reconnect, the read-back and the compare.
+    #[allow(clippy::too_many_arguments)]
+    fn send<'a>(
+        pack: PackFns,
+        options: DriverOptions,
+        receive: Option<usize>,
+        identity: Identity,
+        saved: SavedBackup,
+        approved: ApprovedImage,
+        (blocks, expected, generated): (usize, Vec<u8>, Vec<rigpack_proto::GeneratedEntry>),
+        (compatibility, preserve, secret_guard, stored_payload): (
+            CompatResult,
+            PreserveRecord,
+            SecretGuardRecord,
+            StoredPayload,
+        ),
+    ) -> BoxFlow<'a, Report> {
         let digest = saved.sha256().to_string();
         let (id, id2) = (identity.clone(), identity.clone());
         drift_check(pack, identity.clone(), receive)
@@ -769,6 +853,7 @@ impl Live {
                             compatibility,
                             preserve,
                             secret_guard,
+                            stored_payload,
                         })))
                     })
                 })

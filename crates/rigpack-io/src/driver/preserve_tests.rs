@@ -305,7 +305,7 @@ fn the_merged_image_is_written_and_the_read_back_compares_against_it() {
         ]
     );
     assert_eq!(r.bench.radio.borrow().image(), merged().as_slice());
-    assert_eq!(r.saved, 2);
+    assert_eq!(r.saved, 4, "backup, sidecar, payload and plan");
 }
 
 /// toyclone's write machine over the user's unmerged image: a radio that ends up holding the image without the parts.
@@ -387,7 +387,8 @@ fn a_partial_write_whose_merged_image_equals_the_backup_is_unchanged_and_reports
         ),
         other => panic!("expected unchanged, got {other:?}"),
     }
-    assert_eq!((r.bench.write_frames(), r.saved), (0, 2));
+    // the unchanged stop names its stored payload and plan too (P49)
+    assert_eq!((r.bench.write_frames(), r.saved), (0, 4));
 }
 
 // ------------------------------------------------------------------ nothing widens the policy

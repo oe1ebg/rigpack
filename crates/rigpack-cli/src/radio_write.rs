@@ -249,6 +249,7 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
             );
             print_preserve(call, &w.preserve);
+            print_stored(call, &w.stored_payload);
             // P48: the views whose secret bytes differed (never a byte value)
             for d in &w.secret_guard.differing {
                 line(
@@ -297,8 +298,24 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
             );
             print_preserve(call, &u.preserve);
+            print_stored(call, &u.stored_payload);
         }
     }
+}
+
+/// P49: the stored payload and plan files of a written or unchanged result.
+fn print_stored(call: &mut Call, s: &rigpack_io::driver::StoredPayload) {
+    line(
+        call.out,
+        &format!(
+            "  stored payload {} ({} bytes, SHA-256 {}); plan {} (SHA-256 {})",
+            s.payload.display(),
+            s.size,
+            s.sha256,
+            s.plan.display(),
+            s.plan_sha256
+        ),
+    );
 }
 
 /// P44: the radio-owned parts a dry run lists: the write kind, the declared sets with their markers and the parts of

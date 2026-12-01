@@ -53,7 +53,7 @@ fn declared_set(_: &Identity, pairs: &[(&str, Value)]) -> Result<Box<dyn Machine
 }
 
 /// The toyclone pack table with the declared model's restore declaration, live-set options and live machines.
-fn declared_pack() -> PackFns {
+pub(super) fn declared_pack() -> PackFns {
     let mut pack = Driver::<TcGate>::fns();
     pack.restore = declared_restore;
     pack.live_set_options = declared_options;
@@ -68,7 +68,7 @@ fn held_c() -> Vec<u8> {
 }
 
 /// The backup to restore: one channel byte differs.
-fn backup_c() -> Vec<u8> {
+pub(super) fn backup_c() -> Vec<u8> {
     edited()
 }
 
@@ -83,7 +83,7 @@ fn container(image: &[u8], state: u8) -> Vec<u8> {
     c
 }
 
-fn bench(radio: impl FnOnce(FakeRadio) -> FakeRadio) -> Bench {
+pub(super) fn bench(radio: impl FnOnce(FakeRadio) -> FakeRadio) -> Bench {
     Bench::new(radio(FakeRadio::new(held_c())))
 }
 
@@ -105,7 +105,7 @@ fn options(d: &std::path::Path, live: bool) -> DriverOptions {
     }
 }
 
-fn items() -> Vec<(&'static str, Value)> {
+pub(super) fn items() -> Vec<(&'static str, Value)> {
     vec![("squelch", json!(4)), ("backlight", json!("high"))]
 }
 
@@ -139,7 +139,7 @@ fn run(b: &Bench, name: &str, file: &[u8]) -> Result<RestoreReport, RestoreError
     run_with(&declared_pack(), b, name, true, file, &items())
 }
 
-fn done_of(r: RestoreReport) -> crate::report::RestoreDone {
+pub(super) fn done_of(r: RestoreReport) -> crate::report::RestoreDone {
     match r {
         RestoreReport::Done(d) => *d,
         other => panic!("{other:?}"),

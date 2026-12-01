@@ -4,6 +4,10 @@ Each scenario is a list of recorded sessions. A live write plays them in order; 
 The shell has no rate search and no rate change, so for those three cases the recorded outcome is not reachable: the test
 says what the shell does instead, and a new scenario that nobody listed fails.
 """
+import hashlib
+import json
+import pathlib
+
 import pytest
 
 import rigpack_testkit as rk
@@ -102,6 +106,16 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
             assert "fixed-host" not in str(result)
         elif expect == "ok":
             assert result["generated"] == []
+        # P49: the exact payload and the plan are stored next to the backup, and the report names both with their digests
+        stored = result["stored_payload"]
+        payload = pathlib.Path(stored["payload"]).read_bytes()
+        plan = pathlib.Path(stored["plan"]).read_bytes()
+        assert hashlib.sha256(payload).hexdigest() == stored["sha256"] and len(payload) == stored["size"]
+        assert hashlib.sha256(plan).hexdigest() == stored["plan_sha256"]
+        assert json.loads(plan)["payload"]["sha256"] == stored["sha256"]
+        assert pathlib.Path(stored["payload"]).parent == backup == pathlib.Path(stored["plan"]).parent
+        if "payload_sha256" in meta:
+            assert stored["sha256"] == meta["payload_sha256"]
         # the backup is read before the first write frame
         paths = [p for p, _ in sent]
         if "write" in paths:
@@ -206,6 +220,42 @@ def test_the_confirmed_variant_scenario_passes_step_5_saves_the_backup_and_ends_
         fake.write(str(image), **args)
     assert e.value.code == "policy-refused"
     assert len(list(backup.iterdir())) == 2
+
+
+def payload_args(tmp_path, name, backup):
+    meta = first_session("toyclone", name)
+    return CORPUS / meta["image"], dict(live=True, backup_dir=str(backup), port="fake-port", **feed("toyclone", name))
+
+
+def test_a_second_write_leaves_the_files_of_the_first_and_adds_its_own(tmp_path):
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    first_image, first_args = payload_args(tmp_path, "payload_stored", backup)
+    first, _, _ = fake.write(str(first_image), **first_args)
+    kept = {p.name: p.read_bytes() for p in backup.iterdir()}
+    second_image, second_args = payload_args(tmp_path, "payload_second", backup)
+    second, _, _ = fake.write(str(second_image), **second_args)
+    a, b = first["stored_payload"], second["stored_payload"]
+    assert a["sha256"] != b["sha256"] and a["payload"] != b["payload"] and a["plan"] != b["plan"]
+    for name, data in kept.items():
+        assert (backup / name).read_bytes() == data
+    assert len(list(backup.iterdir())) == 2 * len(kept)
+
+
+def test_a_planted_different_payload_file_is_refused_before_the_write_session(tmp_path):
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    image, args = payload_args(tmp_path, "payload_stored", probe)
+    done, _, _ = fake.write(str(image), **args)
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    planted = backup / pathlib.Path(done["stored_payload"]["payload"]).name
+    planted.write_bytes(b"other")
+    image, args = payload_args(tmp_path, "payload_stored", backup)
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), **args)
+    assert e.value.code == "payload-exists-different" and str(planted) in str(e.value)
+    assert e.value.opens == 1 and planted.read_bytes() == b"other"
 
 
 def test_the_dry_run_reports_the_variants_and_the_confirmation(tmp_path):

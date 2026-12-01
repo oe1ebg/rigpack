@@ -13,17 +13,17 @@ use crate::tests::bench::{edited, held};
 use crate::{Control, DriverError, DriverOptions, IoError};
 
 /// The test-side answers: the fake radio, a virtual clock, the folder answer and the steps in order.
-struct Hand {
-    radio: FakeRadio,
+pub(super) struct Hand {
+    pub(super) radio: FakeRadio,
     now: Millis,
     pending: Option<Vec<u8>>,
     folder: bool,
-    log: Vec<String>,
-    stored: Vec<(PathBuf, Vec<u8>)>,
+    pub(super) log: Vec<String>,
+    pub(super) stored: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Hand {
-    fn new() -> Hand {
+    pub(super) fn new() -> Hand {
         Hand {
             radio: FakeRadio::new(held()),
             now: 0,
@@ -34,7 +34,7 @@ impl Hand {
         }
     }
 
-    fn answer(&mut self, step: Step) -> Event {
+    pub(super) fn answer(&mut self, step: Step) -> Event {
         match step {
             Step::Folder(_) => {
                 self.log.push("folder".into());
@@ -108,7 +108,7 @@ impl Hand {
     }
 
     /// Drive `core` to its end.
-    fn drive<T>(&mut self, core: &mut Core<'_, T>) -> Result<T, DriverError> {
+    pub(super) fn drive<T>(&mut self, core: &mut Core<'_, T>) -> Result<T, DriverError> {
         let mut output = core.start();
         loop {
             match output {
@@ -123,7 +123,7 @@ fn tc1a() -> rigpack_proto::Identity {
     TcGate::identity(&held()).unwrap()
 }
 
-fn live(dir: &Path) -> DriverOptions {
+pub(super) fn live(dir: &Path) -> DriverOptions {
     DriverOptions {
         live: true,
         backup_dir: Some(dir.to_path_buf()),

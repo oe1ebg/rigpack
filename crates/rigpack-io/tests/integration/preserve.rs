@@ -76,6 +76,7 @@ fn run(name: &str) -> Run {
         .unwrap()
         .filter_map(Result::ok)
         .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "img"))
         .filter_map(|p| fs::read(p).ok())
         .find(|b| b.len() == user.len())
         .unwrap_or_else(|| user.clone());

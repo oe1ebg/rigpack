@@ -333,6 +333,12 @@ pub enum DriverError {
         /// The file.
         path: std::path::PathBuf,
     },
+    /// A file of the payload's or the plan's name exists with other content; it was not overwritten (P49).
+    #[error("payload-exists-different: {path} exists with other content")]
+    PayloadExistsDifferent {
+        /// The file.
+        path: std::path::PathBuf,
+    },
     /// The image policy refused the image (it names the offset and the region).
     #[error("policy-refused: {0}")]
     PolicyRefused(rigpack_proto::PolicyRefusal),
@@ -554,6 +560,15 @@ pub enum DriverError {
     /// The transport failed (other than a disconnect, which ends the session with its own code).
     #[error("io: {0}")]
     Io(IoError),
+    /// A payload or plan file could not be written or flushed (P49).
+    #[error("payload-io: {path}: {source}")]
+    PayloadIo {
+        /// The file.
+        path: std::path::PathBuf,
+        /// The cause.
+        #[source]
+        source: std::io::Error,
+    },
     /// A backup file could not be read or written.
     #[error("backup-io: {path}: {source}")]
     BackupIo {
@@ -657,6 +672,7 @@ impl DriverError {
             DriverError::SizeMismatch { .. } => "size-mismatch",
             DriverError::BackupUnknown => "backup-unknown",
             DriverError::BackupExistsDifferent { .. } => "backup-exists-different",
+            DriverError::PayloadExistsDifferent { .. } => "payload-exists-different",
             DriverError::PolicyRefused(_) => "policy-refused",
             DriverError::BackupDigest { .. } => "backup-digest",
             DriverError::WriteDisconnected { .. } => "write-disconnected",
@@ -687,6 +703,7 @@ impl DriverError {
             DriverError::Left { error, .. } => error.code(),
             DriverError::Pack(_) => "pack",
             DriverError::Io(_) => "io",
+            DriverError::PayloadIo { .. } => "payload-io",
             DriverError::BackupIo { .. } => "backup-io",
         }
     }

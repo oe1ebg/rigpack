@@ -562,7 +562,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 73 + 36);
+    assert_eq!(listed, 79 + 36);
 }
 
 #[test]

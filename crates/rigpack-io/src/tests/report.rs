@@ -51,6 +51,16 @@ fn ok(def: &str, v: &Value) {
     validate_def("machine_results.schema.json", def, v, def).unwrap();
 }
 
+fn stored() -> crate::driver::StoredPayload {
+    crate::driver::StoredPayload {
+        payload: PathBuf::from("dir/payload.bin"),
+        sha256: SHA.into(),
+        size: 16,
+        plan: PathBuf::from("dir/plan.json"),
+        plan_sha256: SHA.into(),
+    }
+}
+
 fn same() -> CompatResult {
     CompatResult {
         image_model: "TC-1".into(),
@@ -205,7 +215,13 @@ fn every_kind_follows_its_definition() {
                 region: "secrets".into(),
             }],
         },
+        stored_payload: stored(),
     }));
+    assert_eq!(
+        w["stored_payload"],
+        json!({"payload": "dir/payload.bin", "sha256": SHA, "size": 16,
+               "plan": "dir/plan.json", "plan_sha256": SHA})
+    );
     assert_eq!(
         w["secret_guard"],
         json!({"checked": true, "allow_secret_change": true, "differing": [
@@ -228,6 +244,7 @@ fn every_kind_follows_its_definition() {
         sha256: SHA.into(),
         compatibility: same(),
         preserve: PreserveRecord::default(),
+        stored_payload: stored(),
     }));
     ok("unchanged", &u);
     ok("report", &u);
@@ -298,6 +315,7 @@ fn a_value_of_the_wrong_kind_or_shape_is_refused() {
         sha256: SHA.into(),
         compatibility: same(),
         preserve: PreserveRecord::default(),
+        stored_payload: stored(),
     }));
     assert!(validate_def("machine_results.schema.json", "written", &w, "x").is_err());
     let mut bad = w.clone();
@@ -411,6 +429,9 @@ fn every_variant() -> Vec<DriverError> {
         DriverError::BackupExistsDifferent {
             path: PathBuf::from("b.bin"),
         },
+        DriverError::PayloadExistsDifferent {
+            path: PathBuf::from("p.bin"),
+        },
         DriverError::PolicyRefused(PolicyRefusal::Size {
             backup: 1,
             image: 2,
@@ -505,6 +526,10 @@ fn every_variant() -> Vec<DriverError> {
             path: PathBuf::from("b.bin"),
             source: std::io::Error::other("x"),
         },
+        DriverError::PayloadIo {
+            path: PathBuf::from("p.bin"),
+            source: std::io::Error::other("x"),
+        },
     ]
 }
 
@@ -533,6 +558,7 @@ fn every_variant_is_listed() {
             | DriverError::SizeMismatch { .. }
             | DriverError::BackupUnknown
             | DriverError::BackupExistsDifferent { .. }
+            | DriverError::PayloadExistsDifferent { .. }
             | DriverError::PolicyRefused(_)
             | DriverError::BackupDigest { .. }
             | DriverError::WriteDisconnected { .. }
@@ -563,6 +589,7 @@ fn every_variant_is_listed() {
             | DriverError::Left { .. }
             | DriverError::Pack(_)
             | DriverError::Io(_)
+            | DriverError::PayloadIo { .. }
             | DriverError::BackupIo { .. } => {}
         }
         let j = error_json(e);
@@ -790,6 +817,7 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
             sha256: SHA.into(),
             compatibility: same(),
             preserve: PreserveRecord::default(),
+            stored_payload: stored(),
         }),
         restart: RestartWait {
             probes: 3,
@@ -969,6 +997,7 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
             compatibility: c.clone(),
             preserve: PreserveRecord::default(),
             secret_guard: SecretGuardRecord::default(),
+            stored_payload: stored(),
         }));
         assert_eq!(w["compatibility"], want, "{name}");
         ok("report", &w);
@@ -979,6 +1008,7 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
             sha256: SHA.into(),
             compatibility: c,
             preserve: PreserveRecord::default(),
+            stored_payload: stored(),
         }));
         assert_eq!(u["compatibility"], want, "{name}");
         ok("report", &u);
@@ -1048,4 +1078,25 @@ fn the_secret_error_names_the_view_the_range_and_the_region_and_exits_four() {
         (&json!("keys"), &json!(8), &json!(4), &json!("secrets"))
     );
     validate_def("machine_results.schema.json", "driver_error", &j, "x").unwrap();
+}
+
+#[test]
+fn a_written_or_unchanged_report_needs_stored_payload() {
+    let u = report_json(&Report::Unchanged(Unchanged {
+        identity: id(),
+        backup: PathBuf::from("b"),
+        sidecar: PathBuf::from("s"),
+        sha256: SHA.into(),
+        compatibility: same(),
+        preserve: PreserveRecord::default(),
+        stored_payload: stored(),
+    }));
+    ok("unchanged", &u);
+    let mut bad = u.clone();
+    bad.as_object_mut().unwrap().remove("stored_payload");
+    assert!(validate_def("machine_results.schema.json", "unchanged", &bad, "x").is_err());
+    assert!(validate_def("machine_results.schema.json", "report", &bad, "x").is_err());
+    let mut zero = u.clone();
+    zero["stored_payload"]["size"] = json!(0);
+    assert!(validate_def("machine_results.schema.json", "unchanged", &zero, "x").is_err());
 }

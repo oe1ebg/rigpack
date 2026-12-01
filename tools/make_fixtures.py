@@ -1140,6 +1140,23 @@ def driver_fixtures(images):
          [('backup', 'read', d_privileged_read(s_radio)), ('write', 'write', d_write(s_radio, as_is)),
           ('read-back', 'read', d_read(as_is))]),
     ]
+    # P49 (ADR 0033 WP19): the exact payload of a write is stored next to the backup. The first write puts the edited
+    # image to a radio that holds the basic one, the second puts the basic image back to the radio that now holds the
+    # edited one; both run into one backup folder and the second leaves the first's files as they are.
+    scenarios += [
+        ('payload_stored', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal: the '
+         'exact payload that the write session sends and the plan of the write are stored before the first write-path '
+         'frame (ADR 0033 WP19, P49).', f_edit, 'ok',
+         [('backup', 'read', d_read(basic)), ('write', 'write', d_write(basic, edit)),
+          ('read-back', 'read', d_read(edit))]),
+        ('payload_second', 'A live write of image_a_basic back to the radio that holds image_a_edit, read back equal, '
+         'into the backup folder of payload_stored: its payload and plan are stored under their own names and the '
+         'files of the write before it stay as they are.', f_basic_img, 'ok',
+         [('backup', 'read', d_read(edit)), ('write', 'write', d_write(edit, basic)),
+          ('read-back', 'read', d_read(basic))]),
+    ]
+    payload_sha = {'payload_stored': hashlib.sha256(edit).hexdigest(),
+                   'payload_second': hashlib.sha256(basic).hexdigest()}
     found_at = RATE_CANDIDATES[-1]
     scenarios += [
         ('rate_search_found', 'A rate search against a radio that listens at %d only: the first two candidates get '
@@ -1183,6 +1200,10 @@ def driver_fixtures(images):
                 driver['compatibility'] = {'image_model': 'TC1E', 'radio_model': 'TC1A', 'outcome': 'write-as-is',
                                            'conversion': None}
                 driver['written'] = 'edit'
+            if name in payload_sha:
+                driver['payload_sha256'] = payload_sha[name]
+            if name == 'payload_second':
+                driver['follows'] = 'payload_stored'
             if name == 'identify':
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':

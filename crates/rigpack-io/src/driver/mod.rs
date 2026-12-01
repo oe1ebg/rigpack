@@ -218,6 +218,8 @@ mod live_declared;
 #[cfg(test)]
 mod live_set_tests;
 #[cfg(test)]
+mod payload_tests;
+#[cfg(test)]
 mod preserve_tests;
 #[cfg(test)]
 mod purge_tests;
@@ -482,6 +484,8 @@ pub struct Written {
     pub preserve: rigpack_proto::PreserveRecord,
     /// The secret guard of step 5 (P48): whether it compared, the run's flag and the secret views that differed.
     pub secret_guard: SecretGuardRecord,
+    /// The payload the write session sent and the plan of the write, stored before the first write-path frame (P49).
+    pub stored_payload: StoredPayload,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
@@ -500,6 +504,25 @@ pub struct Unchanged {
     pub compatibility: rigpack_proto::CompatResult,
     /// The radio-owned parts laid into the image (P44); the merged image equals the backup.
     pub preserve: rigpack_proto::PreserveRecord,
+    /// The payload and the plan (with no blocks), stored before the stop (P49).
+    pub stored_payload: StoredPayload,
+}
+
+/// The payload and the plan of a live write, stored next to the backup after the image policy approval and before
+/// the first write-path frame (P49): `<pack id>-payload-<sha256>.bin` holds the exact image the write session is
+/// built with, `<pack id>-plan-<sha256 of the plan>.json` the plan. Neither is ever overwritten.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPayload {
+    /// The payload file.
+    pub payload: PathBuf,
+    /// The SHA-256 of the payload, hex.
+    pub sha256: String,
+    /// The size of the payload in bytes.
+    pub size: usize,
+    /// The plan file.
+    pub plan: PathBuf,
+    /// The SHA-256 of the plan file, hex.
+    pub plan_sha256: String,
 }
 
 /// The result of a read: the identity read, the image, and its saved backup.

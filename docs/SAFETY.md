@@ -362,6 +362,35 @@ in every range of the view.
   the flag. A written report carries `secret_guard`: whether the guard checked, the flag, and the differing views with key,
   offset, size and region.
 
+### Stored payload and plan (ADR 0033 WP19, P49)
+
+Every live write, and the write step of a live restore, keeps the exact bytes it sends and the plan of the write, so
+that an operator can see afterwards what was put on the radio.
+
+- **What is stored.** The payload is the image that the write session receives: the approved image after the model
+  decision and conversion, the radio-owned merge, the generated values and the all-blocks choice. It is not the frame
+  stream, which the machine builds during the session. The plan is a deterministic UTF-8 JSON file with no time stamp:
+  the pack id, the identity of the run (model, firmware, size), the payload's file name, size and SHA-256, the backup's
+  SHA-256, the write kind and the all-blocks flag, the blocks the write session sends (offset and size each; none for an
+  unchanged stop), the compatibility outcome, the radio-owned parts, the secret guard record, the generated-value counts
+  and the rigpack version.
+- **When.** After the backup is saved and the image policy approved, and before the unchanged stop, the drift check and
+  the write session. So every write-path frame comes after both files, and the unchanged report can name them. Storing
+  admits no frame and changes no gate, allowlist, write set or image policy. A write that the secret guard, the
+  compatibility check, the model access check or the radio-owned merge refuses stores no payload and no plan.
+- **Names.** Both files go in the backup folder of the run, under the backup's store rules: written new and flushed to
+  disk, with a SHA-256 in each name. The payload is `<pack id>-payload-<SHA-256 of the payload>.bin`, the plan
+  `<pack id>-plan-<SHA-256 of the plan>.json`. They never equal the backup or sidecar names of the run. An existing file
+  of that name with equal content is kept; the plan is named by its own digest, so rewriting the same payload after the
+  radio changed adds a new plan.
+- **Never overwritten.** An existing file of that name with other content is never overwritten: the run ends with
+  `payload-exists-different`, which names the path. A write or flush failure ends it with `payload-io`, which names the
+  path. Both come before any write-path frame.
+- **Dry run.** A dry run stores nothing: no payload, no plan and no backup.
+- **Reports.** The written and unchanged reports, and through them the restore report's write step, carry a required
+  `stored_payload` record: the payload path, its SHA-256 and size, the plan path and the plan's SHA-256. The CLI, the MCP
+  write tier, Python and wasm/JS pass it through. There is no option.
+
 ### Live get and live set (ADR 0017)
 
 `Driver::live_get` reads live items on the read path: no live flag, no backup directory, one line, one read-path

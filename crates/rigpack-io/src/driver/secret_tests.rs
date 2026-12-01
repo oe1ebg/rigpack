@@ -297,7 +297,10 @@ fn the_flag_lets_the_write_go_ahead_and_the_report_names_the_view() {
     let r = write(&pack(), "allowed", true, true);
     let w = written(&r);
     assert!(r.bench.write_frames() > 0);
-    assert_eq!(r.saved, 2, "the backup and its sidecar");
+    assert_eq!(
+        r.saved, 4,
+        "the backup and its sidecar, the payload and the plan"
+    );
     assert_eq!(
         w.secret_guard,
         SecretGuardRecord {
