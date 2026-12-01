@@ -100,8 +100,21 @@ fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
     };
     match ran.code {
         // exit 2 is a refused request, except the driver's `generated-source-missing` (a host value the caller
-        // did not supply or that does not fit): that one is a driver error with its code and exit code 2
-        USAGE if code.as_deref() != Some("generated-source-missing") => request(py, text),
+        // did not supply or that does not fit) and its `operator-value-*` refusals (a missing, invalid or unknown
+        // operator value): those are driver errors with their code and exit code 2
+        USAGE
+            if !matches!(
+                code.as_deref(),
+                Some(
+                    "generated-source-missing"
+                        | "operator-value-missing"
+                        | "operator-value-invalid"
+                        | "operator-value-unknown"
+                )
+            ) =>
+        {
+            request(py, text)
+        }
         DIFFERENT | REFUSAL => radio_error(py, "driver", text, code, ran.code),
         // exit 1: nothing was opened or the open failed (no driver code, or an I/O code), else the driver ended it
         _ => match code.as_deref() {
