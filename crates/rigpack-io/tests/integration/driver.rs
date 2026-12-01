@@ -100,6 +100,8 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "firmware_mismatch",
             "model_mismatch",
             "partial_read_back_mismatch",
+            "payload_second",
+            "payload_stored",
             "preserve_clone",
             "preserve_merge",
             "preserve_readback_mismatch",
