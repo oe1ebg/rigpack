@@ -54,6 +54,8 @@ fn restore_run(
         .find_map(|r| r.backup_image(&bytes))
         .unwrap_or_else(|| bytes.clone());
     let entry = pick(call, radios, v.one("radio"), Some(&for_pick))?;
+    // the operator values of this run (P52): only the explicit option, checked before anything is opened
+    let operator_values = crate::radio_write::operator_values(call, v.many("operator-value"))?;
     let (live, dir) = (v.flag("live"), v.one("backup-dir"));
     if dir.is_some() && !live {
         line(
@@ -110,6 +112,7 @@ fn restore_run(
         live,
         backup_dir: folder.as_ref().ok().cloned(),
         allow_unverified: v.flag("allow-unverified"),
+        operator_values,
         sources: Some(sources),
         ..DriverOptions::default()
     };
@@ -169,6 +172,7 @@ fn print_report(call: &mut Call, report: &RestoreReport) {
                     ),
                 );
             }
+            crate::radio_write::print_operator_plan(call, &p.write.operator_values);
             line(
                 call.out,
                 &format!(
@@ -215,7 +219,8 @@ fn print_report(call: &mut Call, report: &RestoreReport) {
             );
             match &d.write {
                 rigpack_io::Report::Written(w) => {
-                    crate::radio_write::print_preserve(call, &w.preserve)
+                    crate::radio_write::print_preserve(call, &w.preserve);
+                    crate::radio_write::print_operator_used(call, &w.operator_values);
                 }
                 rigpack_io::Report::Unchanged(u) => {
                     crate::radio_write::print_preserve(call, &u.preserve)

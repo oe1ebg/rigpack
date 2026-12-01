@@ -395,7 +395,7 @@ fn write<'py>(
 
 /// `restore` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, operator_values=None, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn restore<'py>(
     py: Python<'py>,
@@ -406,6 +406,7 @@ fn restore<'py>(
     live: bool,
     backup_dir: Option<PathBuf>,
     allow_unverified: bool,
+    operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -413,6 +414,7 @@ fn restore<'py>(
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let items = items_of(items)?;
     let args = RestoreArgs {
+        operator_values: rigpack_py::radio::operator_pairs(operator_values)?,
         path: &file,
         radio,
         port,

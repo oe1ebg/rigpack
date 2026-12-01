@@ -469,6 +469,8 @@ pub struct RestoreArgs<'a> {
     pub backup_dir: Option<&'a std::path::Path>,
     /// The per-run permission to restore a model that is listed but not verified (`--allow-unverified`).
     pub allow_unverified: bool,
+    /// The operator values of this run, key and decimal text (`--operator-value KEY=VALUE`, P52).
+    pub operator_values: Vec<(String, String)>,
 }
 
 /// Restore the backup file `path` to the radio: a dry run unless `live`. The three-step run is the driver's.
@@ -496,6 +498,9 @@ pub fn restore_with<'py>(
     if a.allow_unverified {
         tail.push(opt::ALLOW_UNVERIFIED.into());
     }
+    for (k, v) in &a.operator_values {
+        tail.push(format!("{}={k}={v}", opt::OPERATOR_VALUE));
+    }
     tail.push("--".into());
     tail.push(text(py, a.path, "file")?.into());
     let ran = execute(py, tail, io)?;
@@ -519,7 +524,7 @@ pub fn items_of(items: Option<&Bound<'_, pyo3::types::PyDict>>) -> PyResult<Vec<
 /// `items`, in the order the pack declares. A dry run (the three-step plan) unless `live`.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, operator_values=None))]
 pub fn restore<'py>(
     py: Python<'py>,
     file: PathBuf,
@@ -529,8 +534,10 @@ pub fn restore<'py>(
     live: bool,
     backup_dir: Option<PathBuf>,
     allow_unverified: bool,
+    operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let items = items_of(items)?;
+    let operator_values = operator_pairs(operator_values)?;
     guard(py, || {
         let args = RestoreArgs {
             path: &file,
@@ -540,6 +547,7 @@ pub fn restore<'py>(
             live,
             backup_dir: backup_dir.as_deref(),
             allow_unverified,
+            operator_values,
         };
         restore_with(py, &mut RadioIo::system(), &args)
     })
