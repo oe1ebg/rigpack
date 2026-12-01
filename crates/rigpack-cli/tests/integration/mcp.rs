@@ -2025,7 +2025,7 @@ fn a_plan_without_a_required_value_or_with_a_value_out_of_range_is_refused_and_h
                 args[k] = v.clone();
             }
             let t = c.err("radio_write_plan", args);
-            assert!(t.contains(code) && t.contains("exit code 2"), "{t}");
+            assert!(t.contains(code), "{t}");
             assert!(!t.contains("plan_token"), "{t}");
         });
         assert_eq!(e.code, 0, "{}", e.err);

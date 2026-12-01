@@ -278,7 +278,7 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--allow-unverified", "--host-name", "--adapter-address", "--clone", "--allow-secret-change", "--set", "--region", "--id", "--sub", "--entry", "--out-dir", "--include-private"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--allow-unverified", "--host-name", "--adapter-address", "--clone", "--allow-secret-change", "--operator-value", "--set", "--region", "--id", "--sub", "--entry", "--out-dir", "--include-private"}
     assert set(re.findall(r'"(ports|read|read-diagnostic|read-record|write|restore|identify)"\.into\(\)', radio)) == {
         "ports", "read", "read-diagnostic", "read-record", "write", "restore", "identify"
     }
