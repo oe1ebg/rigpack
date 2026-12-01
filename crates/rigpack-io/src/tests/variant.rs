@@ -255,6 +255,8 @@ fn a_confirmed_write_runs_the_backup_the_write_session_and_the_full_read_back() 
     radio_image[200] = 0x77;
     let mut pack = Driver::<TcGate>::fns();
     pack.identity = marked_identity;
+    // the stub reports TC1D while the header holds TC1A: no model-string position applies to this stub
+    pack.compat = rigpack_proto::CompatSet::default;
     let run = |confirmed: bool| {
         let b = Bench::new(FakeRadio::new(radio_image.clone()));
         let r = run_variant(

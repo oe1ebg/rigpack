@@ -1785,3 +1785,51 @@ fn allow_unverified_is_listed_on_the_write_tier_plan_tools_only() {
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }
+
+#[test]
+fn a_plan_lists_the_declared_pairs_and_the_tokens_of_the_compat_scenarios_write_or_are_refused() {
+    for name in ["compat_refused", "compat_convert"] {
+        let backup = Dir::new(&format!("mcp-compat-{name}"));
+        std::fs::create_dir(backup.0.join("bk")).unwrap();
+        let b = backup.path("bk");
+        let rig = unverified_rig(name);
+        let image = image_of("toyclone", name);
+        let convert = name == "compat_convert";
+        let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+            let mut args = json!({"file": image, "port": "/dev/fake"});
+            if convert {
+                args["allow_unverified"] = json!(true);
+            }
+            let plan = c.ok("radio_write_plan", args);
+            assert_result(MCP_SCHEMA, Some("radio_write_plan"), &plan, "plan");
+            let token = plan["plan_token"].as_str().unwrap().to_owned();
+            if convert {
+                // the image model TC1F declares one pair, to the radio model TC1A, by the rule image_scaled
+                assert_eq!(
+                    plan["compatibility"],
+                    json!([{"radio": "TC1A", "outcome": "convert", "conversion": "image_scaled"}])
+                );
+                let done = c.ok("radio_write", json!({"token": token}));
+                assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+                assert_eq!(done["kind"], "written");
+                assert_eq!(done["compatibility"]["outcome"], "convert");
+                assert_eq!(done["compatibility"]["conversion"], "image_scaled");
+            } else {
+                // the image model TC1A declares no pair; the radio holds a TC1F
+                assert_eq!(plan["compatibility"], json!([]));
+                let t = c.err("radio_write", json!({"token": token}));
+                assert!(
+                    t.contains("exit code 4") && t.contains("model-mismatch"),
+                    "{t}"
+                );
+            }
+        });
+        assert_eq!(e.code, 0, "{}", e.err);
+        let writes = rig
+            .sent()
+            .iter()
+            .filter(|f| f.0 == rigpack_proto::GatePath::Write)
+            .count();
+        assert_eq!(writes > 0, convert, "{name}");
+    }
+}

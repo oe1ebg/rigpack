@@ -468,6 +468,9 @@ DRIVER_EXPECT = {
     'drift_refused': ('drift-detected', ['backup', 'drift-check']),
     'unverified_refused': ('model-unverified', ['backup']),
     'unverified_allowed': ('ok', ['backup', 'write', 'read-back']),
+    'compat_refused': ('model-mismatch', ['backup']),
+    'compat_as_is': ('ok', ['backup', 'write', 'read-back']),
+    'compat_convert': ('ok', ['backup', 'write', 'read-back']),
 }
 
 
@@ -527,8 +530,11 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
                 assert d['events'][0] == {'control': mf.DRIVER_LINE}
                 # a TC1E (schema 0.3.13) opens its sessions with the diagnostics request in the place of the ident
                 first = mf.DIAG_REQ if d['driver']['scenario'] == 'drift_refused' else mf.IDENT_REQ
+                # P45: the backup read runs before the radio's model is known, under the image's model (a TC1E)
+                if d['driver']['scenario'] == 'compat_as_is' and d['driver']['session'] == 'backup':
+                    first = mf.DIAG_REQ
                 # the TC1F scenarios (generation 2, P43) open with the ident of generation 2
-                if d['driver']['scenario'].startswith('unverified_'):
+                if d['driver']['scenario'].startswith('unverified_') or d['driver']['scenario'] == 'compat_convert':
                     first = b'TC2?\r\n'
                 assert d['events'][1] == {'send': first.hex()}
 
@@ -740,7 +746,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 53
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 60
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
@@ -1413,3 +1419,45 @@ def test_every_schema_case_follows_its_schema_has_one_mutation_and_names_a_path_
             assert case['mutated'] == '' or case['mutated'] not in json.dumps(doc)
         assert {'wrong_type', 'enum_outside_list', 'number_outside_range', 'missing_required_key', 'unknown_property',
                 'too_many_entries', 'lossless_key_in_plain', 'secret_wrong_form'} == names
+
+
+def test_the_compatibility_driver_scenarios_pin_their_outcome_flags_and_written_bytes(files):
+    """P45 (schema 0.3.25): refused after the backup, write as is with the radio's model code, convert by image_scaled."""
+    docs = driver_docs(files)
+    refused = docs['compat_refused'][0][1]['driver']
+    assert refused['expect'] == 'model-mismatch' and refused['image'] == 'toyclone/files/image_a_edit.tcimg'
+    assert [n for n, _ in docs['compat_refused']] == ['01-backup.json']
+    assert not any(p.startswith(DRIVER + 'compat_refused/') and p.endswith('-write.json') for p in files)
+    as_is = {n: d for n, d in docs['compat_as_is']}
+    first = as_is['01-backup.json']['driver']
+    assert first['expect'] == 'ok' and first['image'] == 'toyclone/files/image_e_edit.tcimg'
+    assert 'allow_unverified' not in first
+    assert first['compatibility'] == {'image_model': 'TC1E', 'radio_model': 'TC1A', 'outcome': 'write-as-is',
+                                      'conversion': None}
+    # the written image is the image with the radio's model code at the declared position: the bytes of image_a_edit
+    image = files['toyclone/files/image_e_edit.tcimg']
+    basic = files['toyclone/files/image_a_basic.tcimg']
+    edit = files['toyclone/files/image_a_edit.tcimg']
+    p = mf.COMPAT_POSITION
+    written = image[:p] + basic[p:p + 4] + image[p + 4:]
+    assert written == edit and image[p:p + 4] == b'TC1E' and basic[p:p + 4] == b'TC1A'
+    # the read-back is the written image
+    assert blocks_of(as_is['03-read-back.json']['events']) == written
+    convert = {n: d for n, d in docs['compat_convert']}
+    first = convert['01-backup.json']['driver']
+    assert first['expect'] == 'ok' and first['allow_unverified'] is True
+    assert first['image'] == 'toyclone/restore/inputs/image_f_edit.tcimg'
+    assert first['compatibility'] == {'image_model': 'TC1F', 'radio_model': 'TC1A', 'outcome': 'convert',
+                                      'conversion': 'image_scaled'}
+    # the converted image is the user's image with the radio's model code (offset_scale 1 changes no value)
+    user = files['toyclone/restore/inputs/image_f_edit.tcimg']
+    converted = user[:p] + b'TC1A' + user[p + 4:]
+    assert converted != user and len(converted) == len(user)
+    writes = [bytes.fromhex(e['send']) for e in convert['02-write.json']['events'] if 'send' in e]
+    assert writes, 'the convert scenario writes blocks'
+    # every block the write sends is a slice of the converted image
+    for frame in writes:
+        if frame[:1] == b'W':
+            addr = int.from_bytes(frame[1:3], 'big')
+            n = int.from_bytes(frame[3:5], 'big')
+            assert converted[addr:addr + n] == frame[5:5 + n]

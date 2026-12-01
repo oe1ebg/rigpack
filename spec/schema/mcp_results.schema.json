@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
   "title": "The results of the MCP tools",
-  "x-schema-version": "0.1.11",
+  "x-schema-version": "0.1.12",
   "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, doc, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
   "$defs": {
     "error_result": {
@@ -712,6 +712,7 @@
         "variant_confirmed",
         "model_status",
         "allow_unverified",
+        "compatibility",
         "plan_token",
         "token_valid_seconds",
         "file_sha256"
@@ -746,6 +747,9 @@
         },
         "allow_unverified": {
           "$ref": "machine_results.schema.json#/$defs/dry_run/properties/allow_unverified"
+        },
+        "compatibility": {
+          "$ref": "machine_results.schema.json#/$defs/dry_run/properties/compatibility"
         },
         "plan_token": {
           "type": "string"

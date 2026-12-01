@@ -103,14 +103,14 @@ const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none'])
 const GROWN = new Set(['grown_read', 'grown_read_over_max']);
 const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
-const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'model-unverified', 'model-unknown', 'model-write-not-allowed', 'model-read-not-allowed', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected']);
+const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'model-unverified', 'model-unknown', 'model-write-not-allowed', 'model-read-not-allowed', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected', 'model-string-mismatch', 'model-conversion-failed']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
 const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
 
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -165,6 +165,11 @@ describe('a live write over the fake radios, scenario by scenario', () => {
         expect((result as unknown as { generated?: unknown }).generated).toEqual(generated ?? []);
         expect(JSON.stringify(result)).not.toContain('fixed-host');
       }
+      // P45: how the model difference was settled; the scenario records the pairs it runs
+      const compatibility = (meta as { compatibility?: unknown }).compatibility;
+      const settled = (result as unknown as { compatibility?: { outcome?: string } }).compatibility;
+      if (want === 'ok' && compatibility !== undefined) expect(settled).toEqual(compatibility);
+      else if (want === 'ok') expect(settled?.outcome).toBe('same-model');
       const tolerance = (meta as { tolerance?: unknown }).tolerance;
       if (tolerance !== undefined) {
         // P32: the written report lists every declared entry with the recorded count
@@ -264,6 +269,44 @@ describe('an unverified model (P43)', () => {
     const { r, t } = await live(true, 'unverified_allowed');
     expect(r).toMatchObject({ kind: 'written' });
     expect(pathsOf(t)).toContain('write');
+  });
+});
+
+describe('a model compatibility pair (P45)', () => {
+  const live = async (scenario: string, allowUnverified: boolean) => {
+    const dir = path.join(tempDir(), 'backups');
+    const t = fakeFor('toyclone', scenario, dir);
+    const r = await api
+      .write({
+        radio: radioOf('toyclone'),
+        image: imageOf('toyclone', scenario),
+        transport: t,
+        live: true,
+        allowUnverified,
+        backup: { dir },
+      })
+      .catch((x: unknown) => x);
+    return { r, t };
+  };
+
+  it('an undeclared pair is refused with model-mismatch naming both models, and no write frame goes out', async () => {
+    const { r, t } = await live('compat_refused', false);
+    expect(r).toBeInstanceOf(RigpackError);
+    expect(r).toMatchObject({ kind: 'driver', code: 'model-mismatch', exitCode: 4 });
+    expect((r as RigpackError).message).toContain('TC1F');
+    expect((r as RigpackError).message).toContain('TC1A');
+    expect(pathsOf(t)).not.toContain('write');
+  });
+
+  it('a convert pair is written and the result names the rule', async () => {
+    const { r, t } = await live('compat_convert', true);
+    expect(r).toMatchObject({ kind: 'written', compatibility: { outcome: 'convert', conversion: 'image_scaled' } });
+    expect(pathsOf(t)).toContain('write');
+  });
+
+  it('a write-as-is pair is written and the result says so', async () => {
+    const { r } = await live('compat_as_is', false);
+    expect(r).toMatchObject({ kind: 'written', compatibility: { outcome: 'write-as-is', conversion: null } });
   });
 });
 

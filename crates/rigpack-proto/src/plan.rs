@@ -481,6 +481,7 @@ pub struct Protocol {
     record: Option<crate::record_read::RecordDecl>,
     files: Option<crate::file_session::FileDecl>,
     model_access: crate::model_access::ModelAccessSet,
+    compat: crate::compat::CompatSet,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
 }
 
@@ -499,6 +500,7 @@ impl Protocol {
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
         let p = Protocol::from_value(v)?;
         p.check_models(spec)?;
+        p.compat.check_spec(spec)?;
         Ok(p)
     }
 
@@ -586,6 +588,8 @@ impl Protocol {
         let record = crate::record_read::check(v, &f.steps)?;
         let files = crate::file_session::check(v, &f.steps)?;
         let model_access = crate::model_access::load(v)?;
+        let compat = crate::compat::load(v)?;
+        compat.check(&variants)?;
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
@@ -613,6 +617,7 @@ impl Protocol {
             record,
             files,
             model_access,
+            compat,
             device_info,
         })
     }
@@ -680,6 +685,12 @@ impl Protocol {
     /// allowed on both paths.
     pub fn model_access(&self) -> &crate::model_access::ModelAccessSet {
         &self.model_access
+    }
+
+    /// The model compatibility declarations (schema 0.3.25, P45); empty when the spec declares none: every model
+    /// difference but a declared variant pair is then a `model-mismatch`.
+    pub fn compat(&self) -> &crate::compat::CompatSet {
+        &self.compat
     }
 
     /// The device-info declaration (schema 0.3.21, P47), when the spec has one.

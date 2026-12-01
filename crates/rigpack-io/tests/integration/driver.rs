@@ -92,6 +92,9 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
         names,
         [
             "all_blocks",
+            "compat_as_is",
+            "compat_convert",
+            "compat_refused",
             "disconnect_during_write",
             "drift_refused",
             "firmware_mismatch",
@@ -191,6 +194,18 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                     "{what}: a frame on another path"
                 );
                 assert!(!fake.sent().is_empty() && fake.now() > 0, "{what}");
+            }
+            // P45: a written report names how the model difference was settled
+            if let Ok(Report::Written(_)) = &result {
+                match first.get("compatibility") {
+                    Some(want) => assert_eq!(&json["compatibility"], want, "{what}"),
+                    None => {
+                        let c = &json["compatibility"];
+                        assert_eq!(c["outcome"], "same-model", "{what}");
+                        assert_eq!(c["image_model"], c["radio_model"], "{what}");
+                        assert!(c["conversion"].is_null(), "{what}");
+                    }
+                }
             }
             // P32: a written report lists every declared entry with the recorded count
             if let (Ok(Report::Written(_)), Some(want)) = (&result, first.get("tolerance")) {

@@ -2,6 +2,7 @@
 //! protocol (`testkit`).
 
 mod clone;
+mod compat;
 mod device_info;
 mod diagnostic_read;
 mod explain;

@@ -584,7 +584,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.22");
+        assert_eq!(spec["schema_version"], "0.3.25");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -3400,5 +3400,90 @@ fn the_model_access_is_the_detection_status_with_both_allowances_open() {
         assert_eq!(a.status, status, "{code}");
         assert_eq!(a.status, toyclone_spec().model_status(code), "{code}");
         assert!(a.read && a.write, "{code}");
+    }
+}
+
+mod compat {
+    //! The model compatibility declaration of the pack (schema 0.3.25, capability P45).
+
+    use std::collections::BTreeMap;
+
+    use rigpack_proto::{CompatOutcome, DriverPack, ModelPosition};
+
+    use super::blank;
+    use crate::gate::TcGate;
+    use crate::proto::protocol;
+    use crate::toyclone_spec;
+
+    fn layout_a(model: &[u8; 4]) -> Vec<u8> {
+        let mut b = blank(b"TC1A");
+        b[4..8].copy_from_slice(model);
+        b
+    }
+
+    #[test]
+    fn the_pack_declares_its_two_pairs_and_the_one_position_in_order() {
+        let set = TcGate::compat();
+        assert_eq!(set.positions(), [ModelPosition { offset: 4, size: 4 }]);
+        let pairs: Vec<(&str, &str, Option<&str>)> = set
+            .pairs()
+            .iter()
+            .map(|p| (&*p.image, &*p.radio, p.outcome.conversion()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("TC1E", "TC1A", None),
+                ("TC1F", "TC1A", Some("image_scaled"))
+            ]
+        );
+        assert_eq!(
+            set.pair("TC1F", "TC1A").unwrap().outcome,
+            CompatOutcome::Convert {
+                conversion: "image_scaled".to_string(),
+                params: BTreeMap::from([("offset_scale".to_string(), 1)]),
+            }
+        );
+        // pairs are directed
+        assert!(set.pair("TC1A", "TC1F").is_none());
+        assert!(set.pair("TC1A", "TC1E").is_none());
+        assert_eq!(TcGate::compat(), protocol().compat().clone());
+        // the models are models of the pack, and none of the pairs is the declared variant pair
+        for m in set.models() {
+            assert!(!matches!(
+                toyclone_spec().model_status(&m),
+                rigpack_spec::ModelStatus::Unknown
+            ));
+        }
+    }
+
+    #[test]
+    fn the_model_string_of_an_image_is_its_model_code_and_a_transfer_moves_only_it() {
+        let set = TcGate::compat();
+        assert_eq!(set.texts(&layout_a(b"TC1E")), [b"TC1E".to_vec()]);
+        let mut user = layout_a(b"TC1E");
+        user[300] = 0x42;
+        let radio = layout_a(b"TC1A");
+        let out = set.transfer(&user, &radio);
+        assert_eq!(&out[4..8], b"TC1A");
+        let mut expected = user.clone();
+        expected[4..8].copy_from_slice(b"TC1A");
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn the_conversion_runs_the_named_rule_over_the_radio_as_template() {
+        let radio = layout_a(b"TC1A");
+        let user = layout_a(b"TC1F");
+        let params = BTreeMap::from([("offset_scale".to_string(), 1)]);
+        let out = TcGate::convert_image("image_scaled", &params, &user, &radio).unwrap();
+        assert_eq!(out.len(), radio.len());
+        assert_eq!(&out[4..8], b"TC1A");
+        // a rule that is not in the pack, and a parameter outside the rule's range, fail
+        assert!(TcGate::convert_image("no_such_rule", &params, &user, &radio).is_err());
+        let bad = BTreeMap::from([("offset_scale".to_string(), 9)]);
+        assert!(TcGate::convert_image("image_scaled", &bad, &user, &radio).is_err());
+        // bytes that are no image of the pack fail
+        assert!(TcGate::convert_image("image_scaled", &params, b"nope", &radio).is_err());
     }
 }

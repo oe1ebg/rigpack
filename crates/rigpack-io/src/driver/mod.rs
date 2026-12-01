@@ -14,7 +14,18 @@
 //!    (each names both values). Equal models pass. A pair of models that the pack's compiled-in variant set declares
 //!    ([`DriverPack::variants`], P34) passes only with this write's confirmation ([`Driver::confirm_variant`]);
 //!    without it the run ends with `variant-confirmation-required`, which names both models and the variant fields
-//!    (after the firmware and size checks, so those keep their codes). Any other difference is `model-mismatch`.
+//!    (after the firmware and size checks, so those keep their codes). A pair of models that the pack's compiled-in
+//!    compatibility set declares in this direction ([`DriverPack::compat`], schema 0.3.25, P45) passes with its
+//!    outcome: write as is, or convert. Any other difference is `model-mismatch`, naming both models. When the pack
+//!    declares model-string positions, a text there that differs from its image's identity model ends the run first
+//!    (`model-string-mismatch`). After the firmware and size checks the model access of P43 decides on the radio's
+//!    model and then the image's. Then, for a write-as-is pair, the image to write is the user's image with the
+//!    radio's own bytes at the declared model-string positions; for a convert pair it is the result of
+//!    [`DriverPack::convert_image`], which runs exactly the declared rule over the backup as template and must identify
+//!    as the radio's identity and carry its model string (`model-conversion-failed` otherwise). That image is what the
+//!    image policy approves, what the write session sends under the radio's identity and what the read-back compares
+//!    against. Every refusal of this step comes before the backup is saved and before any write-path frame. The live
+//!    set keeps strict model equality.
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //!    When the pack declares a drift check for the model ([`DriverPack::readback`], P32), a read-path session named
@@ -180,6 +191,8 @@
 #[cfg(test)]
 mod access_tests;
 mod backup;
+#[cfg(test)]
+mod compat_tests;
 mod exchange;
 mod files;
 #[cfg(test)]
@@ -366,6 +379,8 @@ pub struct DryRunPlan {
     pub model_status: rigpack_spec::ModelStatus,
     /// This write carries the explicit flag [`DriverOptions::allow_unverified`] (P43).
     pub allow_unverified: bool,
+    /// The pairs the pack declares for the image's model as image model, each with its radio model and outcome (P45).
+    pub compatibility: Vec<rigpack_proto::PlannedCompat>,
 }
 
 /// The result of a live write that was read back and compared.
@@ -391,6 +406,8 @@ pub struct Written {
     /// whose generated value differs from the image before the overlay (0 included). Never the value. Empty for a
     /// model that declares none.
     pub generated: Vec<rigpack_proto::GeneratedEntry>,
+    /// How step 5 settled the model of the image against the radio's (P45).
+    pub compatibility: rigpack_proto::CompatResult,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
@@ -405,6 +422,8 @@ pub struct Unchanged {
     pub sidecar: PathBuf,
     /// The SHA-256 of the backup, hex.
     pub sha256: String,
+    /// How step 5 settled the model of the image against the radio's (P45).
+    pub compatibility: rigpack_proto::CompatResult,
 }
 
 /// The result of a read: the identity read, the image, and its saved backup.
@@ -453,6 +472,10 @@ type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
 /// The export machine of a file and the handle of the exported entry's name.
 type ExportMachine = Result<(Box<dyn Machine>, rigpack_proto::FileName), ProtoError>;
+
+/// The conversion of a convert pair ([`DriverPack::convert_image`], P45): rule key, params, image, template.
+pub(crate) type ConvertFn =
+    fn(&str, &std::collections::BTreeMap<String, i64>, &[u8], &[u8]) -> Result<Vec<u8>, ProtoError>;
 
 /// The functions of a pack type, so the logic is not generic.
 #[derive(Clone, Copy)]
@@ -507,6 +530,10 @@ pub(crate) struct PackFns {
     pub(crate) minimum: fn() -> Option<String>,
     /// The pack's compiled-in variant set ([`DriverPack::variants`], P34).
     pub(crate) variants: fn() -> VariantSet,
+    /// The pack's compiled-in model compatibility set ([`DriverPack::compat`], P45).
+    pub(crate) compat: fn() -> rigpack_proto::CompatSet,
+    /// The pack's conversion of a convert pair ([`DriverPack::convert_image`], P45).
+    pub(crate) convert: ConvertFn,
     /// The compiled-in read-back declarations of an identity ([`DriverPack::readback`], P32).
     pub(crate) readback: fn(&Identity) -> Readback,
     /// The compiled-in generated values of an identity ([`DriverPack::generated`], P33).
@@ -678,6 +705,8 @@ impl<P: DriverPack + 'static> Driver<P> {
             identify: P::identify_machine,
             minimum: P::minimum_firmware,
             variants: P::variants,
+            compat: P::compat,
+            convert: P::convert_image,
             readback: P::readback,
             generated: P::generated,
             privileged_read: P::privileged_read_machine,

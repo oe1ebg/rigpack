@@ -85,6 +85,11 @@ export interface WriteOptions {
    */
   allowUnverified?: boolean;
   /**
+   * There is no option for model compatibility (P45): the product declares, at compile time, which pairs of an image
+   * model and a radio model a write accepts (write as is, or convert by a declared rule). The dry run lists them in
+   * `compatibility`, and a written result names the outcome there. An undeclared pair ends with `model-mismatch`.
+   */
+  /**
    * The host name a live write lays into the image where the product declares one (schema 0.3.14). A value only: it
    * selects, moves or adds no position. A name that does not fit the declared size or encoding ends the write with
    * the driver error `generated-source-missing` (exit code 2) before any line opens; it is never truncated.

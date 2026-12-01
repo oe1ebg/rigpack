@@ -580,6 +580,7 @@ mod tests {
             "variant_confirmed": false,
             "model_status": "verified",
             "allow_unverified": false,
+            "compatibility": [],
             "plan_token": "abc",
             "token_valid_seconds": 300,
             "file_sha256": "1".repeat(64),

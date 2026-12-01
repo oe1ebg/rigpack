@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.12",
+  "x-schema-version": "0.1.13",
   "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared. Schema 0.1.10 (ADR 0033, P42): the file list result (kind files) and the file export result (kind file-export), and the driver error codes file-change-refused, export-dir-missing, export-exists-different and file-name-unsafe. Schema 0.1.11 (ADR 0033, P39 and P5): the driver error code interrupted and the optional driver error member leave, the outcome of the leave frame that the driver sent once after a session that had entered the radio's mode ended in an error, an interrupt or a disconnect.",
   "oneOf": [
     {
@@ -145,7 +145,8 @@
         "variants",
         "variant_confirmed",
         "model_status",
-        "allow_unverified"
+        "allow_unverified",
+        "compatibility"
       ],
       "properties": {
         "kind": {
@@ -214,6 +215,70 @@
         "allow_unverified": {
           "description": "Schema 0.1.12 (P43). Whether this write carries the explicit flag that lets a model that is listed but not verified be written (the CLI flag --allow-unverified, allow_unverified, allowUnverified, or the MCP plan option allow_unverified). The flag never lets an unknown model or a forbidden allowance pass.",
           "type": "boolean"
+        },
+        "compatibility": {
+          "description": "Schema 0.1.13 (P45). The pairs the pack declares for the image's model as image model: each radio model with its outcome (write-as-is or convert) and the conversion key (null for write-as-is). Empty when the pack declares none for this model.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "radio",
+              "outcome",
+              "conversion"
+            ],
+            "properties": {
+              "radio": {
+                "type": "string",
+                "minLength": 1
+              },
+              "outcome": {
+                "enum": [
+                  "write-as-is",
+                  "convert"
+                ]
+              },
+              "conversion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "compatibility_result": {
+      "description": "Schema 0.1.13 (P45). How the driver settled the model difference of a write: the image model, the radio model, the outcome (same-model, variant, write-as-is or convert) and the conversion key (null unless convert).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image_model",
+        "radio_model",
+        "outcome",
+        "conversion"
+      ],
+      "properties": {
+        "image_model": {
+          "type": "string"
+        },
+        "radio_model": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "same-model",
+            "variant",
+            "write-as-is",
+            "convert"
+          ]
+        },
+        "conversion": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -229,7 +294,8 @@
         "reconnect_attempts",
         "blocks_written",
         "readback_tolerance",
-        "generated"
+        "generated",
+        "compatibility"
       ],
       "properties": {
         "kind": {
@@ -294,6 +360,9 @@
             }
           }
         },
+        "compatibility": {
+          "$ref": "#/$defs/compatibility_result"
+        },
         "generated": {
           "description": "The generated values the pack declares for the identity (schema 0.3.14, P33), in declaration order: every entry with its key, kind, image position and the number of its bytes whose generated value differs from the image before the overlay (count 0 included). Never the value. Kept apart from readback_tolerance. Empty for a pack that declares none.",
           "type": "array",
@@ -346,11 +415,15 @@
         "identity",
         "backup",
         "sidecar",
-        "sha256"
+        "sha256",
+        "compatibility"
       ],
       "properties": {
         "kind": {
           "const": "unchanged"
+        },
+        "compatibility": {
+          "$ref": "#/$defs/compatibility_result"
         },
         "identity": {
           "$ref": "#/$defs/identity"
@@ -560,6 +633,8 @@
             "machine-failed",
             "gate-refused",
             "model-mismatch",
+            "model-string-mismatch",
+            "model-conversion-failed",
             "variant-confirmation-required",
             "model-unverified",
             "model-unknown",

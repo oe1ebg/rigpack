@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rigpack_proto::{
-    Failure, GatePath, Identity, PlannedVariant, PolicyRefusal, ProtoError, Reason, Refusal,
+    CompatKind, CompatResult, Failure, GatePath, Identity, PlannedCompat, PlannedVariant,
+    PolicyRefusal, ProtoError, Reason, Refusal,
 };
 use rigpack_spec::schema::{schema, validate_def};
 use serde_json::{json, Value};
@@ -15,9 +16,10 @@ use crate::driver::{
     Unchanged, Written,
 };
 use crate::report::{
-    diagnostic_json, error_json, file_export_json, files_json, identify_json, live_detail_json,
-    live_report_json, live_set_detail_json, live_values_json, read_json, record_json, report_json,
-    DiagnosticBlob, FileExport, FileItem, FileList, LiveDetail, LiveItemStatus, RecordBytes,
+    diagnostic_json, error_json, exit_of_code, file_export_json, files_json, identify_json,
+    live_detail_json, live_report_json, live_set_detail_json, live_values_json, read_json,
+    record_json, report_json, DiagnosticBlob, FileExport, FileItem, FileList, LiveDetail,
+    LiveItemStatus, RecordBytes,
 };
 use crate::report::{
     restore_error_json, restore_json, RestartWait, RestoreDone, RestorePlan, RestoreReport,
@@ -47,6 +49,15 @@ fn ok(def: &str, v: &Value) {
     validate_def("machine_results.schema.json", def, v, def).unwrap();
 }
 
+fn same() -> CompatResult {
+    CompatResult {
+        image_model: "TC-1".into(),
+        radio_model: "TC-1".into(),
+        kind: CompatKind::SameModel,
+        conversion: None,
+    }
+}
+
 fn pairs() -> Vec<(String, Value)> {
     vec![("tc.a".into(), json!(1)), ("tc.b".into(), json!("x"))]
 }
@@ -70,8 +81,27 @@ fn every_kind_follows_its_definition() {
         variant_confirmed: true,
         model_status: rigpack_spec::ModelStatus::Unverified,
         allow_unverified: true,
+        compatibility: vec![
+            PlannedCompat {
+                radio: "C".into(),
+                kind: CompatKind::WriteAsIs,
+                conversion: None,
+            },
+            PlannedCompat {
+                radio: "D".into(),
+                kind: CompatKind::Convert,
+                conversion: Some("rule".into()),
+            },
+        ],
     };
     let j = report_json(&Report::DryRun(plan));
+    assert_eq!(
+        j["compatibility"],
+        json!([
+            {"radio": "C", "outcome": "write-as-is", "conversion": null},
+            {"radio": "D", "outcome": "convert", "conversion": "rule"}
+        ])
+    );
     assert_eq!(j["kind"], "dry-run");
     assert_eq!(j["variants"][0]["model"], "B");
     assert_eq!(j["variants"][0]["fields"], json!(["f", "g"]));
@@ -90,6 +120,7 @@ fn every_kind_follows_its_definition() {
         blocks_written: 3,
         readback_tolerance: Vec::new(),
         generated: Vec::new(),
+        compatibility: same(),
     }));
     assert_eq!(w["readback_tolerance"], json!([]));
     assert_eq!(w["generated"], json!([]));
@@ -102,6 +133,7 @@ fn every_kind_follows_its_definition() {
         backup: PathBuf::from("dir/backup.bin"),
         sidecar: PathBuf::from("dir/backup.json"),
         sha256: SHA.into(),
+        compatibility: same(),
     }));
     ok("unchanged", &u);
     ok("report", &u);
@@ -170,6 +202,7 @@ fn a_value_of_the_wrong_kind_or_shape_is_refused() {
         backup: PathBuf::from("b"),
         sidecar: PathBuf::from("s"),
         sha256: SHA.into(),
+        compatibility: same(),
     }));
     assert!(validate_def("machine_results.schema.json", "written", &w, "x").is_err());
     let mut bad = w.clone();
@@ -216,6 +249,19 @@ fn every_variant() -> Vec<DriverError> {
             radio: "a".into(),
             image: "b".into(),
             fields: vec!["f".into(), "g".into()],
+        },
+        DriverError::ModelStringMismatch {
+            side: "image",
+            model: "a".into(),
+            offset: 8,
+            size: 4,
+            text: "b".into(),
+        },
+        DriverError::ModelConversionFailed {
+            radio: "a".into(),
+            image: "b".into(),
+            conversion: "c".into(),
+            reason: "r".into(),
         },
         DriverError::DriftDetected {
             offset: 7,
@@ -370,6 +416,8 @@ fn every_variant_is_listed() {
             | DriverError::ModelMismatch { .. }
             | DriverError::VariantConfirmationRequired { .. }
             | DriverError::ModelAccessRefused { .. }
+            | DriverError::ModelStringMismatch { .. }
+            | DriverError::ModelConversionFailed { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
@@ -585,6 +633,7 @@ fn restore_plan() -> RestorePlan {
             variant_confirmed: false,
             model_status: rigpack_spec::ModelStatus::Verified,
             allow_unverified: false,
+            compatibility: vec![],
         },
         limit_ms: 600,
         poll_ms: 100,
@@ -627,6 +676,7 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
             backup: PathBuf::from("b.bin"),
             sidecar: PathBuf::from("b.json"),
             sha256: SHA.into(),
+            compatibility: same(),
         }),
         restart: RestartWait {
             probes: 3,
@@ -776,4 +826,72 @@ fn the_file_results_follow_their_definitions() {
         (Some("file-export"), Some(true))
     );
     assert!(j.get("data").is_none());
+}
+
+#[test]
+fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcomes() {
+    let cases = [
+        (CompatKind::SameModel, "same-model", None),
+        (CompatKind::Variant, "variant", None),
+        (CompatKind::WriteAsIs, "write-as-is", None),
+        (CompatKind::Convert, "convert", Some("rule")),
+    ];
+    for (kind, name, conversion) in cases {
+        let c = CompatResult {
+            image_model: "A".into(),
+            radio_model: "B".into(),
+            kind,
+            conversion: conversion.map(str::to_string),
+        };
+        let want = json!({"image_model": "A", "radio_model": "B", "outcome": name, "conversion": conversion});
+        let w = report_json(&Report::Written(Written {
+            identity: id(),
+            backup: PathBuf::from("dir/backup.bin"),
+            sidecar: PathBuf::from("dir/backup.json"),
+            sha256: SHA.into(),
+            reconnect_attempts: 0,
+            blocks_written: 1,
+            readback_tolerance: Vec::new(),
+            generated: Vec::new(),
+            compatibility: c.clone(),
+        }));
+        assert_eq!(w["compatibility"], want, "{name}");
+        ok("report", &w);
+        let u = report_json(&Report::Unchanged(Unchanged {
+            identity: id(),
+            backup: PathBuf::from("dir/backup.bin"),
+            sidecar: PathBuf::from("dir/backup.json"),
+            sha256: SHA.into(),
+            compatibility: c,
+        }));
+        assert_eq!(u["compatibility"], want, "{name}");
+        ok("report", &u);
+    }
+}
+
+#[test]
+fn the_compatibility_refusals_have_codes_that_follow_the_schema_and_exit_with_4() {
+    let string = DriverError::ModelStringMismatch {
+        side: "image",
+        model: "A".into(),
+        offset: 4,
+        size: 4,
+        text: "B".into(),
+    };
+    let convert = DriverError::ModelConversionFailed {
+        radio: "B".into(),
+        image: "A".into(),
+        conversion: "rule".into(),
+        reason: "no".into(),
+    };
+    for (e, code) in [
+        (string, "model-string-mismatch"),
+        (convert, "model-conversion-failed"),
+    ] {
+        let j = error_json(&e);
+        assert_eq!(j["code"], code);
+        assert_eq!(exit_of_code(code), 4);
+        assert!(e.to_string().starts_with(code), "{e}");
+        validate_def("machine_results.schema.json", "driver_error", &j, "x").unwrap();
+    }
 }

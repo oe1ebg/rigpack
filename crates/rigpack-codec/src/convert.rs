@@ -357,6 +357,30 @@ impl Kit {
         target_format: &str,
         base: &ConvertBase,
     ) -> Result<(Vec<u8>, Vec<Note>)> {
+        self.convert_with(source, target_pack, target_format, None, base)
+    }
+
+    /// Like [`Kit::convert`], but runs exactly the rule `key` of the target pack (it must convert the source's pack and
+    /// format to `target_format`). A pack with several rules between the same two formats stays unambiguous.
+    pub fn convert_by_key(
+        &self,
+        source: &Parsed,
+        target_pack: &str,
+        target_format: &str,
+        key: &str,
+        base: &ConvertBase,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
+        self.convert_with(source, target_pack, target_format, Some(key), base)
+    }
+
+    fn convert_with(
+        &self,
+        source: &Parsed,
+        target_pack: &str,
+        target_format: &str,
+        key: Option<&str>,
+        base: &ConvertBase,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
         let d = source.detected();
         let names = format!("{}/{} to {target_pack}/{target_format}", d.pack, d.format);
         if self.pack(&d.pack).is_none() {
@@ -374,7 +398,10 @@ impl Kit {
             .conversions
             .iter()
             .find(|r| {
-                r.source.pack == d.pack && r.source.format == d.format && r.target == target_format
+                r.source.pack == d.pack
+                    && r.source.format == d.format
+                    && r.target == target_format
+                    && key.is_none_or(|k| r.key == k)
             })
             .ok_or_else(|| Error::Request(format!("no conversion rule for {names}")))?;
         if let ConvertBase::Template(t, _) = base {

@@ -24,6 +24,7 @@
 
 mod capture_import;
 mod capture_pcapng;
+mod compat;
 mod core;
 mod device_info;
 mod diagnostic_read;

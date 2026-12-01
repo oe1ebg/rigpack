@@ -478,3 +478,35 @@ fn rules_without_params_convert_exactly_as_before() {
         .unwrap();
     assert_eq!(first_freq(&bytes), 100);
 }
+
+#[test]
+fn a_rule_runs_by_its_key_and_a_wrong_key_or_pair_is_refused() {
+    // two rules between the same two formats: the key picks one, selecting by formats alone takes the first
+    let kit = kit_edit(|f| {
+        f["schema_version"] = json!("0.1.1");
+        let i = rule_of(f, "copy");
+        let mut second = f["rules"][i].clone();
+        second["key"] = json!("copy_scaled");
+        second["fields"][4]["multiply"] = json!(3);
+        f["rules"].as_array_mut().unwrap().push(second);
+    });
+    let source = kit.parse(&src()).unwrap();
+    let p = params();
+    let (first, _) = kit
+        .convert(&source, "mini", "mini_image", &defaults(&p))
+        .unwrap();
+    assert_eq!(first_freq(&first), 100);
+    let (by_key, _) = kit
+        .convert_by_key(&source, "mini", "mini_image", "copy_scaled", &defaults(&p))
+        .unwrap();
+    assert_eq!(first_freq(&by_key), 300);
+    let (same, _) = kit
+        .convert_by_key(&source, "mini", "mini_image", "copy", &defaults(&p))
+        .unwrap();
+    assert_eq!(same, first);
+    // a key that is no rule of this pair of formats is a refusal that names the formats
+    match kit.convert_by_key(&source, "mini", "mini_image", "no_such_rule", &defaults(&p)) {
+        Err(Error::Request(m)) => assert!(m.contains("no conversion rule"), "{m}"),
+        other => panic!("expected a request error, got {other:?}"),
+    }
+}
