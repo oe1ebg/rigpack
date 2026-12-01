@@ -931,6 +931,64 @@ def d_gone():
     return rec
 
 
+# the made-up radio-owned declaration of toyclone (packs/toyclone/spec/protocol.json, radio_owned, schema 0.3.26, P44),
+# written down a second time here, on purpose: a radio whose backup carries the build number 1337 (u16 little endian at
+# 22) owns the reserved trailer bytes and parts of the first channel record; a clone write also takes the spare bytes
+# and two nibbles of the second channel record.
+PRESERVE_MARKER_AT, PRESERVE_MARKER = 22, bytes([0x39, 0x05])
+PRESERVE_RANGE = ('marked_reserved', 1698, 8)
+PRESERVE_MERGE = ('marked_first_channel', 98, bytes([0xFF, 0x0F]))
+CLONE_RANGE = ('clone_spare', 1706, 16)
+CLONE_MERGE = ('clone_second_channel', 114, bytes([0x0F, 0xF0]))
+
+
+def preserve_images(images):
+    """-> the bytes of the preserve scenarios: the radio's backup (it carries the marker), the user's image (it differs
+    from the radio's in every owned part), and the images that a plain and a clone write lay in."""
+    basic = image_bytes(images['image_a_basic'])
+    edit = image_bytes(images['image_a_edit'])
+    for m in (basic, edit):
+        assert m[PRESERVE_MARKER_AT:PRESERVE_MARKER_AT + 2] != PRESERVE_MARKER
+    def put(data, at, value):
+        b = bytearray(data)
+        b[at:at + len(value)] = value
+        return bytes(b)
+    radio = put(put(basic, PRESERVE_MARKER_AT, PRESERVE_MARKER), PRESERVE_RANGE[1], bytes(range(0x31, 0x39)))
+    user = put(edit, PRESERVE_MARKER_AT, PRESERVE_MARKER)
+    user = put(user, PRESERVE_RANGE[1], bytes(8))
+    user = put(user, PRESERVE_MERGE[1], bytes(radio[98 + i] ^ 0xFF for i in range(2)))
+    user = put(user, CLONE_RANGE[1], bytes(range(0x41, 0x51)))
+    user = put(user, CLONE_MERGE[1], bytes(radio[114 + i] ^ 0xFF for i in range(2)))
+
+    def lay(image, groups):
+        """The parts of each group in order: a group's ranges, then its merges (the set first, then the write kind)."""
+        out, applied = bytearray(image), []
+        for ranges, merges in groups:
+            for pid, start, length in ranges:
+                out[start:start + length] = radio[start:start + length]
+                applied.append((pid, 'range', start, length))
+            for pid, start, mask in merges:
+                for i, m in enumerate(mask):
+                    out[start + i] = (image[start + i] & ~m & 0xFF) | (radio[start + i] & m)
+                applied.append((pid, 'merge', start, len(mask)))
+        return bytes(out), [{'id': a, 'kind': k, 'start': s, 'length': n,
+                             'changed': sum(1 for j in range(s, s + n) if out[j] != image[j])}
+                            for a, k, s, n in applied]
+    plain, plain_parts = lay(user, [([PRESERVE_RANGE], [PRESERVE_MERGE])])
+    clone, clone_parts = lay(user, [([PRESERVE_RANGE], [PRESERVE_MERGE]), ([CLONE_RANGE], [CLONE_MERGE])])
+    assert plain != user and clone != plain
+    return {'radio': radio, 'user': user, 'plain': plain, 'plain_parts': plain_parts, 'clone': clone,
+            'clone_parts': clone_parts}
+
+
+def preserve_inputs(images):
+    pv = preserve_images(images)
+    return {'preserve_user.tcimg': pv['user'], 'preserve_radio.tcimg': pv['radio']}
+
+
+F_PRESERVE_USER = 'toyclone/preserve/inputs/preserve_user.tcimg'
+
+
 def driver_fixtures(images):
     """-> {'<scenario>/<NN>-<session>.json': transcript} of the driver scenarios."""
     basic = image_bytes(images['image_a_basic'])
@@ -973,6 +1031,8 @@ def driver_fixtures(images):
     c_answer = ('TCOK2 TC1A %s\r\n' % RESTORE_FIRMWARE).encode()
     c_ok = [('backup', 'read', r_g2(d_read(c_radio, size=RESTORE_IMAGE_SIZE, ident=c_answer))),
             ('write', 'write', r_g2(d_write(c_radio, c_new, size=RESTORE_IMAGE_SIZE, ident=c_answer)))]
+    pv = preserve_images(images)
+    p_ok = [('backup', 'read', d_read(pv['radio']))]
     scenarios = [
         ('success', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal.', f_edit,
          'ok', ok + [('read-back', 'read', d_read(edit))]),
@@ -1039,6 +1099,19 @@ def driver_fixtures(images):
          'offset_scale 1 (schema 0.3.25, P45), and the unverified image model needs allow_unverified. The converted '
          'image is the rule\'s result over the radio\'s backup; the read-back equals it.' % RESTORE_FIRMWARE,
          f_f_edit, 'ok', c_ok + [('read-back', 'read', r_g2(d_read(c_new, size=RESTORE_IMAGE_SIZE, ident=c_answer)))]),
+        ('preserve_merge', 'The radio\'s backup carries the build number 1337, which chooses the declared set "marked" '
+         '(schema 0.3.26, P44): the reserved trailer bytes come from the radio as a whole range and parts of the first '
+         'channel record as a bit merge. The written image is the user\'s image with those parts laid in; the '
+         'read-back equals it.', F_PRESERVE_USER, 'ok',
+         p_ok + [('write', 'write', d_write(pv['radio'], pv['plain'])), ('read-back', 'read', d_read(pv['plain']))]),
+        ('preserve_clone', 'The same write as preserve_merge with the explicit clone option of this run: the chosen '
+         'set and the parts of the write kind clone (the spare bytes and two nibbles of the second channel record) are '
+         'laid in; the read-back equals the merged image.', F_PRESERVE_USER, 'ok',
+         p_ok + [('write', 'write', d_write(pv['radio'], pv['clone'])), ('read-back', 'read', d_read(pv['clone']))]),
+        ('preserve_readback_mismatch', 'The same write as preserve_merge, but the radio holds the unmerged user image '
+         'afterwards: the read-back compares against the merged image and names the first byte of the first merged '
+         'part.', F_PRESERVE_USER, 'readback-mismatch',
+         p_ok + [('write', 'write', d_write(pv['radio'], pv['plain'])), ('read-back', 'read', d_read(pv['user']))]),
         ('drift_refused', 'The radio is a TC1E, whose declared drift check reads %d bytes at %d, sends the '
          'diagnostics request and reads them again: byte %d changed across the command, so the run ends after the '
          'backup, before any write-path frame.' % (RB_DRIFT_SIZE, RB_DRIFT_AT, RB_DRIFTED_AT), f_e_edit,
@@ -1092,6 +1165,12 @@ def driver_fixtures(images):
                 driver['corrupt_at'] = RB_OUTSIDE_RANGE_AT
             if name == 'drift_refused':
                 driver['drift_at'] = RB_DRIFTED_AT
+            if name.startswith('preserve_'):
+                driver['preserve'] = {'set': 'marked', 'kind': 'clone' if name == 'preserve_clone' else None,
+                                      'parts': pv['clone_parts'] if name == 'preserve_clone' else pv['plain_parts']}
+                driver['clone'] = name == 'preserve_clone'
+                if name == 'preserve_readback_mismatch':
+                    driver['corrupt_at'] = min(i for i in range(len(pv['user'])) if pv['user'][i] != pv['plain'][i])
             if name.startswith('rate_search'):
                 driver['rate_found'] = found_at if expect == 'ok' else None
             out['%s/%02d-%s.json' % (name, i, session)] = {
@@ -2486,6 +2565,8 @@ def build_fixtures():
     put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():
         put_json('toyclone/driver/' + rel, doc)
+    for name, data in preserve_inputs(images).items():
+        files['toyclone/preserve/inputs/' + name] = data
     for rel, doc in live_set_fixtures(images).items():
         put_json('toyclone/live_set/' + rel, doc)
     for rel, doc in restore_fixtures(images).items():

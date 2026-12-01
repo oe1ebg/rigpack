@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.25",
+ "schema_version": "0.3.26",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1566,6 +1566,75 @@
    "capture"
   ],
   "doc": "Made up. A radio that identifies as TC1B is asked TCVAR?; the error reply TCVAR ERR 7 means it is the sub-model TC1C, the normal answer TCVAR OK keeps TC1B."
+ },
+ "radio_owned": {
+  "sets": [
+   {
+    "id": "marked",
+    "markers": [
+     {
+      "source": "radio",
+      "field": "tc.header.build",
+      "value": "3905",
+      "doc": "Made up. The radio's backup carries the build number 1337 (u16 little endian)."
+     }
+    ],
+    "ranges": [
+     {
+      "id": "marked_reserved",
+      "start": 1698,
+      "length": 8,
+      "doc": "Made up. The reserved bytes of the trailer stay as the radio has them."
+     }
+    ],
+    "merges": [
+     {
+      "id": "marked_first_channel",
+      "start": 98,
+      "length": 2,
+      "mask": "ff0f",
+      "doc": "Made up. The first byte and the low nibble of the second byte of the first channel record stay as the radio has them."
+     }
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made up. A radio whose build number is 1337 owns the reserved trailer bytes and parts of its first channel."
+   }
+  ],
+  "write_kinds": [
+   {
+    "kind": "clone",
+    "ranges": [
+     {
+      "id": "clone_spare",
+      "start": 1706,
+      "length": 16,
+      "doc": "Made up. A clone write also takes the spare bytes from the radio."
+     }
+    ],
+    "merges": [
+     {
+      "id": "clone_second_channel",
+      "start": 114,
+      "length": 2,
+      "mask": "0ff0",
+      "doc": "Made up. A clone write also takes two nibbles of the second channel record from the radio."
+     }
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "doc": "Made up. The extra parts of a clone write."
+   }
+  ],
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made up. One marker-chosen set of radio-owned parts and the parts of the clone write kind."
  },
  "model_compatibility": {
   "positions": [

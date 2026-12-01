@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 4
+PLANNED_COUNT = 3
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -161,7 +161,7 @@ def test_capability_shape_check_catches_damage():
         cells[3] = 'R99'
         copy[f3] = ' | '.join(cells)
 
-    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P44 |'))
+    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P48 |'))
     p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
 
     def planned_to_covered(copy):
@@ -689,7 +689,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P45', 'P46', 'P47', 'P50', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P44', 'P45', 'P46', 'P47', 'P50', 'P51']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():
@@ -811,3 +811,18 @@ def test_capability_row_p45_is_covered_and_names_tests_in_both_tiers():
     safety = read('docs/SAFETY.md')
     inv6 = next(line for line in safety.splitlines() if line.startswith('6. '))
     assert 'approval (e)' in inv6 and '2026-11-30' in inv6
+
+
+def test_capability_row_p44_is_covered_and_names_tests_in_both_tiers():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P44 |'))
+    assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('tests::preserve', 'write_policy::preserve', 'preserve_merge', 'preserve_clone',
+                 'preserve_readback_mismatch', 'conformance/toyclone/driver/', 'preserve.rs'):
+        assert name in row, name
+    for rel in ('crates/rigpack-io/tests/integration/preserve.rs', 'crates/rigpack-proto/src/tests/preserve.rs'):
+        assert (ROOT / rel).is_file(), rel
+    safety = read('docs/SAFETY.md')
+    section = safety.split('### Radio-owned parts (schema 0.3.26, P44, ADR 0033 approval (d))', 1)[1].split('\n## ', 1)[0]
+    for word in ('compile-time pack data', 'only takes bytes or masked bits', 'never widens', 'clone', 'off by default',
+                 'before the image policy check', 'preserve-refused', 'clone-not-declared'):
+        assert word in norm(section), word

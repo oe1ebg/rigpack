@@ -476,6 +476,10 @@ static WRITE: CommandSpec = CommandSpec {
             "allow-unverified",
             "Allow, for this run only, a model that is listed but not verified (a model the pack does not list, and a model whose declared allowance is false, stay refused)",
         ),
+        ArgSpec::flag(
+            "clone",
+            "Write as a clone, for this run only: the pack's radio-owned parts of the write kind clone are taken from the radio as well (a pack without them refuses the flag)",
+        ),
         ArgSpec::option(
             "host-name",
             ValueType::Text,

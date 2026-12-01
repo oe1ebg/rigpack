@@ -619,6 +619,11 @@ mod fake_radio {
         fs::read(root().join("files").join(name)).unwrap()
     }
 
+    /// The backup the radio of the preserve scenarios holds (a file of the generator).
+    fn preserve_radio() -> Vec<u8> {
+        fs::read(root().join("preserve/inputs/preserve_radio.tcimg")).unwrap()
+    }
+
     /// The radio of each scenario, as the generator describes it.
     fn radio(scenario: &str) -> FakeRadio {
         let basic = FakeRadio::new(file("image_a_basic.tcimg"));
@@ -651,6 +656,11 @@ mod fake_radio {
             "readback_outside_range" => basic.flip_at_commit(1704, 0x01),
             // the made-up TC1E: its declared drift check finds byte 66 changed across the command
             "drift_refused" => basic.with_model("TC1E").drift_on_diagnostics(66, 0x01),
+            // P44: the radio holds the build number 1337 and its own owned parts; the user's image is the file
+            "preserve_merge" | "preserve_clone" => FakeRadio::new(preserve_radio()),
+            "preserve_readback_mismatch" => FakeRadio::new(preserve_radio()).hold_after_write(
+                fs::read(root().join("preserve/inputs/preserve_user.tcimg")).unwrap(),
+            ),
             "rate_search_found" => basic.with_line_rate(12500),
             "rate_search_none" => basic.with_line_rate(9600),
             "rate_change" => basic.with_line_rate(19200),
@@ -763,7 +773,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 26);
+        assert_eq!(all.len(), 29);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

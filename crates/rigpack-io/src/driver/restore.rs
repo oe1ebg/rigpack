@@ -202,7 +202,12 @@ fn restore<'a>(
             Ok(checked) => checked,
             Err(e) => return done(Ok(Err(e))),
         };
-        let write = write_variant(pack, options.clone(), variant_confirmed, image, None);
+        // a restore uses no write kind: the clone option never reaches its write step
+        let write_options = DriverOptions {
+            clone: false,
+            ..options.clone()
+        };
+        let write = write_variant(pack, write_options, variant_confirmed, image, None);
         at(RestoreStep::Write, write).then(move |written| match written {
             Err(e) => done(Ok(Err(e))),
             Ok(Report::DryRun(write)) => {

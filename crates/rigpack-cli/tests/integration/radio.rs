@@ -851,6 +851,9 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         "compat_refused",
         "compat_as_is",
         "compat_convert",
+        "preserve_merge",
+        "preserve_clone",
+        "preserve_readback_mismatch",
     ] {
         let sessions = scenario("toyclone", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -877,6 +880,9 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         if sessions[0].0["driver"]["allow_unverified"] == true {
             args.push("--allow-unverified");
         }
+        if sessions[0].0["driver"]["clone"] == true {
+            args.push("--clone");
+        }
         let image = image_of("toyclone", name);
         args.push(&image);
         let o = rig.run(&args);
@@ -895,6 +901,15 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
                 match sessions[0].0["driver"].get("compatibility") {
                     Some(want) => assert_eq!(&j["compatibility"], want, "{name}"),
                     None => assert_eq!(j["compatibility"]["outcome"], "same-model", "{name}"),
+                }
+                // P44: the report carries the chosen set, the write kind and each applied part
+                match sessions[0].0["driver"].get("preserve") {
+                    Some(want) => assert_eq!(&j["preserve"], want, "{name}"),
+                    None => assert_eq!(
+                        j["preserve"],
+                        json!({"set": null, "kind": null, "parts": []}),
+                        "{name}"
+                    ),
                 }
                 // P32: the tolerance list is the scenario's recorded one, and the text report names each entry
                 if let Some(want) = sessions[0].0["driver"].get("tolerance") {
@@ -1950,6 +1965,67 @@ fn a_compatibility_scenario_reports_its_outcome_in_json_and_text_and_a_dry_run_l
         machine_schema("report", &j);
         assert_eq!(j["compatibility"][0]["radio"], "TC1A", "{name}");
         assert_eq!(j["compatibility"][0]["outcome"], outcome, "{name}");
+        assert_eq!(rig.opens(), 0);
+    }
+}
+
+#[test]
+fn a_preserve_scenario_names_its_set_and_parts_in_text_and_a_dry_run_lists_the_declaration() {
+    for name in ["preserve_merge", "preserve_clone"] {
+        let sessions = scenario("toyclone", name);
+        let image = image_of("toyclone", name);
+        let clone = name == "preserve_clone";
+        let rig = Rig::new(sessions.iter().map(|(_, t)| t.clone()).collect(), vec![]);
+        let d = Dir::new(&format!("preserve-text-{name}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let bk = d.path("bk");
+        let mut args = vec!["write", "--live", "--port", "p", "--backup-dir", &bk];
+        if clone {
+            args.push("--clone");
+        }
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 0, "{name}: {} {}", o.out, o.err);
+        assert!(
+            o.out.contains("radio-owned parts: set marked"),
+            "{name}: {}",
+            o.out
+        );
+        for part in sessions[0].0["driver"]["preserve"]["parts"]
+            .as_array()
+            .unwrap()
+        {
+            let line = format!(
+                "{} {} (start {}, length {}): {} bytes changed",
+                part["kind"].as_str().unwrap(),
+                part["id"].as_str().unwrap(),
+                part["start"],
+                part["length"],
+                part["changed"]
+            );
+            assert!(o.out.contains(&line), "{name}: {line}\n{}", o.out);
+        }
+        // the dry run lists the declared sets and, with the option, the clone parts; it opens nothing
+        let rig = Rig::new(vec![], vec![]);
+        let mut args = vec!["write", "--json"];
+        if clone {
+            args.push("--clone");
+        }
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 0, "{name}: {} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("report", &j);
+        assert_eq!(j["preserve"]["sets"][0]["id"], "marked", "{name}");
+        assert_eq!(
+            j["preserve"]["sets"][0]["markers"][0]["value"], "3905",
+            "{name}"
+        );
+        assert_eq!(
+            j["preserve"]["kind"],
+            if clone { json!("clone") } else { json!(null) }
+        );
+        assert_eq!(j["preserve"]["kind_parts"].is_object(), clone, "{name}");
         assert_eq!(rig.opens(), 0);
     }
 }

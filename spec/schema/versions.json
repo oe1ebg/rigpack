@@ -86,12 +86,12 @@
       "sha256": "24db8113a410629fd1610da0d6ad76c45ad0e647b3f4462856185b6a6431ca46"
     },
     "machine_results.schema.json": {
-      "version": "0.1.13",
-      "sha256": "8bc45974492da496fd2b931d3417cca597b9c8b2b2a5fd877d24cf39141db17e"
+      "version": "0.1.14",
+      "sha256": "13c1eb0ea7464b965b4d5ef83597b20c0c34cd302d70338ec0efd2d576072ac6"
     },
     "mcp_results.schema.json": {
-      "version": "0.1.12",
-      "sha256": "28018559f6773052637e958ea5406f28eeed820cb47cfc59e782772f1ad1214e"
+      "version": "0.1.13",
+      "sha256": "ca9e712d48a90e1c2d03671075fa641ad1a3be3c3bbdcb0b74c7fac02cc61210"
     },
     "normalisation.schema.json": {
       "version": "0.1.0",
@@ -110,8 +110,8 @@
       "sha256": "a12dceafd7ee43316e20f3faec7b9d05e725c1292de4bf5bd9e5afe63eb03aa8"
     },
     "protocol.schema.json": {
-      "version": "0.3.25",
-      "sha256": "bbe1e2970513ece5753b3e90d9ff117889c451f9767961d7b4dcfa107923844f"
+      "version": "0.3.26",
+      "sha256": "7682aec7ab40d3340fe8a9f1609ff6f701171169e6655ef0a8cfc9ace5865f56"
     },
     "schema_case.schema.json": {
       "version": "0.1.0",

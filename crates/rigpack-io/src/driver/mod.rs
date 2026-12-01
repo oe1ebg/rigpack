@@ -24,8 +24,13 @@
 //!    [`DriverPack::convert_image`], which runs exactly the declared rule over the backup as template and must identify
 //!    as the radio's identity and carry its model string (`model-conversion-failed` otherwise). That image is what the
 //!    image policy approves, what the write session sends under the radio's identity and what the read-back compares
-//!    against. Every refusal of this step comes before the backup is saved and before any write-path frame. The live
-//!    set keeps strict model equality.
+//!    against. Then the radio-owned parts the pack declares ([`DriverPack::radio_owned`], schema 0.3.26, P44, ADR 0033
+//!    approval (d)) are laid into that image from the backup ([`rigpack_proto::write_policy::preserve::build`]): the
+//!    first set whose markers hold (or the default set), plus the parts of the `clone` write kind when the run has
+//!    [`DriverOptions::clone`]. Only whole ranges and masked bits of the backup are taken; the merged image is what the
+//!    policy approves, the write session sends and the read-back compares against. A part or marker that does not fit
+//!    is `preserve-refused`. Every refusal of this step comes before the backup is saved and before any write-path
+//!    frame. The live set keeps strict model equality.
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //!    When the pack declares a drift check for the model ([`DriverPack::readback`], P32), a read-path session named
@@ -207,6 +212,8 @@ mod live_declared;
 #[cfg(test)]
 mod live_set_tests;
 #[cfg(test)]
+mod preserve_tests;
+#[cfg(test)]
 mod purge_tests;
 #[cfg(test)]
 mod read_mode_tests;
@@ -327,6 +334,11 @@ pub struct DriverOptions {
     /// pack does not list (`model-unknown`) or a forbidden allowance (`model-write-not-allowed`) pass, and it never
     /// reaches a gate, the image policy, an allowlist or a write set.
     pub allow_unverified: bool,
+    /// The explicit flag of this run that names the write kind `clone` (schema 0.3.26, P44, ADR 0033 approval (d)): the
+    /// pack's clone entry adds its radio-owned parts to the chosen set. Off by default and never remembered across runs.
+    /// A pack that declares no clone entry refuses it before any line opens, also in a dry run (`clone-not-declared`).
+    /// A restore never uses it. It never reaches a gate, an allowlist, a write set or the image policy.
+    pub clone: bool,
 }
 
 impl Default for DriverOptions {
@@ -339,6 +351,7 @@ impl Default for DriverOptions {
             all_blocks: false,
             sources: None,
             allow_unverified: false,
+            clone: false,
         }
     }
 }
@@ -381,6 +394,9 @@ pub struct DryRunPlan {
     pub allow_unverified: bool,
     /// The pairs the pack declares for the image's model as image model, each with its radio model and outcome (P45).
     pub compatibility: Vec<rigpack_proto::PlannedCompat>,
+    /// The radio-owned parts a live write would lay in (P44): the write kind, the declared sets in order with their
+    /// markers, and the kind's parts. Nothing is read in a dry run, so no set is chosen.
+    pub preserve: rigpack_proto::PlannedPreserve,
 }
 
 /// The result of a live write that was read back and compared.
@@ -408,6 +424,9 @@ pub struct Written {
     pub generated: Vec<rigpack_proto::GeneratedEntry>,
     /// How step 5 settled the model of the image against the radio's (P45).
     pub compatibility: rigpack_proto::CompatResult,
+    /// The radio-owned parts laid into the image (P44): the chosen set, the write kind and each applied part with the
+    /// number of bytes it changed. Empty for a pack without a declaration.
+    pub preserve: rigpack_proto::PreserveRecord,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
@@ -424,6 +443,8 @@ pub struct Unchanged {
     pub sha256: String,
     /// How step 5 settled the model of the image against the radio's (P45).
     pub compatibility: rigpack_proto::CompatResult,
+    /// The radio-owned parts laid into the image (P44); the merged image equals the backup.
+    pub preserve: rigpack_proto::PreserveRecord,
 }
 
 /// The result of a read: the identity read, the image, and its saved backup.
@@ -534,6 +555,8 @@ pub(crate) struct PackFns {
     pub(crate) compat: fn() -> rigpack_proto::CompatSet,
     /// The pack's conversion of a convert pair ([`DriverPack::convert_image`], P45).
     pub(crate) convert: ConvertFn,
+    /// The pack's compiled-in radio-owned declaration ([`DriverPack::radio_owned`], P44).
+    pub(crate) radio_owned: fn() -> rigpack_proto::RadioOwned,
     /// The compiled-in read-back declarations of an identity ([`DriverPack::readback`], P32).
     pub(crate) readback: fn(&Identity) -> Readback,
     /// The compiled-in generated values of an identity ([`DriverPack::generated`], P33).
@@ -707,6 +730,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             variants: P::variants,
             compat: P::compat,
             convert: P::convert_image,
+            radio_owned: P::radio_owned,
             readback: P::readback,
             generated: P::generated,
             privileged_read: P::privileged_read_machine,

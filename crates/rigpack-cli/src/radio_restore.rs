@@ -213,6 +213,15 @@ fn print_report(call: &mut Call, report: &RestoreReport) {
                     d.live_set.detail.items.len()
                 ),
             );
+            match &d.write {
+                rigpack_io::Report::Written(w) => {
+                    crate::radio_write::print_preserve(call, &w.preserve)
+                }
+                rigpack_io::Report::Unchanged(u) => {
+                    crate::radio_write::print_preserve(call, &u.preserve)
+                }
+                rigpack_io::Report::DryRun(_) => {}
+            }
             for (k, s) in &d.live_set.detail.items {
                 line(call.out, &format!("  {k}: {}", s.name()));
             }

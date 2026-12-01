@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rigpack_proto::{
-    CompatKind, CompatResult, Failure, GatePath, Identity, PlannedCompat, PlannedVariant,
-    PolicyRefusal, ProtoError, Reason, Refusal,
+    AppliedPart, CompatKind, CompatResult, Failure, GatePath, Identity, KindParts, Marker,
+    MarkerSource, OwnedMerge, OwnedRange, OwnedSet, PartKind, PlannedCompat, PlannedPreserve,
+    PlannedVariant, PolicyRefusal, PreserveRecord, ProtoError, Reason, Refusal, WriteKind,
 };
 use rigpack_spec::schema::{schema, validate_def};
 use serde_json::{json, Value};
@@ -58,6 +59,62 @@ fn same() -> CompatResult {
     }
 }
 
+fn planned_preserve() -> PlannedPreserve {
+    let range = OwnedRange {
+        id: "c1".into(),
+        start: 8,
+        length: 2,
+    };
+    let merge = OwnedMerge {
+        id: "m1".into(),
+        start: 4,
+        length: 2,
+        mask: vec![0xff, 0x0f],
+    };
+    PlannedPreserve {
+        kind: Some(WriteKind::Clone),
+        sets: vec![OwnedSet {
+            id: "marked".into(),
+            markers: vec![Marker {
+                source: MarkerSource::Radio,
+                field: "f".into(),
+                value: vec![0x39, 0x05],
+                at: Some((22, 2)),
+            }],
+            ranges: vec![range.clone()],
+            merges: vec![merge.clone()],
+        }],
+        kind_parts: Some(KindParts {
+            kind: WriteKind::Clone,
+            ranges: vec![range],
+            merges: vec![merge],
+        }),
+    }
+}
+
+fn applied() -> PreserveRecord {
+    PreserveRecord {
+        set: Some("marked".into()),
+        kind: Some(WriteKind::Clone),
+        parts: vec![
+            AppliedPart {
+                id: "c1".into(),
+                kind: PartKind::Range,
+                start: 8,
+                length: 2,
+                changed: 2,
+            },
+            AppliedPart {
+                id: "m1".into(),
+                kind: PartKind::Merge,
+                start: 4,
+                length: 2,
+                changed: 0,
+            },
+        ],
+    }
+}
+
 fn pairs() -> Vec<(String, Value)> {
     vec![("tc.a".into(), json!(1)), ("tc.b".into(), json!("x"))]
 }
@@ -93,8 +150,13 @@ fn every_kind_follows_its_definition() {
                 conversion: Some("rule".into()),
             },
         ],
+        preserve: planned_preserve(),
     };
     let j = report_json(&Report::DryRun(plan));
+    assert_eq!(j["preserve"]["kind"], "clone");
+    assert_eq!(j["preserve"]["sets"][0]["markers"][0]["value"], "3905");
+    assert_eq!(j["preserve"]["sets"][0]["merges"][0]["mask"], "ff0f");
+    assert_eq!(j["preserve"]["kind_parts"]["ranges"][0]["id"], "c1");
     assert_eq!(
         j["compatibility"],
         json!([
@@ -121,7 +183,11 @@ fn every_kind_follows_its_definition() {
         readback_tolerance: Vec::new(),
         generated: Vec::new(),
         compatibility: same(),
+        preserve: applied(),
     }));
+    assert_eq!(w["preserve"]["set"], "marked");
+    assert_eq!(w["preserve"]["parts"][1]["kind"], "merge");
+    assert_eq!(w["preserve"]["parts"][1]["changed"], 0);
     assert_eq!(w["readback_tolerance"], json!([]));
     assert_eq!(w["generated"], json!([]));
     ok("written", &w);
@@ -134,6 +200,7 @@ fn every_kind_follows_its_definition() {
         sidecar: PathBuf::from("dir/backup.json"),
         sha256: SHA.into(),
         compatibility: same(),
+        preserve: PreserveRecord::default(),
     }));
     ok("unchanged", &u);
     ok("report", &u);
@@ -203,6 +270,7 @@ fn a_value_of_the_wrong_kind_or_shape_is_refused() {
         sidecar: PathBuf::from("s"),
         sha256: SHA.into(),
         compatibility: same(),
+        preserve: PreserveRecord::default(),
     }));
     assert!(validate_def("machine_results.schema.json", "written", &w, "x").is_err());
     let mut bad = w.clone();
@@ -257,6 +325,11 @@ fn every_variant() -> Vec<DriverError> {
             size: 4,
             text: "b".into(),
         },
+        DriverError::PreserveRefused {
+            item: "part p".into(),
+            message: "outside".into(),
+        },
+        DriverError::CloneNotDeclared { kind: "clone" },
         DriverError::ModelConversionFailed {
             radio: "a".into(),
             image: "b".into(),
@@ -418,6 +491,8 @@ fn every_variant_is_listed() {
             | DriverError::ModelAccessRefused { .. }
             | DriverError::ModelStringMismatch { .. }
             | DriverError::ModelConversionFailed { .. }
+            | DriverError::PreserveRefused { .. }
+            | DriverError::CloneNotDeclared { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
@@ -634,6 +709,7 @@ fn restore_plan() -> RestorePlan {
             model_status: rigpack_spec::ModelStatus::Verified,
             allow_unverified: false,
             compatibility: vec![],
+            preserve: PlannedPreserve::default(),
         },
         limit_ms: 600,
         poll_ms: 100,
@@ -677,6 +753,7 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
             sidecar: PathBuf::from("b.json"),
             sha256: SHA.into(),
             compatibility: same(),
+            preserve: PreserveRecord::default(),
         }),
         restart: RestartWait {
             probes: 3,
@@ -854,6 +931,7 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
             readback_tolerance: Vec::new(),
             generated: Vec::new(),
             compatibility: c.clone(),
+            preserve: PreserveRecord::default(),
         }));
         assert_eq!(w["compatibility"], want, "{name}");
         ok("report", &w);
@@ -863,6 +941,7 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
             sidecar: PathBuf::from("dir/backup.json"),
             sha256: SHA.into(),
             compatibility: c,
+            preserve: PreserveRecord::default(),
         }));
         assert_eq!(u["compatibility"], want, "{name}");
         ok("report", &u);
@@ -894,4 +973,20 @@ fn the_compatibility_refusals_have_codes_that_follow_the_schema_and_exit_with_4(
         assert!(e.to_string().starts_with(code), "{e}");
         validate_def("machine_results.schema.json", "driver_error", &j, "x").unwrap();
     }
+}
+
+#[test]
+fn the_preserve_errors_have_codes_messages_and_exit_four() {
+    let e = DriverError::PreserveRefused {
+        item: "part m1".into(),
+        message: "it leaves the image".into(),
+    };
+    assert_eq!(e.code(), "preserve-refused");
+    assert!(e.to_string().contains("part m1"));
+    assert_eq!(exit_of_code(e.code()), 4);
+    let c = DriverError::CloneNotDeclared { kind: "clone" };
+    assert_eq!(c.code(), "clone-not-declared");
+    assert!(c.to_string().contains("clone"));
+    assert_eq!(exit_of_code(c.code()), 4);
+    assert_eq!(error_json(&c)["code"], "clone-not-declared");
 }

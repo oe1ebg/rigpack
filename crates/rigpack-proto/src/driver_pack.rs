@@ -52,6 +52,9 @@
 //! A pack with model compatibility pairs (schema 0.3.25, P45, [`crate::compat`]) returns the set from
 //! [`DriverPack::compat`] and runs a convert pair's rule through [`DriverPack::convert_image`]; both default to nothing.
 //!
+//! A pack with radio-owned parts (schema 0.3.26, P44, [`crate::preserve`]) returns the declaration from
+//! [`DriverPack::radio_owned`]; it defaults to nothing.
+//!
 //! A read has a [`ReadMode`] (ADR 0032): `plan` (the pack's [`DriverPack::read_machine`], the default), `radio-started`
 //! (the radio sends first, [`DriverPack::radio_started_machine`], schema 0.3.10) or `grown` (the total size comes from
 //! the first block, [`DriverPack::growing_machine`] and [`DriverPack::grown_identity`], schema 0.3.6). The acknowledgement
@@ -149,6 +152,14 @@ pub trait DriverPack: GatePack {
     /// or changes an outcome. It defaults to the empty set.
     fn compat() -> crate::compat::CompatSet {
         crate::compat::CompatSet::default()
+    }
+
+    /// The radio-owned declaration the pack makes (schema 0.3.26, P44, ADR 0033 approval (d)): ordered sets chosen by
+    /// markers, each with whole ranges and bit merges taken from the radio's backup, and the parts of the `clone` write
+    /// kind. It is compile-time pack data: nothing at run time adds a set, a part, a marker or a kind. It defaults to
+    /// the empty declaration.
+    fn radio_owned() -> crate::preserve::RadioOwned {
+        crate::preserve::RadioOwned::default()
     }
 
     /// The image of a convert outcome (schema 0.3.25, P45): runs exactly the conversion rule `conversion` with the

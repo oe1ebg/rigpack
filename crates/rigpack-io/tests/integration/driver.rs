@@ -100,6 +100,9 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "firmware_mismatch",
             "model_mismatch",
             "partial_read_back_mismatch",
+            "preserve_clone",
+            "preserve_merge",
+            "preserve_readback_mismatch",
             "read_back_mismatch",
             "readback_outside_mask",
             "readback_outside_range",
@@ -149,6 +152,7 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 reconnect_delay_ms: 100,
                 all_blocks: first["all_blocks"] == true,
                 allow_unverified: first["allow_unverified"] == true,
+                clone: first["clone"] == true,
                 sources: Some(rigpack_proto::Snapshot::fixed()),
             })
             .confirm_variant(first["confirm_variant"] == true);
@@ -205,6 +209,17 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                         assert_eq!(c["image_model"], c["radio_model"], "{what}");
                         assert!(c["conversion"].is_null(), "{what}");
                     }
+                }
+            }
+            // P44: a written report carries the radio-owned parts that were laid in (empty without a chosen set)
+            if let Ok(Report::Written(_)) = &result {
+                match first.get("preserve") {
+                    Some(want) => assert_eq!(&json["preserve"], want, "{what}"),
+                    None => assert_eq!(
+                        json["preserve"],
+                        serde_json::json!({"set": null, "kind": null, "parts": []}),
+                        "{what}"
+                    ),
                 }
             }
             // P32: a written report lists every declared entry with the recorded count

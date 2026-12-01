@@ -309,6 +309,35 @@ picks them. Nothing else changes:
   driver returns `Report::Unchanged` and opens no write session and no read-back line, builds no write-path gate and
   does not call the pack's write factory.
 
+### Radio-owned parts (schema 0.3.26, P44, ADR 0033 approval (d))
+
+A pack may declare radio-owned parts in its protocol (`radio_owned`): ordered sets chosen by markers on declared fields
+of the image or of the radio's backup, each with whole ranges and bit merges (offset, length, mask), and a per-write-kind
+entry (only `clone`) that adds a wider set. The rule:
+
+- The declaration is compile-time pack data. It reaches the driver only through `DriverPack::radio_owned()`. No file,
+  environment variable, configuration, binding argument or MCP client adds a set, a part, a marker or a write kind.
+- The merge only takes bytes or masked bits from the radio's backup. One pure function of `write_policy`
+  (`write_policy::preserve::build`) lays the chosen set (the first whose markers all hold; a last set without markers is
+  the default; none when no set holds) and, for the `clone` kind, the kind's parts into the user's image. A merge sets
+  each byte to `(image AND NOT mask) OR (backup AND mask)`. Every byte outside the declared parts, and every bit where the
+  result differs from the backup, is the user's. The function is idempotent and refuses an image and a backup of different
+  lengths and a part or marker that leaves the image.
+- The driver runs it after the backup read, after the model, compatibility and access checks and after the model-string
+  transfer or conversion of P45, before the backup is saved, before the image policy check, the drift check, the write
+  session and the read-back. A refusal ends the run with `preserve-refused` before the backup is saved and before any
+  write-path frame, naming the range, merge or marker.
+- It never widens a writable range. The merged image still passes the unchanged image policy approval, the gate and the
+  write set. A user change in a byte outside every writable range is still refused with that byte's region, whether or not
+  a declared part covers it. The gate and its Python twin do not change. The read-back compares against the merged image.
+- The `clone` kind is chosen only by the explicit per-run option `clone` (CLI `--clone`, MCP write-plan `clone`, Python
+  `clone`, wasm/JS `clone`). It is off by default and never remembered, and the restore run has no such option. A pack that
+  declares no clone entry refuses the option with `clone-not-declared` before any line opens, also in a dry run. The
+  option never reaches a gate, an allowlist, a write set or the image policy.
+- Dry-run plans list the write kind and the declared sets with their markers, and the clone parts when the option is set;
+  written and unchanged results (and the restore result's write step) carry `preserve`: the chosen set, the write kind
+  and each applied range and merge with its changed-byte count.
+
 ### Live get and live set (ADR 0017)
 
 `Driver::live_get` reads live items on the read path: no live flag, no backup directory, one line, one read-path

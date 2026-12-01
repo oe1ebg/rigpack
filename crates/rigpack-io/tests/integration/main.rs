@@ -41,6 +41,7 @@ mod live_set;
 mod model_access;
 mod packet_driver;
 mod prepared_read;
+mod preserve;
 mod purge;
 mod radio_started;
 mod rate;

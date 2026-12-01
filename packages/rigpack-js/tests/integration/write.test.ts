@@ -110,7 +110,7 @@ const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert', 'preserve_merge', 'preserve_clone', 'preserve_readback_mismatch']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -134,6 +134,7 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           allBlocks: (meta as { all_blocks?: boolean }).all_blocks === true,
           confirmVariant: (meta as { confirm_variant?: boolean }).confirm_variant === true,
           allowUnverified: (meta as { allow_unverified?: boolean }).allow_unverified === true,
+          clone: (meta as { clone?: boolean }).clone === true,
           // the caller's host values: the fixed sources' (the transcripts were recorded with them)
           ...((meta as { generated?: unknown }).generated === undefined ? {} : { hostName: 'fixed-host', adapterAddress: '02005e000001' }),
           backup: { dir },
@@ -170,6 +171,11 @@ describe('a live write over the fake radios, scenario by scenario', () => {
       const settled = (result as unknown as { compatibility?: { outcome?: string } }).compatibility;
       if (want === 'ok' && compatibility !== undefined) expect(settled).toEqual(compatibility);
       else if (want === 'ok') expect(settled?.outcome).toBe('same-model');
+      // P44: the chosen set, the write kind and each applied part; empty when no set was chosen
+      const preserve = (meta as { preserve?: unknown }).preserve;
+      if (want === 'ok') {
+        expect((result as unknown as { preserve?: unknown }).preserve).toEqual(preserve ?? { set: null, kind: null, parts: [] });
+      }
       const tolerance = (meta as { tolerance?: unknown }).tolerance;
       if (tolerance !== undefined) {
         // P32: the written report lists every declared entry with the recorded count
@@ -307,6 +313,48 @@ describe('a model compatibility pair (P45)', () => {
   it('a write-as-is pair is written and the result says so', async () => {
     const { r } = await live('compat_as_is', false);
     expect(r).toMatchObject({ kind: 'written', compatibility: { outcome: 'write-as-is', conversion: null } });
+  });
+});
+
+describe('the radio-owned parts (P44)', () => {
+  const run = async (scenario: string, clone: boolean | undefined, live: boolean) => {
+    const dir = path.join(tempDir(), 'backups');
+    const t = fakeFor('toyclone', scenario, dir);
+    const r = await api.write({
+      radio: radioOf('toyclone'),
+      image: imageOf('toyclone', scenario),
+      transport: t,
+      live,
+      ...(clone === undefined ? {} : { clone }),
+      backup: { dir },
+    });
+    return { r, t };
+  };
+
+  it('a plain write names the chosen set and a clone write names the kind and the clone parts', async () => {
+    const plain = await run('preserve_merge', undefined, true);
+    expect(plain.r).toMatchObject({ kind: 'written', preserve: { set: 'marked', kind: null } });
+    const clone = await run('preserve_clone', true, true);
+    expect(clone.r).toMatchObject({ kind: 'written', preserve: { set: 'marked', kind: 'clone' } });
+    const ids = (clone.r as unknown as { preserve: { parts: { id: string }[] } }).preserve.parts.map((p) => p.id);
+    expect(ids).toEqual(['marked_reserved', 'marked_first_channel', 'clone_spare', 'clone_second_channel']);
+  });
+
+  it('an unmerged radio fails the read-back', async () => {
+    const e = await run('preserve_readback_mismatch', undefined, true).catch((x: unknown) => x);
+    expect(e).toMatchObject({ kind: 'driver', code: 'readback-mismatch', exitCode: 3 });
+  });
+
+  it('a dry run lists the declared sets and the clone parts only with the exact option true', async () => {
+    for (const clone of [undefined, false, 'true' as unknown as boolean, true]) {
+      const { r, t } = await run('preserve_merge', clone, false);
+      const plan = r as unknown as { kind: string; preserve: { kind: string | null; sets: { id: string }[]; kind_parts: unknown } };
+      expect(plan.kind).toBe('dry-run');
+      expect(plan.preserve.sets[0]?.id).toBe('marked');
+      expect(plan.preserve.kind).toBe(clone === true ? 'clone' : null);
+      expect(plan.preserve.kind_parts !== null).toBe(clone === true);
+      expect(t.fake.opens()).toBe(0);
+    }
   });
 });
 

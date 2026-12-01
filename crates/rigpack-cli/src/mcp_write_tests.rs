@@ -450,3 +450,21 @@ fn the_argv_of_write_and_restore_carry_allow_unverified_only_when_the_plan_did()
     assert!(some.contains(&"--allow-unverified".to_owned()));
     assert!(format!("{o:?}").contains("allow_unverified: true"));
 }
+
+#[test]
+fn the_write_argv_carries_clone_only_when_the_plan_did_and_a_restore_never_does() {
+    let plain = write_argv(None, "r", &WriteOptions::default(), None, "t");
+    assert!(!plain.iter().any(|a| a.contains("clone")));
+    let o = WriteOptions {
+        clone: true,
+        ..WriteOptions::default()
+    };
+    assert!(write_argv(None, "r", &o, None, "t").contains(&"--clone".to_owned()));
+    assert!(
+        write_argv(None, "r", &o, Some(std::path::Path::new("d")), "t")
+            .contains(&"--clone".to_owned())
+    );
+    let restore = restore_argv(None, "r", &[], &o, Some(std::path::Path::new("d")), "t");
+    assert!(!restore.iter().any(|a| a.contains("clone")));
+    assert!(format!("{o:?}").contains("clone: true"));
+}

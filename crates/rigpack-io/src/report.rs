@@ -6,7 +6,10 @@
 
 use std::path::Path;
 
-use rigpack_proto::{CompatResult, GeneratedEntry, Identity, PlannedCompat, Tolerance};
+use rigpack_proto::{
+    CompatResult, GeneratedEntry, Identity, OwnedMerge, OwnedRange, PlannedCompat, PlannedPreserve,
+    PreserveRecord, Tolerance, WriteKind,
+};
 use serde_json::{json, Value};
 
 use crate::driver::{
@@ -81,6 +84,76 @@ pub fn compatibility_json(c: &CompatResult) -> Value {
     })
 }
 
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn parts_plan(ranges: &[OwnedRange], merges: &[OwnedMerge]) -> (Value, Value) {
+    (
+        Value::Array(
+            ranges
+                .iter()
+                .map(|r| json!({"id": r.id, "start": r.start, "length": r.length}))
+                .collect(),
+        ),
+        Value::Array(
+            merges
+                .iter()
+                .map(|m| {
+                    json!({"id": m.id, "start": m.start, "length": m.length, "mask": hex_of(&m.mask)})
+                })
+                .collect(),
+        ),
+    )
+}
+
+/// The JSON of the radio-owned parts a dry run reports (schema 0.1.14, P44): the write kind of the run, the declared
+/// sets in order with their markers and parts, and the parts the kind adds.
+pub fn preserve_plan_json(p: &PlannedPreserve) -> Value {
+    let sets: Vec<Value> = p
+        .sets
+        .iter()
+        .map(|s| {
+            let (ranges, merges) = parts_plan(&s.ranges, &s.merges);
+            json!({
+                "id": s.id,
+                "markers": s.markers.iter().map(|m| json!({
+                    "source": m.source.name(),
+                    "field": m.field,
+                    "value": hex_of(&m.value),
+                })).collect::<Vec<_>>(),
+                "ranges": ranges,
+                "merges": merges,
+            })
+        })
+        .collect();
+    let kind_parts = p.kind_parts.as_ref().map(|k| {
+        let (ranges, merges) = parts_plan(&k.ranges, &k.merges);
+        json!({"ranges": ranges, "merges": merges})
+    });
+    json!({
+        "kind": p.kind.map(WriteKind::name),
+        "sets": sets,
+        "kind_parts": kind_parts,
+    })
+}
+
+/// The JSON of what a write laid into the image (schema 0.1.14, P44): the chosen set, the write kind and each applied
+/// part with its changed-byte count.
+pub fn preserve_json(p: &PreserveRecord) -> Value {
+    json!({
+        "set": p.set,
+        "kind": p.kind.map(WriteKind::name),
+        "parts": p.parts.iter().map(|a| json!({
+            "id": a.id,
+            "kind": a.kind.name(),
+            "start": a.start,
+            "length": a.length,
+            "changed": a.changed,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 fn dry_run(p: &DryRunPlan) -> Value {
     json!({
         "kind": "dry-run",
@@ -94,6 +167,7 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "model_status": p.model_status,
         "allow_unverified": p.allow_unverified,
         "compatibility": planned_compat(&p.compatibility),
+        "preserve": preserve_plan_json(&p.preserve),
     })
 }
 
@@ -145,6 +219,7 @@ fn written(w: &Written) -> Value {
         "readback_tolerance": tolerance_json(&w.readback_tolerance),
         "generated": generated_json(&w.generated),
         "compatibility": compatibility_json(&w.compatibility),
+        "preserve": preserve_json(&w.preserve),
     })
 }
 
@@ -156,6 +231,7 @@ fn unchanged(u: &Unchanged) -> Value {
         "sidecar": path(&u.sidecar),
         "sha256": u.sha256,
         "compatibility": compatibility_json(&u.compatibility),
+        "preserve": preserve_json(&u.preserve),
     })
 }
 
@@ -526,6 +602,8 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "model-mismatch"
         | "model-string-mismatch"
         | "model-conversion-failed"
+        | "preserve-refused"
+        | "clone-not-declared"
         | "variant-confirmation-required"
         | "model-unverified"
         | "model-unknown"
@@ -560,6 +638,8 @@ mod exit_tests {
             "model-mismatch",
             "model-string-mismatch",
             "model-conversion-failed",
+            "preserve-refused",
+            "clone-not-declared",
             "variant-confirmation-required",
             "model-unverified",
             "model-unknown",

@@ -18,6 +18,7 @@ mod model_access;
 mod padded_gate;
 mod plan;
 mod prepared_read;
+mod preserve;
 mod purge;
 mod radio_clone;
 mod readback;
