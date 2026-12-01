@@ -1787,6 +1787,52 @@ fn allow_unverified_is_listed_on_the_write_tier_plan_tools_only() {
 }
 
 #[test]
+fn allow_secret_change_is_listed_on_the_write_plan_only() {
+    let backup = Dir::new("mcp-secret-schema");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let rig = unverified_rig("secret_refused");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let tools = c.request("tools/list", json!({}));
+        for t in tools["result"]["tools"].as_array().unwrap() {
+            let name = t["name"].as_str().unwrap();
+            let listed = t["inputSchema"]["properties"]
+                .as_object()
+                .is_some_and(|p| p.contains_key("allow_secret_change"));
+            assert_eq!(listed, name == "radio_write_plan", "{name}");
+        }
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn a_write_through_a_plan_without_the_secret_option_is_refused_and_with_it_is_written() {
+    let t = mcp_write_of("toyclone", "secret_refused", "mcp-secret").unwrap_err();
+    assert!(
+        t.contains("secret-differs") && t.contains("exit code 4"),
+        "{t}"
+    );
+    assert!(t.contains("tc_secret_keys"), "{t}");
+    // the plan without the option: the token never opts in, even for the scenario that records the flag
+    let t = mcp_write_of("toyclone", "secret_allowed", "mcp-secret-no").unwrap_err();
+    assert!(t.contains("secret-differs"), "{t}");
+    let done = mcp_write_with(
+        "toyclone",
+        "secret_allowed",
+        "mcp-secret-yes",
+        json!({"allow_secret_change": true}),
+    )
+    .unwrap();
+    assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+    assert_eq!(done["kind"], "written");
+    assert_eq!(done["secret_guard"]["allow_secret_change"], true);
+    assert_eq!(
+        done["secret_guard"]["differing"][0]["key"],
+        "tc_secret_keys"
+    );
+}
+
+#[test]
 fn a_plan_lists_the_declared_pairs_and_the_tokens_of_the_compat_scenarios_write_or_are_refused() {
     for name in ["compat_refused", "compat_convert"] {
         let backup = Dir::new(&format!("mcp-compat-{name}"));

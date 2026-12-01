@@ -48,7 +48,7 @@ and `model` (with `params`).
 image and returns the read result with an `image` (`Uint8Array`). Both run the one session core of rigpack-io through an
 async pump that holds no rule; there is no live get or set and no capture.
 
-`write({ radio, image, transport, live, backup, allBlocks, confirmVariant, allowUnverified, clone, onProgress? })` writes an image (a `Uint8Array`, the core's input
+`write({ radio, image, transport, live, backup, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange, onProgress? })` writes an image (a `Uint8Array`, the core's input
 file; no function takes bytes to send). It is a dry run unless `live === true` (any other value, `1` or `'true'` included, is a
 dry run). The core's order of rules decides everything: pack id, image checks, dry run, backup folder, a full backup read and
 stored before any write frame, identity, size and firmware, the image policy, the gated write, then the read-back. A live write
@@ -61,6 +61,8 @@ A radio whose model differs from the image's only in the variant fields that the
 A model that the product lists but has not verified ends with `model-unverified` after the backup read, before any write frame, unless `allowUnverified === true` (any other value does not allow). The flag is per write, is checked by the driver only and widens no gate. A model the product does not list (`model-unknown`) and a model whose declared allowance is false (`model-write-not-allowed`) stay refused with the flag. The dry run reports `model_status` and `allow_unverified`.
 
 `clone === true` writes as a clone (P44): the product's declared radio-owned parts of the write kind `clone` are taken from the radio's backup as well, after the model checks and before the policy check, the write and the read-back. The option is per write and off by default; a product that declares no clone parts refuses it with `clone-not-declared`, also in a dry run. The result carries `preserve`: the chosen set, the write kind and each applied range and merge with its changed-byte count; the dry run lists the declared sets and the clone parts.
+
+`allowSecretChange === true` lets, for this write only (P48), an image whose secret bytes differ from the radio's privileged backup be written (any other value does not). Without it such a write rejects with the driver error `secret-differs` (exit code 4) after the privileged backup read, before the backup is saved and before any write frame; the error names the secret view, the range and the layout region, never a byte value. The option is per write and off by default, reaches only the driver's secret guard and the reports, and widens no gate, allowlist, write set or image policy. The dry run lists the declared `secret_views` and `allow_secret_change`; the `written` report carries `secret_guard` (`checked`, `allow_secret_change` and the `differing` views). A product without a secret view is never refused by the guard.
 
 Transports: `nodeSerial(path, options?)` (Node; the optional peer dependency `serialport` >= 12, which this workspace does
 not install), `webSerial(port)` and `webUsb(device)` (browsers), with `requestPort()` and `requestUsbDevice(radio)`. A transport

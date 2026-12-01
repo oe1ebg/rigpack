@@ -103,14 +103,14 @@ const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none'])
 const GROWN = new Set(['grown_read', 'grown_read_over_max']);
 const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
-const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'model-unverified', 'model-unknown', 'model-write-not-allowed', 'model-read-not-allowed', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected', 'model-string-mismatch', 'model-conversion-failed']);
+const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'model-unverified', 'model-unknown', 'model-write-not-allowed', 'model-read-not-allowed', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected', 'model-string-mismatch', 'model-conversion-failed', 'secret-differs']);
 const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
 const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
 
 describe('the collected write scenarios', () => {
   it('cover the named scenarios of both packs', () => {
     const names = new Set(WRITES.map((c) => c.name));
-    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert', 'preserve_merge', 'preserve_clone', 'preserve_readback_mismatch']) {
+    for (const n of ['success', 'unchanged', 'all_blocks', 'reconnect_then_read_back', 'read_back_mismatch', 'partial_read_back_mismatch', 'model_mismatch', 'size_mismatch', 'firmware_mismatch', 'disconnect_during_write', 'volatile_difference','maintenance_identity', 'variant_unconfirmed', 'variant_confirmed', 'readback_tolerated', 'readback_outside_mask', 'readback_outside_range', 'drift_refused', 'generated_write', 'generated_readback_wrong', 'generated_readback_before_overlay', 'generated_readback_outside', 'unverified_refused', 'unverified_allowed', 'compat_refused', 'compat_as_is', 'compat_convert', 'preserve_merge', 'preserve_clone', 'preserve_readback_mismatch', 'secret_refused', 'secret_allowed']) {
       expect(names.has(n), n).toBe(true);
     }
     expect(new Set(WRITES.map((c) => c.pack))).toEqual(new Set(Object.keys(PACKS)));
@@ -135,6 +135,7 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           confirmVariant: (meta as { confirm_variant?: boolean }).confirm_variant === true,
           allowUnverified: (meta as { allow_unverified?: boolean }).allow_unverified === true,
           clone: (meta as { clone?: boolean }).clone === true,
+          allowSecretChange: (meta as { allow_secret_change?: boolean }).allow_secret_change === true,
           // the caller's host values: the fixed sources' (the transcripts were recorded with them)
           ...((meta as { generated?: unknown }).generated === undefined ? {} : { hostName: 'fixed-host', adapterAddress: '02005e000001' }),
           backup: { dir },
@@ -152,6 +153,13 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           expect(err.message).toContain(`offset ${(meta as { drift_at?: number }).drift_at}`);
           expect(err.exitCode).toBe(4);
         }
+        if (want === 'secret-differs') {
+          // P48: refused after the privileged backup read, before the backup is saved and before any write frame
+          const view = (meta as { secret?: { view: string; offset: number; size: number; region: string } }).secret!;
+          expect(err.message).toContain(`secret view ${view.view}`);
+          expect(err.message).toContain(view.region);
+          expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+        }
         expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
         return;
       }
@@ -165,6 +173,14 @@ describe('a live write over the fake radios, scenario by scenario', () => {
       if (want === 'ok') {
         expect((result as unknown as { generated?: unknown }).generated).toEqual(generated ?? []);
         expect(JSON.stringify(result)).not.toContain('fixed-host');
+      }
+      // P48: the secret guard checked a model with a secret view; the scenario records the view that differed
+      if (want === 'ok') {
+        const secret = (meta as { secret?: { view: string; offset: number; size: number; region: string } }).secret;
+        const guard = (result as unknown as { secret_guard: { checked: boolean; allow_secret_change: boolean; differing: unknown[] } }).secret_guard;
+        if (secret !== undefined) expect(guard.checked).toBe(true);
+        expect(guard.allow_secret_change).toBe((meta as { allow_secret_change?: boolean }).allow_secret_change === true);
+        expect(guard.differing).toEqual(secret === undefined ? [] : [{ key: secret.view, offset: secret.offset, size: secret.size, region: secret.region }]);
       }
       // P45: how the model difference was settled; the scenario records the pairs it runs
       const compatibility = (meta as { compatibility?: unknown }).compatibility;

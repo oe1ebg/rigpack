@@ -29,8 +29,14 @@
 //!    first set whose markers hold (or the default set), plus the parts of the `clone` write kind when the run has
 //!    [`DriverOptions::clone`]. Only whole ranges and masked bits of the backup are taken; the merged image is what the
 //!    policy approves, the write session sends and the read-back compares against. A part or marker that does not fit
-//!    is `preserve-refused`. Every refusal of this step comes before the backup is saved and before any write-path
-//!    frame. The live set keeps strict model equality.
+//!    is `preserve-refused`. Last, the secret guard (P48, ADR 0033 WP18): for an image whose identity has a secret
+//!    view, the image to be written (after the model decision and the radio-owned parts) is compared with the
+//!    privileged backup in every range of the view (`driver/readback.rs`); a difference ends the run with
+//!    `secret-differs`, which names the view, the first differing range and its region, never a byte value. The
+//!    explicit per-run flag [`DriverOptions::allow_secret_change`] lets the write go ahead, and [`Written::secret_guard`]
+//!    records the differing views. A restore's write step does not run the guard. Every refusal of this step comes
+//!    before the backup is saved and before any write-path frame. The live set keeps strict model equality and runs no
+//!    secret guard.
 //! 6. The backup is saved with its SHA-256 in the file name and a JSON sidecar, both flushed; an existing file of
 //!    that name is kept when it is equal and never overwritten (`backup-exists-different`).
 //!    When the pack declares a drift check for the model ([`DriverPack::readback`], P32), a read-path session named
@@ -225,6 +231,8 @@ mod restore;
 mod restore_tests;
 mod rules;
 mod search;
+#[cfg(test)]
+mod secret_tests;
 mod served;
 #[cfg(test)]
 mod served_tests;
@@ -339,6 +347,11 @@ pub struct DriverOptions {
     /// A pack that declares no clone entry refuses it before any line opens, also in a dry run (`clone-not-declared`).
     /// A restore never uses it. It never reaches a gate, an allowlist, a write set or the image policy.
     pub clone: bool,
+    /// The explicit flag of this run that lets a write go ahead whose image differs from the radio's privileged backup
+    /// inside a secret view the pack declares (P48, ADR 0033 WP18). Off by default and never remembered across runs.
+    /// It reaches only the secret guard of step 5 and the reports: never a gate, an allowlist, a write set, the image
+    /// policy, the model access or any other check. A restore never uses it.
+    pub allow_secret_change: bool,
 }
 
 impl Default for DriverOptions {
@@ -352,8 +365,43 @@ impl Default for DriverOptions {
             sources: None,
             allow_unverified: false,
             clone: false,
+            allow_secret_change: false,
         }
     }
+}
+
+/// A secret view the pack declares for the image's model, as a dry run lists it (P48): its key and its ranges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedSecretView {
+    /// The key of the secret view.
+    pub key: String,
+    /// Its secret ranges.
+    pub ranges: Vec<rigpack_proto::Span>,
+}
+
+/// A secret view whose bytes in the image to be written differ from the radio's privileged backup (P48): the view,
+/// its first differing range and the layout region at that offset. Never a byte value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecretDiff {
+    /// The key of the secret view.
+    pub key: String,
+    /// The offset of the first differing range.
+    pub offset: usize,
+    /// The size of that range.
+    pub size: usize,
+    /// The name of the layout region at that offset (`image` when no region holds it).
+    pub region: String,
+}
+
+/// What the secret guard of a written report did (P48).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecretGuardRecord {
+    /// The guard compared: the image's identity has a secret view and the run is not a restore.
+    pub checked: bool,
+    /// The run's [`DriverOptions::allow_secret_change`].
+    pub allow_secret_change: bool,
+    /// The secret views that differed (only with the flag set; without it the run ended), in declaration order.
+    pub differing: Vec<SecretDiff>,
 }
 
 /// A session the driver would run.
@@ -397,6 +445,11 @@ pub struct DryRunPlan {
     /// The radio-owned parts a live write would lay in (P44): the write kind, the declared sets in order with their
     /// markers, and the kind's parts. Nothing is read in a dry run, so no set is chosen.
     pub preserve: rigpack_proto::PlannedPreserve,
+    /// The secret views the pack declares for the image's model (P48), each with its ranges; empty for a model
+    /// without one and for a restore's write step. Nothing is compared in a dry run.
+    pub secret_views: Vec<PlannedSecretView>,
+    /// This write carries the explicit flag [`DriverOptions::allow_secret_change`] (P48).
+    pub allow_secret_change: bool,
 }
 
 /// The result of a live write that was read back and compared.
@@ -427,6 +480,8 @@ pub struct Written {
     /// The radio-owned parts laid into the image (P44): the chosen set, the write kind and each applied part with the
     /// number of bytes it changed. Empty for a pack without a declaration.
     pub preserve: rigpack_proto::PreserveRecord,
+    /// The secret guard of step 5 (P48): whether it compared, the run's flag and the secret views that differed.
+    pub secret_guard: SecretGuardRecord,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved

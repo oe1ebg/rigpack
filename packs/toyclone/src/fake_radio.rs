@@ -478,6 +478,15 @@ impl FakeRadio {
         self
     }
 
+    /// The radio holds `bytes` at `offset` instead (a radio whose stored bytes differ from an image's, for example in the
+    /// range of a secret view, P48). A range outside the image leaves the image as it is.
+    pub fn with_bytes(mut self, offset: usize, bytes: &[u8]) -> FakeRadio {
+        if let Some(target) = self.image.get_mut(offset..offset + bytes.len()) {
+            target.copy_from_slice(bytes);
+        }
+        self
+    }
+
     /// The header holds the firmware `firmware` instead.
     pub fn with_firmware(mut self, firmware: &str) -> FakeRadio {
         put_header(&mut self.image, "tc.header.firmware", firmware);

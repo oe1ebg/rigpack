@@ -444,6 +444,7 @@ impl RadioSession {
             variant_confirmed,
             false,
             false,
+            false,
             None,
         )
     }
@@ -456,7 +457,9 @@ impl RadioSession {
     /// `allow_unverified` is the explicit per-write flag (P43, ADR 0033 approval (c)): `true` only for the boolean
     /// true. It lets a model that is listed but not verified be written in this run and nothing else; the driver
     /// checks it, the gate never sees it. `clone` is the explicit write kind of this run (P44), off by default; the
-    /// driver checks it too and refuses it for a pack that declares no clone parts.
+    /// driver checks it too and refuses it for a pack that declares no clone parts. `allow_secret_change` is the
+    /// explicit per-write flag (P48): it lets an image whose secret bytes differ from the radio's be written in this run,
+    /// reaches only the driver's secret guard and the reports, and is never remembered.
     #[allow(clippy::too_many_arguments)]
     pub fn write_sourced(
         radio: &str,
@@ -467,6 +470,7 @@ impl RadioSession {
         variant_confirmed: bool,
         allow_unverified: bool,
         clone: bool,
+        allow_secret_change: bool,
         sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
@@ -479,6 +483,7 @@ impl RadioSession {
             variant_confirmed,
             allow_unverified,
             clone,
+            allow_secret_change,
             sources,
         )
     }
@@ -493,7 +498,7 @@ impl RadioSession {
         all_blocks: bool,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
-            cell, radio, image, live, backup_dir, all_blocks, false, false, false, None,
+            cell, radio, image, live, backup_dir, all_blocks, false, false, false, false, None,
         )
     }
 
@@ -508,6 +513,7 @@ impl RadioSession {
         variant_confirmed: bool,
         allow_unverified: bool,
         clone: bool,
+        allow_secret_change: bool,
         sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
@@ -517,6 +523,7 @@ impl RadioSession {
             all_blocks,
             allow_unverified,
             clone,
+            allow_secret_change,
             sources,
             ..DriverOptions::default()
         };

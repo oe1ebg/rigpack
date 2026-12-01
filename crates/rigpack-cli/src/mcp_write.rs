@@ -80,6 +80,10 @@ pub(crate) struct WriteOptions {
     /// The plan carried the explicit write kind `clone` (P44, `clone`); a token of a plan without it never writes as a
     /// clone. The driver checks it; no gate sees it. A restore carries none.
     pub clone: bool,
+    /// The plan carried the explicit permission to write an image whose secret bytes differ from the radio's (P48,
+    /// `allow_secret_change`); a token of a plan without it never allows one. The driver checks it; no gate sees it. A
+    /// restore carries none.
+    pub allow_secret_change: bool,
 }
 
 impl std::fmt::Debug for WriteOptions {
@@ -89,6 +93,7 @@ impl std::fmt::Debug for WriteOptions {
             .field("confirm_variant", &self.confirm_variant)
             .field("allow_unverified", &self.allow_unverified)
             .field("clone", &self.clone)
+            .field("allow_secret_change", &self.allow_secret_change)
             .field(
                 "host_values",
                 &(self.host_name.is_some(), self.adapter_address.is_some()),
@@ -260,6 +265,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("adapter_address", st("The adapter address, as hex digits, a live write lays into the image where the pack declares one (a value only).")),
                     ("allow_unverified", bo("Allow, for this write only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a write ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_write takes no flag: only a plan made with this option lets its token pass that check.")),
                     ("clone", bo("Write as a clone, for this write only (P44): the pack's radio-owned parts of the write kind clone are taken from the radio's backup as well, after the model checks and before the policy check and the read-back. Off by default and never remembered; a pack that declares no clone parts refuses it, also in the plan. The plan lists the declared radio-owned sets and the clone parts. radio_write takes no flag: only a plan made with this option writes as a clone. The restore tools have no such option.")),
+                    ("allow_secret_change", bo("Allow, for this write only (P48), an image whose secret bytes differ from the radio's privileged backup (the plan lists the declared secret views and this flag). Without it such a write ends with secret-differs (exit code 4) after the privileged backup read, before the backup is saved and before any write frame; the error names the view, the range and the region, never a byte value. Off by default and never remembered; it reaches no gate, allowlist, write set or image policy. radio_write takes no flag: only a plan made with this option lets its token write such an image. The restore tools have no such option.")),
                     ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
@@ -375,6 +381,9 @@ pub(crate) fn write_argv(
     if options.clone {
         v.push("--clone".into());
     }
+    if options.allow_secret_change {
+        v.push("--allow-secret-change".into());
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -432,6 +441,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         confirm_variant: flag(a, "confirm_variant"),
         allow_unverified: flag(a, "allow_unverified"),
         clone: flag(a, "clone"),
+        allow_secret_change: flag(a, "allow_secret_change"),
     };
     let (_scratch, copy) = private_copy(&bytes)?;
     let ran = c.cli(&write_argv(port.as_deref(), &radio, &options, None, &copy));

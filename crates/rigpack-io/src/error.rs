@@ -246,6 +246,21 @@ pub enum DriverError {
         /// The write kind that was asked for.
         kind: &'static str,
     },
+    /// The image to be written differs from the radio's privileged backup inside a range of a secret view the pack
+    /// declares (P48, ADR 0033 WP18), and the run has no `allow_secret_change`. The error names the view, the first
+    /// differing range and the layout region, never a byte value. The run ends before the backup is saved and before
+    /// any write-path frame.
+    #[error("secret-differs: the image differs from the radio in the secret view {view} (range at offset {offset}, size {size}, region {region}); nothing was written")]
+    SecretDiffers {
+        /// The key of the secret view.
+        view: String,
+        /// The offset of the first differing range.
+        offset: usize,
+        /// The size of that range.
+        size: usize,
+        /// The name of the layout region at that offset (`image` when no region holds it).
+        region: String,
+    },
     /// The radio's model and the image's model form a pair the pack declares as variants of each other (schema
     /// 0.3.12, P34, ADR 0027), and the operator did not confirm that difference for this write.
     #[error("variant-confirmation-required: the radio holds model {radio}, the image is for model {image}; the models differ only in {}, and this write needs the explicit variant confirmation", fields.join(", "))]
@@ -633,6 +648,7 @@ impl DriverError {
             DriverError::ModelConversionFailed { .. } => "model-conversion-failed",
             DriverError::PreserveRefused { .. } => "preserve-refused",
             DriverError::CloneNotDeclared { .. } => "clone-not-declared",
+            DriverError::SecretDiffers { .. } => "secret-differs",
             DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
             DriverError::ModelAccessRefused { code, .. } => code,
             DriverError::DriftDetected { .. } => "drift-detected",

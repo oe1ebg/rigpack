@@ -54,7 +54,10 @@ fn read_expect<'a>(doc: &Value, write_expect: &'a str) -> &'a str {
     // the confirmation of a variant difference and a declared model compatibility (P45) apply to a write only: a read
     // of such a radio is a model mismatch
     let scenario = doc["driver"]["scenario"].as_str().unwrap();
-    if scenario.starts_with("variant_") || scenario.starts_with("compat_") {
+    if scenario.starts_with("variant_")
+        || scenario.starts_with("compat_")
+        || scenario.starts_with("secret_")
+    {
         return "model-mismatch";
     }
     match write_expect {

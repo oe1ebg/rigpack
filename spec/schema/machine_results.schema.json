@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.14",
-  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared. Schema 0.1.10 (ADR 0033, P42): the file list result (kind files) and the file export result (kind file-export), and the driver error codes file-change-refused, export-dir-missing, export-exists-different and file-name-unsafe. Schema 0.1.11 (ADR 0033, P39 and P5): the driver error code interrupted and the optional driver error member leave, the outcome of the leave frame that the driver sent once after a session that had entered the radio's mode ended in an error, an interrupt or a disconnect.",
+  "x-schema-version": "0.1.15",
+  "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared. Schema 0.1.10 (ADR 0033, P42): the file list result (kind files) and the file export result (kind file-export), and the driver error codes file-change-refused, export-dir-missing, export-exists-different and file-name-unsafe. Schema 0.1.11 (ADR 0033, P39 and P5): the driver error code interrupted and the optional driver error member leave, the outcome of the leave frame that the driver sent once after a session that had entered the radio's mode ended in an error, an interrupt or a disconnect. Schema 0.1.15 (ADR 0033, P48): the secret guard. The dry-run plan lists the secret views (secret_views) and the run's flag allow_secret_change, the written report carries secret_guard, and the driver error code secret-differs (with the optional members view, offset, size and region) is new. None of them ever holds a byte value.",
   "oneOf": [
     {
       "$ref": "#/$defs/report"
@@ -147,7 +147,9 @@
         "model_status",
         "allow_unverified",
         "compatibility",
-        "preserve"
+        "preserve",
+        "secret_views",
+        "allow_secret_change"
       ],
       "properties": {
         "kind": {
@@ -250,6 +252,48 @@
         },
         "preserve": {
           "$ref": "#/$defs/preserve_plan"
+        },
+        "secret_views": {
+          "description": "Schema 0.1.15 (P48). The secret views the pack declares for the image's model: the key and the ranges (offset, size) of each. Empty for a model without a secret view. A dry run compares nothing.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "ranges"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "ranges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "offset",
+                    "size"
+                  ],
+                  "properties": {
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "allow_secret_change": {
+          "description": "Schema 0.1.15 (P48). Whether this write carries the explicit per-run flag that lets secret bytes of the image differ from the radio's (the CLI flag --allow-secret-change, allow_secret_change, allowSecretChange, or the MCP plan option allow_secret_change). The flag reaches only the secret guard.",
+          "type": "boolean"
         }
       }
     },
@@ -300,7 +344,8 @@
         "readback_tolerance",
         "generated",
         "compatibility",
-        "preserve"
+        "preserve",
+        "secret_guard"
       ],
       "properties": {
         "kind": {
@@ -412,6 +457,56 @@
         },
         "preserve": {
           "$ref": "#/$defs/preserve_result"
+        },
+        "secret_guard": {
+          "$ref": "#/$defs/secret_guard"
+        }
+      }
+    },
+    "secret_guard": {
+      "description": "Schema 0.1.15 (P48). What the secret guard did in a write: `checked` is true only when the image's model has a secret view and the run is not a restore; `allow_secret_change` is the run's flag; `differing` lists each secret view whose bytes in the image differed from the radio's privileged backup, with its key, the offset and size of the first differing range and the layout region. Never a byte value.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checked",
+        "allow_secret_change",
+        "differing"
+      ],
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "allow_secret_change": {
+          "type": "boolean"
+        },
+        "differing": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "offset",
+              "size",
+              "region"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "region": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -649,6 +744,7 @@
             "model-conversion-failed",
             "preserve-refused",
             "clone-not-declared",
+            "secret-differs",
             "variant-confirmation-required",
             "model-unverified",
             "model-unknown",
@@ -692,6 +788,24 @@
           ]
         },
         "message": {
+          "type": "string"
+        },
+        "view": {
+          "description": "Schema 0.1.15 (P48). The key of the secret view of a secret-differs refusal.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Schema 0.1.15 (P48). The offset of the first differing range of a secret-differs refusal.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "description": "Schema 0.1.15 (P48). The size of that range.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "region": {
+          "description": "Schema 0.1.15 (P48). The layout region at that offset.",
           "type": "string"
         },
         "model": {

@@ -108,6 +108,8 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "readback_outside_range",
             "readback_tolerated",
             "reconnect_then_read_back",
+            "secret_allowed",
+            "secret_refused",
             "size_mismatch",
             "success",
             "unchanged",
@@ -153,6 +155,7 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 all_blocks: first["all_blocks"] == true,
                 allow_unverified: first["allow_unverified"] == true,
                 clone: first["clone"] == true,
+                allow_secret_change: first["allow_secret_change"] == true,
                 sources: Some(rigpack_proto::Snapshot::fixed()),
             })
             .confirm_variant(first["confirm_variant"] == true);

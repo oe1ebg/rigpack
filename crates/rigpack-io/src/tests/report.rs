@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 
 use crate::driver::LiveOutcome;
 use crate::driver::{
-    DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSession, ReadImage, Report,
-    Unchanged, Written,
+    DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSecretView, PlannedSession,
+    ReadImage, Report, SecretDiff, SecretGuardRecord, Unchanged, Written,
 };
 use crate::report::{
     diagnostic_json, error_json, exit_of_code, file_export_json, files_json, identify_json,
@@ -26,6 +26,7 @@ use crate::report::{
     restore_error_json, restore_json, RestartWait, RestoreDone, RestorePlan, RestoreReport,
 };
 use crate::{DriverError, IoError, LeaveOutcome, RestoreError, RestoreStep};
+use rigpack_proto::Span;
 
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -151,8 +152,18 @@ fn every_kind_follows_its_definition() {
             },
         ],
         preserve: planned_preserve(),
+        secret_views: vec![PlannedSecretView {
+            key: "keys".into(),
+            ranges: vec![Span { offset: 8, size: 4 }],
+        }],
+        allow_secret_change: true,
     };
     let j = report_json(&Report::DryRun(plan));
+    assert_eq!(
+        j["secret_views"],
+        json!([{"key": "keys", "ranges": [{"offset": 8, "size": 4}]}])
+    );
+    assert_eq!(j["allow_secret_change"], true);
     assert_eq!(j["preserve"]["kind"], "clone");
     assert_eq!(j["preserve"]["sets"][0]["markers"][0]["value"], "3905");
     assert_eq!(j["preserve"]["sets"][0]["merges"][0]["mask"], "ff0f");
@@ -184,7 +195,23 @@ fn every_kind_follows_its_definition() {
         generated: Vec::new(),
         compatibility: same(),
         preserve: applied(),
+        secret_guard: SecretGuardRecord {
+            checked: true,
+            allow_secret_change: true,
+            differing: vec![SecretDiff {
+                key: "keys".into(),
+                offset: 8,
+                size: 4,
+                region: "secrets".into(),
+            }],
+        },
     }));
+    assert_eq!(
+        w["secret_guard"],
+        json!({"checked": true, "allow_secret_change": true, "differing": [
+            {"key": "keys", "offset": 8, "size": 4, "region": "secrets"}
+        ]})
+    );
     assert_eq!(w["preserve"]["set"], "marked");
     assert_eq!(w["preserve"]["parts"][1]["kind"], "merge");
     assert_eq!(w["preserve"]["parts"][1]["changed"], 0);
@@ -330,6 +357,12 @@ fn every_variant() -> Vec<DriverError> {
             message: "outside".into(),
         },
         DriverError::CloneNotDeclared { kind: "clone" },
+        DriverError::SecretDiffers {
+            view: "keys".into(),
+            offset: 8,
+            size: 4,
+            region: "secrets".into(),
+        },
         DriverError::ModelConversionFailed {
             radio: "a".into(),
             image: "b".into(),
@@ -493,6 +526,7 @@ fn every_variant_is_listed() {
             | DriverError::ModelConversionFailed { .. }
             | DriverError::PreserveRefused { .. }
             | DriverError::CloneNotDeclared { .. }
+            | DriverError::SecretDiffers { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
@@ -710,6 +744,8 @@ fn restore_plan() -> RestorePlan {
             allow_unverified: false,
             compatibility: vec![],
             preserve: PlannedPreserve::default(),
+            secret_views: Vec::new(),
+            allow_secret_change: false,
         },
         limit_ms: 600,
         poll_ms: 100,
@@ -932,6 +968,7 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
             generated: Vec::new(),
             compatibility: c.clone(),
             preserve: PreserveRecord::default(),
+            secret_guard: SecretGuardRecord::default(),
         }));
         assert_eq!(w["compatibility"], want, "{name}");
         ok("report", &w);
@@ -989,4 +1026,26 @@ fn the_preserve_errors_have_codes_messages_and_exit_four() {
     assert!(c.to_string().contains("clone"));
     assert_eq!(exit_of_code(c.code()), 4);
     assert_eq!(error_json(&c)["code"], "clone-not-declared");
+}
+
+#[test]
+fn the_secret_error_names_the_view_the_range_and_the_region_and_exits_four() {
+    let e = DriverError::SecretDiffers {
+        view: "keys".into(),
+        offset: 8,
+        size: 4,
+        region: "secrets".into(),
+    };
+    assert_eq!(e.code(), "secret-differs");
+    assert_eq!(exit_of_code(e.code()), 4);
+    let text = format!("{e} {e:?}");
+    for part in ["keys", "8", "4", "secrets"] {
+        assert!(text.contains(part), "{part}");
+    }
+    let j = error_json(&e);
+    assert_eq!(
+        (&j["view"], &j["offset"], &j["size"], &j["region"]),
+        (&json!("keys"), &json!(8), &json!(4), &json!("secrets"))
+    );
+    validate_def("machine_results.schema.json", "driver_error", &j, "x").unwrap();
 }

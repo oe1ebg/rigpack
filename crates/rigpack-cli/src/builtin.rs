@@ -480,6 +480,10 @@ static WRITE: CommandSpec = CommandSpec {
             "clone",
             "Write as a clone, for this run only: the pack's radio-owned parts of the write kind clone are taken from the radio as well (a pack without them refuses the flag)",
         ),
+        ArgSpec::flag(
+            "allow-secret-change",
+            "Allow, for this run only, an image whose secret bytes differ from the radio's (without it such a write ends with secret-differs after the privileged backup read, before the backup is saved and before any write frame)",
+        ),
         ArgSpec::option(
             "host-name",
             ValueType::Text,

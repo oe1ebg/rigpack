@@ -92,6 +92,14 @@ export interface WriteOptions {
    */
   clone?: boolean;
   /**
+   * Allow, for this write only, an image whose secret bytes differ from the radio's privileged backup (P48). Exactly
+   * `true` allows it; any other value does not. Without it such a write rejects with the driver error
+   * `secret-differs` (exit code 4) after the privileged backup read, before the backup is saved and before any write
+   * frame; the error names the secret view, the range and the region, never a byte value. The flag reaches only the
+   * product's secret guard and the reports. Nothing is stored.
+   */
+  allowSecretChange?: boolean;
+  /**
    * There is no option for model compatibility (P45): the product declares, at compile time, which pairs of an image
    * model and a radio model a write accepts (write as is, or convert by a declared rule). The dry run lists them in
    * `compatibility`, and a written result names the outcome there. An undeclared pair ends with `model-mismatch`.
@@ -115,7 +123,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -227,6 +235,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           confirmVariant,
           allowUnverified: options.allowUnverified === true,
           clone: options.clone === true,
+          allowSecretChange: options.allowSecretChange === true,
           // the host values are values only; the core refuses one that does not fit
           ...(typeof options.hostName === 'string' ? { hostName: options.hostName } : {}),
           ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),

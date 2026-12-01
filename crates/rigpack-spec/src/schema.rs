@@ -582,6 +582,8 @@ mod tests {
             "allow_unverified": false,
             "compatibility": [],
             "preserve": {"kind": null, "sets": [], "kind_parts": null},
+            "secret_views": [{"key": "k", "ranges": [{"offset": 0, "size": 2}]}],
+            "allow_secret_change": false,
             "plan_token": "abc",
             "token_valid_seconds": 300,
             "file_sha256": "1".repeat(64),

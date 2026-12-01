@@ -13,8 +13,8 @@ use rigpack_proto::{
 use serde_json::{json, Value};
 
 use crate::driver::{
-    DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSession, ReadImage, Report,
-    Unchanged, Written,
+    DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSecretView, PlannedSession,
+    ReadImage, Report, SecretGuardRecord, Unchanged, Written,
 };
 use crate::error::{DriverError, RestoreError};
 
@@ -168,6 +168,39 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "allow_unverified": p.allow_unverified,
         "compatibility": planned_compat(&p.compatibility),
         "preserve": preserve_plan_json(&p.preserve),
+        "secret_views": secret_views_json(&p.secret_views),
+        "allow_secret_change": p.allow_secret_change,
+    })
+}
+
+/// The JSON of the secret views a dry run lists (schema 0.1.15, P48): each view's key and its ranges.
+fn secret_views_json(list: &[PlannedSecretView]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|v| {
+                json!({
+                    "key": v.key,
+                    "ranges": v.ranges.iter()
+                        .map(|r| json!({"offset": r.offset, "size": r.size}))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The JSON of the secret guard of a written report (schema 0.1.15, P48): whether it checked, the run's flag and the
+/// differing views with their first differing range and region. Never a byte value.
+pub fn secret_guard_json(g: &SecretGuardRecord) -> Value {
+    json!({
+        "checked": g.checked,
+        "allow_secret_change": g.allow_secret_change,
+        "differing": g.differing.iter().map(|d| json!({
+            "key": d.key,
+            "offset": d.offset,
+            "size": d.size,
+            "region": d.region,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -220,6 +253,7 @@ fn written(w: &Written) -> Value {
         "generated": generated_json(&w.generated),
         "compatibility": compatibility_json(&w.compatibility),
         "preserve": preserve_json(&w.preserve),
+        "secret_guard": secret_guard_json(&w.secret_guard),
     })
 }
 
@@ -501,6 +535,18 @@ pub fn error_json(e: &DriverError) -> Value {
             o.insert("model".to_string(), json!(model));
             o.insert("status".to_string(), json!(status));
         }
+        if let DriverError::SecretDiffers {
+            view,
+            offset,
+            size,
+            region,
+        } = e
+        {
+            o.insert("view".to_string(), json!(view));
+            o.insert("offset".to_string(), json!(offset));
+            o.insert("size".to_string(), json!(size));
+            o.insert("region".to_string(), json!(region));
+        }
         if let DriverError::LiveRestoreFailed {
             not_restored,
             original,
@@ -593,7 +639,7 @@ pub fn restore_error_json(e: &RestoreError) -> Value {
 
 /// The exit code of a driver error code, defined once for every front end: 2 for a generated value the caller did not
 /// supply or that does not fit (`generated-source-missing`), 3 for a read-back that differs, 4 for a
-/// refusal (gate, model, variant confirmation, drift, firmware, size, policy, served bytes, image-size plan, a link item without its opt-in), 1 for every other code.
+/// refusal (gate, model, variant confirmation, secret view difference, drift, firmware, size, policy, served bytes, image-size plan, a link item without its opt-in), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
         "generated-source-missing" => 2,
@@ -604,6 +650,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "model-conversion-failed"
         | "preserve-refused"
         | "clone-not-declared"
+        | "secret-differs"
         | "variant-confirmation-required"
         | "model-unverified"
         | "model-unknown"
@@ -640,6 +687,7 @@ mod exit_tests {
             "model-conversion-failed",
             "preserve-refused",
             "clone-not-declared",
+            "secret-differs",
             "variant-confirmation-required",
             "model-unverified",
             "model-unknown",

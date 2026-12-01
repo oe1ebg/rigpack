@@ -58,9 +58,9 @@ pub mod wire_log;
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
     pack_gate, refuse_file_change, run_session, save_backup, Clock, Driver, DriverOptions,
-    DryRunPlan, FileRequest, FileResult, Interrupt, PacketLink, PlannedSession, RateFound,
-    ReadImage, Report, SavedBackup, SessionEnd, SessionLink, SessionPath, StreamLink, SystemClock,
-    Unchanged, Written,
+    DryRunPlan, FileRequest, FileResult, Interrupt, PacketLink, PlannedSecretView, PlannedSession,
+    RateFound, ReadImage, Report, SavedBackup, SecretDiff, SecretGuardRecord, SessionEnd,
+    SessionLink, SessionPath, StreamLink, SystemClock, Unchanged, Written,
 };
 pub use error::{DriverError, IoError, LeaveOutcome, RestoreError, RestoreStep, Result};
 pub use fake::{

@@ -474,6 +474,8 @@ DRIVER_EXPECT = {
     'compat_refused': ('model-mismatch', ['backup']),
     'compat_as_is': ('ok', ['backup', 'write', 'read-back']),
     'compat_convert': ('ok', ['backup', 'write', 'read-back']),
+    'secret_refused': ('secret-differs', ['backup']),
+    'secret_allowed': ('ok', ['backup', 'write', 'read-back']),
 }
 
 
@@ -534,7 +536,8 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
                 # a TC1E (schema 0.3.13) opens its sessions with the diagnostics request in the place of the ident
                 first = mf.DIAG_REQ if d['driver']['scenario'] == 'drift_refused' else mf.IDENT_REQ
                 # P45: the backup read runs before the radio's model is known, under the image's model (a TC1E)
-                if d['driver']['scenario'] == 'compat_as_is' and d['driver']['session'] == 'backup':
+                if d['driver']['scenario'] in ('compat_as_is', 'secret_refused', 'secret_allowed') \
+                        and d['driver']['session'] == 'backup':
                     first = mf.DIAG_REQ
                 # the TC1F scenarios (generation 2, P43) open with the ident of generation 2
                 if d['driver']['scenario'].startswith('unverified_') or d['driver']['scenario'] == 'compat_convert':
@@ -749,7 +752,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 69
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 73
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
@@ -1509,3 +1512,26 @@ def test_the_preserve_driver_scenarios_pin_their_set_parts_and_session_lists(fil
     assert blocks_of(docs['preserve_readback_mismatch'][2][1]['events']) == user
     merged = blocks_of(docs['preserve_merge'][2][1]['events'])
     assert mismatch['corrupt_at'] == min(i for i, (a, b) in enumerate(zip(user, merged)) if a != b)
+
+
+def test_the_secret_scenarios_hold_a_radio_that_differs_in_the_secret_range_and_record_the_flag(files):
+    docs = driver_docs(files)
+    want = {'view': 'tc_secret_keys', 'offset': 300, 'size': 4, 'region': 'tc_image.channels'}
+    for scenario, flag in (('secret_refused', False), ('secret_allowed', True)):
+        sessions = docs[scenario]
+        for _, d in sessions:
+            assert d['driver']['secret'] == want
+            assert d['driver']['allow_secret_change'] is flag
+            assert d['driver']['image'] == 'toyclone/files/image_e_edit.tcimg'
+        # the privileged backup holds the radio's bytes in the range; the image holds other bytes
+        backup = sessions[0][1]
+        radio = blocks_of(backup['events'][:1] + backup['events'][2:])
+        assert radio[300:304] == mf.SECRET_RADIO_BYTES
+        image = (mf.ROOT / 'conformance' / 'toyclone' / 'files' / 'image_e_edit.tcimg').read_bytes()
+        assert image[300:304] != mf.SECRET_RADIO_BYTES
+    assert [d['driver']['session'] for _, d in docs['secret_refused']] == ['backup']
+    assert [d['driver']['session'] for _, d in docs['secret_allowed']] == ['backup', 'write', 'read-back']
+    assert docs['secret_allowed'][0][1]['driver']['compatibility']['outcome'] == 'write-as-is'
+    for scenario, sessions in docs.items():
+        if not scenario.startswith('secret_'):
+            assert all('allow_secret_change' not in d['driver'] for _, d in sessions), scenario

@@ -641,6 +641,10 @@ mod fake_radio {
             // the backup read opens under the image's model TC1E, with the diagnostics request
             "compat_as_is" => basic.answering_diagnostics(),
             "compat_convert" => basic.with_firmware("2.10").as_generation_2(),
+            // P48: the same pair as compat_as_is; the radio's bytes in the declared secret range differ from the image's
+            "secret_refused" | "secret_allowed" => basic
+                .with_bytes(300, &[0x5A, 0xC3, 0x3C, 0xA5])
+                .answering_diagnostics(),
             "size_mismatch" => FakeRadio::new(file("image_b_basic.tcimg")),
             "disconnect_during_write" => basic.drop_at(DropAt::WriteFrame(1), None),
             "reconnect_then_read_back" => basic.drop_at(DropAt::AfterWrite, Some(3)),
@@ -773,7 +777,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 29);
+        assert_eq!(all.len(), 31);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

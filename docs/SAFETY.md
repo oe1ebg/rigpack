@@ -338,6 +338,30 @@ entry (only `clone`) that adds a wider set. The rule:
   written and unchanged results (and the restore result's write step) carry `preserve`: the chosen set, the write kind
   and each applied range and merge with its changed-byte count.
 
+### Secret guard (ADR 0033 WP18, P48)
+
+A write whose image identity has a secret view declared by the pack reads its backup with the privileged read, so the
+backup holds the radio's secret ranges in full. The guard compares the bytes of the image to be written with that backup
+in every range of the view.
+
+- It is the last check of the model and merge step: after the model access, compatibility and radio-owned merge checks,
+  with the image that is to be written (after the model decision and the radio-owned parts), before the backup is saved,
+  before the drift check, before the image policy and before any write-path gate or frame. It sends no frame and builds no
+  gate.
+- A difference ends the run with `secret-differs` (exit code 4). The error names the secret view, the offset and size of
+  the first differing range and the layout region at that offset, never a byte value. A refused run has opened only the
+  backup session and has saved no backup.
+- The explicit per-run option `allow_secret_change` (CLI `--allow-secret-change`, MCP write-plan `allow_secret_change`,
+  Python `allow_secret_change`, wasm/JS `allowSecretChange`) lets the write go ahead. It is off by default and never
+  remembered. It reaches only the guard and the reports: never a gate, an allowlist, a write set, the image policy, the
+  model access or any other check, so a write that another check refuses is refused the same way with it. The MCP write
+  tool takes no flag: only a plan made with the option lets its token opt in. The restore run has no such option and does
+  not run the guard; a live set does not either.
+- The read-back still compares against the image that was written, with the secret ranges compared.
+- A dry run compares nothing and opens nothing: its plan lists the secret views of the image's model (key and ranges) and
+  the flag. A written report carries `secret_guard`: whether the guard checked, the flag, and the differing views with key,
+  offset, size and region.
+
 ### Live get and live set (ADR 0017)
 
 `Driver::live_get` reads live items on the read path: no live flag, no backup directory, one line, one read-path

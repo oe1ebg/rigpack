@@ -573,6 +573,22 @@
    "sha256": "d6138497302651f8d2d620f9b6d5623f8b8d1ba6ea7199ec96187c883072b640",
    "size": 5158
   },
+  "toyclone/driver/secret_allowed/01-backup.json": {
+   "sha256": "96a76fefb29326ae43a1e3c03a079eb764c3cab3475fad26aeef9731dd9415a7",
+   "size": 5597
+  },
+  "toyclone/driver/secret_allowed/02-write.json": {
+   "sha256": "87b932204986e915dedb2222f81308cf4195997a576b65318ed20dd9b5e5c991",
+   "size": 6870
+  },
+  "toyclone/driver/secret_allowed/03-read-back.json": {
+   "sha256": "716d1c64b6fb41482cb82425ff052d76b4b9204a607fc57e166b3a0cdf28a103",
+   "size": 5595
+  },
+  "toyclone/driver/secret_refused/01-backup.json": {
+   "sha256": "067a4af3e57640f825aa0e542f0eedc26813bccc9bee5df6ef133c5c6065cd7a",
+   "size": 5564
+  },
   "toyclone/driver/size_mismatch/01-backup.json": {
    "sha256": "f0fecb01d7c28faa086382064d97d450dc1a4798de8b8fbececf7a0bec49d788",
    "size": 5171
@@ -1402,7 +1418,7 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "28a1f91af1274924084569ed1e68baa28b50bd67172f6b65384d5c158f174d30",
+   "sha256": "dad191df00b03ae11f84cd930fc195df44cc04ecab7d2e2f67453e2aa8733dab",
    "size": 1871
   },
   "toyclone/normalisation/step_above.json": {
@@ -3098,7 +3114,7 @@
    "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "d152ed75dd9409058a2b74e3c46045edd03f97d3b9acad6000ed626dd0aa0700",
+   "sha256": "a9b96937cf8ec0218d296b3644a300dbf9b39b6e3c5c5a4af4e07b8b38790a8b",
    "size": 1874
   },
   "toypacket/padded_write/radio_pd_edit.tpimg": {
