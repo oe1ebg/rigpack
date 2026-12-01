@@ -539,6 +539,16 @@ fn clone_option(options: &JsValue) -> bool {
             == Some(true)
 }
 
+/// The explicit per-write flag `allowSecretChange` (P48): only the boolean `true` lets an image whose secret bytes differ
+/// from the radio's be written.
+fn allow_secret_change_option(options: &JsValue) -> bool {
+    options.is_object()
+        && Reflect::get(options, &JsValue::from_str("allowSecretChange"))
+            .unwrap_or(JsValue::UNDEFINED)
+            .as_bool()
+            == Some(true)
+}
+
 /// The caller's host values of a write.
 #[derive(Default)]
 struct Hosts {
@@ -610,7 +620,7 @@ fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
     rigpack_io::sources::system(hosts.name, hosts.adapter)
 }
 
-/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified, clone}`; only the boolean `true` of `clone` writes as a clone (P44: the pack's radio-owned parts of that write kind are taken from the radio's backup as well; a pack without them refuses it, also in a dry run); only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
+/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange}`; only the boolean `true` of `allowSecretChange` lets an image whose secret bytes differ from the radio's privileged backup be written (P48; the driver's secret guard checks it, no gate sees it, and a refusal is the driver error `secret-differs`); only the boolean `true` of `clone` writes as a clone (P44: the pack's radio-owned parts of that write kind are taken from the radio's backup as well; a pack without them refuses it, also in a dry run); only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
 /// The image is the core's input file; no argument is bytes to send, a pack or a rule.
 #[wasm_bindgen]
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
@@ -626,6 +636,7 @@ pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsV
             confirm_variant,
             allow_unverified,
             clone_option(&options),
+            allow_secret_change_option(&options),
             Some(sources(live, hosts)),
         ))?,
     })

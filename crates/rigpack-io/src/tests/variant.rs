@@ -33,6 +33,7 @@ fn live(d: &std::path::Path) -> DriverOptions {
         all_blocks: true,
         allow_unverified: false,
         clone: false,
+        allow_secret_change: false,
         sources: None,
     }
 }

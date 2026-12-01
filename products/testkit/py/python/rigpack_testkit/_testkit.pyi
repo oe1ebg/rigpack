@@ -217,4 +217,5 @@ def write(
     adapter_address: Optional[str] = None,
     allow_unverified: bool = False,
     clone: bool = False,
+    allow_secret_change: bool = False,
 ) -> Dict[str, Any]: ...

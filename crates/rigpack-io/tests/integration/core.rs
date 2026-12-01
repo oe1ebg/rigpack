@@ -113,6 +113,7 @@ impl Scenario {
             all_blocks: self.meta()["all_blocks"] == true,
             allow_unverified: self.meta()["allow_unverified"] == true,
             clone: self.meta()["clone"] == true,
+            allow_secret_change: self.meta()["allow_secret_change"] == true,
             sources: Some(rigpack_proto::Snapshot::fixed()),
         }
     }

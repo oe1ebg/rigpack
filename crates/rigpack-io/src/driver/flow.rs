@@ -29,8 +29,8 @@ use super::rules::{
 use super::served::{ServedCheck, Serving};
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
 use super::{
-    DriverOptions, DryRunPlan, PackFns, RateFound, ReadImage, Report, SessionEnd, SessionPath,
-    Unchanged, Written,
+    DriverOptions, DryRunPlan, PackFns, PlannedSecretView, RateFound, ReadImage, Report,
+    SecretGuardRecord, SessionEnd, SessionPath, Unchanged, Written,
 };
 use crate::error::DriverError;
 use crate::transport::Control;
@@ -484,13 +484,27 @@ pub(crate) fn write<'a>(
 }
 
 /// Steps 1 to 3, then the live write (steps 4 to 10). `variant_confirmed` is this write's confirmation of a declared
-/// variant difference (P34): it reaches only the dry-run plan and the model comparison of step 5.
+/// variant difference (P34): it reaches only the dry-run plan and the model comparison of step 5. The write runs the
+/// secret guard of step 5 (P48).
 pub(crate) fn write_variant<'a>(
     pack: PackFns,
     options: DriverOptions,
     variant_confirmed: bool,
     image: Vec<u8>,
     receive: Option<usize>,
+) -> BoxFlow<'a, Report> {
+    write_guarded(pack, options, variant_confirmed, image, receive, true)
+}
+
+/// [`write_variant`], with the secret guard of step 5 (P48) when `guard` is set. A restore's write step runs without
+/// it: its dry-run plan lists no secret view and its written report has the guard unchecked.
+pub(crate) fn write_guarded<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+    receive: Option<usize>,
+    guard: bool,
 ) -> BoxFlow<'a, Report> {
     let checked = check_id(pack.id).and_then(|()| {
         let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
@@ -520,6 +534,16 @@ pub(crate) fn write_variant<'a>(
                 match (options.live, dir) {
                     (false, _) => {
                         let decls = (pack.readback)(&identity);
+                        // P48: the declared secret views, listed only; nothing is compared in a dry run
+                        let secret_views = decls
+                            .secret_view()
+                            .filter(|_| guard)
+                            .map(|v| PlannedSecretView {
+                                key: v.key.clone(),
+                                ranges: v.ranges.clone(),
+                            })
+                            .into_iter()
+                            .collect();
                         let planned = plan(
                             &block_plan,
                             identity,
@@ -539,6 +563,8 @@ pub(crate) fn write_variant<'a>(
                                 &block_plan,
                                 decls.drift_check(),
                             ),
+                            secret_views,
+                            allow_secret_change: options.allow_secret_change,
                             ..planned
                         })))
                     }
@@ -567,6 +593,7 @@ pub(crate) fn write_variant<'a>(
                                 decls,
                                 before,
                                 kind,
+                                guard,
                             };
                             live.write(identity, image)
                         })
@@ -593,6 +620,8 @@ struct Live {
     before: Vec<u8>,
     /// The write kind of the run (P44): `clone` with the run's explicit option.
     kind: Option<WriteKind>,
+    /// The run has the secret guard of step 5 (P48); a restore's write step has not.
+    guard: bool,
 }
 
 impl Live {
@@ -600,13 +629,17 @@ impl Live {
     /// the model decision of P45) the model access of P43 decides on the radio's model and the image's, with this
     /// write's explicit flag; then a write-as-is pair takes the radio's model string and a convert pair runs its rule
     /// over the backup; then the pack's radio-owned parts are laid in from the backup (P44). All of it comes before the
-    /// backup is saved, before the drift check and before any write-path gate or the write factory. The image that
-    /// comes out is the one the policy approves and the read-back compares against.
+    /// backup is saved, before the drift check and before any write-path gate or the write factory. Last, the secret
+    /// guard (P48) compares that image with the privileged backup in every range of the image identity's secret view:
+    /// a difference without this run's `allow_secret_change` is `secret-differs`. The image that comes out is the one
+    /// the policy approves and the read-back compares against.
     fn write<'a>(self, identity: Identity, image: Vec<u8>) -> BoxFlow<'a, Report> {
         let pack = self.pack;
         let confirmed = self.variant_confirmed;
         let flag = self.options.allow_unverified;
         let kind = self.kind;
+        let guard = self.guard;
+        let allow_secret_change = self.options.allow_secret_change;
         let id = identity.clone();
         open(self.receive)
             .then(move |()| full_read(pack, pack.read, id, "backup"))
@@ -628,7 +661,32 @@ impl Live {
                         compat_image(&pack, &decision, &identity, radio, image, &backup)?;
                     // P44: the radio-owned parts, after the model decision and before the backup is saved
                     let (image, preserve) = preserve_image(&pack, &image, &backup, kind)?;
-                    Ok((run, image, (compatibility, preserve)))
+                    // P48: the secret guard, the last check of step 5, against the image identity's secret view
+                    let decls = (pack.readback)(&identity);
+                    let checked = guard & decls.secret_view().is_some();
+                    let differing = match checked {
+                        true => readback::secret_diffs(
+                            &image,
+                            &backup,
+                            (pack.regions)(&identity),
+                            &decls,
+                        ),
+                        false => Vec::new(),
+                    };
+                    if let Some(d) = differing.first().filter(|_| !allow_secret_change) {
+                        return Err(DriverError::SecretDiffers {
+                            view: d.key.clone(),
+                            offset: d.offset,
+                            size: d.size,
+                            region: d.region.clone(),
+                        });
+                    }
+                    let secret_guard = SecretGuardRecord {
+                        checked,
+                        allow_secret_change,
+                        differing,
+                    };
+                    Ok((run, image, (compatibility, preserve, secret_guard)))
                 });
                 and(checked, move |(run, image, reports)| {
                     save(&self.dir, pack.id, &run, &backup).then(move |saved| {
@@ -646,7 +704,7 @@ impl Live {
         identity: Identity,
         saved: SavedBackup,
         approved: ApprovedImage,
-        (compatibility, preserve): (CompatResult, PreserveRecord),
+        (compatibility, preserve, secret_guard): (CompatResult, PreserveRecord, SecretGuardRecord),
     ) -> BoxFlow<'a, Report> {
         let Live {
             pack,
@@ -710,6 +768,7 @@ impl Live {
                             generated,
                             compatibility,
                             preserve,
+                            secret_guard,
                         })))
                     })
                 })

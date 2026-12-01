@@ -212,6 +212,7 @@ fn options(dir: &Path, live: bool) -> DriverOptions {
         sources: None,
         allow_unverified: false,
         clone: false,
+        allow_secret_change: false,
     }
 }
 

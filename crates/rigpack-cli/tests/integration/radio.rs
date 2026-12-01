@@ -854,6 +854,8 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         "preserve_merge",
         "preserve_clone",
         "preserve_readback_mismatch",
+        "secret_refused",
+        "secret_allowed",
     ] {
         let sessions = scenario("toyclone", name);
         let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
@@ -865,6 +867,7 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
             | "firmware-below-minimum"
             | "size-mismatch"
             | "model-unverified"
+            | "secret-differs"
             | "drift-detected" => 4,
             _ => 1,
         };
@@ -882,6 +885,9 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
         }
         if sessions[0].0["driver"]["clone"] == true {
             args.push("--clone");
+        }
+        if sessions[0].0["driver"]["allow_secret_change"] == true {
+            args.push("--allow-secret-change");
         }
         let image = image_of("toyclone", name);
         args.push(&image);
@@ -901,6 +907,22 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
                 match sessions[0].0["driver"].get("compatibility") {
                     Some(want) => assert_eq!(&j["compatibility"], want, "{name}"),
                     None => assert_eq!(j["compatibility"]["outcome"], "same-model", "{name}"),
+                }
+                // P48: the report says whether the secret guard checked, the flag and the views that differed
+                let secret = sessions[0].0["driver"].get("secret");
+                let guard = &j["secret_guard"];
+                assert_eq!(
+                    guard["allow_secret_change"],
+                    secret.is_some() && name == "secret_allowed"
+                );
+                assert_eq!(guard["checked"], secret.is_some(), "{name}");
+                match secret {
+                    Some(s) => assert_eq!(
+                        guard["differing"],
+                        json!([{"key": s["view"], "offset": s["offset"], "size": s["size"], "region": s["region"]}]),
+                        "{name}"
+                    ),
+                    None => assert_eq!(guard["differing"], json!([]), "{name}"),
                 }
                 // P44: the report carries the chosen set, the write kind and each applied part
                 match sessions[0].0["driver"].get("preserve") {
@@ -935,9 +957,64 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
             _ => {
                 machine_schema("driver_error", &j);
                 assert_eq!(j["code"], expect, "{name}");
+                // P48: the refusal names the view, the range and the region, and no frame of the write path was sent
+                if let Some(s) = sessions[0].0["driver"].get("secret") {
+                    assert_eq!(
+                        (&j["view"], &j["offset"], &j["size"], &j["region"]),
+                        (&s["view"], &s["offset"], &s["size"], &s["region"]),
+                        "{name}"
+                    );
+                    assert_eq!(rig.opens(), 1, "{name}: only the backup session opened");
+                    assert!(
+                        std::fs::read_dir(d.0.join("bk")).unwrap().next().is_none(),
+                        "{name}: no backup was saved"
+                    );
+                }
             }
         }
     }
+}
+
+#[test]
+fn a_write_dry_run_lists_the_secret_views_and_the_flag_and_a_restore_has_no_such_option() {
+    let rig = Rig::none();
+    let image = image_of("toyclone", "secret_refused");
+    for (extra, set) in [(None, false), (Some("--allow-secret-change"), true)] {
+        let mut args = vec!["write", "--json"];
+        args.extend(extra);
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+        let j = one_json(&o);
+        machine_schema("report", &j);
+        assert_eq!(
+            j["secret_views"],
+            json!([{"key": "tc_secret_keys", "ranges": [{"offset": 300, "size": 4}]}])
+        );
+        assert_eq!(j["allow_secret_change"], set);
+        // the text form names them too
+        let mut text = vec!["write"];
+        text.extend(extra);
+        text.push(&image);
+        let o = rig.run(&text);
+        assert!(o.out.contains("tc_secret_keys"), "{}", o.out);
+        assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    }
+    // a model without a secret view lists none
+    let plain = image_of("toyclone", "success");
+    let o = rig.run(&["write", "--json", &plain]);
+    assert_eq!(one_json(&o)["secret_views"], json!([]));
+    // a restore does not take the flag
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&[
+        "restore",
+        "--allow-secret-change",
+        "--set",
+        "squelch=4",
+        &file,
+    ]);
+    assert_ne!(o.code, 0, "{}", o.out);
+    assert!(o.err.contains("allow-secret-change"), "{}", o.err);
 }
 
 #[test]

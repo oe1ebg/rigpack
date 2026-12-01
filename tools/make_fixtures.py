@@ -885,6 +885,10 @@ RB_SPARE_AT, RB_SPARE_SIZE = 1702, 2             # tc_commit_spare (TC1A): decla
 RB_OUTSIDE_RANGE_AT = 1704                       # the byte just after the last declared range
 RB_DRIFT_AT, RB_DRIFT_SIZE = 64, 8               # tc_drift_probe (TC1E)
 RB_DRIFTED_AT = 66                               # the byte of the drift range that changes
+# the made-up secret view of TC1E (packs/toyclone/spec/protocol.json, readback.secret_views, schema 0.3.13), written down
+# a second time here, on purpose: its key, its one range and the layout region that holds the range (P48)
+SECRET_KEY, SECRET_AT, SECRET_SIZE, SECRET_REGION = 'tc_secret_keys', 300, 4, 'tc_image.channels'
+SECRET_RADIO_BYTES = bytes([0x5A, 0xC3, 0x3C, 0xA5])   # what the radio holds in the range; the image holds other bytes
 
 
 def rb_tolerance(mask, stamp, spare=0):
@@ -1033,6 +1037,12 @@ def driver_fixtures(images):
             ('write', 'write', r_g2(d_write(c_radio, c_new, size=RESTORE_IMAGE_SIZE, ident=c_answer)))]
     pv = preserve_images(images)
     p_ok = [('backup', 'read', d_read(pv['radio']))]
+    # P48 (ADR 0033 WP18): the image is for TC1E, the model with the secret view, and the radio is a TC1A (the pair is
+    # declared as write as is; no write-set rule names TC1E), so the backup read is the privileged read. The radio's
+    # bytes in the secret range differ from the image's.
+    s_radio = edited(basic, SECRET_AT, SECRET_RADIO_BYTES)
+    assert s_radio[SECRET_AT:SECRET_AT + SECRET_SIZE] != as_is[SECRET_AT:SECRET_AT + SECRET_SIZE]
+    assert basic[SECRET_AT:SECRET_AT + SECRET_SIZE] == as_is[SECRET_AT:SECRET_AT + SECRET_SIZE]
     scenarios = [
         ('success', 'A live write of image_a_edit to a radio that holds image_a_basic, read back equal.', f_edit,
          'ok', ok + [('read-back', 'read', d_read(edit))]),
@@ -1118,6 +1128,18 @@ def driver_fixtures(images):
          'drift-detected', [('backup', 'read', d_privileged_read(e_basic)),
                             ('drift-check', 'read', d_drift_check(e_basic, RB_DRIFTED_AT))]),
     ]
+    scenarios += [
+        ('secret_refused', 'The image is for the made-up model TC1E, whose secret view (schema 0.3.13) declares %d bytes '
+         'at %d, and the radio is a TC1A whose privileged backup holds other bytes there: the secret guard (ADR 0033 '
+         'WP18, P48) ends the run with secret-differs after the privileged backup read, before the backup is saved and '
+         'before any write-path frame.' % (SECRET_SIZE, SECRET_AT), f_e_edit, 'secret-differs',
+         [('backup', 'read', d_privileged_read(s_radio))]),
+        ('secret_allowed', 'The same radio and image as secret_refused, with the explicit allow_secret_change flag of '
+         'this write: the backup is saved, the image is written as it is and read back equal, and the written report '
+         'lists the secret view that differed.', f_e_edit, 'ok',
+         [('backup', 'read', d_privileged_read(s_radio)), ('write', 'write', d_write(s_radio, as_is)),
+          ('read-back', 'read', d_read(as_is))]),
+    ]
     found_at = RATE_CANDIDATES[-1]
     scenarios += [
         ('rate_search_found', 'A rate search against a radio that listens at %d only: the first two candidates get '
@@ -1153,6 +1175,14 @@ def driver_fixtures(images):
                                            'outcome': 'write-as-is' if name == 'compat_as_is' else 'convert',
                                            'conversion': None if name == 'compat_as_is' else 'image_scaled'}
                 driver['written'] = 'edit' if name == 'compat_as_is' else 'converted'
+            if name in ('secret_refused', 'secret_allowed'):
+                driver['secret'] = {'view': SECRET_KEY, 'offset': SECRET_AT, 'size': SECRET_SIZE,
+                                    'region': SECRET_REGION}
+                driver['allow_secret_change'] = name == 'secret_allowed'
+            if name == 'secret_allowed':
+                driver['compatibility'] = {'image_model': 'TC1E', 'radio_model': 'TC1A', 'outcome': 'write-as-is',
+                                           'conversion': None}
+                driver['written'] = 'edit'
             if name == 'identify':
                 driver['identity'] = {'model': 'TC1A', 'firmware': '', 'size': len(basic)}
             if expect == 'readback-mismatch':

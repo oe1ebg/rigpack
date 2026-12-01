@@ -33,7 +33,7 @@ READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GEN2_WRI
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4,
-        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4, "model-unverified": 4}
+        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4, "model-unverified": 4, "secret-differs": 4}
 
 
 def feed(pack, scenario):
@@ -63,6 +63,7 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")),
                 confirm_variant=bool(meta.get("confirm_variant")),
                 allow_unverified=bool(meta.get("allow_unverified")), clone=bool(meta.get("clone")),
+                allow_secret_change=bool(meta.get("allow_secret_change")),
                 **feed(pack, name))
     if pack == "toyclone":
         args["port"] = "fake-port"
@@ -80,6 +81,15 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
             assert result["compatibility"] == meta["compatibility"]
         else:
             assert result["compatibility"]["outcome"] == "same-model"
+        # P48: the secret guard checked a model with a secret view; the scenario records the view that differed
+        guard = result["secret_guard"] if expect == "ok" else None
+        if guard is not None:
+            secret = meta.get("secret")
+            assert guard["checked"] is (secret is not None)
+            assert guard["allow_secret_change"] is bool(meta.get("allow_secret_change"))
+            want = [{"key": secret["view"], "offset": secret["offset"], "size": secret["size"],
+                     "region": secret["region"]}] if secret else []
+            assert guard["differing"] == want
         # P44: the chosen set, the write kind and each applied part; empty when no set was chosen
         assert result["preserve"] == meta.get("preserve", {"set": None, "kind": None, "parts": []})
         # P32: a written report lists every declared entry; the scenario records the counts it ends with
@@ -102,6 +112,11 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     assert e.value.code == expect
     assert e.value.exit_code == EXIT.get(expect, 1)
     assert e.value.opens >= 1
+    if expect == "secret-differs":
+        # refused before the backup is saved and before any write-path frame: only the backup session opened
+        assert e.value.opens == 1 and not list(backup.iterdir())
+        secret = meta["secret"]
+        assert f"secret view {secret['view']}" in str(e.value) and secret["region"] in str(e.value)
     if expect == "drift-detected":
         # a refusal before the write session: the backup is stored, no frame went out on the write path
         assert [p.name for p in backup.iterdir()]

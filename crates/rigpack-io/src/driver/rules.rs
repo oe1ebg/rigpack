@@ -335,6 +335,8 @@ pub(crate) fn plan(
         allow_unverified: false,
         compatibility: Vec::new(),
         preserve: rigpack_proto::PlannedPreserve::default(),
+        secret_views: Vec::new(),
+        allow_secret_change: false,
     }
 }
 

@@ -16,7 +16,8 @@
 //! The caller's items are sorted into the declared order. Then three steps, each on the gated sessions it uses today:
 //!
 //! * `write`: the write of [`super::flow::write_variant`] with every rule of [`super::Driver::write`] (backup, identity
-//!   checks, image policy, gated write, the reconnect of rule 9, read-back). Without the live flag it returns its own
+//!   checks, image policy, gated write, the reconnect of rule 9, read-back), except the secret guard of step 5 (P48):
+//!   a restore puts back the radio's own backup, so its written report has the guard unchecked. Without the live flag it returns its own
 //!   dry-run plan, and the run returns the plan of the three steps without opening anything.
 //! * `restart`: the run's own bounded reopen. Each probe opens one line and runs the pack's identify machine on one
 //!   read-path session behind the read-path gate of the empty session (no write-path gate, no write factory). The
@@ -35,7 +36,7 @@ use serde_json::Value;
 
 use super::exchange::Held;
 use super::flow::{
-    and, done, exchange, live_set, nobody, open, preflight, sleep, write_variant, FlowExt,
+    and, done, exchange, live_set, nobody, open, preflight, sleep, write_guarded, FlowExt,
 };
 use super::link::LinkOpener;
 use super::live::LivePlan;
@@ -202,12 +203,13 @@ fn restore<'a>(
             Ok(checked) => checked,
             Err(e) => return done(Ok(Err(e))),
         };
-        // a restore uses no write kind: the clone option never reaches its write step
+        // a restore uses no write kind and runs no secret guard (P48): neither option reaches its write step
         let write_options = DriverOptions {
             clone: false,
+            allow_secret_change: false,
             ..options.clone()
         };
-        let write = write_variant(pack, write_options, variant_confirmed, image, None);
+        let write = write_guarded(pack, write_options, variant_confirmed, image, None, false);
         at(RestoreStep::Write, write).then(move |written| match written {
             Err(e) => done(Ok(Err(e))),
             Ok(Report::DryRun(write)) => {

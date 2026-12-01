@@ -468,3 +468,21 @@ fn the_write_argv_carries_clone_only_when_the_plan_did_and_a_restore_never_does(
     assert!(!restore.iter().any(|a| a.contains("clone")));
     assert!(format!("{o:?}").contains("clone: true"));
 }
+
+#[test]
+fn the_write_argv_carries_allow_secret_change_only_when_the_plan_did_and_a_restore_never_does() {
+    let plain = write_argv(None, "r", &WriteOptions::default(), None, "t");
+    assert!(!plain.iter().any(|a| a.contains("secret")));
+    let o = WriteOptions {
+        allow_secret_change: true,
+        ..WriteOptions::default()
+    };
+    assert!(write_argv(None, "r", &o, None, "t").contains(&"--allow-secret-change".to_owned()));
+    assert!(
+        write_argv(None, "r", &o, Some(std::path::Path::new("d")), "t")
+            .contains(&"--allow-secret-change".to_owned())
+    );
+    let restore = restore_argv(None, "r", &[], &o, Some(std::path::Path::new("d")), "t");
+    assert!(!restore.iter().any(|a| a.contains("secret")));
+    assert!(format!("{o:?}").contains("allow_secret_change: true"));
+}

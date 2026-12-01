@@ -91,6 +91,7 @@ fn write_run(
         all_blocks: v.flag("all-blocks"),
         allow_unverified: v.flag("allow-unverified"),
         clone: v.flag("clone"),
+        allow_secret_change: v.flag("allow-secret-change"),
         sources: Some(sources),
         ..DriverOptions::default()
     };
@@ -165,6 +166,22 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
             );
             print_preserve_plan(call, &p.preserve);
+            for v in &p.secret_views {
+                let ranges: Vec<String> = v
+                    .ranges
+                    .iter()
+                    .map(|r| format!("{} bytes at {}", r.size, r.offset))
+                    .collect();
+                line(
+                    call.out,
+                    &format!(
+                        "  secret view {}: {}; --allow-secret-change: {}",
+                        v.key,
+                        ranges.join(", "),
+                        p.allow_secret_change
+                    ),
+                );
+            }
             // the default folder is created by a live write, so it is not a missing precondition
             if !p.variants.is_empty() {
                 let list: Vec<String> = p
@@ -232,6 +249,16 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
             );
             print_preserve(call, &w.preserve);
+            // P48: the views whose secret bytes differed (never a byte value)
+            for d in &w.secret_guard.differing {
+                line(
+                    call.out,
+                    &format!(
+                        "  secret view {} differed (offset {}, {} bytes, region {}); --allow-secret-change was set",
+                        d.key, d.offset, d.size, d.region
+                    ),
+                );
+            }
             // P32: every declared mask and commit-rewritten range of the pack, with its count (0 included)
             for t in &w.readback_tolerance {
                 line(

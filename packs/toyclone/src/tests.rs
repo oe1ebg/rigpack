@@ -1357,6 +1357,16 @@ mod driver_pack {
     }
 
     #[test]
+    fn with_bytes_changes_a_range_and_leaves_a_range_outside_the_image_alone() {
+        let radio = FakeRadio::new(blank(b"TC1A")).with_bytes(300, &[1, 2, 3, 4]);
+        assert_eq!(&radio.image()[300..304], &[1, 2, 3, 4]);
+        let size = radio.image().len();
+        let same = radio.image().to_vec();
+        let radio = radio.with_bytes(size - 1, &[9, 9]);
+        assert_eq!(radio.image(), &same[..]);
+    }
+
+    #[test]
     fn toyclone_declares_a_partial_write_and_the_machine_sends_only_the_changed_block() {
         assert!(crate::proto::protocol().block_plan().unwrap().partial_write);
         let base = blank(b"TC1A");
