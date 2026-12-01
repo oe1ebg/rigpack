@@ -38,8 +38,8 @@ pub mod schema;
 
 pub use convert::{run_case, ConvertSummary};
 pub use files::{
-    assert_same, b64z_normalised, count_files, expected_rows, export, first_diff, fixtures,
-    import_with, json_file, rows, same, sidecar, FilesSummary, Row,
+    assert_same, b64z_normalised, count_files, expected_paths, expected_rows, export, first_diff,
+    fixtures, import_with, json_file, paths, rows, same, sidecar, FilesSummary, Row,
 };
 pub use gate::{
     decision, replay, replay_explain, replay_vendor, vendor_decision, ExplainCounts, ReplayCounts,

@@ -6,8 +6,9 @@
    "code": "value",
    "message": "mode code 5",
    "offset": 136,
+   "path": "channels.2.mode",
    "region": "tc_image.channels",
-   "rule": "field_value",
+   "rule": "field_enum",
    "severity": "error"
   }
  ],

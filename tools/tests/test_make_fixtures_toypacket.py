@@ -174,7 +174,7 @@ def test_the_off_grid_mutant_sets_one_odd_dwell_and_expects_one_value_finding(fi
     assert len(base) == len(mutant) and diff == [at]
     assert struct.unpack('<H', mutant[at:at + 2])[0] % 2 == 1 and struct.unpack('<H', mutant[at:at + 2])[0] * 10 <= 5000
     assert [(f['code'], f['rule'], f['severity'], f['offset'], f['region']) for f in spec['findings']] == [
-        ('value', 'field_value', 'error', at, 'tp_image.channels')]
+        ('value', 'field_range', 'error', at, 'tp_image.channels')]
     assert 'toypacket/check/off_grid_dwell.tpimg' in files
 
 

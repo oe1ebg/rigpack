@@ -522,9 +522,12 @@ def findings_doc(case, fmt, base, mutation, findings):
             'findings': rows, 'schema_version': SCHEMA_VERSION}
 
 
-def finding(code, rule, offset, region, message):
-    return {'code': code, 'severity': SEVERITY[code], 'rule': rule, 'offset': offset, 'region': region,
-            'message': message}
+def finding(code, rule, offset, region, message, path=None):
+    f = {'code': code, 'severity': SEVERITY[code], 'rule': rule, 'offset': offset, 'region': region,
+         'message': message}
+    if path is not None:
+        f['path'] = path
+    return f
 
 
 # ---------------------------------------------------------------------------------------------- the fixtures
@@ -2541,7 +2544,7 @@ def build_fixtures():
     at = OFF_CH + 2 * 16 + 6
     mutant('enum_out_of_range', '.tcimg', 'tc_image', 'image_a_basic', edit(a, at, bytes([(a[at] & ~7) | 5])),
            'the mode code of channel 2 is 5, outside the table',
-           [finding('value', 'field_value', at, 'tc_image.channels', 'mode code 5')])
+           [finding('value', 'field_enum', at, 'tc_image.channels', 'mode code 5', 'channels.2.mode')])
     mutant('truncated', '.tcimg', 'tc_image', 'image_a_basic', a[:-10], 'the last 10 bytes are cut off',
            [finding('structure', 'size', len(a) - 10, 'tc_image', 'missing bytes')])
     mutant('trailing_bytes', '.tcimg', 'tc_image', 'image_a_basic', a + bytes(5), 'five bytes appended',
@@ -2600,7 +2603,7 @@ def build_fixtures():
     mutant('b_vendor_and_enum', '.tcimg', 'tc_image', 'image_b_basic',
            edit(edit(b, OFF_CH + 1 * 32 + 7, bytes([9])), gb['reserved'], b'\x01'),
            'tone code 9 of channel 1 and a non-zero byte in the reserved region (layout b)',
-           [finding('value', 'field_value', OFF_CH + 32 + 7, 'tc_image.channels_b', 'tone code 9'),
+           [finding('value', 'field_enum', OFF_CH + 32 + 7, 'tc_image.channels_b', 'tone code 9'),
             finding('unknown-bytes', 'zero_range_nonzero', gb['reserved'], 'tc_image.reserved_b', 'non-zero byte')])
 
     # ---- normalisation cases (F16): the made-up vendor program accepts only some steps

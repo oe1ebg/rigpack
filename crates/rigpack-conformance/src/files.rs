@@ -161,6 +161,21 @@ pub fn expected_rows(v: &Value) -> Vec<Row> {
         .collect()
 }
 
+/// The document path of each finding of a report, in the order of [`rows`] (`None` when a finding has none).
+pub fn paths(r: &Report) -> Vec<Option<String>> {
+    r.findings.iter().map(|f| f.path.clone()).collect()
+}
+
+/// The document path of each finding of a `findings.json` sidecar, in the order of [`expected_rows`].
+pub fn expected_paths(v: &Value) -> Vec<Option<String>> {
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// The number of files under `dir`, in every subdirectory.
 pub fn count_files(dir: &Path) -> usize {
     fs::read_dir(dir)
@@ -383,6 +398,7 @@ impl Runner<'_> {
             .check(bytes)
             .unwrap_or_else(|e| panic!("{dir}/{name}: {e}"));
         assert_eq!(rows(&report), expected_rows(&want), "{dir}/{name}");
+        assert_eq!(paths(&report), expected_paths(&want), "{dir}/{name}: path");
         assert_eq!(want["case"], name, "{dir}/{name}");
         assert_report(&report, &format!("{dir}/{name}"));
         report

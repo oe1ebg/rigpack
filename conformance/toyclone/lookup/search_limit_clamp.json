@@ -290,6 +290,12 @@
     },
     {
      "dictionary": "toyclone/check",
+     "doc": "Number below min, above max or off the step grid of its field.",
+     "key": "field_range",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
      "doc": "The settings copy differs from the settings.",
      "key": "tc_copy",
      "section": "rules"
@@ -625,8 +631,8 @@
      "section": "rules"
     }
    ],
-   "shown": 101,
-   "total": 101
+   "shown": 102,
+   "total": 102
   }
  },
  "name": "search_limit_clamp",

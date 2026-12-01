@@ -621,3 +621,34 @@ fn the_ports_runner_replays_a_case_and_names_a_failing_one() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_path_of_a_finding_is_compared_and_a_missing_path_equals_a_missing_path() {
+    use rigpack_codec::check::{Finding, Report, Severity};
+
+    use crate::files::{expected_paths, paths};
+
+    let finding = |path: Option<&str>| {
+        let f = Finding::new("value", Severity::Error, "field_enum", Some(3), "r", "m");
+        match path {
+            Some(p) => f.with_path(p),
+            None => f,
+        }
+    };
+    let report = |p: &[Option<&str>]| Report {
+        format: None,
+        findings: p.iter().map(|x| finding(*x)).collect(),
+        notes: Vec::new(),
+    };
+    let want = json!({"findings": [{"path": "channels.1.mode"}, {"code": "value"}]});
+    assert_eq!(
+        paths(&report(&[Some("channels.1.mode"), None])),
+        expected_paths(&want)
+    );
+    // an actual path that the expectation lacks, and the reverse, differ
+    assert_ne!(
+        paths(&report(&[Some("channels.1.mode"), Some("x")])),
+        expected_paths(&want)
+    );
+    assert_ne!(paths(&report(&[None, None])), expected_paths(&want));
+}

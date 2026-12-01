@@ -302,6 +302,12 @@
     },
     {
      "dictionary": "toypacket/check",
+     "doc": "Number below min, above max or off the step grid of its field.",
+     "key": "field_range",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toypacket/check",
      "doc": "A table lies outside the image, overlaps another, leaves a gap or is not known.",
      "key": "tp_directory",
      "section": "rules"
@@ -631,8 +637,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 102,
-   "total": 102
+   "shown": 103,
+   "total": 103
   }
  },
  "name": "search_limit_clamp",

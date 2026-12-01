@@ -10,8 +10,10 @@
 //! * `unknown-bytes`: a non-zero byte in a region of kind `zero`, or in a range of `undecoded.json` of kind `zero`;
 //! * `known-undecoded` (warning): content in a listed `unknown` range that is neither zero nor one of its
 //!   `values_seen`;
-//! * `value`: an enum code that the enum lists neither as a value nor as a raw value, a number outside the `range`
-//!   of its field;
+//! * `value`: an enum code that the enum lists neither as a value nor as a raw value (rule `field_enum`), a number
+//!   outside the `range` of its field (rule `field_range`). A `check.json` entry of `field_value` serves as the
+//!   entry of either when the pack has none for it, and the finding keeps that name. A finding has the document
+//!   path of the field when the spec gives one (a table record, or a setting; the mount at offset 0 only);
 //! * `unknown-version`: a version string that the `known_version` rule of `check.json` does not list (see
 //!   [`known_versions`]).
 //!
@@ -29,7 +31,7 @@ use serde_json::Value;
 use rigpack_spec::{Field, Region, Spec, UndecodedRange};
 
 use super::{codes, CheckRule, Ctx, Finding, Severity};
-use crate::format::walker::{hex, stored_int};
+use crate::format::walker::{hex, logical_index, stored_int};
 
 /// File size against the layout (missing or trailing bytes).
 pub const RULE_SIZE: &str = "size";
@@ -39,7 +41,12 @@ pub const RULE_TILING: &str = "tiling";
 pub const RULE_ZERO: &str = "zero_range_nonzero";
 /// Unexpected content in a listed unknown range.
 pub const RULE_UNKNOWN: &str = "unknown_range_nonzero";
-/// Enum code or range violation of a decoded field.
+/// Enum code that the enum does not list. The rule key `field_value` is its compatibility alias.
+pub const RULE_ENUM: &str = "field_enum";
+/// Number outside the range of its field (below min, above max, off the step grid). `field_value` is its alias.
+pub const RULE_RANGE: &str = "field_range";
+/// Compatibility alias of [`RULE_ENUM`] and [`RULE_RANGE`]: an entry of this key applies to either when the pack has
+/// no entry for the specific key, and the finding keeps this name.
 pub const RULE_VALUE: &str = "field_value";
 /// Version string that the pack does not list.
 pub const RULE_VERSION: &str = "known_version";
@@ -162,7 +169,7 @@ pub fn account(ctx: &Ctx, m: &Mount, regions: &[Region]) -> Vec<Finding> {
         }
         if let Some(rec) = r.record.as_deref() {
             if matches!(r.kind.as_str(), "decoded" | "structure") {
-                values(ctx, m, r, rec, &mut out);
+                values(ctx, m, regions, r, rec, &mut out);
             }
         }
     }
@@ -292,11 +299,100 @@ fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
     }
 }
 
-fn values(ctx: &Ctx, m: &Mount, r: &Region, record: &str, out: &mut Vec<Finding>) {
-    let rsize = record_stride(ctx.spec, r).unwrap_or(0);
+/// Where the record being walked sits in the document, for the path of a finding.
+#[derive(Clone)]
+struct DocLoc {
+    /// Dotted path of the record (a table entry or a parent field of a sub-record); `None` when it has none.
+    prefix: Option<String>,
+    /// A top-level record that is not a table record: its fields may be settings.
+    settings: bool,
+}
+
+impl DocLoc {
+    fn none() -> Self {
+        DocLoc {
+            prefix: None,
+            settings: false,
+        }
+    }
+
+    /// The document path of field `f` of the record.
+    fn field(&self, spec: &Spec, f: &Field) -> Option<String> {
+        let k = f.doc_key.as_deref()?;
+        if let Some(p) = &self.prefix {
+            return Some(format!("{p}.{k}"));
+        }
+        // the rule of the settings edit functions
+        (self.settings
+            && f.record.rsplit('.').next() == Some("settings")
+            && crate::edit_api::setting_field(spec, k).is_some_and(|s| s.key == f.key))
+        .then(|| format!("settings.{k}"))
+    }
+
+    /// The location of element `i` of the sub-record field `f`.
+    fn child(&self, f: &Field, i: usize) -> DocLoc {
+        let prefix = self.prefix.as_ref().and_then(|p| {
+            let k = f.doc_key.as_deref()?;
+            Some(if f.count.is_some() {
+                format!("{p}.{k}.{i}")
+            } else {
+                format!("{p}.{k}")
+            })
+        });
+        DocLoc {
+            prefix,
+            settings: false,
+        }
+    }
+}
+
+/// The rule that reports a violation: the entry of `specific` in `check.json`, else the entry of the alias
+/// `field_value`, else `specific` with the kit defaults.
+fn value_rule(ctx: &Ctx, specific: &'static str) -> &'static str {
+    if ctx.spec.check_rule(specific).is_none() && ctx.spec.check_rule(RULE_VALUE).is_some() {
+        RULE_VALUE
+    } else {
+        specific
+    }
+}
+
+fn values(
+    ctx: &Ctx,
+    m: &Mount,
+    regions: &[Region],
+    r: &Region,
+    record: &str,
+    out: &mut Vec<Finding>,
+) {
+    let spec = ctx.spec;
+    let rsize = record_stride(spec, r).unwrap_or(0);
+    // paths only for the mount of the detected format at offset 0, and only for a record that one region holds
+    let mounted = m.base == 0
+        && ctx
+            .detected
+            .is_some_and(|d| d.format == m.format && d.layout == m.layout)
+        && regions
+            .iter()
+            .filter(|x| x.record.as_deref() == Some(record))
+            .count()
+            == 1;
+    let table = spec.tables.iter().find(|t| t.record == record);
     for i in 0..r.count.unwrap_or(1) {
         let rec = m.base + r.offset + i * rsize;
-        values_in(ctx, record, rec, rsize, &r.key, 0, out);
+        let loc = if !mounted {
+            DocLoc::none()
+        } else if let Some(t) = table {
+            DocLoc {
+                prefix: Some(format!("{}.{}", t.path, logical_index(r, i))),
+                settings: false,
+            }
+        } else {
+            DocLoc {
+                prefix: None,
+                settings: true,
+            }
+        };
+        values_in(ctx, record, (rec, rsize), &r.key, (&loc, 0), out);
     }
 }
 
@@ -304,10 +400,9 @@ fn values(ctx: &Ctx, m: &Mount, r: &Region, record: &str, out: &mut Vec<Finding>
 fn values_in(
     ctx: &Ctx,
     record: &str,
-    rec: usize,
-    limit: usize,
+    (rec, limit): (usize, usize),
     region: &str,
-    depth: usize,
+    (loc, depth): (&DocLoc, usize),
     out: &mut Vec<Finding>,
 ) {
     let spec = ctx.spec;
@@ -321,13 +416,13 @@ fn values_in(
             };
             let size = spec.record(el).map_or(0, |x| x.size);
             for i in 0..f.count.unwrap_or(1) {
+                let child = loc.child(f, i);
                 values_in(
                     ctx,
                     el,
-                    rec + f.offset + i * size,
-                    usize::MAX,
+                    (rec + f.offset + i * size, usize::MAX),
                     region,
-                    depth + 1,
+                    (&child, depth + 1),
                     out,
                 );
             }
@@ -336,18 +431,27 @@ fn values_in(
         if f.count_from.is_some() || f.ty == "record" || f.ty == "union" {
             continue;
         }
+        let path = loc.field(spec, f);
         if let Some(key) = &f.enum_key {
-            enum_member(ctx, f, key, rec, region, out);
+            enum_member(ctx, f, key, rec, region, path.as_deref(), out);
         }
         if let Some(range) = &f.range {
             if let Ok(v) = ctx.codec.field_doc(f, ctx.bytes, rec) {
-                range_check(ctx, f, range, &v, rec, region, out);
+                range_check(ctx, f, range, &v, (rec, path.as_deref()), region, out);
             }
         }
     }
 }
 
-fn enum_member(ctx: &Ctx, f: &Field, key: &str, rec: usize, region: &str, out: &mut Vec<Finding>) {
+fn enum_member(
+    ctx: &Ctx,
+    f: &Field,
+    key: &str,
+    rec: usize,
+    region: &str,
+    path: Option<&str>,
+    out: &mut Vec<Finding>,
+) {
     let Some(en) = ctx.spec.enumeration(key) else {
         return;
     };
@@ -373,13 +477,21 @@ fn enum_member(ctx: &Ctx, f: &Field, key: &str, rec: usize, region: &str, out: &
             } else {
                 raw.to_string()
             };
-            out.push(ctx.emit(
-                RULE_VALUE,
+            let mut fi = ctx.emit(
+                value_rule(ctx, RULE_ENUM),
                 (codes::VALUE, Severity::Error),
                 Some(at),
                 region,
                 format!("code {shown} is not in enum {key}"),
-            ));
+            );
+            fi.path = path.map(|p| {
+                if f.count.is_some() && f.ty != "bitmap" && f.ty != "bytes" {
+                    format!("{p}.{k}")
+                } else {
+                    p.to_owned()
+                }
+            });
+            out.push(fi);
         }
     }
 }
@@ -389,7 +501,7 @@ fn range_check(
     f: &Field,
     range: &Value,
     v: &Value,
-    at: usize,
+    (at, path): (usize, Option<&str>),
     region: &str,
     out: &mut Vec<Finding>,
 ) {
@@ -397,7 +509,16 @@ fn range_check(
         Value::Array(items) => {
             let each = f.count.map_or(f.size, |n| f.size / n.max(1));
             for (k, item) in items.iter().enumerate() {
-                range_check(ctx, f, range, item, at + k * each, region, out);
+                let p = path.map(|p| format!("{p}.{k}"));
+                range_check(
+                    ctx,
+                    f,
+                    range,
+                    item,
+                    (at + k * each, p.as_deref()),
+                    region,
+                    out,
+                );
             }
         }
         Value::Number(n) => {
@@ -414,13 +535,15 @@ fn range_check(
                 } else {
                     x.to_string()
                 };
-                out.push(ctx.emit(
-                    RULE_VALUE,
+                let mut fi = ctx.emit(
+                    value_rule(ctx, RULE_RANGE),
                     (codes::VALUE, Severity::Error),
                     Some(at + f.offset),
                     region,
                     format!("{}: {shown} is outside its range", f.key),
-                ));
+                );
+                fi.path = path.map(str::to_owned);
+                out.push(fi);
             }
         }
         _ => {}

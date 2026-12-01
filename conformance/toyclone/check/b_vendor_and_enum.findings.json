@@ -7,7 +7,7 @@
    "message": "tone code 9",
    "offset": 137,
    "region": "tc_image.channels_b",
-   "rule": "field_value",
+   "rule": "field_enum",
    "severity": "error"
   },
   {

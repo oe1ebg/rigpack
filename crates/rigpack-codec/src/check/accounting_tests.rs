@@ -20,7 +20,16 @@ fn spec(rules: bool) -> &'static Spec {
 
 /// The same spec; `seen` tells whether the unknown range lists `values_seen`.
 fn spec_with(rules: bool, seen: bool) -> &'static Spec {
-    let fields = json!({
+    build(rules, seen, &[], None)
+}
+
+/// A rule entry of `check.json` for the value rules: key, severity, fatal.
+type ValueRule = (&'static str, &'static str, bool);
+
+/// The spec of [`spec`] with extra entries `extra` for the value rules, and, when `table` is given, a table `items`
+/// over the items region whose first `table` records are stored in reverse (none for less than 2).
+fn build(rules: bool, seen: bool, extra: &[ValueRule], table: Option<usize>) -> &'static Spec {
+    let mut fields = json!({
         "schema_version": "0.1.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "acct_file", "name": "A", "radio": "Acct",
             "layouts": [{"name": "l", "size": 24}, {"name": "var", "size": 16, "variable": true}]}))],
@@ -58,6 +67,15 @@ fn spec_with(rules: bool, seen: bool) -> &'static Spec {
                 "type": "u8", "kind": "decoded", "doc_key": "rest", "secret": true, "range": {"max": 3}})),
         ],
     });
+    if let Some(n) = table {
+        fields["tables"] = json!([marks(
+            json!({"key": "acct.items", "path": "items", "record": "acct.item",
+            "identity": "position"})
+        )]);
+        if n >= 2 {
+            fields["regions"][3]["record_order"] = marks(json!({"reverse_first": n}));
+        }
+    }
     let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [marks(json!({
         "key": "acct.mode", "name": "Mode", "values": [{"value": 0, "name": "A"}, {"value": 1, "name": "B"}],
         "raw_values": [7]}))]});
@@ -88,12 +106,21 @@ fn spec_with(rules: bool, seen: bool) -> &'static Spec {
                 "params": {"checks": [{"field": "acct.head.version", "known": [1, 2]}]}}),
             )
         };
+        let mut all = vec![
+            rule("size", "structure", "warning"),
+            rule("known_version", "unknown-version", "warning"),
+        ];
+        for (key, sev, fatal) in extra {
+            let mut r = rule(key, "structure", sev);
+            r["fatal"] = json!(fatal);
+            all.push(r);
+        }
         files.push((
             "check.json",
             json!({"schema_version": "0.1.0", "spec_version": "1.0.0",
                 "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
                 "codes": [marks(json!({"key": "structure", "severities": ["error", "warning"], "summary": "s", "doc": "d"}))],
-                "rules": [rule("size", "structure", "warning"), rule("known_version", "unknown-version", "warning")]}),
+                "rules": all}),
         ));
     }
     let v: Vec<(&'static str, &'static str)> = files
@@ -521,8 +548,8 @@ fn account_with(bytes: &[u8], regions: &[Region]) -> Vec<(String, Option<usize>,
         .collect()
 }
 
-fn value(at: usize, region: &str) -> (String, Option<usize>, String) {
-    ("field_value".into(), Some(at), region.into())
+fn value(rule: &str, at: usize, region: &str) -> (String, Option<usize>, String) {
+    (rule.into(), Some(at), region.into())
 }
 
 #[test]
@@ -564,13 +591,13 @@ fn records_with_a_larger_run_time_stride_are_checked_at_their_run_time_offsets()
     assert_eq!(
         found,
         [
-            value(24, "acct_file.items"), // mode 5
-            value(25, "acct_file.items"), // level 4: off the grid of 2 from 1
+            value("field_enum", 24, "acct_file.items"),  // mode 5
+            value("field_range", 25, "acct_file.items"), // level 4: off the grid of 2 from 1
         ],
         "{found:?}"
     );
     b[17] = 12; // above its max
-    assert!(account_with(&b, &regions).contains(&value(17, "acct_file.items")));
+    assert!(account_with(&b, &regions).contains(&value("field_range", 17, "acct_file.items")));
 }
 
 #[test]
@@ -583,7 +610,10 @@ fn a_field_outside_a_smaller_run_time_stride_is_not_checked() {
     // item 0 is [1, 5], item 1 is [200, 200]: mode 200 is not in the enum, level 200 is above its max
     assert_eq!(
         account_with(&b, &regions),
-        [value(18, "acct_file.items"), value(19, "acct_file.items")]
+        [
+            value("field_enum", 18, "acct_file.items"),
+            value("field_range", 19, "acct_file.items")
+        ]
     );
 }
 
@@ -601,9 +631,9 @@ fn sub_records_and_counted_arrays_in_a_run_time_record_follow_the_spec_sizes() {
     assert_eq!(
         account_with(&b, &regions),
         [
-            value(4, "acct_file.head"),
-            value(7, "acct_file.head"),
-            value(16, "acct_file.head")
+            value("field_enum", 4, "acct_file.head"),
+            value("field_enum", 7, "acct_file.head"),
+            value("field_enum", 16, "acct_file.head")
         ]
     );
 }
@@ -760,4 +790,153 @@ fn the_default_regions_and_no_format_give_the_same_findings() {
     let with_format: Vec<_> = run_format(&b, &f);
     let expect: Vec<_> = plain.into_iter().map(|(c, o, r, _)| (c, o, r)).collect();
     assert_eq!(with_format, expect);
+}
+
+// ------------------------------------------------------------------- field_enum, field_range, field_value, paths
+
+fn findings(spec: &'static Spec, bytes: &[u8], base: usize) -> Vec<Finding> {
+    let d = Detected::new("acct_file", "l", "Acct", bytes.len());
+    let ctx = Ctx {
+        spec,
+        codec: Codec::new(spec, FieldTypes::NONE),
+        bytes,
+        detected: Some(&d),
+        document: None,
+        format: None,
+    };
+    let m = Mount {
+        format: "acct_file",
+        layout: "l",
+        base,
+    };
+    account(&ctx, &m, &spec_regions(spec, &m))
+}
+
+/// `good()` with an unknown enum code and an off-grid level in the item at `at`.
+fn bad_item(at: usize) -> Vec<u8> {
+    let mut b = good();
+    b[at] = 5;
+    b[at + 1] = 4;
+    b
+}
+
+fn summary(f: &[Finding]) -> Vec<(&str, &str, Severity, Option<usize>)> {
+    f.iter()
+        .map(|x| (x.rule.as_str(), x.code.as_str(), x.severity, x.offset))
+        .collect()
+}
+
+#[test]
+fn enum_and_range_violations_have_their_own_rules_and_the_kit_defaults() {
+    let f = findings(spec(false), &bad_item(20), 0);
+    assert_eq!(
+        summary(&f),
+        [
+            ("field_enum", "value", Severity::Error, Some(20)),
+            ("field_range", "value", Severity::Error, Some(21))
+        ]
+    );
+    // a value above its max, and an enum raw value that is listed
+    let mut b = good();
+    b[16] = 7;
+    b[17] = 11;
+    let f = findings(spec(false), &b, 0);
+    assert_eq!(
+        summary(&f),
+        [("field_range", "value", Severity::Error, Some(17))]
+    );
+}
+
+#[test]
+fn a_secret_value_never_appears_in_the_message() {
+    let mut b = good();
+    b[23] = 200;
+    b[20] = 6;
+    let f = findings(spec(false), &b, 0);
+    assert!(f.iter().any(|x| x.rule == "field_range"));
+    assert!(f.iter().all(|x| !x.message.contains("200")));
+}
+
+#[test]
+fn each_value_rule_is_configured_on_its_own_and_field_value_is_the_alias() {
+    let b = bad_item(20);
+    let sev = |s: &'static Spec| -> Vec<(String, Severity)> {
+        findings(s, &b, 0)
+            .into_iter()
+            .map(|f| (f.rule, f.severity))
+            .collect()
+    };
+    let w = Severity::Warning;
+    let e = Severity::Error;
+    let only_enum = build(true, true, &[("field_enum", "warning", false)], None);
+    assert_eq!(
+        sev(only_enum),
+        [("field_enum".to_owned(), w), ("field_range".to_owned(), e)]
+    );
+    let only_range = build(true, true, &[("field_range", "warning", false)], None);
+    assert_eq!(
+        sev(only_range),
+        [("field_enum".to_owned(), e), ("field_range".to_owned(), w)]
+    );
+    let alias = build(true, true, &[("field_value", "warning", true)], None);
+    assert_eq!(
+        sev(alias),
+        [("field_value".to_owned(), w), ("field_value".to_owned(), w)]
+    );
+    let both = build(
+        true,
+        true,
+        &[
+            ("field_value", "warning", false),
+            ("field_enum", "error", false),
+        ],
+        None,
+    );
+    assert_eq!(
+        sev(both),
+        [("field_enum".to_owned(), e), ("field_value".to_owned(), w)]
+    );
+    // a fatal alias entry ends the check
+    let d = Detected::new("acct_file", "l", "Acct", 24);
+    let ctx = Ctx {
+        spec: alias,
+        codec: Codec::new(alias, FieldTypes::NONE),
+        bytes: &b,
+        detected: Some(&d),
+        document: None,
+        format: None,
+    };
+    assert!(ByteAccounting
+        .run(&ctx)
+        .iter()
+        .all(|f| ctx.is_fatal(&f.rule)));
+}
+
+#[test]
+fn a_table_record_has_the_path_of_its_logical_index() {
+    let b = bad_item(20);
+    let plain = build(false, true, &[], Some(0));
+    let f = findings(plain, &b, 0);
+    assert_eq!(f[0].path.as_deref(), Some("items.1.mode"));
+    assert_eq!(f[1].path.as_deref(), Some("items.1.level"));
+    // the first two records are stored in reverse: stored record 1 holds logical entry 0
+    let reversed = build(false, true, &[], Some(2));
+    let f = findings(reversed, &b, 0);
+    assert_eq!(f[0].path.as_deref(), Some("items.0.mode"));
+    // an embedded mount has no path
+    let f = findings(plain, &[vec![0u8; 3], b.clone()].concat(), 3);
+    assert!(f.iter().any(|x| x.rule == "field_enum"));
+    assert!(f.iter().all(|x| x.path.is_none()));
+}
+
+#[test]
+fn a_record_that_is_no_table_and_no_setting_has_no_path() {
+    let mut b = good();
+    b[4] = 5; // head.sub.mode
+    let f = findings(spec(false), &b, 0);
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].path, None);
+    // the same without any table: the items are no table records either
+    let f = findings(spec(false), &bad_item(16), 0);
+    assert!(f.iter().all(|x| x.path.is_none()));
 }
