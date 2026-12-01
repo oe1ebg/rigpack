@@ -61,6 +61,12 @@ export interface PumpOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Told of each progress step; it changes nothing that is sent. */
   onProgress?: (progress: Progress) => void;
+  /**
+   * An interrupt (ADR 0033 WP14): while it is aborted, the pump answers a progress step with `interrupted` instead of
+   * `noted`. It never stops pumping, closes nothing early and sends nothing: the core ends the run at that step, with
+   * the driver error `interrupted` (after the leave frame, once the radio's mode was entered).
+   */
+  signal?: AbortSignal;
 }
 
 /** What a successful end carries. */
@@ -160,7 +166,7 @@ export async function pump(session: SessionLike, transport: Transport, options: 
         } catch {
           // a progress callback that throws changes nothing that is sent
         }
-        return { kind: 'noted' };
+        return { kind: options.signal?.aborted === true ? 'interrupted' : 'noted' };
     }
   };
 
