@@ -975,6 +975,7 @@ def build_fixtures():
     files.update(leave_files())
     files.update(request_write_files())
     files.update(padded_write_files())
+    files.update(operator_value_files())
     files.update(diagnostic_files())
     files.update(record_files())
     files.update(files_files())
@@ -1088,6 +1089,7 @@ def schema_cases(pack, files):
 SYNC, SEL = 0xA5, 0x7A
 ENTER, LEAVE, IDENT, READ, RENTRY, ANNOUNCE, WRITE, CLOCK = 0x5001, 0x5002, 0x5003, 0x5101, 0x5102, 0x5201, 0x5202, 0x5301
 REQUEST = 0x5203       # the radio's request for a slice of the image (request-driven write, schema 0.3.15)
+STAMP = 0x5203         # the host's stamp frame of a stamped write (schema 0.3.27, P52): the address field holds the unit number
 PROGRAMMING, MAINTENANCE, NORMAL, UNSAFE_LEAVE = 0x50, 0x4D, 0x00, 0xEE
 PASSWORD = b'tp-pw1'
 IMAGE_SIZE, BLOCK = 172, 64
@@ -1493,6 +1495,9 @@ def gate_frames():
         out.append(('boundary', announce_request(tr, im)))
     for minute in (0, 1439, 1440, 65535):
         out.append(('boundary', message(CLOCK, NORMAL, minute)))
+    # the stamp frame (schema 0.3.27, P52): the unit number is admitted from 1 to 9999
+    for unit in (0, 1, 1234, 9999, 10000, 65535):
+        out.append(('boundary', message(STAMP, NORMAL, unit)))
     out.append(('boundary', message(ENTER, PROGRAMMING, 0, 24, bytes(24))))
     out.append(('boundary', message(ENTER, PROGRAMMING, 0, 25, bytes(25))))
     out.append(('boundary', message(ENTER, PROGRAMMING, 0, 0)))
@@ -2195,6 +2200,79 @@ def d_diagnostic(region, reported=None):
     rec.send(message(LEAVE, NORMAL))
     rec.recv(answer(LEAVE))
     return rec
+
+
+# ---- the operator values (schema 0.3.27, P52): conformance/toypacket/driver/operator_value_*/NN-<session>.json
+# The model TP1A with the made-up firmware ID-1.0 declares the operator value tp_unit_id (1 to 9999, required): the
+# write sends a stamp frame after the last stream block, the unit number in the address field, and the radio answers it.
+# The two refusal scenarios end before any session opens: their one transcript has no event.
+ID_FIRMWARE = b'ID-1.0'.ljust(8, b' ')
+OPERATOR_SLOT = 'tp_unit_id'
+OPERATOR_UNIT = 1234
+F_ID_NORMAL = 'toypacket/operator_value/radio_id_normal.tpimg'
+F_ID_EDIT = 'toypacket/operator_value/radio_id_edit.tpimg'
+
+
+def operator_images():
+    """(normal, edited): the radio's image before and after the stamped write, both with the firmware ID-1.0."""
+    normal, edited, _, _ = radio_images()
+    return edit(normal, 8, ID_FIRMWARE), edit(edited, 8, ID_FIRMWARE)
+
+
+def d_stamped_write(radio, new, unit):
+    """The write session: like d_write, then the stamp frame with the unit number before the leave."""
+    rec = Recorder()
+    read_events(rec, radio)
+    stream = compress(new)
+    rec.send(announce_request(len(stream), len(new)))
+    rec.recv(answer(ANNOUNCE))
+    for a, chunk in stream_blocks(stream):
+        rec.send(message(WRITE, NORMAL, a, len(chunk), chunk))
+        rec.recv(answer(WRITE, struct.pack('>HH', a, len(chunk))))
+    rec.send(message(STAMP, NORMAL, unit))
+    rec.recv(answer(STAMP, struct.pack('>HH', unit, 0)))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def operator_value_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the operator value scenarios of the driver."""
+    normal, edited = operator_images()
+    out = {}
+    scenarios = (
+        ('operator_value_write', 'A live write of radio_id_edit (TP1A, firmware ID-1.0) with the operator value %s=%d: '
+         'the stamp frame after the last stream block carries the unit number, the radio receives it and the read-back '
+         'is equal.' % (OPERATOR_SLOT, OPERATOR_UNIT), 'ok', {OPERATOR_SLOT: str(OPERATOR_UNIT)},
+         [('backup', 'read', d_read(normal)), ('write', 'write', d_stamped_write(normal, edited, OPERATOR_UNIT)),
+          ('read-back', 'read', d_read(edited))]),
+        ('operator_value_missing', 'The required operator value %s is not supplied: the driver refuses with '
+         'operator-value-missing before any session opens (the transcript has no event).' % OPERATOR_SLOT,
+         'operator-value-missing', {}, [('refused', 'read', None)]),
+        ('operator_value_out_of_range', 'The operator value %s=10000 is above the declared range 1 to 9999: the driver '
+         'refuses with operator-value-invalid before any session opens (the transcript has no event).' % OPERATOR_SLOT,
+         'operator-value-invalid', {OPERATOR_SLOT: '10000'}, [('refused', 'read', None)]))
+    for name, text, expect, values, sessions in scenarios:
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            # a refusal opens no session, so it has no image of a session to read; the image the write is asked for is
+            # `write_image` (like an identity read, it has `image` null and is not run as a read)
+            driver = {'scenario': name, 'session': session, 'path': path, 'image': F_ID_EDIT, 'expect': expect,
+                      'corrupt_at': None, 'operator_values': values}
+            if rec is None:
+                driver.update(image=None, write_image=F_ID_EDIT)
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': [] if rec is None else rec.events, 'driver': driver}
+    return out
+
+
+def operator_value_files():
+    files = {'toypacket/driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in operator_value_fixtures().items()}
+    normal, edited = operator_images()
+    files[F_ID_NORMAL] = normal
+    files[F_ID_EDIT] = edited
+    return files
 
 
 def padded_write_fixtures():

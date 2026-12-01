@@ -84,6 +84,10 @@ pub(crate) struct WriteOptions {
     /// `allow_secret_change`); a token of a plan without it never allows one. The driver checks it; no gate sees it. A
     /// restore carries none.
     pub allow_secret_change: bool,
+    /// The operator values of this write (schema 0.3.27, P52), key to decimal text, in key order; bound to the token, so a
+    /// live write uses the planned values and no others. Nothing is remembered from an earlier plan. A restore carries
+    /// none.
+    pub operator_values: Vec<(String, String)>,
 }
 
 impl std::fmt::Debug for WriteOptions {
@@ -94,6 +98,7 @@ impl std::fmt::Debug for WriteOptions {
             .field("allow_unverified", &self.allow_unverified)
             .field("clone", &self.clone)
             .field("allow_secret_change", &self.allow_secret_change)
+            .field("operator_values", &self.operator_values)
             .field(
                 "host_values",
                 &(self.host_name.is_some(), self.adapter_address.is_some()),
@@ -266,6 +271,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("allow_unverified", bo("Allow, for this write only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a write ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_write takes no flag: only a plan made with this option lets its token pass that check.")),
                     ("clone", bo("Write as a clone, for this write only (P44): the pack's radio-owned parts of the write kind clone are taken from the radio's backup as well, after the model checks and before the policy check and the read-back. Off by default and never remembered; a pack that declares no clone parts refuses it, also in the plan. The plan lists the declared radio-owned sets and the clone parts. radio_write takes no flag: only a plan made with this option writes as a clone. The restore tools have no such option.")),
                     ("allow_secret_change", bo("Allow, for this write only (P48), an image whose secret bytes differ from the radio's privileged backup (the plan lists the declared secret views and this flag). Without it such a write ends with secret-differs (exit code 4) after the privileged backup read, before the backup is saved and before any write frame; the error names the view, the range and the region, never a byte value. Off by default and never remembered; it reaches no gate, allowlist, write set or image policy. radio_write takes no flag: only a plan made with this option lets its token write such an image. The restore tools have no such option.")),
+                    ("operator_values", json!({"type": "object", "additionalProperties": {"type": ["integer", "string"]}, "description": "Operator values for this write only (P52): slot key to a decimal unsigned integer (a number or a decimal string), for a pack that declares the slots. The plan lists the slots and the supplied values and the token is bound to exactly these values; nothing is remembered for a later plan. A restore plan takes none."})),
                     ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
@@ -384,6 +390,9 @@ pub(crate) fn write_argv(
     if options.allow_secret_change {
         v.push("--allow-secret-change".into());
     }
+    for (k, value) in &options.operator_values {
+        v.push(format!("--operator-value={k}={value}"));
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -406,6 +415,31 @@ fn with_token(mut v: Value, token: String, lifetime: Duration) -> Value {
         m.insert("token_valid_seconds".into(), lifetime.as_secs().into());
     }
     v
+}
+
+/// The `operator_values` argument of a write plan: key to a non-negative integer or a decimal string, as decimal text in
+/// key order. Anything else is refused before the dry run runs.
+fn operator_values(a: &Args) -> Result<Vec<(String, String)>, String> {
+    let Some(v) = a.get("operator_values") else {
+        return Ok(Vec::new());
+    };
+    let Some(map) = v.as_object() else {
+        return Err(format!("`operator_values` must be an object. {NOTHING}"));
+    };
+    let mut out = Vec::new();
+    for (k, v) in map {
+        let text = match v {
+            Value::Number(n) if n.as_u64().is_some() => n.to_string(),
+            Value::String(s) => s.clone(),
+            _ => {
+                return Err(format!(
+                    "`operator_values` {k:?} must be a non-negative integer or a decimal string. {NOTHING}"
+                ))
+            }
+        };
+        out.push((k.clone(), text));
+    }
+    Ok(out)
 }
 
 // ---- plan ------------------------------------------------------------------------------------------------------------
@@ -442,6 +476,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         allow_unverified: flag(a, "allow_unverified"),
         clone: flag(a, "clone"),
         allow_secret_change: flag(a, "allow_secret_change"),
+        operator_values: operator_values(a)?,
     };
     let (_scratch, copy) = private_copy(&bytes)?;
     let ran = c.cli(&write_argv(port.as_deref(), &radio, &options, None, &copy));

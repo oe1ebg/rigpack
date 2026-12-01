@@ -128,6 +128,8 @@ pub(crate) struct PlanFacts<'r> {
     pub(crate) preserve: &'r PreserveRecord,
     pub(crate) secret_guard: &'r super::SecretGuardRecord,
     pub(crate) generated: &'r [rigpack_proto::GeneratedEntry],
+    /// The checked operator values the write session fills in (P52); never part of the payload.
+    pub(crate) operator_values: &'r rigpack_proto::OperatorValues,
 }
 
 /// The two files of a payload store (P49), named and filled, in the order the core asks the pump to store them.
@@ -150,7 +152,10 @@ pub(crate) fn payload_files(
     payload: &[u8],
     facts: &PlanFacts<'_>,
 ) -> PayloadFiles {
-    use crate::report::{compatibility_json, generated_json, preserve_json, secret_guard_json};
+    use crate::report::{
+        compatibility_json, generated_json, preserve_json, secret_guard_json,
+        used_operator_values_json,
+    };
     let sha256 = sha256_hex(payload);
     let file = format!("{pack_id}-payload-{sha256}.bin");
     let doc = json!({
@@ -170,6 +175,7 @@ pub(crate) fn payload_files(
         "preserve": preserve_json(facts.preserve),
         "secret_guard": secret_guard_json(facts.secret_guard),
         "generated": generated_json(facts.generated),
+        "operator_values": used_operator_values_json(&crate::operator::used(facts.operator_values)),
         "rigpack_version": env!("CARGO_PKG_VERSION"),
     });
     let plan_bytes = format!("{doc:#}\n").into_bytes();
@@ -412,6 +418,7 @@ pub(crate) fn plan(
         preserve: rigpack_proto::PlannedPreserve::default(),
         secret_views: Vec::new(),
         allow_secret_change: false,
+        operator_values: Vec::new(),
     }
 }
 

@@ -15,6 +15,7 @@ mod growing_read;
 mod link;
 mod live;
 mod model_access;
+mod operator_value;
 mod padded_gate;
 mod plan;
 mod prepared_read;

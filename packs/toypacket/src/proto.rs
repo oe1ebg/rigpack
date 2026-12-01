@@ -48,7 +48,7 @@ use serde_json::Value;
 
 use rigpack_proto::machine::{Core, Flow, Resolved};
 use rigpack_proto::plan::SequenceKind;
-use rigpack_proto::{framer_for, LeaveFrame, Mode};
+use rigpack_proto::{framer_for, LeaveFrame, Mode, OperatorSlot};
 use rigpack_proto::{
     send_served, Action, AnswerError, ApprovedImage, Block, Coverage, DiagnosticHooks,
     DiagnosticRead, FileEntry, FileHooks, FileSession, FixedPadded, Identity, Millis, Outcome,
@@ -116,6 +116,9 @@ pub mod cmd {
     /// The radio asks for a slice of the image in a request-driven write (radio to host; no gate rule: the host never
     /// sends it).
     pub const REQUEST: u16 = 0x5203;
+    /// Made up: the stamp frame of a stamped write; its address field holds the operator's unit number (schema 0.3.27,
+    /// P52). The value equals [`REQUEST`], which only the radio sends: the host's frame is a different message.
+    pub const STAMP: u16 = 0x5203;
     /// Set the clock (needs the opt-in `tp_clock`).
     pub const CLOCK: u16 = 0x5301;
     /// Enter the diagnostic mode (schema 0.3.20, P40).
@@ -299,6 +302,7 @@ enum Phase {
     Entry(usize),
     Announce,
     Stream(usize),
+    Stamp,
     Request,
     Served,
     Leave,
@@ -328,6 +332,8 @@ pub struct TpMachine {
     mode: Mode,
     /// Whether the stream blocks go out in the padded request framing (schema 0.3.22).
     padded: bool,
+    /// The operator value of a stamped write, its slot and the resolved step (schema 0.3.27, P52).
+    stamp: Option<(OperatorSlot, u64, Resolved)>,
 }
 
 impl TpMachine {
@@ -399,6 +405,7 @@ impl TpMachine {
             served: 0,
             mode: Mode::NotEntered,
             padded: false,
+            stamp: None,
             job,
             phase: Phase::Enter,
             stream: Vec::new(),
@@ -483,6 +490,17 @@ impl TpMachine {
                 None => self.go(Phase::Leave, now, out),
             },
             Phase::Announce | Phase::Served => {}
+            Phase::Stamp => {
+                if let Some((slot, value, step)) = &self.stamp {
+                    let f = message(cmd::STAMP, mode::NORMAL, 0, 0, &[]);
+                    match slot.fill(&f, *value) {
+                        Some(f) => self
+                            .core
+                            .send(out, now, step, f, (Some(*value as u32), None)),
+                        None => self.core.fail(out, Reason::UnexpectedAnswer),
+                    }
+                }
+            }
             Phase::Request => {
                 if let Some(step) = &self.request {
                     self.core
@@ -506,6 +524,7 @@ impl TpMachine {
                         self.core.send(out, now, step, f, (Some(b.address), None));
                     }
                 }
+                None if self.stamp.is_some() => self.go(Phase::Stamp, now, out),
                 None => self.go(Phase::Leave, now, out),
             },
             Phase::Leave => {
@@ -664,6 +683,15 @@ impl TpMachine {
                     Err(AnswerError::Unexpected)
                 }
             }
+            Phase::Stamp => {
+                let value = self.stamp.as_ref().map_or(0, |s| s.1);
+                let body = check_answer(cmd::STAMP, frame)?;
+                if body == message_head(value as u16, 0) {
+                    Ok(())
+                } else {
+                    Err(AnswerError::Unexpected)
+                }
+            }
             Phase::Served => {
                 let body = check_answer(cmd::WRITE, frame)?;
                 if body == message_head(self.served_at.0, self.served_at.1) {
@@ -769,6 +797,7 @@ impl Flow for TpMachine {
             }
             Phase::Entry(i) => Phase::Entry(i + 1),
             Phase::Announce => Phase::Stream(0),
+            Phase::Stamp => Phase::Leave,
             Phase::Stream(i) => {
                 Self::progress(out, "write_block", i + 1, self.stream.len());
                 Phase::Stream(i + 1)
@@ -854,6 +883,21 @@ pub fn read_entries(entries: &[(u8, u16)]) -> Result<TpMachine, ProtoError> {
 /// ([`crate::driver::approve`]).
 pub fn write_image(image: ApprovedImage) -> Result<TpMachine, ProtoError> {
     TpMachine::build("tp_write_image", Job::Write(image))
+}
+
+/// A machine that writes an approved image like [`write_image`] and then sends the stamp frame (sequence
+/// `tp_write_stamped`, schema 0.3.27, P52): `value`, which the driver checked against `slot`, is filled into the declared
+/// field of the frame. The filled frame passes the write-path gate like any other (rule `wr_stamp`). Only identities with
+/// the slot use it.
+pub fn write_stamped(
+    image: ApprovedImage,
+    slot: OperatorSlot,
+    value: u64,
+) -> Result<TpMachine, ProtoError> {
+    let mut m = TpMachine::build("tp_write_stamped", Job::Write(image))?;
+    let step = m.core.protocol().resolve(&slot.step)?;
+    m.stamp = Some((slot, value, step));
+    Ok(m)
 }
 
 /// A machine that writes an approved image like [`write_image`] (sequence `tp_write_padded`, schema 0.3.22, P38), but

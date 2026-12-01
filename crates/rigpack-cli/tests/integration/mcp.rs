@@ -1951,3 +1951,107 @@ fn a_plan_lists_the_declared_radio_owned_parts_and_the_tokens_of_the_preserve_sc
         assert_eq!(e.code, 0, "{}", e.err);
     }
 }
+
+#[test]
+fn operator_values_are_listed_on_the_write_plan_only() {
+    let backup = Dir::new("mcp-operator-schema");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let rig = unverified_rig("secret_refused");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let tools = c.request("tools/list", json!({}));
+        for t in tools["result"]["tools"].as_array().unwrap() {
+            let name = t["name"].as_str().unwrap();
+            let listed = t["inputSchema"]["properties"]
+                .as_object()
+                .is_some_and(|p| p.contains_key("operator_values"));
+            assert_eq!(listed, name == "radio_write_plan", "{name}");
+        }
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn a_plan_with_operator_values_is_bound_to_them_and_the_fake_radio_receives_the_planned_value() {
+    let done = mcp_write_with(
+        "toypacket",
+        "operator_value_write",
+        "mcp-operator-ok",
+        json!({"operator_values": {"tp_unit_id": 1234}}),
+    )
+    .unwrap();
+    assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+    assert_eq!(done["kind"], "written");
+    assert_eq!(
+        done["operator_values"],
+        json!([{"key": "tp_unit_id", "value": 1234}])
+    );
+    // a decimal string is the same value
+    let done = mcp_write_with(
+        "toypacket",
+        "operator_value_write",
+        "mcp-operator-str",
+        json!({"operator_values": {"tp_unit_id": "1234"}}),
+    )
+    .unwrap();
+    assert_eq!(done["operator_values"][0]["value"], 1234);
+}
+
+#[test]
+fn a_plan_without_a_required_value_or_with_a_value_out_of_range_is_refused_and_has_no_token() {
+    for (values, code) in [
+        (json!({}), "operator-value-missing"),
+        (
+            json!({"operator_values": {"tp_unit_id": 10000}}),
+            "operator-value-invalid",
+        ),
+        (
+            json!({"operator_values": {"nope": 1}}),
+            "operator-value-unknown",
+        ),
+    ] {
+        let backup = Dir::new(&format!("mcp-operator-{code}"));
+        std::fs::create_dir(backup.0.join("bk")).unwrap();
+        let b = backup.path("bk");
+        let sessions: Vec<_> = scenario("toypacket", "operator_value_write")
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
+        let rig = Rig::new(vec![], sessions);
+        let image = image_of("toypacket", "operator_value_write");
+        let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+            let mut args = json!({"file": image});
+            for (k, v) in values.as_object().unwrap() {
+                args[k] = v.clone();
+            }
+            let t = c.err("radio_write_plan", args);
+            assert!(t.contains(code), "{t}");
+            assert!(!t.contains("plan_token"), "{t}");
+        });
+        assert_eq!(e.code, 0, "{}", e.err);
+        assert_eq!(rig.opens(), 0, "{code}");
+    }
+}
+
+#[test]
+fn the_second_plan_does_not_inherit_the_values_of_the_first() {
+    let backup = Dir::new("mcp-operator-second");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let sessions: Vec<_> = scenario("toypacket", "operator_value_write")
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    let rig = Rig::new(vec![], sessions);
+    let image = image_of("toypacket", "operator_value_write");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let first = c.ok(
+            "radio_write_plan",
+            json!({"file": image, "operator_values": {"tp_unit_id": 7}}),
+        );
+        assert_eq!(first["operator_values"][0]["value"], 7);
+        let t = c.err("radio_write_plan", json!({"file": image}));
+        assert!(t.contains("operator-value-missing"), "{t}");
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}

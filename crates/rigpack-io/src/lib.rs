@@ -43,6 +43,7 @@ pub mod error;
 pub mod explain;
 pub mod fake;
 pub mod hex;
+pub mod operator;
 pub mod packet_stream;
 pub mod pcapng;
 pub mod report;

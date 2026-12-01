@@ -41,6 +41,7 @@ fn run<P: DriverPack + 'static>(bench: &Bench, name: &str) -> Result<Report, Dri
         allow_unverified: false,
         clone: false,
         allow_secret_change: false,
+        operator_values: Default::default(),
     };
     let mut opener = bench.clone();
     let r = Driver::<P>::new(options).write(edited(), &mut opener, &mut bench.clock());
@@ -845,7 +846,7 @@ mod live {
 #[test]
 fn an_identify_calls_no_write_policy_live_or_path_gate_function() {
     let mut pack = Driver::<TcGate>::fns();
-    pack.write = |_, _| panic!("write factory");
+    pack.write = |_, _, _| panic!("write factory");
     pack.approve = |_, _| panic!("image policy");
     pack.live_get = |_, _| panic!("live get factory");
     pack.live_set = |_, _| panic!("live set factory");

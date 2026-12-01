@@ -162,6 +162,14 @@ pub trait DriverPack: GatePack {
         crate::preserve::RadioOwned::default()
     }
 
+    /// The operator value slots declared for `identity` (schema 0.3.27, P52, ADR 0033 WP20): values the operator
+    /// supplies for one write, each filled into a declared field of a frame that a `write_set` rule already admits.
+    /// It is compile-time pack data: nothing at run time adds, widens or changes a slot, and nothing is remembered
+    /// across runs. It defaults to none.
+    fn operator_slots(_identity: &Identity) -> Vec<crate::operator_value::OperatorSlot> {
+        Vec::new()
+    }
+
     /// The image of a convert outcome (schema 0.3.25, P45): runs exactly the conversion rule `conversion` with the
     /// declared `params` over `image` (the user's image), with the radio's backup `template` as the base, and returns the
     /// converted image bytes. A pack that declares no convert pair needs no implementation: the default refuses.
@@ -283,6 +291,20 @@ pub trait DriverPack: GatePack {
     /// A machine that writes `image` to a radio of this identity. The image is approved by the pack's image policy;
     /// this is the only way to a write machine.
     fn write_machine(identity: &Identity, image: ApprovedImage) -> Result<Box<dyn Machine>>;
+
+    /// A machine that writes `image` to a radio of this identity and fills the checked operator `values` (schema
+    /// 0.3.27, P52) into the declared fields of its frames, with [`crate::OperatorSlot::fill`]. The driver calls it
+    /// instead of [`DriverPack::write_machine`] and has checked `values` against [`DriverPack::operator_slots`]. The
+    /// filled frame still passes the unchanged write-path gate. The default ignores the values: a pack without slots
+    /// keeps its write machine unchanged.
+    fn write_machine_with(
+        identity: &Identity,
+        image: ApprovedImage,
+        values: &crate::operator_value::OperatorValues,
+    ) -> Result<Box<dyn Machine>> {
+        let _ = values;
+        Self::write_machine(identity, image)
+    }
 
     /// The minimum firmware the pack declares (schema 0.3.11, [`crate::Generations::minimum`]). The driver refuses a
     /// known firmware below it with `firmware-below-minimum`, before any write-path frame, and refuses a write whose

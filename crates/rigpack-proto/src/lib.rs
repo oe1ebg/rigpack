@@ -75,6 +75,7 @@ pub mod live_memory;
 pub mod live_set;
 pub mod machine;
 pub mod model_access;
+pub mod operator_value;
 pub mod plan;
 pub mod prepared_read;
 pub mod preserve;
@@ -129,6 +130,7 @@ pub use live_memory::{ItemHooks, LiveMemory};
 pub use live_set::{LinkItem, LiveSetOptions, LiveSetSet};
 pub use machine::{AnswerError, LeaveFrame, Machine, Mode};
 pub use model_access::{ModelAccess, ModelAccessSet};
+pub use operator_value::{OperatorRefusal, OperatorSlot, OperatorSlotSet, OperatorValues};
 pub use plan::{
     Block, BlockPlan, FramingDef, FramingKind, ItemDef, Padding, Protocol, RateChange, RateSearch,
     ReadGrowth, SequenceKind, RATE_CHANGE_STEP,

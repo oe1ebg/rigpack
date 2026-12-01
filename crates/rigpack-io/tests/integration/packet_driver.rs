@@ -75,6 +75,9 @@ fn every_packet_driver_transcript_validates_and_names_its_scenario() {
             "grown_read",
             "grown_read_over_max",
             "maintenance_identity",
+            "operator_value_missing",
+            "operator_value_out_of_range",
+            "operator_value_write",
             "read_back_mismatch",
             "readback_outside_range",
             "readback_tolerated",
@@ -105,7 +108,12 @@ fn replay(
     let files = &all[name];
     let first = &files[0].1["driver"];
     let expect = first["expect"].as_str().unwrap();
-    let image = fs::read(root().join(first["image"].as_str().unwrap())).unwrap();
+    // a refusal opens no session: its image is the `write_image` the write is asked for
+    let image_file = first["image"]
+        .as_str()
+        .or(first["write_image"].as_str())
+        .unwrap();
+    let image = fs::read(root().join(image_file)).unwrap();
     let dir = std::env::temp_dir().join(format!(
         "rigpack-packet-driver-it-{}-{name}",
         std::process::id()
@@ -117,7 +125,17 @@ fn replay(
         .map(|(_, d)| Transcript::from_json(d).unwrap())
         .collect();
     let mut opener = FakePacketOpener::new(transcripts);
+    // the operator values of the run (schema 0.3.27, P52): only the scenario's own option, never another source
+    let operator_values: BTreeMap<String, String> = first["operator_values"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
     let driver = Driver::<TpGate>::new(DriverOptions {
+        operator_values,
         live: true,
         backup_dir: Some(dir.clone()),
         reconnect_attempts: 3,
@@ -139,6 +157,16 @@ fn replay(
         Err(e) => e.code(),
     };
     assert_eq!(got, expect, "{name}: {result:?}");
+    // an operator value refusal comes before anything is opened: its one transcript has no event and no link opens
+    if expect.starts_with("operator-value-") {
+        assert_eq!(opener.attempts(), 0, "{name}");
+        assert!(opener.links().is_empty(), "{name}");
+        assert!(
+            files[0].1["events"].as_array().unwrap().is_empty(),
+            "{name}"
+        );
+        return (result, opener, clock, Vec::new());
+    }
     // every scripted link was opened, and every recorded frame was sent on the path of its session
     assert_eq!(opener.attempts(), files.len(), "{name}");
     let live: Vec<Value> = files
@@ -255,6 +283,45 @@ fn generated_readbacks_that_differ() {
     ] {
         let (_, opener, ..) = replay(name);
         assert_eq!(opener.attempts(), 3, "{name}");
+    }
+}
+
+#[test]
+fn operator_value_write() {
+    let (result, opener, ..) = replay("operator_value_write");
+    let Ok(Report::Written(w)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(opener.attempts(), 3);
+    // the report lists the slot with the value used, and the stamp frame of the recording carried it
+    assert_eq!(w.operator_values.len(), 1);
+    assert_eq!(
+        (
+            w.operator_values[0].key.as_str(),
+            w.operator_values[0].value
+        ),
+        ("tp_unit_id", 1234)
+    );
+    let stamp = rigpack_pack_toypacket::proto::message(
+        rigpack_pack_toypacket::proto::cmd::STAMP,
+        rigpack_pack_toypacket::proto::mode::NORMAL,
+        1234,
+        0,
+        &[],
+    );
+    let write = opener.links()[1].borrow();
+    assert_eq!(write.sent().iter().filter(|f| f.bytes == stamp).count(), 1);
+}
+
+#[test]
+fn operator_value_refusals_open_nothing() {
+    for (name, code) in [
+        ("operator_value_missing", "operator-value-missing"),
+        ("operator_value_out_of_range", "operator-value-invalid"),
+    ] {
+        let (result, opener, ..) = replay(name);
+        assert_eq!(result.unwrap_err().code(), code, "{name}");
+        assert_eq!(opener.attempts(), 0, "{name}");
     }
 }
 

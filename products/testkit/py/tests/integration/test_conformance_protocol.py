@@ -33,11 +33,14 @@ SHELL_WRITE = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GR
 # the unverified-model scenarios are of generation 2: a read knows the model, not the firmware, so it sends the
 # generation 1 ident request; the write tests above run them (the write takes the generation from the image firmware)
 GEN2_WRITES = {"unverified_refused", "unverified_allowed", "compat_convert"}
-READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GEN2_WRITES and first_session(*c)["image"]]
+# the operator value refusals (P52) end before any line opens: their transcript has no event, so no read runs
+OPERATOR_REFUSED = {"operator_value_missing", "operator_value_out_of_range"}
+READS = [c for c in SCENARIOS if c[1] not in NO_SHELL_PATH | NO_IMAGE | GEN2_WRITES | OPERATOR_REFUSED and first_session(*c)["image"]]
 IDENTIFY = [c for c in SCENARIOS if c[1] == "identify"]
 
 EXIT = {"ok": 0, "unchanged": 0, "readback-mismatch": 3, "model-mismatch": 4, "firmware-mismatch": 4, "size-mismatch": 4,
-        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4, "model-unverified": 4, "secret-differs": 4}
+        "variant-confirmation-required": 4, "policy-refused": 4, "drift-detected": 4, "model-unverified": 4, "secret-differs": 4,
+        "operator-value-missing": 2, "operator-value-invalid": 2, "operator-value-unknown": 2}
 
 
 def feed(pack, scenario):
@@ -54,14 +57,14 @@ def test_every_listed_scenario_is_collected():
 
 
 def test_only_the_identity_reads_have_no_image():
-    assert {n for p, n in SCENARIOS if not first_session(p, n)["image"]} <= NO_IMAGE | NO_SHELL_PATH
+    assert {n for p, n in SCENARIOS if not first_session(p, n)["image"]} <= NO_IMAGE | NO_SHELL_PATH | OPERATOR_REFUSED
 
 
 @pytest.mark.parametrize("case", SHELL_WRITE, ids=lambda c: f"{c[0]}/{c[1]}")
 def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     pack, name = case
     meta = first_session(pack, name)
-    image = CORPUS / meta["image"]
+    image = CORPUS / (meta["image"] or meta["write_image"])
     backup = tmp_path / "bk"
     backup.mkdir()
     args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")),
@@ -71,6 +74,9 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
                 **feed(pack, name))
     if pack == "toyclone":
         args["port"] = "fake-port"
+    if "operator_values" in meta:
+        # the operator values of this scenario's write only (P52): ints and decimal strings both work
+        args["operator_values"] = dict(meta["operator_values"])
     if "generated" in meta:
         # the caller's host values: the fixed sources' (the transcripts were recorded with them)
         args.update(host_name="fixed-host", adapter_address="02005e000001")
@@ -80,6 +86,10 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
         assert result["kind"] == ("unchanged" if expect == "unchanged" else "written")
         validate("machine_results.schema.json#/$defs/report", result)
         assert opens >= 1 and sent
+        # P52: the written report lists each slot with the value used, nothing for a scenario without values
+        if expect == "ok":
+            given = meta.get("operator_values", {})
+            assert result["operator_values"] == [{"key": k, "value": int(v)} for k, v in sorted(given.items())]
         # P45: how the model difference was settled; the scenario records the pairs it runs
         if "compatibility" in meta:
             assert result["compatibility"] == meta["compatibility"]
@@ -126,6 +136,10 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
         fake.write(str(image), **args)
     assert e.value.code == expect
     assert e.value.exit_code == EXIT.get(expect, 1)
+    if expect.startswith("operator-value-"):
+        # refused before any line opens: nothing opened and nothing saved
+        assert e.value.opens == 0 and not list(backup.iterdir())
+        return
     assert e.value.opens >= 1
     if expect == "secret-differs":
         # refused before the backup is saved and before any write-path frame: only the backup session opened
@@ -427,3 +441,27 @@ def test_the_read_back_of_an_unmerged_radio_raises_readback_mismatch(tmp_path):
     with pytest.raises(rk.DriverError) as e:
         fake.write(str(image), **args)
     assert e.value.code == "readback-mismatch" and e.value.exit_code == 3
+
+
+def test_operator_values_take_ints_and_decimal_strings_and_nothing_else(tmp_path):
+    pack, name = "toypacket", "operator_value_write"
+    meta = first_session(pack, name)
+    base = dict(live=True, backup_dir=str(tmp_path / "b"), **feed(pack, name))
+    (tmp_path / "b").mkdir()
+    result, _, _ = fake.write(str(CORPUS / meta["image"]), operator_values={"tp_unit_id": 1234}, **base)
+    assert result["operator_values"] == [{"key": "tp_unit_id", "value": 1234}]
+    for bad in ({"tp_unit_id": True}, {"tp_unit_id": 1.5}, {"tp_unit_id": -1}, {1: 2}):
+        with pytest.raises(TypeError):
+            fake.write(str(CORPUS / meta["image"]), operator_values=bad, **base)
+
+
+def test_a_second_write_does_not_inherit_the_operator_value_of_the_first(tmp_path):
+    pack = "toypacket"
+    meta = first_session(pack, "operator_value_write")
+    (tmp_path / "b").mkdir()
+    base = dict(live=True, backup_dir=str(tmp_path / "b"))
+    fake.write(str(CORPUS / meta["image"]), operator_values={"tp_unit_id": "1234"},
+               **base, **feed(pack, "operator_value_write"))
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(CORPUS / meta["image"]), **base, **feed(pack, "operator_value_missing"))
+    assert e.value.code == "operator-value-missing" and e.value.opens == 0

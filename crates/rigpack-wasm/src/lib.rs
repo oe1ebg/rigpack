@@ -549,6 +549,35 @@ fn allow_secret_change_option(options: &JsValue) -> bool {
             == Some(true)
 }
 
+/// The operator values of a write (P52): the record `operatorValues` of slot key to a safe non-negative integer or a
+/// decimal string, as decimal text. A value of another type becomes an empty text, which the driver refuses as
+/// `operator-value-invalid` before anything is opened. Nothing is remembered.
+fn operator_values_option(options: &JsValue) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    if !options.is_object() {
+        return out;
+    }
+    let record =
+        Reflect::get(options, &JsValue::from_str("operatorValues")).unwrap_or(JsValue::UNDEFINED);
+    if !record.is_object() {
+        return out;
+    }
+    let keys = Object::keys(&Object::from(record.clone()));
+    for k in keys.iter() {
+        let Some(key) = k.as_string() else { continue };
+        let v = Reflect::get(&record, &k).unwrap_or(JsValue::UNDEFINED);
+        let text = match (v.as_f64(), v.as_string()) {
+            (Some(n), _) if n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n) => {
+                format!("{}", n as u64)
+            }
+            (None, Some(s)) => s,
+            _ => String::new(),
+        };
+        out.insert(key, text);
+    }
+    out
+}
+
 /// The caller's host values of a write.
 #[derive(Default)]
 struct Hosts {
@@ -637,6 +666,7 @@ pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsV
             allow_unverified,
             clone_option(&options),
             allow_secret_change_option(&options),
+            operator_values_option(&options),
             Some(sources(live, hosts)),
         ))?,
     })

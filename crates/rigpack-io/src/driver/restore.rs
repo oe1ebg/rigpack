@@ -207,6 +207,8 @@ fn restore<'a>(
         let write_options = DriverOptions {
             clone: false,
             allow_secret_change: false,
+            // P52: a restore takes no operator values; its write step checks the slots with none
+            operator_values: Default::default(),
             ..options.clone()
         };
         let write = write_guarded(pack, write_options, variant_confirmed, image, None, false);

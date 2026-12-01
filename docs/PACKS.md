@@ -1573,3 +1573,27 @@ template)` (default: a refusal). The driver compares the texts at the positions 
 with each image's identity model first (`model-string-mismatch`), and a conversion that fails or whose result is not
 the radio's identity and model string ends with `model-conversion-failed`. The set is compile-time pack data: nothing at
 run time adds a pair, and the live set keeps its strict model equality.
+
+### Operator values (schema 0.3.27, capability P52, ADR 0033 WP20)
+
+`operator_values` is an optional top-level list of slots for values that the operator supplies for one write. A slot has a
+`key`, `models` (and an optional `firmware` list), the `step` that sends the frame, the `rule` (the id of a `write_set`
+entry that already admits the frame), its match `layout`, the target `field` (a name, or `layout.name` when the name is not
+unique along the payload layouts), the `type` (`uint` only), the inclusive range `min` and `max`, `required`, a `default`
+(needed when `required` is false), and `doc`, `evidence` and `source`.
+
+The loader refuses, naming the slot key and the reason: a key listed twice; a document below schema 0.3.27; a `step` that is
+not a step; a `rule` that is not a `write_set` entry; a `layout` that is not the rule's match layout; a `field` missing from
+the layout and its payload layouts; a field that the rule pins with `equals` or bounds with an `address_range`; a `type`
+other than `uint`; `min` above `max`; a range that does not fit the field width or lies outside a range the rule puts on the
+field; a model that is not a target of the rule; an optional slot without a default, or a default outside the range; and a
+checksum kind in the layout chain that cannot be recomputed. A slot never widens its rule: the gate sees the filled frame
+and decides as before.
+
+A pack implements `DriverPack::operator_slots(identity)` (`protocol().operator_values().for_identity(identity)`) and
+`DriverPack::write_machine_with(identity, image, values)`, which builds the write machine that fills the checked values with
+`OperatorSlot::fill`. The default of both leaves a pack without slots unchanged. Toypacket declares one made-up slot,
+`tp_unit_id` (1 to 9999, required) for the model TP1A with the made-up firmware ID-1.0: the sequence `tp_write_stamped` ends
+with the step `write_stamp`, which sends the stamp frame admitted by the rule `wr_stamp`. Its fake radio records the unit
+number it received (`FakeRadio::stamp`). The scenarios are `conformance/toypacket/driver/operator_value_write`,
+`operator_value_missing` and `operator_value_out_of_range`.

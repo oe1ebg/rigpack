@@ -1082,6 +1082,144 @@ fn a_live_toypacket_write_over_the_scenarios_ends_as_recorded() {
     }
 }
 
+/// The image a toypacket operator value scenario writes (a refusal has no image of a session, only the one to write).
+fn operator_image(name: &str) -> String {
+    let d = &scenario("toypacket", name)[0].0["driver"];
+    path(d["image"].as_str().or(d["write_image"].as_str()).unwrap())
+}
+
+/// The `--operator-value` arguments of a scenario's recorded options.
+fn operator_args(name: &str) -> Vec<String> {
+    let d = &scenario("toypacket", name)[0].0["driver"];
+    d["operator_values"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(k, v)| {
+            [
+                "--operator-value".to_string(),
+                format!("{k}={}", v.as_str().unwrap()),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_live_toypacket_write_with_operator_values_ends_as_recorded_and_a_refusal_opens_nothing() {
+    for name in [
+        "operator_value_write",
+        "operator_value_missing",
+        "operator_value_out_of_range",
+    ] {
+        let sessions = scenario("toypacket", name);
+        let expect = sessions[0].0["driver"]["expect"].as_str().unwrap();
+        let rig = Rig::new(vec![], sessions.iter().map(|(_, t)| t.clone()).collect());
+        let d = Dir::new(&format!("live-tp-{name}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let image = operator_image(name);
+        let backup = d.path("bk");
+        let mut args: Vec<String> = ["write", "--json", "--live", "--backup-dir", backup.as_str()]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        args.extend(operator_args(name));
+        args.push(image);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = rig.run(&refs);
+        let j = one_json(&o);
+        if expect == "ok" {
+            assert_eq!(o.code, 0, "{name}: {} {}", o.out, o.err);
+            machine_schema("report", &j);
+            assert_eq!(
+                j["operator_values"],
+                serde_json::json!([{"key": "tp_unit_id", "value": 1234}])
+            );
+        } else {
+            // a missing or wrong value is refused with exit code 2 before any line opens
+            assert_eq!(o.code, 2, "{name}: {} {}", o.out, o.err);
+            machine_schema("driver_error", &j);
+            assert_eq!(j["code"], expect);
+            assert_eq!(rig.opens(), 0, "{name}");
+            assert!(rig.sent().is_empty(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_malformed_or_repeated_operator_value_is_refused_before_anything_opens() {
+    let rig = Rig::new(vec![], transcripts("toypacket", "operator_value_write"));
+    let image = operator_image("operator_value_write");
+    for bad in [
+        vec!["--operator-value", "tp_unit_id"],
+        vec!["--operator-value", "=5"],
+        vec![
+            "--operator-value",
+            "tp_unit_id=5",
+            "--operator-value",
+            "tp_unit_id=6",
+        ],
+    ] {
+        let mut args = vec!["write", "--json"];
+        args.extend(bad);
+        args.push(&image);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+        assert!(o.err.contains("--operator-value"), "{}", o.err);
+        assert_eq!(rig.opens(), 0);
+    }
+    // a restore takes no such option
+    let o = rig.run(&["restore", "--operator-value", "tp_unit_id=5", &image]);
+    assert_ne!(o.code, 0);
+    assert_eq!(rig.opens(), 0);
+}
+
+#[test]
+fn a_dry_run_lists_the_slots_of_the_identity_with_the_supplied_value_or_null() {
+    let rig = Rig::new(vec![], vec![]);
+    let image = operator_image("operator_value_write");
+    let o = rig.run(&[
+        "write",
+        "--json",
+        "--operator-value",
+        "tp_unit_id=7",
+        &image,
+    ]);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("report", &j);
+    let slot = &j["operator_values"][0];
+    assert_eq!(slot["key"], "tp_unit_id");
+    assert_eq!(
+        (
+            slot["min"].clone(),
+            slot["max"].clone(),
+            slot["required"].clone()
+        ),
+        (1.into(), 9999.into(), true.into())
+    );
+    assert_eq!(slot["value"], 7);
+    assert_eq!(
+        (&slot["step"], &slot["rule"], &slot["field"]),
+        (
+            &"write_stamp".into(),
+            &"wr_stamp".into(),
+            &"tp_msg.address".into()
+        )
+    );
+    // not supplied: null; and a dry run refuses a missing required value too
+    let o = rig.run(&["write", "--json", &image]);
+    assert_eq!(o.code, 2, "{} {}", o.out, o.err);
+    assert_eq!(rig.opens(), 0);
+    // an identity without slots lists an empty set
+    let plain = image_of("toypacket", "success");
+    let j = one_json(&rig.run(&["write", "--json", &plain]));
+    assert_eq!(j["operator_values"], serde_json::json!([]));
+    // an undeclared key is refused
+    let o = rig.run(&["write", "--json", "--operator-value", "nope=1", &plain]);
+    assert_eq!(o.code, 2);
+    assert_eq!(one_json(&o)["code"], "operator-value-unknown");
+}
+
 #[test]
 fn a_live_write_without_a_fitting_host_value_is_refused_before_any_line_opens() {
     let sessions = scenario("toypacket", "generated_write");

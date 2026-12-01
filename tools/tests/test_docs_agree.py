@@ -62,7 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
                  'planned for 1.0 by ADR 0033')
-PLANNED_COUNT = 1
+PLANNED_COUNT = 0
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -161,21 +161,23 @@ def test_capability_shape_check_catches_damage():
         cells[3] = 'R99'
         copy[f3] = ' | '.join(cells)
 
-    f30 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
+    p51 = next(i for i, line in enumerate(lines) if line.startswith('| P51 |'))
     p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
 
-    def planned_to_covered(copy):
-        copy[f30] = copy[f30].replace('| planned |', '| covered |')
+    # no row stays planned: a row that is made planned again, a dropped row and a planned row of a late milestone are all
+    # found (the damage checks need no planned row of the real table)
+    def covered_to_planned(copy):
+        copy[p52] = copy[p52].replace('| covered |', '| planned |')
 
-    def drop_planned(copy):
-        del copy[p52]
+    def drop_covered(copy):
+        del copy[p51]
 
     def planned_late(copy):
-        cells = copy[f30].split(' | ')
+        cells = copy[p52].replace('| covered |', '| planned |').split(' | ')
         cells[4] = 'K3'
-        copy[f30] = ' | '.join(cells)
+        copy[p52] = ' | '.join(cells)
 
-    for edit in (swap, drop, empty_milestone, unknown_milestone, bad_requirement, planned_to_covered, drop_planned,
+    for edit in (swap, drop, empty_milestone, unknown_milestone, bad_requirement, covered_to_planned, drop_covered,
                  planned_late):
         assert _capability_shape_errors(mutate(edit), spec), edit.__name__
 
@@ -689,7 +691,7 @@ def test_safety_has_one_restore_row_and_the_three_new_codes_and_keeps_rule_9_unc
 ADR33 = '0033-capability-rows-from-the-1-0-oracle-check.md'
 NEW_ROWS = ['F%d' % n for n in range(30, 39)] + ['P%d' % n for n in range(38, 53)]
 
-COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P44', 'P45', 'P46', 'P47', 'P48', 'P49', 'P50', 'P51']
+COVERED_ROWS = ['F30', 'F31', 'F32', 'F33', 'F34', 'F35', 'F36', 'F37', 'F38', 'P38', 'P40', 'P41', 'P39', 'P42', 'P43', 'P44', 'P45', 'P46', 'P47', 'P48', 'P49', 'P50', 'P51', 'P52']
 
 
 def test_adr_0033_is_accepted_shaped_and_indexed():
@@ -720,9 +722,29 @@ def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
     assert approvals == {'P38', 'P39', 'P43', 'P44', 'P45'}
     safety = [line.split(' | ')[0][2:] for line in caps if line.startswith('| P') and '(safety)' in line.split(' | ')[1]]
     assert [i for i in safety if i in NEW_ROWS] == ['P39', 'P43', 'P44', 'P45', 'P48', 'P49']
-    assert 'candidate: maybe a product feature' in next(line for line in caps if line.startswith('| P52 |'))
+    p52 = next(line for line in caps if line.startswith('| P52 |'))
+    assert 'candidate: maybe a product feature' not in p52
+    assert 'a counter across radios is the product' in p52 and p52.endswith('| covered |')
     for ident in NEW_ROWS:
         assert re.search(r'\b%s\b' % ident, adr), ident
+
+
+def test_capability_row_p52_is_covered_and_names_tests_in_both_tiers():
+    row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P52 |'))
+    assert row.endswith('| covered |') and row.count('| planned |') == 0
+    for name in ('tests::operator_value::', 'stamped_write', 'packet_driver.rs', 'test_conformance_protocol.py',
+                 'write.test.ts', 'mcp_write_tests::'):
+        assert name in row, name
+    safety = read('docs/SAFETY.md')
+    assert 'never remembered' not in safety or 'Nothing is remembered.' in safety
+    for text in ('never a permission', 'operator-value-missing', 'counter across radios is the product'):
+        assert text in norm(safety), text
+    adr_index = read('docs/adr/README.md')
+    assert 'owner\'s decision of 2026-12-01' in adr_index
+    for rel in ('AGENTS.md', 'docs/ARCHITECTURE.md'):
+        assert 'operator' in norm(read(rel)), rel
+    notes = read('SPEC.notes.md').splitlines()
+    assert sum(1 for line in notes if line.startswith('2026-12-01 WP20 ')) == 1
 
 
 def test_capability_row_p50_is_covered_and_names_tests_in_both_tiers():

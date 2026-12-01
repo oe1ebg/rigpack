@@ -445,6 +445,7 @@ impl RadioSession {
             false,
             false,
             false,
+            Default::default(),
             None,
         )
     }
@@ -459,7 +460,9 @@ impl RadioSession {
     /// checks it, the gate never sees it. `clone` is the explicit write kind of this run (P44), off by default; the
     /// driver checks it too and refuses it for a pack that declares no clone parts. `allow_secret_change` is the
     /// explicit per-write flag (P48): it lets an image whose secret bytes differ from the radio's be written in this run,
-    /// reaches only the driver's secret guard and the reports, and is never remembered.
+    /// reaches only the driver's secret guard and the reports, and is never remembered. `operator_values` are the operator
+    /// values of this write only (P52): slot key to decimal text, checked by the driver against the slots of the image's
+    /// identity before anything is opened, and never remembered.
     #[allow(clippy::too_many_arguments)]
     pub fn write_sourced(
         radio: &str,
@@ -471,6 +474,7 @@ impl RadioSession {
         allow_unverified: bool,
         clone: bool,
         allow_secret_change: bool,
+        operator_values: std::collections::BTreeMap<String, String>,
         sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
@@ -484,6 +488,7 @@ impl RadioSession {
             allow_unverified,
             clone,
             allow_secret_change,
+            operator_values,
             sources,
         )
     }
@@ -498,7 +503,18 @@ impl RadioSession {
         all_blocks: bool,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
-            cell, radio, image, live, backup_dir, all_blocks, false, false, false, false, None,
+            cell,
+            radio,
+            image,
+            live,
+            backup_dir,
+            all_blocks,
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            None,
         )
     }
 
@@ -514,6 +530,7 @@ impl RadioSession {
         allow_unverified: bool,
         clone: bool,
         allow_secret_change: bool,
+        operator_values: std::collections::BTreeMap<String, String>,
         sources: Option<rigpack_proto::Snapshot>,
     ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
@@ -524,6 +541,7 @@ impl RadioSession {
             allow_unverified,
             clone,
             allow_secret_change,
+            operator_values,
             sources,
             ..DriverOptions::default()
         };

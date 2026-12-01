@@ -170,6 +170,7 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "preserve": preserve_plan_json(&p.preserve),
         "secret_views": secret_views_json(&p.secret_views),
         "allow_secret_change": p.allow_secret_change,
+        "operator_values": planned_operator_values_json(&p.operator_values),
     })
 }
 
@@ -240,6 +241,39 @@ pub fn generated_json(list: &[GeneratedEntry]) -> Value {
     )
 }
 
+/// The JSON of the operator value slots of a dry-run plan (schema 0.1.17, P52): every slot of the image's identity with
+/// its type, range, required flag, default, step, rule and field, and the supplied value or null. Empty for an
+/// identity without slots.
+pub fn planned_operator_values_json(list: &[crate::operator::PlannedOperatorValue]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|s| {
+                json!({
+                    "key": s.key,
+                    "type": s.kind,
+                    "min": s.min,
+                    "max": s.max,
+                    "required": s.required,
+                    "default": s.default,
+                    "step": s.step,
+                    "rule": s.rule,
+                    "field": s.field,
+                    "value": s.supplied,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The JSON of the operator values a written run used (schema 0.1.17, P52): the slot key and the value.
+pub fn used_operator_values_json(list: &[crate::operator::UsedOperatorValue]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|u| json!({"key": u.key, "value": u.value}))
+            .collect(),
+    )
+}
+
 /// The JSON of the stored payload and plan of a written or unchanged report (schema 0.1.16, P49): the two files and
 /// their SHA-256, the payload's size. Never the bytes.
 pub fn stored_payload_json(s: &crate::driver::StoredPayload) -> Value {
@@ -267,6 +301,7 @@ fn written(w: &Written) -> Value {
         "preserve": preserve_json(&w.preserve),
         "secret_guard": secret_guard_json(&w.secret_guard),
         "stored_payload": stored_payload_json(&w.stored_payload),
+        "operator_values": used_operator_values_json(&w.operator_values),
     })
 }
 
@@ -652,11 +687,14 @@ pub fn restore_error_json(e: &RestoreError) -> Value {
 }
 
 /// The exit code of a driver error code, defined once for every front end: 2 for a generated value the caller did not
-/// supply or that does not fit (`generated-source-missing`), 3 for a read-back that differs, 4 for a
+/// supply or that does not fit (`generated-source-missing`) or an operator value that is missing, invalid or unknown (`operator-value-*`), 3 for a read-back that differs, 4 for a
 /// refusal (gate, model, variant confirmation, secret view difference, drift, firmware, size, policy, served bytes, image-size plan, a link item without its opt-in), 1 for every other code.
 pub fn exit_of_code(code: &str) -> u8 {
     match code {
-        "generated-source-missing" => 2,
+        "generated-source-missing"
+        | "operator-value-missing"
+        | "operator-value-invalid"
+        | "operator-value-unknown" => 2,
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
@@ -721,6 +759,13 @@ mod exit_tests {
             assert_eq!(exit_of_code(c), 4, "{c}");
         }
         assert_eq!(exit_of_code("generated-source-missing"), 2);
+        for c in [
+            "operator-value-missing",
+            "operator-value-invalid",
+            "operator-value-unknown",
+        ] {
+            assert_eq!(exit_of_code(c), 2, "{c}");
+        }
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
         assert_eq!(exit_of_code("live-interrupted"), 1);
         assert_eq!(exit_of_code("interrupted"), 1);

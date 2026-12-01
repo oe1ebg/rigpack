@@ -218,6 +218,8 @@ mod live_declared;
 #[cfg(test)]
 mod live_set_tests;
 #[cfg(test)]
+mod operator_tests;
+#[cfg(test)]
 mod payload_tests;
 #[cfg(test)]
 mod preserve_tests;
@@ -250,6 +252,7 @@ mod tests;
 #[cfg(test)]
 mod timing_tests;
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -354,6 +357,13 @@ pub struct DriverOptions {
     /// It reaches only the secret guard of step 5 and the reports: never a gate, an allowlist, a write set, the image
     /// policy, the model access or any other check. A restore never uses it.
     pub allow_secret_change: bool,
+    /// The operator values of this write (schema 0.3.27, P52, ADR 0033 WP20): slot key to decimal text, empty by
+    /// default. The driver checks them against the slots the pack declares for the image's identity before any line
+    /// opens (also in a dry run) and again for the identity the write session runs under, before the backup is saved;
+    /// the pack's write machine fills the checked values into the declared fields of frames its write-set rules
+    /// already admit. They are never remembered across runs and never reach a gate, an allowlist, a write set, an
+    /// opt-in, the image policy or the approved image. A restore never takes them.
+    pub operator_values: BTreeMap<String, String>,
 }
 
 impl Default for DriverOptions {
@@ -368,6 +378,7 @@ impl Default for DriverOptions {
             allow_unverified: false,
             clone: false,
             allow_secret_change: false,
+            operator_values: BTreeMap::new(),
         }
     }
 }
@@ -452,6 +463,8 @@ pub struct DryRunPlan {
     pub secret_views: Vec<PlannedSecretView>,
     /// This write carries the explicit flag [`DriverOptions::allow_secret_change`] (P48).
     pub allow_secret_change: bool,
+    /// Every operator value slot the pack declares for the image's identity (P52), with the supplied value or none.
+    pub operator_values: Vec<crate::operator::PlannedOperatorValue>,
 }
 
 /// The result of a live write that was read back and compared.
@@ -486,6 +499,8 @@ pub struct Written {
     pub secret_guard: SecretGuardRecord,
     /// The payload the write session sent and the plan of the write, stored before the first write-path frame (P49).
     pub stored_payload: StoredPayload,
+    /// Every operator value slot of the identity the write session ran under, with the value it used (P52).
+    pub operator_values: Vec<crate::operator::UsedOperatorValue>,
 }
 
 /// The result of a live write in partial mode whose image equals the backup: the backup was read, checked, saved
@@ -605,7 +620,10 @@ pub(crate) struct PackFns {
     pub(crate) file_decl: fn() -> Option<rigpack_proto::FileDecl>,
     /// The identity of a grown image: its size is the image's length.
     pub(crate) grown_identity: fn(&[u8]) -> Option<Identity>,
-    pub(crate) write: fn(&Identity, ApprovedImage) -> MachineResult,
+    /// The write machine of an identity with the checked operator values filled in ([`DriverPack::write_machine_with`]).
+    pub(crate) write: fn(&Identity, ApprovedImage, &rigpack_proto::OperatorValues) -> MachineResult,
+    /// The compiled-in operator value slots of an identity ([`DriverPack::operator_slots`], schema 0.3.27, P52).
+    pub(crate) operator_slots: fn(&Identity) -> Vec<rigpack_proto::OperatorSlot>,
     pub(crate) regions: fn(&Identity) -> &'static [Region],
     /// The gate of a path for an identity, with the session bounds a write session narrowed.
     pub(crate) gate: GateOf,
@@ -792,7 +810,8 @@ impl<P: DriverPack + 'static> Driver<P> {
             files_export: P::files_export_machine,
             file_decl: P::file_decl,
             grown_identity: P::grown_identity,
-            write: P::write_machine,
+            write: P::write_machine_with,
+            operator_slots: P::operator_slots,
             regions: P::regions,
             gate: gate_of::<P>,
             bounds: bounds_of::<P>,

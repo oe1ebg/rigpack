@@ -73,7 +73,11 @@ fn read_forbidden_after_first(_: &str) -> ModelAccess {
     access(ModelStatus::Verified, n == 0, false)
 }
 
-fn no_write(_: &Identity, _: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+fn no_write(
+    _: &Identity,
+    _: ApprovedImage,
+    _: &rigpack_proto::OperatorValues,
+) -> Result<Box<dyn Machine>, ProtoError> {
     panic!("a refused model never reaches the write factory")
 }
 

@@ -2911,3 +2911,163 @@ fn the_mode_follows_the_machine() {
     run(&mut m, &mut r);
     assert_eq!(m.mode(), Mode::Leaving);
 }
+
+// ---------------------------------------------------------------------------------------------- stamped write
+
+/// The stamped write (schema 0.3.27, P52): the machine of the identity TP1A with the made-up firmware ID-1.0 sends the
+/// stamp frame with the checked operator value after the image, the kit's gate admits it on the entry `wr_stamp`, and
+/// the fake radio records the value. Every other identity writes as before.
+mod stamped_write {
+    use super::*;
+
+    use rigpack_proto::{OperatorValues, ProtoError};
+
+    use crate::proto::write_stamped;
+
+    const FIRMWARE: &str = "ID-1.0";
+
+    fn id_doc(name: &str) -> Value {
+        let mut d = doc(two_zones(), name);
+        d["header"]["firmware"] = json!(FIRMWARE);
+        d
+    }
+
+    fn id_base() -> Vec<u8> {
+        image::encode(&tp_codec(), &id_doc("Dor1")).unwrap()
+    }
+
+    fn id_edited() -> Vec<u8> {
+        image::encode(&tp_codec(), &id_doc("Xyz9")).unwrap()
+    }
+
+    fn id_identity() -> Identity {
+        identity(&id_base()).unwrap()
+    }
+
+    fn values(v: &str) -> OperatorValues {
+        let slots = <TpGate as DriverPack>::operator_slots(&id_identity());
+        let supplied = [("tp_unit_id".to_string(), v.to_string())].into();
+        rigpack_proto::operator_value::check(&slots, &supplied).unwrap()
+    }
+
+    fn stamped(unit: &str, chunk: usize) -> (Run, FakeRadio) {
+        let (backup, new) = (id_base(), id_edited());
+        let mut m = <TpGate as DriverPack>::write_machine_with(
+            &id_identity(),
+            approve(&backup, new).unwrap(),
+            &values(unit),
+        )
+        .unwrap();
+        let mut r = FakeRadio::new(backup.clone(), Who::Normal);
+        let out = run_as_id::<TpGate>(
+            m.as_mut(),
+            &mut r,
+            GatePath::Write,
+            &backup,
+            chunk,
+            &id_identity(),
+        );
+        (out, r)
+    }
+
+    #[test]
+    fn only_the_made_up_firmware_of_the_listed_model_declares_the_slot() {
+        let slots = <TpGate as DriverPack>::operator_slots(&id_identity());
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].key, "tp_unit_id");
+        assert_eq!(
+            (slots[0].min, slots[0].max, slots[0].required),
+            (1, 9999, true)
+        );
+        assert!(<TpGate as DriverPack>::operator_slots(&tp1a()).is_empty());
+        let other = Identity {
+            model: "TP1B".into(),
+            ..id_identity()
+        };
+        assert!(<TpGate as DriverPack>::operator_slots(&other).is_empty());
+    }
+
+    #[test]
+    fn the_stamp_frame_carries_the_checked_value_and_the_radio_receives_it() {
+        for chunk in [0, 1] {
+            let (out, r) = stamped("1234", chunk);
+            assert_eq!(out.end(), &Action::Done(Outcome::Completed));
+            assert_eq!(r.stamp(), Some(1234));
+            assert_eq!(r.image(), id_edited());
+            let sent = out.sent();
+            let stamp: Vec<_> = sent
+                .iter()
+                .filter(|f| f.get(3..5) == Some(&cmd::STAMP.to_be_bytes()[..]) && f.len() == 12)
+                .collect();
+            assert_eq!(stamp.len(), 1);
+            assert_eq!(*stamp[0], message(cmd::STAMP, mode::NORMAL, 1234, 0, &[]));
+            // the stamp frame goes after the last stream block and before the leave
+            let at = sent.iter().position(|f| f == stamp[0]).unwrap();
+            assert_eq!(sent[at + 1], message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]));
+        }
+    }
+
+    #[test]
+    fn a_value_outside_the_rule_never_reaches_the_radio_because_the_gate_refuses_it() {
+        let (backup, new) = (id_base(), id_edited());
+        let slots = <TpGate as DriverPack>::operator_slots(&id_identity());
+        let mut m =
+            write_stamped(approve(&backup, new).unwrap(), slots[0].clone(), 10_000).unwrap();
+        let mut r = FakeRadio::new(backup.clone(), Who::Normal);
+        let out = run_as_id::<TpGate>(&mut m, &mut r, GatePath::Write, &backup, 0, &id_identity());
+        assert_eq!(out.code, Some("gate-refused"));
+        assert!(out.refusal.is_some());
+        assert!(!out
+            .sent()
+            .iter()
+            .any(|f| f.get(3..5) == Some(&cmd::STAMP.to_be_bytes()[..])));
+        assert_eq!(r.stamp(), None);
+    }
+
+    #[test]
+    fn the_other_identities_write_as_before_and_send_no_stamp() {
+        let id = tp1a();
+        let (backup, new) = (base(), edited());
+        let mut m = <TpGate as DriverPack>::write_machine_with(
+            &id,
+            approve(&backup, new).unwrap(),
+            &OperatorValues::none(),
+        )
+        .unwrap();
+        let mut r = FakeRadio::new(backup.clone(), Who::Normal);
+        let out = run_as_id::<TpGate>(m.as_mut(), &mut r, GatePath::Write, &backup, 0, &id);
+        assert_eq!(out.end(), &Action::Done(Outcome::Completed));
+        assert_eq!(r.stamp(), None);
+        assert!(!out
+            .sent()
+            .iter()
+            .any(|f| f.get(3..5) == Some(&cmd::STAMP.to_be_bytes()[..])));
+    }
+
+    #[test]
+    fn the_fake_radio_refuses_a_zero_unit_and_a_stamp_with_data() {
+        let mut r = FakeRadio::new(id_base(), Who::Normal);
+        let enter = message(
+            cmd::ENTER,
+            mode::PROGRAMMING,
+            0,
+            PASSWORD.len() as u16,
+            PASSWORD,
+        );
+        assert!(matches!(r.handle(&enter), Reply::Packet(_)));
+        for f in [
+            message(cmd::STAMP, mode::NORMAL, 0, 0, &[]),
+            message(cmd::STAMP, mode::NORMAL, 5, 1, &[1]),
+        ] {
+            match r.handle(&f) {
+                Reply::Packet(p) => assert_eq!(p[6], proto::STATUS_NAK),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(r.stamp(), None);
+        let _ = ProtoError::Spec {
+            step: String::new(),
+            message: String::new(),
+        };
+    }
+}

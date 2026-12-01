@@ -225,9 +225,13 @@ fn rec_approve(backup: &[u8], image: Vec<u8>) -> Result<ApprovedImage, DriverErr
     (Driver::<TcPairAsIs>::fns().approve)(backup, image)
 }
 
-fn rec_write(identity: &Identity, image: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+fn rec_write(
+    identity: &Identity,
+    image: ApprovedImage,
+    values: &rigpack_proto::OperatorValues,
+) -> Result<Box<dyn Machine>, ProtoError> {
     note("write");
-    (Driver::<TcPairAsIs>::fns().write)(identity, image)
+    (Driver::<TcPairAsIs>::fns().write)(identity, image, values)
 }
 
 #[test]
@@ -312,10 +316,11 @@ fn the_merged_image_is_written_and_the_read_back_compares_against_it() {
 fn unmerged_write(
     identity: &Identity,
     image: ApprovedImage,
+    values: &rigpack_proto::OperatorValues,
 ) -> Result<Box<dyn Machine>, ProtoError> {
     let tc = Driver::<TcGate>::fns();
     let approved = (tc.approve)(image.backup(), user()).unwrap().all_blocks();
-    (tc.write)(identity, approved)
+    (tc.write)(identity, approved, values)
 }
 
 #[test]

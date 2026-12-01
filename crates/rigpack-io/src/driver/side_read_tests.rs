@@ -166,7 +166,11 @@ fn files(dir: &Path) -> Vec<String> {
     names
 }
 
-fn no_write(_: &Identity, _: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+fn no_write(
+    _: &Identity,
+    _: ApprovedImage,
+    _: &rigpack_proto::OperatorValues,
+) -> Result<Box<dyn Machine>, ProtoError> {
     panic!("a read never calls the write factory")
 }
 

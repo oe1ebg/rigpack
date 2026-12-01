@@ -69,7 +69,11 @@ fn changed() -> Vec<u8> {
     v
 }
 
-fn no_write(_: &Identity, _: ApprovedImage) -> Result<Box<dyn Machine>, ProtoError> {
+fn no_write(
+    _: &Identity,
+    _: ApprovedImage,
+    _: &rigpack_proto::OperatorValues,
+) -> Result<Box<dyn Machine>, ProtoError> {
     panic!("a refused run never calls the write factory")
 }
 

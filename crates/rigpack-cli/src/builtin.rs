@@ -485,6 +485,12 @@ static WRITE: CommandSpec = CommandSpec {
             "Allow, for this run only, an image whose secret bytes differ from the radio's (without it such a write ends with secret-differs after the privileged backup read, before the backup is saved and before any write frame)",
         ),
         ArgSpec::option(
+            "operator-value",
+            ValueType::Text,
+            "An operator value for this write only, KEY=VALUE (a decimal unsigned integer), for a pack that declares the slot; the dry run lists the slots. Nothing is remembered for a later run",
+        )
+        .repeatable(),
+        ArgSpec::option(
             "host-name",
             ValueType::Text,
             "The host name a live write lays into the image where the pack declares one (a value only; never truncated)",

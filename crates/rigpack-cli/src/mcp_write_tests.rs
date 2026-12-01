@@ -486,3 +486,54 @@ fn the_write_argv_carries_allow_secret_change_only_when_the_plan_did_and_a_resto
     assert!(!restore.iter().any(|a| a.contains("secret")));
     assert!(format!("{o:?}").contains("allow_secret_change: true"));
 }
+
+#[test]
+fn the_write_argv_carries_the_operator_values_of_its_plan_only_and_a_restore_never_does() {
+    let plain = write_argv(None, "r", &WriteOptions::default(), None, "t");
+    assert!(!plain.iter().any(|a| a.contains("operator")));
+    let o = WriteOptions {
+        operator_values: vec![("unit".to_owned(), "1234".to_owned())],
+        ..WriteOptions::default()
+    };
+    for live in [None, Some(std::path::Path::new("d"))] {
+        assert!(
+            write_argv(None, "r", &o, live, "t").contains(&"--operator-value=unit=1234".to_owned())
+        );
+    }
+    // another plan's options carry other values: nothing is inherited from the first
+    let second = WriteOptions::default();
+    assert!(!write_argv(None, "r", &second, None, "t")
+        .iter()
+        .any(|a| a.contains("operator")));
+    let restore = restore_argv(None, "r", &[], &o, Some(std::path::Path::new("d")), "t");
+    assert!(!restore.iter().any(|a| a.contains("operator")));
+    assert!(format!("{o:?}").contains("operator_values"));
+}
+
+#[test]
+fn the_operator_values_argument_takes_integers_and_decimal_strings_only() {
+    let args = |v: serde_json::Value| {
+        let mut m = serde_json::Map::new();
+        m.insert("operator_values".to_owned(), v);
+        m
+    };
+    assert!(super::operator_values(&serde_json::Map::new())
+        .unwrap()
+        .is_empty());
+    let ok = super::operator_values(&args(serde_json::json!({"b": 7, "a": "0042"}))).unwrap();
+    assert_eq!(
+        ok,
+        vec![
+            ("a".to_owned(), "0042".to_owned()),
+            ("b".to_owned(), "7".to_owned())
+        ]
+    );
+    for bad in [
+        serde_json::json!([1]),
+        serde_json::json!({"a": -1}),
+        serde_json::json!({"a": 1.5}),
+        serde_json::json!({"a": true}),
+    ] {
+        assert!(super::operator_values(&args(bad)).is_err());
+    }
+}
