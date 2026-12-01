@@ -16,16 +16,24 @@ use rigpack_spec::{CopyTransform, Error, Field, Region, Result, Spec};
 
 use super::walker::{from_hex, hex, put_stored_at, stored_int, At, Codec, FieldValue};
 
-/// The pairs (copy, original) of the regions of `layout` that repeat another region (`copy_of`).
+/// The pairs (copy, original, offset of the original's part) of the regions of `layout` that repeat another region
+/// (`copy_of`). The offset is zero for a copy of a region of the same format; for a copy of a region of the embedded
+/// format (schema 0.1.14) it is the offset of the embedded part in `layout`, found by the one rule of the spec
+/// ([`Spec::embedded_offset`]). A copy that needs an embedded part that is not there is left out.
 pub fn copy_pairs<'a>(
     spec: &'a Spec,
     format: &'a str,
     layout: &'a str,
-) -> Vec<(&'a Region, &'a Region)> {
+) -> Vec<(&'a Region, &'a Region, usize)> {
     spec.regions_of(format, layout)
         .filter_map(|c| {
             let o = spec.region(c.copy_of.as_deref()?)?;
-            Some((c, o))
+            let at = if o.format == c.format {
+                0
+            } else {
+                spec.embedded_offset(format, layout)?
+            };
+            Some((c, o, at))
         })
         .collect()
 }
@@ -68,8 +76,8 @@ fn put(buf: &mut [u8], base: usize, r: &Region, data: &[u8]) -> Result<()> {
 /// Write the bytes of every original region into its copies, through the declared transform (a build keeps data
 /// stored twice equal). `buf` starts at the part.
 pub fn apply_copies(spec: &Spec, format: &str, layout: &str, buf: &mut [u8]) -> Result<()> {
-    for (c, o) in copy_pairs(spec, format, layout) {
-        let data = transform(c.copy_transform.as_ref(), slice(buf, 0, o)?);
+    for (c, o, at) in copy_pairs(spec, format, layout) {
+        let data = transform(c.copy_transform.as_ref(), slice(buf, at, o)?);
         put(buf, 0, c, &data)?;
     }
     Ok(())
@@ -87,10 +95,10 @@ pub fn authoritative_bytes<'a>(
 ) -> Result<Cow<'a, [u8]>> {
     let auth = copy_pairs(spec, format, layout)
         .into_iter()
-        .find(|(c, o)| o.key == r.key && c.authority_is_copy());
+        .find(|(c, o, _)| o.key == r.key && c.authority_is_copy());
     match auth {
         None => Ok(Cow::Borrowed(slice(bytes, base, r)?)),
-        Some((c, _)) => Ok(Cow::Owned(untransform(
+        Some((c, _, _)) => Ok(Cow::Owned(untransform(
             c.copy_transform.as_ref(),
             slice(bytes, base, c)?,
         ))),
@@ -184,18 +192,19 @@ pub fn derive(
 ) -> Result<Vec<Span>> {
     let spec = codec.spec;
     let mut spans = Vec::new();
-    for (c, o) in copy_pairs(spec, format, layout) {
+    for (c, o, at) in copy_pairs(spec, format, layout) {
         let t = c.copy_transform.as_ref();
-        let (dst, data) = if from_stored && c.authority_is_copy() {
-            (o, untransform(t, slice(buf, base, c)?))
+        // the original lies in the part at `base + at`, the copy in the part at `base`
+        let (dst, dst_base, data) = if from_stored && c.authority_is_copy() {
+            (o, base + at, untransform(t, slice(buf, base, c)?))
         } else {
-            (c, transform(t, slice(buf, base, o)?))
+            (c, base, transform(t, slice(buf, base + at, o)?))
         };
-        put(buf, base, dst, &data)?;
+        put(buf, dst_base, dst, &data)?;
         spans.push(Span {
             kind: SpanKind::Copy,
             region: dst.key.clone(),
-            at: base + dst.offset,
+            at: dst_base + dst.offset,
             len: data.len(),
             in_region: 0,
         });
@@ -447,15 +456,17 @@ pub fn copy_mismatches(
 ) -> Vec<(String, String, usize)> {
     copy_pairs(spec, format, layout)
         .into_iter()
-        .filter_map(|(c, o)| {
+        .filter_map(|(c, o, at)| {
             let t = c.copy_transform.as_ref();
             let (auth, other) = if c.authority_is_copy() {
                 (c, o)
             } else {
                 (o, c)
             };
-            let a = slice(buf, 0, auth).ok()?;
-            let b = slice(buf, 0, other).ok()?;
+            // the original lies in the part at `at`, the copy in the part at 0
+            let part = |r: &Region| if std::ptr::eq(r, o) { at } else { 0 };
+            let a = slice(buf, part(auth), auth).ok()?;
+            let b = slice(buf, part(other), other).ok()?;
             let want = if c.authority_is_copy() {
                 untransform(t, a)
             } else {

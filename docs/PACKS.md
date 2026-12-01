@@ -1257,6 +1257,19 @@ offset, width or slot rule of its own.
   itself; a record that is not live holds `non_live`. `self_index` of every record is its slot plus `base`. For a model
   that is not listed the fields are ordinary integer fields: they are in the plain document, a build writes them as
   given and no check reports them.
+- **`copy_of` across an embedded format** (schema 0.1.14). A region may repeat a region of the format that its own
+  format directly embeds (`embeds`), when both have equal size. In every layout of the copy region the original
+  belongs to the layout of the same name, and the embedded part can be found in that layout of the copy's format. The
+  one rule that finds it (`Spec::embedded_slot`, the rule the build from defaults also uses): the region of that
+  format and layout without `record` or `copy_of`, of kind `structure`, whose size equals the embedded format's layout
+  of the same name. The loader refuses every other cross-format `copy_of` and names the copy region and the reason:
+  an unknown region, a format that is not embedded (the reverse direction, where the embedded format names a region of
+  the format that embeds it, and an embedding more than one level deep), a size difference, a layout without the
+  original or without the embedded part, and `authority` `copy` (the embedded format must decode on its own). A
+  `byte_order` transform is allowed. The copy functions (`copy_pairs`, `apply_copies`, `copy_mismatches`, `derive`,
+  `kept_values`, `copy_differences`) place the original at the offset of the embedded part. Called for the embedded
+  format alone, the copy is not among its pairs, so the embedded image builds and checks on its own. A lossless
+  document does not keep a differing cross-format copy: a build rewrites it from the original.
 
 **The two forms of a document.** A plain document shows the values of the authoritative sides and leaves out every
 derived value (the first characters, and the links of a model that regenerates). A lossless document keeps what was read:

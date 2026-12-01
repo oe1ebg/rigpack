@@ -440,7 +440,7 @@ fn the_blob_of_the_container_is_b64z_and_any_valid_stream_imports() {
         .find(|e| e["name"] == "blob")
         .unwrap();
     let raw = b64z_decode(entry["b64z"].as_str().unwrap()).unwrap();
-    assert_eq!(raw.len(), 184);
+    assert_eq!(raw.len(), 160);
     // the encoder of the kit makes a different stream than the fixture's stored blocks; the bytes are the same
     entry["b64z"] = b64z_encode(&raw).into();
     let secrets = SecretsSource::Original(parsed.secrets());
@@ -508,6 +508,30 @@ fn a_container_checksum_is_recomputed_on_build() {
     let rebuilt = KIT.build(&parsed).unwrap();
     let good = fs::read(root().join("files/container_a.tcx")).unwrap();
     assert_eq!(rebuilt, good);
+}
+
+#[test]
+fn the_container_fixtures_hold_the_mirror_of_the_image_settings_and_a_differing_one_is_found() {
+    for name in ["container_a", "container_b"] {
+        let bytes = fs::read(root().join("files").join(format!("{name}.tcx"))).unwrap();
+        assert_eq!(&bytes[188..212], &bytes[262..286], "{name}");
+        assert_eq!(KIT.build(&KIT.parse(&bytes).unwrap()).unwrap(), bytes);
+    }
+    let bad = fs::read(root().join("check/container_mirror_differs.tcx")).unwrap();
+    let r = KIT.check(&bad).unwrap();
+    assert_eq!(
+        rows(&r),
+        [(
+            "structure".to_owned(),
+            "error".to_owned(),
+            "tc_copy".to_owned(),
+            Some(193),
+            "tc_container.settings_mirror".to_owned()
+        )]
+    );
+    // a build rewrites the mirror from the settings of the image
+    let good = fs::read(root().join("files/container_a.tcx")).unwrap();
+    assert_eq!(KIT.build(&KIT.parse(&bad).unwrap()).unwrap(), good);
 }
 
 #[test]

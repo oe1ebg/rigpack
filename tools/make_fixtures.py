@@ -26,7 +26,8 @@ The layout of the files (the same facts as packs/toyclone/spec/, written down a 
     image, layout a (1734 bytes), layout b (3334 bytes):
       0 header (24)  24 bitmaps (26)  50 settings (24)  74 settings copy (24)  98 channels (100 x 16 or 32)
       then reserved (8, zero), spare (16, unused), vendor (12, unknown)
-    container (.tcx): header (20), info (8), blob (184), image, u16 little-endian sum of all bytes before it
+    container (.tcx): header (20), info (8), blob (160), settings mirror (24: the settings of the embedded image, stored
+      a second time), image, u16 little-endian sum of all bytes before it
       info: 0 u16le load length (the size of the image), 2 u16le save count, 4 state (1 radio_read, 2 new_file), 5 zero (3)
     banner file (.tcb): banner (12): TCBN, the CRC-32 of everything after the banner followed by the constant suffix
       of the pack's fields dictionary (not stored), as 8 upper-case hex digits; values (2): 0 s8 trim (half steps: the
@@ -69,8 +70,9 @@ CHAN = {'a': 16, 'b': 32, 'c': 32}
 SPARE = {'a': 16, 'b': 16, 'c': 20}
 # layout c (made up): the first REVERSE_FIRST channel records are stored in reverse logical order
 REVERSE_FIRST = 5
-CON_HDR, INFO, BLOB = 20, 8, 184
-IMG_BASE = CON_HDR + INFO + BLOB  # 212
+CON_HDR, INFO, BLOB, MIRROR = 20, 8, 160, 24
+OFF_MIRROR = CON_HDR + INFO + BLOB  # 188
+IMG_BASE = OFF_MIRROR + MIRROR  # 212
 BAN_HDR, BAN_VAL = 12, 2
 BAN_BASE = BAN_HDR + BAN_VAL  # 14
 STATE = {'radio_read': 1, 'new_file': 2}
@@ -254,7 +256,9 @@ def container_bytes(im, version, tool, blob, save=0, state='new_file', load=None
     h[10:20] = ascii_field(tool, 10, 0x20)
     info = struct.pack('<HHB', len(body) if load is None else load, save, STATE[state]) + bytes(3)
     assert len(info) == INFO and len(blob) == BLOB
-    return with_checksum(bytes(h) + info + blob + body + b'\0\0')
+    mirror = body[OFF_SET:OFF_SET + SET]  # the settings of the embedded image, stored a second time
+    assert len(mirror) == MIRROR
+    return with_checksum(bytes(h) + info + blob + mirror + body + b'\0\0')
 
 
 def banner_suffix():
@@ -2572,6 +2576,11 @@ def build_fixtures():
     mutant('container_version', '.tcx', 'tc_container', 'container_b', with_checksum(edit(c_b, 4, struct.pack('<H', 9))),
            'the container version is 9 (checksum fixed)',
            [finding('unknown-version', 'known_version', 4, 'tc_container.header', 'version 9 not known')])
+    mirror_at = OFF_MIRROR + 5
+    mutant('container_mirror_differs', '.tcx', 'tc_container', 'container_a',
+           with_checksum(edit(c_a, mirror_at, bytes([c_a[mirror_at] ^ 0x01]))),
+           'a byte of the settings mirror differs from the settings of the embedded image (checksum fixed)',
+           [finding('structure', 'tc_copy', mirror_at, 'tc_container.settings_mirror', 'copy differs')])
     mutant('load_length_wrong', '.tcx', 'tc_container', 'container_a',
            container_bytes(images['image_a_basic'], 1, 'TCW 2.1.0', blob, *CONTAINER_INFO['container_a'], load=9999),
            'the stored load length is 9999, the embedded image has 1734 bytes (checksum fixed)',

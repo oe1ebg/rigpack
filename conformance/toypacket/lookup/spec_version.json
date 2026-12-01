@@ -39,7 +39,7 @@
     "dump.schema.json": "0.1.0",
     "edit_case.schema.json": "0.1.0",
     "enums.schema.json": "0.1.0",
-    "fields.schema.json": "0.1.13",
+    "fields.schema.json": "0.1.14",
     "findings.schema.json": "0.1.0",
     "info.schema.json": "0.1.0",
     "lookup_case.schema.json": "0.1.0",
