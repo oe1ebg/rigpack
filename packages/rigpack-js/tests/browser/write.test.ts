@@ -209,8 +209,8 @@ describe('a live write in the browser', () => {
       backup: { handle: dir },
     });
     expect(result).toMatchObject({ kind: 'written' });
-    expect(atFirstWrite).toBe(2);
-    expect(dir.files.size).toBe(2);
+    expect(atFirstWrite).toBe(4);
+    expect(dir.files.size).toBe(4);
   });
 
   it('toypacket success over a WebUSB shim', async () => {
@@ -238,8 +238,8 @@ describe('a live write in the browser', () => {
       backup: { handle: dir },
     });
     expect(result).toMatchObject({ kind: 'written' });
-    expect(atFirstWrite).toBe(2);
-    expect(dir.files.size).toBe(2);
+    expect(atFirstWrite).toBe(4);
+    expect(dir.files.size).toBe(4);
   });
 
   it('refuses a live write without a handle with backup-dir-missing, and the shims are never opened', async () => {
