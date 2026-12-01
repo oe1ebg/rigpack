@@ -12,7 +12,7 @@ import { MemoryTarget, RecordingTransport, ScriptedSession, errorEnd, okEnd, pac
 interface Asked {
   radio: string;
   image: Uint8Array;
-  options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; allowSecretChange?: boolean };
+  options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string> };
 }
 
 function module(asked: Asked[], script: (StepOut | EndOut)[] = [okEnd({ kind: 'dry-run' })]): RadioModule {
@@ -139,6 +139,16 @@ describe('write passes the live flag only for the literal true', () => {
     await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), allowSecretChange: true, backup: { dir: tempDir() } });
     await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), backup: { dir: tempDir() } });
     expect(asked.at(-1)?.options.allowSecretChange).toBe(false);
+  });
+
+  it('passes operatorValues as given for this write only and never keeps them for the next write', async () => {
+    const asked: Asked[] = [];
+    const api = radioApi(module(asked));
+    await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), operatorValues: { unit: 1234, other: '0042' }, backup: { dir: tempDir() } });
+    expect(asked.at(-1)?.options.operatorValues).toEqual({ unit: 1234, other: '0042' });
+    await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), backup: { dir: tempDir() } });
+    expect(asked.at(-1)?.options.operatorValues).toBeUndefined();
+    expect(Object.keys(asked.at(-1)?.options ?? {})).not.toContain('operatorValues');
   });
 
   it('names no folder when none is usable, and the radio comes from the registered list', async () => {

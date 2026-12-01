@@ -46,6 +46,7 @@ mod opt {
     pub const ALLOW_UNVERIFIED: &str = "--allow-unverified";
     pub const CLONE: &str = "--clone";
     pub const ALLOW_SECRET_CHANGE: &str = "--allow-secret-change";
+    pub const OPERATOR_VALUE: &str = "--operator-value";
     pub const HOST_NAME: &str = "--host-name";
     pub const ADAPTER_ADDRESS: &str = "--adapter-address";
     pub const SET: &str = "--set";
@@ -351,6 +352,46 @@ pub struct WriteArgs<'a> {
     pub host_name: Option<&'a str>,
     /// The adapter address as hex digits, for a pack that declares one (a value only).
     pub adapter_address: Option<&'a str>,
+    /// The operator values of this write (`--operator-value KEY=VALUE`, P52), key to decimal text. Nothing is
+    /// remembered for a later call.
+    pub operator_values: Vec<(String, String)>,
+}
+
+/// The operator values of a Python dict: key (str) to a non-negative int or a decimal str, as decimal text in key
+/// order. Anything else is a `TypeError` (a `bool` is not an int here) before anything runs.
+pub fn operator_pairs(
+    values: Option<&Bound<'_, pyo3::types::PyDict>>,
+) -> PyResult<Vec<(String, String)>> {
+    use pyo3::types::{PyBool, PyInt, PyString};
+    let Some(d) = values else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (k, v) in d.iter() {
+        let key: String = k
+            .cast::<PyString>()
+            .map_err(|_| {
+                pyo3::exceptions::PyTypeError::new_err("operator_values keys must be str")
+            })?
+            .extract()?;
+        let text = if v.is_instance_of::<PyBool>() {
+            None
+        } else if v.is_instance_of::<PyInt>() {
+            v.extract::<u64>().ok().map(|n| n.to_string())
+        } else {
+            v.cast::<PyString>()
+                .ok()
+                .and_then(|s| s.extract::<String>().ok())
+        };
+        let Some(text) = text else {
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "operator_values[{key:?}] must be a non-negative int or a decimal str"
+            )));
+        };
+        out.push((key, text));
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// Write the image `path` to the radio: a dry run unless `live`.
@@ -393,6 +434,9 @@ pub fn write_with<'py>(
     }
     if let Some(d) = a.adapter_address {
         tail.push(format!("{}={d}", opt::ADAPTER_ADDRESS));
+    }
+    for (k, v) in &a.operator_values {
+        tail.push(format!("{}={k}={v}", opt::OPERATOR_VALUE));
     }
     // the image comes last, after a `--`: a path that starts with a dash is still a path
     tail.push("--".into());
@@ -678,7 +722,7 @@ pub fn device_info<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
@@ -694,9 +738,11 @@ pub fn write<'py>(
     allow_unverified: bool,
     clone: bool,
     allow_secret_change: bool,
+    operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let args = WriteArgs {
+            operator_values: operator_pairs(operator_values)?,
             path: &path,
             radio,
             port,

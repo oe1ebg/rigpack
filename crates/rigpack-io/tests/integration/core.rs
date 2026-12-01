@@ -101,7 +101,12 @@ impl Scenario {
     }
 
     fn image(&self) -> Vec<u8> {
-        fs::read(root().join(self.meta()["image"].as_str().unwrap())).unwrap()
+        // a refusal opens no session: its image is the `write_image` the write is asked for
+        let file = self.meta()["image"]
+            .as_str()
+            .or(self.meta()["write_image"].as_str())
+            .unwrap();
+        fs::read(root().join(file)).unwrap()
     }
 
     fn options(&self, dir: &Path) -> DriverOptions {
@@ -114,6 +119,15 @@ impl Scenario {
             allow_unverified: self.meta()["allow_unverified"] == true,
             clone: self.meta()["clone"] == true,
             allow_secret_change: self.meta()["allow_secret_change"] == true,
+            // the operator values of the scenario's own write (P52)
+            operator_values: self.meta()["operator_values"]
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                        .collect()
+                })
+                .unwrap_or_default(),
             sources: Some(rigpack_proto::Snapshot::fixed()),
         }
     }
@@ -542,14 +556,14 @@ fn matches_expect(s: &Scenario, run: &Run) -> bool {
 fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
     let all = scenarios();
     let count = |pack: &str| all.iter().filter(|s| s.pack == pack).count();
-    assert_eq!((count("toyclone"), count("toypacket")), (33, 15));
+    assert_eq!((count("toyclone"), count("toypacket")), (33, 18));
     let files = |pack: &str| -> usize {
         all.iter()
             .filter(|s| s.pack == pack)
             .map(|s| s.files.len())
             .sum()
     };
-    assert_eq!((files("toyclone"), files("toypacket")), (79, 36));
+    assert_eq!((files("toyclone"), files("toypacket")), (79, 41));
     // the manifest is the list: its driver files are exactly the ones the scenarios hold
     let manifest: Value =
         serde_json::from_slice(&fs::read(root().join("MANIFEST.json")).unwrap()).unwrap();
@@ -562,7 +576,7 @@ fn the_manifest_names_every_scenario_and_the_test_replays_them_all() {
                 && k.ends_with(".json")
         })
         .count();
-    assert_eq!(listed, 79 + 36);
+    assert_eq!(listed, 79 + 41);
 }
 
 #[test]
@@ -579,7 +593,12 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
         assert_eq!(core.outcome, pump.outcome, "{what}: the results");
         assert_eq!(core.attempts, pump.attempts, "{what}: the open attempts");
         assert_eq!(core.slept, pump.slept, "{what}: the time waited");
-        assert_eq!(pump.attempts, s.files.len(), "{what}: every line opened");
+        // an operator value refusal comes before any line opens (P52)
+        let refused = s.meta()["expect"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("operator-value-"));
+        let opened = if refused { 0 } else { s.files.len() };
+        assert_eq!(pump.attempts, opened, "{what}: every line opened");
         assert!(matches_expect(&s, &pump), "{what}: {:?}", pump.outcome);
         // P32: the recorded tolerance counts come out of the pump and the core alike
         if let Some(want) = s.meta().get("tolerance") {
@@ -602,7 +621,7 @@ fn every_scenario_replays_through_the_pump_and_through_the_core_to_the_transcrip
             replayed.1 += 1;
         }
     }
-    assert_eq!(replayed, (33, 15), "a skipped scenario fails the test");
+    assert_eq!(replayed, (33, 18), "a skipped scenario fails the test");
 }
 
 #[test]

@@ -133,6 +133,7 @@ fn pairs() -> Vec<(String, Value)> {
 #[test]
 fn every_kind_follows_its_definition() {
     let plan = DryRunPlan {
+        operator_values: Vec::new(),
         identity: id(),
         image_size: 64,
         sessions: vec![
@@ -195,6 +196,10 @@ fn every_kind_follows_its_definition() {
     ok("report", &j);
 
     let w = report_json(&Report::Written(Written {
+        operator_values: vec![crate::operator::UsedOperatorValue {
+            key: "tc.unit".into(),
+            value: 7,
+        }],
         identity: id(),
         backup: PathBuf::from("dir/backup.bin"),
         sidecar: PathBuf::from("dir/backup.json"),
@@ -496,6 +501,21 @@ fn every_variant() -> Vec<DriverError> {
         },
         DriverError::RestoreNotDeclared("the model TC1A".into()),
         DriverError::ReadNotDeclared("the diagnostic region 9".into()),
+        DriverError::OperatorValue {
+            code: "operator-value-missing",
+            key: "tc.unit".into(),
+            message: "the operator value is required".into(),
+        },
+        DriverError::OperatorValue {
+            code: "operator-value-invalid",
+            key: "tc.unit".into(),
+            message: "the operator value is outside the range".into(),
+        },
+        DriverError::OperatorValue {
+            code: "operator-value-unknown",
+            key: "tc.other".into(),
+            message: "no such operator value".into(),
+        },
         DriverError::FileChangeRefused {
             action: "delete".into(),
         },
@@ -580,6 +600,7 @@ fn every_variant_is_listed() {
             | DriverError::BackupNotRadioRead { .. }
             | DriverError::RestoreNotDeclared(_)
             | DriverError::ReadNotDeclared(_)
+            | DriverError::OperatorValue { .. }
             | DriverError::FileChangeRefused { .. }
             | DriverError::ExportDirMissing { .. }
             | DriverError::ExportExistsDifferent { .. }
@@ -760,6 +781,7 @@ fn a_leave_outcome_is_in_the_error_json_and_never_changes_the_code() {
 fn restore_plan() -> RestorePlan {
     RestorePlan {
         write: DryRunPlan {
+            operator_values: Vec::new(),
             identity: id(),
             image_size: 64,
             sessions: vec![session("backup", GatePath::Read)],
@@ -986,6 +1008,7 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
         };
         let want = json!({"image_model": "A", "radio_model": "B", "outcome": name, "conversion": conversion});
         let w = report_json(&Report::Written(Written {
+            operator_values: Vec::new(),
             identity: id(),
             backup: PathBuf::from("dir/backup.bin"),
             sidecar: PathBuf::from("dir/backup.json"),

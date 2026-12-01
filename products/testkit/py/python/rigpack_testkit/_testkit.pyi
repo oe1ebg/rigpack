@@ -1,7 +1,7 @@
 """Typed stubs of the native module (every name of ``rigpack_testkit.__all__``)."""
 
 import os
-from typing import Any, Dict, List, Optional, TypedDict, Union
+from typing import Any, Dict, List, Mapping, Optional, TypedDict, Union
 
 Buffer = Union[bytes, bytearray, memoryview]
 Document = Dict[str, Any]
@@ -218,4 +218,5 @@ def write(
     allow_unverified: bool = False,
     clone: bool = False,
     allow_secret_change: bool = False,
+    operator_values: Optional[Mapping[str, Union[int, str]]] = None,
 ) -> Dict[str, Any]: ...

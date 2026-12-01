@@ -206,7 +206,11 @@ fn read_in(
     )
 }
 
-fn no_write(_: &Identity, _: ApprovedImage) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError> {
+fn no_write(
+    _: &Identity,
+    _: ApprovedImage,
+    _: &rigpack_proto::OperatorValues,
+) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError> {
     panic!("a read never calls the write factory")
 }
 
@@ -446,6 +450,7 @@ fn tp_read_only() -> PackFns {
     fn no_write(
         _: &Identity,
         _: ApprovedImage,
+        _: &rigpack_proto::OperatorValues,
     ) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError> {
         panic!("a read never calls the write factory")
     }

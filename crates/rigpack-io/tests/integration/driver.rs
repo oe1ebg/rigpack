@@ -158,6 +158,7 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
                 allow_unverified: first["allow_unverified"] == true,
                 clone: first["clone"] == true,
                 allow_secret_change: first["allow_secret_change"] == true,
+                operator_values: Default::default(),
                 sources: Some(rigpack_proto::Snapshot::fixed()),
             })
             .confirm_variant(first["confirm_variant"] == true);

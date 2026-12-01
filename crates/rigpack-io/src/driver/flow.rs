@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
     ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
-    PreserveRecord, ProtoError, RateSearch, ReadMode, TransportSettings, VendorRequest, WriteKind,
+    OperatorValues, PreserveRecord, ProtoError, RateSearch, ReadMode, TransportSettings,
+    VendorRequest, WriteKind,
 };
 use serde_json::Value;
 
@@ -409,10 +410,11 @@ fn write_session<'a>(
     identity: Identity,
     image: ApprovedImage,
     digest: String,
+    values: &OperatorValues,
 ) -> BoxFlow<'a, ()> {
     let approved = image.image().to_vec();
     and(
-        (pack.write)(&identity, image).map_err(DriverError::Pack),
+        (pack.write)(&identity, image, values).map_err(DriverError::Pack),
         move |m| {
             let serving = Serving::Write(Some(approved));
             session_on(
@@ -551,6 +553,9 @@ pub(crate) fn write_guarded<'a>(
         check_write_allowance(&pack, &identity.model)?;
         // P44: the clone write kind needs the pack's clone entry, before any line opens and in a dry run too
         let kind = write_kind(&pack, options.clone)?;
+        // P52: the operator values against the slots of the image's identity, before any line opens and in a dry
+        // run too; a restore's write step has none, so an identity with a required slot is refused here
+        crate::operator::check(&(pack.operator_slots)(&identity), &options.operator_values)?;
         Ok((identity, kind))
     });
     and(checked, move |(identity, kind)| {
@@ -575,6 +580,10 @@ pub(crate) fn write_guarded<'a>(
                             })
                             .into_iter()
                             .collect();
+                        let operator_values = crate::operator::planned(
+                            &(pack.operator_slots)(&identity),
+                            &options.operator_values,
+                        );
                         let planned = plan(
                             &block_plan,
                             identity,
@@ -596,6 +605,7 @@ pub(crate) fn write_guarded<'a>(
                             ),
                             secret_views,
                             allow_secret_change: options.allow_secret_change,
+                            operator_values,
                             ..planned
                         })))
                     }
@@ -671,6 +681,7 @@ impl Live {
         let kind = self.kind;
         let guard = self.guard;
         let allow_secret_change = self.options.allow_secret_change;
+        let operator_values = self.options.operator_values.clone();
         let id = identity.clone();
         open(self.receive)
             .then(move |()| full_read(pack, pack.read, id, "backup"))
@@ -690,6 +701,10 @@ impl Live {
                         .try_for_each(|m| check_access(&pack, m, AccessPath::Write, flag))?;
                     let (run, image, compatibility) =
                         compat_image(&pack, &decision, &identity, radio, image, &backup)?;
+                    // P52: the operator values again, against the slots of the identity the write session runs
+                    // under, before the backup is saved and before any write-path frame
+                    let values =
+                        crate::operator::check(&(pack.operator_slots)(&run), &operator_values)?;
                     // P44: the radio-owned parts, after the model decision and before the backup is saved
                     let (image, preserve) = preserve_image(&pack, &image, &backup, kind)?;
                     // P48: the secret guard, the last check of step 5, against the image identity's secret view
@@ -717,12 +732,12 @@ impl Live {
                         allow_secret_change,
                         differing,
                     };
-                    Ok((run, image, (compatibility, preserve, secret_guard)))
+                    Ok((run, image, (compatibility, preserve, secret_guard), values))
                 });
-                and(checked, move |(run, image, reports)| {
+                and(checked, move |(run, image, reports, values)| {
                     save(&self.dir, pack.id, &run, &backup).then(move |saved| {
                         and((pack.approve)(&backup, image), move |approved| {
-                            self.approved(run, saved, approved, reports)
+                            self.approved(run, saved, approved, reports, values)
                         })
                     })
                 })
@@ -738,6 +753,7 @@ impl Live {
         saved: SavedBackup,
         approved: ApprovedImage,
         (compatibility, preserve, secret_guard): (CompatResult, PreserveRecord, SecretGuardRecord),
+        values: OperatorValues,
     ) -> BoxFlow<'a, Report> {
         let Live {
             pack,
@@ -772,6 +788,7 @@ impl Live {
                 preserve: &preserve,
                 secret_guard: &secret_guard,
                 generated: &generated,
+                operator_values: &values,
             },
         );
         store_files(files).then(move |stored_payload| {
@@ -798,6 +815,7 @@ impl Live {
                 approved,
                 (blocks, expected, generated),
                 (compatibility, preserve, secret_guard, stored_payload),
+                values,
             )
         })
     }
@@ -818,12 +836,14 @@ impl Live {
             SecretGuardRecord,
             StoredPayload,
         ),
+        values: OperatorValues,
     ) -> BoxFlow<'a, Report> {
         let digest = saved.sha256().to_string();
+        let operator_values = crate::operator::used(&values);
         let (id, id2) = (identity.clone(), identity.clone());
         drift_check(pack, identity.clone(), receive)
             .then(move |()| open(receive))
-            .then(move |()| write_session(pack, id, approved, digest))
+            .then(move |()| write_session(pack, id, approved, digest, &values))
             .then(move |()| {
                 reconnect(
                     options.reconnect_attempts,
@@ -854,6 +874,7 @@ impl Live {
                             preserve,
                             secret_guard,
                             stored_payload,
+                            operator_values,
                         })))
                     })
                 })

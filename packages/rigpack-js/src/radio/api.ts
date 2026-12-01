@@ -100,6 +100,16 @@ export interface WriteOptions {
    */
   allowSecretChange?: boolean;
   /**
+   * The operator values of this write only (P52): a record of slot key to a safe non-negative integer or a decimal
+   * string, for a product that declares slots for the image's identity (the dry run lists them in `operator_values`
+   * with the supplied values). They are checked before anything is opened: a missing required value rejects with the
+   * driver error `operator-value-missing`, a value that is not a decimal unsigned integer or lies outside the declared
+   * range with `operator-value-invalid`, a key the identity does not declare with `operator-value-unknown` (exit code
+   * 2). A value is filled into the declared field of a frame the product's write set already admits; it is never a
+   * permission. Nothing is stored or remembered for a later write.
+   */
+  operatorValues?: Record<string, number | string>;
+  /**
    * There is no option for model compatibility (P45): the product declares, at compile time, which pairs of an image
    * model and a radio model a write accepts (write as is, or convert by a declared rule). The dry run lists them in
    * `compatibility`, and a written result names the outcome there. An undeclared pair ends with `model-mismatch`.
@@ -123,7 +133,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string>; hostName?: string; adapterAddress?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -236,6 +246,8 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           allowUnverified: options.allowUnverified === true,
           clone: options.clone === true,
           allowSecretChange: options.allowSecretChange === true,
+          // the operator values of this write only: a record passed as given; the core checks it against the slots
+          ...(options.operatorValues !== undefined && options.operatorValues !== null ? { operatorValues: options.operatorValues } : {}),
           // the host values are values only; the core refuses one that does not fit
           ...(typeof options.hostName === 'string' ? { hostName: options.hostName } : {}),
           ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),

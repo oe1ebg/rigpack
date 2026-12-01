@@ -24,7 +24,7 @@ def test_generation_is_deterministic(files):
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/leave/', 'toypacket/request_write/',
-                                                      'toypacket/padded_write/', 'toypacket/diagnostic/', 'toypacket/record/',
+                                                      'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
                                                       'toypacket/ui_e2e/', 'toypacket/schema/'))
@@ -313,7 +313,7 @@ def test_the_gate_corpus_is_deterministic_and_its_twin_decisions_are_recomputed_
     assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
     entries = {c['twin']['entry'] for c in corpus['cases'] if c['twin']['decision'] == 'admit'}
     assert entries == {'rd_enter', 'rd_ident', 'rd_block', 'rd_entry', 'rd_leave', 'wr_announce', 'wr_block',
-                       'wr_clock'}
+                       'wr_clock', 'wr_stamp'}
     assert all(c['twin']['refinement'] is False for c in corpus['cases'] if c['twin']['decision'] == 'admit')
     denied = {c['twin']['deny'] for c in corpus['cases'] if c['twin'].get('refusal') == 'denied'}
     assert denied == {'dn_enter_other', 'dn_leave_unsafe'}
@@ -335,7 +335,8 @@ def test_the_lcg_and_the_frame_builders_are_stable():
 DRIVER_SCENARIOS = ['disconnect_during_write', 'firmware_mismatch', 'generated_readback_before_overlay',
                     'generated_readback_outside', 'generated_readback_wrong', 'generated_write',
                     'grown_read', 'grown_read_over_max', 'identify',
-                    'maintenance_identity', 'read_back_mismatch', 'readback_outside_range', 'readback_tolerated',
+                    'maintenance_identity', 'operator_value_missing', 'operator_value_out_of_range',
+                    'operator_value_write', 'read_back_mismatch', 'readback_outside_range', 'readback_tolerated',
                     'reconnect_then_read_back', 'success']
 
 
@@ -1133,3 +1134,46 @@ def test_the_leave_files_are_in_the_manifest_and_generation_is_byte_identical(fi
         assert k in manifest and tp.sha(files[k]) == manifest[k]['sha256']
     assert tp.leave_files() == tp.leave_files()
     assert {k: v for k, v in files.items() if k.startswith('toypacket/leave/')} == tp.leave_files()
+
+
+# ---- the operator value scenarios (schema 0.3.27, P52)
+
+def test_the_operator_value_write_sends_the_stamp_frame_after_the_last_stream_block(files):
+    docs = driver_scenario(files, 'operator_value_write')
+    assert [d['driver']['session'] for _, d in docs] == ['backup', 'write', 'read-back']
+    drv = docs[0][1]['driver']
+    assert drv['expect'] == 'ok' and drv['operator_values'] == {'tp_unit_id': '1234'}
+    assert drv['image'] == 'toypacket/operator_value/radio_id_edit.tpimg'
+    sent = [bytes.fromhex(e['send']) for e in docs[1][1]['events'] if 'send' in e]
+    stamp = tp.message(tp.STAMP, tp.NORMAL, 1234)
+    assert sent.count(stamp) == 1
+    assert sent[sent.index(stamp) + 1] == tp.message(tp.LEAVE, tp.NORMAL)
+    assert sent[sent.index(stamp) - 1][3:5] == tp.WRITE.to_bytes(2, 'big')
+    normal, edited = tp.operator_images()
+    assert files['toypacket/operator_value/radio_id_normal.tpimg'] == normal
+    assert files['toypacket/operator_value/radio_id_edit.tpimg'] == edited
+    assert normal[8:16] == b'ID-1.0  ' and normal[4:8] == b'TP1A'
+
+
+def test_the_two_operator_value_refusals_end_before_any_session_opens(files):
+    for name, expect, values in (('operator_value_missing', 'operator-value-missing', {}),
+                                 ('operator_value_out_of_range', 'operator-value-invalid', {'tp_unit_id': '10000'})):
+        docs = driver_scenario(files, name)
+        assert len(docs) == 1
+        doc = docs[0][1]
+        assert doc['events'] == []
+        assert doc['driver']['expect'] == expect and doc['driver']['operator_values'] == values
+        assert doc['driver']['image'] is None and doc['driver']['write_image'] == 'toypacket/operator_value/radio_id_edit.tpimg'
+        assert doc['driver']['corrupt_at'] is None
+
+
+def test_the_stamp_frame_is_admitted_inside_the_declared_range_only(files):
+    corpus = json.loads(files['toypacket/gate/corpus.json'])
+    stamps = {}
+    for case in corpus['cases']:
+        frame = bytes.fromhex(case['frame'])
+        if case['class'] == 'boundary' and len(frame) == 12 and frame[3:5] == tp.STAMP.to_bytes(2, 'big'):
+            unit = int.from_bytes(frame[7:9], 'big')
+            if case['config'] == 'write_narrow':
+                stamps[unit] = case['twin']['decision']
+    assert stamps == {0: 'refuse', 1: 'admit', 1234: 'admit', 9999: 'admit', 10000: 'refuse', 65535: 'refuse'}

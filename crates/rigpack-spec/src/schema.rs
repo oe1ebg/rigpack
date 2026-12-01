@@ -584,6 +584,7 @@ mod tests {
             "preserve": {"kind": null, "sets": [], "kind_parts": null},
             "secret_views": [{"key": "k", "ranges": [{"offset": 0, "size": 2}]}],
             "allow_secret_change": false,
+            "operator_values": [{"key": "u", "type": "uint", "min": 1, "max": 9, "required": true, "default": null, "step": "s", "rule": "r", "field": "f", "value": null}],
             "plan_token": "abc",
             "token_valid_seconds": 300,
             "file_sha256": "1".repeat(64),

@@ -501,6 +501,19 @@ pub enum DriverError {
     /// (schema 0.3.17, P31). Nothing was opened, also in a dry run.
     #[error("restore-not-declared: {0}")]
     RestoreNotDeclared(String),
+    /// The operator values of a write do not fit the slots the pack declares for the identity (schema 0.3.27, P52):
+    /// `operator-value-missing` (a required value is not supplied), `operator-value-invalid` (not a decimal unsigned
+    /// integer, or outside the declared range) or `operator-value-unknown` (a key the identity does not declare).
+    /// Nothing was opened.
+    #[error("{code}: {message}")]
+    OperatorValue {
+        /// The stable code.
+        code: &'static str,
+        /// The slot key (or the unknown key).
+        key: String,
+        /// What is wrong, naming the slot, its type and its range.
+        message: String,
+    },
     /// A diagnostic region, a record id or a sub-selector that the pack does not declare, or a pack without that read
     /// (schema 0.3.20, P40 and P46). Nothing was opened.
     #[error("read-not-declared: {0}")]
@@ -694,6 +707,7 @@ impl DriverError {
             DriverError::BackupNotRadioRead { .. } => "backup-not-radio-read",
             DriverError::RestoreNotDeclared(_) => "restore-not-declared",
             DriverError::ReadNotDeclared(_) => "read-not-declared",
+            DriverError::OperatorValue { code, .. } => code,
             DriverError::FileChangeRefused { .. } => "file-change-refused",
             DriverError::ExportDirMissing { .. } => "export-dir-missing",
             DriverError::ExportExistsDifferent { .. } => "export-exists-different",

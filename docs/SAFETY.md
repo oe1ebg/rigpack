@@ -521,6 +521,33 @@ The MCP server is `--read-only` by default. A write tool refuses before any fram
 
 Offline analysis of a capture (`capture decode` and `capture import`) is not a radio session. It reads a file, drives the pack's read machine on the captured answers only to learn which frames it plans, and compares those frames with the captured ones. It opens no port, uses no transport, creates no gated frame or gated vendor request, and sends nothing, so it does not count as a second session loop: every radio session still runs on the one session core of `rigpack_io::run_session`. A unit test reads the source of the import module and fails if it names a transport type or trait, a gated frame or vendor request constructor, the gate check or `run_session`.
 
+## Operator values (schema 0.3.27, capability P52)
+
+A pack may declare **operator value slots**: a value the operator supplies for one write (an unsigned integer in a
+declared range), and the field of a frame that a named `write_set` rule already admits. The mechanism is a refusal and a
+filling inside an admitted frame, never a permission:
+
+- The loader (not the gate) proves that a slot never widens its rule: the rule's match layout holds the field, the rule
+  does not pin the field with `equals`, the slot's range fits the field width and lies inside every range the rule puts on
+  the field, and the slot's models are targets of the rule. No gate source and no gate rule changes.
+- The driver checks the supplied values against the slots of the image's identity after the image-only checks and before
+  the dry run returns or any line opens: `operator-value-missing`, `operator-value-invalid` (not a decimal unsigned
+  integer, or outside the range) and `operator-value-unknown` (exit code 2). After the model decision it checks them again
+  against the identity the write session runs under, before the backup is saved and before any write-path frame.
+- The pack's write machine fills the checked value into the declared field and recomputes the frame's declared checksum.
+  The filled frame passes the unchanged write-path gate like any other; a value outside the rule's range is refused by the
+  gate as before.
+- Operator values never enter a gate rule, an allowlist, a write set, an opt-in, the image policy or the approved image:
+  the approved image, the stored payload and the read-back compare are the same with and without them.
+- Nothing is remembered. There is no counter, no next value and no default taken from an earlier run, and no file,
+  environment variable, configuration or MCP session state supplies a value. Every write takes its values only from that
+  write's explicit option (CLI `--operator-value KEY=VALUE`, MCP write-plan `operator_values`, Python `operator_values`,
+  wasm/JS `operatorValues`). A counter across radios is the product's job, not the kit's.
+- A restore takes no values: its write step runs the same check with none, so an identity with a required slot is refused
+  with `operator-value-missing` before any line opens.
+- The dry-run plan lists every slot of the identity with the supplied value or null; the written report lists the values
+  used, and the stored plan records them.
+
 ## Live sessions
 
 Log every session against a real radio here: date, radio, what was sent, outcome. rigpack itself has no live session yet.

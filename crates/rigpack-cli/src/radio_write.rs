@@ -30,6 +30,8 @@ fn write_run(
     let file = v.one("file").unwrap_or_default();
     let image = read(call, file).ok_or(FAILED)?;
     let entry = pick(call, radios, v.one("radio"), Some(&image))?;
+    // the operator values of this run (schema 0.3.27, P52): only the explicit option, checked before anything is opened
+    let operator_values = operator_values(call, v.many("operator-value"))?;
     let (live, dir) = (v.flag("live"), v.one("backup-dir"));
     if dir.is_some() && !live {
         line(
@@ -92,6 +94,7 @@ fn write_run(
         allow_unverified: v.flag("allow-unverified"),
         clone: v.flag("clone"),
         allow_secret_change: v.flag("allow-secret-change"),
+        operator_values,
         sources: Some(sources),
         ..DriverOptions::default()
     };
@@ -113,6 +116,32 @@ fn write_run(
         print_report(call, &report, &folder);
     }
     Ok(if saved { OK } else { FAILED })
+}
+
+/// The operator values of the `--operator-value KEY=VALUE` options: an entry without `=` or with an empty key, and a key
+/// given twice, are refused before anything is opened. The value is checked by the driver against the slots.
+fn operator_values(
+    call: &mut Call,
+    entries: &[String],
+) -> Result<std::collections::BTreeMap<String, String>, u8> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in entries {
+        let Some((key, value)) = e.split_once('=').filter(|(k, _)| !k.is_empty()) else {
+            line(
+                call.err,
+                &format!("refused: --operator-value {e:?} is not KEY=VALUE"),
+            );
+            return Err(REFUSED);
+        };
+        if out.insert(key.to_string(), value.to_string()).is_some() {
+            line(
+                call.err,
+                &format!("refused: --operator-value {key:?} is given twice"),
+            );
+            return Err(REFUSED);
+        }
+    }
+    Ok(out)
 }
 
 /// The bytes of hex digits (an optional `:` or `-` between bytes is ignored), or why the text is not hex.
@@ -166,6 +195,23 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
             );
             print_preserve_plan(call, &p.preserve);
+            for s in &p.operator_values {
+                line(
+                    call.out,
+                    &format!(
+                        "  operator value {}: {} {}..={}, {}, field {} of the step {} (rule {}); supplied: {}",
+                        s.key,
+                        s.kind,
+                        s.min,
+                        s.max,
+                        if s.required { "required" } else { "optional" },
+                        s.field,
+                        s.step,
+                        s.rule,
+                        s.supplied.map_or("none".to_string(), |v| v.to_string())
+                    ),
+                );
+            }
             for v in &p.secret_views {
                 let ranges: Vec<String> = v
                     .ranges
@@ -250,6 +296,12 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
             );
             print_preserve(call, &w.preserve);
             print_stored(call, &w.stored_payload);
+            for u in &w.operator_values {
+                line(
+                    call.out,
+                    &format!("  operator value {}: {}", u.key, u.value),
+                );
+            }
             // P48: the views whose secret bytes differed (never a byte value)
             for d in &w.secret_guard.differing {
                 line(

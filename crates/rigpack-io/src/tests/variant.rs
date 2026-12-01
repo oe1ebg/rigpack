@@ -34,6 +34,7 @@ fn live(d: &std::path::Path) -> DriverOptions {
         allow_unverified: false,
         clone: false,
         allow_secret_change: false,
+        operator_values: Default::default(),
         sources: None,
     }
 }

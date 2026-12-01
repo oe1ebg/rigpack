@@ -115,6 +115,8 @@ pub struct FakeRadio {
     reads: usize,
     /// Whether the radio takes stream blocks only in the padded request framing (schema 0.3.22, P38).
     padded_writes: bool,
+    /// The unit number of the last stamp frame the radio took (schema 0.3.27, P52).
+    stamp: Option<u16>,
     /// Whether the radio is in its diagnostic mode.
     diag: bool,
     /// The size the radio reports for a region instead of its own.
@@ -203,6 +205,7 @@ impl FakeRadio {
             fixed: None,
             reads: 0,
             padded_writes: false,
+            stamp: None,
             diag: false,
             diag_size: None,
             open_records: false,
@@ -219,6 +222,11 @@ impl FakeRadio {
     pub fn asking_for_password(mut self) -> FakeRadio {
         self.asks_password = true;
         self
+    }
+
+    /// The unit number the radio received in a stamp frame (schema 0.3.27, P52), or `None` when it received none.
+    pub fn stamp(&self) -> Option<u16> {
+        self.stamp
     }
 
     /// The same radio taking every stream block only in the padded request framing (schema 0.3.22, P38): a block
@@ -551,6 +559,10 @@ impl FakeRadio {
                 }
                 None => Self::nak(command),
             },
+            cmd::STAMP if p.len() == 8 && md == mode::NORMAL && word(&p[4..6]) != 0 => {
+                self.stamp = Some(word(&p[4..6]) as u16);
+                ok(&p[4..8])
+            }
             cmd::ANNOUNCE if p.len() == 12 => {
                 let (t, i) = (word(&p[4..8]), word(&p[8..12]));
                 if t == 0 || i == 0 {

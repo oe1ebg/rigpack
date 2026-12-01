@@ -96,7 +96,7 @@ const radioOf = (pack: string): string => {
 };
 
 const imageOf = (pack: string, scenario: string): Uint8Array =>
-  new Uint8Array(readFileSync(path.join(conformanceDir, firstSession(pack, scenario).image ?? '')));
+  new Uint8Array(readFileSync(path.join(conformanceDir, firstSession(pack, scenario).image ?? (firstSession(pack, scenario) as { write_image?: string }).write_image ?? '')));
 
 // the JS API has no rate change and no rate search (as in radio.test.ts), so those scenarios do not apply
 const NO_API = new Set(['rate_change', 'rate_search_found', 'rate_search_none']);
@@ -105,7 +105,9 @@ const GROWN = new Set(['grown_read', 'grown_read_over_max']);
 const WRITES = driverScenarios().filter((c) => c.name !== 'identify' && !NO_API.has(c.name) && !GROWN.has(c.name));
 const READBACK = new Set(['readback-mismatch', 'live-readback-mismatch']);
 const REFUSED = new Set(['gate-refused', 'model-mismatch', 'variant-confirmation-required', 'model-unverified', 'model-unknown', 'model-write-not-allowed', 'model-read-not-allowed', 'firmware-mismatch', 'size-mismatch', 'policy-refused', 'image-size-plan', 'drift-detected', 'model-string-mismatch', 'model-conversion-failed', 'secret-differs']);
-const exitOf = (code: string): number => (READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
+// the operator value refusals (P52) are a missing or wrong value the caller supplies: exit code 2, before anything opens
+const OPERATOR = new Set(['operator-value-missing', 'operator-value-invalid', 'operator-value-unknown']);
+const exitOf = (code: string): number => (OPERATOR.has(code) ? 2 : READBACK.has(code) ? 3 : REFUSED.has(code) ? 4 : 1);
 const pathsOf = (t: FakeTransport): string[] => (t.fake.sent() as Sent[]).map((s) => s.path);
 
 describe('the collected write scenarios', () => {
@@ -137,6 +139,8 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           allowUnverified: (meta as { allow_unverified?: boolean }).allow_unverified === true,
           clone: (meta as { clone?: boolean }).clone === true,
           allowSecretChange: (meta as { allow_secret_change?: boolean }).allow_secret_change === true,
+          // the operator values of this scenario's write only (P52)
+          ...((meta as { operator_values?: Record<string, string> }).operator_values === undefined ? {} : { operatorValues: (meta as { operator_values: Record<string, string> }).operator_values }),
           // the caller's host values: the fixed sources' (the transcripts were recorded with them)
           ...((meta as { generated?: unknown }).generated === undefined ? {} : { hostName: 'fixed-host', adapterAddress: '02005e000001' }),
           backup: { dir },
@@ -161,7 +165,9 @@ describe('a live write over the fake radios, scenario by scenario', () => {
           expect(err.message).toContain(view.region);
           expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
         }
-        expect(t.fake.opens()).toBe(sessions(c.pack, c.name).length);
+        // an operator value refusal comes before any line opens
+        expect(t.fake.opens()).toBe(OPERATOR.has(want) ? 0 : sessions(c.pack, c.name).length);
+        if (OPERATOR.has(want)) expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
         return;
       }
       expect(want === 'ok' || want === 'unchanged', `${c.pack}/${c.name} succeeded but expects ${want}`).toBe(true);
@@ -182,6 +188,13 @@ describe('a live write over the fake radios, scenario by scenario', () => {
         if (secret !== undefined) expect(guard.checked).toBe(true);
         expect(guard.allow_secret_change).toBe((meta as { allow_secret_change?: boolean }).allow_secret_change === true);
         expect(guard.differing).toEqual(secret === undefined ? [] : [{ key: secret.view, offset: secret.offset, size: secret.size, region: secret.region }]);
+      }
+      // P52: the written report lists each slot with the value used; nothing for a scenario without values
+      if (want === 'ok') {
+        const given = (meta as { operator_values?: Record<string, string> }).operator_values ?? {};
+        expect((result as unknown as { operator_values: unknown }).operator_values).toEqual(
+          Object.entries(given).map(([key, value]) => ({ key, value: Number(value) })),
+        );
       }
       // P45: how the model difference was settled; the scenario records the pairs it runs
       const compatibility = (meta as { compatibility?: unknown }).compatibility;

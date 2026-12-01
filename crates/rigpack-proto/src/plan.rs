@@ -483,6 +483,7 @@ pub struct Protocol {
     model_access: crate::model_access::ModelAccessSet,
     compat: crate::compat::CompatSet,
     radio_owned: crate::preserve::RadioOwned,
+    operator_values: crate::operator_value::OperatorSlotSet,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
 }
 
@@ -602,6 +603,7 @@ impl Protocol {
             };
             radio_owned.check(p.image_size)?;
         }
+        let operator_values = crate::operator_value::load(v)?;
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
@@ -631,6 +633,7 @@ impl Protocol {
             model_access,
             compat,
             radio_owned,
+            operator_values,
             device_info,
         })
     }
@@ -710,6 +713,11 @@ impl Protocol {
     /// [`Protocol::from_spec`]; empty when the spec declares none.
     pub fn radio_owned(&self) -> &crate::preserve::RadioOwned {
         &self.radio_owned
+    }
+
+    /// The operator value slots (schema 0.3.27, P52); empty when the spec declares none.
+    pub fn operator_values(&self) -> &crate::operator_value::OperatorSlotSet {
+        &self.operator_values
     }
 
     /// The device-info declaration (schema 0.3.21, P47), when the spec has one.

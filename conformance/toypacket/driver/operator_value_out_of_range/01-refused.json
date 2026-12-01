@@ -1,0 +1,17 @@
+{
+ "description": "The operator value tp_unit_id=10000 is above the declared range 1 to 9999: the driver refuses with operator-value-invalid before any session opens (the transcript has no event). Session 1: refused.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "operator-value-invalid",
+  "image": null,
+  "operator_values": {
+   "tp_unit_id": "10000"
+  },
+  "path": "read",
+  "scenario": "operator_value_out_of_range",
+  "session": "refused",
+  "write_image": "toypacket/operator_value/radio_id_edit.tpimg"
+ },
+ "events": [],
+ "schema_version": "0.1.0"
+}

@@ -138,7 +138,7 @@ def test_read_and_write_have_the_listed_parameters():
     # `model` is not in the specification's list: the shell's read command requires it (see the notes of the change)
     assert [p[0] for p in native_signature(pkg.read)] == ["radio", "model", "port", "out", "backup_dir", "force", "mode"]
     assert [p[0] for p in native_signature(pkg.write)] == [
-        "path", "radio", "port", "live", "backup_dir", "all_blocks", "confirm_variant", "host_name", "adapter_address", "allow_unverified", "clone", "allow_secret_change"
+        "path", "radio", "port", "live", "backup_dir", "all_blocks", "confirm_variant", "host_name", "adapter_address", "allow_unverified", "clone", "allow_secret_change", "operator_values"
     ]
     assert native_signature(pkg.ports) == [("include_all", "KEYWORD_ONLY", False)]
     assert [p[0] for p in native_signature(pkg.identify)] == ["radio", "port"]

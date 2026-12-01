@@ -14,6 +14,10 @@
 //! * A padded write (schema 0.3.22, P38): for the model TP1A with the made-up firmware PD-1.0, `write_machine` is
 //!   [`crate::proto::write_padded`], which sends the stream blocks in the padded request framing. Every other identity
 //!   keeps [`crate::proto::write_image`].
+//! * A stamped write (schema 0.3.27, P52): for the model TP1A with the made-up firmware ID-1.0 the protocol declares the
+//!   operator value `tp_unit_id`; [`DriverPack::operator_slots`] returns it and `write_machine_with` is
+//!   [`crate::proto::write_stamped`], which fills the checked value into the stamp frame after the image. Every other
+//!   identity declares no slot and writes as before.
 //! * The grown identity ([`grown_identity`], ADR 0032) is the identity of an image whose length the header declares
 //!   within the limits of `read_growth`; the growing read machine is [`crate::proto::read_sized`]. The plan identity
 //!   keeps its size rule, so a write of a shortened image is refused.
@@ -31,16 +35,16 @@
 use std::sync::OnceLock;
 
 use rigpack_proto::{
-    ApprovedImage, DriverPack, GeneratedValues, Identity, Machine, ProtoError, Readback,
-    RequestWrite, Session,
+    ApprovedImage, DriverPack, GeneratedValues, Identity, Machine, OperatorSlot, OperatorValues,
+    ProtoError, Readback, RequestWrite, Session,
 };
 use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
     cmd, diagnostic_read, files_export, files_list, identify, protocol, read_image, read_sized,
-    record_read, write_image, write_padded, write_requested, writes_padded, IMAGE_LENGTH, SELECTOR,
-    SYNC, TRANSFER_LENGTH,
+    record_read, write_image, write_padded, write_requested, write_stamped, writes_padded,
+    IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -244,6 +248,24 @@ impl DriverPack for TpGate {
 
     fn request_write(identity: &Identity) -> Option<RequestWrite> {
         protocol().request_write().for_identity(identity)
+    }
+
+    fn operator_slots(identity: &Identity) -> Vec<OperatorSlot> {
+        protocol().operator_values().for_identity(identity)
+    }
+
+    fn write_machine_with(
+        identity: &Identity,
+        image: ApprovedImage,
+        values: &OperatorValues,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        let slot = <Self as DriverPack>::operator_slots(identity)
+            .into_iter()
+            .next();
+        match slot.and_then(|s| values.get(&s.key).map(|v| (s, v))) {
+            Some((slot, value)) => write_stamped(image, slot, value).map(|m| Box::new(m) as _),
+            None => <Self as DriverPack>::write_machine(identity, image),
+        }
     }
 
     fn write_machine(
