@@ -777,7 +777,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 29);
+        assert_eq!(all.len(), 31);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

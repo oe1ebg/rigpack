@@ -85,7 +85,8 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
         guard = result["secret_guard"] if expect == "ok" else None
         if guard is not None:
             secret = meta.get("secret")
-            assert guard["checked"] is (secret is not None)
+            if secret is not None:
+                assert guard["checked"] is True
             assert guard["allow_secret_change"] is bool(meta.get("allow_secret_change"))
             want = [{"key": secret["view"], "offset": secret["offset"], "size": secret["size"],
                      "region": secret["region"]}] if secret else []

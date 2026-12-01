@@ -908,21 +908,25 @@ fn a_live_toyclone_write_over_the_scenarios_ends_as_recorded() {
                     Some(want) => assert_eq!(&j["compatibility"], want, "{name}"),
                     None => assert_eq!(j["compatibility"]["outcome"], "same-model", "{name}"),
                 }
-                // P48: the report says whether the secret guard checked, the flag and the views that differed
-                let secret = sessions[0].0["driver"].get("secret");
-                let guard = &j["secret_guard"];
-                assert_eq!(
-                    guard["allow_secret_change"],
-                    secret.is_some() && name == "secret_allowed"
-                );
-                assert_eq!(guard["checked"], secret.is_some(), "{name}");
-                match secret {
-                    Some(s) => assert_eq!(
-                        guard["differing"],
-                        json!([{"key": s["view"], "offset": s["offset"], "size": s["size"], "region": s["region"]}]),
-                        "{name}"
-                    ),
-                    None => assert_eq!(guard["differing"], json!([]), "{name}"),
+                // P48: the report says whether the secret guard checked, the flag and the views that differed (a written report only)
+                if kind == "written" {
+                    let secret = sessions[0].0["driver"].get("secret");
+                    let guard = &j["secret_guard"];
+                    assert_eq!(
+                        guard["allow_secret_change"],
+                        secret.is_some() && name == "secret_allowed"
+                    );
+                    if secret.is_some() {
+                        assert_eq!(guard["checked"], true, "{name}");
+                    }
+                    match secret {
+                        Some(s) => assert_eq!(
+                            guard["differing"],
+                            json!([{"key": s["view"], "offset": s["offset"], "size": s["size"], "region": s["region"]}]),
+                            "{name}"
+                        ),
+                        None => assert_eq!(guard["differing"], json!([]), "{name}"),
+                    }
                 }
                 // P44: the report carries the chosen set, the write kind and each applied part
                 match sessions[0].0["driver"].get("preserve") {

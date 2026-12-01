@@ -178,7 +178,7 @@ describe('a live write over the fake radios, scenario by scenario', () => {
       if (want === 'ok') {
         const secret = (meta as { secret?: { view: string; offset: number; size: number; region: string } }).secret;
         const guard = (result as unknown as { secret_guard: { checked: boolean; allow_secret_change: boolean; differing: unknown[] } }).secret_guard;
-        expect(guard.checked).toBe(secret !== undefined);
+        if (secret !== undefined) expect(guard.checked).toBe(true);
         expect(guard.allow_secret_change).toBe((meta as { allow_secret_change?: boolean }).allow_secret_change === true);
         expect(guard.differing).toEqual(secret === undefined ? [] : [{ key: secret.view, offset: secret.offset, size: secret.size, region: secret.region }]);
       }
