@@ -44,6 +44,7 @@ fn live(dir: &Path) -> DriverOptions {
         // the tests of a full write; `partial` is the same without the marker
         all_blocks: true,
         allow_unverified: false,
+        clone: false,
         sources: None,
     }
 }

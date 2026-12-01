@@ -98,6 +98,8 @@ pub struct FakeRadio {
     idents: usize,
     change: Option<(usize, usize, u8)>,
     corrupt: Option<usize>,
+    /// After a write, the radio holds exactly these bytes (a radio that did not take the merged image).
+    hold_after_write: Option<Vec<u8>>,
     volatile: bool,
     line: Option<Line>,
     heard: Option<u32>,
@@ -178,6 +180,7 @@ impl FakeRadio {
             idents: 0,
             change: None,
             corrupt: None,
+            hold_after_write: None,
             volatile: false,
             line: None,
             heard: None,
@@ -494,6 +497,12 @@ impl FakeRadio {
         self
     }
 
+    /// After a write, the radio holds exactly `image`: the read-back then differs from the merged image (P44).
+    pub fn hold_after_write(mut self, image: Vec<u8>) -> FakeRadio {
+        self.hold_after_write = Some(image);
+        self
+    }
+
     /// After a write, the first byte of the first volatile range of the image's layout changes.
     pub fn alter_volatile_after_write(mut self) -> FakeRadio {
         self.volatile = true;
@@ -797,6 +806,9 @@ impl FakeRadio {
         }
         if let Some(at) = self.corrupt {
             self.image[at] ^= 0xff;
+        }
+        if let Some(held) = &self.hold_after_write {
+            self.image.clone_from(held);
         }
         if let Some(at) = self.volatile_offset().filter(|_| self.volatile) {
             self.image[at] = self.image[at].wrapping_add(1);

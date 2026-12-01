@@ -44,6 +44,7 @@ mod opt {
     pub const ALL_BLOCKS: &str = "--all-blocks";
     pub const CONFIRM_VARIANT: &str = "--confirm-variant";
     pub const ALLOW_UNVERIFIED: &str = "--allow-unverified";
+    pub const CLONE: &str = "--clone";
     pub const HOST_NAME: &str = "--host-name";
     pub const ADAPTER_ADDRESS: &str = "--adapter-address";
     pub const SET: &str = "--set";
@@ -340,6 +341,8 @@ pub struct WriteArgs<'a> {
     pub confirm_variant: bool,
     /// The per-write permission to write a model that is listed but not verified (`--allow-unverified`).
     pub allow_unverified: bool,
+    /// The explicit write kind `clone` of this write (`--clone`, P44).
+    pub clone: bool,
     /// The host name a live write lays into the image where the pack declares one (a value only).
     pub host_name: Option<&'a str>,
     /// The adapter address as hex digits, for a pack that declares one (a value only).
@@ -373,6 +376,9 @@ pub fn write_with<'py>(
     }
     if a.allow_unverified {
         tail.push(opt::ALLOW_UNVERIFIED.into());
+    }
+    if a.clone {
+        tail.push(opt::CLONE.into());
     }
     // the host values: values only, they select nothing; the driver refuses one that does not fit
     if let Some(h) = a.host_name {
@@ -665,7 +671,7 @@ pub fn device_info<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false))]
 #[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
@@ -679,6 +685,7 @@ pub fn write<'py>(
     host_name: Option<&str>,
     adapter_address: Option<&str>,
     allow_unverified: bool,
+    clone: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let args = WriteArgs {
@@ -690,6 +697,7 @@ pub fn write<'py>(
             all_blocks,
             confirm_variant,
             allow_unverified,
+            clone,
             host_name,
             adapter_address,
         };

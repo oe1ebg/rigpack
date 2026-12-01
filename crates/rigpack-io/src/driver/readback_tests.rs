@@ -211,6 +211,7 @@ fn options(dir: &Path, live: bool) -> DriverOptions {
         all_blocks: false,
         sources: None,
         allow_unverified: false,
+        clone: false,
     }
 }
 

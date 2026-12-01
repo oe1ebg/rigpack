@@ -90,6 +90,7 @@ fn write_run(
         backup_dir: folder.as_ref().ok().cloned(),
         all_blocks: v.flag("all-blocks"),
         allow_unverified: v.flag("allow-unverified"),
+        clone: v.flag("clone"),
         sources: Some(sources),
         ..DriverOptions::default()
     };
@@ -163,6 +164,7 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                     p.allow_unverified
                 ),
             );
+            print_preserve_plan(call, &p.preserve);
             // the default folder is created by a live write, so it is not a missing precondition
             if !p.variants.is_empty() {
                 let list: Vec<String> = p
@@ -229,6 +231,7 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                     w.compatibility.radio_model
                 ),
             );
+            print_preserve(call, &w.preserve);
             // P32: every declared mask and commit-rewritten range of the pack, with its count (0 included)
             for t in &w.readback_tolerance {
                 line(
@@ -258,12 +261,108 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 );
             }
         }
-        Report::Unchanged(u) => line(
+        Report::Unchanged(u) => {
+            line(
+                call.out,
+                &format!(
+                    "unchanged: the radio holds this image already; backup {}",
+                    u.backup.display()
+                ),
+            );
+            print_preserve(call, &u.preserve);
+        }
+    }
+}
+
+/// P44: the radio-owned parts a dry run lists: the write kind, the declared sets with their markers and the parts of
+/// the kind.
+fn print_preserve_plan(call: &mut Call, p: &rigpack_proto::PlannedPreserve) {
+    if p.sets.is_empty() && p.kind_parts.is_none() {
+        return;
+    }
+    line(
+        call.out,
+        &format!(
+            "  radio-owned parts: write kind {}",
+            p.kind.map_or("none", rigpack_proto::WriteKind::name)
+        ),
+    );
+    for s in &p.sets {
+        let markers: Vec<String> = s
+            .markers
+            .iter()
+            .map(|m| {
+                let hex: String = m.value.iter().map(|b| format!("{b:02x}")).collect();
+                format!("{} {} = {hex}", m.source.name(), m.field)
+            })
+            .collect();
+        let markers = if markers.is_empty() {
+            "default set".to_string()
+        } else {
+            markers.join(", ")
+        };
+        line(
             call.out,
             &format!(
-                "unchanged: the radio holds this image already; backup {}",
-                u.backup.display()
+                "    set {}: {markers}; {} ranges, {} merges",
+                s.id,
+                s.ranges.len(),
+                s.merges.len()
             ),
+        );
+    }
+    if let Some(k) = &p.kind_parts {
+        for r in &k.ranges {
+            line(
+                call.out,
+                &format!(
+                    "    {} range {} (start {}, length {})",
+                    p.kind.map_or("kind", rigpack_proto::WriteKind::name),
+                    r.id,
+                    r.start,
+                    r.length
+                ),
+            );
+        }
+        for m in &k.merges {
+            line(
+                call.out,
+                &format!(
+                    "    {} merge {} (start {}, length {})",
+                    p.kind.map_or("kind", rigpack_proto::WriteKind::name),
+                    m.id,
+                    m.start,
+                    m.length
+                ),
+            );
+        }
+    }
+}
+
+/// P44: the chosen set and each applied part of a written or unchanged result.
+pub(crate) fn print_preserve(call: &mut Call, p: &rigpack_proto::PreserveRecord) {
+    if p.set.is_none() && p.kind.is_none() && p.parts.is_empty() {
+        return;
+    }
+    line(
+        call.out,
+        &format!(
+            "  radio-owned parts: set {}, write kind {}",
+            p.set.as_deref().unwrap_or("none"),
+            p.kind.map_or("none", rigpack_proto::WriteKind::name)
         ),
+    );
+    for a in &p.parts {
+        line(
+            call.out,
+            &format!(
+                "    {} {} (start {}, length {}): {} bytes changed",
+                a.kind.name(),
+                a.id,
+                a.start,
+                a.length,
+                a.changed
+            ),
+        );
     }
 }

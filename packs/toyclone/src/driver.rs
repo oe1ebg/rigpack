@@ -30,6 +30,10 @@
 //!   `TC1A` (write as is) and `TC1F` to `TC1A` (convert by the rule `image_scaled`, `offset_scale` 1), all in layout a,
 //!   with the model code of the image header as the one model-string position. The pack hands the set to the driver
 //!   ([`DriverPack::compat`]) and runs the named rule over the radio's backup ([`DriverPack::convert_image`]).
+//! * One declared radio-owned set and the parts of the write kind `clone` (schema 0.3.26, capability P44): a radio
+//!   whose backup carries the made-up build number 1337 owns the reserved trailer bytes and parts of the first channel
+//!   record, and a clone write also takes the spare bytes and two nibbles of the second channel record. The pack hands
+//!   the declaration to the driver ([`DriverPack::radio_owned`]).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -38,7 +42,7 @@ use rigpack_codec::{ConvertBase, Kit};
 
 use rigpack_proto::{
     ApprovedImage, Choice, CompatSet, DriverPack, Identity, LiveSetOptions, Machine, ProtoError,
-    Readback, Restore, SequenceKind, Session, VariantSet,
+    RadioOwned, Readback, Restore, SequenceKind, Session, VariantSet,
 };
 use rigpack_spec::Region;
 
@@ -205,6 +209,10 @@ impl DriverPack for TcGate {
 
     fn compat() -> CompatSet {
         protocol().compat().clone()
+    }
+
+    fn radio_owned() -> RadioOwned {
+        protocol().radio_owned().clone()
     }
 
     fn convert_image(

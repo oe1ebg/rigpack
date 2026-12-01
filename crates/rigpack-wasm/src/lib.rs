@@ -530,6 +530,15 @@ fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, bool, 
     )
 }
 
+/// The explicit write kind `clone` of a write (P44): only the boolean `true` of the option `clone` asks for it.
+fn clone_option(options: &JsValue) -> bool {
+    options.is_object()
+        && Reflect::get(options, &JsValue::from_str("clone"))
+            .unwrap_or(JsValue::UNDEFINED)
+            .as_bool()
+            == Some(true)
+}
+
 /// The caller's host values of a write.
 #[derive(Default)]
 struct Hosts {
@@ -601,7 +610,7 @@ fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
     rigpack_io::sources::system(hosts.name, hosts.adapter)
 }
 
-/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified}`; only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
+/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified, clone}`; only the boolean `true` of `clone` writes as a clone (P44: the pack's radio-owned parts of that write kind are taken from the radio's backup as well; a pack without them refuses it, also in a dry run); only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
 /// The image is the core's input file; no argument is bytes to send, a pack or a rule.
 #[wasm_bindgen]
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
@@ -616,6 +625,7 @@ pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsV
             all_blocks,
             confirm_variant,
             allow_unverified,
+            clone_option(&options),
             Some(sources(live, hosts)),
         ))?,
     })

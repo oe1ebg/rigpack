@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
     ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
-    ProtoError, RateSearch, ReadMode, TransportSettings, VendorRequest,
+    PreserveRecord, ProtoError, RateSearch, ReadMode, TransportSettings, VendorRequest, WriteKind,
 };
 use serde_json::Value;
 
@@ -22,8 +22,9 @@ use super::rules::{
     backup_files, block_plan_of, check_access, check_backup, check_compat, check_id, check_keys,
     check_link_opt_in, check_minimum, check_model, check_size, check_write_allowance, compare_live,
     compat_image, declared_rates, drift_of, gate_requests, identity_of, image_of, live_record,
-    live_sessions, missing, missing_access, overlay, packet_size, plan, plan_drift, protocol_of,
-    read_rule, saved_backup, values_of, BackupFiles, ReadRule, SavedBackup, DRIFT_CHECK,
+    live_sessions, missing, missing_access, overlay, packet_size, plan, plan_drift, preserve_image,
+    protocol_of, read_rule, saved_backup, values_of, write_kind, BackupFiles, ReadRule,
+    SavedBackup, DRIFT_CHECK,
 };
 use super::served::{ServedCheck, Serving};
 use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
@@ -503,9 +504,11 @@ pub(crate) fn write_variant<'a>(
         check_minimum((pack.minimum)(), &identity.firmware, true)?;
         // P43: a forbidden write allowance of the image's model is refused before any line opens, flag or not
         check_write_allowance(&pack, &identity.model)?;
-        Ok(identity)
+        // P44: the clone write kind needs the pack's clone entry, before any line opens and in a dry run too
+        let kind = write_kind(&pack, options.clone)?;
+        Ok((identity, kind))
     });
-    and(checked, move |identity| {
+    and(checked, move |(identity, kind)| {
         usable_dir(options.backup_dir.clone()).then(move |dir| {
             let model_status = (pack.model_access)(&identity.model).status;
             let missing = missing_access(
@@ -528,6 +531,7 @@ pub(crate) fn write_variant<'a>(
                             variants: (pack.variants)().variants_of(&planned.identity.model),
                             variant_confirmed,
                             compatibility: (pack.compat)().planned_for(&planned.identity.model),
+                            preserve: (pack.radio_owned)().planned(kind),
                             model_status,
                             allow_unverified: options.allow_unverified,
                             sessions: plan_drift(
@@ -562,6 +566,7 @@ pub(crate) fn write_variant<'a>(
                                 receive,
                                 decls,
                                 before,
+                                kind,
                             };
                             live.write(identity, image)
                         })
@@ -586,18 +591,22 @@ struct Live {
     decls: GeneratedValues,
     /// The image before the overlay: the counts of the write report compare against it.
     before: Vec<u8>,
+    /// The write kind of the run (P44): `clone` with the run's explicit option.
+    kind: Option<WriteKind>,
 }
 
 impl Live {
     /// Steps 4 to 7: the backup read, checked, saved, and the image approved. After the identity checks of step 5 (with
     /// the model decision of P45) the model access of P43 decides on the radio's model and the image's, with this
     /// write's explicit flag; then a write-as-is pair takes the radio's model string and a convert pair runs its rule
-    /// over the backup. All of it comes before the backup is saved, before the drift check and before any write-path
-    /// gate or the write factory. The image that comes out is the one the policy approves.
+    /// over the backup; then the pack's radio-owned parts are laid in from the backup (P44). All of it comes before the
+    /// backup is saved, before the drift check and before any write-path gate or the write factory. The image that
+    /// comes out is the one the policy approves and the read-back compares against.
     fn write<'a>(self, identity: Identity, image: Vec<u8>) -> BoxFlow<'a, Report> {
         let pack = self.pack;
         let confirmed = self.variant_confirmed;
         let flag = self.options.allow_unverified;
+        let kind = self.kind;
         let id = identity.clone();
         open(self.receive)
             .then(move |()| full_read(pack, pack.read, id, "backup"))
@@ -615,12 +624,16 @@ impl Live {
                     [&radio.model, &identity.model]
                         .into_iter()
                         .try_for_each(|m| check_access(&pack, m, AccessPath::Write, flag))?;
-                    compat_image(&pack, &decision, &identity, radio, image, &backup)
+                    let (run, image, compatibility) =
+                        compat_image(&pack, &decision, &identity, radio, image, &backup)?;
+                    // P44: the radio-owned parts, after the model decision and before the backup is saved
+                    let (image, preserve) = preserve_image(&pack, &image, &backup, kind)?;
+                    Ok((run, image, (compatibility, preserve)))
                 });
-                and(checked, move |(run, image, compatibility)| {
+                and(checked, move |(run, image, reports)| {
                     save(&self.dir, pack.id, &run, &backup).then(move |saved| {
                         and((pack.approve)(&backup, image), move |approved| {
-                            self.approved(run, saved, approved, compatibility)
+                            self.approved(run, saved, approved, reports)
                         })
                     })
                 })
@@ -633,7 +646,7 @@ impl Live {
         identity: Identity,
         saved: SavedBackup,
         approved: ApprovedImage,
-        compatibility: CompatResult,
+        (compatibility, preserve): (CompatResult, PreserveRecord),
     ) -> BoxFlow<'a, Report> {
         let Live {
             pack,
@@ -659,6 +672,7 @@ impl Live {
                 sidecar,
                 sha256,
                 compatibility,
+                preserve,
             })));
         }
         let expected = approved.image().to_vec();
@@ -695,6 +709,7 @@ impl Live {
                             readback_tolerance,
                             generated,
                             compatibility,
+                            preserve,
                         })))
                     })
                 })

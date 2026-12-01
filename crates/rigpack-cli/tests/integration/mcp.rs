@@ -1833,3 +1833,37 @@ fn a_plan_lists_the_declared_pairs_and_the_tokens_of_the_compat_scenarios_write_
         assert_eq!(writes > 0, convert, "{name}");
     }
 }
+
+#[test]
+fn a_plan_lists_the_declared_radio_owned_parts_and_the_tokens_of_the_preserve_scenarios_write_them()
+{
+    for name in ["preserve_merge", "preserve_clone"] {
+        let backup = Dir::new(&format!("mcp-preserve-{name}"));
+        std::fs::create_dir(backup.0.join("bk")).unwrap();
+        let b = backup.path("bk");
+        let rig = unverified_rig(name);
+        let image = image_of("toyclone", name);
+        let clone = name == "preserve_clone";
+        let want = scenario("toyclone", name)[0].0["driver"]["preserve"].clone();
+        let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+            let mut args = json!({"file": image, "port": "/dev/fake"});
+            if clone {
+                args["clone"] = json!(true);
+            }
+            let plan = c.ok("radio_write_plan", args);
+            assert_result(MCP_SCHEMA, Some("radio_write_plan"), &plan, "plan");
+            assert_eq!(plan["preserve"]["sets"][0]["id"], "marked");
+            assert_eq!(
+                plan["preserve"]["kind"],
+                if clone { json!("clone") } else { json!(null) }
+            );
+            assert_eq!(plan["preserve"]["kind_parts"].is_object(), clone);
+            let token = plan["plan_token"].as_str().unwrap().to_owned();
+            let done = c.ok("radio_write", json!({"token": token}));
+            assert_result(MCP_SCHEMA, Some("radio_write"), &done, "write");
+            assert_eq!(done["kind"], "written");
+            assert_eq!(done["preserve"], want);
+        });
+        assert_eq!(e.code, 0, "{}", e.err);
+    }
+}

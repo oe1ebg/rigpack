@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::write_policy::{
-    decide_compat, decide_model_access, AccessPath, CompatDecision, CompatRefusal, ModelTexts,
+    build_preserved, decide_compat, decide_model_access, AccessPath, CompatDecision, CompatRefusal,
+    ModelTexts,
 };
 use rigpack_proto::{
     standing, BlockPlan, CompatResult, CompatSet, DriftCheck, GatePath, GeneratedValues, Identity,
     ItemResult, LiveSetOptions, Machine, Outcome, ProtoError, Protocol, ReadGrowth, ReadMode,
     Snapshot, SourceError, Span, Standing, VariantSet, VendorRequest,
 };
+use rigpack_proto::{PreserveRecord, WriteKind};
 use rigpack_spec::{ModelStatus, Region};
 use serde_json::{json, Value};
 
@@ -332,6 +334,7 @@ pub(crate) fn plan(
         model_status: rigpack_spec::ModelStatus::Unknown,
         allow_unverified: false,
         compatibility: Vec::new(),
+        preserve: rigpack_proto::PlannedPreserve::default(),
     }
 }
 
@@ -579,6 +582,33 @@ pub(crate) fn compat_image(
             }
         }
     }
+}
+
+/// The write kind of a run (P44): `clone` with the run's explicit `clone` option, which the pack's radio-owned
+/// declaration must have an entry for (`clone-not-declared` otherwise, before any line opens); none without it.
+pub(crate) fn write_kind(pack: &PackFns, clone: bool) -> Result<Option<WriteKind>, DriverError> {
+    let kind = clone.then_some(WriteKind::Clone);
+    match kind.filter(|k| (pack.radio_owned)().kind(*k).is_none()) {
+        Some(k) => Err(DriverError::CloneNotDeclared { kind: k.name() }),
+        None => Ok(kind),
+    }
+}
+
+/// The image a write sends with the pack's radio-owned parts laid in from `backup` (P44,
+/// [`rigpack_proto::write_policy::preserve::build`]), and the record of what was laid in. A part or marker that does
+/// not fit is `preserve-refused`, naming it.
+pub(crate) fn preserve_image(
+    pack: &PackFns,
+    image: &[u8],
+    backup: &[u8],
+    kind: Option<WriteKind>,
+) -> Result<(Vec<u8>, PreserveRecord), DriverError> {
+    build_preserved(image, backup, &(pack.radio_owned)(), kind).map_err(|r| {
+        DriverError::PreserveRefused {
+            item: r.item(),
+            message: r.to_string(),
+        }
+    })
 }
 
 /// A firmware against the pack's declared `minimum`: a known firmware below it is `firmware-below-minimum`; a firmware

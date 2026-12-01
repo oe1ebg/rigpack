@@ -1511,6 +1511,37 @@ pack builds it from `Spec::model_status` and `Protocol::model_access()`, so a pa
 by default. A model that is unverified is written only with the operator's explicit flag for that write; an unknown
 model and a model whose allowance is false are refused with or without it.
 
+### Radio-owned parts (schema 0.3.26, P44)
+
+A pack's `protocol.json` may declare the parts of an image that the radio owns, with the optional top-level
+`radio_owned` object (needs `schema_version` 0.3.26 or above):
+
+```json
+"radio_owned": {
+  "sets": [
+    {"id": "marked",
+     "markers": [{"source": "radio", "field": "xx.header.build", "value": "3905"}],
+     "ranges": [{"id": "reserved", "start": 1698, "length": 8}],
+     "merges": [{"id": "first_channel", "start": 98, "length": 2, "mask": "ff0f"}]}
+  ],
+  "write_kinds": [
+    {"kind": "clone", "ranges": [{"id": "spare", "start": 1706, "length": 16}], "merges": []}
+  ]
+}
+```
+
+A write takes the first set whose markers all hold; a marker reads the raw bytes of a spec field from the image
+(`"source": "image"`) or from the radio's backup (`"source": "radio"`). A whole range takes the backup's bytes; a merge
+takes only the bits of `mask` (hex, exactly `length` bytes). A set without markers is the default and must be the last
+set; without a match nothing is laid in from the sets. The entry of the write kind `clone` adds its parts when the
+operator names the kind for that run. The loader refuses the dictionary, and names the set, part, marker or kind, when the
+schema version is below 0.3.26, a part has length 0 or leaves the image of the block plan, two parts of one set or of one
+kind entry overlap, a mask has not exactly the merge's length or is all zero, a marker names an undeclared field, a field
+whose record is not placed by exactly one region of the spec, or a value that is not the field's size, a write kind is
+unknown or declared twice, an id is used twice, or a set without markers is not the last. A `DriverPack` returns the
+declaration from `radio_owned()` (default: empty). The merge only moves bytes toward the radio's backup; the unchanged
+image policy still decides what a write may change.
+
 ### Model compatibility (schema 0.3.25, P45)
 
 A pack's `protocol.json` may declare which model differences a write accepts, with the optional top-level

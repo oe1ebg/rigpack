@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/machine_results.schema.json",
   "title": "The JSON forms of the driver results",
-  "x-schema-version": "0.1.13",
+  "x-schema-version": "0.1.14",
   "description": "What the radio-neutral driver returns (SPEC R10, ADR 0014, ADR 0017): the write report, the read result, the identify result (ADR 0023), the live get, set and plan, and the driver error. A result carries a `kind`. The image bytes of a read are not in the JSON. Every path is a string. Schema 0.1.9 (ADR 0033, P40 and P46): the diagnostic-read result (kind diagnostic) and the record-read result (kind record), and the driver error code read-not-declared. Schema 0.1.10 (ADR 0033, P42): the file list result (kind files) and the file export result (kind file-export), and the driver error codes file-change-refused, export-dir-missing, export-exists-different and file-name-unsafe. Schema 0.1.11 (ADR 0033, P39 and P5): the driver error code interrupted and the optional driver error member leave, the outcome of the leave frame that the driver sent once after a session that had entered the radio's mode ended in an error, an interrupt or a disconnect.",
   "oneOf": [
     {
@@ -146,7 +146,8 @@
         "variant_confirmed",
         "model_status",
         "allow_unverified",
-        "compatibility"
+        "compatibility",
+        "preserve"
       ],
       "properties": {
         "kind": {
@@ -246,6 +247,9 @@
               }
             }
           }
+        },
+        "preserve": {
+          "$ref": "#/$defs/preserve_plan"
         }
       }
     },
@@ -295,7 +299,8 @@
         "blocks_written",
         "readback_tolerance",
         "generated",
-        "compatibility"
+        "compatibility",
+        "preserve"
       ],
       "properties": {
         "kind": {
@@ -404,6 +409,9 @@
               }
             }
           }
+        },
+        "preserve": {
+          "$ref": "#/$defs/preserve_result"
         }
       }
     },
@@ -416,7 +424,8 @@
         "backup",
         "sidecar",
         "sha256",
-        "compatibility"
+        "compatibility",
+        "preserve"
       ],
       "properties": {
         "kind": {
@@ -436,6 +445,9 @@
         },
         "sha256": {
           "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "preserve": {
+          "$ref": "#/$defs/preserve_result"
         }
       }
     },
@@ -635,6 +647,8 @@
             "model-mismatch",
             "model-string-mismatch",
             "model-conversion-failed",
+            "preserve-refused",
+            "clone-not-declared",
             "variant-confirmation-required",
             "model-unverified",
             "model-unknown",
@@ -995,6 +1009,264 @@
         },
         "already_present": {
           "type": "boolean"
+        }
+      }
+    },
+    "preserve_plan": {
+      "description": "Schema 0.1.14 (P44). What a dry run reports of the radio-owned parts, because it reads nothing: `kind` is the write kind of the run (clone, or null), `sets` the declared sets in order with their markers and parts, `kind_parts` the parts that the kind adds (null without a kind). Empty `sets` for a pack that declares none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sets",
+        "kind_parts"
+      ],
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "markers",
+              "ranges",
+              "merges"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "markers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "source",
+                    "field",
+                    "value"
+                  ],
+                  "properties": {
+                    "source": {
+                      "enum": [
+                        "image",
+                        "radio"
+                      ]
+                    },
+                    "field": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^([0-9a-f]{2})+$"
+                    }
+                  }
+                }
+              },
+              "ranges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "start",
+                    "length"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "length": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "merges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "start",
+                    "length",
+                    "mask"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "length": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "mask": {
+                      "type": "string",
+                      "pattern": "^([0-9a-f]{2})+$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "kind_parts": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ranges",
+                "merges"
+              ],
+              "properties": {
+                "ranges": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "start",
+                      "length"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "length": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  }
+                },
+                "merges": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "start",
+                      "length",
+                      "mask"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "length": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "mask": {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{2})+$"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "preserve_result": {
+      "description": "Schema 0.1.14 (P44). What a write laid into the image from the radio's backup: the chosen set (null when none), the write kind (null when none) and each applied range and merge with its id, start, length and the number of image bytes it changed (0 included). Empty for a pack without a declaration.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "set",
+        "kind",
+        "parts"
+      ],
+      "properties": {
+        "set": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "start",
+              "length",
+              "changed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "enum": [
+                  "range",
+                  "merge"
+                ]
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "changed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     }

@@ -119,7 +119,7 @@ describe('write passes the live flag only for the literal true', () => {
     const asked: Asked[] = [];
     const api = radioApi(module(asked));
     await api.write({ radio: 'radio-b', image, transport: new RecordingTransport('packet'), backup: { indexedDb: {} } });
-    expect(asked[0]).toEqual({ radio: 'radio-b', image, options: { live: false, allBlocks: false, confirmVariant: false, allowUnverified: false } });
+    expect(asked[0]).toEqual({ radio: 'radio-b', image, options: { live: false, allBlocks: false, confirmVariant: false, allowUnverified: false, clone: false } });
     await expect(api.write({ radio: 'nope', image, transport: new RecordingTransport('stream') })).rejects.toMatchObject({ kind: 'request' });
     await expect(api.write({ radio: 'radio-a', image, transport: new RecordingTransport('packet') })).rejects.toMatchObject({ kind: 'request' });
     expect(asked).toHaveLength(1);

@@ -584,7 +584,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.25");
+        assert_eq!(spec["schema_version"], "0.3.26");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -3485,5 +3485,60 @@ mod compat {
         assert!(TcGate::convert_image("image_scaled", &bad, &user, &radio).is_err());
         // bytes that are no image of the pack fail
         assert!(TcGate::convert_image("image_scaled", &params, b"nope", &radio).is_err());
+    }
+}
+
+mod preserve {
+    //! The radio-owned declaration of the pack (schema 0.3.26, capability P44).
+
+    use rigpack_proto::{DriverPack, MarkerSource, WriteKind};
+
+    use crate::gate::TcGate;
+
+    #[test]
+    fn the_pack_declares_one_marker_set_and_the_clone_entry() {
+        let o = TcGate::radio_owned();
+        assert_eq!(o.sets().len(), 1);
+        let s = &o.sets()[0];
+        assert_eq!(s.id, "marked");
+        let m = &s.markers[0];
+        assert_eq!(
+            (m.source, m.field.as_str(), m.value.as_slice(), m.at),
+            (
+                MarkerSource::Radio,
+                "tc.header.build",
+                &[0x39, 0x05][..],
+                Some((22, 2))
+            )
+        );
+        assert_eq!(s.ranges[0].id, "marked_reserved");
+        assert_eq!(s.merges[0].mask, [0xff, 0x0f]);
+        let c = o.kind(WriteKind::Clone).unwrap();
+        assert_eq!(c.ranges[0].id, "clone_spare");
+        assert_eq!(c.merges[0].id, "clone_second_channel");
+    }
+
+    #[test]
+    fn the_parts_lie_in_the_writable_ranges_so_the_merge_never_needs_a_wider_policy() {
+        let o = TcGate::radio_owned();
+        for (start, length) in o
+            .sets()
+            .iter()
+            .flat_map(|s| {
+                s.ranges
+                    .iter()
+                    .map(|r| (r.start, r.length))
+                    .chain(s.merges.iter().map(|m| (m.start, m.length)))
+            })
+            .chain(o.kinds().iter().flat_map(|k| {
+                k.ranges
+                    .iter()
+                    .map(|r| (r.start, r.length))
+                    .chain(k.merges.iter().map(|m| (m.start, m.length)))
+            }))
+        {
+            // the channels (98..1698) and the trailer (1698..1734) of layout a are the writable ranges
+            assert!(start >= 98 && start + length <= 1734, "{start}+{length}");
+        }
     }
 }

@@ -352,7 +352,7 @@ fn device_info<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -366,6 +366,7 @@ fn write<'py>(
     host_name: Option<&str>,
     adapter_address: Option<&str>,
     allow_unverified: bool,
+    clone: bool,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -380,6 +381,7 @@ fn write<'py>(
         all_blocks,
         confirm_variant,
         allow_unverified,
+        clone,
         host_name,
         adapter_address,
     };

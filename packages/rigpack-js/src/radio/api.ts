@@ -85,6 +85,13 @@ export interface WriteOptions {
    */
   allowUnverified?: boolean;
   /**
+   * Write as a clone, for this write only (P44). Exactly `true` writes as a clone; any other value does not. The
+   * product's radio-owned parts of the write kind `clone` are then taken from the radio's backup as well (the merge runs
+   * after the model checks and before the policy check and the read-back). A product that declares no clone parts
+   * refuses the option with the driver error `clone-not-declared`, also in a dry run. Nothing is stored.
+   */
+  clone?: boolean;
+  /**
    * There is no option for model compatibility (P45): the product declares, at compile time, which pairs of an image
    * model and a radio model a write accepts (write as is, or convert by a declared rule). The dry run lists them in
    * `compatibility`, and a written result names the outcome there. An undeclared pair ends with `model-mismatch`.
@@ -108,7 +115,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; hostName?: string; adapterAddress?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -219,6 +226,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           allBlocks,
           confirmVariant,
           allowUnverified: options.allowUnverified === true,
+          clone: options.clone === true,
           // the host values are values only; the core refuses one that does not fit
           ...(typeof options.hostName === 'string' ? { hostName: options.hostName } : {}),
           ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),

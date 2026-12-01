@@ -227,6 +227,25 @@ pub enum DriverError {
         /// Why it failed.
         reason: String,
     },
+    /// The merge of the radio-owned parts (schema 0.3.26, P44, ADR 0033 approval (d)) refused: a part or a marker of the
+    /// pack's declaration does not fit the image or the backup. `item` names the range, merge or marker. The run ends
+    /// before the backup is saved and before any write-path frame.
+    #[error("preserve-refused: {item}: {message}")]
+    PreserveRefused {
+        /// The range, merge or marker that is refused.
+        item: String,
+        /// What is wrong.
+        message: String,
+    },
+    /// The run asked for the write kind `clone` (the explicit `clone` option, P44), but the pack declares no entry for
+    /// it. Refused before any line opens, also in a dry run.
+    #[error(
+        "clone-not-declared: the pack declares no radio-owned parts for the write kind {kind}"
+    )]
+    CloneNotDeclared {
+        /// The write kind that was asked for.
+        kind: &'static str,
+    },
     /// The radio's model and the image's model form a pair the pack declares as variants of each other (schema
     /// 0.3.12, P34, ADR 0027), and the operator did not confirm that difference for this write.
     #[error("variant-confirmation-required: the radio holds model {radio}, the image is for model {image}; the models differ only in {}, and this write needs the explicit variant confirmation", fields.join(", "))]
@@ -612,6 +631,8 @@ impl DriverError {
             DriverError::ModelMismatch { .. } => "model-mismatch",
             DriverError::ModelStringMismatch { .. } => "model-string-mismatch",
             DriverError::ModelConversionFailed { .. } => "model-conversion-failed",
+            DriverError::PreserveRefused { .. } => "preserve-refused",
+            DriverError::CloneNotDeclared { .. } => "clone-not-declared",
             DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
             DriverError::ModelAccessRefused { code, .. } => code,
             DriverError::DriftDetected { .. } => "drift-detected",

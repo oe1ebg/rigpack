@@ -466,6 +466,9 @@ DRIVER_EXPECT = {
     'readback_outside_mask': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'readback_outside_range': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'drift_refused': ('drift-detected', ['backup', 'drift-check']),
+    'preserve_merge': ('ok', ['backup', 'write', 'read-back']),
+    'preserve_clone': ('ok', ['backup', 'write', 'read-back']),
+    'preserve_readback_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'unverified_refused': ('model-unverified', ['backup']),
     'unverified_allowed': ('ok', ['backup', 'write', 'read-back']),
     'compat_refused': ('model-mismatch', ['backup']),
@@ -746,7 +749,7 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 60
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 69
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)
@@ -1461,3 +1464,48 @@ def test_the_compatibility_driver_scenarios_pin_their_outcome_flags_and_written_
             addr = int.from_bytes(frame[1:3], 'big')
             n = int.from_bytes(frame[3:5], 'big')
             assert converted[addr:addr + n] == frame[5:5 + n]
+
+
+def test_the_preserve_driver_scenarios_pin_their_set_parts_and_session_lists(files):
+    """P44 (schema 0.3.26): a marker-chosen merge, a clone write and a read-back against the unmerged image."""
+    docs = driver_docs(files)
+    user = files['toyclone/preserve/inputs/preserve_user.tcimg']
+    marker_at, marker = mf.PRESERVE_MARKER_AT, mf.PRESERVE_MARKER
+    scenarios = ('preserve_merge', 'preserve_clone', 'preserve_readback_mismatch')
+    for scenario in scenarios:
+        assert [n for n, _ in docs[scenario]] == ['01-backup.json', '02-write.json', '03-read-back.json']
+        first = docs[scenario][0][1]['driver']
+        assert first['image'] == 'toyclone/preserve/inputs/preserve_user.tcimg'
+        assert first['preserve']['set'] == 'marked'
+        # the radio's backup carries the marker that chooses the set; the user's image carries it too (the header)
+        backup = blocks_of(docs[scenario][0][1]['events'])
+        assert backup[marker_at:marker_at + 2] == marker == user[marker_at:marker_at + 2]
+    plain, clone = docs['preserve_merge'][0][1]['driver'], docs['preserve_clone'][0][1]['driver']
+    assert plain['clone'] is False and plain['preserve']['kind'] is None
+    assert [p['id'] for p in plain['preserve']['parts']] == ['marked_reserved', 'marked_first_channel']
+    assert clone['clone'] is True and clone['preserve']['kind'] == 'clone'
+    assert [p['id'] for p in clone['preserve']['parts']] == ['marked_reserved', 'marked_first_channel', 'clone_spare',
+                                                              'clone_second_channel']
+    assert all(p['changed'] > 0 for p in clone['preserve']['parts'])
+    # the write session sends the merged bytes and the read-back equals them
+    for scenario in ('preserve_merge', 'preserve_clone'):
+        radio = blocks_of(docs[scenario][0][1]['events'])
+        merged = blocks_of(docs[scenario][2][1]['events'])
+        assert merged != user and merged != radio
+        sent = bytearray(radio)
+        for e in docs[scenario][1][1]['events']:
+            frame = bytes.fromhex(e['send']) if 'send' in e else b''
+            if frame[:1] == b'W':
+                addr, n = int.from_bytes(frame[1:3], 'big'), int.from_bytes(frame[3:5], 'big')
+                sent[addr:addr + n] = frame[5:5 + n]
+        assert bytes(sent) == merged, scenario
+        # a byte outside every declared part is the user's
+        parts = docs[scenario][0][1]['driver']['preserve']['parts']
+        for i in range(len(user)):
+            if not any(p['start'] <= i < p['start'] + p['length'] for p in parts):
+                assert merged[i] == user[i], i
+    mismatch = docs['preserve_readback_mismatch'][0][1]['driver']
+    assert mismatch['expect'] == 'readback-mismatch'
+    assert blocks_of(docs['preserve_readback_mismatch'][2][1]['events']) == user
+    merged = blocks_of(docs['preserve_merge'][2][1]['events'])
+    assert mismatch['corrupt_at'] == min(i for i, (a, b) in enumerate(zip(user, merged)) if a != b)

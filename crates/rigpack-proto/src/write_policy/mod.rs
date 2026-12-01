@@ -14,12 +14,18 @@
 //!
 //! The model-compatibility decision of P45 ([`compat::decide`]) is the third: the image's model against the radio's,
 //! by the pack's compiled-in compatibility and variant sets, before the backup is saved.
+//!
+//! The radio-owned merge of P44 ([`preserve::build`]) is the fourth: it lays the parts the pack declares as the radio's
+//! own into the image, from the backup, before the image is approved. It only moves bytes toward the backup, so it
+//! never widens what this policy lets a write change.
 
 pub mod access;
 pub mod compat;
+pub mod preserve;
 
 pub use access::{decide as decide_model_access, status_word, AccessPath, AccessRefusal};
 pub use compat::{decide as decide_compat, CompatDecision, CompatRefusal, ModelTexts};
+pub use preserve::{build as build_preserved, PreserveRefusal};
 
 use std::marker::PhantomData;
 use std::ops::Range;

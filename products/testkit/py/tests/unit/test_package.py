@@ -138,7 +138,7 @@ def test_read_and_write_have_the_listed_parameters():
     # `model` is not in the specification's list: the shell's read command requires it (see the notes of the change)
     assert [p[0] for p in native_signature(pkg.read)] == ["radio", "model", "port", "out", "backup_dir", "force", "mode"]
     assert [p[0] for p in native_signature(pkg.write)] == [
-        "path", "radio", "port", "live", "backup_dir", "all_blocks", "confirm_variant", "host_name", "adapter_address", "allow_unverified"
+        "path", "radio", "port", "live", "backup_dir", "all_blocks", "confirm_variant", "host_name", "adapter_address", "allow_unverified", "clone"
     ]
     assert native_signature(pkg.ports) == [("include_all", "KEYWORD_ONLY", False)]
     assert [p[0] for p in native_signature(pkg.identify)] == ["radio", "port"]
@@ -278,7 +278,7 @@ def test_radio_calls_go_only_through_run_with():
         assert "rigpack_io" not in text and "rigpack_proto" not in text, path
     # the argument vector is made of fixed option names and typed values
     options = re.findall(r'pub const \w+: &str = "(--[a-z-]+)"', radio)
-    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--allow-unverified", "--host-name", "--adapter-address", "--set", "--region", "--id", "--sub", "--entry", "--out-dir", "--include-private"}
+    assert set(options) == {"--json", "--all", "--port", "--radio", "--model", "--out", "--backup-dir", "--force", "--mode", "--live", "--all-blocks", "--confirm-variant", "--allow-unverified", "--host-name", "--adapter-address", "--clone", "--set", "--region", "--id", "--sub", "--entry", "--out-dir", "--include-private"}
     assert set(re.findall(r'"(ports|read|read-diagnostic|read-record|write|restore|identify)"\.into\(\)', radio)) == {
         "ports", "read", "read-diagnostic", "read-record", "write", "restore", "identify"
     }

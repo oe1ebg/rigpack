@@ -62,7 +62,8 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
     backup.mkdir()
     args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")),
                 confirm_variant=bool(meta.get("confirm_variant")),
-                allow_unverified=bool(meta.get("allow_unverified")), **feed(pack, name))
+                allow_unverified=bool(meta.get("allow_unverified")), clone=bool(meta.get("clone")),
+                **feed(pack, name))
     if pack == "toyclone":
         args["port"] = "fake-port"
     if "generated" in meta:
@@ -79,6 +80,8 @@ def test_a_live_write_ends_as_the_case_records(case, tmp_path):
             assert result["compatibility"] == meta["compatibility"]
         else:
             assert result["compatibility"]["outcome"] == "same-model"
+        # P44: the chosen set, the write kind and each applied part; empty when no set was chosen
+        assert result["preserve"] == meta.get("preserve", {"set": None, "kind": None, "parts": []})
         # P32: a written report lists every declared entry; the scenario records the counts it ends with
         if expect == "ok" and "tolerance" in meta:
             assert result["readback_tolerance"] == meta["tolerance"]
@@ -319,3 +322,42 @@ def test_a_write_as_is_pair_reports_write_as_is(tmp_path):
     result, _, _ = fake.write(str(image), **args)
     assert result["compatibility"] == {"image_model": "TC1E", "radio_model": "TC1A", "outcome": "write-as-is",
                                        "conversion": None}
+
+
+# ---- the radio-owned parts (schema 0.3.26, P44): the scenarios preserve_merge, preserve_clone, preserve_readback_mismatch
+
+
+def test_a_clone_write_names_the_kind_and_the_clone_parts_and_a_plain_write_does_not(tmp_path):
+    for name, clone in (("preserve_merge", False), ("preserve_clone", True)):
+        meta = first_session("toyclone", name)
+        backup = tmp_path / name
+        backup.mkdir()
+        result, _, sent = fake.write(str(CORPUS / meta["image"]), live=True, backup_dir=str(backup), port="fake-port",
+                                     clone=clone, **feed("toyclone", name))
+        assert result["preserve"] == meta["preserve"]
+        assert result["preserve"]["kind"] == ("clone" if clone else None)
+        assert [p["id"] for p in result["preserve"]["parts"]][-1] == ("clone_second_channel" if clone else
+                                                                      "marked_first_channel")
+        validate("machine_results.schema.json#/$defs/report", result)
+        assert "write" in [p for p, _ in sent]
+
+
+def test_a_dry_run_lists_the_declared_sets_and_the_clone_parts_only_with_the_option():
+    meta = first_session("toyclone", "preserve_merge")
+    image = CORPUS / meta["image"]
+    for clone in (False, True):
+        plan, opens, sent = fake.write(str(image), port="fake-port", clone=clone, **feed("toyclone", "preserve_merge"))
+        assert opens == 0 and not sent
+        assert plan["preserve"]["sets"][0]["id"] == "marked"
+        assert plan["preserve"]["sets"][0]["markers"] == [{"source": "radio", "field": "tc.header.build",
+                                                          "value": "3905"}]
+        assert plan["preserve"]["kind"] == ("clone" if clone else None)
+        assert (plan["preserve"]["kind_parts"] is not None) is clone
+        validate("machine_results.schema.json#/$defs/dry_run", plan)
+
+
+def test_the_read_back_of_an_unmerged_radio_raises_readback_mismatch(tmp_path):
+    image, args, _ = compat_args(tmp_path, "preserve_readback_mismatch")
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(str(image), **args)
+    assert e.value.code == "readback-mismatch" and e.value.exit_code == 3

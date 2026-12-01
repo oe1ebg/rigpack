@@ -77,6 +77,9 @@ pub(crate) struct WriteOptions {
     /// The plan carried the explicit permission to write a model that is listed but not verified (P43,
     /// `allow_unverified`); a token of a plan without it never allows one. The driver checks it; no gate sees it.
     pub allow_unverified: bool,
+    /// The plan carried the explicit write kind `clone` (P44, `clone`); a token of a plan without it never writes as a
+    /// clone. The driver checks it; no gate sees it. A restore carries none.
+    pub clone: bool,
 }
 
 impl std::fmt::Debug for WriteOptions {
@@ -85,6 +88,7 @@ impl std::fmt::Debug for WriteOptions {
             .field("all_blocks", &self.all_blocks)
             .field("confirm_variant", &self.confirm_variant)
             .field("allow_unverified", &self.allow_unverified)
+            .field("clone", &self.clone)
             .field(
                 "host_values",
                 &(self.host_name.is_some(), self.adapter_address.is_some()),
@@ -255,6 +259,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("host_name", st("The host name a live write lays into the image where the pack declares one (a value only; the plan needs none, and a value that does not fit its declared size ends the write with generated-source-missing).")),
                     ("adapter_address", st("The adapter address, as hex digits, a live write lays into the image where the pack declares one (a value only).")),
                     ("allow_unverified", bo("Allow, for this write only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a write ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_write takes no flag: only a plan made with this option lets its token pass that check.")),
+                    ("clone", bo("Write as a clone, for this write only (P44): the pack's radio-owned parts of the write kind clone are taken from the radio's backup as well, after the model checks and before the policy check and the read-back. Off by default and never remembered; a pack that declares no clone parts refuses it, also in the plan. The plan lists the declared radio-owned sets and the clone parts. radio_write takes no flag: only a plan made with this option writes as a clone. The restore tools have no such option.")),
                     ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
@@ -367,6 +372,9 @@ pub(crate) fn write_argv(
     if options.allow_unverified {
         v.push("--allow-unverified".into());
     }
+    if options.clone {
+        v.push("--clone".into());
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -423,6 +431,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
         confirm_variant: flag(a, "confirm_variant"),
         allow_unverified: flag(a, "allow_unverified"),
+        clone: flag(a, "clone"),
     };
     let (_scratch, copy) = private_copy(&bytes)?;
     let ran = c.cli(&write_argv(port.as_deref(), &radio, &options, None, &copy));

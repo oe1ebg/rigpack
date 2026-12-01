@@ -482,6 +482,7 @@ pub struct Protocol {
     files: Option<crate::file_session::FileDecl>,
     model_access: crate::model_access::ModelAccessSet,
     compat: crate::compat::CompatSet,
+    radio_owned: crate::preserve::RadioOwned,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
 }
 
@@ -498,9 +499,10 @@ impl Protocol {
         let v = spec
             .dictionary("protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
-        let p = Protocol::from_value(v)?;
+        let mut p = Protocol::from_value(v)?;
         p.check_models(spec)?;
         p.compat.check_spec(spec)?;
+        p.radio_owned = std::mem::take(&mut p.radio_owned).resolve(spec)?;
         Ok(p)
     }
 
@@ -590,6 +592,16 @@ impl Protocol {
         let model_access = crate::model_access::load(v)?;
         let compat = crate::compat::load(v)?;
         compat.check(&variants)?;
+        let radio_owned = crate::preserve::load(v)?;
+        if !radio_owned.is_empty() {
+            let Some(p) = &plan else {
+                return Err(spec_err(
+                    "radio_owned",
+                    "the section needs a block plan for the image size".to_string(),
+                ));
+            };
+            radio_owned.check(p.image_size)?;
+        }
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let blocks = crate::link::load_blocks(v)?;
@@ -618,6 +630,7 @@ impl Protocol {
             files,
             model_access,
             compat,
+            radio_owned,
             device_info,
         })
     }
@@ -691,6 +704,12 @@ impl Protocol {
     /// difference but a declared variant pair is then a `model-mismatch`.
     pub fn compat(&self) -> &crate::compat::CompatSet {
         &self.compat
+    }
+
+    /// The radio-owned declaration (schema 0.3.26, P44), its markers resolved against the pack's spec by
+    /// [`Protocol::from_spec`]; empty when the spec declares none.
+    pub fn radio_owned(&self) -> &crate::preserve::RadioOwned {
+        &self.radio_owned
     }
 
     /// The device-info declaration (schema 0.3.21, P47), when the spec has one.

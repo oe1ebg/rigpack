@@ -77,6 +77,7 @@ pub mod machine;
 pub mod model_access;
 pub mod plan;
 pub mod prepared_read;
+pub mod preserve;
 pub mod purge;
 pub mod radio_clone;
 pub mod readback;
@@ -133,6 +134,10 @@ pub use plan::{
     ReadGrowth, SequenceKind, RATE_CHANGE_STEP,
 };
 pub use prepared_read::{PreparedDecl, PreparedHooks, PreparedRead};
+pub use preserve::{
+    AppliedPart, KindParts, Marker, MarkerSource, OwnedMerge, OwnedRange, OwnedSet, PartKind,
+    PlannedPreserve, PreserveRecord, RadioOwned, WriteKind,
+};
 pub use purge::{PurgeDecl, ResetDecl};
 pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
 pub use readback::{
