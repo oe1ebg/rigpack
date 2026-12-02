@@ -49,7 +49,7 @@ one generic function in `rigpack-io` (`explain.rs`) that the radio entries store
 
 - Every schema, byte layout, enum, unit and protocol command is defined **once**. Code loads or embeds it. It never carries a second copy of a table.
 - Semantic checks of a pack's dictionaries (keys, references, tiling, field types, check rules, protocol and gate rules) live once, in the Rust loaders. `tools/spec_check.py` checks schema validity, `schema_version` compatibility and the schema versions.
-- A change that bumps a schema version also changes the files that pin the versions: the generated `conformance/*/lookup/spec_version.json` (regenerate them, never edit by hand), `crates/rigpack-spec/src/schema.rs` (definition counts and sample results) and `tools/tests/test_spec_check.py`. List them in the affected paths of such a change.
+- A change that bumps a schema version also changes the files that pin the versions: `spec/schema/versions.json` (the pinned schema versions and their sha256s), the generated `conformance/*/lookup/spec_version.json` (regenerate them, never edit by hand), `crates/rigpack-spec/src/schema.rs` (definition counts and sample results) and `tools/tests/test_spec_check.py`. List them in the affected paths of such a change.
 - Evidence marks on every pack spec statement: **[C]** confirmed, **[E]** empirical, **[?]** guess. Promote only with evidence.
 - Lossless: `parse -> build` and `export(lossless) -> import -> build` are byte-identical for every fixture.
 
