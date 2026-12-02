@@ -6,8 +6,9 @@
    "code": "value",
    "message": "dwell 70 ms off grid",
    "offset": 86,
+   "path": "channels.1.dwell_ms",
    "region": "tp_image.channels",
-   "rule": "field_value",
+   "rule": "field_range",
    "severity": "error"
   }
  ],

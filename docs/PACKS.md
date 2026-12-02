@@ -212,11 +212,21 @@ usually lists:
 
 - `rigpack_codec::check::accounting`, the generic byte accounting: size and tiling (`structure`), non-zero bytes in a
   `zero` region (`unknown-bytes`), unseen content in a listed unknown range (`known-undecoded`, a warning), enum and
-  range violations and off-grid steps (`value`), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
+  range violations and off-grid steps (`value`, see below), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
   `account` for the file and, in a container, for the embedded image at its offset. The rule `ByteAccounting` takes the
   regions of the detected format from `Format::regions` (`Ctx::format`), so a format whose record sizes are known only
   at run time (toypacket) gets run-time strides (`record_stride`): a field that does not lie wholly inside the stride
   is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
+- The value rules of the accounting. An enum code that the enum lists neither as a value nor as a raw value is the rule
+  `field_enum`; a number below `min`, above `max` or off the `step` grid is the rule `field_range`. Each has its own
+  entry in `check.json` (code, severity, `fatal`). `field_value` is kept as a compatibility alias: the kit takes the
+  entry of the specific key, else the entry of `field_value` (the finding then keeps the name `field_value`), else the
+  defaults (code `value`, severity error, under the specific key). A finding carries `path`, the dotted document path
+  of the edit functions, when the spec gives one: `<table path>.<i>.<doc_key>` for a field of a table record (`i` is the
+  logical index, the inverse of the stored record order), with the parent's `doc_key` and the element index for a
+  sub-record and the element index for a counted value, and `settings.<doc_key>` for a field the settings edit
+  functions treat as a setting. No path for a record that is neither, for a field without a `doc_key`, or for a format
+  embedded in a container.
 - Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bad-load-length` (the stored load length), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
 

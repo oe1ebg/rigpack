@@ -187,7 +187,7 @@
    ]
   },
   {
-   "key": "field_value",
+   "key": "field_enum",
    "code": "value",
    "severity": "error",
    "formats": [
@@ -198,7 +198,25 @@
    "fatal": false,
    "uses": [],
    "offset": "the field",
-   "doc": "Enum code or range violation.",
+   "doc": "Enum code that its enum does not list.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "field_range",
+   "code": "value",
+   "severity": "error",
+   "formats": [
+    "tp_image",
+    "tp_container"
+   ],
+   "input": "file",
+   "fatal": false,
+   "uses": [],
+   "offset": "the field",
+   "doc": "Number below min, above max or off the step grid of its field.",
    "evidence": "E",
    "source": [
     "capture"

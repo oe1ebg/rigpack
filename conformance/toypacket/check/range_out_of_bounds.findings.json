@@ -6,8 +6,9 @@
    "code": "value",
    "message": "volume 99",
    "offset": 162,
+   "path": "settings.volume",
    "region": "tp_image.settings",
-   "rule": "field_value",
+   "rule": "field_range",
    "severity": "error"
   }
  ],
