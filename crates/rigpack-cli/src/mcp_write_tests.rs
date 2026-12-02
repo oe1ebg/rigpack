@@ -488,7 +488,7 @@ fn the_write_argv_carries_allow_secret_change_only_when_the_plan_did_and_a_resto
 }
 
 #[test]
-fn the_write_argv_carries_the_operator_values_of_its_plan_only_and_a_restore_never_does() {
+fn the_write_and_restore_argv_carry_the_operator_values_of_their_plan_only() {
     let plain = write_argv(None, "r", &WriteOptions::default(), None, "t");
     assert!(!plain.iter().any(|a| a.contains("operator")));
     let o = WriteOptions {
@@ -505,8 +505,12 @@ fn the_write_argv_carries_the_operator_values_of_its_plan_only_and_a_restore_nev
     assert!(!write_argv(None, "r", &second, None, "t")
         .iter()
         .any(|a| a.contains("operator")));
-    let restore = restore_argv(None, "r", &[], &o, Some(std::path::Path::new("d")), "t");
-    assert!(!restore.iter().any(|a| a.contains("operator")));
+    for live in [None, Some(std::path::Path::new("d"))] {
+        let restore = restore_argv(None, "r", &[], &o, live, "t");
+        assert!(restore.contains(&"--operator-value=unit=1234".to_owned()));
+        let none = restore_argv(None, "r", &[], &second, live, "t");
+        assert!(!none.iter().any(|a| a.contains("operator")));
+    }
     assert!(format!("{o:?}").contains("operator_values"));
 }
 

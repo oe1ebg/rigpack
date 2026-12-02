@@ -542,9 +542,15 @@ filling inside an admitted frame, never a permission:
 - Nothing is remembered. There is no counter, no next value and no default taken from an earlier run, and no file,
   environment variable, configuration or MCP session state supplies a value. Every write takes its values only from that
   write's explicit option (CLI `--operator-value KEY=VALUE`, MCP write-plan `operator_values`, Python `operator_values`,
-  wasm/JS `operatorValues`). A counter across radios is the product's job, not the kit's.
-- A restore takes no values: its write step runs the same check with none, so an identity with a required slot is refused
-  with `operator-value-missing` before any line opens.
+  wasm/JS `operatorValues`) and every restore only from that restore's explicit option (CLI `restore --operator-value
+  KEY=VALUE`, MCP restore-plan `operator_values`, Python `restore(..., operator_values=...)`; wasm/JS have no restore).
+  A counter across radios is the product's job, not the kit's.
+- A restore takes the run's explicit values and checks them like a write: its write step runs the same check before any
+  line opens (also in a dry run) and again after the model decision, so an identity with a required slot is refused with
+  `operator-value-missing` when the restore carries no value. The restore forces the write kind and the secret guard
+  off as before, and its restart probes and live-set sessions never use the values. An MCP restore token is bound to the
+  planned values and `radio_restore` takes none. Nothing is remembered across runs: a second restore without values is
+  refused again.
 - The dry-run plan lists every slot of the identity with the supplied value or null; the written report lists the values
   used, and the stored plan records them.
 
