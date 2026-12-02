@@ -226,15 +226,14 @@ fn span(
             region,
             "non-zero byte in a range that is zero in every file seen",
         )),
-        "unknown" if !values_seen.is_empty() && !values_seen.iter().any(|v| *v == hex(bytes)) => {
-            out.push(ctx.emit(
-                RULE_UNKNOWN,
-                (codes::KNOWN_UNDECODED, Severity::Warning),
-                Some(file_off + i),
-                region,
-                "content of an undecoded range that has not been seen before",
-            ))
-        }
+        // an absent `values_seen` list counts as empty
+        "unknown" if !values_seen.iter().any(|v| *v == hex(bytes)) => out.push(ctx.emit(
+            RULE_UNKNOWN,
+            (codes::KNOWN_UNDECODED, Severity::Warning),
+            Some(file_off + i),
+            region,
+            "content of an undecoded range that has not been seen before",
+        )),
         _ => {}
     }
 }
