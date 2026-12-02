@@ -24,6 +24,10 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 1
+    # typescript-eslint does not support TypeScript 7 yet (typescript-eslint issue 10940): stay on 6.x until it does.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]

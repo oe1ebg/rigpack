@@ -15,7 +15,7 @@ thiserror = "2.0.21"
 sha2 = "0.11.1"
 # YAML radio documents (owner-approved for jayt 2026-11-08, the parser half of saphyr: pure Rust YAML 1.2, no
 # dependencies); the emitter is our own (stable layout)
-saphyr-parser = "=0.2.2"
+saphyr-parser = "=0.4.1"
 # patterns of the kit schemas (rigpack-spec's schema validator); in jayt's list, too
 regex = "1.13.1"
 # the b64z form of large raw blocks in documents (zlib + base64); in jayt's list, too
@@ -30,11 +30,11 @@ nusb = { version = "=0.2.9", default-features = false }
 
 # the command line parser of rigpack-cli (owner-approved for jayt; the derive feature is on as in jayt's list). The
 # argument description of the extension point is rigpack-cli's own: no clap type is public
-clap = { version = "=4.6.7", features = ["derive"] }
+clap = { version = "=4.6.10", features = ["derive"] }
 
 # the MCP server of rigpack-cli (owner-approved as jayt-approved crates, ADR 0021). Used by rigpack-cli only; no rmcp
 # or tokio type is public
-rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
 # the operating system's secure random source of rigpack-cli for the fresh seeds of masked fields (ADR 0033 WP5): the
 # version that the lock already holds through rmcp -> uuid. MIT OR Apache-2.0

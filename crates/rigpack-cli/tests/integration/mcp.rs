@@ -1953,7 +1953,7 @@ fn a_plan_lists_the_declared_radio_owned_parts_and_the_tokens_of_the_preserve_sc
 }
 
 #[test]
-fn operator_values_are_listed_on_the_write_plan_only() {
+fn operator_values_are_listed_on_the_write_plan_and_the_restore_plan_only() {
     let backup = Dir::new("mcp-operator-schema");
     std::fs::create_dir(backup.0.join("bk")).unwrap();
     let b = backup.path("bk");
@@ -1965,8 +1965,44 @@ fn operator_values_are_listed_on_the_write_plan_only() {
             let listed = t["inputSchema"]["properties"]
                 .as_object()
                 .is_some_and(|p| p.contains_key("operator_values"));
-            assert_eq!(listed, name == "radio_write_plan", "{name}");
+            assert_eq!(
+                listed,
+                name == "radio_write_plan" || name == "radio_restore_plan",
+                "{name}"
+            );
         }
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn a_restore_plan_refuses_bad_or_undeclared_operator_values_and_issues_no_token() {
+    let backup = Dir::new("mcp-restore-operator");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let file = restore_input("container_radio_read.tcx");
+    let rig = restore_rig("full");
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        for bad in [
+            json!(5),
+            json!({"k": -1}),
+            json!({"k": 1.5}),
+            json!({"k": true}),
+        ] {
+            let t = c.err(
+                "radio_restore_plan",
+                json!({"file": file, "port": "/dev/fake", "operator_values": bad}),
+            );
+            assert!(t.contains("operator_values"), "{t}");
+            assert!(!t.contains("plan_token"), "{t}");
+        }
+        let t = c.err(
+            "radio_restore_plan",
+            json!({"file": file, "port": "/dev/fake", "allow_unverified": true, "items": {"squelch": 4}, "operator_values": {"nope": 1}}),
+        );
+        assert!(t.contains("operator-value-unknown"), "{t}");
+        assert!(!t.contains("plan_token"), "{t}");
+        assert_eq!(c.opened(), 0);
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }
