@@ -155,6 +155,9 @@ def read(
     # `mode` is "plan" (the default), "radio-started", "grown" or "prepared"; another text is a RequestError.
     mode: Optional[str] = None,
 ) -> Dict[str, Any]: ...
+# `read` and `write` can be interrupted with Ctrl-C: at each progress point the call checks for a pending
+# KeyboardInterrupt, and then raises a driver-kind error with code "interrupted" (exit_code 1) whose __cause__ is the
+# KeyboardInterrupt. The radio's leave frame is the only frame sent after it. No parameter takes part in this.
 def read_diagnostic(
     radio: str,
     model: str,

@@ -156,3 +156,59 @@ describe('the end', () => {
     await expect(t.run()).resolves.toBeDefined();
   });
 });
+
+describe('the signal option turns a progress answer into interrupted and nothing else', () => {
+  const progress: StepOut = { kind: 'progress', session: 'read', step: 'blocks', done: 1, total: 2 };
+  const run = (script: ConstructorParameters<typeof ScriptedSession>[0], signal?: AbortSignal) => {
+    const session = new ScriptedSession(script);
+    const transport = new RecordingTransport();
+    const result = pump(session, transport, {
+      link: streamLink,
+      backup: new MemoryTarget(),
+      ...(signal === undefined ? {} : { signal }),
+    });
+    return { session, transport, result };
+  };
+
+  it('answers noted before the abort and when no signal is given', async () => {
+    const controller = new AbortController();
+    const a = run([progress, progress, okEnd()], controller.signal);
+    await a.result;
+    expect(a.session.events).toEqual([{ kind: 'noted' }, { kind: 'noted' }]);
+    const b = run([progress, okEnd()]);
+    await b.result;
+    expect(b.session.events).toEqual([{ kind: 'noted' }]);
+  });
+
+  it('answers interrupted at each progress step after the abort, and only there', async () => {
+    const controller = new AbortController();
+    const session = new ScriptedSession([{ kind: 'clock' }, progress, progress, errorEnd('interrupted', 'interrupted', 1)]);
+    const transport = new RecordingTransport();
+    controller.abort();
+    await expect(pump(session, transport, { link: streamLink, backup: new MemoryTarget(), signal: controller.signal })).rejects.toMatchObject({
+      kind: 'driver',
+      code: 'interrupted',
+      exitCode: 1,
+    });
+    expect(session.events.map((e) => e['kind'])).toEqual(['tick', 'interrupted', 'interrupted']);
+    // the pump sent nothing of its own and closed the transport once
+    expect(transport.sent).toEqual([]);
+    expect(transport.closed).toBe(1);
+    expect(session.freed).toBe(1);
+  });
+
+  it('takes an abort that happens in the middle of the run at the next progress step', async () => {
+    const controller = new AbortController();
+    const session = new ScriptedSession([progress, { kind: 'clock' }, progress, errorEnd('interrupted', 'interrupted', 1)]);
+    const transport = new RecordingTransport();
+    const tick = transport.now.bind(transport);
+    transport.now = () => {
+      controller.abort();
+      return tick();
+    };
+    await expect(pump(session, transport, { link: streamLink, backup: new MemoryTarget(), signal: controller.signal })).rejects.toBeInstanceOf(
+      RigpackError,
+    );
+    expect(session.events.map((e) => e['kind'])).toEqual(['noted', 'tick', 'interrupted']);
+  });
+});

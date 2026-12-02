@@ -14,8 +14,8 @@ use std::fs;
 use serde_json::Value;
 
 use rigpack_io::{
-    Clock, Driver, DriverError, DriverOptions, FakePacketOpener, Interrupt, LeaveOutcome,
-    Transcript,
+    Clock, Driver, DriverError, DriverOptions, FakeOpener, FakePacketOpener, Interrupt,
+    LeaveOutcome, Transcript,
 };
 use rigpack_pack_toypacket::driver::identity;
 use rigpack_pack_toypacket::TpGate;
@@ -277,6 +277,157 @@ fn the_json_of_a_leave_error_validates_and_names_the_outcome() {
         match first["leave"].as_str() {
             Some(l) => assert_eq!(json["leave"], l, "{name}"),
             None => assert!(json.get("leave").is_none(), "{name}"),
+        }
+    }
+}
+
+/// The read scenario through the mode-taking interruptible entry; `at` is the ask from which on the handle is raised.
+fn read_with_mode(
+    name: &str,
+    at: Option<usize>,
+) -> (Result<(), DriverError>, FakePacketOpener, Vec<Vec<u8>>) {
+    let all = scenarios();
+    let files = &all[name];
+    let image = fs::read(root().join(files[0].1["driver"]["image"].as_str().unwrap())).unwrap();
+    static MODE_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = MODE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "rigpack-leave-mode-{}-{n}-{name}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let transcripts: Vec<Transcript> = files
+        .iter()
+        .map(|(_, d)| Transcript::from_json(d).unwrap())
+        .collect();
+    let mut opener = FakePacketOpener::new(transcripts);
+    let driver = Driver::<TpGate>::new(DriverOptions {
+        live: true,
+        backup_dir: Some(dir.clone()),
+        ..DriverOptions::default()
+    });
+    let mut raise = Raise { asks: 0, at };
+    let result = driver
+        .read_packets_with_interruptible(
+            &identity(&image).unwrap(),
+            rigpack_proto::ReadMode::Plan,
+            &mut opener,
+            &mut Quiet,
+            &mut raise,
+        )
+        .map(|_| ());
+    fs::remove_dir_all(&dir).unwrap();
+    let sent = opener
+        .links()
+        .iter()
+        .flat_map(|l| {
+            l.borrow()
+                .sent()
+                .iter()
+                .map(|f| f.bytes.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    (result, opener, sent)
+}
+
+#[test]
+fn the_mode_taking_interruptible_read_ends_like_the_plain_mode_interruptible_read() {
+    let (plain, plain_opener, _, _) = replay("read_interrupt");
+    let first = &scenarios()["read_interrupt"][0].1["driver"];
+    let at = first["interrupt_ask"].as_u64().map(|n| n as usize);
+    let (result, opener, sent) = read_with_mode("read_interrupt", at);
+    let error = result.expect_err("interrupted");
+    assert_eq!(error.code(), "interrupted");
+    assert_eq!(error.code(), plain.code());
+    assert_eq!(error.leave(), plain.leave());
+    assert_eq!(error.leave(), Some(LeaveOutcome::Answered));
+    assert_eq!(opener.attempts(), plain_opener.attempts());
+    let leave = leave_frame();
+    assert_eq!(sent.iter().filter(|f| **f == leave).count(), 1);
+    assert_eq!(sent.last().unwrap(), &leave);
+    assert_eq!(
+        opener.links().last().unwrap().borrow().unconsumed_sends(),
+        0
+    );
+}
+
+#[test]
+fn the_mode_taking_interruptible_read_never_raised_runs_like_the_plain_read_entry() {
+    // the handle never raised: the run goes on past the interrupt point of the scenario, so its transcript is too
+    // short and the run ends with the transcript's own failure, the same one the plain-mode entry ends with
+    let (a, _, sent_a) = read_with_mode("read_interrupt", None);
+    let all = scenarios();
+    let files = &all["read_interrupt"];
+    let image = fs::read(root().join(files[0].1["driver"]["image"].as_str().unwrap())).unwrap();
+    let transcripts: Vec<Transcript> = files
+        .iter()
+        .map(|(_, d)| Transcript::from_json(d).unwrap())
+        .collect();
+    let mut opener = FakePacketOpener::new(transcripts);
+    let dir = std::env::temp_dir().join(format!("rigpack-leave-plain-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let b = Driver::<TpGate>::new(DriverOptions {
+        live: true,
+        backup_dir: Some(dir.clone()),
+        ..DriverOptions::default()
+    })
+    .read_packets_with(
+        &identity(&image).unwrap(),
+        rigpack_proto::ReadMode::Plan,
+        &mut opener,
+        &mut Quiet,
+    )
+    .map(|_| ());
+    fs::remove_dir_all(&dir).unwrap();
+    let sent_b: Vec<Vec<u8>> = opener
+        .links()
+        .iter()
+        .flat_map(|l| {
+            l.borrow()
+                .sent()
+                .iter()
+                .map(|f| f.bytes.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(a.map_err(|e| e.code()), b.map_err(|e| e.code()));
+    assert_eq!(sent_a, sent_b);
+}
+
+#[test]
+fn the_mode_taking_interruptible_read_over_a_stream_runs_and_a_raised_handle_ends_it() {
+    let doc: Value = serde_json::from_slice(
+        &fs::read(root().join("toyclone/driver/success/01-backup.json")).unwrap(),
+    )
+    .unwrap();
+    let identity = rigpack_pack_toyclone::driver::expected_identity("TC1A").unwrap();
+    for at in [None, Some(1)] {
+        let dir = std::env::temp_dir().join(format!(
+            "rigpack-leave-stream-{}-{}",
+            std::process::id(),
+            at.unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut opener = FakeOpener::new(vec![Transcript::from_json(&doc).unwrap()]);
+        let driver = Driver::<rigpack_pack_toyclone::gate::TcGate>::new(DriverOptions {
+            backup_dir: Some(dir.clone()),
+            ..DriverOptions::default()
+        });
+        let result = driver.read_with_interruptible(
+            &identity,
+            rigpack_proto::ReadMode::Plan,
+            &mut opener,
+            &mut Quiet,
+            &mut Raise { asks: 0, at },
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        match at {
+            None => assert!(result.is_ok(), "{:?}", result.err()),
+            Some(_) => assert_eq!(result.unwrap_err().code(), "interrupted"),
         }
     }
 }

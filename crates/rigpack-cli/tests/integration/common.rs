@@ -269,6 +269,29 @@ impl Rig {
             progress_terminal: false,
             data_base: Box::new(move || data_base.borrow().clone()),
             sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
+            interrupt: None,
+        }
+    }
+
+    /// [`Rig::run`] with the caller's interrupt handle, raised from the `ask`-th progress point on (`None`: no handle at
+    /// all, as the CLI binary and the MCP server run).
+    pub fn run_interrupted(&self, args: &[&str], ask: Option<usize>) -> Out {
+        let mut full = vec!["toykit".to_owned()];
+        full.extend(args.iter().map(|s| (*s).to_owned()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut io = self.io();
+        if let Some(at) = ask {
+            let mut asks = 0usize;
+            io.set_interrupt(Box::new(move || {
+                asks += 1;
+                asks >= at
+            }));
+        }
+        let code = rigpack_cli::run_with(&PRODUCT, &full, &mut io, &mut out, &mut err);
+        Out {
+            code,
+            out: String::from_utf8(out).unwrap(),
+            err: String::from_utf8(err).unwrap(),
         }
     }
 
@@ -288,6 +311,24 @@ impl Rig {
 /// The recorded sessions of `<pack>/driver/<scenario>/`, in file order, as the document and the transcript.
 pub fn scenario(pack: &str, name: &str) -> Vec<(Value, Transcript)> {
     let dir = root(pack).join("driver").join(name);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|p| {
+            let v: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            let t = Transcript::from_json(&v).unwrap();
+            (v, t)
+        })
+        .collect()
+}
+
+/// The recorded sessions of `<pack>/leave/<scenario>/` (ADR 0033 WP14), in file order, as the document and the transcript.
+pub fn leave_scenario(pack: &str, name: &str) -> Vec<(Value, Transcript)> {
+    let dir = root(pack).join("leave").join(name);
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())

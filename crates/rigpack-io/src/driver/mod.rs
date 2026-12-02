@@ -1034,12 +1034,25 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
+        self.read_with_interruptible(identity, ReadMode::Plan, opener, clock, interrupt)
+    }
+
+    /// [`Driver::read_interruptible`] in a read mode: the core of [`Driver::read_with`] with the interruptible table.
+    /// A raised handle ends the run as in [`Driver::read_interruptible`]; every rule of [`Driver::read_with`] holds.
+    pub fn read_with_interruptible(
+        &self,
+        identity: &Identity,
+        mode: ReadMode,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<ReadImage, DriverError> {
         let core = Core::new(flow::read(
             Self::interruptible_fns(),
             self.options.clone(),
             identity.clone(),
             None,
-            ReadMode::Plan,
+            mode,
         ));
         pump_interruptible(
             core,
@@ -1057,11 +1070,23 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
+        self.read_packets_with_interruptible(identity, ReadMode::Plan, opener, clock, interrupt)
+    }
+
+    /// [`Driver::read_with_interruptible`] over packet transports, with the rules of [`Driver::read_packets_with`].
+    pub fn read_packets_with_interruptible(
+        &self,
+        identity: &Identity,
+        mode: ReadMode,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<ReadImage, DriverError> {
         let core = Core::new(flow::read_packets(
             Self::interruptible_fns(),
             self.options.clone(),
             identity.clone(),
-            ReadMode::Plan,
+            mode,
         ));
         pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
     }

@@ -206,6 +206,7 @@ impl Counted {
                 Err("no data folder in this test; name a folder with --backup-dir".to_owned())
             }),
             sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
+            interrupt: None,
         };
         (c, io)
     }

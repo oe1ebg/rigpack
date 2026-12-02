@@ -58,6 +58,48 @@ mod opt {
     pub const INCLUDE_PRIVATE: &str = "--include-private";
 }
 
+thread_local! {
+    /// The KeyboardInterrupt that the signal check of the running call took, for the error's cause.
+    static CAUGHT: std::cell::RefCell<Option<PyErr>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Install the Ctrl-C check of `read` and `write` unless the caller (a test fake) set its own handle. At each progress
+/// point it runs the interpreter's own signal check; a pending KeyboardInterrupt is kept as the cause and raises the
+/// handle. The session holds the GIL throughout, so this is the only way an interrupt can arrive.
+fn ctrl_c(io: &mut RadioIo) {
+    CAUGHT.with(|c| *c.borrow_mut() = None);
+    if io.interrupt.is_none() {
+        io.set_interrupt(Box::new(signal_pending));
+    }
+}
+
+/// Ask the interpreter for a pending signal: `true` when a KeyboardInterrupt was pending (kept as the error's cause).
+pub fn signal_pending() -> bool {
+    Python::attach(|py| match py.check_signals() {
+        Ok(()) => false,
+        Err(e) => {
+            CAUGHT.with(|c| *c.borrow_mut() = Some(e));
+            true
+        }
+    })
+}
+
+/// Deliver a Ctrl-C to the interpreter as a real SIGINT would (the trip that the next signal check takes).
+#[allow(unsafe_code)]
+pub fn simulate_ctrl_c() {
+    // SAFETY: PyErr_SetInterrupt only sets the interpreter's interrupt flag; it is documented as callable at any time.
+    unsafe { pyo3::ffi::PyErr_SetInterrupt() }
+}
+
+/// The error of a failed `read` or `write`, with the KeyboardInterrupt as its cause when the run was interrupted.
+fn run_failure(py: Python<'_>, ran: &Ran) -> PyErr {
+    let err = failure(py, ran);
+    if let Some(cause) = CAUGHT.with(|c| c.borrow_mut().take()) {
+        err.set_cause(py, Some(cause));
+    }
+    err
+}
+
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
     let product = product(py)?;
     let mut args = vec![product.name.to_owned()];
@@ -208,7 +250,11 @@ pub fn read_with<'py>(
     if let Some(m) = a.mode {
         tail.push(format!("{}={m}", opt::MODE));
     }
+    ctrl_c(io);
     let ran = execute(py, tail, io)?;
+    if ran.code != 0 {
+        return Err(run_failure(py, &ran));
+    }
     one(py, ran)
 }
 
@@ -454,7 +500,11 @@ pub fn write_with<'py>(
     // the image comes last, after a `--`: a path that starts with a dash is still a path
     tail.push("--".into());
     tail.push(text(py, a.path, "path")?.into());
+    ctrl_c(io);
     let ran = execute(py, tail, io)?;
+    if ran.code != 0 {
+        return Err(run_failure(py, &ran));
+    }
     one(py, ran)
 }
 

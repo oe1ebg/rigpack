@@ -104,6 +104,9 @@ fn write_run(
         v.flag("confirm-variant"),
         image,
         &mut *io.clock,
+        io.interrupt
+            .as_mut()
+            .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
     );
     let saved = watch.finish(call.err);
     let report = match result {

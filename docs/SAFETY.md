@@ -129,6 +129,14 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   interrupted write leaves the radio's image as it was (the radio installs a stream only when it ends complete), and
   no read-back is run. The existing read and write entries are never interrupted; the live-set interrupt keeps its code
   and behavior.
+- The bindings reach these entries only through the one session core: Python `read` and `write` by Ctrl-C (the call's
+  signal check at each progress point raises the handle; the error is `interrupted` with the KeyboardInterrupt as its
+  cause), and wasm and JS `read` and `write` by the `interrupted` event as the answer to a progress step (the JS
+  `signal` option, an AbortSignal, makes the pump send it). The mode-taking forms (`Driver::read_with_interruptible`,
+  `Driver::read_packets_with_interruptible`) and the interruptible core constructors of the step module are thin
+  adapters. An interrupt from a binding sends only the leave frame and no other frame, and no gate, allowlist, write
+  set or write policy changes. Identify, restore, the diagnostic, record, file and device-info reads and the live set
+  are not interrupted by a binding.
 
 | Error code | Meaning |
 | --- | --- |

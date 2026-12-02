@@ -835,3 +835,149 @@ fn an_action_that_is_not_a_gated_frame_is_never_sent() {
     assert_eq!(log, ["Clock", "Receive { deadline: 5 }"]);
     assert_eq!(end.frames, 0);
 }
+
+// ------------------------------------------------------------------ the interruptible cores (ADR 0033 WP14)
+
+/// Drive `core` to its end, answering the `nth` progress step (from 1) with `interrupted` and every other step as
+/// [`Hand::answer`] does. `nth == 0` never interrupts.
+fn drive_interrupting<T>(
+    h: &mut Hand,
+    core: &mut Core<'_, T>,
+    nth: usize,
+) -> Result<T, DriverError> {
+    let mut seen = 0;
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::End(result) => return result,
+            Output::Step(Step::Progress(p)) => {
+                seen += 1;
+                h.log.push(format!("progress {}", p.session));
+                output = core.step(match seen == nth {
+                    true => Event::Interrupted,
+                    false => Event::Noted,
+                });
+            }
+            Output::Step(step) => output = core.step(h.answer(step)),
+        }
+    }
+}
+
+fn read_cores(options: &DriverOptions) -> Vec<(Core<'static, super::ReadImage>, bool)> {
+    use rigpack_proto::ReadMode::Plan;
+    vec![
+        (step::read_with::<TcGate>(options, &tc1a(), Plan), false),
+        (
+            step::read_with_interruptible::<TcGate>(options, &tc1a(), Plan),
+            true,
+        ),
+        (
+            step::read_packets_with::<TcGate>(options, &tc1a(), Plan),
+            false,
+        ),
+        (
+            step::read_packets_with_interruptible::<TcGate>(options, &tc1a(), Plan),
+            true,
+        ),
+    ]
+}
+
+fn write_cores(options: &DriverOptions) -> Vec<(Core<'static, super::Report>, bool)> {
+    vec![
+        (
+            step::write_variant::<TcGate>(options, false, edited()),
+            false,
+        ),
+        (
+            step::write_variant_interruptible::<TcGate>(options, false, edited()),
+            true,
+        ),
+        (
+            step::write_packets_variant::<TcGate>(options, false, edited()),
+            false,
+        ),
+        (
+            step::write_packets_variant_interruptible::<TcGate>(options, false, edited()),
+            true,
+        ),
+    ]
+}
+
+#[test]
+fn the_interruptible_cores_run_as_their_plain_twins_when_nothing_interrupts() {
+    let options = live(Path::new("/nowhere"));
+    let mut reads = Vec::new();
+    for (mut core, _) in read_cores(&options) {
+        let mut h = Hand::new();
+        let r = h.drive(&mut core).unwrap();
+        reads.push((h.log, h.stored, r.image, r.sha256));
+    }
+    assert_eq!(reads[0], reads[1]);
+    assert_eq!(reads[2], reads[3]);
+    assert_eq!(reads[0].2, held());
+    let mut writes = Vec::new();
+    for (mut core, _) in write_cores(&options) {
+        let mut h = Hand::new();
+        let r = h.drive(&mut core).unwrap();
+        assert!(matches!(r, super::Report::Written(_)), "{r:?}");
+        writes.push((h.log, h.stored, h.radio.image().to_vec()));
+    }
+    assert_eq!(writes[0], writes[1]);
+    assert_eq!(writes[2], writes[3]);
+    assert_eq!(writes[0].2, edited());
+    assert!(writes[0].0.iter().any(|l| l.starts_with("send write")));
+}
+
+#[test]
+fn an_interrupted_answer_ends_an_interruptible_core_and_a_plain_core_reads_it_as_noted() {
+    let options = live(Path::new("/nowhere"));
+    // a read: the interruptible core ends at its first progress step and stores nothing
+    for (mut core, interruptible) in read_cores(&options) {
+        let mut h = Hand::new();
+        let r = drive_interrupting(&mut h, &mut core, 1);
+        match interruptible {
+            true => {
+                let e = r.unwrap_err();
+                assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+                assert_eq!((e.code(), e.leave()), ("interrupted", None));
+                assert_eq!(h.log.last().unwrap(), "progress read");
+                assert!(h.stored.is_empty());
+            }
+            false => {
+                assert_eq!(r.unwrap().image, held());
+                assert_eq!(h.stored.len(), 2);
+            }
+        }
+    }
+    // a write: interrupted at the first progress step of the write session, after the backup was stored; the
+    // write-path frames of that batch stop and no read-back runs
+    let backup_progress = read_session("backup")
+        .iter()
+        .filter(|l| l.starts_with("progress"))
+        .count();
+    for (mut core, interruptible) in write_cores(&options) {
+        let mut h = Hand::new();
+        let r = drive_interrupting(&mut h, &mut core, backup_progress + 1);
+        match interruptible {
+            true => {
+                let e = r.unwrap_err();
+                assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+                assert_eq!(e.leave(), None);
+                let at = h.log.iter().position(|l| l == "store json").unwrap();
+                let first_write = h
+                    .log
+                    .iter()
+                    .position(|l| l.starts_with("send write"))
+                    .unwrap();
+                assert!(at < first_write);
+                assert!(h.log.last().unwrap().starts_with("progress"));
+                assert!(!h.log.iter().any(|l| l == "progress read-back"));
+                assert_ne!(h.radio.image(), &edited()[..]);
+            }
+            false => {
+                assert!(matches!(r.unwrap(), super::Report::Written(_)));
+                assert_eq!(h.radio.image(), &edited()[..]);
+            }
+        }
+    }
+}
