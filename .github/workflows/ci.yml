@@ -1,6 +1,9 @@
 # Unit tier (SPEC R16, R17). Lean by default to save CI minutes while the repository is private:
 # - every PR: the full unit tier on Ubuntu, and the same script on Windows in parallel (catches encoding and path bugs);
 # - push to main: Ubuntu only;
+# - merge queue (`merge_group`): `checks` and `windows` on the queue's combined commit; `safety` is skipped there (a
+#   skipped required check counts as passed), because its full tiers already ran on the PR. The concurrency group is
+#   the queue ref, which is unique per entry, and queue runs are never cancelled.
 # - PRs that touch a safety path (the list in .archon/radio-cps-factory.json): also the full tiers with coverage and
 #   cargo-deny (job `safety`).
 # tools/ci.sh runs the deny-list check first and fails in CI when RIGPACK_DENY_LIST is empty, so every job that runs
@@ -11,6 +14,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
