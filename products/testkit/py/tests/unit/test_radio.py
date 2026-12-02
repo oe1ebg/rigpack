@@ -210,6 +210,12 @@ def test_restore_has_the_listed_parameters_and_a_live_restore_needs_a_port(image
         fake.restore(str(image), items={"squelch": object()})
 
 
+@pytest.mark.parametrize("bad", [{"k": True}, {"k": -1}, {"k": 1.5}, {1: 2}])
+def test_restore_operator_values_refuse_other_types_before_anything_runs(image, bad):
+    with pytest.raises(TypeError):
+        fake.restore(str(image), operator_values=bad)
+
+
 def test_a_diagnostic_or_record_read_of_an_unknown_radio_or_model_is_a_request_error(tmp_path):
     for call in (
         lambda: fake.read_diagnostic("no-such-radio", "TC1A", 1, backup_dir=str(tmp_path)),

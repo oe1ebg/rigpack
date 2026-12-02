@@ -351,6 +351,17 @@ def test_a_live_restore_of_an_unverified_model_raises_model_unverified_without_t
     assert e.value.opens >= 1 and all(p == "read" for p, _ in e.value.sent)
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_a_restore_with_an_undeclared_operator_value_raises_unknown_before_any_line(live, tmp_path):
+    extra = {"port": "p", "live": True, "backup_dir": str(tmp_path)} if live else {}
+    with pytest.raises(rk.DriverError) as e:
+        fake.restore(
+            str(RESTORE / "inputs" / "container_radio_read.tcx"), items=ITEMS,
+            operator_values={"nope": 1}, allow_unverified=True, **extra)
+    assert e.value.code == "operator-value-unknown" and e.value.exit_code == 2
+    assert e.value.opens == 0 and e.value.sent == []
+
+
 def test_a_dry_run_write_of_an_unverified_model_reports_the_status_and_the_flag():
     image = CORPUS / "toyclone" / "restore" / "inputs" / "image_f_edit.tcimg"
     for flag in (False, True):
