@@ -1,5 +1,5 @@
 {
- "description": "A live write of radio_edit that succeeds, then the read-back fails: the caller interrupts after the first block read. After the enter, the leave frame is sent once. Session 3: read-back.",
+ "description": "A live write of radio_edit that succeeds while the caller's interrupt is raised from the first progress point after the last write frame. The read-back session runs in full and is compared, then the run ends with interrupted. The leave frame is sent once, at the end of the read-back session. Session 3: read-back.",
  "driver": {
   "asks_password": false,
   "corrupt_at": null,
@@ -8,7 +8,7 @@
   "image": "toypacket/proto/radio_edit.tpimg",
   "interrupt_ask": 10,
   "kind": "verify",
-  "leave": "answered",
+  "leave": null,
   "path": "read",
   "run": "write",
   "scenario": "verify_interrupt",
@@ -37,10 +37,24 @@
    "recv": "a50048d1017a000000004054504b5454503141312e3031202020200300ac00000000000000000000000000010038001000040002007800140002000300a0000c00010036ce060048006f000f"
   },
   {
-   "send": "a5000850027a000000000079"
+   "send": "a5000851017a0000400040f9"
   },
   {
    "at": 20,
+   "recv": "a50048d1017a00004000406d00650001021e005c380200520065006c000000000100005c9d06005400fc00720032000703f401eacd0100410069007200000002000c004c006f0063006100b9"
+  },
+  {
+   "send": "a5000851017a000080002c25"
+  },
+  {
+   "at": 25,
+   "recv": "a50034d1017a000080002c6c00200020002000030000024600650072006e007a006f006e0065000103010873160b01420061007300650006"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 30,
    "recv": "a50004d0027a00f5"
   }
  ],

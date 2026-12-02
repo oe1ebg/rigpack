@@ -36,11 +36,11 @@ type WriteFn = fn(&DriverOptions, bool, Vec<u8>) -> Core<'static, Report>;
 type DescribeFn = fn(&[u8]) -> Result<(Value, Value), String>;
 
 fn identify_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
-    rigpack_io::driver::step::identify::<P>()
+    rigpack_io::driver::step::identify_interruptible::<P>()
 }
 
 fn identify_packets_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
-    rigpack_io::driver::step::identify_packets::<P>()
+    rigpack_io::driver::step::identify_packets_interruptible::<P>()
 }
 
 fn read_of<P: DriverPack + 'static>(

@@ -22,7 +22,8 @@ serde_json.workspace = true
 clap.workspace = true
 sha2.workspace = true
 rmcp.workspace = true
-tokio.workspace = true
+# the `signal` feature turns Ctrl-C into the interrupt handle of identify, read, write and restore (ADR 0033 WP14)
+tokio = { workspace = true, features = ["signal"] }
 getrandom.workspace = true
 
 [dev-dependencies]

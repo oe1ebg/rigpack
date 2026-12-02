@@ -86,8 +86,8 @@
       "sha256": "24db8113a410629fd1610da0d6ad76c45ad0e647b3f4462856185b6a6431ca46"
     },
     "machine_results.schema.json": {
-      "version": "0.1.18",
-      "sha256": "2a79d58fbec42f158b4dd0ff2e62fa363d804788a7fe987038d980e8679bdc07"
+      "version": "0.1.19",
+      "sha256": "1bad16531197e084b7f54c8008556aa62700ed7ab7b8304d3753b3f433241d7b"
     },
     "mcp_results.schema.json": {
       "version": "0.1.16",

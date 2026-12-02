@@ -356,6 +356,32 @@ fn every_driver_error_code_has_its_exit_code() {
     }
 }
 
+#[test]
+fn a_raised_ctrl_c_flag_reaches_the_handle_of_four_commands_and_never_that_of_mcp() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    for cmd in ["identify", "read", "write", "restore"] {
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut io = dead_io(Ok(vec![]));
+        let args: Vec<String> = ["prog", cmd].iter().map(|s| s.to_string()).collect();
+        assert!(crate::install_ctrl_c(&mut io, &args, flag.clone()), "{cmd}");
+        let handle = io.interrupt.as_mut().expect("a handle is installed");
+        assert!(!handle.interrupted(), "{cmd}: not raised yet");
+        flag.store(true, Ordering::SeqCst);
+        assert!(
+            handle.interrupted(),
+            "{cmd}: the raised flag reaches the handle"
+        );
+    }
+    for cmd in ["mcp", "ports", "lookup", "channels"] {
+        let mut io = dead_io(Ok(vec![]));
+        let args: Vec<String> = ["prog", cmd].iter().map(|s| s.to_string()).collect();
+        let flag = Arc::new(AtomicBool::new(true));
+        assert!(!crate::install_ctrl_c(&mut io, &args, flag), "{cmd}");
+        assert!(io.interrupt.is_none(), "{cmd}: no handle");
+    }
+}
+
 /// A radio side with a port list and no transport: every opener would be a failure of the test.
 fn dead_io(ports: Result<Vec<Value>, String>) -> crate::RadioIo {
     struct Never;

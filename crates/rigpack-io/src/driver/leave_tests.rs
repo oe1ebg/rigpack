@@ -157,6 +157,7 @@ impl Link {
                     false => Event::Noted,
                 }
             }
+            Step::Open { .. } => Event::Opened,
             other => panic!("unexpected step {other:?}"),
         }
     }
@@ -509,6 +510,118 @@ fn a_run_that_is_not_interruptible_reads_an_interrupt_as_progress() {
     assert_eq!(frames(&link), [ident(), ident(), leave_frame()]);
 }
 
+/// A write-path session of `machine` whose saved backup is `b"bk"`, with the test's link.
+fn write_session(
+    pack: PackFns,
+    machine: Script,
+    link: &mut Link,
+) -> Result<SessionEnd, DriverError> {
+    let gate = (pack.gate)(GatePath::Write, &tp_id(), &[]).unwrap();
+    let mut core = Core::new(flow::exchange(
+        pack,
+        "write",
+        GatePath::Write,
+        rigpack_codec::format::walker::sha256_hex(b"bk"),
+        tp_id(),
+        Held::Owned(Box::new(machine)),
+        gate,
+        false,
+        None,
+    ));
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => return result,
+        }
+    }
+}
+
+/// A write machine that hands over its backup (or not), reports `done` of `total`, then sends one more frame.
+fn write_progress(saved: bool, done: usize, total: usize) -> Script {
+    let mut fed = Vec::new();
+    if saved {
+        fed.push(Action::SaveBackup(b"bk".to_vec()));
+    }
+    fed.extend([
+        Action::Progress {
+            step: "write_block".to_string(),
+            done,
+            total,
+        },
+        Action::Send(ident()),
+        Action::Wait(500),
+    ]);
+    Script::new(Mode::Entered, fed)
+}
+
+#[test]
+fn the_last_progress_of_a_write_after_its_backup_does_not_take_the_interrupt() {
+    // the last progress after the backup: every write frame of its count was sent, so the session goes on to its end
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    link.interrupt = true;
+    let end = write_session(pack(true), write_progress(true, 2, 2), &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+    assert_eq!(link.asks, 1);
+    assert_eq!(frames(&link), [ident(), ident(), leave_frame()]);
+    // an earlier progress of the write, and any progress before the backup, take it
+    for (saved, done) in [(true, 1), (false, 2)] {
+        let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+        link.interrupt = true;
+        let e = write_session(pack(true), write_progress(saved, done, 2), &mut link).unwrap_err();
+        let (inner, leave) = left(&e);
+        assert!(matches!(inner, DriverError::Interrupted), "{saved} {done}");
+        assert_eq!(leave, LeaveOutcome::Answered);
+        assert_eq!(frames(&link), [ident(), leave_frame()]);
+        assert!(link.sent.iter().all(|(p, _)| *p == GatePath::Write));
+    }
+    // a progress without a total is never the last one
+    let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+    link.interrupt = true;
+    let e = write_session(pack(true), write_progress(true, 0, 0), &mut link).unwrap_err();
+    assert!(matches!(left(&e).0, DriverError::Interrupted));
+}
+
+fn scripted_identify() -> Result<Box<dyn Machine>, rigpack_proto::ProtoError> {
+    Ok(Box::new(progress_then_more()))
+}
+
+/// The identify core of `pack` with the scripted identify machine, on the test's link.
+fn identify_on(interruptible: bool, link: &mut Link) -> Result<Identity, DriverError> {
+    let pack = PackFns {
+        identify: scripted_identify,
+        ..pack(interruptible)
+    };
+    let mut core = Core::new(flow::identify(pack, None));
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => return result,
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_identify_drops_the_batch_and_leaves_once_and_a_plain_one_goes_on() {
+    let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+    link.interrupt = true;
+    let e = identify_on(true, &mut link).unwrap_err();
+    assert_eq!(e.code(), "interrupted");
+    let (inner, leave) = left(&e);
+    assert!(matches!(inner, DriverError::Interrupted));
+    assert_eq!(leave, LeaveOutcome::Answered);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+    assert!(link.sent.iter().all(|(p, _)| *p == GatePath::Read));
+    // the plain identify reads the raised handle as noted: the batch goes on
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    link.interrupt = true;
+    let e = identify_on(false, &mut link).unwrap_err();
+    assert_eq!(e.code(), "machine-failed");
+    assert_eq!(link.asks, 1);
+    assert_eq!(frames(&link), [ident(), ident(), leave_frame()]);
+}
+
 // ------------------------------------------------------------------ the pump's contract
 
 #[test]
@@ -627,5 +740,25 @@ fn the_interruptible_stream_entries_run_as_the_plain_ones_until_the_handle_is_ra
     assert!(matches!(e, DriverError::Interrupted), "{e:?}");
     assert_eq!(e.leave(), None);
     assert_eq!(b.write_frames(), 0);
+    // the identify: the same identity and frames as the plain one, and with a raised handle the same frames but no
+    // identity
+    let plain = Bench::new(FakeRadio::new(held()));
+    let mut opener = plain.clone();
+    let want = driver.identify(&mut opener, &mut plain.clock()).unwrap();
+    let b = Bench::new(FakeRadio::new(held()));
+    let mut opener = b.clone();
+    let got = driver
+        .identify_interruptible(&mut opener, &mut b.clock(), &mut down)
+        .unwrap();
+    assert_eq!(got, want);
+    assert_eq!(b.sent(), plain.sent());
+    let b = Bench::new(FakeRadio::new(held()));
+    let mut opener = b.clone();
+    let e = driver
+        .identify_interruptible(&mut opener, &mut b.clock(), &mut up)
+        .unwrap_err();
+    assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+    assert_eq!(b.sent(), plain.sent());
+    assert_eq!(b.opens().len(), 1);
     fs::remove_dir_all(&dir).unwrap();
 }

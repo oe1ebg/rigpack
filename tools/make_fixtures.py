@@ -1363,6 +1363,23 @@ RESTORE_TIMEOUT_PROBES = 4       # probes of a radio that never restarts: limit 
 RESTORE_PAIRS = [['backlight', 'high'], ['squelch', 4]]
 
 
+RESTORE_INTERRUPT_WRITE_SENDS = 8   # frames the write session sent when the interrupt of `write_interrupted` was raised
+
+
+def r_prefix(rec, sends):
+    """The first `sends` sent frames of a recording with the answers that precede the next send; nothing after."""
+    out, n = [], 0
+    for e in rec.events:
+        if 'send' in e:
+            if n == sends:
+                break
+            n += 1
+        out.append(e)
+    cut = Recorder()
+    cut.events, cut.now = out, rec.now
+    return cut
+
+
 def r_probe(answer=None):
     """A restart probe: one read-path line with the ident only, silent (None) or answered `answer`."""
     rec = d_session()
@@ -1441,6 +1458,17 @@ def restore_fixtures(images):
         ('live_set_failed', 'The backup read of the live-set step shows another model than the written one: the run '
          'ends with model-mismatch at step live-set; nothing is set.', 'container_radio_read.tcx', 'model-mismatch',
          'live-set', write_step + probes(0) + [('live-backup', 'read', r_g2(d_read(other, size=RESTORE_IMAGE_SIZE, ident=answer)))]),
+        ('write_interrupted', 'The caller\'s interrupt is raised from the 14th progress point of the run, inside the '
+         'write session after its first write frame: no further write frame is sent, no read-back, restart probe or '
+         'live-set line opens, and the run ends with interrupted at step write. The backup stays stored.',
+         'container_radio_read.tcx', 'interrupted', 'write',
+         [write_step[0], ('write', 'write', r_prefix(write_step[1][2], RESTORE_INTERRUPT_WRITE_SENDS))], 14),
+        ('readback_interrupted', 'The caller\'s interrupt is raised during the read-back, after the last write frame: '
+         'the read-back runs to the end and is compared, then the run ends with interrupted at step restart before '
+         'any probe frame.', 'container_radio_read.tcx', 'interrupted', 'restart', write_step, 15),
+        ('probe_interrupted', 'The caller\'s interrupt is raised during the first restart probe: no second probe and '
+         'no live-set line opens, and the run ends with interrupted at step restart.', 'container_radio_read.tcx',
+         'interrupted', 'restart', write_step + probes(1, last='silent'), 24),
         ('unverified_refused', 'The radio is a TC1F, a model that is listed but not verified (schema 0.3.24, P43), '
          'and the restore has no allow_unverified flag: the run ends with model-unverified at step write after the '
          'backup read; no write-path frame is sent and no restart probe opens.', 'container_radio_read.tcx',
@@ -1449,10 +1477,12 @@ def restore_fixtures(images):
          'line opens, so the scenario has no transcript.', 'container_new_file.tcx', 'backup-not-radio-read', None, []),
     ]
     out = {}
-    for name, text, file, expect, step, sessions in scenarios:
+    for name, text, file, expect, step, sessions, *ask in scenarios:
         info = {'scenario': name, 'path': 'toyclone/restore/inputs/' + file, 'radio_model': 'TC1F',
                 'items': RESTORE_PAIRS, 'expect': expect, 'failed_step': step,
                 'allow_unverified': name != 'unverified_refused'}
+        if ask:
+            info['interrupt_ask'] = ask[0]
         if not sessions:
             out['%s/scenario.json' % name] = {'schema_version': RESTORE_SCHEMA_VERSION, 'description': text,
                                               'restore': info}

@@ -669,3 +669,279 @@ fn the_clock_leaf_takes_only_a_tick() {
         Output::End(Ok(7))
     ));
 }
+
+// ------------------------------------------------------------------ the interruptible restore (ADR 0033 WP14)
+
+/// The caller's handle of the interruptible restore: raised from its `at`-th ask (from 1) on, as a caller's stays
+/// raised. At each ask it notes the lines opened and the write-path frames sent so far.
+struct Raise {
+    bench: Bench,
+    at: Option<usize>,
+    asks: Vec<(usize, usize)>,
+}
+
+impl super::Interrupt for Raise {
+    fn interrupted(&mut self) -> bool {
+        self.asks
+            .push((self.bench.opens().len(), self.bench.write_frames()));
+        self.at.is_some_and(|at| self.asks.len() >= at)
+    }
+}
+
+/// The declared pack with the interruptible table.
+fn interruptible_pack() -> PackFns {
+    PackFns {
+        interruptible: true,
+        ..declared_pack()
+    }
+}
+
+/// What an interruptible restore left: its result, the asks, and the names of the files in the backup folder.
+struct Raised {
+    result: Result<RestoreReport, RestoreError>,
+    asks: Vec<(usize, usize)>,
+    files: Vec<String>,
+}
+
+/// An interruptible restore of the backup with the declared items, its handle raised from the `at`-th ask on.
+fn run_raised(b: &Bench, name: &str, live: bool, at: Option<usize>) -> Raised {
+    let d = dir(name);
+    let mut raise = Raise {
+        bench: b.clone(),
+        at,
+        asks: Vec::new(),
+    };
+    let mut opener = b.clone();
+    let result = restore::run(
+        &interruptible_pack(),
+        &options(&d, live),
+        false,
+        &backup_c(),
+        &items(),
+        &mut opener,
+        &mut b.clock(),
+        &mut raise,
+    );
+    let mut files: Vec<String> = fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    fs::remove_dir_all(&d).unwrap();
+    Raised {
+        result,
+        asks: raise.asks,
+        files,
+    }
+}
+
+/// The asks of an interruptible restore that nothing interrupts, on a radio that `radio` sets up.
+fn asks_of(name: &str, radio: impl FnOnce(FakeRadio) -> FakeRadio) -> Vec<(usize, usize)> {
+    let b = bench(radio);
+    let r = run_raised(&b, &format!("asks-{name}"), true, None);
+    done_of(r.result.unwrap());
+    r.asks
+}
+
+/// The ask (from 1) that `pick` finds first among `asks`.
+fn ask_where(asks: &[(usize, usize)], pick: impl Fn(usize, usize) -> bool) -> usize {
+    asks.iter().position(|&(o, w)| pick(o, w)).unwrap() + 1
+}
+
+fn interrupted_at(r: &Raised, step: &str) {
+    let e = r.result.as_ref().unwrap_err();
+    assert_eq!(e.code(), "interrupted", "{e}");
+    assert_eq!(failed_step(e), Some(step), "{e}");
+}
+
+#[test]
+fn an_interruptible_restore_that_nothing_interrupts_is_the_plain_restore() {
+    for restarts in [0, 2] {
+        let plain_bench = bench(|r| r.restarts_after(restarts));
+        let d = dir("same");
+        let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut opener = plain_bench.clone();
+        let plain = restore::run(
+            &declared_pack(),
+            &options(&d, true),
+            false,
+            &backup_c(),
+            &items(),
+            &mut opener,
+            &mut plain_bench.clock(),
+            &mut never,
+        );
+        let mut plain_files: Vec<String> = fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        plain_files.sort();
+        fs::remove_dir_all(&d).unwrap();
+        let b = bench(|r| r.restarts_after(restarts));
+        let r = run_raised(&b, "same", true, None);
+        assert_eq!(r.result.as_ref().unwrap(), plain.as_ref().unwrap());
+        assert_eq!(r.files, plain_files);
+        assert_eq!(all(&b), all(&plain_bench));
+        assert_eq!(b.received(), plain_bench.received());
+        assert!(matches!(r.result, Ok(RestoreReport::Done(_))));
+    }
+    // a failed step keeps its code and its step
+    let b = bench(|r| r.restarts_after(0).corrupt_after_write(300));
+    let e = run_raised(&b, "same-failed", true, None)
+        .result
+        .unwrap_err();
+    assert_eq!(e.code(), "readback-mismatch", "{e}");
+    assert_eq!(failed_step(&e), Some("write"));
+}
+
+#[test]
+fn an_interrupt_in_the_backup_read_ends_the_write_step_before_any_write_frame() {
+    let b = bench(|r| r.restarts_after(0));
+    let r = run_raised(&b, "int-backup", true, Some(1));
+    interrupted_at(&r, "write");
+    assert_eq!(r.asks, [(1, 0)]);
+    assert_eq!(b.opens().len(), 1);
+    assert_eq!(b.write_frames(), 0);
+    assert!(probe_lines(&b).is_empty());
+    assert_eq!(b.radio.borrow().image(), &held_c()[..]);
+}
+
+#[test]
+fn an_interrupt_in_the_write_session_sends_no_further_write_frame_and_keeps_the_stored_files() {
+    let asks = asks_of("2", |r| r.restarts_after(0));
+    let at = ask_where(&asks, |opens, writes| opens == 2 && writes > 0);
+    let b = bench(|r| r.restarts_after(0));
+    let r = run_raised(&b, "int-write", true, Some(at));
+    interrupted_at(&r, "write");
+    assert_eq!(b.opens().len(), 2, "no read-back, no probe");
+    // no write-path frame after the interrupt but the leave frame, when one is due
+    assert!(b.write_frames() <= asks[at - 1].1 + 1);
+    assert!(live_frames(&b).is_empty());
+    assert_ne!(b.radio.borrow().image(), &backup_c()[..]);
+    // the backup and the payload were stored before the write session, and stay
+    let uninterrupted = {
+        let b = bench(|r| r.restarts_after(0).never_restarts());
+        let r = run_raised(&b, "int-write-files", true, None);
+        assert_eq!(r.result.unwrap_err().code(), "restore-restart-timeout");
+        r.files
+    };
+    assert!(!r.files.is_empty());
+    assert_eq!(r.files, uninterrupted);
+}
+
+#[test]
+fn after_the_last_write_frame_the_read_back_runs_and_the_restart_step_ends_before_any_probe() {
+    let asks = asks_of("3", |r| r.restarts_after(0));
+    // the first ask of the read-back, and the last ask of the write session (after its last block's answer)
+    let read_back = ask_where(&asks, |opens, _| opens == 3);
+    for at in [read_back, read_back - 1] {
+        let b = bench(|r| r.restarts_after(0));
+        let r = run_raised(&b, "int-after-write", true, Some(at));
+        interrupted_at(&r, "restart");
+        assert_eq!(b.radio.borrow().image(), &backup_c()[..]);
+        assert_eq!(
+            b.opens().len(),
+            3,
+            "backup, write, read-back; no probe line"
+        );
+        assert!(probe_lines(&b).is_empty());
+        assert!(live_frames(&b).is_empty());
+        // the read-back session ran in full: all its frames are read-path frames
+        assert!(b
+            .received()
+            .iter()
+            .filter(|(l, _)| *l == 3)
+            .all(|(_, p)| *p == GatePath::Read));
+        assert_eq!(on_line(&b, 3).len(), on_line(&b, 1).len());
+    }
+    // a read-back that differs keeps its own code
+    let b = bench(|r| r.restarts_after(0).corrupt_after_write(300));
+    let r = run_raised(&b, "int-mismatch", true, Some(read_back));
+    let e = r.result.unwrap_err();
+    assert_eq!(e.code(), "readback-mismatch", "{e}");
+    assert_eq!(failed_step(&e), Some("write"));
+}
+
+#[test]
+fn an_interrupt_during_the_restart_wait_starts_no_further_probe() {
+    let asks = asks_of("4", |r| r.restarts_after(2));
+    // the ask before the second probe: the first probe's line is open
+    let at = ask_where(&asks, |opens, _| opens == 4);
+    let b = bench(|r| r.restarts_after(2));
+    let r = run_raised(&b, "int-wait", true, Some(at));
+    interrupted_at(&r, "restart");
+    assert_eq!(probe_lines(&b), [4]);
+    assert_eq!(b.opens().len(), 4);
+    assert!(live_frames(&b).is_empty());
+}
+
+#[test]
+fn an_interrupt_at_the_start_of_the_live_set_is_live_interrupted_with_nothing_put_back() {
+    let asks = asks_of("5", |r| r.restarts_after(0));
+    let at = ask_where(&asks, |opens, _| opens == 4);
+    let b = bench(|r| r.restarts_after(0));
+    let r = run_raised(&b, "int-live-start", true, Some(at));
+    let e = r.result.unwrap_err();
+    assert_eq!(e.code(), "live-interrupted", "{e}");
+    assert_eq!(failed_step(&e), Some("live-set"));
+    assert_eq!(e.error.restored(), Some(&[][..]));
+    assert_eq!(b.opens().len(), 4);
+    assert!(live_frames(&b).is_empty());
+}
+
+#[test]
+fn an_interrupt_inside_the_live_set_puts_back_and_reads_back_as_the_plain_restore() {
+    let b = bench(|r| r.restarts_after(0).interrupt_at_live_set(1));
+    let e = run_with(
+        &interruptible_pack(),
+        &b,
+        "int-live-inside",
+        true,
+        &backup_c(),
+        &items(),
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "live-interrupted", "{e}");
+    assert_eq!(failed_step(&e), Some("live-set"));
+    assert_eq!(live_frames(&b), ["SQL 4\r", "SQL 2\r"]);
+    assert_eq!(all(&b).last().unwrap(), "SQL?\r");
+    assert_eq!(
+        e.error.restored(),
+        Some(&[("squelch".to_string(), json!(2))][..])
+    );
+}
+
+#[test]
+fn an_interruptible_dry_run_with_a_raised_handle_opens_nothing_and_plans_the_same() {
+    let b = bench(|r| r.restarts_after(0));
+    let raised = run_raised(&b, "int-dry", false, Some(1));
+    assert!(raised.asks.is_empty(), "a dry run asks nothing");
+    assert!(b.opens().is_empty());
+    let b = bench(|r| r.restarts_after(0));
+    let plain = run_with(
+        &declared_pack(),
+        &b,
+        "int-dry",
+        false,
+        &backup_c(),
+        &items(),
+    );
+    assert_eq!(raised.result.as_ref().unwrap(), plain.as_ref().unwrap());
+    assert!(matches!(plain, Ok(RestoreReport::DryRun(_))));
+}
+
+#[test]
+fn the_public_interruptible_entry_runs_the_pack_s_own_declarations_before_any_line() {
+    // the toyclone TC-1 of the plan's size declares no restore: refused before any line, with the handle raised too
+    let b = bench(|r| r.restarts_after(0));
+    let d = dir("int-public");
+    let mut up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut opener = b.clone();
+    let e = Driver::<TcGate>::new(options(&d, true))
+        .restore_interruptible(&backup_c(), &items(), &mut opener, &mut b.clock(), &mut up)
+        .unwrap_err();
+    fs::remove_dir_all(&d).unwrap();
+    assert_eq!(e.code(), "restore-not-declared", "{e}");
+    assert_eq!(failed_step(&e), None);
+    assert!(b.opens().is_empty());
+}

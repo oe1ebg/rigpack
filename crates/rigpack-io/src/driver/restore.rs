@@ -30,13 +30,27 @@
 //!   put back, before any live-set frame), then the live set of [`super::flow::live_set`] with its full rule order.
 //!
 //! A failed step ends the run with its own error, code unchanged, and names the step; no later step runs.
+//!
+//! The interrupt (ADR 0033 WP14). [`super::Driver::restore`] asks the caller's handle only at the start of the
+//! `live-set` step. [`super::Driver::restore_interruptible`] asks it at every step; the checks before any line opens
+//! and a dry run take none and open nothing:
+//!
+//! * `write`: at the progress points of the backup read, the drift check and the write session up to its last write
+//!   frame, as an interruptible write. A raised handle ends the run with `interrupted`, step `write`; the leave frame is
+//!   sent once when the radio's mode was entered, and no later step runs. The backup and payload files stored before
+//!   stay. Once the last write frame is out, the reconnect, the read-back and the compare run to their end without it;
+//!   a failed read-back or compare keeps its own code.
+//! * `restart`: before each probe and at each progress point of a probe's session. A raised handle ends the run with
+//!   `interrupted`, step `restart` (after a sent write, before any probe); no further probe starts.
+//! * `live-set`: as in the plain entry, with the rules of [`super::Driver::live_set_interruptible`].
 
 use rigpack_proto::{GatePath, Identity, Millis, Restore};
 use serde_json::Value;
 
 use super::exchange::Held;
 use super::flow::{
-    and, done, exchange, live_set, nobody, open, preflight, sleep, write_guarded, FlowExt,
+    and, done, exchange, interrupt_point, live_set, nobody, open, preflight, sleep,
+    uninterruptible, write_guarded, FlowExt,
 };
 use super::link::LinkOpener;
 use super::live::LivePlan;
@@ -56,7 +70,9 @@ const PROBE: &str = "restart-probe";
 /// What a step ends with: its result, or its error with the step's name.
 type Ended<T> = Result<T, RestoreError>;
 
-/// The restore entry: the core's restore run over the lines of `opener`, with the caller's interrupt handle.
+/// The restore entry: the core's restore run over the lines of `opener`, with the caller's interrupt handle. `pack`
+/// decides where it is taken: with the plain table only at the start of the live-set step, with the interruptible
+/// table ([`super::Driver::restore_interruptible`]) at every step as the module documents.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     pack: &PackFns,
@@ -211,7 +227,16 @@ fn restore<'a>(
             allow_secret_change: false,
             ..options.clone()
         };
-        let write = write_guarded(pack, write_options, variant_confirmed, image, None, false);
+        // the write step asks no interrupt after its compare: in an interruptible run the restart step asks it first
+        let write = write_guarded(
+            pack,
+            write_options,
+            variant_confirmed,
+            image,
+            None,
+            false,
+            false,
+        );
         at(RestoreStep::Write, write).then(move |written| match written {
             Err(e) => done(Ok(Err(e))),
             Ok(Report::DryRun(write)) => {
@@ -278,7 +303,8 @@ fn live_steps<'a>(
             true => done(Err(DriverError::LiveInterrupted {
                 restored: Vec::new(),
             })),
-            false => live_set(pack, options, identity, pairs),
+            // the live set takes the interrupt only at its own points, between its sessions
+            false => live_set(uninterruptible(pack), options, identity, pairs),
         });
         at(RestoreStep::LiveSet, live).then(move |outcome| {
             done(Ok(outcome.map(|live_set| {
@@ -303,8 +329,13 @@ struct Wait {
 }
 
 impl Wait {
-    /// Probe `n` (from 1), `waited` milliseconds after the wait began.
+    /// Probe `n` (from 1), `waited` milliseconds after the wait began. An interruptible run asks the caller's handle
+    /// before it, and its session takes the interrupt at its progress points.
     fn probe<'a>(self, n: u32, waited: Millis) -> BoxFlow<'a, RestartWait> {
+        interrupt_point(self.pack.interruptible, PROBE).then(move |()| self.probe_now(n, waited))
+    }
+
+    fn probe_now<'a>(self, n: u32, waited: Millis) -> BoxFlow<'a, RestartWait> {
         let built = (self.pack.identify)()
             .and_then(|m| (self.pack.probe_gate)().map(|g| (m, g)))
             .map_err(DriverError::Pack);

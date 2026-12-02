@@ -107,9 +107,16 @@ type DeviceInfoPacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
 ) -> std::result::Result<DeviceInfo, DeviceInfoError>;
-type IdentifyFn = fn(&mut dyn Opener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
-type IdentifyPacketsFn =
-    fn(&mut dyn PacketOpener, &mut dyn Clock) -> std::result::Result<Identity, DriverError>;
+type IdentifyFn = fn(
+    &mut dyn Opener,
+    &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
+) -> std::result::Result<Identity, DriverError>;
+type IdentifyPacketsFn = fn(
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
+) -> std::result::Result<Identity, DriverError>;
 type WriteFn = fn(
     DriverOptions,
     bool,
@@ -132,6 +139,7 @@ type RestoreFn = fn(
     Vec<(String, Value)>,
     &mut dyn Opener,
     &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
 ) -> std::result::Result<RestoreReport, RestoreError>;
 /// The backup-file hook of a pack: the embedded image and whether the state marker is radio-read.
 type BackupStateFn = fn(&[u8]) -> Option<(Vec<u8>, bool)>;
@@ -230,15 +238,25 @@ fn files_packets_of<P: DriverPack + 'static>(
 fn identify_of<P: DriverPack + 'static>(
     op: &mut dyn Opener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<Identity, DriverError> {
-    Driver::<P>::new(DriverOptions::default()).identify(op, c)
+    let d = Driver::<P>::new(DriverOptions::default());
+    match int {
+        Some(h) => d.identify_interruptible(op, c, h),
+        None => d.identify(op, c),
+    }
 }
 
 fn identify_packets_of<P: DriverPack + 'static>(
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<Identity, DriverError> {
-    Driver::<P>::new(DriverOptions::default()).identify_packets(op, c)
+    let d = Driver::<P>::new(DriverOptions::default());
+    match int {
+        Some(h) => d.identify_packets_interruptible(op, c, h),
+        None => d.identify_packets(op, c),
+    }
 }
 
 fn write_of<P: DriverPack + 'static>(
@@ -262,10 +280,17 @@ fn restore_of<P: DriverPack + 'static>(
     items: Vec<(String, Value)>,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<RestoreReport, RestoreError> {
     let pairs: Vec<(&str, Value)> = items.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    Driver::<P>::new(o).restore(&file, &pairs, op, c, &mut never)
+    match int {
+        // the caller's handle is asked at every step of the run (the interruptible restore entry)
+        Some(h) => Driver::<P>::new(o).restore_interruptible(&file, &pairs, op, c, h),
+        None => {
+            let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            Driver::<P>::new(o).restore(&file, &pairs, op, c, &mut never)
+        }
+    }
 }
 
 fn write_packets_of<P: DriverPack + 'static>(
@@ -1125,10 +1150,11 @@ impl Opened {
         &mut self,
         entry: &RadioEntry,
         clock: &mut dyn Clock,
+        interrupt: Option<&mut dyn Interrupt>,
     ) -> std::result::Result<Identity, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.identify)(&mut **o, clock),
-            Opened::Packet(o) => (entry.identify_packets)(&mut **o, clock),
+            Opened::Stream(o) => (entry.identify)(&mut **o, clock, interrupt),
+            Opened::Packet(o) => (entry.identify_packets)(&mut **o, clock, interrupt),
         }
     }
 
@@ -1140,9 +1166,10 @@ impl Opened {
         file: Vec<u8>,
         items: Vec<(String, Value)>,
         clock: &mut dyn Clock,
+        interrupt: Option<&mut dyn Interrupt>,
     ) -> std::result::Result<RestoreReport, RestoreError> {
         match self {
-            Opened::Stream(o) => (entry.restore)(options, file, items, &mut **o, clock),
+            Opened::Stream(o) => (entry.restore)(options, file, items, &mut **o, clock, interrupt),
             Opened::Packet(_) => Err(RestoreError {
                 step: None,
                 error: DriverError::RestoreNotDeclared(
@@ -1251,7 +1278,13 @@ fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Res
     let port = resolve_port(call, io, entry, FAILED)?;
     let watch = Watch::new(io, v.one("capture"), None).wire_log(call, v.one("wire-log"))?;
     let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
-    let result = opened.identify(entry, &mut *io.clock);
+    let result = opened.identify(
+        entry,
+        &mut *io.clock,
+        io.interrupt
+            .as_mut()
+            .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+    );
     let saved = watch.finish(call.err);
     let identity = match result {
         Ok(i) => i,

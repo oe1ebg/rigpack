@@ -23,7 +23,7 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/leave/', 'toypacket/request_write/',
+                                                      'toypacket/driver/', 'toypacket/leave/', 'toypacket/identify/', 'toypacket/request_write/',
                                                       'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
@@ -1051,7 +1051,8 @@ LEAVE_SCENARIOS = {
     'read_interrupt': ('interrupted', 'answered'),
     'verify_disconnect': ('machine-failed', 'unsent'),
     'verify_error': ('machine-failed', 'answered'),
-    'verify_interrupt': ('interrupted', 'answered'),
+    # the read-back of a sent write runs in full (no interruptible write skips it); the run ends with interrupted after it
+    'verify_interrupt': ('interrupted', None),
     'write_disconnect': ('write-disconnected', 'unsent'),
     'write_error': ('machine-failed', 'answered'),
     'write_interrupt': ('interrupted', 'answered'),
@@ -1085,7 +1086,11 @@ def test_the_leave_frame_is_the_last_frame_sent_in_every_scenario_that_entered_t
     for name, (code, record) in LEAVE_SCENARIOS.items():
         failing = leave_scenario(files, name)[-1][1]
         sent = sends(failing)
-        if record in ('answered', 'unanswered'):
+        if name == 'verify_interrupt':
+            # a complete read-back session: enter, ident, every block, and the leave frame once at its normal end
+            assert sent[-1] == leave and sent.count(leave) == 1, name
+            assert len(sent) == 2 + tp.BACKUP_BLOCKS + 1, name
+        elif record in ('answered', 'unanswered'):
             assert sent[-1] == leave, name
             assert sent.count(leave) == 1, name
         else:
@@ -1124,6 +1129,10 @@ def test_an_interrupt_is_asked_at_the_progress_step_of_the_session_it_names(file
     writes = [e for e in docs[-1][1]['events'] if 'send' in e and bytes.fromhex(e['send'])[3:5] == tp.WRITE.to_bytes(2, 'big')]
     assert len(writes) == 1 < stream
     assert 'read-back' not in [d['driver']['session'] for _, d in docs]
+    # the interrupted verify shows a complete read-back session
+    verify = leave_scenario(files, 'verify_interrupt')
+    assert [d['driver']['session'] for _, d in verify] == ['backup', 'write', 'read-back']
+    assert verify[-1][1]['events'] == tp.d_read(tp.radio_images()[1]).events
 
 
 def test_the_leave_files_are_in_the_manifest_and_generation_is_byte_identical(files):
@@ -1177,3 +1186,13 @@ def test_the_stamp_frame_is_admitted_inside_the_declared_range_only(files):
             if case['config'] == 'write_narrow':
                 stamps[unit] = case['twin']['decision']
     assert stamps == {0: 'refuse', 1: 'admit', 1234: 'admit', 9999: 'admit', 10000: 'refuse', 65535: 'refuse'}
+
+
+def test_the_interrupted_identify_is_generated_listed_and_byte_identical(files):
+    name = 'toypacket/identify/interrupted/01-identify.json'
+    doc = json.loads(files[name])
+    assert doc['driver']['expect'] == 'interrupted' and doc['driver']['interrupt_ask'] == 1
+    assert doc['events'] == tp.d_identify(tp.radio_images()[0]).events
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    assert tp.sha(files[name]) == manifest[name]['sha256']
+    assert tp.identify_files() == tp.identify_files() and files[name] == tp.identify_files()[name]

@@ -42,6 +42,10 @@
 //!   an error is wrapped in [`DriverError::Left`]. A machine with no mode, one that never entered it, one that left it
 //!   or is leaving it by its own frame, sends nothing more. An event that does not answer the pending step ends the
 //!   session with `io` and no leave (the pump broke the core's contract).
+//! * The interrupt of an interruptible run ends the session at a progress point, with the leave above. On the write
+//!   path the last progress of the write (after the machine's `SaveBackup`, its `done` at its `total`) follows the last
+//!   write frame's answer: there the interrupt is not taken, the session runs to its end, and the run's read-back of
+//!   the sent write runs before the run ends ([`super::flow`]).
 
 use std::collections::VecDeque;
 
@@ -206,6 +210,11 @@ pub(crate) struct Exchange<'a> {
     leave_timeout: Millis,
     /// The pump answered a step with an event that does not answer it: no leave.
     broken: bool,
+    /// A write-path session's machine has handed over its backup (`SaveBackup`): what follows is its write.
+    saved: bool,
+    /// The pending progress is the last one of the write after the backup (its `done` reached its `total`): every
+    /// write frame of its count has been sent and answered, so the interrupt is not taken there (ADR 0033 WP14).
+    after_write: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -233,6 +242,8 @@ impl<'a> Exchange<'a> {
             mode_before: None,
             leave_timeout: 0,
             broken: false,
+            saved: false,
+            after_write: false,
         }
     }
 
@@ -510,6 +521,7 @@ impl<'a> Exchange<'a> {
                     if let Err(e) = check_digest(&self.setup.digest, &backup) {
                         return Poll::Ready(Err(e));
                     }
+                    self.saved = self.setup.path == GatePath::Write;
                 }
                 GatedAction::Other(Action::Done(outcome)) => return self.end(Ok(outcome)),
                 GatedAction::Other(Action::Failed(failure)) => return self.end(Err(failure)),
@@ -517,6 +529,7 @@ impl<'a> Exchange<'a> {
                 // a `Progress`
                 GatedAction::Other(other) => {
                     if let Action::Progress { step, done, total } = other {
+                        self.after_write = self.saved & (total > 0) & (done >= total);
                         self.state = State::Noting;
                         return Poll::Emit(Step::Progress(Progress {
                             session: self.setup.name,
@@ -736,8 +749,11 @@ impl Exchange<'_> {
                 self.perform()
             }
             // an interrupt ends an interruptible run (ADR 0033 WP14); in a live set it takes effect only between its
-            // sessions, never inside one
-            (State::Noting, Some(Event::Interrupted)) if self.setup.pack.interruptible => {
+            // sessions, never inside one. The last progress of a write after its backup comes after its last write
+            // frame: the session goes on to its end, and the read-back of the sent write runs before the run ends.
+            (State::Noting, Some(Event::Interrupted))
+                if self.setup.pack.interruptible & !self.after_write =>
+            {
                 Poll::Ready(Err(DriverError::Interrupted))
             }
             (State::Applying, Some(Event::Applied))
