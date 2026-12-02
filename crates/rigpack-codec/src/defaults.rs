@@ -235,17 +235,8 @@ fn parts<'a>(
     layout: &'a str,
 ) -> Vec<(&'a str, usize, Option<&'a Region>)> {
     let mut v = vec![(format, 0, None)];
-    let embedded = spec
-        .format(format)
-        .and_then(|d| d.embeds.as_deref())
-        .and_then(|e| Some((e, spec.format(e)?.layout(layout)?.size)));
-    if let Some((e, size)) = embedded {
-        let slot = spec.regions_of(format, layout).find(|r| {
-            r.record.is_none() && r.copy_of.is_none() && r.size == size && r.kind == "structure"
-        });
-        if let Some(r) = slot {
-            v.push((e, r.offset, Some(r)));
-        }
+    if let Some((e, r)) = spec.embedded_slot(format, layout) {
+        v.push((e, r.offset, Some(r)));
     }
     v
 }

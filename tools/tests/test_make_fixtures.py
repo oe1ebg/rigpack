@@ -70,7 +70,7 @@ def test_every_fixture_has_its_expectations(files):
         for ext in ('plain', 'lossless', 'secrets', 'detect', 'findings'):
             assert '%s.%s.json' % (stem, ext) in files, (p, ext)
     mutants = [p for p in files if p.startswith('toyclone/check/') and not p.endswith('.json')]
-    assert len(mutants) >= 14
+    assert len(mutants) >= 15
     for p in mutants:
         assert p.rsplit('.', 1)[0] + '.findings.json' in files
 
@@ -81,7 +81,7 @@ def test_image_sizes_and_magic(files):
     assert (len(a), len(b)) == (1734, 3334) == (mf.layout_geometry('a')['size'], mf.layout_geometry('b')['size'])
     assert a[:8] == b'TCIMTC1A' and b[:8] == b'TCIMTC1B'
     c = files['toyclone/files/container_a.tcx']
-    assert c[:4] == b'TOYC' and len(c) == 20 + 8 + 184 + 1734 + 2
+    assert c[:4] == b'TOYC' and len(c) == 20 + 8 + 160 + 24 + 1734 + 2
     assert struct.unpack('<H', c[-2:])[0] == sum(c[:-2]) & 0xFFFF
 
 
@@ -89,7 +89,7 @@ def test_the_container_info_holds_the_load_length_the_save_count_and_the_state(f
     for name, load, save, state in (('container_a', 1734, 7, 1), ('container_b', 3334, 258, 2)):
         c = files['toyclone/files/%s.tcx' % name]
         assert struct.unpack('<HHB', c[20:25]) == (load, save, state) and c[25:28] == bytes(3)
-        assert load == len(c) - 20 - 8 - 184 - 2
+        assert load == len(c) - 20 - 8 - 160 - 24 - 2
     bad = files['toyclone/check/load_length_wrong.tcx']
     assert struct.unpack('<H', bad[20:22])[0] == 9999
     assert struct.unpack('<H', bad[-2:])[0] == sum(bad[:-2]) & 0xFFFF
@@ -136,7 +136,7 @@ def test_the_fixtures_cover_both_bitmap_orders_and_layout_b_fields(files):
 def test_the_blob_is_b64z_in_the_lossless_container_document(files):
     doc = json.loads(files['toyclone/files/container_a.lossless.json'])
     blob = next(e for e in doc['unknown_hex'] if e['name'] == 'blob')
-    assert zlib.decompress(mf.binascii.a2b_base64(blob['b64z'])) == mf.blob_pattern(184)
+    assert zlib.decompress(mf.binascii.a2b_base64(blob['b64z'])) == mf.blob_pattern(160)
     assert 'unknown_hex' not in blob and blob['offset'] == 28 and doc['container']['version'] == 1
     assert [e['offset'] for e in doc['unknown_hex']] == sorted(e['offset'] for e in doc['unknown_hex'])
 
@@ -1306,7 +1306,7 @@ def test_the_restore_containers_hold_their_state_and_the_same_embedded_image(fil
     new = files['toyclone/restore/inputs/container_new_file.tcx']
     assert read[:4] == new[:4] == b'TOYC' and read[6:10] == b'TC1F'
     assert read[24] == mf.STATE['radio_read'] and new[24] == mf.STATE['new_file']
-    base = 20 + 8 + 184
+    base = 20 + 8 + 160 + 24
     assert read[base:-2] == new[base:-2] == mf.image_bytes(mf.restore_image(mf.fixture_images()))
 
 
@@ -1557,3 +1557,19 @@ def test_the_payload_scenarios_pin_the_expected_payload_and_the_write_before(fil
     for scenario, sessions in docs.items():
         if not scenario.startswith('payload_'):
             assert all('payload_sha256' not in d['driver'] for _, d in sessions), scenario
+
+
+def test_the_container_mirror_repeats_the_image_settings_and_one_mutant_breaks_it(files):
+    """The 24 bytes before the embedded image repeat its settings (made up); the mutant flips one byte of them."""
+    base, at = mf.IMG_BASE, mf.OFF_SET
+    for name in ('container_a', 'container_b'):
+        c = files['toyclone/files/%s.tcx' % name]
+        assert c[mf.OFF_MIRROR:base] == c[base + at:base + at + mf.SET]
+    bad = files['toyclone/check/container_mirror_differs.tcx']
+    good = files['toyclone/files/container_a.tcx']
+    diff = [i for i in range(len(good) - 2) if good[i] != bad[i]]
+    assert diff == [mf.OFF_MIRROR + 5]
+    assert struct.unpack('<H', bad[-2:])[0] == sum(bad[:-2]) & 0xFFFF
+    found = json.loads(files['toyclone/check/container_mirror_differs.findings.json'])['findings']
+    assert [(f['rule'], f['offset'], f['region']) for f in found] == [
+        ('tc_copy', mf.OFF_MIRROR + 5, 'tc_container.settings_mirror')]

@@ -3552,3 +3552,71 @@ mod preserve {
         }
     }
 }
+
+// ------------------------------------------------------------------ the settings mirror (a copy across the embedding)
+
+const MIRROR_AT: usize = 188;
+const SETTINGS_AT: usize = 212 + 50;
+const SETTINGS_LEN: usize = 24;
+
+fn mirror_and_settings(c: &[u8]) -> (&[u8], &[u8]) {
+    (
+        &c[MIRROR_AT..MIRROR_AT + SETTINGS_LEN],
+        &c[SETTINGS_AT..SETTINGS_AT + SETTINGS_LEN],
+    )
+}
+
+#[test]
+fn a_container_build_keeps_the_mirror_equal_to_the_settings_of_the_embedded_image() {
+    for model in [b"TC1A", b"TC1B"] {
+        let c = blank_container(model);
+        let doc = container_doc(&c);
+        // the plain document has no section for the mirror
+        let plain = KIT
+            .parse(&c)
+            .unwrap()
+            .export(ExportOptions::default())
+            .unwrap();
+        assert!(plain.to_string().find("mirror").is_none(), "{plain}");
+        // a changed setting changes the settings and the mirror
+        let mut doc = doc;
+        doc["settings"]["squelch"] = json!(3);
+        let out = rebuild(&doc, &c);
+        assert_ne!(out, c);
+        let (m, s) = mirror_and_settings(&out);
+        assert_eq!(m, s);
+        assert_ne!(s, mirror_and_settings(&c).1);
+        assert!(codes(&out).is_empty());
+        // a build of the unchanged document gives the stored bytes
+        assert_eq!(KIT.build(&KIT.parse(&c).unwrap()).unwrap(), c);
+    }
+}
+
+#[test]
+fn a_mirror_that_differs_is_found_at_its_byte_and_the_image_alone_stays_clean() {
+    let c = blank_container(b"TC1A");
+    let mut bad = c.clone();
+    bad[MIRROR_AT + 5] ^= 0x01;
+    let n = bad.len() - 2;
+    let sum = container_sum(&bad);
+    bad[n..].copy_from_slice(&sum.to_le_bytes());
+    let r = KIT.check(&bad).unwrap();
+    let rows: Vec<_> = r
+        .findings
+        .iter()
+        .map(|f| (f.rule.as_str(), f.offset, f.region.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "tc_copy",
+            Some(MIRROR_AT + 5),
+            "tc_container.settings_mirror"
+        )]
+    );
+    // the embedded image alone parses, builds and checks as before
+    let img = blank(b"TC1A");
+    assert_eq!(KIT.build(&KIT.parse(&img).unwrap()).unwrap(), img);
+    assert!(codes(&img).is_empty());
+    assert!(codes(&c).is_empty());
+}

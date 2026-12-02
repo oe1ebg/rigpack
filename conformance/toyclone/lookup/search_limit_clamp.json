@@ -158,6 +158,12 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "Made-up: the settings of the embedded image, stored a second time in the container (a copy across the embedded format); a build writes both equal.",
+     "key": "tc_container.settings_mirror",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The tc_image bytes.",
      "key": "tc_container.image",
      "section": "regions"
@@ -619,8 +625,8 @@
      "section": "rules"
     }
    ],
-   "shown": 100,
-   "total": 100
+   "shown": 101,
+   "total": 101
   }
  },
  "name": "search_limit_clamp",
