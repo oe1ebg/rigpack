@@ -203,6 +203,7 @@ def restore(
     live: bool = False,
     backup_dir: Optional[PathLike] = None,
     allow_unverified: bool = False,
+    operator_values: Optional[Mapping[str, Union[int, str]]] = None,
 ) -> Dict[str, Any]: ...
 def write(
     path: PathLike,

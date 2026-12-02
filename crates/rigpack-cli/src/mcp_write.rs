@@ -85,8 +85,8 @@ pub(crate) struct WriteOptions {
     /// restore carries none.
     pub allow_secret_change: bool,
     /// The operator values of this write (schema 0.3.27, P52), key to decimal text, in key order; bound to the token, so a
-    /// live write uses the planned values and no others. Nothing is remembered from an earlier plan. A restore carries
-    /// none.
+    /// live write uses the planned values and no others. Nothing is remembered from an earlier plan. A restore plan
+    /// carries its own.
     pub operator_values: Vec<(String, String)>,
 }
 
@@ -271,7 +271,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("allow_unverified", bo("Allow, for this write only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a write ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_write takes no flag: only a plan made with this option lets its token pass that check.")),
                     ("clone", bo("Write as a clone, for this write only (P44): the pack's radio-owned parts of the write kind clone are taken from the radio's backup as well, after the model checks and before the policy check and the read-back. Off by default and never remembered; a pack that declares no clone parts refuses it, also in the plan. The plan lists the declared radio-owned sets and the clone parts. radio_write takes no flag: only a plan made with this option writes as a clone. The restore tools have no such option.")),
                     ("allow_secret_change", bo("Allow, for this write only (P48), an image whose secret bytes differ from the radio's privileged backup (the plan lists the declared secret views and this flag). Without it such a write ends with secret-differs (exit code 4) after the privileged backup read, before the backup is saved and before any write frame; the error names the view, the range and the region, never a byte value. Off by default and never remembered; it reaches no gate, allowlist, write set or image policy. radio_write takes no flag: only a plan made with this option lets its token write such an image. The restore tools have no such option.")),
-                    ("operator_values", json!({"type": "object", "additionalProperties": {"type": ["integer", "string"]}, "description": "Operator values for this write only (P52): slot key to a decimal unsigned integer (a number or a decimal string), for a pack that declares the slots. The plan lists the slots and the supplied values and the token is bound to exactly these values; nothing is remembered for a later plan. A restore plan takes none."})),
+                    ("operator_values", json!({"type": "object", "additionalProperties": {"type": ["integer", "string"]}, "description": "Operator values for this write only (P52): slot key to a decimal unsigned integer (a number or a decimal string), for a pack that declares the slots. The plan lists the slots and the supplied values and the token is bound to exactly these values; nothing is remembered for a later plan. A restore plan takes its own."})),
                     ("confirm_variant", bo("Confirm, for this write only, that the radio may be a declared variant of the image's model (the plan lists the variants of the image's model). radio_write takes no confirmation: only a plan made with this option lets its token pass that check.")),
                 ],
                 &["file"],
@@ -298,6 +298,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("allow_unverified", bo("Allow, for this restore only, a model that the product lists but has not verified (the plan reports model_status and allow_unverified). Without it such a restore ends with model-unverified after the backup read, before any write frame. A model the product does not list and a model whose declared allowance is false stay refused with it. radio_restore takes no flag: only a plan made with this option lets its token pass that check.")),
                     ("host_name", st("The host name a live restore lays into the image where the pack declares one (a value only).")),
                     ("adapter_address", st("The adapter address, as hex digits, a live restore lays into the image where the pack declares one (a value only).")),
+                    ("operator_values", json!({"type": "object", "additionalProperties": {"type": ["integer", "string"]}, "description": "Operator values for this restore only (P52): slot key to a decimal unsigned integer (a number or a decimal string), for a pack that declares the slots. The plan lists the slots and the supplied values and the token is bound to exactly these values; radio_restore takes none and runs with the planned ones. Nothing is remembered for a later plan."})),
                 ],
                 &["file", "port"],
             ),
@@ -537,6 +538,9 @@ pub(crate) fn restore_argv(
     if options.allow_unverified {
         v.push("--allow-unverified".into());
     }
+    for (k, value) in &options.operator_values {
+        v.push(format!("--operator-value={k}={value}"));
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -569,6 +573,7 @@ fn radio_restore_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         host_name: opt_s(a, "host_name").map(str::to_owned),
         adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
         allow_unverified: flag(a, "allow_unverified"),
+        operator_values: operator_values(a)?,
         ..WriteOptions::default()
     };
     let (_scratch, copy) = private_copy(&bytes)?;

@@ -15,6 +15,11 @@ fn marks(mut v: Value) -> Value {
 
 /// A 24-byte file: head (version byte), a zero region, an unknown range with seen content, two 4-byte items.
 fn spec(rules: bool) -> &'static Spec {
+    spec_with(rules, true)
+}
+
+/// The same spec; `seen` tells whether the unknown range lists `values_seen`.
+fn spec_with(rules: bool, seen: bool) -> &'static Spec {
     let fields = json!({
         "schema_version": "0.1.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "acct_file", "name": "A", "radio": "Acct",
@@ -56,9 +61,15 @@ fn spec(rules: bool) -> &'static Spec {
     let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [marks(json!({
         "key": "acct.mode", "name": "Mode", "values": [{"value": 0, "name": "A"}, {"value": 1, "name": "B"}],
         "raw_values": [7]}))]});
+    let mut unk = marks(
+        json!({"key": "acct_file.unk", "format": "acct_file", "layouts": ["l"], "kind": "unknown",
+        "seen": "x", "regions": ["acct_file.unk"], "offset": 12, "size": 4, "values_seen": ["01020304"]}),
+    );
+    if !seen {
+        unk.as_object_mut().unwrap().remove("values_seen");
+    }
     let undecoded = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "ranges": [
-        marks(json!({"key": "acct_file.unk", "format": "acct_file", "layouts": ["l"], "kind": "unknown", "seen": "x",
-            "regions": ["acct_file.unk"], "offset": 12, "size": 4, "values_seen": ["01020304"]})),
+        unk,
         marks(json!({"key": "acct_file.spare", "format": "acct_file", "layouts": ["l"], "kind": "zero", "seen": "0",
             "field": "acct.item.spare"})),
     ]});
@@ -180,6 +191,24 @@ fn a_nonzero_byte_in_a_zero_region_is_unknown_bytes() {
 #[test]
 fn unknown_ranges_accept_zero_and_seen_content_and_warn_on_other_content() {
     let s = spec(false);
+    let mut b = good();
+    b[12..16].fill(0);
+    assert!(run(s, &b, "l").is_empty());
+    b[12..16].copy_from_slice(&[0, 0, 9, 9]);
+    assert_eq!(
+        run(s, &b, "l"),
+        [(
+            "known-undecoded".into(),
+            Some(14),
+            "acct_file.unk".into(),
+            Severity::Warning
+        )]
+    );
+}
+
+#[test]
+fn an_unknown_range_without_values_seen_warns_on_any_nonzero_content() {
+    let s = spec_with(false, false);
     let mut b = good();
     b[12..16].fill(0);
     assert!(run(s, &b, "l").is_empty());
