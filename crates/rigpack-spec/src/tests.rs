@@ -2158,3 +2158,119 @@ fn an_inconsistent_copy_or_link_declaration_is_refused_and_names_the_region_or_f
         assert!(e.contains(want), "{name}: {e}");
     }
 }
+
+// ------------------------------------------------------------------------------ copy_of across an embedded format
+
+/// The demo spec with a second format `demo_outer` that embeds `demo_image`: a head (4), the embedded image (16, layout
+/// `image`) and a mirror (12) that repeats the body of the image.
+fn outer(mirror: Value) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |v| {
+        v["formats"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo_outer", "name": "Demo outer", "radio": "Demo", "embeds": "demo_image",
+            "layouts": [{"name": "image", "size": 32}]
+        })));
+        v["regions"].as_array_mut().unwrap().extend([
+            marks(
+                json!({"key": "demo_outer.head", "format": "demo_outer", "layouts": ["image"],
+                "offset": 0, "size": 4, "kind": "unknown", "name": "Head"}),
+            ),
+            marks(
+                json!({"key": "demo_outer.image", "format": "demo_outer", "layouts": ["image"],
+                "offset": 4, "size": 16, "kind": "structure", "name": "Image"}),
+            ),
+            marks(
+                json!({"key": "demo_outer.mirror", "format": "demo_outer", "layouts": ["image"],
+                "offset": 20, "size": 12, "kind": "structure", "name": "Mirror"}),
+            ),
+        ]);
+        let m = &mut v["regions"][5];
+        for (k, x) in mirror.as_object().unwrap() {
+            m[k] = x.clone();
+        }
+    })
+}
+
+fn mirror_of(original: &str) -> Value {
+    json!({"copy_of": original})
+}
+
+#[test]
+fn a_copy_of_a_region_of_the_embedded_format_of_equal_size_loads() {
+    let s = build(outer(mirror_of("demo_image.body"))).expect("loads");
+    assert_eq!(s.embedded_offset("demo_outer", "image"), Some(4));
+    assert_eq!(
+        s.embedded_slot("demo_outer", "image").unwrap().0,
+        "demo_image"
+    );
+    assert_eq!(s.embedded_offset("demo_image", "image"), None);
+    assert_eq!(s.embedded_offset("demo_outer", "nope"), None);
+    // a byte order transform of a width that divides the size is allowed
+    let files = outer(json!({"copy_of": "demo_image.body",
+        "copy_transform": {"kind": "byte_order", "width": 4}}));
+    build(files).expect("a byte_order copy loads");
+}
+
+#[test]
+fn every_other_cross_format_copy_is_refused_with_the_key_and_the_reason() {
+    let key = "demo_outer.mirror";
+    let cases: Vec<(&str, Vec<(&'static str, Value)>)> = vec![
+        ("not a region of the spec", outer(mirror_of("nope"))),
+        ("size", outer(mirror_of("demo_image.head"))),
+        (
+            "authority",
+            outer(json!({"copy_of": "demo_image.body", "authority": "copy"})),
+        ),
+        (
+            "not in layout",
+            with(
+                outer(json!({"copy_of": "demo_image.body_big", "size": 28})),
+                "fields.json",
+                |v| v["formats"][1]["layouts"][0]["size"] = json!(48),
+            ),
+        ),
+        (
+            "embedded part",
+            with(outer(mirror_of("demo_image.body")), "fields.json", |v| {
+                v["regions"][4]["kind"] = json!("unknown");
+            }),
+        ),
+    ];
+    for (why, files) in cases {
+        let e = err(build(files));
+        assert!(e.contains(key) && e.contains(why), "{why}: {e}");
+    }
+}
+
+#[test]
+fn a_copy_across_the_embedding_in_the_wrong_direction_or_deeper_is_refused() {
+    // the embedded format copies a region of the format that embeds it
+    let e = err(build(with(outer(json!({})), "fields.json", |v| {
+        v["regions"][1]["copy_of"] = json!("demo_outer.head")
+    })));
+    assert!(
+        e.contains("demo_image.body") && e.contains("not embed"),
+        "{e}"
+    );
+    // an embedding two levels deep
+    let e = err(build(with(outer(json!({})), "fields.json", |v| {
+        v["formats"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo_top", "name": "Demo top", "radio": "Demo", "embeds": "demo_outer",
+            "layouts": [{"name": "image", "size": 44}]
+        })));
+        v["regions"].as_array_mut().unwrap().extend([
+            marks(
+                json!({"key": "demo_top.outer", "format": "demo_top", "layouts": ["image"],
+                    "offset": 0, "size": 32, "kind": "structure", "name": "Outer"}),
+            ),
+            marks(
+                json!({"key": "demo_top.mirror", "format": "demo_top", "layouts": ["image"],
+                    "offset": 32, "size": 12, "kind": "structure", "name": "Mirror",
+                    "copy_of": "demo_image.body"}),
+            ),
+        ]);
+    })));
+    assert!(
+        e.contains("demo_top.mirror") && e.contains("not embed"),
+        "{e}"
+    );
+}

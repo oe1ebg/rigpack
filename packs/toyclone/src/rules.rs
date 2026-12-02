@@ -115,22 +115,25 @@ impl CheckRule for TcCopy {
         let Some((layout, base)) = image_part(ctx) else {
             return Vec::new();
         };
-        copy_mismatches(
+        let mut found = copy_mismatches(
             ctx.spec,
             IMAGE,
             &layout,
             ctx.bytes.get(base..).unwrap_or_default(),
-        )
-        .into_iter()
-        .filter_map(|(copy, orig, at)| {
-            ctx.finding(
-                "tc_copy",
-                Some(base + at),
-                &copy,
-                format!("differs from {orig}"),
-            )
-        })
-        .collect()
+        );
+        for f in &mut found {
+            f.2 += base;
+        }
+        // a container also repeats the settings of its embedded image (a copy across the embedded format)
+        if ctx.detected.is_some_and(|d| d.format == CONTAINER) {
+            found.extend(copy_mismatches(ctx.spec, CONTAINER, &layout, ctx.bytes));
+        }
+        found
+            .into_iter()
+            .filter_map(|(copy, orig, at)| {
+                ctx.finding("tc_copy", Some(at), &copy, format!("differs from {orig}"))
+            })
+            .collect()
     }
 }
 

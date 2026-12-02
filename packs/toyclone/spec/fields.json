@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.12",
+ "schema_version": "0.1.14",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -686,7 +686,7 @@
     "b"
    ],
    "offset": 28,
-   "size": 184,
+   "size": 160,
    "kind": "unknown",
    "name": "Blob",
    "doc_form": "b64z",
@@ -696,6 +696,24 @@
     "capture"
    ],
    "fill": "0x00"
+  },
+  {
+   "key": "tc_container.settings_mirror",
+   "format": "tc_container",
+   "layouts": [
+    "a",
+    "b"
+   ],
+   "offset": 188,
+   "size": 24,
+   "kind": "structure",
+   "name": "Settings mirror",
+   "copy_of": "tc_image.settings",
+   "doc": "Made-up: the settings of the embedded image, stored a second time in the container (a copy across the embedded format); a build writes both equal.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   },
   {
    "key": "tc_container.image",
