@@ -28,7 +28,9 @@ use super::rules::{
     PayloadFiles, PlanFacts, ReadRule, SavedBackup, DRIFT_CHECK,
 };
 use super::served::{ServedCheck, Serving};
-use super::step::{unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Step, StoreFailure};
+use super::step::{
+    unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Progress, Step, StoreFailure,
+};
 use super::{
     DriverOptions, DryRunPlan, PackFns, PlannedSecretView, RateFound, ReadImage, Report,
     SecretGuardRecord, SessionEnd, SessionPath, StoredPayload, Unchanged, Written,
@@ -252,6 +254,35 @@ pub(super) fn failed(
             },
             leave,
         )
+    })
+}
+
+/// `pack` for the sessions of a run that no longer take the caller's interrupt (the read-back of a sent write, a live
+/// set): a progress step answered with [`Event::Interrupted`] is noted there ([`super::exchange`]).
+pub(super) fn uninterruptible(pack: PackFns) -> PackFns {
+    PackFns {
+        interruptible: false,
+        ..pack
+    }
+}
+
+/// An interrupt point of an interruptible run between its sessions (ADR 0033 WP14): with `asked` set, a progress step
+/// of `session` that the native pump answers with [`Event::Interrupted`] while the caller's handle is raised, which
+/// ends the run with `interrupted`. Without `asked` nothing is emitted.
+pub(super) fn interrupt_point<'a>(asked: bool, session: &'static str) -> BoxFlow<'a, ()> {
+    if !asked {
+        return done(Ok(()));
+    }
+    let step = Step::Progress(Progress {
+        session,
+        step: "interrupt".to_string(),
+        done: 0,
+        total: 0,
+    });
+    ask(step, |event| match event {
+        Event::Noted => Ok(Ok(())),
+        Event::Interrupted => Ok(Err(DriverError::Interrupted)),
+        event => Err(event),
     })
 }
 
@@ -526,11 +557,17 @@ pub(crate) fn write_variant<'a>(
     image: Vec<u8>,
     receive: Option<usize>,
 ) -> BoxFlow<'a, Report> {
-    write_guarded(pack, options, variant_confirmed, image, receive, true)
+    write_guarded(pack, options, variant_confirmed, image, receive, true, true)
 }
 
 /// [`write_variant`], with the secret guard of step 5 (P48) when `guard` is set. A restore's write step runs without
 /// it: its dry-run plan lists no secret view and its written report has the guard unchecked.
+///
+/// In an interruptible run ([`PackFns::interruptible`], ADR 0033 WP14) the interrupt is taken at the progress points of
+/// the backup read, the drift check and the write session up to its last write frame. Once the write session has sent
+/// its last write frame, the reconnect, the read-back and the compare run to their end without it; a failed read-back
+/// or compare keeps its own code. With `ask_after` set, the handle is asked once more after the compare, and a raised
+/// one ends the run with `interrupted`; a restore's write step leaves that to its restart step.
 pub(crate) fn write_guarded<'a>(
     pack: PackFns,
     options: DriverOptions,
@@ -538,6 +575,7 @@ pub(crate) fn write_guarded<'a>(
     image: Vec<u8>,
     receive: Option<usize>,
     guard: bool,
+    ask_after: bool,
 ) -> BoxFlow<'a, Report> {
     let checked = check_id(pack.id).and_then(|()| {
         let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
@@ -635,6 +673,7 @@ pub(crate) fn write_guarded<'a>(
                                 before,
                                 kind,
                                 guard,
+                                ask_after,
                             };
                             live.write(identity, image)
                         })
@@ -663,6 +702,8 @@ struct Live {
     kind: Option<WriteKind>,
     /// The run has the secret guard of step 5 (P48); a restore's write step has not.
     guard: bool,
+    /// An interruptible run asks the caller's handle once after the compare ([`write_guarded`]).
+    ask_after: bool,
 }
 
 impl Live {
@@ -764,6 +805,7 @@ impl Live {
             decls,
             before,
             kind,
+            ask_after,
             ..
         } = self;
         let approved = match options.all_blocks {
@@ -807,7 +849,7 @@ impl Live {
                 })));
             }
             Live::send(
-                pack,
+                (pack, ask_after),
                 options,
                 receive,
                 identity,
@@ -823,7 +865,7 @@ impl Live {
     /// Steps 8 to 10 after the store: the drift check, the write session, the reconnect, the read-back and the compare.
     #[allow(clippy::too_many_arguments)]
     fn send<'a>(
-        pack: PackFns,
+        (pack, ask_after): (PackFns, bool),
         options: DriverOptions,
         receive: Option<usize>,
         identity: Identity,
@@ -841,6 +883,10 @@ impl Live {
         let digest = saved.sha256().to_string();
         let operator_values = crate::operator::used(&values);
         let (id, id2) = (identity.clone(), identity.clone());
+        // once the write session has ended, its write was sent: the reconnect, the read-back and the compare run to
+        // their end without the interrupt (ADR 0033 WP14), and a raised handle is taken only after them
+        let settled = uninterruptible(pack);
+        let ask = pack.interruptible & ask_after;
         drift_check(pack, identity.clone(), receive)
             .then(move |()| open(receive))
             .then(move |()| write_session(pack, id, approved, digest, &values))
@@ -852,7 +898,7 @@ impl Live {
                 )
             })
             .then(move |attempts| {
-                full_read(pack, pack.read, id2, "read-back").then(move |read| {
+                full_read(settled, pack.read, id2, "read-back").then(move |read| {
                     let compared = readback::compare(
                         &expected,
                         &read,
@@ -861,21 +907,23 @@ impl Live {
                     );
                     and(compared, move |readback_tolerance| {
                         let (backup, sidecar, sha256) = saved.into_parts();
-                        done(Ok(Report::Written(Written {
-                            identity,
-                            backup,
-                            sidecar,
-                            sha256,
-                            reconnect_attempts: attempts,
-                            blocks_written: blocks,
-                            readback_tolerance,
-                            generated,
-                            compatibility,
-                            preserve,
-                            secret_guard,
-                            stored_payload,
-                            operator_values,
-                        })))
+                        interrupt_point(ask, "read-back").then(move |()| {
+                            done(Ok(Report::Written(Written {
+                                identity,
+                                backup,
+                                sidecar,
+                                sha256,
+                                reconnect_attempts: attempts,
+                                blocks_written: blocks,
+                                readback_tolerance,
+                                generated,
+                                compatibility,
+                                preserve,
+                                secret_guard,
+                                stored_payload,
+                                operator_values,
+                            })))
+                        })
                     })
                 })
             })
@@ -985,14 +1033,16 @@ pub(crate) fn identify<'a>(pack: PackFns, receive: Option<usize>) -> BoxFlow<'a,
                 )
             })
             .then(move |end| {
-                done(
-                    failed(IDENTIFY, end)
-                        .and_then(|o| identity_of(o, IDENTIFY))
-                        .and_then(|identity| {
-                            check_minimum((pack.minimum)(), &identity.firmware, false)
-                                .map(|()| identity)
-                        }),
-                )
+                let identity = failed(IDENTIFY, end)
+                    .and_then(|o| identity_of(o, IDENTIFY))
+                    .and_then(|identity| {
+                        check_minimum((pack.minimum)(), &identity.firmware, false)
+                            .map(|()| identity)
+                    });
+                // an interruptible identify asks once more after its session: a raised handle returns no identity
+                and(identity, move |identity| {
+                    interrupt_point(pack.interruptible, IDENTIFY).then(move |()| done(Ok(identity)))
+                })
             })
     })
 }

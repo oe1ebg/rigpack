@@ -922,8 +922,12 @@ fn the_interruptible_cores_run_as_their_plain_twins_when_nothing_interrupts() {
         assert!(matches!(r, super::Report::Written(_)), "{r:?}");
         writes.push((h.log, h.stored, h.radio.image().to_vec()));
     }
-    assert_eq!(writes[0], writes[1]);
-    assert_eq!(writes[2], writes[3]);
+    // the interruptible write asks the handle once more after its compare: one more progress step, no frame
+    for (plain, interruptible) in [(0, 1), (2, 3)] {
+        let mut want = writes[plain].clone();
+        want.0.push("progress read-back".to_string());
+        assert_eq!(writes[interruptible], want);
+    }
     assert_eq!(writes[0].2, edited());
     assert!(writes[0].0.iter().any(|l| l.starts_with("send write")));
 }
@@ -980,4 +984,167 @@ fn an_interrupted_answer_ends_an_interruptible_core_and_a_plain_core_reads_it_as
             }
         }
     }
+}
+
+/// Drive `core` to its end, answering every progress step from the `nth` (from 1) on with `interrupted`: the handle
+/// stays raised, as a caller's does. `nth == 0` never interrupts.
+fn drive_raised_from<T>(
+    h: &mut Hand,
+    core: &mut Core<'_, T>,
+    nth: usize,
+) -> Result<T, DriverError> {
+    let mut seen = 0;
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::End(result) => return result,
+            Output::Step(Step::Progress(p)) => {
+                seen += 1;
+                h.log.push(format!("progress {}", p.session));
+                output = core.step(match nth > 0 && seen >= nth {
+                    true => Event::Interrupted,
+                    false => Event::Noted,
+                });
+            }
+            Output::Step(step) => output = core.step(h.answer(step)),
+        }
+    }
+}
+
+/// The progress steps of an interruptible write core that nothing interrupts, and the index (from 1) of the last one of
+/// its write session: the first progress point after its last write frame.
+fn after_last_write(options: &DriverOptions, n: usize) -> (usize, usize) {
+    let mut h = Hand::new();
+    let mut core = write_cores(options).swap_remove(n).0;
+    h.drive(&mut core).unwrap();
+    let progress: Vec<usize> = h
+        .log
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("progress"))
+        .map(|(i, _)| i)
+        .collect();
+    let last_write = h
+        .log
+        .iter()
+        .rposition(|l| l.starts_with("send write"))
+        .unwrap();
+    let first_after = progress.iter().position(|&i| i > last_write).unwrap() + 1;
+    (progress.len(), first_after)
+}
+
+#[test]
+fn an_interruptible_write_reads_back_a_sent_write_before_it_ends_with_interrupted() {
+    let options = live(Path::new("/nowhere"));
+    for n in [1, 3] {
+        let (total, first_after) = after_last_write(&options, n);
+        // raised from the first progress point after the last write frame, or from the last progress of the write
+        // session (after its last block's answer, before its end frame): the read-back runs in full and is compared
+        for from in [first_after - 1, first_after] {
+            let mut h = Hand::new();
+            let mut core = write_cores(&options).swap_remove(n).0;
+            let e = drive_raised_from(&mut h, &mut core, from).unwrap_err();
+            assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+            assert_eq!(e.leave(), None);
+            assert_eq!(h.radio.image(), &edited()[..]);
+            let opens = h.log.iter().filter(|l| *l == "open").count();
+            assert_eq!(opens, 3, "backup, write, read-back");
+            let read_back = h.log.iter().rposition(|l| l == "open").unwrap();
+            assert_eq!(
+                h.log[read_back + 1..]
+                    .iter()
+                    .filter(|l| l.starts_with("send"))
+                    .count(),
+                8
+            );
+            assert_eq!(h.log.last().unwrap(), "progress read-back");
+            assert_eq!(
+                h.log.iter().filter(|l| l.starts_with("progress")).count(),
+                total
+            );
+        }
+        // raised before the last block's answer: no read-back runs and the radio installs nothing
+        let mut h = Hand::new();
+        let mut core = write_cores(&options).swap_remove(n).0;
+        let e = drive_raised_from(&mut h, &mut core, first_after - 2).unwrap_err();
+        assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+        assert_eq!(h.log.iter().filter(|l| *l == "open").count(), 2);
+        assert_ne!(h.radio.image(), &edited()[..]);
+    }
+}
+
+#[test]
+fn a_failed_compare_keeps_its_code_when_the_handle_is_raised_after_the_last_write_frame() {
+    let options = live(Path::new("/nowhere"));
+    let (_, first_after) = after_last_write(&options, 1);
+    let mut h = Hand::new();
+    h.radio = FakeRadio::new(held()).corrupt_after_write(300);
+    let mut core = write_cores(&options).swap_remove(1).0;
+    let e = drive_raised_from(&mut h, &mut core, first_after).unwrap_err();
+    assert_eq!(e.code(), "readback-mismatch", "{e}");
+    assert_eq!(h.log.iter().filter(|l| *l == "open").count(), 3);
+}
+
+#[test]
+fn the_interruptible_identify_cores_end_with_interrupted_and_return_no_identity() {
+    let mut plain = Hand::new();
+    let want = plain.drive(&mut step::identify::<TcGate>()).unwrap();
+    // never raised: the same identity and the same steps, with the one interrupt point after the session
+    let mut h = Hand::new();
+    let got = h
+        .drive(&mut step::identify_interruptible::<TcGate>())
+        .unwrap();
+    assert_eq!(got, want);
+    let mut steps = plain.log.clone();
+    steps.push("progress identify".to_string());
+    assert_eq!(h.log, steps);
+    // raised: the same frames, then `interrupted` and no identity
+    let mut h = Hand::new();
+    let e =
+        drive_raised_from(&mut h, &mut step::identify_interruptible::<TcGate>(), 1).unwrap_err();
+    assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+    assert_eq!(h.log, steps);
+    // a plain identify reads a raised handle as noted
+    let mut h = Hand::new();
+    assert_eq!(
+        drive_raised_from(&mut h, &mut step::identify::<TcGate>(), 1).unwrap(),
+        want
+    );
+    // the packet cores: the same steps, with the one interrupt point after the session
+    let mut plain = Hand::new();
+    let want = plain
+        .drive(&mut step::identify_packets::<TcGate>())
+        .unwrap();
+    let mut h = Hand::new();
+    let e = drive_raised_from(
+        &mut h,
+        &mut step::identify_packets_interruptible::<TcGate>(),
+        1,
+    )
+    .unwrap_err();
+    assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+    let mut steps = plain.log.clone();
+    steps.push("progress identify".to_string());
+    assert_eq!(h.log, steps);
+    let mut h = Hand::new();
+    assert_eq!(
+        h.drive(&mut step::identify_packets_interruptible::<TcGate>())
+            .unwrap(),
+        want
+    );
+}
+
+#[test]
+fn the_interrupt_point_after_a_session_takes_only_a_progress_answer() {
+    let mut h = Hand::new();
+    let mut core = step::identify_interruptible::<TcGate>();
+    let mut output = core.start();
+    let result = loop {
+        output = match output {
+            Output::End(result) => break result,
+            Output::Step(Step::Progress(_)) => core.step(Event::Slept),
+            Output::Step(step) => core.step(h.answer(step)),
+        };
+    };
+    assert_eq!(result.unwrap_err().code(), "io");
 }

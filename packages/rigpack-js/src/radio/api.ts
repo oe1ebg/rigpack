@@ -44,6 +44,13 @@ export interface IdentifyOptions {
   /** The id of a radio of the product (see [[radios]]). */
   radio: string;
   transport: Transport;
+  /**
+   * Interrupt the run. While the signal is aborted, the pump answers each progress step of the core with `interrupted`;
+   * the core ends the run with the driver error `interrupted`, sends the radio's declared leave frame once if the
+   * radio's mode was entered, and returns no identity. A signal that is already aborted takes effect at the first
+   * progress step. Without it nothing changes.
+   */
+  signal?: AbortSignal;
 }
 
 export interface ReadOptions {
@@ -219,7 +226,11 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       const radio = radioOf(options.radio);
       checkTransport(radio, options.transport);
       const session = guard(() => m.identify(radio.id));
-      const end = await pump(session, options.transport, { link: radio.link, backup: refusedTarget });
+      const end = await pump(session, options.transport, {
+        link: radio.link,
+        backup: refusedTarget,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
       return end.result as unknown as IdentifyResult;
     },
 

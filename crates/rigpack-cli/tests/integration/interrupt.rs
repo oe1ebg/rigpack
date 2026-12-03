@@ -3,7 +3,7 @@
 //! with one raised at the scenario's ask they end with `interrupted`, exit code 1, the leave frame once, and a write runs
 //! no read-back. The frames are exactly those of the transcripts.
 
-use super::common::{leave_scenario, root, Dir, Rig};
+use super::common::{leave_scenario, root, scenario, transcripts, Dir, Rig};
 use rigpack_io::Transcript;
 
 fn rig_of(name: &str) -> (Rig, serde_json::Value) {
@@ -140,4 +140,209 @@ fn without_a_handle_a_run_is_never_interrupted() {
     );
     assert_ne!(o.code, 0);
     assert!(!o.out.contains("\"interrupted\""), "{}", o.out);
+}
+
+/// Every frame the host sends in the transcripts of a driver scenario.
+fn scenario_frames(pack: &str, name: &str) -> Vec<Vec<u8>> {
+    scenario(pack, name)
+        .iter()
+        .flat_map(|(doc, _)| {
+            doc["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|e| e["send"].as_str())
+                .map(|h| {
+                    (0..h.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                        .collect::<Vec<u8>>()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn an_identify_with_a_raised_handle_ends_with_interrupted_and_sends_only_transcript_frames() {
+    let rig = Rig::new(vec![], transcripts("toypacket", "identify"));
+    let o = rig.run_interrupted(&["identify", "--json", "--radio", "toypacket"], Some(1));
+    assert_eq!(o.code, 1, "{} {}", o.out, o.err);
+    let j: serde_json::Value = serde_json::from_str(o.out.lines().next().unwrap()).unwrap();
+    assert_eq!(j["code"], "interrupted");
+    assert!(!o.out.contains("\"identity\""), "no identity is returned");
+    let want = scenario_frames("toypacket", "identify");
+    for (_, frame) in rig.sent() {
+        assert!(want.contains(&frame));
+    }
+    // without a handle the same transcripts give the identity
+    let rig = Rig::new(vec![], transcripts("toypacket", "identify"));
+    let o = rig.run_interrupted(&["identify", "--json", "--radio", "toypacket"], None);
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+}
+
+#[test]
+fn a_live_restore_with_a_raised_handle_ends_with_interrupted_and_no_live_set_frame() {
+    let dir = root("toyclone").join("restore").join("full");
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().as_encoded_bytes()[0].is_ascii_digit())
+        .collect();
+    files.sort();
+    let sessions: Vec<Transcript> = files
+        .iter()
+        .map(|p| {
+            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            Transcript::from_json(&v).unwrap()
+        })
+        .collect();
+    let file = root("toyclone")
+        .join("restore")
+        .join("inputs")
+        .join("container_radio_read.tcx");
+    let file = file.to_str().unwrap().to_owned();
+    let rig = Rig::new(sessions, vec![]);
+    let o = rig.run_interrupted(
+        &[
+            "restore",
+            "--json",
+            "--live",
+            "--allow-unverified",
+            "--port",
+            "p",
+            "--set",
+            "squelch=4",
+            &file,
+        ],
+        Some(1),
+    );
+    assert_eq!(o.code, 1, "{} {}", o.out, o.err);
+    let j: serde_json::Value = serde_json::from_str(o.out.lines().next().unwrap()).unwrap();
+    assert_eq!(j["code"], "interrupted");
+    assert_eq!(j["step"], "write");
+    for (_, frame) in rig.sent() {
+        assert!(
+            !frame.starts_with(b"SQL ") && !frame.starts_with(b"BL "),
+            "no live-set frame"
+        );
+    }
+}
+
+/// The sessions of a toyclone restore scenario in file order, with their documents.
+fn restore_sessions(scenario: &str) -> Vec<(serde_json::Value, Transcript)> {
+    let dir = root("toyclone").join("restore").join(scenario);
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().as_encoded_bytes()[0].is_ascii_digit())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|p| {
+            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            let t = Transcript::from_json(&v).unwrap();
+            (v, t)
+        })
+        .collect()
+}
+
+/// The recorded interrupted restore scenarios: a handle raised at the scenario's ask ends the run with the recorded
+/// code and step, sends exactly the frames of the transcripts and opens no line beyond them.
+#[test]
+fn the_interrupted_restore_scenarios_end_with_their_code_step_and_exactly_the_recorded_frames() {
+    let file = root("toyclone")
+        .join("restore")
+        .join("inputs")
+        .join("container_radio_read.tcx");
+    let file = file.to_str().unwrap().to_owned();
+    for scenario in [
+        "write_interrupted",
+        "readback_interrupted",
+        "probe_interrupted",
+    ] {
+        let docs = restore_sessions(scenario);
+        let info = docs[0].0["restore"].clone();
+        let want: Vec<Vec<u8>> = docs
+            .iter()
+            .flat_map(|(d, _)| {
+                d["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|e| e["send"].as_str())
+                    .map(|h| {
+                        (0..h.len())
+                            .step_by(2)
+                            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                            .collect::<Vec<u8>>()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let lines = docs.len();
+        let rig = Rig::new(docs.into_iter().map(|(_, t)| t).collect(), vec![]);
+        let d = Dir::new(&format!("interrupt-{scenario}"));
+        let o = rig.run_interrupted(
+            &[
+                "restore",
+                "--json",
+                "--live",
+                "--allow-unverified",
+                "--port",
+                "p",
+                "--backup-dir",
+                d.0.to_str().unwrap(),
+                "--set",
+                "squelch=4",
+                "--set",
+                "backlight=high",
+                &file,
+            ],
+            Some(info["interrupt_ask"].as_u64().unwrap() as usize),
+        );
+        assert_eq!(o.code, 1, "{scenario}: {} {}", o.out, o.err);
+        let j: serde_json::Value = serde_json::from_str(o.out.lines().next().unwrap()).unwrap();
+        assert_eq!(j["code"], info["expect"], "{scenario}");
+        assert_eq!(j["step"], info["failed_step"], "{scenario}");
+        let sent: Vec<Vec<u8>> = rig.sent().into_iter().map(|(_, b)| b).collect();
+        assert_eq!(sent, want, "{scenario}");
+        assert!(rig.opens() <= lines, "{scenario}");
+    }
+}
+
+/// The recorded interrupted identify: the leave frame once after the enter, and no ident frame.
+#[test]
+fn the_interrupted_identify_scenario_sends_only_the_recorded_frames_and_returns_no_identity() {
+    let dir = root("toypacket").join("identify").join("interrupted");
+    let v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("01-identify.json")).unwrap()).unwrap();
+    let ask = v["driver"]["interrupt_ask"].as_u64().unwrap() as usize;
+    let rig = Rig::new(vec![], vec![Transcript::from_json(&v).unwrap()]);
+    let o = rig.run_interrupted(&["identify", "--json", "--radio", "toypacket"], Some(ask));
+    assert_eq!(o.code, 1, "{} {}", o.out, o.err);
+    let j: serde_json::Value = serde_json::from_str(o.out.lines().next().unwrap()).unwrap();
+    assert_eq!(j["code"], v["driver"]["expect"], "{j}");
+    assert!(j.get("leave").is_none());
+    assert!(!o.out.contains("\"identity\""), "no identity is returned");
+    let want = recorded_of(&v);
+    let sent: Vec<Vec<u8>> = rig.sent().into_iter().map(|(_, b)| b).collect();
+    assert_eq!(sent, want);
+}
+
+/// Every frame the host sends in one transcript document.
+fn recorded_of(doc: &serde_json::Value) -> Vec<Vec<u8>> {
+    doc["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["send"].as_str())
+        .map(|h| {
+            (0..h.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                .collect::<Vec<u8>>()
+        })
+        .collect()
 }

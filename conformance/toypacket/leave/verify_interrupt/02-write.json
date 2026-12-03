@@ -1,5 +1,5 @@
 {
- "description": "A live write of radio_edit that succeeds, then the read-back fails: the caller interrupts after the first block read. After the enter, the leave frame is sent once. Session 2: write.",
+ "description": "A live write of radio_edit that succeeds while the caller's interrupt is raised from the first progress point after the last write frame. The read-back session runs in full and is compared, then the run ends with interrupted. The leave frame is sent once, at the end of the read-back session. Session 2: write.",
  "driver": {
   "asks_password": false,
   "corrupt_at": null,
@@ -8,7 +8,7 @@
   "image": "toypacket/proto/radio_edit.tpimg",
   "interrupt_ask": 10,
   "kind": "verify",
-  "leave": "answered",
+  "leave": null,
   "path": "write",
   "run": "write",
   "scenario": "verify_interrupt",

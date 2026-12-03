@@ -44,13 +44,15 @@ and `model` (with `params`).
 ## Radios: identify, read and write
 
 `radios()` lists the radios the product registered at compile time, each with its link (a serial line or USB). 
-`identify({ radio, transport })` asks the radio who it is; `read({ radio, model, transport, backup, onProgress?, signal? })` reads its
+`identify({ radio, transport, signal? })` asks the radio who it is; `read({ radio, model, transport, backup, onProgress?, signal? })` reads its
 image and returns the read result with an `image` (`Uint8Array`). Both run the one session core of rigpack-io through an
 async pump that holds no rule; there is no live get or set and no capture.
 
-`read` and `write` take an optional `signal` (an `AbortSignal`). While it is aborted the pump answers each progress step of the
-core with `interrupted`, and the core ends the run with the driver error `interrupted` (exit code 1) after sending the radio's
-declared leave frame once; a write then runs no read-back. The pump sends nothing of its own.
+`identify`, `read` and `write` take an optional `signal` (an `AbortSignal`). While it is aborted the pump answers each progress
+step of the core with `interrupted`, and the core ends the run with the driver error `interrupted` (exit code 1) after sending
+the radio's declared leave frame once; an identify returns no identity. A write aborted before its last write frame runs no
+read-back; once the last write frame has gone out, the read-back runs to its end and a still aborted signal then ends the run
+with `interrupted`. The pump sends nothing of its own.
 
 `write({ radio, image, transport, live, backup, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange, operatorValues, onProgress?, signal? })` writes an image (a `Uint8Array`, the core's input
 file; no function takes bytes to send). It is a dry run unless `live === true` (any other value, `1` or `'true'` included, is a

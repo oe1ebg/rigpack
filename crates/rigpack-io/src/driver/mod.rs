@@ -309,9 +309,11 @@ impl Clock for SystemClock {
 /// interrupt does is the core's rule: no further set or link frame, the restore and its read-back, then
 /// `live-interrupted`. An interrupt during the restore takes effect after it.
 ///
-/// The interruptible read and write entries ([`Driver::read_interruptible`], [`Driver::write_interruptible`] and their
-/// packet forms, ADR 0033 WP14) take it too: there a raised handle ends the run with `interrupted`, after the leave
-/// frame of a session that entered the radio's mode.
+/// The interruptible identify, read, write and restore entries ([`Driver::identify_interruptible`],
+/// [`Driver::read_interruptible`], [`Driver::write_interruptible`], their packet forms and
+/// [`Driver::restore_interruptible`], ADR 0033 WP14) take it too: there a raised handle ends the run with
+/// `interrupted`, after the leave frame of a session that entered the radio's mode. No interruptible write skips the
+/// read-back of a write that was sent.
 pub trait Interrupt {
     /// Whether the caller has interrupted.
     fn interrupted(&mut self) -> bool;
@@ -677,8 +679,8 @@ pub(crate) struct PackFns {
     pub(crate) backup_state: fn(&[u8]) -> BackupState,
     /// The compiled-in status and allowances of a model code ([`DriverPack::model_access`], schema 0.3.24, P43).
     pub(crate) model_access: fn(&str) -> rigpack_proto::ModelAccess,
-    /// Whether the run takes the caller's interrupt at every progress point of its sessions (ADR 0033 WP14): only the
-    /// interruptible read and write entries set it. It is never a permission and widens no gate.
+    /// Whether the run takes the caller's interrupt at the progress points of its sessions (ADR 0033 WP14): only the
+    /// interruptible identify, read, write and restore entries set it. It is never a permission and widens no gate.
     pub(crate) interruptible: bool,
 }
 
@@ -884,6 +886,40 @@ impl<P: DriverPack + 'static> Driver<P> {
         identify::identify_packets(&Self::fns(), opener, clock)
     }
 
+    /// [`Driver::identify`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
+    /// point of the identify session and once after it. A raised handle ends the run with `interrupted` and no identity:
+    /// inside the session nothing more of that batch is sent and the leave frame is sent once when the radio's mode was
+    /// entered (the error's leave record); nothing is retried or reopened. Every other rule of [`Driver::identify`]
+    /// holds; [`Driver::identify`] itself is never interrupted.
+    pub fn identify_interruptible(
+        &self,
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<Identity, DriverError> {
+        identify::identify_interruptible(
+            &Self::interruptible_fns(),
+            &mut Streams(opener),
+            clock,
+            interrupt,
+        )
+    }
+
+    /// [`Driver::identify_interruptible`] over packet transports, with the rules of [`Driver::identify_packets`].
+    pub fn identify_packets_interruptible(
+        &self,
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<Identity, DriverError> {
+        identify::identify_packets_interruptible(
+            &Self::interruptible_fns(),
+            opener,
+            clock,
+            interrupt,
+        )
+    }
+
     /// Write `image` (or plan it, without the live flag) over stream transports. `opener` opens the line for each
     /// session; `clock` is what the driver waits on.
     pub fn write(
@@ -980,10 +1016,13 @@ impl<P: DriverPack + 'static> Driver<P> {
     }
 
     /// [`Driver::write`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
-    /// point of every session of the run (the backup read, the write session, the read-back). A raised handle ends the
-    /// run with `interrupted`: nothing more of that batch is sent, the session's leave frame is sent once when the
-    /// radio's mode was entered (the error's leave record), and no later session runs, so an interrupted write runs no
-    /// read-back. Every other rule of [`Driver::write`] holds; [`Driver::write`] itself is never interrupted.
+    /// point of the backup read, the drift check and the write session up to its last write frame. A raised handle
+    /// there ends the run with `interrupted`: nothing more of that batch is sent, the session's leave frame is sent once
+    /// when the radio's mode was entered (the error's leave record), and no later session runs. No sent write is left
+    /// without its read-back: once the last write frame is out, the reconnect, the read-back and the compare run to
+    /// their end without the handle (a failed read-back or compare keeps its own code), and the handle is asked once
+    /// more after the compare; a raised one then ends the run with `interrupted`. Every other rule of [`Driver::write`]
+    /// holds; [`Driver::write`] itself is never interrupted.
     pub fn write_interruptible(
         &self,
         image: Vec<u8>,
@@ -1255,6 +1294,32 @@ impl<P: DriverPack + 'static> Driver<P> {
     ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
         restore::run(
             &Self::fns(),
+            &self.options,
+            self.variant_confirmed,
+            file,
+            items,
+            &mut Streams(opener),
+            clock,
+            interrupt,
+        )
+    }
+
+    /// [`Driver::restore`] with the caller's `interrupt` handle asked at every step of the run (ADR 0033 WP14; the
+    /// rules per step are in [`restore`]): in the write step as in [`Driver::write_interruptible`] (step `write`, code
+    /// `interrupted`), in the restart step before each probe and inside it (step `restart`, after a sent write's
+    /// read-back and before any probe), and at the start of the live-set step and inside it as in
+    /// [`Driver::restore`] (`live-interrupted`). The checks before any line opens and a dry run take no interrupt and
+    /// open nothing. A run that is not interrupted gives the result, the files and the frames of [`Driver::restore`].
+    pub fn restore_interruptible(
+        &self,
+        file: &[u8],
+        items: &[(&str, serde_json::Value)],
+        opener: &mut dyn Opener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
+        restore::run(
+            &Self::interruptible_fns(),
             &self.options,
             self.variant_confirmed,
             file,

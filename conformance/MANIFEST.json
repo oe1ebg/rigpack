@@ -1450,7 +1450,7 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "a12fbed508d848048e12f0e18a57bef9e204d5f89fe77d58fad839afb837ed74",
+   "sha256": "8d1bd3b68d40be4df5c87633b6de6777d8d26935b87624500e99fba1b9774dd8",
    "size": 1871
   },
   "toyclone/normalisation/step_above.json": {
@@ -1657,6 +1657,34 @@
    "sha256": "5a4dc66ff7e6696e0d92525677f2aa93fae0d2340a8c402262ca6fffcff26ac8",
    "size": 495
   },
+  "toyclone/restore/probe_interrupted/01-backup.json": {
+   "sha256": "66bbba101bf69b0b88731a679ac034dedbfc0b3a2d435b0079abcd1c7ad998f1",
+   "size": 5415
+  },
+  "toyclone/restore/probe_interrupted/02-write.json": {
+   "sha256": "c42fd505e015c16025ac64f404db8f5b8c7bf7c8ddc6757ded41b7f3c5847877",
+   "size": 6102
+  },
+  "toyclone/restore/probe_interrupted/03-read-back.json": {
+   "sha256": "a0d8207959089a5102c0af0489ca96988339bd63a21b1a796a860ac2bacd6272",
+   "size": 5421
+  },
+  "toyclone/restore/probe_interrupted/04-restart-probe.json": {
+   "sha256": "088d8f6ff3e9a736867cce7746c8e10e1b6a24e1a6070d16ee5d87bd572a9487",
+   "size": 826
+  },
+  "toyclone/restore/readback_interrupted/01-backup.json": {
+   "sha256": "fa9da17cd2327fb9e064766f613e90e2f02c94194de7e2d609a8f90aa0f40357",
+   "size": 5463
+  },
+  "toyclone/restore/readback_interrupted/02-write.json": {
+   "sha256": "8643004f87a77afdd9c0474333c6050478226b3db4a74da71b696e4619c572a0",
+   "size": 6150
+  },
+  "toyclone/restore/readback_interrupted/03-read-back.json": {
+   "sha256": "28c027cabc0ae3ab14960519a0cd5c84d95a9d810102fe0334c1a303d671008f",
+   "size": 5469
+  },
   "toyclone/restore/restart_timeout/01-backup.json": {
    "sha256": "abe9bfa5065295cd5b7ce1fc8af5448614433fb852b4d01b54be545b8ad25724",
    "size": 5417
@@ -1700,6 +1728,14 @@
   "toyclone/restore/write_failed/03-read-back.json": {
    "sha256": "cbb70f342bb321e54b7ec26d50ad692e359b8f5b4144ded049837aa1bd096a3b",
    "size": 5353
+  },
+  "toyclone/restore/write_interrupted/01-backup.json": {
+   "sha256": "e03c9431eaf5ad1ce6d696f5e388020c95fab1e7b10a5c5affdf7d35b581f02e",
+   "size": 5539
+  },
+  "toyclone/restore/write_interrupted/02-write.json": {
+   "sha256": "74a50e89e8b9be83a0ae179b8087f0d4712d2ffa54368d41c5102a719bf7d804",
+   "size": 5538
   },
   "toyclone/schema/enum_outside_list.json": {
    "sha256": "7f0e231adc1452d8ea5567378074a5f9851ecbb4608170860cacd33c113688b5",
@@ -3005,6 +3041,10 @@
    "sha256": "104f8fdcf3fddff0a543ca24168d05a77112f831b6712c4ae5496868db0d2118",
    "size": 377631
   },
+  "toypacket/identify/interrupted/01-identify.json": {
+   "sha256": "14c400541614da51832351ea61a653251f7228edd0a95d8185b61b1069e35c76",
+   "size": 783
+  },
   "toypacket/leave/enter_refused/01-read.json": {
    "sha256": "aeb096c0aaf710b618d75bafb399cb07e3464de2a1ed56f901e8a27d7b1932fc",
    "size": 670
@@ -3054,16 +3094,16 @@
    "size": 1206
   },
   "toypacket/leave/verify_interrupt/01-backup.json": {
-   "sha256": "bf00d3480cc5097dfb9b43a7268eb2a4097b9d76234172cee26f7db2a0d54578",
-   "size": 1572
+   "sha256": "d3b75e8c3e9a877d5cee3f43397f38eccad86504a8dfc4ab74965b2374d58d6d",
+   "size": 1694
   },
   "toypacket/leave/verify_interrupt/02-write.json": {
-   "sha256": "fb89edc3545a7cb724516a99e14a5a05636a5b1df80d9eacf9a6f478b603953c",
-   "size": 2321
+   "sha256": "4068b59ae5c834fd916e836a81f0568422cf3363d50683e7c6f4aa8917d3a534",
+   "size": 2443
   },
   "toypacket/leave/verify_interrupt/03-read-back.json": {
-   "sha256": "7a33d3e7df612eb13b1d026536d54610d0134cf57be0b70a46b469e6f97e7c81",
-   "size": 1148
+   "sha256": "93b3444a850da4d0fdfd1236c80252eb1dd88e810de0ff3ef664f79a8e448634",
+   "size": 1700
   },
   "toypacket/leave/write_disconnect/01-backup.json": {
    "sha256": "2c60308597a8eb9d23b9ca8079e0a66fc33f90c9f15b278261ab6daf31765bb8",
@@ -3166,7 +3206,7 @@
    "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "6e2b7696c452cd96dace60ef2736499f3ab8145dbf0033613b2c91b4c27edb2e",
+   "sha256": "5d4c2aeec27bba3aa7fc6ad70e39a1143ec7a5e9386cb729a83619223ea18947",
    "size": 1874
   },
   "toypacket/operator_value/radio_id_edit.tpimg": {

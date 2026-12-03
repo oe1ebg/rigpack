@@ -63,7 +63,7 @@ thread_local! {
     static CAUGHT: std::cell::RefCell<Option<PyErr>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Install the Ctrl-C check of `read` and `write` unless the caller (a test fake) set its own handle. At each progress
+/// Install the Ctrl-C check of `identify`, `read`, `write` and `restore` unless the caller (a test fake) set its own handle. At each progress
 /// point it runs the interpreter's own signal check; a pending KeyboardInterrupt is kept as the cause and raises the
 /// handle. The session holds the GIL throughout, so this is the only way an interrupt can arrive.
 fn ctrl_c(io: &mut RadioIo) {
@@ -91,7 +91,7 @@ pub fn simulate_ctrl_c() {
     unsafe { pyo3::ffi::PyErr_SetInterrupt() }
 }
 
-/// The error of a failed `read` or `write`, with the KeyboardInterrupt as its cause when the run was interrupted.
+/// The error of a failed `identify`, `read`, `write` or `restore`, with the KeyboardInterrupt as its cause when the run was interrupted.
 fn run_failure(py: Python<'_>, ran: &Ran) -> PyErr {
     let err = failure(py, ran);
     if let Some(cause) = CAUGHT.with(|c| c.borrow_mut().take()) {
@@ -553,7 +553,11 @@ pub fn restore_with<'py>(
     }
     tail.push("--".into());
     tail.push(text(py, a.path, "file")?.into());
+    ctrl_c(io);
     let ran = execute(py, tail, io)?;
+    if ran.code != 0 {
+        return Err(run_failure(py, &ran));
+    }
     one(py, ran)
 }
 
@@ -622,7 +626,11 @@ pub fn identify_with<'py>(
     if let Some(p) = a.port {
         tail.extend([opt::PORT.into(), p.into()]);
     }
+    ctrl_c(io);
     let ran = execute(py, tail, io)?;
+    if ran.code != 0 {
+        return Err(run_failure(py, &ran));
+    }
     one(py, ran)
 }
 
