@@ -1136,7 +1136,74 @@ impl Spec {
             .filter(move |r| r.format == format && r.record.as_deref() == Some(record))
     }
 
-    /// `copy_of`, `authority` and `copy_transform` of one region (schema 0.1.10).
+    /// The region of `format` in `layout` that holds the format it embeds, and the embedded format (the one rule that
+    /// the defaults build, the loader and the copy functions share): the region without record or `copy_of`, of
+    /// kind `structure`, whose size equals the embedded format's layout of the same name. `None` for a format
+    /// without `embeds` or without such a region.
+    pub fn embedded_slot<'a>(
+        &'a self,
+        format: &str,
+        layout: &str,
+    ) -> Option<(&'a str, &'a Region)> {
+        let e = self.format(format)?.embeds.as_deref()?;
+        let size = self.format(e)?.layout(layout)?.size;
+        let slot = self
+            .regions
+            .iter()
+            .filter(|r| r.format == format && r.layouts.iter().any(|l| l == layout))
+            .find(|r| {
+                r.record.is_none() && r.copy_of.is_none() && r.size == size && r.kind == "structure"
+            })?;
+        Some((e, slot))
+    }
+
+    /// The offset of the embedded part of `format` in `layout` (see [`Spec::embedded_slot`]).
+    pub fn embedded_offset(&self, format: &str, layout: &str) -> Option<usize> {
+        self.embedded_slot(format, layout).map(|(_, r)| r.offset)
+    }
+
+    /// The cross-format `copy_of` of `r` onto `o` of another format (schema 0.1.14): `r`'s format directly embeds
+    /// `o`'s format, the sizes are equal, and in every layout of `r` the original belongs to the layout of the same
+    /// name and the embedded part can be found.
+    fn check_cross_copy(&self, r: &Region, o: &Region) -> Result<()> {
+        let bad = |m: String| Err(Error::Spec(format!("region {}: {m}", r.key)));
+        let c = &o.key;
+        let embeds = self.format(&r.format).and_then(|f| f.embeds.as_deref());
+        if embeds != Some(o.format.as_str()) {
+            return bad(format!(
+                "copy_of {c} is a region of format {}, which format {} does not embed directly",
+                o.format, r.format
+            ));
+        }
+        if r.size != o.size {
+            return bad(format!(
+                "copy_of {c} across the embedded format must have equal size: the copy has {} bytes, the original {}",
+                r.size, o.size
+            ));
+        }
+        if r.authority_is_copy() {
+            return bad(format!(
+                "authority copy is not allowed on copy_of {c} across the embedded format (the embedded format must decode on its own)"
+            ));
+        }
+        for l in &r.layouts {
+            if !o.layouts.iter().any(|x| x == l) {
+                return bad(format!(
+                    "copy_of {c}: the original is not in layout {l} of format {}",
+                    o.format
+                ));
+            }
+            if self.embedded_offset(&r.format, l).is_none() {
+                return bad(format!(
+                    "copy_of {c}: the embedded part of format {} cannot be found in layout {l}",
+                    r.format
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// `copy_of`, `authority` and `copy_transform` of one region (schema 0.1.10; across an embedded format 0.1.14).
     fn check_copy_region(&self, r: &Region) -> Result<()> {
         let bad = |m: String| Err(Error::Spec(format!("region {}: {m}", r.key)));
         let Some(c) = &r.copy_of else {
@@ -1145,11 +1212,12 @@ impl Spec {
             }
             return Ok(());
         };
-        let Some(o) = self.region(c).filter(|o| o.format == r.format) else {
-            return bad(format!(
-                "copy_of {c} must be a region of the same format and size"
-            ));
+        let Some(o) = self.region(c) else {
+            return bad(format!("copy_of {c} is not a region of the spec"));
         };
+        if o.format != r.format {
+            self.check_cross_copy(r, o)?;
+        }
         if let Some(a) = r.authority.as_deref() {
             if a != "original" && a != "copy" {
                 return bad(format!("unknown authority {a}"));

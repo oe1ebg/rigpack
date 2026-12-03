@@ -183,9 +183,32 @@ fn an_enum_violation_in_a_wide_record_image_is_found_by_the_generic_accounting_a
     assert_eq!(hit.len(), 1);
     assert_eq!(
         (hit[0].rule.as_str(), hit[0].offset, hit[0].region.as_str()),
-        ("field_value", Some(at), "tp_image.channels")
+        ("field_enum", Some(at), "tp_image.channels")
     );
     assert!(hit[0].message.contains("is not in enum tp.mode"));
+}
+
+#[test]
+fn a_value_finding_has_the_document_path_of_a_table_entry_or_a_setting() {
+    let bytes = image_of(16, 20);
+    let paths = |b: &[u8]| -> Vec<Option<String>> {
+        KIT.check(b)
+            .unwrap()
+            .findings
+            .iter()
+            .filter(|f| f.code == "value")
+            .map(|f| f.path.clone())
+            .collect()
+    };
+    assert_eq!(
+        paths(&edit(&bytes, 56 + 16 + 12, &[9])),
+        [Some("channels.1.mode".to_owned())]
+    );
+    let st = 56 + 4 * 16 + 20;
+    assert_eq!(
+        paths(&edit(&bytes, st + 2, &[99])),
+        [Some("settings.volume".to_owned())]
+    );
 }
 
 #[test]
@@ -731,17 +754,17 @@ fn zero_ranges_versions_enums_and_ranges_are_checked() {
     );
     assert_eq!(
         findings(&edit(&bytes, 56 + 16 + 12, &[9])),
-        [tp("value", "field_value", 56 + 16 + 12)]
+        [tp("value", "field_enum", 56 + 16 + 12)]
     );
     let st = 56 + 4 * 16 + 20;
     assert_eq!(
         findings(&edit(&bytes, st + 2, &[99])),
-        [tp("value", "field_value", st + 2)]
+        [tp("value", "field_range", st + 2)]
     );
     // dwell above its range: raw 600 is 6000 ms
     assert_eq!(
         findings(&edit(&bytes, 56 + 14, &600u16.to_le_bytes())),
-        [tp("value", "field_value", 56 + 14)]
+        [tp("value", "field_range", 56 + 14)]
     );
     // a model that is not listed or not verified: warnings
     let r = KIT.check(&edit(&bytes, 4, b"TP9Z")).unwrap();

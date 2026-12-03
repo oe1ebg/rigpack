@@ -158,6 +158,12 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "Made-up: the settings of the embedded image, stored a second time in the container (a copy across the embedded format); a build writes both equal.",
+     "key": "tc_container.settings_mirror",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The tc_image bytes.",
      "key": "tc_container.image",
      "section": "regions"
@@ -280,6 +286,12 @@
      "dictionary": "toyclone/check",
      "doc": "The regions do not tile the layout.",
      "key": "tiling",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/check",
+     "doc": "Number below min, above max or off the step grid of its field.",
+     "key": "field_range",
      "section": "rules"
     },
     {
@@ -619,8 +631,8 @@
      "section": "rules"
     }
    ],
-   "shown": 100,
-   "total": 100
+   "shown": 102,
+   "total": 102
   }
  },
  "name": "search_limit_clamp",

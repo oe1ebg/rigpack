@@ -312,7 +312,7 @@ fn is_seed(spec: &Spec, f: &Field) -> bool {
 }
 
 /// The field of the document's `settings` section named `key`.
-fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> {
+pub(crate) fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> {
     let table_records: Vec<&str> = spec.tables.iter().map(|t| t.record.as_str()).collect();
     let mut hits = spec.fields.iter().filter(|f| {
         f.doc_key.as_deref() == Some(key) && !table_records.contains(&f.record.as_str())

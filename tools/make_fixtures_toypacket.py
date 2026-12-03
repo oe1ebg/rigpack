@@ -816,9 +816,12 @@ def detect_doc(data, fmt, model):
             'model_status': MODELS[model] if model else None}
 
 
-def finding(code, rule, offset, region, message):
-    return {'code': code, 'severity': SEVERITY[code], 'rule': rule, 'offset': offset, 'region': region,
-            'message': message}
+def finding(code, rule, offset, region, message, path=None):
+    f = {'code': code, 'severity': SEVERITY[code], 'rule': rule, 'offset': offset, 'region': region,
+         'message': message}
+    if path is not None:
+        f['path'] = path
+    return f
 
 
 def findings_doc(case, fmt, base, mutation, findings):
@@ -927,13 +930,13 @@ def build_fixtures():
     st_at = ch_at + 4 * 16 + 2 * 20
     mutant('enum_out_of_range', '.tpimg', 'tp_image', 'image_a_basic', edit(a, ch_at + 16 + 12, bytes([5])),
            'the mode code of channel 1 is 5, outside the table',
-           [finding('value', 'field_value', ch_at + 16 + 12, 'tp_image.channels', 'mode code 5')])
+           [finding('value', 'field_enum', ch_at + 16 + 12, 'tp_image.channels', 'mode code 5', 'channels.1.mode')])
     mutant('off_grid_dwell', '.tpimg', 'tp_image', 'image_a_basic', edit(a, ch_at + 16 + 14, struct.pack('<H', 7)),
            'the dwell of channel 1 is 70 ms, off the 20 ms grid',
-           [finding('value', 'field_value', ch_at + 16 + 14, 'tp_image.channels', 'dwell 70 ms off grid')])
+           [finding('value', 'field_range', ch_at + 16 + 14, 'tp_image.channels', 'dwell 70 ms off grid', 'channels.1.dwell_ms')])
     mutant('range_out_of_bounds', '.tpimg', 'tp_image', 'image_a_basic', edit(a, st_at + 2, bytes([99])),
            'the volume is 99, above its range',
-           [finding('value', 'field_value', st_at + 2, 'tp_image.settings', 'volume 99')])
+           [finding('value', 'field_range', st_at + 2, 'tp_image.settings', 'volume 99', 'settings.volume')])
     mutant('zero_region_nonzero', '.tpimg', 'tp_image', 'image_a_basic', edit(a, 25, b'\x7e'),
            'a non-zero byte in the reserved zero range of the header',
            [finding('unknown-bytes', 'zero_range_nonzero', 25, 'tp_image.header', 'non-zero byte')])

@@ -313,3 +313,107 @@ fn the_kept_values_carry_a_differing_copy_and_a_stale_link_and_put_them_back() {
     .is_err());
     assert!(apply_kept(spec(), &mut again, 0, Some(&json!({}))).is_err());
 }
+
+// ------------------------------------------------------------------------------ a copy across an embedded format
+
+/// An outer format `ou` (head 0..4, the embedded part `in` at 4..12, a mirror of the inner body at 12..20) around the
+/// inner format `inn` (body 0..8).
+fn nested() -> &'static Spec {
+    static SPEC: OnceLock<Spec> = OnceLock::new();
+    SPEC.get_or_init(|| {
+        let region = |key: &str, format: &str, offset: usize, size: usize, extra: Value| {
+            let mut r = marks(json!({"key": key, "format": format, "layouts": ["l"], "offset": offset,
+                "size": size, "kind": "structure", "name": key}));
+            for (k, v) in extra.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        let fields = json!({
+            "schema_version": "0.1.14", "spec_version": "1.0.0",
+            "formats": [
+                marks(json!({"key": "inn", "name": "Inner", "radio": "Demo",
+                    "layouts": [{"name": "l", "size": 8}]})),
+                marks(json!({"key": "ou", "name": "Outer", "radio": "Demo", "embeds": "inn",
+                    "layouts": [{"name": "l", "size": 20}]})),
+            ],
+            "regions": [
+                region("inn.body", "inn", 0, 8, json!({"kind": "unknown"})),
+                region("ou.head", "ou", 0, 4, json!({"kind": "unknown"})),
+                region("ou.inner", "ou", 4, 8, json!({})),
+                region("ou.mirror", "ou", 12, 8, json!({"copy_of": "inn.body",
+                    "copy_transform": {"kind": "byte_order", "width": 4}})),
+            ],
+            "records": [], "fields": [],
+        });
+        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+        let files: Vec<(&'static str, &'static str)> = vec![
+            ("fields.json", Box::leak(fields.to_string().into_boxed_str())),
+            ("version.json", Box::leak(version.to_string().into_boxed_str())),
+        ];
+        Spec::new(Box::leak(files.into_boxed_slice())).expect("the nested spec loads")
+    })
+}
+
+fn nested_buf() -> Vec<u8> {
+    let mut b = vec![0u8; 20];
+    b[4..12].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    b
+}
+
+#[test]
+fn a_cross_format_copy_pair_carries_the_offset_of_the_embedded_part() {
+    let s = nested();
+    let pairs = copy_pairs(s, "ou", "l");
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(
+        (pairs[0].0.key.as_str(), pairs[0].1.key.as_str(), pairs[0].2),
+        ("ou.mirror", "inn.body", 4)
+    );
+    // the embedded format alone has no such pair, and a same-format pair has offset zero
+    assert!(copy_pairs(s, "inn", "l").is_empty());
+    assert!(copy_pairs(spec(), FORMAT, LAYOUT).iter().all(|p| p.2 == 0));
+}
+
+#[test]
+fn applying_copies_across_the_embedded_format_reads_the_original_at_its_offset() {
+    let mut b = nested_buf();
+    apply_copies(nested(), "ou", "l", &mut b).unwrap();
+    assert_eq!(&b[12..20], &[4, 3, 2, 1, 8, 7, 6, 5]);
+    assert_eq!(&b[4..12], &[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert!(copy_mismatches(nested(), "ou", "l", &b).is_empty());
+    // the inner format alone builds and checks as before
+    let mut inner = vec![9u8; 8];
+    apply_copies(nested(), "inn", "l", &mut inner).unwrap();
+    assert_eq!(inner, [9; 8]);
+}
+
+#[test]
+fn a_cross_format_copy_that_differs_is_reported_with_the_key_the_original_and_the_offset() {
+    let mut b = nested_buf();
+    apply_copies(nested(), "ou", "l", &mut b).unwrap();
+    b[12 + 5] ^= 0x01;
+    assert_eq!(
+        copy_mismatches(nested(), "ou", "l", &b),
+        [("ou.mirror".to_owned(), "inn.body".to_owned(), 12 + 5)]
+    );
+    let c = Codec::new(nested(), FieldTypes::new(&[]));
+    assert_eq!(
+        copy_differences(&c, "ou", "l", "M", &b, 0).unwrap(),
+        [("ou.mirror".to_owned(), 12 + 5)]
+    );
+    let kept = kept_values(&c, "ou", "l", "M", &b, 0).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        (kept[0].at, kept[0].in_region, kept[0].first_diff),
+        (12, 0, 17)
+    );
+    // derive writes the copy from the original at the embedded offset, and reports the span at its absolute offset
+    let mut d = b.clone();
+    let spans = derive(&c, "ou", "l", "M", &mut d, 0, false).unwrap();
+    assert_eq!(spans.len(), 1);
+    assert_eq!((spans[0].at, spans[0].len), (12, 8));
+    assert_eq!(&d[12..20], &[4, 3, 2, 1, 8, 7, 6, 5]);
+    // too short a buffer is refused
+    assert!(apply_copies(nested(), "ou", "l", &mut b[..16]).is_err());
+}

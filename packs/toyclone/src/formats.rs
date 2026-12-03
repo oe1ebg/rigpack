@@ -207,6 +207,8 @@ impl TcContainer {
         encode_part(&codec, IMAGE, layout, "", doc, &mut buf, base)?;
         encode_unknown(doc, &mut buf)?;
         apply_copies(codec.spec, IMAGE, layout, &mut buf[base..])?;
+        // the mirror of the image settings (a copy across the embedded format), after the image is complete
+        apply_copies(codec.spec, CONTAINER, layout, &mut buf)?;
         // the load length is a fact of the layout: written from the spec, whatever the document holds
         apply_container_fields(&codec, CONTAINER, layout, &mut buf)?;
         let n = buf.len() - 2;

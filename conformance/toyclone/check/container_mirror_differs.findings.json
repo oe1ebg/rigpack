@@ -1,0 +1,18 @@
+{
+ "base": "container_a",
+ "case": "container_mirror_differs",
+ "findings": [
+  {
+   "code": "structure",
+   "message": "copy differs",
+   "offset": 193,
+   "region": "tc_container.settings_mirror",
+   "rule": "tc_copy",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_container",
+ "input": "file",
+ "mutation": "a byte of the settings mirror differs from the settings of the embedded image (checksum fixed)",
+ "schema_version": "0.1.0"
+}

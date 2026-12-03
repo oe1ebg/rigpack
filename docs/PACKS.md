@@ -212,11 +212,21 @@ usually lists:
 
 - `rigpack_codec::check::accounting`, the generic byte accounting: size and tiling (`structure`), non-zero bytes in a
   `zero` region (`unknown-bytes`), unseen content in a listed unknown range (`known-undecoded`, a warning), enum and
-  range violations and off-grid steps (`value`), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
+  range violations and off-grid steps (`value`, see below), version strings from the rule `known_version` (`unknown-version`). `TcAccounting` calls
   `account` for the file and, in a container, for the embedded image at its offset. The rule `ByteAccounting` takes the
   regions of the detected format from `Format::regions` (`Ctx::format`), so a format whose record sizes are known only
   at run time (toypacket) gets run-time strides (`record_stride`): a field that does not lie wholly inside the stride
   is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
+- The value rules of the accounting. An enum code that the enum lists neither as a value nor as a raw value is the rule
+  `field_enum`; a number below `min`, above `max` or off the `step` grid is the rule `field_range`. Each has its own
+  entry in `check.json` (code, severity, `fatal`). `field_value` is kept as a compatibility alias: the kit takes the
+  entry of the specific key, else the entry of `field_value` (the finding then keeps the name `field_value`), else the
+  defaults (code `value`, severity error, under the specific key). A finding carries `path`, the dotted document path
+  of the edit functions, when the spec gives one: `<table path>.<i>.<doc_key>` for a field of a table record (`i` is the
+  logical index, the inverse of the stored record order), with the parent's `doc_key` and the element index for a
+  sub-record and the element index for a counted value, and `settings.<doc_key>` for a field the settings edit
+  functions treat as a setting. No path for a record that is neither, for a field without a `doc_key`, or for a format
+  embedded in a container.
 - Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bad-load-length` (the stored load length), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
 
@@ -1257,6 +1267,19 @@ offset, width or slot rule of its own.
   itself; a record that is not live holds `non_live`. `self_index` of every record is its slot plus `base`. For a model
   that is not listed the fields are ordinary integer fields: they are in the plain document, a build writes them as
   given and no check reports them.
+- **`copy_of` across an embedded format** (schema 0.1.14). A region may repeat a region of the format that its own
+  format directly embeds (`embeds`), when both have equal size. In every layout of the copy region the original
+  belongs to the layout of the same name, and the embedded part can be found in that layout of the copy's format. The
+  one rule that finds it (`Spec::embedded_slot`, the rule the build from defaults also uses): the region of that
+  format and layout without `record` or `copy_of`, of kind `structure`, whose size equals the embedded format's layout
+  of the same name. The loader refuses every other cross-format `copy_of` and names the copy region and the reason:
+  an unknown region, a format that is not embedded (the reverse direction, where the embedded format names a region of
+  the format that embeds it, and an embedding more than one level deep), a size difference, a layout without the
+  original or without the embedded part, and `authority` `copy` (the embedded format must decode on its own). A
+  `byte_order` transform is allowed. The copy functions (`copy_pairs`, `apply_copies`, `copy_mismatches`, `derive`,
+  `kept_values`, `copy_differences`) place the original at the offset of the embedded part. Called for the embedded
+  format alone, the copy is not among its pairs, so the embedded image builds and checks on its own. A lossless
+  document does not keep a differing cross-format copy: a build rewrites it from the original.
 
 **The two forms of a document.** A plain document shows the values of the authoritative sides and leaves out every
 derived value (the first characters, and the links of a model that regenerates). A lossless document keeps what was read:
