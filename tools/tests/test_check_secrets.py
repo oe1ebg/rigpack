@@ -47,6 +47,23 @@ if len(sys.argv) > 2 and sys.argv[1] == 'dir':
 rep = sys.argv[sys.argv.index('-r') + 1]
 rec['report'] = rep
 (d / 'rec.json').write_text(json.dumps(rec), encoding='utf-8')
+with (d / 'runs.jsonl').open('a', encoding='utf-8') as _log:
+    _log.write(json.dumps({'toml': rec['toml'], 'report_existed': pathlib.Path(rep).exists()}) + '\\n')
+_toml = rec['toml'] or ''
+_fail = None
+if os.environ.get('FAKE_BROKEN_MARKER') and os.environ['FAKE_BROKEN_MARKER'] in _toml.split('[[rules]]')[0]:
+    _fail = 'unable to load config from env var error="toml: broken"'
+elif os.environ.get('FAKE_FATAL_ID'):
+    _fail = 'unable to load config from env var error="%s: invalid regex"' % os.environ['FAKE_FATAL_ID']
+elif os.environ.get('FAKE_INVALID_MARKER'):
+    for _blk in _toml.split('[[rules]]')[1:]:
+        _m = __import__('re').search(r'id = "(deny-\\d+)"', _blk)
+        if _m and os.environ['FAKE_INVALID_MARKER'] in _blk:
+            _fail = 'unable to load config from env var error="%s: invalid regex ... useDefault"' % _m.group(1)
+            break
+if _fail:
+    sys.stderr.write('\\x1b[31mFTL\\x1b[0m ' + _fail + ' config=' + json.dumps(_toml) + '\\n')
+    sys.exit(1)
 if not os.environ.get('FAKE_NOREPORT'):
     pathlib.Path(rep).write_text(os.environ.get('FAKE_REPORT', '[]').replace('@TREE@', json.dumps(rec.get('tree', ''))[1:-1]), encoding='utf-8')
 sys.exit(int(os.environ.get('FAKE_RC', '0')))
@@ -64,7 +81,8 @@ def env(tmp_path, monkeypatch):
         (bin_dir / 'betterleaks.cmd').write_text('@"%s" "%s" %%*\n' % (sys.executable, fake), encoding='utf-8')
     work = tmp_path / 'fake'
     work.mkdir()
-    for k in ('RIGPACK_DENY_LIST', 'BETTERLEAKS_CONFIG', 'GITLEAKS_CONFIG', 'GITLEAKS_CONFIG_TOML', 'FAKE_REPORT', 'FAKE_RC', 'FAKE_NOREPORT'):
+    for k in ('RIGPACK_DENY_LIST', 'BETTERLEAKS_CONFIG', 'GITLEAKS_CONFIG', 'GITLEAKS_CONFIG_TOML', 'FAKE_REPORT', 'FAKE_RC', 'FAKE_NOREPORT',
+              'FAKE_INVALID_MARKER', 'FAKE_BROKEN_MARKER', 'FAKE_FATAL_ID'):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv('PATH', str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
     monkeypatch.setenv('FAKE_DIR', str(work))
@@ -326,3 +344,119 @@ def test_missing_config_and_non_repo(env, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(plain)
     code, _, err = run(capsys)
     assert code == 2 and 'git repository' in err
+
+
+def runs(env):
+    return [json.loads(x) for x in (env / 'runs.jsonl').read_text(encoding='utf-8').splitlines()]
+
+
+def rule_ids(toml):
+    return [b.split('id = "', 1)[1].split('"', 1)[0] for b in toml.split('[[rules]]')[1:]]
+
+
+SKIP = 'secret scan: deny rule %d skipped (betterleaks cannot compile it; tools/check_deny_list.py still enforces it)'
+
+
+def no_leak(out, err, allowed_skips=()):
+    for text in (out, err):
+        for bad in ('QQMARK', 'invalid regex', 'unable to load', 'useDefault', 'broken'):
+            assert bad not in text
+    for line in (out + err).splitlines():
+        if 'deny-' in line:
+            assert line.split()[0].startswith('deny-') and ':' in line.split()[1]
+
+
+def test_one_invalid_pattern_is_skipped_and_the_scan_reruns(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone\n(?=QQMARK)zz\nzzthree')
+    monkeypatch.setenv('FAKE_INVALID_MARKER', 'QQMARK')
+    monkeypatch.setenv('FAKE_REPORT', json.dumps([{'RuleID': 'deny-1', 'File': 'a.txt', 'StartLine': 1},
+                                                  {'RuleID': 'deny-3', 'File': 'sub/b.txt', 'StartLine': 2}]))
+    monkeypatch.setenv('FAKE_RC', '1')
+    code, out, err = run(capsys)
+    rs = runs(env)
+    assert code == 1 and len(rs) == 2
+    assert rule_ids(rs[0]['toml']) == ['deny-1', 'deny-2', 'deny-3']
+    assert rule_ids(rs[1]['toml']) == ['deny-1', 'deny-3']
+    assert not rs[1]['report_existed']
+    assert out.splitlines() == [SKIP % 2, 'deny-1 a.txt:1', 'deny-3 sub/b.txt:2', 'secret scan: 2 finding(s)']
+    assert err == ''
+    no_leak(out, err)
+
+
+def test_two_invalid_patterns_are_skipped_in_turn(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'QQMARK1\nzztwo\nQQMARK3\nzzfour')
+    monkeypatch.setenv('FAKE_INVALID_MARKER', 'QQMARK')
+    code, out, err = run(capsys)
+    rs = runs(env)
+    assert code == 0 and len(rs) == 3
+    assert rule_ids(rs[2]['toml']) == ['deny-2', 'deny-4']
+    assert out.splitlines() == [SKIP % 1, SKIP % 3, 'secret scan: 0 finding(s)']
+    no_leak(out, err)
+
+
+def test_only_the_named_rule_is_skipped_despite_the_escaped_config(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zza\nzzb\nQQMARK\nzzd')
+    monkeypatch.setenv('FAKE_INVALID_MARKER', 'QQMARK')
+    code, out, err = run(capsys)
+    assert code == 0
+    assert rule_ids(runs(env)[-1]['toml']) == ['deny-1', 'deny-2', 'deny-4']
+    assert out.count('skipped') == 1 and SKIP % 3 in out
+    no_leak(out, err)
+
+
+def test_valid_patterns_run_once_with_unchanged_output(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone|zztwo')
+    monkeypatch.setenv('FAKE_INVALID_MARKER', 'QQMARK')
+    code, out, err = run(capsys)
+    assert code == 0 and len(runs(env)) == 1
+    assert out == 'secret scan: 0 finding(s)\n' and err == ''
+
+
+def test_an_empty_deny_list_runs_once_with_the_existing_note(env, repo, capsys):
+    code, out, err = run(capsys)
+    assert len(runs(env)) == 1
+    assert out == 'secret scan: deny rules skipped (RIGPACK_DENY_LIST is empty or not set)\nsecret scan: 0 finding(s)\n'
+
+
+def test_a_broken_tracked_config_ends_with_the_config_message(env, repo, capsys, monkeypatch):
+    (repo / '.betterleaks.toml').write_text('[extend]\nuseDefault = true\n# QQMARK\n', encoding='utf-8')
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone\nzztwo')
+    monkeypatch.setenv('FAKE_BROKEN_MARKER', 'QQMARK')
+    code, out, err = run(capsys)
+    assert code == 2 and err == 'secret scan: betterleaks could not load its config\n' and out == ''
+    assert len(runs(env)) == 1
+    no_leak(out, err)
+
+
+@pytest.mark.parametrize('fatal', ['other-rule', 'deny-9'])
+def test_an_invalid_rule_that_is_not_an_active_deny_rule_is_a_config_failure(env, repo, capsys, monkeypatch, fatal):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone\nzztwo')
+    monkeypatch.setenv('FAKE_FATAL_ID', fatal)
+    code, out, err = run(capsys)
+    assert code == 2 and err == 'secret scan: betterleaks could not load its config\n'
+    assert 'skipped' not in out and len(runs(env)) == 1
+    no_leak(out, err)
+
+
+def test_a_rule_reported_again_after_it_was_dropped_does_not_loop(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone\nzztwo\nzzthree')
+    monkeypatch.setenv('FAKE_FATAL_ID', 'deny-2')
+    code, out, err = run(capsys)
+    assert code == 2 and 'could not load its config' in err
+    assert out.count('skipped') == 1 and len(runs(env)) == 2
+
+
+def test_the_run_count_is_bounded_by_the_pattern_count_plus_one(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'QQMARK1\nQQMARK2\nQQMARK3')
+    monkeypatch.setenv('FAKE_INVALID_MARKER', 'QQMARK')
+    monkeypatch.setenv('FAKE_NOREPORT', '1')
+    code, out, err = run(capsys)
+    assert len(runs(env)) <= 4 and out.count('skipped') == 3
+    assert code == 2
+
+
+def test_the_ansi_codes_around_the_fatal_line_are_ignored():
+    text = '\x1b[31mFTL\x1b[0m error="deny-\x1b[1m7: invalid regex" {"deny-2": 1}'
+    assert cs.load_failure(text) == (True, 7)
+    assert cs.load_failure('\x1b[31mFTL\x1b[0m error="deny-7:\x1b[0m invalid regex" deny-2') == (True, 7)
+    assert cs.load_failure('ordinary output deny-2') == (False, None)

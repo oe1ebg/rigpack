@@ -12,7 +12,9 @@ Only the `dir` and `git` subcommands are allowed.
 The wrapper always redacts, never validates and never lets a flag show or send values (see REFUSED). Its config is built in
 memory: the tracked `.betterleaks.toml` plus one rule per RIGPACK_DENY_LIST pattern (split like tools/check_deny_list.py),
 passed to the child only through BETTERLEAKS_CONFIG_TOML. Output is `rule-id file:line` per finding and a count. Exit: 0 no
-findings, 1 findings, 2 refusal or tool error. No message carries a pattern, a matched value or config text.
+findings, 1 findings, 2 refusal or tool error. No message carries a pattern, a matched value or config text. A deny pattern
+that betterleaks cannot compile is skipped by its number with a warning (tools/check_deny_list.py still enforces it); a config
+it cannot load ends with its own message.
 """
 import argparse
 import json
@@ -33,6 +35,17 @@ REFUSED = ('--validation', '--diagnostics', '--diagnostics-dir', '--unsafe-auto-
            '--pre-commit')
 SUBCOMMANDS = ('dir', 'git')
 FIXED = ['--redact=100', '--no-banner', '--no-color']
+ANSI = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
+INVALID_RULE = re.compile(r'deny-(\d+):\s*invalid regex')
+
+
+def load_failure(text):
+    """(is a config-load failure, number of the first `deny-N: invalid regex` rule or None) of captured output."""
+    text = ANSI.sub('', text)
+    m = INVALID_RULE.search(text)
+    low = text.lower()
+    bad = 'unable to load config' in low or 'invalid regex' in low
+    return bad, int(m.group(1)) if m else None
 
 
 def deny_patterns(raw=None):
@@ -64,8 +77,13 @@ def toml_string(text):
 
 def build_config(tracked, patterns):
     """The tracked config text followed by one [[rules]] table per deny pattern (neutral description)."""
+    return build_config_numbered(tracked, dict(enumerate(patterns, 1)))
+
+
+def build_config_numbered(tracked, numbered):
+    """Like build_config, for the patterns still active, each under its original 1-based number."""
     parts = [tracked if tracked.endswith('\n') or not tracked else tracked + '\n']
-    for n, p in enumerate(patterns, 1):
+    for n, p in sorted(numbered.items()):
         parts.append('\n[[rules]]\nid = "deny-%d"\ndescription = "Deny-list rule %d"\nregex = %s\n'
                      % (n, n, toml_string('(?i)' + p)))
     return ''.join(parts)
@@ -169,7 +187,7 @@ def main(argv=None):
     if not pats:
         print('secret scan: deny rules skipped (RIGPACK_DENY_LIST is empty or not set)')
     env = {k: v for k, v in os.environ.items() if k not in CONFIG_VARS and k != 'RIGPACK_DENY_LIST'}
-    env['BETTERLEAKS_CONFIG_TOML'] = build_config(tracked, pats)
+    active = dict(enumerate(pats, 1))
 
     work = pathlib.Path(tempfile.mkdtemp(prefix='rigpack-secrets-'))
     tree = None
@@ -185,10 +203,26 @@ def main(argv=None):
         else:
             head = ['git', str(root), '--log-opts=--all']
         cmd = [exe] + head + FIXED + ['-f', 'json', '-r', str(report)] + extras
-        try:
-            r = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True)
-        except OSError:
-            return fail('betterleaks could not be started')
+        for _ in range(len(pats) + 1):
+            env['BETTERLEAKS_CONFIG_TOML'] = build_config_numbered(tracked, active)
+            report.unlink(missing_ok=True)
+            try:
+                r = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+            except OSError:
+                return fail('betterleaks could not be started')
+            bad, num = (False, None)
+            if not report.exists():
+                bad, num = load_failure((r.stdout or b'').decode('utf-8', 'replace') + '\n'
+                                        + (r.stderr or b'').decode('utf-8', 'replace'))
+            if not bad:
+                break
+            if num is None or num not in active:
+                return fail('betterleaks could not load its config')
+            del active[num]
+            print('secret scan: deny rule %d skipped (betterleaks cannot compile it; tools/check_deny_list.py still '
+                  'enforces it)' % num)
+        else:
+            return fail('betterleaks could not load its config')
         if r.returncode not in (0, 1):
             return fail('betterleaks exited with code %d' % r.returncode)
         try:
