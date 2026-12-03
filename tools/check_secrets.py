@@ -62,10 +62,14 @@ def toml_string(text):
     return '"%s"' % ''.join(out)
 
 
-def build_config(tracked, patterns):
-    """The tracked config text followed by one [[rules]] table per deny pattern (neutral description)."""
+def build_config(tracked, patterns, skip=()):
+    """The tracked config text followed by one [[rules]] table per deny pattern (neutral description).
+
+    A rule keeps its 1-based number from the pattern list; the numbers in `skip` are left out (numbers are not compacted)."""
     parts = [tracked if tracked.endswith('\n') or not tracked else tracked + '\n']
     for n, p in enumerate(patterns, 1):
+        if n in skip:
+            continue
         parts.append('\n[[rules]]\nid = "deny-%d"\ndescription = "Deny-list rule %d"\nregex = %s\n'
                      % (n, n, toml_string('(?i)' + p)))
     return ''.join(parts)
@@ -137,6 +141,31 @@ def relative(file, tree):
     return f
 
 
+CONFIG_ERROR = 'unable to load config'
+
+
+def read_report(report, tree):
+    """The (rule, file, line) rows of a report file, or None when it is missing or not valid."""
+    try:
+        findings = json.loads(report.read_text(encoding='utf-8'))
+        if not isinstance(findings, list):
+            return None
+        return [(str(f['RuleID']), relative(f['File'], tree), int(f['StartLine'])) for f in findings]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def bad_deny_rule(text, count, skipped):
+    """The number of the one invalid deny rule a config-load error names, or None (never echoes the text)."""
+    if 'invalid regex' not in text:
+        return None
+    ids = {int(n) for n in re.findall(r'deny-(\d+)', text)}
+    if len(ids) != 1:
+        return None
+    n = ids.pop()
+    return n if 1 <= n <= count and n not in skipped else None
+
+
 def fail(msg):
     print('secret scan: ' + msg, file=sys.stderr)
     return 2
@@ -169,7 +198,7 @@ def main(argv=None):
     if not pats:
         print('secret scan: deny rules skipped (RIGPACK_DENY_LIST is empty or not set)')
     env = {k: v for k, v in os.environ.items() if k not in CONFIG_VARS and k != 'RIGPACK_DENY_LIST'}
-    env['BETTERLEAKS_CONFIG_TOML'] = build_config(tracked, pats)
+    skipped = set()
 
     work = pathlib.Path(tempfile.mkdtemp(prefix='rigpack-secrets-'))
     tree = None
@@ -185,19 +214,32 @@ def main(argv=None):
         else:
             head = ['git', str(root), '--log-opts=--all']
         cmd = [exe] + head + FIXED + ['-f', 'json', '-r', str(report)] + extras
-        try:
-            r = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True)
-        except OSError:
-            return fail('betterleaks could not be started')
+        rows = None
+        for _ in range(len(pats) + 1):
+            env['BETTERLEAKS_CONFIG_TOML'] = build_config(tracked, pats, skipped)
+            report.unlink(missing_ok=True)
+            try:
+                r = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+            except OSError:
+                return fail('betterleaks could not be started')
+            rows = read_report(report, tree)
+            if rows is None and r.returncode != 0 and CONFIG_ERROR in r.stderr.decode('utf-8', errors='replace'):
+                n = bad_deny_rule(r.stderr.decode('utf-8', errors='replace'), len(pats), skipped)
+                if n is None:
+                    return fail('betterleaks could not load its config')
+                skipped.add(n)
+                print('secret scan: deny rule %d skipped (betterleaks cannot compile it; check_deny_list.py still enforces it)'
+                      % n)
+                continue
+            break
+        else:
+            return fail('betterleaks could not load its config')
+        if rows is None:
+            if r.returncode not in (0, 1):
+                return fail('betterleaks exited with code %d' % r.returncode)
+            return fail('the report is missing or not valid')
         if r.returncode not in (0, 1):
             return fail('betterleaks exited with code %d' % r.returncode)
-        try:
-            findings = json.loads(report.read_text(encoding='utf-8'))
-            if not isinstance(findings, list):
-                raise ValueError
-            rows = [(str(f['RuleID']), relative(f['File'], tree), int(f['StartLine'])) for f in findings]
-        except (OSError, ValueError, KeyError, TypeError):
-            return fail('the report is missing or not valid')
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for rule, file, line in rows:

@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ cs = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cs)
 
 FAKE = """#!{python}
-import json, os, pathlib, sys
+import json, os, pathlib, re, sys
 d = pathlib.Path(os.environ['FAKE_DIR'])
 rec = {'argv': sys.argv[1:], 'stdin': sys.stdin.read() if not sys.stdin.isatty() else '',
         'toml': os.environ.get('BETTERLEAKS_CONFIG_TOML'),
@@ -47,6 +48,18 @@ if len(sys.argv) > 2 and sys.argv[1] == 'dir':
 rep = sys.argv[sys.argv.index('-r') + 1]
 rec['report'] = rep
 (d / 'rec.json').write_text(json.dumps(rec), encoding='utf-8')
+with (d / 'runs.log').open('a', encoding='utf-8') as _f:
+    _f.write('run\\n')
+_toml = rec['toml'] or ''
+if os.environ.get('FAKE_BADTRACKED'):
+    sys.stderr.write('unable to load config: bad tracked part\\n')
+    sys.exit(1)
+_RE2_BAD = re.compile(r'\\(\\?(?:=|!|<=|<!|>)|\\\\[1-9]|[*+?}]\\+')
+for _m in re.finditer(r'id = "(deny-\\d+)"\\ndescription = "[^"\\n]*"\\nregex = ("(?:[^"\\\\\\n]|\\\\.)*")', _toml):
+    _rx = json.loads(_m.group(2))
+    if _RE2_BAD.search(_rx):
+        sys.stderr.write('unable to load config: invalid regex in rule %s: %s\\n' % (_m.group(1), _rx))
+        sys.exit(1)
 if not os.environ.get('FAKE_NOREPORT'):
     pathlib.Path(rep).write_text(os.environ.get('FAKE_REPORT', '[]').replace('@TREE@', json.dumps(rec.get('tree', ''))[1:-1]), encoding='utf-8')
 sys.exit(int(os.environ.get('FAKE_RC', '0')))
@@ -64,7 +77,7 @@ def env(tmp_path, monkeypatch):
         (bin_dir / 'betterleaks.cmd').write_text('@"%s" "%s" %%*\n' % (sys.executable, fake), encoding='utf-8')
     work = tmp_path / 'fake'
     work.mkdir()
-    for k in ('RIGPACK_DENY_LIST', 'BETTERLEAKS_CONFIG', 'GITLEAKS_CONFIG', 'GITLEAKS_CONFIG_TOML', 'FAKE_REPORT', 'FAKE_RC', 'FAKE_NOREPORT'):
+    for k in ('RIGPACK_DENY_LIST', 'BETTERLEAKS_CONFIG', 'GITLEAKS_CONFIG', 'GITLEAKS_CONFIG_TOML', 'FAKE_REPORT', 'FAKE_RC', 'FAKE_NOREPORT', 'FAKE_BADTRACKED'):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv('PATH', str(bin_dir) + os.pathsep + os.environ.get('PATH', ''))
     monkeypatch.setenv('FAKE_DIR', str(work))
@@ -318,6 +331,93 @@ def test_the_tracked_config_extends_the_default_rules_and_has_no_deny_pattern():
 def test_no_staged_diff_output_leaks_into_the_report_dir(env, repo, capsys):
     run(capsys, '--staged')
     assert not pathlib.Path(rec(env)['report']).parent.exists()
+
+
+def runs(env):
+    return len((env / 'runs.log').read_text(encoding='utf-8').splitlines())
+
+
+def rule_ids(env):
+    return [m for m in re.findall(r'id = "(deny-\d+)"', rec(env)['toml'])]
+
+
+SKIP_LINE = 'secret scan: deny rule %d skipped (betterleaks cannot compile it; check_deny_list.py still enforces it)'
+
+
+def test_one_re2_invalid_pattern_is_skipped_by_number(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone|zzmark(?=x)|zzthree')
+    code, out, err = run(capsys)
+    assert code == 0 and runs(env) == 2
+    assert rule_ids(env) == ['deny-1', 'deny-3']
+    assert out.splitlines() == [SKIP_LINE % 2, 'secret scan: 0 finding(s)']
+    for text in (out, err):
+        assert 'zzmark' not in text and 'regex' not in text and 'useDefault' not in text
+
+
+def test_a_finding_of_a_kept_rule_keeps_its_number_and_exits_1(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone|zzmark(?!x)|zzthree')
+    monkeypatch.setenv('FAKE_REPORT', json.dumps([{'RuleID': 'deny-3', 'File': 'a.txt', 'StartLine': 2}]))
+    monkeypatch.setenv('FAKE_RC', '1')
+    code, out, _ = run(capsys)
+    assert code == 1 and 'deny-3 a.txt:2' in out and '1 finding(s)' in out and SKIP_LINE % 2 in out
+
+
+def test_two_invalid_patterns_are_skipped_in_ascending_order(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zza(?<=b)|zzok|zzc\\1|zzd')
+    code, out, _ = run(capsys)
+    assert code == 0 and runs(env) == 3
+    assert rule_ids(env) == ['deny-2', 'deny-4']
+    assert out.splitlines()[:2] == [SKIP_LINE % 1, SKIP_LINE % 3]
+
+
+def test_all_invalid_patterns_leave_the_tracked_config_alone(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zza(?>b)|zzb++')
+    code, out, _ = run(capsys)
+    assert code == 0 and runs(env) == 3 and rule_ids(env) == []
+    assert 'useDefault = true' in rec(env)['toml']
+    assert out.splitlines()[:2] == [SKIP_LINE % 1, SKIP_LINE % 2]
+
+
+def test_valid_patterns_run_once_without_a_skip_line(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzone|zztwo')
+    code, out, _ = run(capsys)
+    assert code == 0 and runs(env) == 1 and rule_ids(env) == ['deny-1', 'deny-2']
+    assert 'skipped' not in out
+
+
+def test_no_deny_list_runs_once(env, repo, capsys):
+    code, out, _ = run(capsys)
+    assert code == 0 and runs(env) == 1 and out.count('deny rules skipped') == 1
+
+
+def test_a_broken_tracked_config_ends_with_its_own_message(env, repo, capsys, monkeypatch):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzmark(?=x)')
+    monkeypatch.setenv('FAKE_BADTRACKED', '1')
+    code, out, err = run(capsys)
+    assert code == 2 and 'could not load its config' in err and 'report is missing' not in err
+    assert runs(env) == 1
+    for text in (out, err):
+        assert 'zzmark' not in text and 'regex' not in text and 'useDefault' not in text
+
+
+def test_no_pattern_text_reaches_any_file(env, repo, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv('RIGPACK_DENY_LIST', 'zzuniq(?=x)')
+    code, out, err = run(capsys)
+    assert code == 0
+    for text in (out, err):
+        assert 'zzuniq' not in text
+    for p in list(tmp_path.rglob('*')) + list(repo.rglob('*')):
+        if p.is_file() and '.git' not in p.parts and env not in p.parents:
+            assert 'zzuniq' not in p.read_text(encoding='utf-8', errors='replace'), p
+
+
+def test_bad_deny_rule_ignores_unusable_errors():
+    f = cs.bad_deny_rule
+    assert f('invalid regex deny-2', 3, set()) == 2
+    assert f('invalid regex deny-2 deny-3', 3, set()) is None
+    assert f('deny-2', 3, set()) is None
+    assert f('invalid regex deny-2', 3, {2}) is None
+    assert f('invalid regex deny-9', 3, set()) is None
 
 
 def test_missing_config_and_non_repo(env, tmp_path, monkeypatch, capsys):

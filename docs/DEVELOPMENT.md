@@ -71,7 +71,11 @@ The wrapper always redacts and never validates: it refuses flags that show or se
 context, own config or report options) and every subcommand except `dir` and `git` (`stdin` is refused too). Staged mode runs `betterleaks git <root> --staged`. It prints rule id, file and
 line plus a count, never a value. The config is `.betterleaks.toml` (default rules) plus one rule per `RIGPACK_DENY_LIST`
 pattern. The rules are built in memory and reach the scanner only through the environment, never a file. Without the
-variable the deny rules are skipped with a note. Exit codes: 0 clean, 1 findings, 2 refusal or tool error.
+variable the deny rules are skipped with a note. A deny pattern that betterleaks (RE2 syntax) cannot compile is skipped
+by its number with one warning (`deny rule N skipped`); `tools/check_deny_list.py` still enforces it. Only betterleaks
+decides which patterns it cannot compile, and the scan runs again without them (at most one run per pattern plus one).
+The remaining rules keep their numbers. Any other config-load failure ends with `betterleaks could not load its config`.
+No message carries a pattern or betterleaks output. Exit codes: 0 clean, 1 findings, 2 refusal or tool error.
 
 ## The Python wheel of the test product
 
