@@ -65,6 +65,11 @@ just secrets --staged     # the staged changes (betterleaks git <root> --staged)
 just secrets --history    # every commit of every ref
 ```
 
+A deny pattern that betterleaks cannot compile (it uses RE2, so no lookaround or backreference) is skipped by its number with
+the warning `secret scan: deny rule N skipped ...`, and the scan runs again with the other rules. `tools/check_deny_list.py`
+still enforces a skipped pattern. A config the scanner cannot load for another reason (a broken `.betterleaks.toml`, say) ends
+with exit 2 and `secret scan: betterleaks could not load its config`. No message carries a pattern or scanner output.
+
 Run the history scan before the repository goes public. A secret that it finds is rotated, not removed by rewriting history.
 
 The wrapper always redacts and never validates: it refuses flags that show or send values (validation, verbose, match
