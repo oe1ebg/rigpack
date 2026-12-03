@@ -58,6 +58,48 @@ mod opt {
     pub const INCLUDE_PRIVATE: &str = "--include-private";
 }
 
+thread_local! {
+    /// The KeyboardInterrupt that the signal check of the running call took, for the error's cause.
+    static CAUGHT: std::cell::RefCell<Option<PyErr>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Install the Ctrl-C check of `read` and `write` unless the caller (a test fake) set its own handle. At each progress
+/// point it runs the interpreter's own signal check; a pending KeyboardInterrupt is kept as the cause and raises the
+/// handle. The session holds the GIL throughout, so this is the only way an interrupt can arrive.
+fn ctrl_c(io: &mut RadioIo) {
+    CAUGHT.with(|c| *c.borrow_mut() = None);
+    if io.interrupt.is_none() {
+        io.set_interrupt(Box::new(signal_pending));
+    }
+}
+
+/// Ask the interpreter for a pending signal: `true` when a KeyboardInterrupt was pending (kept as the error's cause).
+pub fn signal_pending() -> bool {
+    Python::attach(|py| match py.check_signals() {
+        Ok(()) => false,
+        Err(e) => {
+            CAUGHT.with(|c| *c.borrow_mut() = Some(e));
+            true
+        }
+    })
+}
+
+/// Deliver a Ctrl-C to the interpreter as a real SIGINT would (the trip that the next signal check takes).
+#[allow(unsafe_code)]
+pub fn simulate_ctrl_c() {
+    // SAFETY: PyErr_SetInterrupt only sets the interpreter's interrupt flag; it is documented as callable at any time.
+    unsafe { pyo3::ffi::PyErr_SetInterrupt() }
+}
+
+/// The error of a failed `read` or `write`, with the KeyboardInterrupt as its cause when the run was interrupted.
+fn run_failure(py: Python<'_>, ran: &Ran) -> PyErr {
+    let err = failure(py, ran);
+    if let Some(cause) = CAUGHT.with(|c| c.borrow_mut().take()) {
+        err.set_cause(py, Some(cause));
+    }
+    err
+}
+
 fn execute(py: Python<'_>, tail: Vec<String>, io: &mut RadioIo) -> PyResult<Ran> {
     let product = product(py)?;
     let mut args = vec![product.name.to_owned()];
@@ -208,7 +250,11 @@ pub fn read_with<'py>(
     if let Some(m) = a.mode {
         tail.push(format!("{}={m}", opt::MODE));
     }
+    ctrl_c(io);
     let ran = execute(py, tail, io)?;
+    if ran.code != 0 {
+        return Err(run_failure(py, &ran));
+    }
     one(py, ran)
 }
 
@@ -454,7 +500,11 @@ pub fn write_with<'py>(
     // the image comes last, after a `--`: a path that starts with a dash is still a path
     tail.push("--".into());
     tail.push(text(py, a.path, "path")?.into());
+    ctrl_c(io);
     let ran = execute(py, tail, io)?;
+    if ran.code != 0 {
+        return Err(run_failure(py, &ran));
+    }
     one(py, ran)
 }
 
@@ -469,6 +519,8 @@ pub struct RestoreArgs<'a> {
     pub backup_dir: Option<&'a std::path::Path>,
     /// The per-run permission to restore a model that is listed but not verified (`--allow-unverified`).
     pub allow_unverified: bool,
+    /// The operator values of this run, key and decimal text (`--operator-value KEY=VALUE`, P52).
+    pub operator_values: Vec<(String, String)>,
 }
 
 /// Restore the backup file `path` to the radio: a dry run unless `live`. The three-step run is the driver's.
@@ -496,6 +548,9 @@ pub fn restore_with<'py>(
     if a.allow_unverified {
         tail.push(opt::ALLOW_UNVERIFIED.into());
     }
+    for (k, v) in &a.operator_values {
+        tail.push(format!("{}={k}={v}", opt::OPERATOR_VALUE));
+    }
     tail.push("--".into());
     tail.push(text(py, a.path, "file")?.into());
     let ran = execute(py, tail, io)?;
@@ -519,7 +574,7 @@ pub fn items_of(items: Option<&Bound<'_, pyo3::types::PyDict>>) -> PyResult<Vec<
 /// `items`, in the order the pack declares. A dry run (the three-step plan) unless `live`.
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, operator_values=None))]
 pub fn restore<'py>(
     py: Python<'py>,
     file: PathBuf,
@@ -529,8 +584,10 @@ pub fn restore<'py>(
     live: bool,
     backup_dir: Option<PathBuf>,
     allow_unverified: bool,
+    operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let items = items_of(items)?;
+    let operator_values = operator_pairs(operator_values)?;
     guard(py, || {
         let args = RestoreArgs {
             path: &file,
@@ -540,6 +597,7 @@ pub fn restore<'py>(
             live,
             backup_dir: backup_dir.as_deref(),
             allow_unverified,
+            operator_values,
         };
         restore_with(py, &mut RadioIo::system(), &args)
     })

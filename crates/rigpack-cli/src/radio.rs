@@ -22,8 +22,9 @@ use rigpack_io::device_info::{DeviceInfo, DeviceInfoError, PrivateMask};
 use rigpack_io::report::{error_json, identify_json, read_json, DiagnosticBlob, RecordBytes};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::{
-    pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, EventLog, IoError,
-    Kind, ReadImage, Report, RestoreError, RestoreReport, SerialOpener, SystemClock,
+    pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, EventLog,
+    Interrupt, IoError, Kind, ReadImage, Report, RestoreError, RestoreReport, SerialOpener,
+    SystemClock,
 };
 use rigpack_proto::{
     classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol, ReadMode,
@@ -44,6 +45,7 @@ type ReadFn = fn(
     ReadMode,
     &mut dyn Opener,
     &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
 ) -> std::result::Result<ReadImage, DriverError>;
 type ReadPacketsFn = fn(
     DriverOptions,
@@ -51,6 +53,7 @@ type ReadPacketsFn = fn(
     ReadMode,
     &mut dyn PacketOpener,
     &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
 ) -> std::result::Result<ReadImage, DriverError>;
 type DiagnosticFn = fn(
     DriverOptions,
@@ -113,6 +116,7 @@ type WriteFn = fn(
     Vec<u8>,
     &mut dyn Opener,
     &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
 ) -> std::result::Result<Report, DriverError>;
 type WritePacketsFn = fn(
     DriverOptions,
@@ -120,6 +124,7 @@ type WritePacketsFn = fn(
     Vec<u8>,
     &mut dyn PacketOpener,
     &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
 ) -> std::result::Result<Report, DriverError>;
 type RestoreFn = fn(
     DriverOptions,
@@ -142,8 +147,12 @@ fn read_of<P: DriverPack + 'static>(
     m: ReadMode,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<ReadImage, DriverError> {
-    Driver::<P>::new(o).read_with(i, m, op, c)
+    match int {
+        Some(h) => Driver::<P>::new(o).read_with_interruptible(i, m, op, c, h),
+        None => Driver::<P>::new(o).read_with(i, m, op, c),
+    }
 }
 
 fn read_packets_of<P: DriverPack + 'static>(
@@ -152,8 +161,12 @@ fn read_packets_of<P: DriverPack + 'static>(
     m: ReadMode,
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<ReadImage, DriverError> {
-    Driver::<P>::new(o).read_packets_with(i, m, op, c)
+    match int {
+        Some(h) => Driver::<P>::new(o).read_packets_with_interruptible(i, m, op, c, h),
+        None => Driver::<P>::new(o).read_packets_with(i, m, op, c),
+    }
 }
 
 fn read_diagnostic_of<P: DriverPack + 'static>(
@@ -234,10 +247,13 @@ fn write_of<P: DriverPack + 'static>(
     image: Vec<u8>,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<Report, DriverError> {
-    Driver::<P>::new(o)
-        .confirm_variant(variant_confirmed)
-        .write(image, op, c)
+    let d = Driver::<P>::new(o).confirm_variant(variant_confirmed);
+    match int {
+        Some(h) => d.write_interruptible(image, op, c, h),
+        None => d.write(image, op, c),
+    }
 }
 
 fn restore_of<P: DriverPack + 'static>(
@@ -258,10 +274,13 @@ fn write_packets_of<P: DriverPack + 'static>(
     image: Vec<u8>,
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
 ) -> std::result::Result<Report, DriverError> {
-    Driver::<P>::new(o)
-        .confirm_variant(variant_confirmed)
-        .write_packets(image, op, c)
+    let d = Driver::<P>::new(o).confirm_variant(variant_confirmed);
+    match int {
+        Some(h) => d.write_packets_interruptible(image, op, c, h),
+        None => d.write_packets(image, op, c),
+    }
 }
 
 /// The verdict of the pack gate of `path` for `identity` on `frame`: the admitting entry, or the refusal.
@@ -519,12 +538,30 @@ pub struct RadioIo {
     /// The sources of a live write (schema 0.3.14, P33): from the caller's host name and adapter address, one
     /// snapshot. [`RadioIo::system`] takes the system time and a random nonce; a test supplies the fixed sources.
     pub sources: Sources,
+    /// The caller's interrupt handle for `read` and `write` (ADR 0033 WP14). `None` is never interrupted: the CLI
+    /// binary and the MCP server leave it unset. It is asked at progress points only, through the session core.
+    pub interrupt: Option<Box<dyn Interrupt>>,
 }
 
 /// The sources of a live write: the snapshot for the caller's host name and adapter address (values only).
 pub type Sources = Box<dyn FnMut(Option<Vec<u8>>, Option<Vec<u8>>) -> rigpack_proto::Snapshot>;
 
+/// An interrupt handle made of a function: the binding's own check, asked at each progress point.
+struct FnInterrupt(Box<dyn FnMut() -> bool>);
+
+impl Interrupt for FnInterrupt {
+    fn interrupted(&mut self) -> bool {
+        (self.0)()
+    }
+}
+
 impl RadioIo {
+    /// Set the interrupt handle of `read` and `write` to `check`: it is asked at each progress point of the run and
+    /// returns `true` to interrupt (ADR 0033 WP14). The run still ends only through the session core.
+    pub fn set_interrupt(&mut self, check: Box<dyn FnMut() -> bool>) {
+        self.interrupt = Some(Box::new(FnInterrupt(check)));
+    }
+
     /// The system transports: the serial ports of the machine and, with the `usb` feature, USB.
     pub fn system() -> RadioIo {
         RadioIo {
@@ -538,6 +575,7 @@ impl RadioIo {
             progress_terminal: std::io::stderr().is_terminal(),
             data_base: Box::new(crate::backup_dir::system_data_base),
             sources: Box::new(rigpack_io::sources::system),
+            interrupt: None,
         }
     }
 }
@@ -1008,10 +1046,13 @@ impl Opened {
         expected: &Identity,
         mode: ReadMode,
         clock: &mut dyn Clock,
+        interrupt: Option<&mut dyn Interrupt>,
     ) -> std::result::Result<ReadImage, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.read)(options, expected, mode, &mut **o, clock),
-            Opened::Packet(o) => (entry.read_packets)(options, expected, mode, &mut **o, clock),
+            Opened::Stream(o) => (entry.read)(options, expected, mode, &mut **o, clock, interrupt),
+            Opened::Packet(o) => {
+                (entry.read_packets)(options, expected, mode, &mut **o, clock, interrupt)
+            }
         }
     }
 
@@ -1118,12 +1159,25 @@ impl Opened {
         variant_confirmed: bool,
         image: Vec<u8>,
         clock: &mut dyn Clock,
+        interrupt: Option<&mut dyn Interrupt>,
     ) -> std::result::Result<Report, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.write)(options, variant_confirmed, image, &mut **o, clock),
-            Opened::Packet(o) => {
-                (entry.write_packets)(options, variant_confirmed, image, &mut **o, clock)
-            }
+            Opened::Stream(o) => (entry.write)(
+                options,
+                variant_confirmed,
+                image,
+                &mut **o,
+                clock,
+                interrupt,
+            ),
+            Opened::Packet(o) => (entry.write_packets)(
+                options,
+                variant_confirmed,
+                image,
+                &mut **o,
+                clock,
+                interrupt,
+            ),
         }
     }
 }
@@ -1306,7 +1360,16 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
             &radio_started_notice(&entry.radio_started_hints()),
         );
     }
-    let result = opened.read(entry, options, &expected, mode, &mut *io.clock);
+    let result = opened.read(
+        entry,
+        options,
+        &expected,
+        mode,
+        &mut *io.clock,
+        io.interrupt
+            .as_mut()
+            .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+    );
     let saved = watch.finish(call.err);
     let image = match result {
         Ok(i) => i,

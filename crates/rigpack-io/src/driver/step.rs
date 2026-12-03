@@ -374,6 +374,69 @@ pub fn read_packets_with<P: DriverPack + 'static>(
     ))
 }
 
+/// [`write_variant`] with the interruptible table ([`super::Driver::write_interruptible`], ADR 0033 WP14): the
+/// `interrupted` answer to a progress step ends the run with `interrupted`, the leave frame is sent once when the
+/// radio's mode was entered, and no later session (the read-back) runs. Every other rule of [`write_variant`] holds;
+/// with no `interrupted` answer the steps and the result are those of [`write_variant`].
+pub fn write_variant_interruptible<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    Core::new(flow::write_variant(
+        Driver::<P>::interruptible_fns(),
+        options.clone(),
+        variant_confirmed,
+        image,
+        None,
+    ))
+}
+
+/// [`write_variant_interruptible`] over packet links.
+pub fn write_packets_variant_interruptible<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    Core::new(flow::write_packets_variant(
+        Driver::<P>::interruptible_fns(),
+        options.clone(),
+        variant_confirmed,
+        image,
+    ))
+}
+
+/// [`read_with`] with the interruptible table ([`super::Driver::read_with_interruptible`]): the `interrupted` answer
+/// to a progress step ends the run with `interrupted` and nothing is saved. With no `interrupted` answer the steps and
+/// the result are those of [`read_with`].
+pub fn read_with_interruptible<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
+    Core::new(flow::read(
+        Driver::<P>::interruptible_fns(),
+        options.clone(),
+        identity.clone(),
+        None,
+        mode,
+    ))
+}
+
+/// [`read_with_interruptible`] over packet links.
+pub fn read_packets_with_interruptible<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
+    Core::new(flow::read_packets(
+        Driver::<P>::interruptible_fns(),
+        options.clone(),
+        identity.clone(),
+        mode,
+    ))
+}
+
 /// An identify over a stream link ([`super::Driver::identify`]).
 pub fn identify<P: DriverPack + 'static>() -> Core<'static, Identity> {
     Core::new(flow::identify(Driver::<P>::fns(), None))

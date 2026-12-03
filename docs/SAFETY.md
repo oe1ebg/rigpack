@@ -129,6 +129,14 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   interrupted write leaves the radio's image as it was (the radio installs a stream only when it ends complete), and
   no read-back is run. The existing read and write entries are never interrupted; the live-set interrupt keeps its code
   and behavior.
+- The bindings reach these entries only through the one session core: Python `read` and `write` by Ctrl-C (the call's
+  signal check at each progress point raises the handle; the error is `interrupted` with the KeyboardInterrupt as its
+  cause), and wasm and JS `read` and `write` by the `interrupted` event as the answer to a progress step (the JS
+  `signal` option, an AbortSignal, makes the pump send it). The mode-taking forms (`Driver::read_with_interruptible`,
+  `Driver::read_packets_with_interruptible`) and the interruptible core constructors of the step module are thin
+  adapters. An interrupt from a binding sends only the leave frame and no other frame, and no gate, allowlist, write
+  set or write policy changes. Identify, restore, the diagnostic, record, file and device-info reads and the live set
+  are not interrupted by a binding.
 
 | Error code | Meaning |
 | --- | --- |
@@ -542,9 +550,15 @@ filling inside an admitted frame, never a permission:
 - Nothing is remembered. There is no counter, no next value and no default taken from an earlier run, and no file,
   environment variable, configuration or MCP session state supplies a value. Every write takes its values only from that
   write's explicit option (CLI `--operator-value KEY=VALUE`, MCP write-plan `operator_values`, Python `operator_values`,
-  wasm/JS `operatorValues`). A counter across radios is the product's job, not the kit's.
-- A restore takes no values: its write step runs the same check with none, so an identity with a required slot is refused
-  with `operator-value-missing` before any line opens.
+  wasm/JS `operatorValues`) and every restore only from that restore's explicit option (CLI `restore --operator-value
+  KEY=VALUE`, MCP restore-plan `operator_values`, Python `restore(..., operator_values=...)`; wasm/JS have no restore).
+  A counter across radios is the product's job, not the kit's.
+- A restore takes the run's explicit values and checks them like a write: its write step runs the same check before any
+  line opens (also in a dry run) and again after the model decision, so an identity with a required slot is refused with
+  `operator-value-missing` when the restore carries no value. The restore forces the write kind and the secret guard
+  off as before, and its restart probes and live-set sessions never use the values. An MCP restore token is bound to the
+  planned values and `radio_restore` takes none. Nothing is remembered across runs: a second restore without values is
+  refused again.
 - The dry-run plan lists every slot of the identity with the supplied value or null; the written report lists the values
   used, and the stored plan records them.
 

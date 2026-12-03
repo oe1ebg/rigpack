@@ -116,7 +116,25 @@ impl Rig {
                     .ok_or_else(|| "no data folder; name a folder with backup_dir".to_owned())
             }),
             sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
+            interrupt: None,
         }
+    }
+
+    /// [`Rig::io`] with a Ctrl-C that arrives at the `ask`-th progress point (counted from 1, and on every later one):
+    /// it is delivered to the interpreter as a real SIGINT is, and the binding's own signal check takes it.
+    fn io_interrupted(&self, ask: Option<usize>) -> RadioIo {
+        let mut io = self.io();
+        if let Some(at) = ask {
+            let mut asks = 0usize;
+            io.set_interrupt(Box::new(move || {
+                asks += 1;
+                if asks >= at {
+                    rigpack_py::radio::simulate_ctrl_c();
+                }
+                rigpack_py::radio::signal_pending()
+            }));
+        }
+        io
     }
 
     fn opens(&self) -> usize {
@@ -193,7 +211,7 @@ fn ports(
 
 /// `read` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
 #[allow(clippy::too_many_arguments)]
 fn read<'py>(
     py: Python<'py>,
@@ -207,6 +225,7 @@ fn read<'py>(
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
+    interrupt_ask: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = ReadArgs {
@@ -218,7 +237,9 @@ fn read<'py>(
         force,
         mode,
     };
-    let r = rigpack_py::guard(py, || read_with(py, &mut rig.io(), &args));
+    let r = rigpack_py::guard(py, || {
+        read_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
+    });
     rig.finish(py, r)
 }
 
@@ -352,7 +373,7 @@ fn device_info<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -372,6 +393,7 @@ fn write<'py>(
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
+    interrupt_ask: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = WriteArgs {
@@ -389,13 +411,15 @@ fn write<'py>(
         host_name,
         adapter_address,
     };
-    let r = rigpack_py::guard(py, || write_with(py, &mut rig.io(), &args));
+    let r = rigpack_py::guard(py, || {
+        write_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
+    });
     rig.finish(py, r)
 }
 
 /// `restore` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, operator_values=None, stream=None, packet=None, data_base=None))]
 #[allow(clippy::too_many_arguments)]
 fn restore<'py>(
     py: Python<'py>,
@@ -406,6 +430,7 @@ fn restore<'py>(
     live: bool,
     backup_dir: Option<PathBuf>,
     allow_unverified: bool,
+    operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
@@ -413,6 +438,7 @@ fn restore<'py>(
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let items = items_of(items)?;
     let args = RestoreArgs {
+        operator_values: rigpack_py::radio::operator_pairs(operator_values)?,
         path: &file,
         radio,
         port,

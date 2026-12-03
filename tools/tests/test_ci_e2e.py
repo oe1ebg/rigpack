@@ -64,7 +64,7 @@ def package(path):
 def test_playwright_test_has_the_version_of_playwright_in_rigpack_js():
     ui = package("packages/rigpack-ui/package.json")["devDependencies"]
     js = package("packages/rigpack-js/package.json")["devDependencies"]
-    assert ui["@playwright/test"] == "1.64.1"
+    assert ui["@playwright/test"] == "1.65.1"
     assert ui["@playwright/test"] == js["playwright"]
     assert "playwright" not in ui
 

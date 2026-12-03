@@ -595,3 +595,30 @@ fn an_unknown_read_mode_is_a_request_error_before_the_registry_is_asked() {
         assert!(!e.message.contains("read mode"), "{mode:?}: {}", e.message);
     }
 }
+
+#[test]
+fn the_interrupted_event_converts_and_answers_only_a_progress_step() {
+    assert!(matches!(
+        event_of(&json!({"kind": "interrupted"}), None).unwrap(),
+        Event::Interrupted
+    ));
+    // a step that is not a progress step: the core's rule for an event that does not answer it ends the run with io
+    let cell = registered();
+    let dir = base().join("neutral-backups");
+    let mut s = RadioSession::read_in(&cell, TpGate::ID, "TP1A", dir.to_str()).unwrap();
+    assert_eq!(kind(&s.start().value), "folder");
+    let end = s.step(&json!({"kind": "interrupted"}), None).unwrap();
+    assert_eq!(kind(&end.value), "end");
+    assert_eq!(end.value["ok"], false);
+    assert_eq!(end.value["error"]["code"], "io");
+}
+
+#[test]
+fn the_read_and_write_cores_are_the_interruptible_ones_and_identify_reads_interrupted_as_noted() {
+    let cell = registered();
+    // identify has no interruptible table: it never ends with `interrupted`, whatever it is answered at a non-progress step
+    let mut s = RadioSession::identify_in(&cell, TpGate::ID).unwrap();
+    assert_ne!(kind(&s.start().value), "end");
+    let end = s.step(&json!({"kind": "interrupted"}), None).unwrap();
+    assert_ne!(end.value["error"]["code"], "interrupted");
+}

@@ -48,7 +48,7 @@ fn read_of<P: DriverPack + 'static>(
     i: &Identity,
     m: ReadMode,
 ) -> Core<'static, ReadImage> {
-    rigpack_io::driver::step::read_with::<P>(o, i, m)
+    rigpack_io::driver::step::read_with_interruptible::<P>(o, i, m)
 }
 
 fn read_packets_of<P: DriverPack + 'static>(
@@ -56,7 +56,7 @@ fn read_packets_of<P: DriverPack + 'static>(
     i: &Identity,
     m: ReadMode,
 ) -> Core<'static, ReadImage> {
-    rigpack_io::driver::step::read_packets_with::<P>(o, i, m)
+    rigpack_io::driver::step::read_packets_with_interruptible::<P>(o, i, m)
 }
 
 fn write_of<P: DriverPack + 'static>(
@@ -64,7 +64,7 @@ fn write_of<P: DriverPack + 'static>(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    rigpack_io::driver::step::write_variant::<P>(o, variant_confirmed, image)
+    rigpack_io::driver::step::write_variant_interruptible::<P>(o, variant_confirmed, image)
 }
 
 fn write_packets_of<P: DriverPack + 'static>(
@@ -72,7 +72,7 @@ fn write_packets_of<P: DriverPack + 'static>(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    rigpack_io::driver::step::write_packets_variant::<P>(o, variant_confirmed, image)
+    rigpack_io::driver::step::write_packets_variant_interruptible::<P>(o, variant_confirmed, image)
 }
 
 /// One radio of a product. There is no other constructor than [`RadioEntry::of`].
@@ -861,6 +861,7 @@ pub fn event_of(v: &Value, bytes: Option<Vec<u8>>) -> Result<Event, BindError> {
             }
         }),
         "noted" => Event::Noted,
+        "interrupted" => Event::Interrupted,
         "disconnected" => Event::Disconnected,
         "failed" => Event::Failed(io_error(v)),
         other => return Err(BindError::request(format!("event: unknown kind {other:?}"))),

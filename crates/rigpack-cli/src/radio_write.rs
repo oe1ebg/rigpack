@@ -104,6 +104,9 @@ fn write_run(
         v.flag("confirm-variant"),
         image,
         &mut *io.clock,
+        io.interrupt
+            .as_mut()
+            .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
     );
     let saved = watch.finish(call.err);
     let report = match result {
@@ -120,7 +123,7 @@ fn write_run(
 
 /// The operator values of the `--operator-value KEY=VALUE` options: an entry without `=` or with an empty key, and a key
 /// given twice, are refused before anything is opened. The value is checked by the driver against the slots.
-fn operator_values(
+pub(crate) fn operator_values(
     call: &mut Call,
     entries: &[String],
 ) -> Result<std::collections::BTreeMap<String, String>, u8> {
@@ -142,6 +145,43 @@ fn operator_values(
         }
     }
     Ok(out)
+}
+
+/// The operator value slots of a dry-run plan, one line each (P52).
+pub(crate) fn print_operator_plan(
+    call: &mut Call,
+    list: &[rigpack_io::operator::PlannedOperatorValue],
+) {
+    for s in list {
+        line(
+            call.out,
+            &format!(
+                "  operator value {}: {} {}..={}, {}, field {} of the step {} (rule {}); supplied: {}",
+                s.key,
+                s.kind,
+                s.min,
+                s.max,
+                if s.required { "required" } else { "optional" },
+                s.field,
+                s.step,
+                s.rule,
+                s.supplied.map_or("none".to_string(), |v| v.to_string())
+            ),
+        );
+    }
+}
+
+/// The operator values a run used, one line each (P52).
+pub(crate) fn print_operator_used(
+    call: &mut Call,
+    list: &[rigpack_io::operator::UsedOperatorValue],
+) {
+    for u in list {
+        line(
+            call.out,
+            &format!("  operator value {}: {}", u.key, u.value),
+        );
+    }
 }
 
 /// The bytes of hex digits (an optional `:` or `-` between bytes is ignored), or why the text is not hex.
@@ -195,23 +235,7 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                 ),
             );
             print_preserve_plan(call, &p.preserve);
-            for s in &p.operator_values {
-                line(
-                    call.out,
-                    &format!(
-                        "  operator value {}: {} {}..={}, {}, field {} of the step {} (rule {}); supplied: {}",
-                        s.key,
-                        s.kind,
-                        s.min,
-                        s.max,
-                        if s.required { "required" } else { "optional" },
-                        s.field,
-                        s.step,
-                        s.rule,
-                        s.supplied.map_or("none".to_string(), |v| v.to_string())
-                    ),
-                );
-            }
+            print_operator_plan(call, &p.operator_values);
             for v in &p.secret_views {
                 let ranges: Vec<String> = v
                     .ranges
@@ -296,12 +320,7 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
             );
             print_preserve(call, &w.preserve);
             print_stored(call, &w.stored_payload);
-            for u in &w.operator_values {
-                line(
-                    call.out,
-                    &format!("  operator value {}: {}", u.key, u.value),
-                );
-            }
+            print_operator_used(call, &w.operator_values);
             // P48: the views whose secret bytes differed (never a byte value)
             for d in &w.secret_guard.differing {
                 line(

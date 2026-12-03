@@ -13,6 +13,7 @@ mod convert;
 mod device_info;
 mod docs;
 mod extension;
+mod interrupt;
 mod mcp;
 mod radio;
 mod read;

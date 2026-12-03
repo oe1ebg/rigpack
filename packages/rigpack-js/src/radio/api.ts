@@ -56,6 +56,13 @@ export interface ReadOptions {
   backup?: BackupOption;
   /** Told of the plain progress of the read; it changes nothing that is sent. */
   onProgress?: (progress: Progress) => void;
+  /**
+   * Interrupt the run (ADR 0033 WP14). While the signal is aborted, the pump answers each progress step of the core with
+   * `interrupted`; the core ends the run with the driver error `interrupted` (exit code 1), sends the radio's declared
+   * leave frame once if the radio's mode was entered, and runs no read-back. Nothing else is sent, and the transport is
+   * closed. A signal that is already aborted takes effect at the first progress step. Without it nothing changes.
+   */
+  signal?: AbortSignal;
 }
 
 export type WriteResult = Extract<MachineResult, { kind: 'dry-run' | 'written' | 'unchanged' }>;
@@ -123,6 +130,13 @@ export interface WriteOptions {
   /** The adapter address, as hex digits (`:` and `-` between bytes are ignored), for a product that declares one. A value only. */
   adapterAddress?: string;
   onProgress?: (progress: Progress) => void;
+  /**
+   * Interrupt the run (ADR 0033 WP14). While the signal is aborted, the pump answers each progress step of the core with
+   * `interrupted`; the core ends the run with the driver error `interrupted` (exit code 1), sends the radio's declared
+   * leave frame once if the radio's mode was entered, and runs no read-back. Nothing else is sent, and the transport is
+   * closed. A signal that is already aborted takes effect at the first progress step. Without it nothing changes.
+   */
+  signal?: AbortSignal;
 }
 
 const isNode =
@@ -221,6 +235,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
         link: radio.link,
         backup: backup.target,
         ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       const result = end.result as unknown as Extract<MachineResult, { kind: 'read' }>;
       return { ...result, image: end.image ?? new Uint8Array(0) };
@@ -257,6 +272,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
         link: radio.link,
         backup: backup.target,
         ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       return end.result as unknown as WriteResult;
     },

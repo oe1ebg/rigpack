@@ -203,12 +203,12 @@ fn restore<'a>(
             Ok(checked) => checked,
             Err(e) => return done(Ok(Err(e))),
         };
-        // a restore uses no write kind and runs no secret guard (P48): neither option reaches its write step
+        // a restore uses no write kind and runs no secret guard (P48): neither option reaches its write step.
+        // P52: the run's explicit operator values reach its write step unchanged, which checks them as a write does;
+        // the restart probes and the live-set sessions never use them.
         let write_options = DriverOptions {
             clone: false,
             allow_secret_change: false,
-            // P52: a restore takes no operator values; its write step checks the slots with none
-            operator_values: Default::default(),
             ..options.clone()
         };
         let write = write_guarded(pack, write_options, variant_confirmed, image, None, false);

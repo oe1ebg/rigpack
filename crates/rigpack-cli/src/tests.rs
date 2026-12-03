@@ -373,6 +373,7 @@ fn dead_io(ports: Result<Vec<Value>, String>) -> crate::RadioIo {
             Err("no data folder in this test; name a folder with --backup-dir".to_owned())
         }),
         sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
+        interrupt: None,
     }
 }
 

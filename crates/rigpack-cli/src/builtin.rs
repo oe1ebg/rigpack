@@ -536,6 +536,12 @@ static RESTORE: CommandSpec = CommandSpec {
             "Allow, for this run only, a model that is listed but not verified (a model the pack does not list, and a model whose declared allowance is false, stay refused)",
         ),
         ArgSpec::option(
+            "operator-value",
+            ValueType::Text,
+            "An operator value for this restore only, KEY=VALUE (a decimal unsigned integer), for a pack that declares the slot; the dry run lists the slots. Nothing is remembered for a later run",
+        )
+        .repeatable(),
+        ArgSpec::option(
             "host-name",
             ValueType::Text,
             "The host name a live restore lays into the image where the pack declares one (a value only; never truncated)",

@@ -1167,10 +1167,39 @@ fn a_malformed_or_repeated_operator_value_is_refused_before_anything_opens() {
         assert!(o.err.contains("--operator-value"), "{}", o.err);
         assert_eq!(rig.opens(), 0);
     }
-    // a restore takes no such option
-    let o = rig.run(&["restore", "--operator-value", "tp_unit_id=5", &image]);
-    assert_ne!(o.code, 0);
-    assert_eq!(rig.opens(), 0);
+    // a restore takes the same option with the same refusals
+    let file = restore_file("container_radio_read.tcx");
+    for bad in [
+        vec!["--operator-value", "k"],
+        vec!["--operator-value", "=5"],
+        vec!["--operator-value", "k=5", "--operator-value", "k=6"],
+    ] {
+        let mut args = vec!["restore", "--json"];
+        args.extend(bad);
+        args.push(&file);
+        let o = rig.run(&args);
+        assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+        assert!(o.err.contains("--operator-value"), "{}", o.err);
+        assert_eq!(rig.opens(), 0);
+    }
+}
+
+#[test]
+fn a_restore_with_an_undeclared_operator_value_is_refused_before_anything_opens() {
+    let rig = Rig::new(restore_transcripts("full"), vec![]);
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&[
+        "restore",
+        "--json",
+        "--operator-value",
+        "nope=1",
+        "--set",
+        "squelch=4",
+        &file,
+    ]);
+    assert_eq!(o.code, 2, "{} {}", o.out, o.err);
+    assert_eq!(one_json(&o)["code"], "operator-value-unknown");
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
 }
 
 #[test]
