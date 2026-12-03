@@ -129,18 +129,42 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   interrupted write leaves the radio's image as it was (the radio installs a stream only when it ends complete), and
   no read-back is run. The existing read and write entries are never interrupted; the live-set interrupt keeps its code
   and behavior.
-- The bindings reach these entries only through the one session core: Python `read` and `write` by Ctrl-C (the call's
-  signal check at each progress point raises the handle; the error is `interrupted` with the KeyboardInterrupt as its
-  cause), and wasm and JS `read` and `write` by the `interrupted` event as the answer to a progress step (the JS
-  `signal` option, an AbortSignal, makes the pump send it). The mode-taking forms (`Driver::read_with_interruptible`,
-  `Driver::read_packets_with_interruptible`) and the interruptible core constructors of the step module are thin
-  adapters. An interrupt from a binding sends only the leave frame and no other frame, and no gate, allowlist, write
-  set or write policy changes. Identify, restore, the diagnostic, record, file and device-info reads and the live set
-  are not interrupted by a binding.
+- No interruptible write skips the read-back of a write that was sent. Once the last write frame of the write session
+  has gone out, the reconnect, the read-back session and the compare run to the end without taking the interrupt. A
+  failed compare or read-back keeps its own error code; a handle that is still raised afterwards ends the run with
+  `interrupted` (for a restore: step `restart`, before any restart probe). Before the last write frame an interrupt
+  ends the run as described above.
+- The identify entries that take the caller's interrupt handle (`Driver::identify_interruptible`,
+  `Driver::identify_packets_interruptible`) end with `interrupted` when the handle is raised at a progress point of the
+  identify session: the declared leave frame is sent at most once, only when the radio's mode was entered, and no
+  identity is returned. The existing identify entries are never interrupted.
+- The restore entry that takes the handle (`Driver::restore_interruptible`) handles an interrupt per step. The checks
+  before any line opens and a dry run take no interrupt and open nothing. In the write step the handle is taken at the
+  progress points of the backup read, the drift check and the write session up to the last write frame: the run ends
+  with the restore error for step `write` and code `interrupted`, the leave frame is sent once when the mode was
+  entered, and the restart and live-set steps do not run (the stored backup and payload files stay as they are). After
+  the last write frame the read-back runs to its end (rule above). In the restart step the handle is checked before each
+  probe and at each progress point of a probe: step `restart`, code `interrupted`, the leave frame once, no further
+  probe. In the live-set step the existing rule holds: a handle raised before any live-set frame ends with
+  `live-interrupted` with nothing put back, and an interrupt inside the live set puts back and reads back the temporary
+  items this session changed. The existing `Driver::restore` takes the handle in its live-set step only.
+- The bindings reach these entries only through the one session core: Python `identify`, `read`, `write` and `restore`
+  by Ctrl-C (the call's signal check at each progress point raises the handle; the error is `interrupted`, or
+  `live-interrupted` in the live-set step of a restore, with the KeyboardInterrupt as its cause), and wasm and JS
+  `identify`, `read` and `write` by the `interrupted` event as the answer to a progress step (the JS `signal` option,
+  an AbortSignal, makes the pump send it; wasm and JS have no restore run). The mode-taking forms
+  (`Driver::read_with_interruptible`, `Driver::read_packets_with_interruptible`) and the interruptible core
+  constructors of the step module are thin adapters. An interrupt from a binding sends only the leave frame (and the
+  remaining read-back of a sent write) and no other frame, and no gate, allowlist, write set or write policy changes.
+  The diagnostic, record, file and device-info reads are not interrupted by a binding.
+- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write` and `restore` (tokio's signal
+  support on a thread of its own, no unsafe code). The command ends with the driver error `interrupted` (or
+  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. Other subcommands and
+  the MCP server keep the default Ctrl-C behavior.
 
 | Error code | Meaning |
 | --- | --- |
-| `interrupted` | The caller interrupted a read or a write run through an interruptible entry (ADR 0033, WP14): the leave frame was sent once if the mode was entered, a write left the radio's image as it was and no read-back ran; exit code 1 |
+| `interrupted` | The caller interrupted an identify, read, write or restore run through an interruptible entry (ADR 0033, WP14): the leave frame was sent once if the mode was entered; an interrupt before the last write frame left the radio's image as it was, and a write that was sent still ran its read-back to the end; exit code 1 |
 | `write-disconnected` | The transport reported a disconnect (on send or on receive) during the write session; the driver ended it, whatever the write machine answered |
 | `drift-detected` | The drift check of a model that declares one (schema 0.3.13) read different bytes before and after its read-only command; names the first differing offset and both bytes; the run ends with exit code 4 after the backup and before any write-path frame |
 | `generated-source-missing` | A live write needs a generated value (schema 0.3.14) that the caller did not supply, or a caller value does not fit its declared size or encoding; a value is never truncated and no report or message carries it; the run ends with exit code 2 before any line opens |

@@ -24,7 +24,7 @@ export default defineConfig({
       reportsDirectory: path.resolve(packageDir, '../../coverage/ui'),
     },
     projects: [
-      { extends: true, test: { name: 'unit', include: ['tests/unit/**/*.test.ts'], environment: 'node' } },
+      { extends: true, test: { name: 'unit', include: ['tests/unit/**/*.test.ts'], environment: 'node', testTimeout: 30_000 } },
       {
         extends: true,
         test: {

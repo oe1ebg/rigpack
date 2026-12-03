@@ -18,13 +18,18 @@
 //! The identify takes no session, opt-in, allowlist or target from its caller, needs no live flag and no backup
 //! directory, builds no write-path gate, never calls the write factory, the image policy or the live factories, and
 //! saves nothing. Nothing is reconnected, retried or reopened.
+//!
+//! The interruptible identify ([`super::Driver::identify_interruptible`], ADR 0033 WP14) runs the same steps with the
+//! interruptible table: the caller's handle is asked at every progress point of the session, and once more after it
+//! ended. A raised handle ends the run with `interrupted` and no identity; inside the session the leave frame is sent
+//! once when the radio's mode was entered, and nothing else follows. The plain identify is never interrupted.
 
 use rigpack_proto::Identity;
 
 use super::link::LinkOpener;
-use super::session::{pump, PacketLines, StreamLines};
+use super::session::{pump, pump_interruptible, PacketLines, StreamLines};
 use super::step::Core;
-use super::{flow, Clock, PackFns};
+use super::{flow, Clock, Interrupt, PackFns};
 use crate::error::DriverError;
 use crate::transport::PacketOpener;
 
@@ -52,5 +57,35 @@ pub(crate) fn identify(
         Core::new(flow::identify(*pack, None)),
         &mut StreamLines(opener),
         clock,
+    )
+}
+
+/// [`identify`] with the caller's interrupt handle; `pack` is the interruptible table.
+pub(crate) fn identify_interruptible(
+    pack: &PackFns,
+    opener: &mut dyn LinkOpener,
+    clock: &mut dyn Clock,
+    interrupt: &mut dyn Interrupt,
+) -> Result<Identity, DriverError> {
+    pump_interruptible(
+        Core::new(flow::identify(*pack, None)),
+        &mut StreamLines(opener),
+        clock,
+        interrupt,
+    )
+}
+
+/// [`identify_packets`] with the caller's interrupt handle; `pack` is the interruptible table.
+pub(crate) fn identify_packets_interruptible(
+    pack: &PackFns,
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+    interrupt: &mut dyn Interrupt,
+) -> Result<Identity, DriverError> {
+    pump_interruptible(
+        Core::new(flow::identify_packets(*pack)),
+        &mut PacketLines(opener),
+        clock,
+        interrupt,
     )
 }

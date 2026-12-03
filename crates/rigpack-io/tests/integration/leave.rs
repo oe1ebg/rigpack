@@ -174,6 +174,21 @@ fn every_scenario_ends_with_its_code_and_its_leave_record_and_sends_the_leave_fr
         if let Some(w) = want {
             assert!(error.to_string().contains(w.name()), "{name}: {error}");
         }
+        if name == "verify_interrupt" {
+            // the read-back of the sent write ran in full: its own normal end sent the leave frame once, and the
+            // raised handle ended the run afterwards
+            let link = opener.links().last().unwrap().borrow();
+            let sent = link.sent();
+            assert_eq!(
+                sent.iter().filter(|f| f.bytes == leave).count(),
+                1,
+                "{name}"
+            );
+            assert_eq!(sent.last().unwrap().bytes, leave, "{name}");
+            assert!(sent.iter().all(|f| f.path == GatePath::Read), "{name}");
+            assert_eq!(link.unconsumed_sends(), 0, "{name}");
+            continue;
+        }
         // the failing session is the last link: its path is its own, and a leave frame is its last frame
         let link = opener.links().last().unwrap().borrow();
         let path = match scenarios()[name].last().unwrap().1["driver"]["path"].as_str() {
@@ -206,7 +221,12 @@ fn every_scenario_ends_with_its_code_and_its_leave_record_and_sends_the_leave_fr
 
 #[test]
 fn an_interrupt_ends_the_run_without_a_read_back_and_a_write_installs_nothing() {
-    for name in ["read_interrupt", "verify_interrupt", "write_interrupt"] {
+    // a write that was sent is never left without its read-back: the read-back session runs in full, then the run ends
+    let (error, opener, first, raise) = replay("verify_interrupt");
+    assert_eq!(error.code(), "interrupted");
+    assert!(raise.asks >= first["interrupt_ask"].as_u64().unwrap() as usize);
+    assert_eq!(opener.attempts(), scenarios()["verify_interrupt"].len());
+    for name in ["read_interrupt", "write_interrupt"] {
         let (error, opener, first, raise) = replay(name);
         assert!(matches!(
             error,

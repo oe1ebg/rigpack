@@ -419,7 +419,7 @@ fn write<'py>(
 
 /// `restore` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, operator_values=None, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (file, port=None, radio=None, items=None, live=false, backup_dir=None, allow_unverified=false, operator_values=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
 #[allow(clippy::too_many_arguments)]
 fn restore<'py>(
     py: Python<'py>,
@@ -434,6 +434,7 @@ fn restore<'py>(
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
+    interrupt_ask: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let items = items_of(items)?;
@@ -447,13 +448,15 @@ fn restore<'py>(
         backup_dir: backup_dir.as_deref(),
         allow_unverified,
     };
-    let r = rigpack_py::guard(py, || restore_with(py, &mut rig.io(), &args));
+    let r = rigpack_py::guard(py, || {
+        restore_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
+    });
     rig.finish(py, r)
 }
 
 /// `identify` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio=None, *, port=None, stream=None, packet=None, data_base=None))]
+#[pyo3(signature = (radio=None, *, port=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
 fn identify<'py>(
     py: Python<'py>,
     radio: Option<&str>,
@@ -461,10 +464,13 @@ fn identify<'py>(
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
+    interrupt_ask: Option<usize>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = IdentifyArgs { radio, port };
-    let r = rigpack_py::guard(py, || identify_with(py, &mut rig.io(), &args));
+    let r = rigpack_py::guard(py, || {
+        identify_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
+    });
     rig.finish(py, r)
 }
 

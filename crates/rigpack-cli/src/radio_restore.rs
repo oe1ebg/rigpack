@@ -116,7 +116,16 @@ fn restore_run(
         sources: Some(sources),
         ..DriverOptions::default()
     };
-    let result = opened.restore(entry, options, bytes, items, &mut *io.clock);
+    let result = opened.restore(
+        entry,
+        options,
+        bytes,
+        items,
+        &mut *io.clock,
+        io.interrupt
+            .as_mut()
+            .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+    );
     let saved = watch.finish(call.err);
     let report = match result {
         Ok(r) => r,

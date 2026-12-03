@@ -1,0 +1,42 @@
+{
+ "description": "The caller's interrupt is raised during the first restart probe: no second probe and no live-set line opens, and the run ends with interrupted at step restart. Session: restart-probe.",
+ "events": [
+  {
+   "control": {
+    "data_bits": 8,
+    "kind": "line",
+    "parity": "even",
+    "rate": 19200,
+    "stop_bits": 1
+   }
+  },
+  {
+   "send": "54433f0d0a"
+  },
+  {
+   "tick": 500
+  }
+ ],
+ "restore": {
+  "allow_unverified": true,
+  "expect": "interrupted",
+  "failed_step": "restart",
+  "interrupt_ask": 24,
+  "items": [
+   [
+    "backlight",
+    "high"
+   ],
+   [
+    "squelch",
+    4
+   ]
+  ],
+  "path": "toyclone/restore/inputs/container_radio_read.tcx",
+  "path_of_line": "read",
+  "radio_model": "TC1F",
+  "scenario": "probe_interrupted",
+  "session": "restart-probe"
+ },
+ "schema_version": "0.1.1"
+}

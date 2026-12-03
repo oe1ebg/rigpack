@@ -614,11 +614,14 @@ fn the_interrupted_event_converts_and_answers_only_a_progress_step() {
 }
 
 #[test]
-fn the_read_and_write_cores_are_the_interruptible_ones_and_identify_reads_interrupted_as_noted() {
+fn the_identify_core_is_the_interruptible_one_and_answers_interrupted_like_read_and_write() {
     let cell = registered();
-    // identify has no interruptible table: it never ends with `interrupted`, whatever it is answered at a non-progress step
+    // the identify core is the interruptible one: the event answers a progress step only, and at the open step (not a
+    // progress step) the core's rule for an event that does not answer it ends the run with io
     let mut s = RadioSession::identify_in(&cell, TpGate::ID).unwrap();
     assert_ne!(kind(&s.start().value), "end");
     let end = s.step(&json!({"kind": "interrupted"}), None).unwrap();
-    assert_ne!(end.value["error"]["code"], "interrupted");
+    assert_eq!(kind(&end.value), "end");
+    assert_eq!(end.value["ok"], false);
+    assert_eq!(end.value["error"]["code"], "io");
 }

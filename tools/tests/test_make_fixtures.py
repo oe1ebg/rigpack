@@ -1559,6 +1559,28 @@ def test_the_payload_scenarios_pin_the_expected_payload_and_the_write_before(fil
             assert all('payload_sha256' not in d['driver'] for _, d in sessions), scenario
 
 
+def test_the_interrupted_restore_scenarios_name_their_code_step_and_interrupt_ask(files):
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    want = {'write_interrupted': ('write', ['backup', 'write']),
+            'readback_interrupted': ('restart', ['backup', 'write', 'read-back']),
+            'probe_interrupted': ('restart', ['backup', 'write', 'read-back', 'restart-probe'])}
+    for scenario, (step, sessions) in want.items():
+        docs = restore_docs(files, scenario)
+        assert [d['restore']['session'] for d in docs] == sessions, scenario
+        for d in docs:
+            assert d['restore']['expect'] == 'interrupted' and d['restore']['failed_step'] == step
+            assert isinstance(d['restore']['interrupt_ask'], int) and d['restore']['interrupt_ask'] > 0
+        assert all(n in manifest for n in files if n.startswith('toyclone/restore/%s/' % scenario))
+    # the write session is cut inside its write frames: fewer frames than the uninterrupted run, no end frame
+    full = dict(restore_sessions(files, 'full'))['write']
+    cut = dict(restore_sessions(files, 'write_interrupted'))['write']
+    assert cut == full[:len(cut)] and len(cut) == mf.RESTORE_INTERRUPT_WRITE_SENDS < len(full)
+    # the read-back of readback_interrupted is the whole read-back of the uninterrupted run
+    assert dict(restore_sessions(files, 'readback_interrupted'))['read-back'] == dict(restore_sessions(files, 'full'))['read-back']
+    # no other existing restore scenario names an interrupt ask
+    assert not any('interrupt_ask' in d['restore'] for s in RESTORE_SCENARIOS for d in restore_docs(files, s))
+
+
 def test_the_container_mirror_repeats_the_image_settings_and_one_mutant_breaks_it(files):
     """The 24 bytes before the embedded image repeat its settings (made up); the mutant flips one byte of them."""
     base, at = mf.IMG_BASE, mf.OFF_SET

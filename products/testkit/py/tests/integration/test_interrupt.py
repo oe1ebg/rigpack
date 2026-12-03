@@ -88,3 +88,44 @@ def test_the_native_signatures_take_no_interrupt_parameter():
         except (TypeError, ValueError):
             continue  # a native function without a text signature: nothing to compare
         assert not any("interrupt" in p for p in params), name
+
+
+# ---- identify and restore (issue 232): the same Ctrl-C check at each progress point of the run
+
+def recorded_frames(pack, scenario):
+    sess = sorted((CORPUS / pack / "driver" / scenario).glob("[0-9]*.json"))
+    return [e["send"] for p in sess for e in json_file(p)["events"] if "send" in e], [str(p) for p in sess]
+
+
+@pytest.mark.parametrize("pack,port", [("toypacket", None), ("toyclone", "fake-port")])
+def test_identify_takes_a_simulated_ctrl_c_and_sends_only_transcript_frames(pack, port):
+    frames, sess = recorded_frames(pack, "identify")
+    feed = {"packet": sess} if pack == "toypacket" else {"stream": sess}
+    extra = {} if port is None else {"port": port}
+    with pytest.raises(rk.DriverError) as e:
+        fake.identify(pack, interrupt_ask=1, **feed, **extra)
+    err = e.value
+    assert err.code == "interrupted" and err.exit_code == 1
+    assert isinstance(err.__cause__, KeyboardInterrupt)
+    assert {h for _, h in err.sent} <= set(frames)
+    # no simulated Ctrl-C: the identity as before
+    result, _, _ = fake.identify(pack, **feed, **extra)
+    assert result["kind"] == "identify"
+
+
+def test_restore_takes_a_simulated_ctrl_c_and_sends_only_transcript_frames(tmp_path):
+    full = CORPUS / "toyclone" / "restore" / "full"
+    paths = sorted(full.glob("[0-9]*.json"))
+    sess = [str(p) for p in paths]
+    frames = [e["send"] for p in paths for e in json_file(p)["events"] if "send" in e]
+    with pytest.raises(rk.DriverError) as e:
+        fake.restore(
+            str(CORPUS / "toyclone" / "restore" / "inputs" / "container_radio_read.tcx"), port="p",
+            items={"backlight": "high", "squelch": 4}, live=True, backup_dir=str(tmp_path),
+            allow_unverified=True, stream=sess, interrupt_ask=1)
+    err = e.value
+    assert err.code == "interrupted" and err.exit_code == 1
+    assert isinstance(err.__cause__, KeyboardInterrupt)
+    assert {h for _, h in err.sent} <= set(frames)
+    # no frame of the restart or the live-set steps went out
+    assert not any(bytes.fromhex(h).startswith((b"SQL ", b"BL ")) for _, h in err.sent)
