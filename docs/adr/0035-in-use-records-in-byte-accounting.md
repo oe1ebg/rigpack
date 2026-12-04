@@ -1,6 +1,6 @@
 # 0035. In-use records in byte accounting
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-05)
 **Date:** 2026-12-01
 
 ## Context
@@ -57,4 +57,3 @@ Option 1, with skipping for unused records (fields schema 0.1.15).
   is wrongly marked free is hidden: the declaration is the pack's claim and is `E` or `C` marked like any other.
 - toyclone declares it on its channel regions and has a check case that proves the result.
 - Reporting unused records as warnings stays possible later as a further option, with another schema change.
-- Another open change may take the number 0035: renumber at merge.
