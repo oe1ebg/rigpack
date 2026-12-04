@@ -148,3 +148,44 @@ describe('an aborted signal ends a read or a write through the core with interru
     expect(sentHex(t)).toEqual(recorded(docs));
   });
 });
+
+describe('identify takes the signal, and a write that was sent still runs its read-back', () => {
+  const identifyDocs = (): Doc[] => {
+    const dir = path.join(conformanceDir, 'toypacket', 'driver', 'identify');
+    return readdirSync(dir)
+      .filter((n) => n.endsWith('.json'))
+      .sort()
+      .map((n) => readJson<Doc>('toypacket', 'driver', 'identify', n));
+  };
+
+  it('an identify with an aborted signal ends with interrupted and sends only frames of the transcript', async () => {
+    const docs = identifyDocs();
+    const t = new FakeTransport(testModule.FakeRadio.packet(docs));
+    const controller = new AbortController();
+    controller.abort();
+    const outcome = await api.identify({ radio: radio(), transport: t, signal: controller.signal }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(outcome).toBeInstanceOf(RigpackError);
+    expect((outcome as RigpackError).code).toBe('interrupted');
+    const want = recorded(docs);
+    for (const h of sentHex(t)) expect(want).toContain(h);
+    expect(t.closed).toBeGreaterThanOrEqual(1);
+  });
+
+  it('an identify without a signal gives the identity as before', async () => {
+    const t = new FakeTransport(testModule.FakeRadio.packet(identifyDocs()));
+    const result = await api.identify({ radio: radio(), transport: t });
+    expect(result.kind).toBe('identify');
+  });
+
+  it('a write aborted after its last write frame completes the read-back before it ends with interrupted', async () => {
+    const ask = scenario('verify_interrupt')[0]!.driver.interrupt_ask;
+    const { docs, t, outcome } = await run('verify_interrupt', 'write', abortAt(ask));
+    expect((outcome as RigpackError).code).toBe('interrupted');
+    expect(sentHex(t)).toEqual(recorded(docs));
+    expect(t.fake.opens()).toBe(docs.length);
+    expect(t.fake.unconsumed()).toBe(0);
+  });
+});

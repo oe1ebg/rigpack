@@ -184,12 +184,64 @@ pub fn mcp_with(
     )
 }
 
+/// Whether `args` name a command that Ctrl-C interrupts: `identify`, `read`, `write` or `restore`. Every other
+/// subcommand (and the `mcp` server) keeps the default Ctrl-C behavior of the process.
+pub(crate) fn takes_ctrl_c(args: &[String]) -> bool {
+    matches!(
+        args.get(1).map(String::as_str),
+        Some("identify" | "read" | "write" | "restore")
+    )
+}
+
+/// Put the Ctrl-C `flag` behind the interrupt handle of `io` for the commands of [`takes_ctrl_c`]; `false` and no
+/// handle for any other command. The handle only reads the flag: what an interrupt does is the session core's rule.
+pub(crate) fn install_ctrl_c(
+    io: &mut RadioIo,
+    args: &[String],
+    flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> bool {
+    if !takes_ctrl_c(args) {
+        return false;
+    }
+    io.set_interrupt(Box::new(move || {
+        flag.load(std::sync::atomic::Ordering::SeqCst)
+    }));
+    true
+}
+
+/// Raise `flag` when the process receives Ctrl-C (tokio's signal support, on a thread of its own). A failure to
+/// install the handler leaves the default behavior.
+fn watch_ctrl_c(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let spawned = std::thread::Builder::new()
+        .name("ctrl-c".into())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async {
+                while tokio::signal::ctrl_c().await.is_ok() {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        });
+    drop(spawned);
+}
+
 /// Run the process arguments of `product` on the real stdout and stderr.
 pub fn main(product: &Product) -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    let code = run(
+    let mut io = RadioIo::system();
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if install_ctrl_c(&mut io, &args, flag.clone()) {
+        watch_ctrl_c(flag);
+    }
+    let code = run_with(
         product,
         &args,
+        &mut io,
         &mut std::io::stdout(),
         &mut std::io::stderr().lock(),
     );

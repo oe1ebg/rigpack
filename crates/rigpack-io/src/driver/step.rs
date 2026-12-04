@@ -24,7 +24,9 @@
 //! A native pump that holds the caller's interrupt handle ([`super::Interrupt`], schema 0.3.16, P30) answers a
 //! [`Step::Progress`] with [`Event::Interrupted`] while the handle is raised. The core takes it only at the interrupt
 //! points of a live set of a model with live-set options (before each set item and before the link session); at every
-//! other progress step it reads it as [`Event::Noted`]. A pump without a handle never sends it.
+//! other progress step it reads it as [`Event::Noted`]. A pump without a handle never sends it. The cores of the
+//! interruptible entries (ADR 0033 WP14: identify, read, write and restore) also take it at the progress points of their
+//! sessions; a sent write's read-back and compare run to their end before a raised handle ends the run.
 //!
 //! The rules live here, in this order and with these codes, never in a pump: the pack id, the image checks, the dry
 //! run, the backup folder (asked before anything is opened), the gate of every action batch (built with
@@ -374,10 +376,12 @@ pub fn read_packets_with<P: DriverPack + 'static>(
     ))
 }
 
-/// [`write_variant`] with the interruptible table ([`super::Driver::write_interruptible`], ADR 0033 WP14): the
-/// `interrupted` answer to a progress step ends the run with `interrupted`, the leave frame is sent once when the
-/// radio's mode was entered, and no later session (the read-back) runs. Every other rule of [`write_variant`] holds;
-/// with no `interrupted` answer the steps and the result are those of [`write_variant`].
+/// [`write_variant`] with the interruptible table ([`super::Driver::write_interruptible`], ADR 0033 WP14): before the
+/// last write frame, the `interrupted` answer to a progress step ends the run with `interrupted`, the leave frame is
+/// sent once when the radio's mode was entered, and no later session runs. After it, the read-back of the sent write
+/// runs to its end and is compared; a failed compare keeps its code, and then one more progress step answered with
+/// `interrupted` ends the run with `interrupted`. Every other rule of [`write_variant`] holds; with no `interrupted`
+/// answer the result is that of [`write_variant`] (with that one more progress step after the compare).
 pub fn write_variant_interruptible<P: DriverPack + 'static>(
     options: &DriverOptions,
     variant_confirmed: bool,
@@ -445,6 +449,18 @@ pub fn identify<P: DriverPack + 'static>() -> Core<'static, Identity> {
 /// [`identify`] over a packet link.
 pub fn identify_packets<P: DriverPack + 'static>() -> Core<'static, Identity> {
     Core::new(flow::identify_packets(Driver::<P>::fns()))
+}
+
+/// [`identify`] with the interruptible table ([`super::Driver::identify_interruptible`], ADR 0033 WP14): the
+/// `interrupted` answer to a progress step ends the run with `interrupted` and no identity, after the leave frame once
+/// when the radio's mode was entered. With no `interrupted` answer the frames and the result are those of [`identify`].
+pub fn identify_interruptible<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    Core::new(flow::identify(Driver::<P>::interruptible_fns(), None))
+}
+
+/// [`identify_interruptible`] over a packet link.
+pub fn identify_packets_interruptible<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    Core::new(flow::identify_packets(Driver::<P>::interruptible_fns()))
 }
 
 /// A live get of `keys` ([`super::Driver::live_get`]).

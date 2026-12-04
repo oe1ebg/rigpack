@@ -976,6 +976,7 @@ def build_fixtures():
     files.update(radio_files())
     files.update(driver_files())
     files.update(leave_files())
+    files.update(identify_files())
     files.update(request_write_files())
     files.update(padded_write_files())
     files.update(operator_value_files())
@@ -1978,12 +1979,21 @@ def leave_fixtures():
             % (what, 'handed to the link once and refused' if failure == 'disconnect' else 'sent once'),
             'read', 'read', failure, expect, leave, 1 if failure == 'interrupt' else None,
             [('read', 'read', lv_session('read', failure, normal))])
-        add('verify_%s' % failure, 'A live write of radio_edit that succeeds, then the read-back fails: %s. After the '
-            'enter, the leave frame is %s.' % (what, 'handed to the link once and refused' if failure == 'disconnect'
-                                              else 'sent once'),
-            'write', 'verify', failure, expect, leave,
-            2 * BACKUP_BLOCKS + stream_count + 1 if failure == 'interrupt' else None,
-            ok + [('read-back', 'read', lv_session('verify', failure, edited))])
+        if failure == 'interrupt':
+            # no interruptible write skips the read-back of a write that was sent: the read-back session runs in full
+            # (its own leave frame is the machine's normal end) and is compared; the raised handle then ends the run
+            add('verify_interrupt', 'A live write of radio_edit that succeeds while the caller\'s interrupt is raised '
+                'from the first progress point after the last write frame. The read-back session runs in full and is '
+                'compared, then the run ends with interrupted. The leave frame is sent once, at the end of the '
+                'read-back session.',
+                'write', 'verify', failure, expect, None, 2 * BACKUP_BLOCKS + stream_count + 1,
+                ok + [('read-back', 'read', d_read(edited))])
+        else:
+            add('verify_%s' % failure, 'A live write of radio_edit that succeeds, then the read-back fails: %s. After '
+                'the enter, the leave frame is %s.' % (what, 'handed to the link once and refused'
+                                                       if failure == 'disconnect' else 'sent once'),
+                'write', 'verify', failure, expect, leave, None,
+                ok + [('read-back', 'read', lv_session('verify', failure, edited))])
         wexpect = {'error': 'machine-failed', 'interrupt': 'interrupted', 'disconnect': 'write-disconnected'}[failure]
         add('write_%s' % failure, 'A live write of radio_edit: %s. The radio installs nothing and no read-back runs.'
             % {'error': 'the radio refuses the announce', 'interrupt': 'the caller interrupts after the first stream '
@@ -2018,6 +2028,30 @@ def leave_fixtures():
                 'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
                 'events': rec.events, 'driver': driver}
     return out
+
+
+# ---- the interrupted identify (conformance/toypacket/identify/<scenario>/NN-<session>.json): the caller's interrupt is
+# raised from the first progress point of the identify session, which the pump answers with the interrupted event.
+# The frames are those of the plain identify (enter, ident, the machine's own leave frame, sent once); the run ends
+# with interrupted and returns no identity, and no frame beyond the recorded ones is sent.
+def identify_fixtures():
+    rec = d_identify(radio_images()[0])
+    driver = {'scenario': 'interrupted', 'session': 'identify', 'path': 'read', 'run': 'identify', 'expect': 'interrupted',
+              'leave': None, 'interrupt_ask': IDENTIFY_INTERRUPT_ASK}
+    return {'interrupted/01-identify.json': {
+        'schema_version': SCHEMA_VERSION,
+        'description': 'The identify session of the radio with the caller\'s interrupt raised from the first progress '
+                       'point: the run ends with interrupted, returns no identity and sends only the recorded frames. '
+                       'Session 1: identify.',
+        'events': rec.events, 'driver': driver}}
+
+
+IDENTIFY_INTERRUPT_ASK = 1
+
+
+def identify_files():
+    return {'toypacket/identify/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in identify_fixtures().items()}
 
 
 def leave_files():

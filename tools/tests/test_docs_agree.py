@@ -789,6 +789,19 @@ def test_the_safety_document_describes_the_leave_after_a_failure_and_the_interru
     assert any(line.startswith('| `interrupted` |') for line in read('docs/SAFETY.md').splitlines())
 
 
+def test_the_safety_document_names_the_identify_and_restore_interrupts_and_the_read_back_rule():
+    safety = norm(read('docs/SAFETY.md'))
+    for text in ('Driver::identify_interruptible', 'Driver::restore_interruptible',
+                 'No interruptible write skips the read-back of a write that was sent',
+                 'The CLI binary turns Ctrl-C into the same handle', 'step `restart`', '`live-interrupted`'):
+        assert text in safety, text
+    assert 'are not interrupted by a binding' not in safety.replace('The diagnostic, record, file and device-info '
+                                                                    'reads are not interrupted by a binding', '')
+    api = norm(read('spec/dictionary/binding_api.json'))
+    assert 'Python `identify`, `read`, `write` and `restore` check for a pending Ctrl-C' in api
+    assert 'Identify reads the event as noted' not in api
+
+
 def test_capability_row_p38_is_covered_and_names_tests_of_both_packages_in_both_tiers():
     row = next(line for line in read('docs/CAPABILITIES.md').splitlines() if line.startswith('| P38 |'))
     assert row.endswith('| covered |') and row.count('| planned |') == 0
