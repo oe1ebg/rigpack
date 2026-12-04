@@ -1190,6 +1190,7 @@ fn ordered(count: usize, reverse_first: Option<usize>) -> rigpack_spec::Region {
         authority: None,
         copy_transform: None,
         links: None,
+        in_use: None,
     }
 }
 

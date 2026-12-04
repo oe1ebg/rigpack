@@ -2575,6 +2575,13 @@ def build_fixtures():
     mutant('enum_out_of_range', '.tcimg', 'tc_image', 'image_a_basic', edit(a, at, bytes([(a[at] & ~7) | 5])),
            'the mode code of channel 2 is 5, outside the table',
            [finding('value', 'field_enum', at, 'tc_image.channels', 'mode code 5', 'channels.2.mode')])
+    # a stale slot (not in the used bitmap) keeps a leftover mode code outside the enum: the channel regions declare
+    # in_use (schema 0.1.15), so only the used slot reports
+    stale_at = OFF_CH + 20 * 16 + 6
+    in_use_data = edit(edit(a, stale_at, bytes([(a[stale_at] & ~7) | 5])), at, bytes([(a[at] & ~7) | 5]))
+    mutant('enum_in_unused_slot', '.tcimg', 'tc_image', 'image_a_basic', in_use_data,
+           'the mode code of the used channel 2 and of the stale slot 20 is 5, outside the table',
+           [finding('value', 'field_enum', at, 'tc_image.channels', 'mode code 5', 'channels.2.mode')])
     mutant('truncated', '.tcimg', 'tc_image', 'image_a_basic', a[:-10], 'the last 10 bytes are cut off',
            [finding('structure', 'size', len(a) - 10, 'tc_image', 'missing bytes')])
     mutant('trailing_bytes', '.tcimg', 'tc_image', 'image_a_basic', a + bytes(5), 'five bytes appended',

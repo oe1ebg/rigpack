@@ -1280,6 +1280,21 @@ offset, width or slot rule of its own.
   `kept_values`, `copy_differences`) place the original at the offset of the embedded part. Called for the embedded
   format alone, the copy is not among its pairs, so the embedded image builds and checks on its own. A lossless
   document does not keep a differing cross-format copy: a build rewrites it from the original.
+- **`in_use`** (schema 0.1.15, a counted region with a record; ADR 0035). Which records are in use, with evidence marks,
+  and exactly one of two sources: `bitmap`, the key of a bitmap field (bit `n` set, in the field's `bit_order`, means
+  logical record `n` is in use; the record of the bitmap is held by a region without a count in every layout of
+  the declaring region, and the bitmap has at least as many bits as the count), or `field`, the key of an integer or
+  `bits` field of the region's own record (non-zero means in use). The loader keeps liveness described once: with a
+  slot-identity table over the record, the bitmap's `doc_key` is the last segment of the table's `live` path, and
+  with `links.ring.in_use` the `field` is that field. Byte accounting then leaves the field-based undecoded ranges
+  and the `field_enum` and `field_range` checks of an unused record out (sub-records too); every other rule is
+  unchanged. Without `in_use` every record is checked. When the bitmap cannot be read every record counts as in use.
+
+  ```json
+  {"key": "demo.channels", "format": "demo", "layouts": ["a"], "offset": 98, "size": 1600,
+   "kind": "decoded", "name": "Channels", "record": "demo.channel", "count": 100,
+   "in_use": {"bitmap": "demo.bitmaps.used", "evidence": "E", "source": ["capture"]}}
+  ```
 
 **The two forms of a document.** A plain document shows the values of the authoritative sides and leaves out every
 derived value (the first characters, and the links of a model that regenerates). A lossless document keeps what was read:

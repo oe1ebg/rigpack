@@ -2274,3 +2274,138 @@ fn a_copy_across_the_embedding_in_the_wrong_direction_or_deeper_is_refused() {
         "{e}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------- in_use (0.1.15)
+
+/// The demo spec whose body is six two-byte items (a value byte and a live byte), a bitmap in the head, and `edit`.
+fn in_use_files(declaration: Value, edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!("0.1.15");
+        f["regions"][1]["kind"] = json!("decoded");
+        f["regions"][1]["record"] = json!("demo.item");
+        f["regions"][1]["count"] = json!(6);
+        f["fields"][4]["type"] = json!("u8");
+        f["fields"][4]["size"] = json!(1);
+        let fields = f["fields"].as_array_mut().unwrap();
+        fields.push(marks(
+            json!({"key": "demo.item.live", "record": "demo.item", "offset": 1, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "live"}),
+        ));
+        fields.push(marks(
+            json!({"key": "demo.head.used", "record": "demo.head", "offset": 2, "size": 2,
+            "type": "bitmap", "kind": "decoded", "doc_key": "used"}),
+        ));
+        f["regions"][1]["in_use"] = marks(declaration);
+        edit(f);
+    })
+}
+
+fn in_use_err(declaration: Value, edit: impl FnOnce(&mut Value)) -> String {
+    err(build(in_use_files(declaration, edit)))
+}
+
+#[test]
+fn a_valid_in_use_declaration_loads() {
+    for d in [
+        json!({"bitmap": "demo.head.used"}),
+        json!({"field": "demo.item.live"}),
+    ] {
+        let s = build(in_use_files(d.clone(), |_| {})).expect("loads");
+        let u = s.region("demo_image.body").unwrap().in_use.clone().unwrap();
+        assert_eq!(u.bitmap.is_some(), d.get("bitmap").is_some());
+        assert_eq!(u.field.is_some(), d.get("field").is_some());
+    }
+    // a slot table whose live path ends in the doc_key of the bitmap, a ring that names the same field
+    build(in_use_files(json!({"bitmap": "demo.head.used"}), |f| {
+        f["tables"] = json!([marks(json!({
+            "key": "demo.items", "path": "items", "record": "demo.item", "identity": "slot",
+            "live": "slots.used"
+        }))]);
+    }))
+    .expect("the bitmap matches the live path");
+    build(in_use_files(json!({"field": "demo.item.live"}), |f| {
+        f["fields"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo.item.next", "record": "demo.item", "offset": 0, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "next"})));
+        f["regions"][1]["links"] = json!({"regenerate": [], "ring":
+            {"next": "demo.item.next", "previous": "demo.item.next", "non_live": 0, "in_use": "demo.item.live"}});
+    }))
+    .expect("the field is the ring's in_use");
+}
+
+#[test]
+fn a_wrong_in_use_declaration_is_refused_and_names_the_region() {
+    let bad =
+        |m: String, what: &str| assert!(m.contains("demo_image.body") && m.contains(what), "{m}");
+    // no count
+    bad(
+        in_use_err(json!({"field": "demo.item.live"}), |f| {
+            f["regions"][1].as_object_mut().unwrap().remove("count");
+        }),
+        "counted",
+    );
+    // not a bitmap field
+    bad(
+        in_use_err(json!({"bitmap": "demo.head.count"}), |_| {}),
+        "not a bitmap",
+    );
+    // a bitmap whose record no region holds without a count
+    bad(
+        in_use_err(json!({"bitmap": "demo.item.map"}), |f| {
+            f["fields"].as_array_mut().unwrap().push(marks(json!({
+                "key": "demo.item.map", "record": "demo.item", "offset": 0, "size": 1,
+                "type": "bitmap", "kind": "decoded", "doc_key": "map"})));
+        }),
+        "no region",
+    );
+    // fewer bits than the count
+    bad(
+        in_use_err(json!({"bitmap": "demo.head.used"}), |f| {
+            f["regions"][1]["count"] = json!(17);
+        }),
+        "fewer than the count",
+    );
+    // a field of another record, and a field that is no integer
+    bad(
+        in_use_err(json!({"field": "demo.head.count"}), |_| {}),
+        "not an integer or bits field",
+    );
+    bad(
+        in_use_err(json!({"field": "demo.item.txt"}), |f| {
+            f["fields"].as_array_mut().unwrap().push(marks(json!({
+                "key": "demo.item.txt", "record": "demo.item", "offset": 0, "size": 1,
+                "type": "ascii", "kind": "decoded", "doc_key": "txt"})));
+        }),
+        "not an integer or bits field",
+    );
+    // the bitmap against the live path of the slot table
+    bad(
+        in_use_err(json!({"bitmap": "demo.head.used"}), |f| {
+            f["tables"] = json!([marks(json!({
+                "key": "demo.items", "path": "items", "record": "demo.item", "identity": "slot",
+                "live": "slots.other"
+            }))]);
+        }),
+        "live path",
+    );
+    // the field against the ring's in_use field
+    bad(
+        in_use_err(json!({"field": "demo.item.live"}), |f| {
+            f["fields"].as_array_mut().unwrap().push(marks(json!({
+                "key": "demo.item.other", "record": "demo.item", "offset": 0, "size": 1,
+                "type": "u8", "kind": "decoded", "doc_key": "other"})));
+            f["regions"][1]["links"] = json!({"regenerate": [], "ring":
+                {"next": "demo.item.other", "previous": "demo.item.other", "non_live": 0, "in_use": "demo.item.other"}});
+        }),
+        "links.ring",
+    );
+    // the schema refuses both, neither and an unknown property
+    for d in [
+        json!({"bitmap": "demo.head.used", "field": "demo.item.live"}),
+        json!({}),
+        json!({"field": "demo.item.live", "x": 1}),
+    ] {
+        let e = in_use_err(d, |_| {});
+        assert!(e.contains("fields.schema.json"), "{e}");
+    }
+}

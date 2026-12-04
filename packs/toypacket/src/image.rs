@@ -254,6 +254,7 @@ fn region(
         authority: None,
         copy_transform: None,
         links: None,
+        in_use: None,
     }
 }
 

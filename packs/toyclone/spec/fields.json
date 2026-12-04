@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.14",
+ "schema_version": "0.1.15",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -432,6 +432,14 @@
    "name": "Channels",
    "record": "tc.channel_a",
    "count": 100,
+   "in_use": {
+    "bitmap": "tc.bitmaps.used",
+    "doc": "Made up: a slot that is not in the used bitmap is free, and its bytes are leftovers.",
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
    "evidence": "E",
    "source": [
     "capture"
@@ -513,6 +521,14 @@
    "name": "Channels",
    "record": "tc.channel_b",
    "count": 100,
+   "in_use": {
+    "bitmap": "tc.bitmaps.used",
+    "doc": "Made up: a slot that is not in the used bitmap is free, and its bytes are leftovers.",
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
    "evidence": "E",
    "source": [
     "capture"
@@ -580,6 +596,14 @@
    "name": "Channels",
    "record": "tc.channel_b",
    "count": 100,
+   "in_use": {
+    "bitmap": "tc.bitmaps.used",
+    "doc": "Made up: a slot that is not in the used bitmap is free, and its bytes are leftovers.",
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
    "record_order": {
     "reverse_first": 5,
     "doc": "Made up: the program stores the first five records in reverse order.",

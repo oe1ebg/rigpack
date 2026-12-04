@@ -370,6 +370,20 @@ pub struct Region {
     /// A counted region: link rings and a self-index field (schema 0.1.10).
     #[serde(default)]
     pub links: Option<Links>,
+    /// Which records of a counted region are in use (schema 0.1.15).
+    #[serde(default)]
+    pub in_use: Option<InUse>,
+}
+
+/// The `in_use` object of a region (schema 0.1.15): exactly one of `bitmap` (key of a bitmap field: bit n set means
+/// logical record n is in use) or `field` (key of an integer or bits field of the region's own record: non-zero
+/// means in use).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InUse {
+    #[serde(default)]
+    pub bitmap: Option<String>,
+    #[serde(default)]
+    pub field: Option<String>,
 }
 
 /// The `copy_transform` of a region: `prefix` (the copy holds the first `length` bytes of the original) or `byte_order`
@@ -1326,6 +1340,79 @@ impl Spec {
         Ok(())
     }
 
+    /// `in_use` of one region (schema 0.1.15).
+    fn check_in_use(&self, r: &Region) -> Result<()> {
+        let Some(u) = &r.in_use else { return Ok(()) };
+        let bad = |m: String| Err(Error::Spec(format!("region {}: in_use {m}", r.key)));
+        let (Some(rec), Some(count)) = (r.record.as_deref(), r.count) else {
+            return bad("needs a counted region with a record".into());
+        };
+        // the slot table that covers the record, with the last segment of its live path
+        let live = self
+            .tables
+            .iter()
+            .find(|t| t.identity == Identity::Slot && t.record == rec)
+            .and_then(|t| t.live.as_deref())
+            .map(|l| l.rsplit('.').next().unwrap_or(l));
+        match (&u.bitmap, &u.field) {
+            (Some(key), None) => {
+                let Some(f) = self.field(key).filter(|f| f.ty == "bitmap") else {
+                    return bad(format!("bitmap {key} is not a bitmap field"));
+                };
+                if f.size * 8 < count {
+                    return bad(format!(
+                        "bitmap {key} has {} bits, fewer than the count {count}",
+                        f.size * 8
+                    ));
+                }
+                for l in &r.layouts {
+                    let held = self.regions_of_record(&r.format, &f.record).any(|b| {
+                        b.count.is_none_or(|n| n == 1) && b.layouts.iter().any(|x| x == l)
+                    });
+                    if !held {
+                        return bad(format!(
+                            "bitmap {key}: no region of format {} holds its record {} in layout {l}",
+                            r.format, f.record
+                        ));
+                    }
+                }
+                if let Some(l) = live {
+                    if f.doc_key.as_deref() != Some(l) {
+                        return bad(format!(
+                            "bitmap {key} does not have the doc_key {l} of the live path of the slot table"
+                        ));
+                    }
+                }
+            }
+            (None, Some(key)) => {
+                let f = match self.field(key) {
+                    Some(f)
+                        if f.record == rec
+                            && f.count.is_none()
+                            && (f.ty == "bits"
+                                || crate::container::int_type_width(&f.ty).is_some()) =>
+                    {
+                        f
+                    }
+                    _ => {
+                        return bad(format!(
+                            "field {key} is not an integer or bits field of the record {rec}"
+                        ))
+                    }
+                };
+                if let Some(ring) = r.links.as_ref().and_then(|l| l.ring.as_ref()) {
+                    if ring.in_use.as_deref().is_some_and(|k| k != f.key) {
+                        return bad(format!(
+                            "field {key} differs from the in_use field of links.ring"
+                        ));
+                    }
+                }
+            }
+            _ => return bad("names exactly one of bitmap and field".into()),
+        }
+        Ok(())
+    }
+
     /// `text_copy` of every field (schema 0.1.10).
     fn check_text_copies(&self) -> Result<()> {
         let text = |f: &Field| matches!(f.ty.as_str(), "ascii" | "utf8");
@@ -1427,6 +1514,7 @@ impl Spec {
             }
             self.check_copy_region(r)?;
             self.check_links(r)?;
+            self.check_in_use(r)?;
         }
         for f in &self.formats {
             if let Some(e) = &f.embeds {

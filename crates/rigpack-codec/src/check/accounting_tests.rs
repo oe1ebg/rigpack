@@ -29,6 +29,17 @@ type ValueRule = (&'static str, &'static str, bool);
 /// The spec of [`spec`] with extra entries `extra` for the value rules, and, when `table` is given, a table `items`
 /// over the items region whose first `table` records are stored in reverse (none for less than 2).
 fn build(rules: bool, seen: bool, extra: &[ValueRule], table: Option<usize>) -> &'static Spec {
+    build_with(rules, seen, extra, table, &|_| {})
+}
+
+/// [`build`] with a change of the fields document before the spec loads.
+fn build_with(
+    rules: bool,
+    seen: bool,
+    extra: &[ValueRule],
+    table: Option<usize>,
+    tweak: &dyn Fn(&mut Value),
+) -> &'static Spec {
     let mut fields = json!({
         "schema_version": "0.1.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "acct_file", "name": "A", "radio": "Acct",
@@ -76,6 +87,7 @@ fn build(rules: bool, seen: bool, extra: &[ValueRule], table: Option<usize>) -> 
             fields["regions"][3]["record_order"] = marks(json!({"reverse_first": n}));
         }
     }
+    tweak(&mut fields);
     let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [marks(json!({
         "key": "acct.mode", "name": "Mode", "values": [{"value": 0, "name": "A"}, {"value": 1, "name": "B"}],
         "raw_values": [7]}))]});
@@ -939,4 +951,170 @@ fn a_record_that_is_no_table_and_no_setting_has_no_path() {
     // the same without any table: the items are no table records either
     let f = findings(spec(false), &bad_item(16), 0);
     assert!(f.iter().all(|x| x.path.is_none()));
+}
+
+// ---------------------------------------------------------------------------------------------- in_use (0.1.15)
+
+/// The accounting spec with `in_use` on the items region: from the `bitmap` field `acct.head.used` (bit order
+/// `order`) or from the `live` field (the high nibble of byte 2 of an item); `reverse` stores the first records in
+/// reverse.
+fn in_use_spec(
+    declaration: Option<Value>,
+    order: &'static str,
+    reverse: Option<usize>,
+) -> &'static Spec {
+    build_with(false, true, &[], None, &move |fields| {
+        let flds = fields["fields"].as_array_mut().unwrap();
+        flds.push(marks(
+            json!({"key": "acct.head.used", "record": "acct.head", "offset": 1, "size": 1,
+            "type": "bitmap", "kind": "decoded", "doc_key": "used", "bit_order": order}),
+        ));
+        flds.push(marks(
+            json!({"key": "acct.item.live", "record": "acct.item", "offset": 2, "size": 1,
+            "type": "bits", "mask": "0xF0", "kind": "decoded", "doc_key": "live"}),
+        ));
+        if let Some(d) = &declaration {
+            fields["regions"][3]["in_use"] = marks(d.clone());
+        }
+        if let Some(n) = reverse {
+            fields["regions"][3]["record_order"] = marks(json!({"reverse_first": n}));
+        }
+    })
+}
+
+/// Both items hold a code outside the enum and spare bits; the bitmap byte is `used`, the live nibbles `live`.
+fn leftovers(used: u8, live: [u8; 2]) -> Vec<u8> {
+    let mut b = good();
+    b[1] = used;
+    for (i, at) in [16usize, 20].into_iter().enumerate() {
+        b[at] = 5;
+        b[at + 2] = live[i] << 4 | 0x03;
+    }
+    b
+}
+
+fn offsets(r: &[(String, Option<usize>, String, Severity)]) -> Vec<(String, usize)> {
+    let mut v: Vec<(String, usize)> = r
+        .iter()
+        .map(|x| (x.0.clone(), x.1.unwrap_or(usize::MAX)))
+        .collect();
+    v.sort();
+    v
+}
+
+fn both(at: usize) -> [(String, usize); 2] {
+    [
+        ("unknown-bytes".to_owned(), at + 2),
+        ("value".to_owned(), at),
+    ]
+}
+
+#[test]
+fn without_in_use_every_record_is_checked() {
+    let s = in_use_spec(None, "lsb0", None);
+    let r = offsets(&run(s, &leftovers(0, [0, 0]), "l"));
+    assert_eq!(r.len(), 4, "{r:?}");
+}
+
+#[test]
+fn a_field_declaration_skips_unused_records_only() {
+    let s = in_use_spec(Some(json!({"field": "acct.item.live"})), "lsb0", None);
+    // item 0 in use, item 1 unused: only item 0 reports
+    let r = offsets(&run(s, &leftovers(0, [1, 0]), "l"));
+    assert_eq!(r, both(16));
+    // item 1 in use, item 0 unused
+    let r = offsets(&run(s, &leftovers(0, [0, 2]), "l"));
+    assert_eq!(r, both(20));
+    // both in use: the same findings as without the declaration
+    assert_eq!(offsets(&run(s, &leftovers(0, [1, 1]), "l")).len(), 4);
+    // none in use: nothing
+    assert!(run(s, &leftovers(0, [0, 0]), "l").is_empty());
+}
+
+#[test]
+fn a_bitmap_declaration_follows_both_bit_orders() {
+    let d = Some(json!({"bitmap": "acct.head.used"}));
+    let lsb = in_use_spec(d.clone(), "lsb0", None);
+    assert_eq!(offsets(&run(lsb, &leftovers(0b01, [0, 0]), "l")), both(16));
+    assert_eq!(offsets(&run(lsb, &leftovers(0b10, [0, 0]), "l")), both(20));
+    let msb = in_use_spec(d, "msb0", None);
+    assert_eq!(offsets(&run(msb, &leftovers(0x80, [0, 0]), "l")), both(16));
+    assert_eq!(offsets(&run(msb, &leftovers(0x40, [0, 0]), "l")), both(20));
+}
+
+#[test]
+fn liveness_follows_the_logical_index_of_a_reversed_region() {
+    let d = Some(json!({"bitmap": "acct.head.used"}));
+    let s = in_use_spec(d, "lsb0", Some(2));
+    // logical record 0 is stored second, at offset 20
+    assert_eq!(offsets(&run(s, &leftovers(0b01, [0, 0]), "l")), both(20));
+    assert_eq!(offsets(&run(s, &leftovers(0b10, [0, 0]), "l")), both(16));
+}
+
+#[test]
+fn an_embedded_mount_reads_the_bitmap_at_its_base() {
+    let s = in_use_spec(Some(json!({"bitmap": "acct.head.used"})), "lsb0", None);
+    let mut file = vec![0xFFu8; 5];
+    file.extend(leftovers(0b10, [0, 0]));
+    let m = Mount {
+        format: "acct_file",
+        layout: "l",
+        base: 5,
+    };
+    let d = Detected::new("container", "l", "Acct", file.len());
+    let ctx = Ctx {
+        spec: s,
+        codec: Codec::new(s, FieldTypes::NONE),
+        bytes: &file,
+        detected: Some(&d),
+        document: None,
+        format: None,
+    };
+    let f = account(&ctx, &m, &spec_regions(s, &m));
+    let got: Vec<(String, Option<usize>)> = f.into_iter().map(|x| (x.code, x.offset)).collect();
+    assert_eq!(
+        got.iter().filter(|x| x.0 == "value").collect::<Vec<_>>(),
+        [&("value".to_owned(), Some(25))]
+    );
+    assert!(got.iter().all(|x| x.1 != Some(21) && x.1 != Some(23)));
+}
+
+#[test]
+fn an_unreadable_bitmap_counts_every_record_as_in_use() {
+    let s = in_use_spec(Some(json!({"bitmap": "acct.head.used"})), "lsb0", None);
+    let b = leftovers(0, [0, 0]);
+    let m = Mount {
+        format: "acct_file",
+        layout: "l",
+        base: 0,
+    };
+    let d = Detected::new("acct_file", "l", "Acct", b.len());
+    let ctx = Ctx {
+        spec: s,
+        codec: Codec::new(s, FieldTypes::NONE),
+        bytes: &b,
+        detected: Some(&d),
+        document: None,
+        format: None,
+    };
+    let values = |regions: &[Region]| {
+        account(&ctx, &m, regions)
+            .into_iter()
+            .filter(|f| f.code == "value" || f.code == "unknown-bytes")
+            .count()
+    };
+    let all = spec_regions(s, &m);
+    // the unused records are skipped with the bitmap in place
+    assert_eq!(values(&all), 0);
+    // the region that holds the bitmap is not among the regions
+    let without: Vec<Region> = all
+        .iter()
+        .filter(|r| r.key != "acct_file.head")
+        .cloned()
+        .collect();
+    assert_eq!(values(&without), 4);
+    // its bytes are outside the file
+    let mut moved = all.clone();
+    moved[0].offset = 1000;
+    assert_eq!(values(&moved), 4);
 }

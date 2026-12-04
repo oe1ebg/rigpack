@@ -161,6 +161,14 @@
    "sha256": "b840dc54490dffee490994240491e10fa8bdf6bf858d7cabbed43a0164247aa8",
    "size": 3548
   },
+  "toyclone/check/enum_in_unused_slot.findings.json": {
+   "sha256": "55f127fad705402535c2a877395c7e87504524c82e4e992341cb48eb805bfb38",
+   "size": 437
+  },
+  "toyclone/check/enum_in_unused_slot.tcimg": {
+   "sha256": "7b65e272838bc0e8c5579ae571247ec684f41eae14bffedccf15dff495b9eea1",
+   "size": 1734
+  },
   "toyclone/check/enum_out_of_range.findings.json": {
    "sha256": "9a6461378de38c0cb07ca01de5a4a331555bb65f589c1f8cc01675e4def5d355",
    "size": 401
@@ -1450,7 +1458,7 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "8d1bd3b68d40be4df5c87633b6de6777d8d26935b87624500e99fba1b9774dd8",
+   "sha256": "5da0a5f008e11260231caca150b911e37652352f4dffd5c6b9bceefb29f05fd6",
    "size": 1871
   },
   "toyclone/normalisation/step_above.json": {
@@ -3206,7 +3214,7 @@
    "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "5d4c2aeec27bba3aa7fc6ad70e39a1143ec7a5e9386cb729a83619223ea18947",
+   "sha256": "03959527907e8463cfaff907cb4710aff7445fda65fe2bed1471d28087ee2357",
    "size": 1874
   },
   "toypacket/operator_value/radio_id_edit.tpimg": {

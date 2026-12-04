@@ -22,8 +22,9 @@ pub use error::{Error, Location, Result};
 pub use spec::{
     mask_of, CheckCode, CheckRule, ChecksumDef, ConversionFilter, ConversionMap, ConversionParam,
     ConversionRefuse, ConversionRule, ConversionSource, CopyTransform, Enum, EnumValue, Field,
-    FormatDef, Layout, Links, ModelInfo, ModelStatus, Record, RecordOrder, Region, Ring, Scale,
-    Spec, TextCopy, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile, VolatileRange,
+    FormatDef, InUse, Layout, Links, ModelInfo, ModelStatus, Record, RecordOrder, Region, Ring,
+    Scale, Spec, TextCopy, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile,
+    VolatileRange,
 };
 
 pub use attributes::AttributeDef;
