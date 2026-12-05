@@ -121,9 +121,10 @@ published and there is no registry configuration (ADR 0025).
 - `pnpm install --frozen-lockfile` installs the locked dev tools. The lock file `pnpm-lock.yaml` is committed. In factory runs the gate's lockfile step
   (`pnpm install --lockfile-only`) writes it; locally `pnpm install` writes it. Install scripts of
   dependencies do not run (`allowBuilds` in `pnpm-workspace.yaml`, every entry false).
-- `pnpm -r build` builds the module (`scripts/build-wasm.mjs <product crate>`; `gen:wasm` passes
-  `products/testkit/wasm`) into `wasm-pkg/`, generates `src/generated/` from `spec/` and runs `tsc`. All three are
-  git-ignored build output.
+- `pnpm -r build` builds the module (`rigpack-build-wasm <product crate>`, `scripts/build-wasm.mjs`; `gen:wasm` passes
+  `products/testkit/wasm` with `--out-dir wasm-pkg --test-out-dir wasm-pkg-test`) into `wasm-pkg/`, then runs the package's
+  `prepare` build: it copies the kit schemas and the binding dictionary to `kit/`, generates `src/generated/` from `spec/`
+  and runs `tsc`. All of them are git-ignored build output. The package's own tests bind the module with `initRigpack`.
 - `pnpm -r lint` runs eslint. `pnpm -r test` is the type check and the unit tier (data-free; it reads no `conformance/`
   file). `pnpm -r test:integration` is the integration tier: the conformance corpus through the built package, imported by
   its name.
@@ -170,6 +171,81 @@ published and there is no registry configuration (ADR 0025).
   same Playwright version serves rigpack-js's browser tier). `tools/ci.sh --integration` runs it when that Chromium is installed
   and otherwise skips it with a message that names `just browser-tier`; `tools/ci.sh` without `--integration` never runs it. It
   is outside coverage: the floor and the vitest coverage scope are unchanged.
+
+## Using the JS packages from a product (ADR 0036)
+
+A product in another repository uses `rigpack-js` and `rigpack-ui` as pnpm git dependencies on a package sub-path, at the
+same kit commit that pins its Cargo git dependencies. Nothing is published and no registry or token is needed.
+
+`package.json` of the product (`<owner>/<repo>` is the kit's repository, `<commit>` the full commit hash):
+
+```json
+"dependencies": {
+  "rigpack-js": "github:<owner>/<repo>#<commit>&path:packages/rigpack-js",
+  "rigpack-ui": "github:<owner>/<repo>#<commit>&path:packages/rigpack-ui",
+  "svelte": "5.59.2"
+},
+"devDependencies": {
+  "json-schema-to-typescript": "16.0.0"
+}
+```
+
+`json-schema-to-typescript` is the type generator's tool: the product lists it at the exact version of the `devDependencies` of
+`packages/rigpack-js`, because an installed package has no dev tools.
+
+`Cargo.toml` of the product's wasm crate, at the same `<commit>` (`wasm-bindgen` is pinned to the exact version of the kit's
+workspace manifest):
+
+```toml
+rigpack-codec = { git = "https://github.com/<owner>/<repo>", rev = "<commit>" }
+rigpack-wasm = { git = "https://github.com/<owner>/<repo>", rev = "<commit>" }
+wasm-bindgen = "=0.2.129"
+```
+
+The install runs the kit's `prepare` build (types and `tsc`, never wasm-pack). pnpm 12 runs the build of a git dependency
+only when the product's `pnpm-workspace.yaml` allows it, under the package's full specifier (the same text as in
+`package.json`, after `rigpack-js@`):
+
+```yaml
+allowBuilds:
+  "rigpack-js@github:<owner>/<repo>#<commit>&path:packages/rigpack-js": true
+```
+
+The product builds its own crate (a `cdylib` with a `#[wasm_bindgen(start)]` function that hands over its static kit, and
+`[package.metadata.wasm-pack.profile.release] wasm-opt = false`) into a directory it owns, and generates the types of its
+own schemas. wasm-pack and the rustup target `wasm32-unknown-unknown` are the product's pinned dev tools, at the kit's
+versions (`tools/build_deps.json`):
+
+```sh
+pnpm exec rigpack-build-wasm ./wasm --out-dir ./src/module [--test-out-dir ./test-module]
+pnpm exec rigpack-gen-types --config ./types.config.json
+```
+
+`types.config.json` has the fields of the package's own config (`schemaDir`, `outDir`, optional `schemaIdPrefix`, `schemas`,
+optional `contract`); its paths are relative to the file. A `$ref` to `https://rigpack.invalid/spec/schema/...` resolves to the
+kit's schemas, one under the product's `schemaIdPrefix` to its `schemaDir`.
+
+The product hands the module to the package once, before any other call. In Node, with the bytes:
+
+```ts
+import { readFile } from 'node:fs/promises';
+import * as glue from './module/rigpack_wasm.js';
+import { initRigpack } from 'rigpack-js';
+
+await initRigpack(glue, await readFile(new URL('./module/rigpack_wasm_bg.wasm', import.meta.url)));
+```
+
+In a browser, with a URL (`initRigpack(glue)` alone uses the glue's own location):
+
+```ts
+import * as glue from './module/rigpack_wasm.js';
+import wasmUrl from './module/rigpack_wasm_bg.wasm?url';
+import { initRigpack } from 'rigpack-js';
+
+await initRigpack(glue, wasmUrl);
+```
+
+A call before `initRigpack` throws a `RigpackError` of kind `internal`.
 
 ## The command line and MCP binary of the test product
 

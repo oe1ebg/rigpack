@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../support/init.js';
 import * as rigpack from '../../src/index.js';
 import { ERROR_KINDS, RigpackError, guard, toRigpackError } from '../../src/errors.js';
 import { contract } from '../support/contract.js';

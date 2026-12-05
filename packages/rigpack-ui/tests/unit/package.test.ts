@@ -42,14 +42,17 @@ describe('package.json', () => {
     expect(JSON.stringify(exports)).not.toContain('dist');
   });
 
-  it('runs no generator and has rigpack-js as a workspace peer and dev dependency', () => {
+  it('runs no generator and has rigpack-js as a plain-range peer and a workspace dev dependency', () => {
     const scripts = pkg['scripts'] as Record<string, string>;
     expect(scripts['build']).toBeUndefined();
     expect(Object.keys(scripts).sort()).toEqual(['lint', 'test', 'test:e2e', 'test:integration', 'typecheck']);
     for (const command of Object.values(scripts)) expect(command).not.toMatch(/gen[:-]|generate/);
-    expect((pkg['peerDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
+    expect((pkg['peerDependencies'] as Record<string, string>)['rigpack-js']).toBe('*');
     expect((pkg['devDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
     expect(pkg['dependencies']).toBeUndefined();
+    for (const field of ['peerDependencies', 'dependencies']) {
+      for (const value of Object.values((pkg[field] ?? {}) as Record<string, string>)) expect(value).not.toMatch(/^workspace:/);
+    }
   });
 });
 

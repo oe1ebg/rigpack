@@ -11,6 +11,7 @@ import { radioApi } from '../../../rigpack-js/dist/radio/api.js';
 import type { RadioModule } from '../../../rigpack-js/dist/radio/api.js';
 import { takeFrame } from '../../../rigpack-js/dist/radio/frame.js';
 import type { SendFrame } from '../../../rigpack-js/dist/radio/frame.js';
+import * as normalModule from '../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import init, * as testModule from '../../../rigpack-js/wasm-pkg-test/rigpack_wasm.js';
 import type { OpenedFile, Platform, RigpackApi, SaveRequest } from '../../src/logic/platform.js';
 
@@ -19,6 +20,11 @@ export const PACKS = ['toyclone', 'toypacket'] as const;
 export type Pack = (typeof PACKS)[number];
 
 await init({ module_or_path: readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../rigpack-js/wasm-pkg-test/rigpack_wasm_bg.wasm')) });
+// the file and edit functions run on the product's normal module, bound through initRigpack
+await rigpack.initRigpack(
+  normalModule,
+  readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../rigpack-js/wasm-pkg/rigpack_wasm_bg.wasm')),
+);
 const radios = radioApi(testModule as unknown as RadioModule);
 
 /** The API object: the real file and edit functions of rigpack-js, and the radio functions over the test module's fake radios. */

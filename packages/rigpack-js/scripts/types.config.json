@@ -1,9 +1,9 @@
 {
-  "_doc": "Which JSON Schemas of spec/schema/ become TypeScript types (scripts/gen-types.mjs, run by `pnpm run gen:types` as part of the build). The output goes to src/generated/ (git-ignored): the types are build output, never hand-written duplicates. Each schema is compiled on its own and its top-level type is named by `name`. `contract` is the API contract of the bindings (spec/dictionary/binding_api.json), turned into the error kinds, shapes, option objects and option-name table of contract.ts.",
-  "schemaDir": "../../spec/schema",
+  "_doc": "Which JSON Schemas of spec/schema/ become TypeScript types (scripts/gen-types.mjs, run by `pnpm run gen:types` as part of the build). Paths are relative to this file. The output goes to src/generated/ (git-ignored): the types are build output, never hand-written duplicates. Each schema is compiled on its own and its top-level type is named by `name`. `contract` is the API contract of the bindings (spec/dictionary/binding_api.json), turned into the error kinds, shapes, option objects and option-name table of contract.ts.",
+  "schemaDir": "../../../spec/schema",
   "schemaIdPrefix": "https://rigpack.invalid/spec/schema/",
-  "outDir": "src/generated",
-  "contract": { "file": "../../spec/dictionary/binding_api.json", "out": "contract.ts" },
+  "outDir": "../src/generated",
+  "contract": { "file": "../../../spec/dictionary/binding_api.json", "out": "contract.ts" },
   "schemas": [
     { "file": "document.schema.json", "name": "RigpackDocument", "out": "document.ts" },
     { "file": "findings.schema.json", "name": "FindingsCase", "out": "findings.ts" },

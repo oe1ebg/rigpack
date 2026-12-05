@@ -1,6 +1,6 @@
 // The harness page of the end-to-end test (SPEC R15, ADR 0030 step 3): it mounts the App from the package source with the
-// API object of rigpack-js (built from the test product) and an in-memory Platform. It loads no module itself: rigpack-js
-// does that when it is imported. The page offers the test one hook, `window.rigpackHarness`, to queue the files that
+// API object of rigpack-js (built from the test product) and an in-memory Platform. The page binds the test product's module
+// through `initRigpack` (the glue finds its own module next to it) before it hands the API object over. The page offers the test one hook, `window.rigpackHarness`, to queue the files that
 // `openFile` hands out and to read back what was saved. This is test code only.
 import {
   build,
@@ -17,14 +17,18 @@ import {
   exportDocument,
   identify,
   info,
+  initRigpack,
   radios,
   read,
   regions,
   settingsGet,
   settingsSet,
 } from 'rigpack-js';
+import * as glue from '../../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import { mount } from '../../../src/index.ts';
 import type { OpenedFile, Platform, RigpackApi, SaveRequest } from '../../../src/index.ts';
+
+await initRigpack(glue);
 
 const api: RigpackApi = {
   detect,

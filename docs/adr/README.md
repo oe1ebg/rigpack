@@ -40,3 +40,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0033](0033-capability-rows-from-the-1-0-oracle-check.md) | Capability rows from the 1.0 oracle check | accepted (owner, 2026-11-29) for the plan; the safety changes (a) to (e) are approved separately when their packages start (approval (a) given on 2026-11-30); WP20 (P52) follows the owner's decision of 2026-12-01: the mechanism is a slot in the kit, any counter across radios stays in the product | 2026-11-28 |
 | [0034](0034-public-repository.md) | Public repository | accepted (owner, 2026-11-29) | 2026-11-29 |
 | [0035](0035-in-use-records-in-byte-accounting.md) | In-use records in byte accounting | accepted (owner, 2026-12-05) | 2026-12-01 |
+| [0036](0036-js-packages-as-git-dependencies.md) | The JS packages as git dependencies of a product | proposed | 2026-12-05 |

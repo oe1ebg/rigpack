@@ -48,6 +48,8 @@ export default defineConfig({
           include: ['tests/integration/**/*.test.ts'],
           environment: 'node',
           testTimeout: 60_000,
+          // binds the normal module through initRigpack before any test calls the package
+          setupFiles: ['tests/support/setup-integration.ts'],
         },
       },
     ],

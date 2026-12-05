@@ -14,8 +14,19 @@
       "default": "./dist/index.js"
     }
   },
+  "bin": {
+    "rigpack-build-wasm": "./scripts/build-wasm.mjs",
+    "rigpack-gen-types": "./scripts/gen-types.mjs"
+  },
   "files": [
     "dist",
+    "kit",
+    "scripts/build-wasm.mjs",
+    "scripts/build-wasm-args.mjs",
+    "scripts/gen-types.mjs",
+    "scripts/gen-types-config.mjs",
+    "scripts/contract-ts.mjs",
+    "scripts/types.config.json",
     "wasm-pkg/rigpack_wasm.js",
     "wasm-pkg/rigpack_wasm.d.ts",
     "wasm-pkg/rigpack_wasm_bg.wasm",
@@ -25,9 +36,11 @@
     "node": ">=26.0.0"
   },
   "scripts": {
-    "gen:wasm": "node scripts/build-wasm.mjs ../../products/testkit/wasm",
+    "gen:wasm": "node scripts/build-wasm.mjs ../../products/testkit/wasm --out-dir wasm-pkg --test-out-dir wasm-pkg-test",
+    "gen:kit": "node scripts/copy-kit.mjs",
     "gen:types": "node scripts/gen-types.mjs",
-    "build": "pnpm run gen:wasm && pnpm run gen:types && tsc -p tsconfig.build.json",
+    "prepare": "node scripts/copy-kit.mjs && node scripts/gen-types.mjs && tsc -p tsconfig.build.json",
+    "build": "pnpm run gen:wasm && pnpm run prepare",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm run typecheck && vitest run --project unit",
