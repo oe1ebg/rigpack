@@ -1,6 +1,6 @@
 # 0036. The JS packages as git dependencies of a product
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-05)
 **Date:** 2026-12-05
 
 ## Context
@@ -72,9 +72,9 @@ Option A. Nothing is published.
 
 ## Consequences
 
-- Once this ADR is accepted, it supersedes the part of ADR 0025 that loads the module from the package's own folder when
-  the package is imported, and it answers the follow-up of ADR 0029 on how pnpm consumes the package (a sub-path at a
-  commit). The status lines of ADR 0025 and ADR 0029 should name it then.
+- It supersedes the part of ADR 0025 that loads the module from the package's own folder when the package is imported,
+  and it answers the follow-up of ADR 0029 on how pnpm consumes the package (a sub-path at a commit). The status lines
+  of ADR 0025 and ADR 0029 name it.
 - A product install runs the kit's `prepare` build, so the product's pnpm settings must allow it (`allowBuilds` for
   `rigpack-js`), and the install pulls the package's pinned dev tools.
 - Every in-workspace consumer of `rigpack-js` calls `initRigpack` with the test product's module. An integration test
