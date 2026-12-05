@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import '../support/init.js';
 import * as rigpack from '../../src/index.js';
 import { FUNCTION_OPTIONS } from '../../src/generated/contract.js';
 import { wasm } from '../../src/wasm.js';
@@ -19,7 +20,7 @@ function exportedFunctions(): string[] {
 }
 
 // the radio functions of ADR 0028 step 2 (identify, read and the transport factories); they are not in the dictionary
-const RADIO_FUNCTIONS = ['identify', 'nodeSerial', 'radios', 'read', 'requestPort', 'requestUsbDevice', 'webSerial', 'webUsb', 'write'];
+const RADIO_FUNCTIONS = ['identify', 'initRigpack', 'nodeSerial', 'radios', 'read', 'requestPort', 'requestUsbDevice', 'webSerial', 'webUsb', 'write'];
 
 describe('the functions of the package and the dictionary', () => {
   it('are the available functions of the js shell, in camelCase, and the radio functions, and nothing else', () => {

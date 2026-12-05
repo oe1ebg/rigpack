@@ -9,6 +9,22 @@ packs, toyclone and toypacket. No pack, spec or rule is loaded at run time: noth
 
 There is no radio access in this package: no machine, no transport and no function that sends or receives frame bytes.
 
+## Use
+
+The package carries no module: a product builds its own crate and hands the generated glue to `initRigpack(glue, source?)`
+once, before any other call (ADR 0036). Importing the package loads nothing and reads no file. `source` is the module's
+bytes (Node) or a URL (a browser); without it the glue uses its own location. The same glue again resolves, a different one is
+refused, and every function called earlier throws a `RigpackError` of kind `internal` that names `initRigpack`.
+
+```ts
+import { readFile } from 'node:fs/promises';
+import * as glue from './module/rigpack_wasm.js';
+import { initRigpack, specVersion } from 'rigpack-js';
+
+await initRigpack(glue, await readFile(new URL('./module/rigpack_wasm_bg.wasm', import.meta.url)));
+console.log(specVersion());
+```
+
 ## Functions
 
 ```ts
@@ -88,7 +104,7 @@ IndexedDB, a cache and downloads are refused, and so is no option: the read ends
 
 Every failure is a `RigpackError` with `kind` (one of `ERROR_KINDS`, from the dictionary's `error_kinds`) and, for a parse
 error, `offset` and `region`, and for a driver error, `code`. Anything that is not an error of the core, including a trap of the WebAssembly module (a Rust
-panic), is kind `internal`. After a trap the module may be unusable; load it again.
+panic), is kind `internal`. After a trap the module may be unusable; load the page or process again.
 
 ## Build
 
@@ -101,10 +117,21 @@ pnpm -r test:integration  # the conformance corpus through the built package, an
 pnpm --filter rigpack-js run test:browser  # headless Chromium (just browser-tier installs it)
 ```
 
+A product uses the package as a pnpm git dependency at the kit commit (docs/DEVELOPMENT.md, ADR 0036). Installing it runs the
+`prepare` build: it copies the kit's schemas and the binding dictionary to `kit/`, generates the types and runs `tsc`; it
+never runs wasm-pack. Two bins serve a product:
+
+- `rigpack-build-wasm <crate> [--out-dir <dir>] [--test-out-dir <dir>]` builds the product's crate with wasm-pack into
+  `--out-dir` (default: `wasm-pkg/` of the package). The module with the fake radios is built only with `--test-out-dir`.
+- `rigpack-gen-types [--config <file>]` generates TypeScript types from JSON Schemas. Without `--config` it generates the
+  kit's own types; a product's config has the fields of `scripts/types.config.json`, and a `$ref` to a kit schema id resolves to the
+  kit's schemas. It needs `json-schema-to-typescript`, which the product lists in its devDependencies at the version of this
+  package's devDependencies (an installed package has no dev tools).
+
 The build makes two modules: the normal one in `wasm-pkg/` (in the package) and the test module with the fake radios in
 `wasm-pkg-test/` (git-ignored, never in the package).
 
-`scripts/build-wasm.mjs <product crate>` builds the module from the crate that declares the product's static kit and hands
+`scripts/build-wasm.mjs <product crate> --out-dir wasm-pkg --test-out-dir wasm-pkg-test` builds the module from the crate that declares the product's static kit and hands
 it to `rigpack-wasm`; `pnpm run gen:wasm` passes the test product's crate. It needs wasm-pack and the
-`wasm32-unknown-unknown` target (`uv run tools/install_dev_tools.py`, docs/DEVELOPMENT.md). The generated `src/generated/`
-and `wasm-pkg/` are build output and are not committed.
+`wasm32-unknown-unknown` target (`uv run tools/install_dev_tools.py`, docs/DEVELOPMENT.md). The generated `src/generated/`,
+`kit/` and `wasm-pkg/` are build output and are not committed.

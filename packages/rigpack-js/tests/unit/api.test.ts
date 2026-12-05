@@ -1,5 +1,6 @@
 // Unit tier: the functions through the built module, on files made up in the tests (data-free).
 import { describe, expect, it } from 'vitest';
+import '../support/init.js';
 import * as rigpack from '../../src/index.js';
 import { RigpackError } from '../../src/index.js';
 import { blankContainer, blankImage, containerWithAnError, imageWithAFinding } from '../support/synthetic.js';

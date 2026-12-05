@@ -36,6 +36,48 @@ describe('package.json', () => {
     expect(files.length).toBeGreaterThan(0);
   });
 
+  it('lists in files the build output, the kit schema copy, the scripts of the two bins and the wasm-pkg entries (ADR 0036)', () => {
+    expect(pkg.files).toEqual([
+      'dist',
+      'kit',
+      'scripts/build-wasm.mjs',
+      'scripts/build-wasm-args.mjs',
+      'scripts/gen-types.mjs',
+      'scripts/gen-types-config.mjs',
+      'scripts/contract-ts.mjs',
+      'scripts/types.config.json',
+      'wasm-pkg/rigpack_wasm.js',
+      'wasm-pkg/rigpack_wasm.d.ts',
+      'wasm-pkg/rigpack_wasm_bg.wasm',
+      'wasm-pkg/rigpack_wasm_bg.wasm.d.ts',
+    ]);
+  });
+
+  it('has the two bins, each script starting with a node shebang', () => {
+    expect(pkg.bin).toEqual({
+      'rigpack-build-wasm': './scripts/build-wasm.mjs',
+      'rigpack-gen-types': './scripts/gen-types.mjs',
+    });
+    for (const file of Object.values(pkg.bin as Record<string, string>)) {
+      expect(readFileSync(path.join(packageDir, file), 'utf-8').startsWith('#!/usr/bin/env node\n'), file).toBe(true);
+    }
+  });
+
+  it('builds runnable JS on install with a prepare script that runs no wasm-pack and no Rust build', () => {
+    const scripts = pkg.scripts as Record<string, string>;
+    const prepare = scripts.prepare ?? '';
+    expect(prepare).toContain('copy-kit.mjs');
+    expect(prepare).toContain('gen-types.mjs');
+    expect(prepare).toContain('tsc -p tsconfig.build.json');
+    expect(prepare).not.toMatch(/wasm-pack|cargo|build-wasm/);
+    expect(scripts['gen:wasm']).toContain('--out-dir wasm-pkg --test-out-dir wasm-pkg-test');
+  });
+
+  it('ignores the kit schema copy in git', () => {
+    const ignore = readFileSync(path.join(packageDir, '..', '..', '.gitignore'), 'utf-8');
+    expect(ignore).toContain('packages/rigpack-js/kit/');
+  });
+
   it('pins exactly the eleven dev tools (vite is the peer vitest requires), each to an exact version', () => {
     const dev = pkg.devDependencies as Record<string, string>;
     expect(dev).toEqual({

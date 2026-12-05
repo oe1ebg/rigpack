@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import '../support/init.js';
 import * as pkg from '../../src/index.js';
 import { RigpackError } from '../../src/errors.js';
 import { radioApi } from '../../src/radio/api.js';

@@ -257,7 +257,7 @@ export function regions(bytes: Uint8Array): RegionInfo[] {
 
 /** The YAML text of a document (stable layout). */
 export function documentToYaml(document: RigpackDocument): string {
-  return guard(() => wasm.documentToYaml(documentArg(document, 'document')));
+  return guard(() => wasm.documentToYaml(documentArg(document, 'document')) as string);
 }
 
 /** A document from its YAML text (JSON is YAML). */

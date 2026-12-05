@@ -1,4 +1,5 @@
-// `rigpack-js` (SPEC R12, ADR 0025): the file functions of a product's kit, compiled to WebAssembly behind plain functions.
+// `rigpack-js` (SPEC R12, ADR 0025, ADR 0036): the file functions of a product's kit, compiled to WebAssembly behind plain functions.
+// The package carries no module: the product builds its own crate and hands the glue to `initRigpack` once.
 // Documents are plain objects typed by the generated types of `spec/schema/`; files are `Uint8Array`; errors are
 // `RigpackError`. The radio functions (`identify`, `read`, `write`) run the Rust session core over a transport through an async
 // pump (ADR 0028): a transport sends only the bytes of a send step of the core, as a `SendFrame` only the pump makes. A
@@ -48,6 +49,8 @@ export type {
   SettingsSetOptions,
   ValidateDocumentOptions,
 } from './api.js';
+export { initRigpack } from './wasm.js';
+export type { InitArgument, RigpackGlue } from './wasm.js';
 export { ERROR_KINDS, RigpackError } from './errors.js';
 export type { RigpackErrorDetails, RigpackErrorKind } from './errors.js';
 export type * from './types.js';

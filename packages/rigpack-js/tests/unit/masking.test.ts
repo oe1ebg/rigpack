@@ -2,6 +2,7 @@
 // host's Web Crypto; the test makes its input in memory (data-free) and checks the visible facts: a fresh seed on every
 // build, the same plain values, and a fresh seed after an applied edit.
 import { describe, expect, it } from 'vitest';
+import '../support/init.js';
 import * as rigpack from '../../src/index.js';
 
 type Doc = Parameters<typeof rigpack.build>[0];

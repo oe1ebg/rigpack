@@ -4,7 +4,7 @@
 // takes from a send step of the core.
 import { RigpackError, guard } from '../errors.js';
 import type { MachineResult } from '../generated/machine_results.js';
-import { wasm } from '../wasm.js';
+import { boundModule } from '../wasm.js';
 import { handleTarget, nodeTarget, refusedTarget } from './backup.js';
 import type { BackupTarget, DirectoryHandleLike } from './backup.js';
 import { pump } from './pump.js';
@@ -292,19 +292,21 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
   };
 }
 
-const api = radioApi(wasm as unknown as RadioModule);
+// The radio API is made over the bound module on each call: importing the package builds nothing, and a call before
+// `initRigpack` throws its error (kind `internal`).
+const api = (): RadioApi => radioApi(boundModule() as unknown as RadioModule);
 
 /** The radios of the product, each with how it is reached (from its compiled protocol). */
-export const radios = (): RadioInfo[] => api.radios();
+export const radios = (): RadioInfo[] => api().radios();
 
 /** Ask the radio who it is. Opens the link once and sends only read-path frames; nothing is stored. */
-export const identify = (options: IdentifyOptions): Promise<IdentifyResult> => api.identify(options);
+export const identify = async (options: IdentifyOptions): Promise<IdentifyResult> => api().identify(options);
 
 /**
  * Read the radio's image. The core asks for the backup folder before it opens anything, checks the identity and the image
  * size, and stores a full backup and its sidecar. Returns the read result and the image.
  */
-export const read = (options: ReadOptions): Promise<ReadResult> => api.read(options);
+export const read = async (options: ReadOptions): Promise<ReadResult> => api().read(options);
 
 /**
  * Write an image to the radio through the session core. A dry run is the default; a live write needs `live === true`.
@@ -313,7 +315,7 @@ export const read = (options: ReadOptions): Promise<ReadResult> => api.read(opti
  * handle in `backup.handle`; every other target is refused before anything is opened. Failures throw a [[RigpackError]]
  * of kind `driver` with the core's `code` and `exitCode`.
  */
-export const write = (options: WriteOptions): Promise<WriteResult> => api.write(options);
+export const write = async (options: WriteOptions): Promise<WriteResult> => api().write(options);
 
 /** `navigator.usb.requestDevice` for the USB match of a radio (a user gesture is needed). */
-export const requestUsbDevice = (radio: string): Promise<WebUsbDeviceLike> => api.requestUsbDevice(radio);
+export const requestUsbDevice = async (radio: string): Promise<WebUsbDeviceLike> => api().requestUsbDevice(radio);

@@ -31,7 +31,7 @@
     "test:integration": "vitest run --project integration"
   },
   "peerDependencies": {
-    "rigpack-js": "workspace:*",
+    "rigpack-js": "*",
     "svelte": "5.59.2"
   },
   "devDependencies": {

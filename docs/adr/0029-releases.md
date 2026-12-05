@@ -1,6 +1,6 @@
 # 0029. Releases of the kit
 
-**Status:** accepted
+**Status:** accepted; the follow-up on how pnpm consumes the package from a subdirectory is answered by [ADR 0036](0036-js-packages-as-git-dependencies.md): a sub-path at a commit
 **Date:** 2026-11-26
 
 ## Context
