@@ -21,8 +21,8 @@ use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFai
 use rigpack_io::report::{error_json, exit_of_code, identify_json, read_json, report_json};
 use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage, Report};
 use rigpack_proto::{
-    DriverPack, GatedVendorRequest, Identity, Parity, Protocol, ReadMode, TransportSettings,
-    UsbSettings, VendorData, VendorRequest,
+    BleReplyKind, BleSettings, BleWriteKind, DriverPack, GatedVendorRequest, Identity, Parity,
+    Protocol, ReadMode, TransportSettings, UsbSettings, VendorData, VendorRequest,
 };
 use serde_json::{json, Value};
 
@@ -122,7 +122,7 @@ impl RadioEntry {
 /// How a radio is reached.
 enum Link {
     Stream(TransportSettings),
-    Packet(UsbSettings),
+    Packet(UsbSettings, Option<BleSettings>),
 }
 
 impl RadioEntry {
@@ -133,7 +133,7 @@ impl RadioEntry {
             .map_err(|e| BindError::internal(format!("{}: {e}", self.id)))?;
         match (p.transport.clone(), p.usb().cloned()) {
             (Some(t), _) => Ok(Link::Stream(t)),
-            (None, Some(u)) => Ok(Link::Packet(u)),
+            (None, Some(u)) => Ok(Link::Packet(u, p.ble().cloned())),
             (None, None) => Err(BindError::internal(format!(
                 "{}: the pack declares no transport",
                 self.id
@@ -242,9 +242,29 @@ fn usb_json(u: &UsbSettings) -> Value {
     })
 }
 
+/// The `ble` object of a packet link: the pack's GATT declaration (ADR 0037).
+fn ble_json(b: &BleSettings) -> Value {
+    let write = match b.write_kind {
+        BleWriteKind::WithResponse => "withResponse",
+        BleWriteKind::WithoutResponse => "withoutResponse",
+    };
+    let reply = match b.reply_kind {
+        BleReplyKind::Notify => "notify",
+        BleReplyKind::Indicate => "indicate",
+    };
+    json!({
+        "service": b.service,
+        "writeCharacteristic": b.write_characteristic,
+        "replyCharacteristic": b.reply_characteristic,
+        "writeKind": write,
+        "replyKind": reply,
+        "minMtu": b.min_mtu,
+    })
+}
+
 /// The product name and its radios: `{product, radios: [{id, link, name, models}]}` (the `RadioDescriptor` of the
 /// contract). `link` is `{kind: "stream", serial: {...}}` or `{kind: "packet", usb: {...}}` from the pack's compiled
-/// protocol. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
+/// protocol; a packet link of a pack that declares `ble` also has `ble: {...}`. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
 /// `{code, name}` from that pack's version data, in spec order (a model without a name shows its code).
 pub fn radios() -> Result<Value, BindError> {
     radios_in(&REGISTRY, crate::api::kit()?)
@@ -256,7 +276,13 @@ pub(crate) fn radios_in(cell: &OnceLock<Registry>, kit: &Kit) -> Result<Value, B
     for r in reg.radios {
         let link = match r.link()? {
             Link::Stream(t) => json!({"kind": "stream", "serial": settings_json(&t)}),
-            Link::Packet(u) => json!({"kind": "packet", "usb": usb_json(&u)}),
+            Link::Packet(u, ble) => {
+                let mut link = json!({"kind": "packet", "usb": usb_json(&u)});
+                if let Some(b) = ble {
+                    link["ble"] = ble_json(&b);
+                }
+                link
+            }
         };
         let pack = kit.pack(r.id).ok_or_else(|| {
             BindError::internal(format!("the kit has no pack for the radio {}", r.id))
@@ -340,7 +366,7 @@ impl RadioSession {
         let e = entry(registry_in(cell)?, radio)?;
         let core = match e.link()? {
             Link::Stream(_) => (e.identify)(),
-            Link::Packet(_) => (e.identify_packets)(),
+            Link::Packet(..) => (e.identify_packets)(),
         };
         Ok(RadioSession {
             run: Some(Run::Identify(core)),
@@ -403,7 +429,7 @@ impl RadioSession {
         };
         let core = match e.link()? {
             Link::Stream(_) => (e.read)(&options, &identity, mode),
-            Link::Packet(_) => (e.read_packets)(&options, &identity, mode),
+            Link::Packet(..) => (e.read_packets)(&options, &identity, mode),
         };
         Ok(RadioSession {
             run: Some(Run::Read(core)),
@@ -547,7 +573,7 @@ impl RadioSession {
         };
         let core = match e.link()? {
             Link::Stream(_) => (e.write)(&options, variant_confirmed, image),
-            Link::Packet(_) => (e.write_packets)(&options, variant_confirmed, image),
+            Link::Packet(..) => (e.write_packets)(&options, variant_confirmed, image),
         };
         Ok(RadioSession {
             run: Some(Run::Write(core)),

@@ -563,6 +563,11 @@ compile-fail doctests in `crates/rigpack-io/src/ble.rs` prove it. At open the tr
 backend that lacks the declared service or a characteristic or has an MTU below the declared minimum. Unsolicited events
 that a pack declares are set aside on receive; they are never a permission and never change a gate.
 
+The Web Bluetooth transport of rigpack-js (ADR 0038) writes only slices of a frame the pump issued: its `send` takes only a
+`SendFrame`, writes its bytes to the declared write characteristic in order, in slices of at most the MTU minus 3 bytes,
+and no other method writes to a characteristic. It refuses at open, before any write, a device that lacks the declared
+layout.
+
 ## Operator values (schema 0.3.27, capability P52)
 
 A pack may declare **operator value slots**: a value the operator supplies for one write (an unsigned integer in a

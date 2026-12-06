@@ -7,7 +7,20 @@ page, a desktop app) mounts it with two values it owns:
   `radios`, `identify` and `read`), imported by the host together with its WebAssembly module. rigpack-ui imports types only
   from `rigpack-js`, loads no WebAssembly, and its type has no `write`.
 - the **Platform**: `openFile`, `saveFile`, `requestTransport` and an optional backup target. The UI never touches a file
-  system, a dialog, a serial port or a USB device itself.
+  system, a dialog, a serial port, a USB device or a Bluetooth device itself.
+
+The radio picker has one entry per radio, and a second **Bluetooth entry**, `<name> (Bluetooth)`, for a radio whose
+descriptor has a `ble` link (ADR 0038). The Platform gets the way of the chosen entry as the second argument of
+`requestTransport(radio, way)` (`serial`, `usb` or `bluetooth`; a Platform may ignore it). It is the first awaited call of
+a read and of an identify, so a host can open the browser's chooser within the user gesture:
+
+```ts
+requestTransport: async (radio, way) => {
+  if (way !== 'bluetooth') return otherTransport(radio);
+  // from rigpack-js; pass { mtu } only when you know the device negotiates a larger MTU than the pack's minimum
+  return webBluetooth(await requestBluetoothDevice(radio.id));
+},
+```
 
 ```ts
 import { mount } from 'rigpack-ui';

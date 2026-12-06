@@ -54,7 +54,7 @@ export type { InitArgument, RigpackGlue } from './wasm.js';
 export { ERROR_KINDS, RigpackError } from './errors.js';
 export type { RigpackErrorDetails, RigpackErrorKind } from './errors.js';
 export type * from './types.js';
-export { identify, radios, read, requestUsbDevice, write } from './radio/api.js';
+export { identify, radios, read, requestBluetoothDevice, requestUsbDevice, write } from './radio/api.js';
 export type {
   BackupEnvironment,
   BackupOption,
@@ -70,6 +70,7 @@ export type { Progress } from './radio/pump.js';
 export type { SendFrame, VendorCall } from './radio/frame.js';
 export { TransportFailure } from './radio/transport.js';
 export type {
+  BleLink,
   Control,
   FailureReason,
   MappedRequest,
@@ -85,3 +86,9 @@ export { requestPort, webSerial } from './radio/webserial.js';
 export type { WebSerialPortLike } from './radio/webserial.js';
 export { webUsb } from './radio/webusb.js';
 export type { WebUsbDeviceLike } from './radio/webusb.js';
+export { webBluetooth } from './radio/webbluetooth.js';
+export type {
+  WebBluetoothCharacteristicLike,
+  WebBluetoothDeviceLike,
+  WebBluetoothOptions,
+} from './radio/webbluetooth.js';

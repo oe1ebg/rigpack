@@ -23,6 +23,17 @@ describe('the package module (the real core)', () => {
     expect(radios).toHaveLength(2);
     expect(stream.link).toMatchObject({ kind: 'stream', serial: { rate: expect.any(Number) as number } });
     expect(packet.link).toMatchObject({ kind: 'packet', usb: { match: { vendorId: expect.any(Number) as number } } });
+    expect(packet.link).toMatchObject({
+      ble: {
+        service: expect.any(String) as string,
+        writeCharacteristic: expect.any(String) as string,
+        replyCharacteristic: expect.any(String) as string,
+        writeKind: expect.stringMatching(/^with(out)?Response$/) as string,
+        replyKind: expect.stringMatching(/^(notify|indicate)$/) as string,
+        minMtu: expect.any(Number) as number,
+      },
+    });
+    expect(stream.link).not.toHaveProperty('ble');
   });
 
   it('describes each radio with the name of its pack and its models, in spec order', () => {

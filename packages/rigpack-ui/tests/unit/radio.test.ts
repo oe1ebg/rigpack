@@ -1,7 +1,7 @@
 import type { Progress } from 'rigpack-js';
 import { describe, expect, it } from 'vitest';
-import { findRadio, imageName, linkSummary, modelsOf, progressText, readOptions, runIdentify, runRead } from '../../src/logic/radio.js';
-import { RADIOS, fakeApi, fakePlatform } from './support.js';
+import { entriesOf, findRadio, imageName, linkSummary, modelsOf, progressText, readOptions, runIdentify, runRead } from '../../src/logic/radio.js';
+import { BLE_RADIOS, RADIOS, fakeApi, fakePlatform } from './support.js';
 
 const [radioA, radioB] = RADIOS;
 if (!radioA || !radioB) throw new Error('fakes');
@@ -70,5 +70,34 @@ describe('radio', () => {
       },
     });
     expect(await runIdentify(failing, fakePlatform(), radioB)).toEqual({ status: 'failed', error: 'no answer' });
+  });
+});
+
+describe('the Bluetooth entry', () => {
+  const [stream, packet] = BLE_RADIOS as [(typeof BLE_RADIOS)[number], (typeof BLE_RADIOS)[number]];
+
+  it('is a second entry of a radio with a ble link only', () => {
+    expect(entriesOf(BLE_RADIOS).map((e) => [e.label, e.way])).toEqual([
+      ['Made Up A', 'serial'],
+      ['Made Up B', 'usb'],
+      ['Made Up B (Bluetooth)', 'bluetooth'],
+    ]);
+    expect(entriesOf(RADIOS)).toHaveLength(2);
+    expect(new Set(entriesOf(BLE_RADIOS).map((e) => e.key)).size).toBe(3);
+  });
+
+  it('has its own link line', () => {
+    expect(linkSummary(packet, 'bluetooth')).toBe('Bluetooth LE, service made-up-service');
+    expect(linkSummary(packet, 'usb')).toBe('USB packets, interface 3');
+    expect(linkSummary(packet)).toBe('USB packets, interface 3');
+  });
+
+  it('hands the way to the Platform, by default the one of the link', async () => {
+    const platform = fakePlatform({ transport: null });
+    await runIdentify(fakeApi(), platform, stream);
+    await runIdentify(fakeApi(), platform, packet, 'bluetooth');
+    await runRead(fakeApi(), platform, packet, 'mb1', () => undefined);
+    await runRead(fakeApi(), platform, packet, 'mb1', () => undefined, 'bluetooth');
+    expect(platform.ways).toEqual(['serial', 'bluetooth', 'usb', 'bluetooth']);
   });
 });

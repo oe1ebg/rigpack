@@ -2,7 +2,7 @@
   import type { Progress } from 'rigpack-js';
   import { shortValue } from '../logic/format.js';
   import type { Platform, RigpackApi } from '../logic/platform.js';
-  import { findRadio, linkSummary, modelsOf, progressText, runIdentify, runRead } from '../logic/radio.js';
+  import { entriesOf, linkSummary, modelsOf, progressText, runIdentify, runRead } from '../logic/radio.js';
   import type { Session } from '../logic/session.js';
 
   interface Props {
@@ -22,8 +22,11 @@
       return [];
     }
   });
-  let radioId = $state('');
-  const radio = $derived(findRadio(radios, radioId) ?? radios[0]);
+  // a radio with a Bluetooth link has a second entry; the chosen entry says which way the radio is reached
+  const entries = $derived(entriesOf(radios));
+  let entryKey = $state('');
+  const entry = $derived(entries.find((e) => e.key === entryKey) ?? entries[0]);
+  const radio = $derived(entry?.radio);
   const models = $derived(modelsOf(radio));
   let modelCode = $state('');
   const model = $derived(models.find((m) => m.code === modelCode) ?? models[0]);
@@ -35,12 +38,12 @@
   let identified = $state('');
 
   async function read(): Promise<void> {
-    if (!radio || !model) return;
+    if (!radio || !entry || !model) return;
     busy = true;
     failure = '';
     message = '';
     progress = null;
-    const outcome = await runRead(api, platform, radio, model.code, (p) => (progress = p));
+    const outcome = await runRead(api, platform, radio, model.code, (p) => (progress = p), entry.way);
     busy = false;
     if (outcome.status === 'cancelled') {
       message = 'No transport was chosen; nothing was read.';
@@ -55,11 +58,11 @@
   }
 
   async function identify(): Promise<void> {
-    if (!radio) return;
+    if (!radio || !entry) return;
     busy = true;
     failure = '';
     identified = '';
-    const outcome = await runIdentify(api, platform, radio);
+    const outcome = await runIdentify(api, platform, radio, entry.way);
     busy = false;
     if (outcome.status === 'failed') failure = outcome.error;
     else if (outcome.status === 'done') identified = shortValue(outcome.result, 400);
@@ -76,8 +79,8 @@
     <div class="row wrap">
       <label>
         Radio
-        <select value={radio?.id ?? ''} onchange={(e) => ((radioId = e.currentTarget.value), (modelCode = ''))} disabled={busy}>
-          {#each radios as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
+        <select value={entry?.key ?? ''} onchange={(e) => ((entryKey = e.currentTarget.value), (modelCode = ''))} disabled={busy}>
+          {#each entries as e (e.key)}<option value={e.key}>{e.label}</option>{/each}
         </select>
       </label>
       <label>
@@ -87,7 +90,7 @@
         </select>
       </label>
     </div>
-    {#if radio}<p class="muted">{linkSummary(radio)}</p>{/if}
+    {#if entry}<p class="muted">{linkSummary(entry.radio, entry.way)}</p>{/if}
     <div class="row">
       <button type="button" class="primary" onclick={read} disabled={busy || !model}>Read from the radio…</button>
       <button type="button" onclick={identify} disabled={busy}>Identify</button>

@@ -1,15 +1,17 @@
-// The browser tier (SPEC R16, ADR 0028): headless Chromium, shims of navigator.serial and navigator.usb over the test
-// module's fake radios, and a structural granted directory handle. The package's own WebSerial and WebUSB transports run
-// unchanged; only the browser objects are shims.
+// The browser tier (SPEC R16, ADR 0028): headless Chromium, shims of navigator.serial, navigator.usb and the Web Bluetooth
+// device over the test module's fake radios, and a structural granted directory handle. The package's own WebSerial, WebUSB
+// and Web Bluetooth transports run unchanged; only the browser objects are shims.
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { radioApi } from '../../src/radio/api.js';
 import type { BackupOption, RadioModule } from '../../src/radio/api.js';
 import type { DirectoryHandleLike } from '../../src/radio/backup.js';
 import { requestPort, webSerial } from '../../src/radio/webserial.js';
+import { webBluetooth } from '../../src/radio/webbluetooth.js';
 import { webUsb } from '../../src/radio/webusb.js';
 import type { WebUsbDeviceLike } from '../../src/radio/webusb.js';
 import init, * as testModule from '../../wasm-pkg-test/rigpack_wasm.js';
+import { bluetoothPeer } from '../support/bluetooth.js';
 
 await init();
 const api = radioApi(testModule as unknown as RadioModule, { node: false });
@@ -225,6 +227,18 @@ describe('the transports run in the browser', () => {
     const result = await api.identify({ radio: radioId('packet'), transport: webUsb(shimUsb(fake)) });
     expect(result).toMatchObject({ kind: 'identify' });
     expect((fake.sent() as { path: string }[]).every((f) => f.path === 'read')).toBe(true);
+  });
+
+  it('identify over a Web Bluetooth shim of the packet fake', async () => {
+    const radio = api.radios().find((r) => r.link.kind === 'packet');
+    if (radio?.link.kind !== 'packet' || !radio.link.ble) throw new Error('no packet radio with ble');
+    const fake = testModule.FakeRadio.packet(scenario('toypacket', 'identify'));
+    const device = bluetoothPeer(radio.link.ble, fake, radio.link.usb.inBufferSize);
+    const result = await api.identify({ radio: radio.id, transport: webBluetooth(device, { mtu: 517 }) });
+    expect(result).toMatchObject({ kind: 'identify' });
+    const sent = fake.sent() as { path: string }[];
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((f) => f.path === 'read')).toBe(true);
   });
 
   it('reads into a granted directory handle: the backup and its sidecar are direct children', async () => {
