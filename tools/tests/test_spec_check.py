@@ -57,7 +57,7 @@ def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.4.0' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.28' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.4.0' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.28' in x
                for x in problems_of(tree))
 
 
@@ -584,7 +584,7 @@ def test_toyclone_without_the_0_3_6_members_still_passes(tree):
 
 def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
     doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.4.0'
+    assert doc['schema_version'] == '0.3.28'
     assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
     assert problems_of(packet_tree) == []
 
@@ -907,27 +907,27 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
 
 
-# ------------------------------------------------------------------ the declared minors and the ble section (0.4.0)
+# ------------------------------------------------------------------ the version rule and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_0_4_0_and_declares_the_0_3_line():
+def test_the_protocol_schema_is_at_0_3_28_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.4.0' and schema['x-compatible-minors'] == ['0.3']
+    assert schema['x-schema-version'] == '0.3.28'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '0.4.0'
+    assert row['version'] == '0.3.28'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.4.0'])
-def test_a_protocol_dictionary_of_a_declared_minor_passes(tree, declared):
+@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28'])
+def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
 
 
-@pytest.mark.parametrize('declared', ['0.2.0', '0.5.0'])
+@pytest.mark.parametrize('declared', ['0.2.0', '0.4.0', '0.5.0'])
 def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 0.4.0' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 0.3.28' % declared in x
                for x in problems_of(tree))
 
 
@@ -937,16 +937,15 @@ def test_the_toyclone_protocol_stays_at_0_3_26_and_passes(tree):
     assert problems_of(tree) == []
 
 
-def test_a_schema_without_the_list_keeps_the_old_rule():
-    assert sc.compatible((0, 3, 0), (0, 4, 0)) is False
-    assert sc.compatible((0, 3, 0), (0, 4, 0), sc.compatible_minors({'x-compatible-minors': ['0.3']})) is True
-    assert sc.compatible((0, 2, 0), (0, 4, 0), ((0, 3),)) is False
-    assert sc.compatible((0, 5, 0), (0, 4, 0), ((0, 3),)) is False
-    assert sc.compatible((1, 1, 0), (1, 2, 0), ((0, 3),)) is True
-    assert sc.compatible_minors({}) == ()
+def test_the_rule_after_and_before_one_point_zero():
+    for declared, kit in [((1, 0, 0), (1, 2, 5)), ((1, 2, 9), (1, 2, 5)), ((0, 1, 7), (0, 1, 0))]:
+        assert sc.compatible(declared, kit) is True
+    for declared, kit in [((1, 3, 0), (1, 2, 5)), ((2, 0, 0), (1, 2, 5)), ((0, 2, 0), (0, 1, 0)),
+                          ((1, 1, 0), (0, 1, 0)), ((0, 3, 0), (0, 4, 0))]:
+        assert sc.compatible(declared, kit) is False
 
 
-def test_a_minor_bump_of_a_schema_without_the_list_still_fails_the_documents_at_the_old_minor(tree):
+def test_a_minor_bump_of_a_schema_still_fails_the_documents_at_the_old_minor(tree):
     for name in ('version.schema.json',):
         p = tree / 'spec' / 'schema' / name
         schema = load(p)

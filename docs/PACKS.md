@@ -1612,11 +1612,11 @@ with each image's identity model first (`model-string-mismatch`), and a conversi
 the radio's identity and model string ends with `model-conversion-failed`. The set is compile-time pack data: nothing at
 run time adds a pair, and the live set keeps its strict model equality.
 
-### Bluetooth: `ble` and `events` (schema 0.4.0, capabilities P53 to P56, ADR 0037)
+### Bluetooth: `ble` and `events` (schema 0.3.28, capabilities P53 to P56, ADR 0037)
 
-Schema 0.4.0 is a new minor for the Bluetooth transport family. The protocol schema declares the older minor it still
-accepts (`x-compatible-minors: ["0.3"]`), so every 0.3.x dictionary stays valid and behaves as before; a dictionary
-below 0.4.0 that uses `ble` or `events` is refused, saying the section needs 0.4.0 or above. A dictionary may declare
+Schema 0.3.28 is an additive patch step for the Bluetooth transport family. Every 0.3.x dictionary stays valid and
+behaves as before; a dictionary below 0.3.28 that uses `ble` or `events` is refused, saying the section needs 0.3.28 or
+above. A dictionary may declare
 `ble` without `transport` or `usb`.
 
 `ble` is an optional object: `service`, `write_characteristic` and `reply_characteristic` (UUID text, the two

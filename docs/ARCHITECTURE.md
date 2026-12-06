@@ -135,7 +135,7 @@ session loop gates the vendor requests of every control with the session's gate 
 `GattTransport` (`crates/rigpack-io/src/ble.rs`, ADR 0037, not behind a feature) is a `PacketTransport` over a small
 `GattBackend` trait that a Bluetooth stack implements: one written characteristic value, and one notification or
 indication, is one packet. It checks at open that the backend offers the declared service and characteristics with
-their kinds and an MTU of at least the declared minimum (`protocol().ble()`, schema 0.4.0). A send writes the gated
+their kinds and an MTU of at least the declared minimum (`protocol().ble()`, schema 0.3.28). A send writes the gated
 frame as consecutive slices of at most the negotiated MTU minus 3 bytes, with nothing added; the pack's framer puts
 replies back together. `GattFake` is the fake peer of the tests, scripted by a packet transcript on the virtual clock.
 RFCOMM needs no code: it is a serial port, so it runs over the stream transport with the pack's length-prefixed framer.

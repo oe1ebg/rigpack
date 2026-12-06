@@ -1,4 +1,4 @@
-//! The optional `ble` object of `protocol.json` (schema 0.4.0, ADR 0037): a GATT link.
+//! The optional `ble` object of `protocol.json` (schema 0.3.28, ADR 0037): a GATT link.
 //!
 //! One written characteristic value or one notification or indication is one packet. The object names the service, the
 //! characteristic the host writes to, the characteristic that carries the replies, how each is used and the smallest
@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::error::{ProtoError, Result};
 
 /// The schema version that introduced `ble`.
-const SINCE: (u64, u64, u64) = (0, 4, 0);
+const SINCE: (u64, u64, u64) = (0, 3, 28);
 
 /// How the host writes a characteristic value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -63,7 +63,7 @@ fn spec_err(message: String) -> ProtoError {
 }
 
 /// The `ble` settings of a `protocol.json` value. A dictionary without the object yields `None`; a dictionary below
-/// 0.4.0 that has it is refused.
+/// 0.3.28 that has it is refused.
 pub(crate) fn load(v: &Value) -> Result<Option<BleSettings>> {
     let f: File = serde_json::from_value(v.clone()).map_err(|e| spec_err(e.to_string()))?;
     let Some(b) = f.ble else {
@@ -71,7 +71,7 @@ pub(crate) fn load(v: &Value) -> Result<Option<BleSettings>> {
     };
     if crate::link::version_of(v).is_some_and(|x| x < SINCE) {
         return Err(spec_err(
-            "the section ble needs a schema_version of 0.4.0 or above".to_string(),
+            "the section ble needs a schema_version of 0.3.28 or above".to_string(),
         ));
     }
     if b.write_characteristic

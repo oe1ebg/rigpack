@@ -1,4 +1,4 @@
-//! The optional `events` array of `protocol.json` (schema 0.4.0, ADR 0037): unsolicited frames.
+//! The optional `events` array of `protocol.json` (schema 0.3.28, ADR 0037): unsolicited frames.
 //!
 //! An event is a complete frame of the declared framing whose bytes at the declared offset equal the entry's bytes.
 //! The shared machine core sets such a frame aside with its id and arrival time. It is never handed to the machine as
@@ -14,7 +14,7 @@ use crate::error::{ProtoError, Result};
 use crate::plan::FramingDef;
 
 /// The schema version that introduced `events`.
-const SINCE: (u64, u64, u64) = (0, 4, 0);
+const SINCE: (u64, u64, u64) = (0, 3, 28);
 
 /// One declared event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub(crate) fn load(v: &Value) -> Result<Vec<EventDef>> {
     if crate::link::version_of(v).is_some_and(|x| x < SINCE) {
         return Err(spec_err(
             &first.id,
-            "the section events needs a schema_version of 0.4.0 or above".to_string(),
+            "the section events needs a schema_version of 0.3.28 or above".to_string(),
         ));
     }
     let framings: BTreeSet<&String> = f.framings.iter().map(|d| &d.key).collect();

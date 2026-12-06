@@ -8,8 +8,8 @@
 //!   sequences, the block plan and the live items.
 //! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0; since 0.3.1 a pack may have it
 //!   without a serial `transport`; since 0.3.3 it may declare a per-packet IN header).
-//! * [`ble_settings`]: the optional `ble` object of `protocol.json` ([`BleSettings`], schema 0.4.0, ADR 0037): a GATT link.
-//! * [`events`]: the optional `events` array (schema 0.4.0): unsolicited frames that the shared machine core sets aside.
+//! * [`ble_settings`]: the optional `ble` object of `protocol.json` ([`BleSettings`], schema 0.3.28, ADR 0037): a GATT link.
+//! * [`events`]: the optional `events` array (schema 0.3.28): unsolicited frames that the shared machine core sets aside.
 //! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code), with an optional rate change
 //!   after `ident` and a probe run that sends only the ident (schema 0.3.2).
 //! * [`growing_read`]: the growing read plan of `block_plan.read_growth` (schema 0.3.6): the total size comes from the

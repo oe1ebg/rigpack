@@ -2413,7 +2413,7 @@ def record_files():
             for k, v in record_fixtures().items()}
 
 
-# ---- the made-up Bluetooth model (schema 0.4.0, ADR 0037): conformance/toypacket/ble/<scenario>/
+# ---- the made-up Bluetooth model (schema 0.3.28, ADR 0037): conformance/toypacket/ble/<scenario>/
 # The same messages of a record read and of the file export of file 0 as above, on a GATT link and on an RFCOMM serial
 # port. 01-gatt.json is a packet transcript: one `send` event is one written value, one `recv` event is one notification
 # or indication. The negotiated MTU is 23, so a value holds at most 20 bytes (the MTU minus 3): a frame is cut into

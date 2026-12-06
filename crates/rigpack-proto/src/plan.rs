@@ -736,12 +736,12 @@ impl Protocol {
         self.usb.as_ref()
     }
 
-    /// The GATT link settings (schema 0.4.0), when the spec has a `ble` object.
+    /// The GATT link settings (schema 0.3.28), when the spec has a `ble` object.
     pub fn ble(&self) -> Option<&crate::ble_settings::BleSettings> {
         self.ble.as_ref()
     }
 
-    /// The declared unsolicited events (schema 0.4.0); empty when the spec declares none.
+    /// The declared unsolicited events (schema 0.3.28); empty when the spec declares none.
     pub fn events(&self) -> &[crate::events::EventDef] {
         &self.events
     }
