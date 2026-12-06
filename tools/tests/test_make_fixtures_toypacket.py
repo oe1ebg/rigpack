@@ -27,7 +27,7 @@ def test_every_file_is_under_conformance_toypacket(files):
                                                       'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
-                                                      'toypacket/ui_e2e/', 'toypacket/schema/'))
+                                                      'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/'))
                          for p in files)
 
 
@@ -1196,3 +1196,43 @@ def test_the_interrupted_identify_is_generated_listed_and_byte_identical(files):
     manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
     assert tp.sha(files[name]) == manifest[name]['sha256']
     assert tp.identify_files() == tp.identify_files() and files[name] == tp.identify_files()[name]
+
+
+# ---- the made-up Bluetooth model (schema 0.4.0, ADR 0037)
+
+def test_the_ble_transcripts_cut_every_message_at_the_mtu_minus_3_and_hold_events_between_messages(files):
+    names = ['record_1_0', 'files_export_0']
+    slice_len = tp.BLE_MTU - 3
+    declared = {e['id']: e for e in json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
+                                                .read_text(encoding='utf-8'))['events']}
+    assert set(declared) == set(tp.BLE_EVENTS)
+    for name in names:
+        gatt = json.loads(files['toypacket/ble/%s/01-gatt.json' % name])
+        stream = json.loads(files['toypacket/ble/%s/01-stream.json' % name])
+        assert gatt['kind'] == 'packet' and stream['kind'] == 'stream'
+        assert all(len(bytes.fromhex(e.get('send') or e['recv'])) <= slice_len for e in gatt['events'])
+        # the packets joined per direction are the stream's messages
+        def joined(doc, key):
+            return b''.join(bytes.fromhex(e[key]) for e in doc['events'] if key in e)
+        assert joined(gatt, 'send') == joined(stream, 'send') and joined(gatt, 'recv') == joined(stream, 'recv')
+        assert len([e for e in gatt['events'] if 'recv' in e]) > len([e for e in stream['events'] if 'recv' in e])
+        times = [e['at'] for e in gatt['events'] if 'recv' in e]
+        assert times == sorted(times) and len(set(times)) == len(times)
+        # every event is a frame of the declared kind: the command word at offset 3
+        listed = gatt['driver']['events']
+        assert len(listed) == 2 and {e['id'] for e in listed} == set(declared)
+        for e in listed:
+            frame = bytes.fromhex(e['frame'])
+            want = bytes.fromhex(declared[e['id']]['bytes'])
+            assert frame[3:3 + len(want)] == want and frame in joined(stream, 'recv')
+    assert any(len(bytes.fromhex(e['send'])) > slice_len for e in
+               json.loads(files['toypacket/ble/files_export_0/01-stream.json'])['events'] if 'send' in e)
+    gatt = json.loads(files['toypacket/ble/files_export_0/01-gatt.json'])
+    assert sum(1 for e in gatt['events'] if 'send' in e) > sum(
+        1 for e in json.loads(files['toypacket/ble/files_export_0/01-stream.json'])['events'] if 'send' in e)
+
+
+def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
+    doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    assert doc['schema_version'] == '0.4.0'
+    assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'

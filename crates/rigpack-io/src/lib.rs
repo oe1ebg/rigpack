@@ -35,6 +35,7 @@
 #![cfg_attr(not(feature = "serial"), allow(dead_code))]
 
 pub mod backup_dir;
+pub mod ble;
 pub mod capture;
 pub mod capture_import;
 pub mod device_info;
@@ -56,6 +57,10 @@ pub mod transport;
 pub mod usb;
 pub mod wire_log;
 
+pub use ble::{
+    declared_layout, GattBackend, GattCharacteristic, GattFake, GattProperty, GattService,
+    GattTransport, GattValue,
+};
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
     pack_gate, refuse_file_change, run_session, save_backup, Clock, Driver, DriverOptions,

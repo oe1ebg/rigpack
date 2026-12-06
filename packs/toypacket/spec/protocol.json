@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.27",
+ "schema_version": "0.4.0",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -2139,6 +2139,30 @@
    "source": [
     "capture"
    ]
+  }
+ ],
+ "ble": {
+  "service": "7a1b0000-0000-4000-8000-00000000a001",
+  "write_characteristic": "7a1b0001-0000-4000-8000-00000000a001",
+  "reply_characteristic": "7a1b0002-0000-4000-8000-00000000a001",
+  "write_kind": "without_response",
+  "reply_kind": "notify",
+  "min_mtu": 23
+ },
+ "events": [
+  {
+   "id": "link_alert",
+   "framing": "packet_answer",
+   "offset": 3,
+   "bytes": "7f01",
+   "doc": "Made up. An unsolicited alert frame of the toy packet device: the packet envelope with the command word 7f01 and one level byte. It can arrive at any time between messages."
+  },
+  {
+   "id": "level_note",
+   "framing": "packet_answer",
+   "offset": 3,
+   "bytes": "7f02",
+   "doc": "Made up. An unsolicited level note: the packet envelope with the command word 7f02 and one level byte."
   }
  ]
 }

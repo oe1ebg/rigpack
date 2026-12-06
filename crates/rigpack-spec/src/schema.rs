@@ -2,7 +2,9 @@
 //!
 //! Every schema carries `x-schema-version`. A dictionary names the version it follows in `schema_version`
 //! ([`check_schema_version`]). Before 1.0 a dictionary must follow the kit's minor version exactly; after 1.0 the
-//! same major version and a minor version not above the kit's.
+//! same major version and a minor version not above the kit's. A schema may list earlier minor lines it stays
+//! compatible with in `x-compatible-minors` (for example `["0.3"]`): before 1.0 a dictionary then also follows it
+//! with one of those minors. A schema without the list keeps the rule exactly.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -241,12 +243,32 @@ fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// The version rule of the module docs, on parsed versions: `declared` and the kit's `schema`.
-fn compatible(declared: (u64, u64, u64), kit: (u64, u64, u64)) -> bool {
+fn compatible(declared: (u64, u64, u64), kit: (u64, u64, u64), also: &[(u64, u64)]) -> bool {
     if kit.0 == 0 {
-        declared.0 == 0 && declared.1 == kit.1
+        declared.0 == 0 && (declared.1 == kit.1 || also.contains(&(0, declared.1)))
     } else {
         declared.0 == kit.0 && declared.1 <= kit.1
     }
+}
+
+/// The earlier minor lines (`x-compatible-minors`, `"major.minor"` texts) that a kit schema stays compatible with.
+fn compatible_minors(schema_name: &str) -> Result<Vec<(u64, u64)>> {
+    let Some(list) = schema(schema_name)?.get("x-compatible-minors") else {
+        return Ok(Vec::new());
+    };
+    let bad = || Error::Spec(format!("{schema_name}: bad x-compatible-minors"));
+    list.as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|m| {
+            let (a, b) = m
+                .as_str()
+                .ok_or_else(bad)?
+                .split_once('.')
+                .ok_or_else(bad)?;
+            Ok((a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?))
+        })
+        .collect()
 }
 
 /// Does a dictionary that says `declared` follow the kit schema `schema_name`? See the module docs for the rule.
@@ -257,7 +279,8 @@ pub fn check_schema_version(declared: &str, schema_name: &str, what: &str) -> Re
         .ok_or_else(|| bad(format!("schema_version {declared:?} is not x.y.z")))?;
     let k = parse_semver(kit)
         .ok_or_else(|| Error::Spec(format!("{schema_name}: bad x-schema-version {kit:?}")))?;
-    if compatible(d, k) {
+    let also = compatible_minors(schema_name)?;
+    if compatible(d, k, &also) {
         Ok(())
     } else {
         Err(bad(format!(
@@ -762,12 +785,52 @@ mod tests {
 
     #[test]
     fn the_rule_after_one_point_zero() {
-        assert!(compatible((1, 0, 0), (1, 2, 5)));
-        assert!(compatible((1, 2, 9), (1, 2, 5)));
-        assert!(!compatible((1, 3, 0), (1, 2, 5)));
-        assert!(!compatible((2, 0, 0), (1, 2, 5)));
-        assert!(compatible((0, 1, 7), (0, 1, 0)));
-        assert!(!compatible((0, 2, 0), (0, 1, 0)));
-        assert!(!compatible((1, 1, 0), (0, 1, 0)));
+        assert!(compatible((1, 0, 0), (1, 2, 5), &[]));
+        assert!(compatible((1, 2, 9), (1, 2, 5), &[]));
+        assert!(!compatible((1, 3, 0), (1, 2, 5), &[]));
+        assert!(!compatible((2, 0, 0), (1, 2, 5), &[]));
+        assert!(compatible((0, 1, 7), (0, 1, 0), &[]));
+        assert!(!compatible((0, 2, 0), (0, 1, 0), &[]));
+        assert!(!compatible((1, 1, 0), (0, 1, 0), &[]));
+    }
+
+    #[test]
+    fn a_declared_minor_is_accepted_and_nothing_else_changes() {
+        // the rule with a list of earlier minors (before 1.0 only)
+        assert!(compatible((0, 3, 9), (0, 4, 0), &[(0, 3)]));
+        assert!(compatible((0, 4, 0), (0, 4, 0), &[(0, 3)]));
+        assert!(!compatible((0, 2, 0), (0, 4, 0), &[(0, 3)]));
+        assert!(!compatible((0, 5, 0), (0, 4, 0), &[(0, 3)]));
+        assert!(!compatible((0, 3, 0), (0, 4, 0), &[]));
+        assert!(!compatible((1, 3, 0), (0, 4, 0), &[(0, 3)]));
+        assert!(compatible((1, 0, 0), (1, 2, 0), &[(0, 3)]));
+    }
+
+    #[test]
+    fn the_protocol_schema_at_0_4_0_declares_0_3_and_names_itself_in_a_refusal() {
+        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.4.0");
+        assert_eq!(
+            compatible_minors("protocol.schema.json").unwrap(),
+            vec![(0, 3)]
+        );
+        for v in ["0.3.0", "0.3.26", "0.3.27", "0.4.0"] {
+            check_schema_version(v, "protocol.schema.json", "protocol.json").unwrap();
+        }
+        for v in ["0.2.0", "0.5.0"] {
+            let e = check_schema_version(v, "protocol.schema.json", "protocol.json")
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("protocol.schema.json 0.4.0") && e.contains(v),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_schema_without_the_list_keeps_the_exact_minor_rule() {
+        assert!(compatible_minors("fields.schema.json").unwrap().is_empty());
+        assert!(check_schema_version("0.1.0", "version.schema.json", "v").is_ok());
+        assert!(check_schema_version("0.0.9", "version.schema.json", "v").is_err());
     }
 }
