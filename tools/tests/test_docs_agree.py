@@ -64,7 +64,8 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  '(F30-F38, P38-P52) covered, so no capability row stays planned; '
                  'capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered; '
                  'ADR 0035 (in-use records in byte accounting) accepted; '
-                 'ADR 0036 (the JS packages as git dependencies of a product) accepted')
+                 'ADR 0036 (the JS packages as git dependencies of a product) accepted; '
+                 'ADR 0037 (the Bluetooth transport) accepted')
 NEXT_CLAIM = ('next: the milestone check after ADR 0033, the schema review before 1.0, the 1.0 schema freeze, '
               'the switchovers in jayt (owner), and 1.0')
 PLANNED_COUNT = 0

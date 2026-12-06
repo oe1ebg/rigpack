@@ -41,4 +41,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0034](0034-public-repository.md) | Public repository | accepted (owner, 2026-11-29) | 2026-11-29 |
 | [0035](0035-in-use-records-in-byte-accounting.md) | In-use records in byte accounting | accepted (owner, 2026-12-05) | 2026-12-01 |
 | [0036](0036-js-packages-as-git-dependencies.md) | The JS packages as git dependencies of a product | accepted (owner, 2026-12-05) | 2026-12-05 |
-| [0037](0037-bluetooth-transport.md) | Bluetooth transport: a GATT adapter on the packet transport | proposed | 2026-12-06 |
+| [0037](0037-bluetooth-transport.md) | Bluetooth transport: a GATT adapter on the packet transport | accepted | 2026-12-06 |
