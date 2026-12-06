@@ -61,3 +61,6 @@ packages/rigpack-js/kit/
 # --- Playwright output of packages/rigpack-ui (end-to-end test) ---
 packages/rigpack-ui/test-results/
 packages/rigpack-ui/playwright-report/
+
+# --- vitest output (browser mode attachments and failure screenshots), at any depth ---
+.vitest/

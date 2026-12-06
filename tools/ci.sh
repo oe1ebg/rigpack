@@ -33,6 +33,10 @@ else skip "RIGPACK_DENY_LIST not set (CI secret, or the .local brief)"; fi
 step "no radio data"
 uv run tools/check_no_radio_data.py --tracked
 
+# never skipped: no committed test output, no tracked path over 150 characters (a Windows cargo git checkout)
+step "tracked paths"
+uv run tools/check_tracked_paths.py --tracked
+
 # the pinned secret scanner over the tracked tree (docs/DEVELOPMENT.md "Secret scan"); optional like the other dev tools
 step "secret scan"
 if command -v betterleaks >/dev/null; then uv run tools/check_secrets.py --tree

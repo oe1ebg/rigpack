@@ -23,7 +23,7 @@ STUB = """#!/usr/bin/env bash
 echo "uv $*" >> "$STUB_LOG"
 [ "$1" = run ] && shift
 case "$1" in
-  tools/check_deny_list.py|tools/check_no_radio_data.py|tools/check_secrets.py) exec "$STUB_PYTHON" $* ;;
+  tools/check_deny_list.py|tools/check_no_radio_data.py|tools/check_tracked_paths.py|tools/check_secrets.py) exec "$STUB_PYTHON" $* ;;
 esac
 echo "stub uv: stops the run at $*" >&2
 exit 97
@@ -41,7 +41,7 @@ def _git(cwd, *args):
 def _repo(tmp_path):
     (tmp_path / "tools").mkdir()
     shutil.copy(TOOLS / "ci.sh", tmp_path / "tools" / "ci.sh")
-    for name in ("check_no_radio_data.py", "check_deny_list.py", "check_secrets.py"):
+    for name in ("check_no_radio_data.py", "check_tracked_paths.py", "check_deny_list.py", "check_secrets.py"):
         shutil.copy(TOOLS / name, tmp_path / "tools" / name)
     (tmp_path / "README.md").write_text("ordinary text\n", encoding="utf-8")
     (tmp_path / ".betterleaks.toml").write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
@@ -128,7 +128,7 @@ def test_a_set_deny_list_runs_the_check(repo):
 def test_the_first_steps_come_in_order_before_every_other_step(repo):
     done, _ = _run(repo, RIGPACK_DENY_LIST="zzqx-never-present")
     out = done.stdout
-    assert out.index("== deny list") < out.index("== no radio data") < out.index("== action pins")
+    assert out.index("== deny list") < out.index("== no radio data") < out.index("== tracked paths") < out.index("== action pins")
     assert done.returncode == 97  # the stub stopped the run at the action pins
 
 
@@ -159,3 +159,24 @@ def test_a_finding_of_the_secret_scan_fails_the_run(repo):
     done, _ = _run(repo, FAKE_RC="1", FAKE_REPORT='[{"RuleID": "r1", "File": "README.md", "StartLine": 1}]')
     assert done.returncode == 1 and "r1 README.md:1" in done.stdout
     assert "== action pins" not in done.stdout
+
+
+def test_a_tracked_test_output_path_fails_the_tracked_paths_step(repo):
+    for name in ("pkg/.vitest/attachments/a.png", "d/" + "n" * 149):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x\n", encoding="utf-8")
+        _git(repo, "add", name)
+        done, calls = _run(repo)
+        assert done.returncode == 1
+        assert "== tracked paths" in done.stdout and "tracked paths: 1 refused" in done.stdout
+        assert "== action pins" not in done.stdout
+        assert not any("check_action_pins" in c for c in calls)
+        _git(repo, "rm", "-q", "--cached", name)
+
+
+def test_the_tracked_paths_step_runs_without_optional_tools_and_goes_on(repo):
+    done, _ = _run(repo)
+    out = done.stdout
+    assert "tracked paths: 0 refused" in out and "skipped: RIGPACK_DENY_LIST not set" in out
+    assert out.index("== no radio data") < out.index("== tracked paths") < out.index("== secret scan")
+    assert "== action pins" in out

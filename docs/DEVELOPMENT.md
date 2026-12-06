@@ -49,6 +49,19 @@ string) and skips with a note on a developer machine. A factory run always expor
 check. The next step, `tools/check_no_radio_data.py --tracked`, is never skipped: a clone without the pre-commit hooks is
 still checked for radio images, captures and vendor files.
 
+## Tracked paths
+
+`tools/check_tracked_paths.py` refuses committed test output and long paths. Test output is any path with a folder named
+`.vitest`, `test-results`, `playwright-report` or `coverage`, or below a `.pytest_cache` folder. A file whose name only
+contains the word (such as `tools/coverage_floors.json`) is fine. A tracked path may not exceed 150 characters, counted on
+the repository-relative path with forward slashes (`MAX_PATH_LENGTH` in the tool). The reason: a product that pins the kit
+as a cargo git dependency gets the whole tree checked out, and on Windows without long-path support the checkout prefix
+plus a kit path must stay below 260 characters.
+
+The tool has the three modes of the radio-data tool: `--tracked` (every tracked file), `--staged` (the git index, for a
+pre-commit hook) and explicit paths (git is not consulted). It prints one line per refused path and a count, and exits
+non-zero on a refusal. `tools/ci.sh` runs it with `--tracked` right after the radio-data step; the step is never skipped.
+
 ## Secret scan
 
 `tools/check_secrets.py` runs the pinned betterleaks scanner. Install it with `just dev-tools`: the installer downloads the
