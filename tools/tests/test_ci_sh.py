@@ -163,9 +163,17 @@ def test_a_finding_of_the_secret_scan_fails_the_run(repo):
 
 def test_a_tracked_test_output_path_fails_the_tracked_paths_step(repo):
     for name in ("pkg/.vitest/attachments/a.png", "d/" + "n" * 149):
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text("x\n", encoding="utf-8")
-        _git(repo, "add", name)
+        if len(name) >= 150:
+            # a path this long may exceed the path limit of a runner: stage it in the index only
+            blob = subprocess.run(
+                [GIT, "hash-object", "-w", "--stdin"], cwd=repo, check=True, capture_output=True, input=b"x\n"
+            ).stdout.decode("ascii").strip()
+            _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+            assert not (repo / name).exists()
+        else:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text("x\n", encoding="utf-8")
+            _git(repo, "add", name)
         done, calls = _run(repo)
         assert done.returncode == 1
         assert "== tracked paths" in done.stdout and "tracked paths: 1 refused" in done.stdout
