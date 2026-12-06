@@ -61,7 +61,7 @@ def test_status_lives_in_the_spec_verdict_only():
 VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36 and P37 covered; '
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
-                 'planned for 1.0 by ADR 0033')
+                 'planned for 1.0 by ADR 0033; capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered')
 PLANNED_COUNT = 0
 
 

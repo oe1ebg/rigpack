@@ -1,0 +1,448 @@
+//! [`GattTransport`]: a GATT link as a packet transport (SPEC R10, ADR 0037).
+//!
+//! One written characteristic value, and one notification or indication, is one packet.
+//!
+//! * At open the transport checks that the backend offers the pack's declared service and both characteristics with the
+//!   declared write and reply kinds, and that the negotiated MTU is at least the declared minimum. A refusal comes
+//!   before any write and names what is missing or gives both MTU numbers.
+//! * A send writes the gated frame as consecutive slices of at most the negotiated MTU minus 3 bytes, in order. Nothing
+//!   is added or removed, so the slices joined are the frame. The pack's framer puts incoming messages back together;
+//!   events never interleave inside one message.
+//! * A receive returns one notification or indication per call. A purge discards the queued values. A timeout control
+//!   is kept; a line, modem or reset control is refused as unsupported and the error names it.
+//!
+//! No public item sends raw bytes. The backend's write takes only a [`GattValue`], which only the transport builds, from
+//! a [`GatedFrame`] it received:
+//!
+//! ```compile_fail
+//! use rigpack_io::{GattFake, GattTransport, PacketTransport};
+//! fn raw(t: &mut GattTransport<GattFake>) {
+//!     let _ = t.send(vec![0x01u8]);
+//! }
+//! ```
+//!
+//! ```compile_fail,E0451
+//! use rigpack_io::GattValue;
+//! fn forge() -> GattValue {
+//!     GattValue { bytes: vec![1] }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use rigpack_io::GattBackend;
+//! fn raw(b: &mut impl GattBackend) {
+//!     let _ = b.write(vec![0x01u8]);
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use rigpack_io::GattBackend;
+//! fn raw(b: &mut impl GattBackend) {
+//!     let _ = b.write(&[0x01u8][..]);
+//! }
+//! ```
+
+use rigpack_proto::{BleReplyKind, BleSettings, BleWriteKind, GatePath, GatedFrame, Millis};
+
+use crate::error::{IoError, Result};
+use crate::hex;
+use crate::transcript::{Event, Kind, Transcript};
+use crate::transport::{Control, PacketTransport};
+use crate::SentFrame;
+
+/// What a characteristic can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GattProperty {
+    /// Write, confirmed by the peer.
+    WriteWithResponse,
+    /// Write, not confirmed.
+    WriteWithoutResponse,
+    /// Notifications.
+    Notify,
+    /// Indications.
+    Indicate,
+}
+
+/// A characteristic a backend offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GattCharacteristic {
+    /// The UUID text.
+    pub uuid: String,
+    /// What it can do.
+    pub properties: Vec<GattProperty>,
+}
+
+/// A service a backend offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GattService {
+    /// The UUID text.
+    pub uuid: String,
+    /// Its characteristics.
+    pub characteristics: Vec<GattCharacteristic>,
+}
+
+/// The layout that exactly offers what `ble` declares: a test peer's default.
+pub fn declared_layout(ble: &BleSettings) -> Vec<GattService> {
+    let write = match ble.write_kind {
+        BleWriteKind::WithResponse => GattProperty::WriteWithResponse,
+        BleWriteKind::WithoutResponse => GattProperty::WriteWithoutResponse,
+    };
+    let reply = match ble.reply_kind {
+        BleReplyKind::Notify => GattProperty::Notify,
+        BleReplyKind::Indicate => GattProperty::Indicate,
+    };
+    vec![GattService {
+        uuid: ble.service.clone(),
+        characteristics: vec![
+            GattCharacteristic {
+                uuid: ble.write_characteristic.clone(),
+                properties: vec![write],
+            },
+            GattCharacteristic {
+                uuid: ble.reply_characteristic.clone(),
+                properties: vec![reply],
+            },
+        ],
+    }]
+}
+
+/// One value to write to a characteristic: a slice of a frame that the gate admitted. It has no public constructor;
+/// only [`GattTransport`] builds one, from the [`GatedFrame`] it received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GattValue {
+    bytes: Vec<u8>,
+    characteristic: String,
+    kind: BleWriteKind,
+    path: GatePath,
+    entry: String,
+}
+
+impl GattValue {
+    /// The bytes of the slice.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The UUID of the characteristic to write.
+    pub fn characteristic(&self) -> &str {
+        &self.characteristic
+    }
+
+    /// How to write it.
+    pub fn kind(&self) -> BleWriteKind {
+        self.kind
+    }
+
+    /// The path the gate admitted the frame on.
+    pub fn path(&self) -> GatePath {
+        self.path
+    }
+
+    /// The entry that admitted the frame.
+    pub fn entry(&self) -> &str {
+        &self.entry
+    }
+}
+
+/// What a GATT transport needs from a Bluetooth stack. Time is in milliseconds on the backend's own clock.
+pub trait GattBackend {
+    /// The services the connected peer offers.
+    fn services(&self) -> Vec<GattService>;
+    /// The negotiated MTU.
+    fn mtu(&self) -> u16;
+    /// Write one value. Takes only a [`GattValue`] that the transport built from a gated frame.
+    fn write(&mut self, value: GattValue) -> Result<()>;
+    /// The next notification or indication value, waiting at most `timeout` milliseconds. Fails with `Timeout` when
+    /// none arrives and with `Disconnected` when the link is gone.
+    fn recv(&mut self, timeout: Millis) -> Result<Vec<u8>>;
+    /// The backend's clock now.
+    fn now(&self) -> Millis;
+    /// Discard the values that were received and not handed on.
+    fn purge(&mut self) -> Result<()>;
+}
+
+fn has(services: &[GattService], service: &str, ch: &str, want: GattProperty) -> Option<bool> {
+    let s = services
+        .iter()
+        .find(|s| s.uuid.eq_ignore_ascii_case(service))?;
+    let c = s
+        .characteristics
+        .iter()
+        .find(|c| c.uuid.eq_ignore_ascii_case(ch))?;
+    Some(c.properties.contains(&want))
+}
+
+/// A GATT link as a [`PacketTransport`] over a [`GattBackend`].
+pub struct GattTransport<B: GattBackend> {
+    backend: B,
+    ble: BleSettings,
+    slice: usize,
+    read_timeout: Option<Millis>,
+}
+
+impl<B: GattBackend> GattTransport<B> {
+    /// Open the link over `backend` for the pack's `ble` settings. Refuses, before any write, a backend that lacks the
+    /// declared service or a characteristic, offers another kind, or negotiated an MTU below the declared minimum.
+    pub fn open(backend: B, ble: &BleSettings) -> Result<GattTransport<B>> {
+        let services = backend.services();
+        let refuse = |what: String| Err(IoError::Unsupported(format!("gatt-layout: {what}")));
+        if !services
+            .iter()
+            .any(|s| s.uuid.eq_ignore_ascii_case(&ble.service))
+        {
+            return refuse(format!("the service {} is not offered", ble.service));
+        }
+        let write = match ble.write_kind {
+            BleWriteKind::WithResponse => GattProperty::WriteWithResponse,
+            BleWriteKind::WithoutResponse => GattProperty::WriteWithoutResponse,
+        };
+        let reply = match ble.reply_kind {
+            BleReplyKind::Notify => GattProperty::Notify,
+            BleReplyKind::Indicate => GattProperty::Indicate,
+        };
+        for (uuid, want) in [
+            (&ble.write_characteristic, write),
+            (&ble.reply_characteristic, reply),
+        ] {
+            match has(&services, &ble.service, uuid, want) {
+                None => return refuse(format!("the characteristic {uuid} is not offered")),
+                Some(false) => {
+                    return refuse(format!("the characteristic {uuid} does not offer {want:?}"))
+                }
+                Some(true) => {}
+            }
+        }
+        let mtu = backend.mtu();
+        if mtu < ble.min_mtu {
+            return Err(IoError::Unsupported(format!(
+                "gatt-mtu: the negotiated MTU {mtu} is below the declared minimum {}",
+                ble.min_mtu
+            )));
+        }
+        Ok(GattTransport {
+            backend,
+            ble: ble.clone(),
+            slice: usize::from(mtu) - 3,
+            read_timeout: None,
+        })
+    }
+
+    /// The largest value a send writes: the negotiated MTU minus 3.
+    pub fn slice_len(&self) -> usize {
+        self.slice
+    }
+
+    /// The read timeout last set with `Control::Timeout`.
+    pub fn read_timeout(&self) -> Option<Millis> {
+        self.read_timeout
+    }
+
+    /// The backend.
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    /// The backend, handed back.
+    pub fn into_inner(self) -> B {
+        self.backend
+    }
+}
+
+impl<B: GattBackend> PacketTransport for GattTransport<B> {
+    fn send(&mut self, frame: GatedFrame) -> Result<()> {
+        for part in frame.bytes().chunks(self.slice) {
+            self.backend.write(GattValue {
+                bytes: part.to_vec(),
+                characteristic: self.ble.write_characteristic.clone(),
+                kind: self.ble.write_kind,
+                path: frame.path(),
+                entry: frame.entry().to_string(),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
+        let mut value = self.backend.recv(timeout)?;
+        value.truncate(max_len);
+        Ok(value)
+    }
+
+    fn now(&self) -> Millis {
+        self.backend.now()
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        match control {
+            Control::Timeout(ms) => {
+                self.read_timeout = Some(ms);
+                Ok(())
+            }
+            Control::Purge => self.backend.purge(),
+            other => Err(IoError::Unsupported(format!(
+                "{} control on a GATT link",
+                other.name()
+            ))),
+        }
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        Err(IoError::Unsupported(format!(
+            "{} control on a GATT link",
+            Control::Reset.name()
+        )))
+    }
+}
+
+/// A fake GATT peer for tests, scripted by a packet-kind transcript: each `send` event is one written value, each
+/// `recv` event one notification at its time. It runs on a virtual clock that moves only inside the fake, and it offers
+/// the layout and the MTU it is configured with.
+pub struct GattFake {
+    events: Vec<Event>,
+    pos: usize,
+    sends: usize,
+    now: Millis,
+    disconnected: bool,
+    written: Vec<SentFrame>,
+    services: Vec<GattService>,
+    mtu: u16,
+}
+
+impl GattFake {
+    /// A peer that plays `transcript`, offers `services` and negotiated `mtu`.
+    pub fn new(transcript: &Transcript, services: Vec<GattService>, mtu: u16) -> Result<GattFake> {
+        if transcript.kind != Kind::Packet {
+            return Err(IoError::transcript(
+                0,
+                "a GATT fake needs a packet transcript",
+            ));
+        }
+        Ok(GattFake {
+            events: transcript.restored_fixed().events,
+            pos: 0,
+            sends: 0,
+            now: 0,
+            disconnected: false,
+            written: Vec::new(),
+            services,
+            mtu,
+        })
+    }
+
+    /// A peer that offers exactly what `ble` declares, at `mtu`.
+    pub fn for_settings(transcript: &Transcript, ble: &BleSettings, mtu: u16) -> Result<GattFake> {
+        GattFake::new(transcript, declared_layout(ble), mtu)
+    }
+
+    /// The values written so far, with the gate's verdict of their frame.
+    pub fn written(&self) -> &[SentFrame] {
+        &self.written
+    }
+
+    /// How many `send` events of the script have not been consumed yet.
+    pub fn unconsumed_sends(&self) -> usize {
+        self.events[self.pos..]
+            .iter()
+            .filter(|e| matches!(e, Event::Send(_)))
+            .count()
+    }
+
+    /// True after a disconnect.
+    pub fn is_disconnected(&self) -> bool {
+        self.disconnected
+    }
+}
+
+impl GattBackend for GattFake {
+    fn services(&self) -> Vec<GattService> {
+        self.services.clone()
+    }
+
+    fn mtu(&self) -> u16 {
+        self.mtu
+    }
+
+    fn write(&mut self, value: GattValue) -> Result<()> {
+        if self.disconnected {
+            return Err(IoError::Disconnected);
+        }
+        while matches!(
+            self.events.get(self.pos),
+            Some(Event::Tick(_) | Event::Control(_))
+        ) {
+            self.pos += 1;
+        }
+        let expected = match self.events.get(self.pos) {
+            Some(Event::Disconnect) => {
+                self.disconnected = true;
+                return Err(IoError::Disconnected);
+            }
+            Some(Event::Send(b)) => Some(b.as_slice()),
+            _ => None,
+        };
+        if expected != Some(value.bytes()) {
+            return Err(IoError::UnexpectedFrame {
+                index: self.pos,
+                expected: expected.map(hex::encode).unwrap_or_default(),
+                got: hex::encode(value.bytes()),
+            });
+        }
+        self.pos += 1;
+        self.sends += 1;
+        self.written.push(SentFrame {
+            bytes: value.bytes,
+            path: value.path,
+            entry: value.entry,
+        });
+        Ok(())
+    }
+
+    fn recv(&mut self, timeout: Millis) -> Result<Vec<u8>> {
+        if self.disconnected {
+            return Err(IoError::Disconnected);
+        }
+        let deadline = self.now.saturating_add(timeout);
+        loop {
+            match self.events.get(self.pos) {
+                Some(Event::Control(_)) => self.pos += 1,
+                Some(Event::Disconnect) => {
+                    self.disconnected = true;
+                    return Err(IoError::Disconnected);
+                }
+                Some(Event::Recv { at, bytes }) if *at <= deadline => {
+                    let (at, bytes) = (*at, bytes.clone());
+                    self.pos += 1;
+                    self.now = self.now.max(at);
+                    return Ok(bytes);
+                }
+                Some(Event::Tick(t)) if *t <= deadline => {
+                    self.pos += 1;
+                    self.now = self.now.max(deadline);
+                    return Err(IoError::Timeout);
+                }
+                _ => {
+                    self.now = self.now.max(deadline);
+                    return Err(IoError::Timeout);
+                }
+            }
+        }
+    }
+
+    fn now(&self) -> Millis {
+        self.now
+    }
+
+    fn purge(&mut self) -> Result<()> {
+        if self.disconnected {
+            return Err(IoError::Disconnected);
+        }
+        loop {
+            match self.events.get(self.pos) {
+                Some(Event::Control(_)) => self.pos += 1,
+                Some(Event::Recv { at, .. }) if *at <= self.now => self.pos += 1,
+                _ => break,
+            }
+        }
+        Ok(())
+    }
+}

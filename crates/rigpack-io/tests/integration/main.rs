@@ -22,6 +22,7 @@
 
 #![cfg(feature = "integration")]
 
+mod ble;
 mod capture_import;
 mod capture_pcapng;
 mod compat;

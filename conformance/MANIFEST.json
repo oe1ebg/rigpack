@@ -1458,8 +1458,8 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "5da0a5f008e11260231caca150b911e37652352f4dffd5c6b9bceefb29f05fd6",
-   "size": 1871
+   "sha256": "a3c501ae47c51ac11d65db08c1a546b0015e5cf51f1a670dcc819e90d573c8f9",
+   "size": 1870
   },
   "toyclone/normalisation/step_above.json": {
    "sha256": "3074a171d72b1ee2a5fabed9a13bda379bc3463436f4c0cd1fc5f994099b0408",
@@ -2100,6 +2100,22 @@
   "toypacket/api_edits/setting_range.tpimg": {
    "sha256": "7d29e95b150e50cc1e5155e291c4b648b568b73ea73261df91e2a99fa1694da6",
    "size": 310
+  },
+  "toypacket/ble/files_export_0/01-gatt.json": {
+   "sha256": "fdc9a22ab0e7f79975a49d7c87645596d367dc518daf73a42facfe4d5f6cda73",
+   "size": 2201
+  },
+  "toypacket/ble/files_export_0/01-stream.json": {
+   "sha256": "00abf16981139471e4e71bd77a9c86e014d7cc88531fe7424e10c09e43df99bb",
+   "size": 1919
+  },
+  "toypacket/ble/record_1_0/01-gatt.json": {
+   "sha256": "358c5423737e20335a73db80903f4c3adce15d597eb87a9e797fa30f7cc70279",
+   "size": 886
+  },
+  "toypacket/ble/record_1_0/01-stream.json": {
+   "sha256": "a878a4e5a3a07d22cabf016597bac67f3eef0390acae2baef1ae4b07986247bd",
+   "size": 843
   },
   "toypacket/check/bad_checksum.findings.json": {
    "sha256": "7850c9ef77eb6a17f1fafb02ff533045bf78b55bfe928ad0e49875d110dfa4e8",
@@ -3198,8 +3214,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "7b632393fe3e5a66ac529ec820da58fc5af8846a211e78c226ea79255885535c",
-   "size": 21914
+   "sha256": "bdd518ab9f6ad8fc6fb45dfc4c27e13eefc3576c56c23dae6c569349344c8090",
+   "size": 22410
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -3214,8 +3230,8 @@
    "size": 1374
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "03959527907e8463cfaff907cb4710aff7445fda65fe2bed1471d28087ee2357",
-   "size": 1874
+   "sha256": "180079bab3532c299e4533a3b80cff7ad836fa4b2c29e060919b1dba944ab074",
+   "size": 1873
   },
   "toypacket/operator_value/radio_id_edit.tpimg": {
    "sha256": "586e3d045fe111b93edf9d40b0895c9c4fa4a214db5bf9845df4d6e6c97ca442",

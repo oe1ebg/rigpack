@@ -1,0 +1,98 @@
+{
+ "description": "The export of file 0 over Bluetooth: the select request is written as two values. An event arrives before the count answer and one before the close answer. RFCOMM: the same messages as a byte stream.",
+ "driver": {
+  "bytes": "toypacket/files/entry_0.bin",
+  "events": [
+   {
+    "frame": "a500037f01072f",
+    "id": "link_alert"
+   },
+   {
+    "frame": "a500037f02143d",
+    "id": "level_note"
+   }
+  ],
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "index": 0,
+  "link": "rfcomm",
+  "mtu": 23,
+  "path": "read",
+  "scenario": "files_export_0",
+  "session": "files"
+ },
+ "events": [
+  {
+   "send": "a5000855017a5200000000cf"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d5017a00f9"
+  },
+  {
+   "send": "a5000855027a00000000007e"
+  },
+  {
+   "at": 10,
+   "recv": "a500037f01072f"
+  },
+  {
+   "at": 15,
+   "recv": "a50005d5027a0003fe"
+  },
+  {
+   "send": "a5000855037a00000000007f"
+  },
+  {
+   "at": 20,
+   "recv": "a50013d5037a00000064616c7068612e6461742020203b"
+  },
+  {
+   "send": "a5001155047a0000000009616c7068612e646174ff"
+  },
+  {
+   "at": 25,
+   "recv": "a50006d5047a00006462"
+  },
+  {
+   "send": "a5000855057a0000000020a1"
+  },
+  {
+   "at": 30,
+   "recv": "a50026d5057a000000050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de4f"
+  },
+  {
+   "send": "a5000855057a0000010020a2"
+  },
+  {
+   "at": 35,
+   "recv": "a50026d5057a000001e5ecf3fa060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3dc"
+  },
+  {
+   "send": "a5000855057a0000020020a3"
+  },
+  {
+   "at": 40,
+   "recv": "a500037f02143d"
+  },
+  {
+   "at": 45,
+   "recv": "a50026d5057a000002cad1d8dfe6edf400070e151c232a31383f464d545b626970777e858c939aa1a86e"
+  },
+  {
+   "send": "a5000855057a000003000488"
+  },
+  {
+   "at": 50,
+   "recv": "a5000ad5057a000003afb6bdc4ec"
+  },
+  {
+   "send": "a5000855067a000000000082"
+  },
+  {
+   "at": 55,
+   "recv": "a50004d5067a00fe"
+  }
+ ],
+ "kind": "stream",
+ "schema_version": "0.1.0"
+}

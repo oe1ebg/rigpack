@@ -24,6 +24,7 @@ use rigpack_codec::{DeterministicSeeds, ExportMode, Format, Kit};
 use rigpack_conformance::{export, fixtures, import_with, sidecar};
 use rigpack_pack_toypacket::{image, seal, tp_spec, TpImage, TOYPACKET};
 
+mod ble;
 mod radio;
 
 /// The deterministic seed source of the tests: the plain imports of the masked fixtures draw their seeds from it.

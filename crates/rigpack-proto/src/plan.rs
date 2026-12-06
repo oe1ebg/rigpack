@@ -485,6 +485,8 @@ pub struct Protocol {
     radio_owned: crate::preserve::RadioOwned,
     operator_values: crate::operator_value::OperatorSlotSet,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
+    ble: Option<crate::ble_settings::BleSettings>,
+    events: Vec<crate::events::EventDef>,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -606,6 +608,8 @@ impl Protocol {
         let operator_values = crate::operator_value::load(v)?;
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
+        let ble = crate::ble_settings::load(v)?;
+        let events = crate::events::load(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
             transport: f.transport,
@@ -635,6 +639,8 @@ impl Protocol {
             radio_owned,
             operator_values,
             device_info,
+            ble,
+            events,
         })
     }
 
@@ -728,6 +734,16 @@ impl Protocol {
     /// The USB settings, when the spec has a `usb` object.
     pub fn usb(&self) -> Option<&UsbSettings> {
         self.usb.as_ref()
+    }
+
+    /// The GATT link settings (schema 0.4.0), when the spec has a `ble` object.
+    pub fn ble(&self) -> Option<&crate::ble_settings::BleSettings> {
+        self.ble.as_ref()
+    }
+
+    /// The declared unsolicited events (schema 0.4.0); empty when the spec declares none.
+    pub fn events(&self) -> &[crate::events::EventDef] {
+        &self.events
     }
 
     /// A framing by key.
