@@ -1,6 +1,6 @@
 # 0037. Bluetooth transport: a GATT adapter on the packet transport
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-06)
 **Date:** 2026-12-06
 
 ## Context
