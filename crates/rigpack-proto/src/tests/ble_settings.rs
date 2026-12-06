@@ -1,4 +1,4 @@
-//! The `ble` object (schema 0.4.0, ADR 0037).
+//! The `ble` object (schema 0.3.28, ADR 0037).
 
 use serde_json::{json, Value};
 
@@ -20,7 +20,7 @@ fn ble() -> Value {
 
 fn load(edit: impl FnOnce(&mut Value)) -> Result<Protocol, String> {
     let mut v = demo_json();
-    v["schema_version"] = json!("0.4.0");
+    v["schema_version"] = json!("0.3.28");
     v["ble"] = ble();
     edit(&mut v);
     Protocol::from_value(&v).map_err(|e| e.to_string())
@@ -85,19 +85,22 @@ fn a_bad_ble_object_is_refused() {
 }
 
 #[test]
-fn ble_needs_schema_0_4_0() {
+fn ble_needs_schema_0_3_28() {
     for old in ["0.3.0", "0.3.27"] {
         let e = load(|v| v["schema_version"] = json!(old)).unwrap_err();
-        assert!(e.contains("0.4.0"), "{e}");
+        assert!(
+            e.contains("the section ble needs a schema_version of 0.3.28 or above"),
+            "{e}"
+        );
     }
-    assert!(load(|v| v["schema_version"] = json!("0.4.2")).is_ok());
+    assert!(load(|v| v["schema_version"] = json!("0.3.28")).is_ok());
 }
 
 #[test]
-fn a_section_that_needs_0_3_n_accepts_0_4_x() {
-    // padding needs 0.3.6, read_growth too; a 0.4.x dictionary keeps both.
+fn a_section_that_needs_0_3_n_accepts_0_3_28() {
+    // padding needs 0.3.6, read_growth too; a 0.3.28 dictionary keeps both.
     let mut v = demo_json();
-    v["schema_version"] = json!("0.4.0");
+    v["schema_version"] = json!("0.3.28");
     v["framings"][1]["padding"] = json!({"idle_ms": 10, "max_padding": 3});
     v["block_plan"]["read_growth"] = json!({"size_offset": 1, "size_width": 1, "byte_order": "be",
         "min_size": 4, "max_size": 10, "block_size": 4});

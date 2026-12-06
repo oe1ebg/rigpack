@@ -1198,7 +1198,7 @@ def test_the_interrupted_identify_is_generated_listed_and_byte_identical(files):
     assert tp.identify_files() == tp.identify_files() and files[name] == tp.identify_files()[name]
 
 
-# ---- the made-up Bluetooth model (schema 0.4.0, ADR 0037)
+# ---- the made-up Bluetooth model (schema 0.3.28, ADR 0037)
 
 def test_the_ble_transcripts_cut_every_message_at_the_mtu_minus_3_and_hold_events_between_messages(files):
     names = ['record_1_0', 'files_export_0']
@@ -1234,5 +1234,5 @@ def test_the_ble_transcripts_cut_every_message_at_the_mtu_minus_3_and_hold_event
 
 def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    assert doc['schema_version'] == '0.4.0'
+    assert doc['schema_version'] == '0.3.28'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'

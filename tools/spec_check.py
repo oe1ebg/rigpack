@@ -10,7 +10,7 @@ What it checks:
    the version and the sha256 of every schema. A schema whose text changed while its recorded version stayed is an
    error ("changed without a version bump"); so is a version in the schema that versions.json does not record.
 2. Every dictionary under packs/*/spec/ validates against its kit schema (Python `jsonschema`, draft 2020-12), and its
-   `schema_version` follows the schema's version by the rule of rigpack-spec: before 1.0 the same minor (or a minor the schema lists in `x-compatible-minors`), after 1.0 the
+   `schema_version` follows the schema's version by the rule of rigpack-spec: before 1.0 the same minor, after 1.0 the
    same major and a minor not above the kit's.
 3. The binding API dictionary spec/dictionary/binding_api.json validates against binding_api.schema.json, and its
    `schema_version` follows that schema's version by the same rule. A missing or invalid dictionary is a problem.
@@ -61,12 +61,10 @@ def semver(text):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
-def compatible(declared, kit, also=()):
-    """The version rule of rigpack-spec (crates/rigpack-spec/src/schema.rs).
-
-    `also` lists the earlier (major, minor) lines a schema declares in `x-compatible-minors`."""
+def compatible(declared, kit):
+    """The version rule of rigpack-spec (crates/rigpack-spec/src/schema.rs)."""
     if kit[0] == 0:
-        return declared[0] == 0 and (declared[1] == kit[1] or (0, declared[1]) in also)
+        return declared[0] == 0 and declared[1] == kit[1]
     return declared[0] == kit[0] and declared[1] <= kit[1]
 
 
@@ -107,15 +105,6 @@ def check_schema_versions(schema_dir, problems):
     return {n: r.get('version') for n, r in table.items()}
 
 
-def compatible_minors(schema):
-    """The (major, minor) lines of the schema's `x-compatible-minors`, e.g. ["0.3"]."""
-    out = []
-    for text in schema.get('x-compatible-minors', []):
-        major, minor = text.split('.')
-        out.append((int(major), int(minor)))
-    return tuple(out)
-
-
 def make_registry(schemas):
     from referencing import Registry, Resource
     return Registry().with_resources([(s['$id'], Resource.from_contents(s)) for s in schemas.values() if '$id' in s])
@@ -147,7 +136,7 @@ def check_pack(pack_dir, schemas, registry, versions, problems):
         for e in validation_errors(schemas, registry, schema_name, doc):
             problems.append('%s/%s: does not follow %s: %s' % (where, p.name, schema_name, e))
         declared, kit = semver(doc.get('schema_version')), semver(versions.get(schema_name))
-        if declared is None or kit is None or not compatible(declared, kit, compatible_minors(schemas[schema_name])):
+        if declared is None or kit is None or not compatible(declared, kit):
             problems.append('%s/%s: schema_version %s is not supported by %s %s'
                             % (where, p.name, doc.get('schema_version'), schema_name, versions.get(schema_name)))
 
@@ -170,7 +159,7 @@ def check_binding_api(root, schemas, registry, versions, problems):
     for e in validation_errors(schemas, registry, schema_name, doc):
         problems.append('spec/dictionary/%s: does not follow %s: %s' % (name, schema_name, e))
     declared, kit = semver(doc.get('schema_version')), semver(versions.get(schema_name))
-    if declared is None or kit is None or not compatible(declared, kit, compatible_minors(schemas[schema_name])):
+    if declared is None or kit is None or not compatible(declared, kit):
         problems.append('spec/dictionary/%s: schema_version %s is not supported by %s %s'
                         % (name, doc.get('schema_version'), schema_name, versions.get(schema_name)))
 
@@ -218,7 +207,7 @@ def check_conformance(root, schemas, registry, versions, problems):
         if schema_name != 'document.schema.json' and not p.name.endswith('.expected.json'):
             declared = semver(doc.get('schema_version'))
             kit = semver(versions.get(schema_name))
-            if declared is None or kit is None or not compatible(declared, kit, compatible_minors(schemas[schema_name])):
+            if declared is None or kit is None or not compatible(declared, kit):
                 problems.append('conformance/%s: schema_version %s is not supported by %s' % (rel, doc.get('schema_version'), schema_name))
     return n
 

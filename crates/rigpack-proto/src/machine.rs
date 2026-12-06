@@ -40,7 +40,7 @@ pub trait Machine {
     fn take_repeat(&mut self) -> Option<Repeat> {
         None
     }
-    /// Takes the unsolicited events (schema 0.4.0) that arrived since the last call, in arrival order. An event is never
+    /// Takes the unsolicited events (schema 0.3.28) that arrived since the last call, in arrival order. An event is never
     /// an answer, never a stray and never moves a deadline. The default is none.
     fn take_events(&mut self) -> Vec<Event> {
         Vec::new()
@@ -296,7 +296,7 @@ impl Core {
         Some(data)
     }
 
-    /// Set the unsolicited events aside (schema 0.4.0): a complete frame of the framing in force that matches a declared
+    /// Set the unsolicited events aside (schema 0.3.28): a complete frame of the framing in force that matches a declared
     /// event goes to the event list with its arrival time; the other frames are returned. Nothing else changes, so the
     /// deadline in force stays.
     fn route_events(&mut self, frames: Vec<Vec<u8>>, now: Millis) -> Vec<Vec<u8>> {

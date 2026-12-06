@@ -305,12 +305,10 @@ signature of a real radio. To add some, put a JSON file at `.local/signatures.js
   loosened constraint, a doc or unused-property change;
 - the minor (0.x to 0.x+1, patch reset) when some dictionary must change to stay valid.
 
-A schema may also list earlier minor lines it stays compatible with in `x-compatible-minors` (for example `["0.3"]`;
-ADR 0037). Before 1.0 a dictionary then follows the schema when it has the schema's minor or one of the declared minors. A
-schema without the list keeps the rule above exactly. The protocol schema at 0.4.0 lists `0.3`, so every 0.3.x dictionary
-(toyclone's, at 0.3.26) still loads and behaves unchanged, while a dictionary below 0.4.0 that uses `ble` or `events` is
-refused. `crates/rigpack-spec/src/schema.rs` and `tools/spec_check.py` implement the one rule and their tests pin the
-same cases.
+The protocol schema at 0.3.28 (ADR 0037) is an additive patch step: the optional `ble` and `events` sections only add
+things. Every 0.3.x dictionary (toyclone's, at 0.3.26) still loads by the same-minor rule and behaves unchanged, while a
+dictionary below 0.3.28 that uses `ble` or `events` is refused. `crates/rigpack-spec/src/schema.rs` and
+`tools/spec_check.py` implement the one version rule and their tests pin the same cases.
 
 Every schema edit updates `x-schema-version` in the schema and the version and sha256 row in `versions.json`, and nothing
 else. The checks enforce the rule: the compatibility rule fails every dictionary that still declares the old minor, so a

@@ -1,14 +1,14 @@
-//! Unsolicited events (schema 0.4.0, ADR 0037): the loader and the routing in the shared machine core.
+//! Unsolicited events (schema 0.3.28, ADR 0037): the loader and the routing in the shared machine core.
 
 use serde_json::{json, Value};
 
 use crate::testkit::{demo_json, DemoHooks};
 use crate::{Action, LiveMemory, Machine, Outcome, Protocol, Reason};
 
-/// The demo protocol at 0.4.0 with one event on the `line` framing: a line that starts with `21` (`!`).
+/// The demo protocol at 0.3.28 with one event on the `line` framing: a line that starts with `21` (`!`).
 fn with_events() -> Protocol {
     let mut v = demo_json();
-    v["schema_version"] = json!("0.4.0");
+    v["schema_version"] = json!("0.3.28");
     v["events"] = json!([
         {"id": "alert", "framing": "line", "offset": 0, "bytes": "21", "doc": "A made-up alert line."},
         {"id": "noted", "framing": "line", "offset": 1, "bytes": "4e54", "doc": "A made-up note."}
@@ -108,7 +108,7 @@ fn a_tolerant_run_does_not_count_an_event_as_a_stray() {
 #[test]
 fn a_frame_of_another_framing_or_other_bytes_is_not_an_event() {
     let mut v = demo_json();
-    v["schema_version"] = json!("0.4.0");
+    v["schema_version"] = json!("0.3.28");
     v["events"] = json!([{"id": "e", "framing": "blk", "offset": 0, "bytes": "21", "doc": "x"}]);
     let p = Protocol::from_value(&v).unwrap();
     let mut m = get(&p);
@@ -122,7 +122,7 @@ fn a_frame_of_another_framing_or_other_bytes_is_not_an_event() {
 
 fn load(edit: impl FnOnce(&mut Value)) -> Result<Protocol, String> {
     let mut v = demo_json();
-    v["schema_version"] = json!("0.4.0");
+    v["schema_version"] = json!("0.3.28");
     v["events"] =
         json!([{"id": "alert", "framing": "line", "offset": 0, "bytes": "21", "doc": "x"}]);
     edit(&mut v);
@@ -146,12 +146,16 @@ fn a_bad_event_is_refused_and_the_error_names_its_id() {
 }
 
 #[test]
-fn events_need_schema_0_4_0() {
+fn events_need_schema_0_3_28() {
     for old in ["0.3.0", "0.3.27"] {
         let e = load(|v| v["schema_version"] = json!(old)).unwrap_err();
-        assert!(e.contains("alert") && e.contains("0.4.0"), "{e}");
+        assert!(
+            e.contains("alert")
+                && e.contains("the section events needs a schema_version of 0.3.28 or above"),
+            "{e}"
+        );
     }
-    assert!(load(|v| v["schema_version"] = json!("0.4.1")).is_ok());
+    assert!(load(|v| v["schema_version"] = json!("0.3.28")).is_ok());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! The made-up Bluetooth model of toypacket (schema 0.4.0, ADR 0037) in the integration tier (SPEC R16): the transcripts of
+//! The made-up Bluetooth model of toypacket (schema 0.3.28, ADR 0037) in the integration tier (SPEC R16): the transcripts of
 //! `conformance/toypacket/ble/` (made by `tools/make_fixtures.py`) are replayed through the kit's one session loop,
 //! `rigpack_io::run_session`, with toypacket's gate. `01-gatt.json` runs over the GATT transport and the fake GATT
 //! peer: the record read and the file export reach their recorded outcome, the unsolicited events are taken from the

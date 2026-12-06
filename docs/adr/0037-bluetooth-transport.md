@@ -63,10 +63,9 @@ a Bluetooth stack implements.
   `Machine::take_events` returns them in arrival order; the default returns none.
 - **Declarations.** The protocol schema gets an optional `ble` object (service, write and reply characteristic, write
   kind, reply kind, minimum MTU of 23 to 517). A dictionary may declare `ble` without `transport` or `usb`.
-- **Schema step.** The protocol schema moves from 0.3.27 to 0.4.0, a new minor for the Bluetooth transport family. It
-  declares the older minor it still accepts (`x-compatible-minors: ["0.3"]`). Before 1.0 a dictionary follows a schema
-  when it has the schema's minor or a declared one; a schema without the list keeps the old rule. 0.4.0 accepts every
-  0.3.x dictionary, and one below 0.4.0 that uses `ble` or `events` is refused, as other sections are.
+- **Schema step.** The protocol schema moves from 0.3.27 to 0.3.28, an additive patch step: `ble` and `events` are both
+  optional and only add things, and before 1.0 a patch step is the compatible step. Every 0.3.x dictionary still loads by
+  the same-minor rule. A dictionary below 0.3.28 that uses `ble` or `events` is refused, as other sections are.
 - **Backends per shell** are follow-ups, each with its own decision: Web Bluetooth for rigpack-js and the UI, and a
   native backend for the CLI and Python on macOS, Linux and Windows, chosen later under the dependency audit. Driver
   entry points over Bluetooth, events in the JSON reports and per-item binary writes are left for later too.
@@ -81,6 +80,4 @@ a Bluetooth stack implements.
   which every stream framer already does.
 - A fake GATT peer, scripted by a packet transcript, tests the transport on the virtual clock; no CI run needs a radio
   or a Bluetooth stack.
-- The version rule now has two rules in two places (rigpack-spec and `tools/spec_check.py`); both read the same list from
-  the schema, and tests pin that they agree.
 - Until a native or Web Bluetooth backend exists, no shell can reach a real Bluetooth radio.
