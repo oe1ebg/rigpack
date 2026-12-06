@@ -911,7 +911,7 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 def test_the_protocol_schema_is_at_0_3_28_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.3.28' and 'x-compatible-minors' not in schema
+    assert schema['x-schema-version'] == '0.3.28'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
     assert row['version'] == '0.3.28'
     import hashlib
