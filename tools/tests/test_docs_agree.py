@@ -60,8 +60,13 @@ def test_status_lives_in_the_spec_verdict_only():
 
 VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36 and P37 covered; '
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
-                 'the ADR 0032 rows are covered by the 1.0 oracle check, and 24 capability rows (F30-F38, P38-P52) '
-                 'planned for 1.0 by ADR 0033; capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered')
+                 'the ADR 0032 rows are covered by the 1.0 oracle check, and the 24 capability rows of ADR 0033 '
+                 '(F30-F38, P38-P52) covered, so no capability row stays planned; '
+                 'capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered; '
+                 'ADR 0035 (in-use records in byte accounting) accepted; '
+                 'ADR 0036 (the JS packages as git dependencies of a product) accepted')
+NEXT_CLAIM = ('next: the milestone check after ADR 0033, the schema review before 1.0, the 1.0 schema freeze, '
+              'the switchovers in jayt (owner), and 1.0')
 PLANNED_COUNT = 0
 
 
@@ -69,6 +74,9 @@ def test_verdict_pins_the_capability_row_claim():
     verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
     assert VERDICT_CLAIM in verdict
     assert 'every capability row covered' not in verdict
+    assert 'planned for 1.0 by ADR 0033' not in verdict
+    assert verdict.count('next:') == 1 and NEXT_CLAIM in verdict
+    assert 'Updated:** 2026-12-06' in read('SPEC.md').splitlines()[2]
 
 
 def _table_rows(text, section):
@@ -503,18 +511,18 @@ def _verdict():
     return next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
 
 
-def test_verdict_says_k3_is_done_and_the_next_item_is_the_jayt_freezes():
+def test_verdict_says_k3_is_done_and_the_next_items_lead_to_1_0():
     verdict = _verdict()
     assert "K3 done (built: table edits R21, conversion and build from defaults F18, F19, the Python and wasm/JS " \
         "bindings, the CLI and MCP shells, the test product's wheel, npm package and CLI, releases R17 under " \
         "ADR 0029; the binding API is complete in every shell, ADR 0031)" in verdict
     assert 'shell catch-up recorded (R2, no drift up to jayt a781aa1)' in verdict
-    assert 'next: the comms and shell freezes in jayt, which wait for the owner (ADR 0010); K4 done' in verdict
+    assert NEXT_CLAIM + '; K4 done' in verdict
     for kept in ('K0 done, K1 done, K2 done in rigpack (comms seed, gate, driver, partial write, live set; '
                  'catch-up recorded, no drift up to jayt 46dd161), the comms freeze in jayt waits (ADR 0010)',
                  VERDICT_CLAIM, 'K4 done (the UI shell rigpack-ui, with an end-to-end test in Chromium)'):
         assert kept in verdict
-    for gone in ('K3 open', 'K3 codec parts done', 'next: K3 shells', 'K3 shell-layer catch-up',
+    for gone in ('K3 open', 'K3 codec parts done', 'next: the comms and shell freezes in jayt', 'next: K3 shells', 'K3 shell-layer catch-up',
                  'next: the planned binding-API functions', 'and the Python, CLI and MCP edit functions (R12, R14)'):
         assert gone not in verdict
 
