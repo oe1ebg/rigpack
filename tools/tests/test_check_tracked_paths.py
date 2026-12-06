@@ -32,6 +32,14 @@ def _add(repo, name, stage=True):
         _git(repo, 'add', name)
 
 
+def _stage_in_index_only(repo, name):
+    """Stage `name` without a file at that path: a path this long may exceed the path limit of a runner."""
+    blob = subprocess.run(
+        [GIT, 'hash-object', '-w', '--stdin'], cwd=repo, check=True, capture_output=True, input=b'x\n'
+    ).stdout.decode('ascii').strip()
+    _git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{name}')
+
+
 def _run(argv, capsys):
     rc = tp.main(argv)
     return rc, capsys.readouterr().out
@@ -93,9 +101,11 @@ def test_tracked_mode(tmp_path, monkeypatch, capsys):
 @needs_git
 def test_tracked_mode_refuses_a_long_path(tmp_path, monkeypatch, capsys):
     repo = _make(tmp_path, monkeypatch)
-    _add(repo, 'd/' + 'n' * 148)
+    _stage_in_index_only(repo, 'd/' + 'n' * 148)
+    assert not (repo / 'd').exists()
     assert _run(['--tracked'], capsys)[0] == 0
-    _add(repo, 'd/' + 'n' * 149)
+    _stage_in_index_only(repo, 'd/' + 'n' * 149)
+    assert not (repo / 'd').exists()
     rc, out = _run(['--tracked'], capsys)
     assert rc == 1 and '151 characters' in out and 'limit of 150' in out
 
