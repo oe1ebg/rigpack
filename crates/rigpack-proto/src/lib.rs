@@ -8,6 +8,8 @@
 //!   sequences, the block plan and the live items.
 //! * [`usb_settings`]: the optional `usb` object of `protocol.json` ([`UsbSettings`], schema 0.3.0; since 0.3.1 a pack may have it
 //!   without a serial `transport`; since 0.3.3 it may declare a per-packet IN header).
+//! * [`ble_settings`]: the optional `ble` object of `protocol.json` ([`BleSettings`], schema 0.4.0, ADR 0037): a GATT link.
+//! * [`events`]: the optional `events` array (schema 0.4.0): unsolicited frames that the shared machine core sets aside.
 //! * [`block_clone`]: the block-clone machine (a plan from the spec, hooks in code), with an optional rate change
 //!   after `ident` and a probe run that sends only the ident (schema 0.3.2).
 //! * [`growing_read`]: the growing read plan of `block_plan.read_growth` (schema 0.3.6): the total size comes from the
@@ -57,12 +59,14 @@
 //! This crate defines no transport and writes to no device.
 
 pub mod action;
+pub mod ble_settings;
 pub mod block_clone;
 pub mod compat;
 pub mod device_info;
 pub mod diagnostic_read;
 pub mod driver_pack;
 pub mod error;
+pub mod events;
 pub mod file_session;
 pub mod fixed_padded;
 pub mod framer;
@@ -96,6 +100,7 @@ pub mod testkit;
 pub use action::{
     Action, Failure, ItemResult, Millis, Outcome, Parity, Reason, Served, TransportSettings,
 };
+pub use ble_settings::{BleReplyKind, BleSettings, BleWriteKind};
 pub use block_clone::{BlockClone, BlockHooks};
 pub use compat::{
     CompatKind, CompatOutcome, CompatPair, CompatResult, CompatSet, ModelPosition, PlannedCompat,
@@ -106,6 +111,7 @@ pub use device_info::{
 pub use diagnostic_read::{DiagnosticDecl, DiagnosticHooks, DiagnosticRead, DiagnosticRegion};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
+pub use events::{Event, EventDef};
 pub use file_session::{ChunkAddress, FileDecl, FileEntry, FileHooks, FileName, FileSession};
 pub use fixed_padded::{Coverage, FixedPadded, FixedPaddedDef, PaddedChecksum, PaddedFrame};
 pub use framer::{

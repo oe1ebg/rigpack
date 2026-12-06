@@ -1612,6 +1612,28 @@ with each image's identity model first (`model-string-mismatch`), and a conversi
 the radio's identity and model string ends with `model-conversion-failed`. The set is compile-time pack data: nothing at
 run time adds a pair, and the live set keeps its strict model equality.
 
+### Bluetooth: `ble` and `events` (schema 0.4.0, capabilities P53 to P56, ADR 0037)
+
+Schema 0.4.0 is a new minor for the Bluetooth transport family. The protocol schema declares the older minor it still
+accepts (`x-compatible-minors: ["0.3"]`), so every 0.3.x dictionary stays valid and behaves as before; a dictionary
+below 0.4.0 that uses `ble` or `events` is refused, saying the section needs 0.4.0 or above. A dictionary may declare
+`ble` without `transport` or `usb`.
+
+`ble` is an optional object: `service`, `write_characteristic` and `reply_characteristic` (UUID text, the two
+characteristics differ), `write_kind` (`with_response` or `without_response`), `reply_kind` (`notify` or `indicate`) and
+`min_mtu` (23 to 517). One written value or one notification is one packet; a frame goes out in slices of the negotiated
+MTU minus 3 bytes and the pack's framer puts replies back together. RFCOMM needs no declaration: it is a serial port with a
+length-prefixed framing.
+
+`events` is an optional list of unsolicited frames: `id`, `framing` (a framing of the protocol), `offset`, `bytes` (hex, at
+least one byte) and `doc`. A complete frame of that framing whose bytes at the offset match is set aside with its id and
+arrival time. It is never an answer or a stray and never moves a deadline; the caller takes the events with
+`Machine::take_events`. The loader refuses an unknown framing or a repeated id and names the entry id.
+
+Toypacket declares a made-up `ble` (made-up UUIDs, `min_mtu` 23) and two events (`link_alert`, `level_note`) in its
+length-prefixed framing. The scenarios are `conformance/toypacket/ble/record_1_0` and `conformance/toypacket/ble/files_export_0`
+(`01-gatt.json` as a packet transcript, `01-stream.json` for RFCOMM).
+
 ### Operator values (schema 0.3.27, capability P52, ADR 0033 WP20)
 
 `operator_values` is an optional top-level list of slots for values that the operator supplies for one write. A slot has a

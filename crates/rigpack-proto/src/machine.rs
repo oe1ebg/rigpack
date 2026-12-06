@@ -2,6 +2,7 @@
 
 use crate::action::{Action, Failure, Millis, Outcome, Reason, TransportSettings};
 use crate::error::{ProtoError, Result};
+use crate::events::Event;
 use crate::framer::{framer_for, Framer};
 use crate::plan::{FramingDef, Protocol};
 use crate::purge::PurgeDecl;
@@ -38,6 +39,11 @@ pub trait Machine {
     /// waits the pause before it sends the repeated frame. The default is none. A repeated frame is gated like any other.
     fn take_repeat(&mut self) -> Option<Repeat> {
         None
+    }
+    /// Takes the unsolicited events (schema 0.4.0) that arrived since the last call, in arrival order. An event is never
+    /// an answer, never a stray and never moves a deadline. The default is none.
+    fn take_events(&mut self) -> Vec<Event> {
+        Vec::new()
     }
     /// Where the machine is with the radio's mode (ADR 0033 WP14). The default is [`Mode::None`].
     fn mode(&self) -> Mode {
@@ -195,6 +201,9 @@ pub struct Core {
     pause: Millis,
     repeat: Option<Repeat>,
     copies: StartCopies,
+    /// The key of the framing of the answer in force.
+    framing: String,
+    events: Vec<Event>,
 }
 
 impl Core {
@@ -209,6 +218,8 @@ impl Core {
             pause: 0,
             repeat: None,
             copies: StartCopies::default(),
+            framing: String::new(),
+            events: Vec::new(),
             started: false,
             done: false,
             framer: None,
@@ -285,6 +296,29 @@ impl Core {
         Some(data)
     }
 
+    /// Set the unsolicited events aside (schema 0.4.0): a complete frame of the framing in force that matches a declared
+    /// event goes to the event list with its arrival time; the other frames are returned. Nothing else changes, so the
+    /// deadline in force stays.
+    fn route_events(&mut self, frames: Vec<Vec<u8>>, now: Millis) -> Vec<Vec<u8>> {
+        if self.protocol.events().is_empty() {
+            return frames;
+        }
+        let mut rest = Vec::new();
+        for frame in frames {
+            let hit = self
+                .protocol
+                .events()
+                .iter()
+                .find(|e| e.matches(&self.framing, &frame))
+                .map(|e| e.id.clone());
+            match hit {
+                Some(id) => self.events.push(Event { id, frame, at: now }),
+                None => rest.push(frame),
+            }
+        }
+        rest
+    }
+
     /// Emit a `Send` and its `Wait`, and expect the answer of `step`.
     pub fn send(
         &mut self,
@@ -312,6 +346,7 @@ impl Core {
         repeat: Option<Repeat>,
     ) {
         self.framer = Some(framer_for(&step.framing));
+        self.framing.clone_from(&step.framing.key);
         self.pause = pause;
         self.repeat = repeat;
         let delay =
@@ -350,6 +385,7 @@ impl Core {
         address: Option<u32>,
     ) {
         self.framer = Some(framer_for(&step.framing));
+        self.framing.clone_from(&step.framing.key);
         let deadline = now.saturating_add(wait);
         self.deadline = Some(deadline);
         self.ctx = Context {
@@ -445,6 +481,10 @@ impl<T: Flow> Machine for T {
         self.core().pause
     }
 
+    fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.core().events)
+    }
+
     fn take_repeat(&mut self) -> Option<Repeat> {
         self.core().repeat.take()
     }
@@ -480,8 +520,6 @@ impl<T: Flow> Machine for T {
             return out;
         };
         let pushed = framer.push_at(&bytes, now);
-        let wake = framer.wake_at();
-        let deadline = c.deadline;
         match pushed {
             Err(e) => {
                 let reason = Core::reason_of(&e);
@@ -490,7 +528,11 @@ impl<T: Flow> Machine for T {
                 }
             }
             Ok(frames) => {
+                let frames = self.core().route_events(frames, now);
                 if frames.is_empty() {
+                    let c = self.core();
+                    let wake = c.framer.as_ref().and_then(|f| f.wake_at());
+                    let deadline = c.deadline;
                     if let (Some(w), Some(d)) = (wake, deadline) {
                         out.push(Action::Wait(w.min(d)));
                     }
@@ -521,6 +563,7 @@ impl<T: Flow> Machine for T {
                 return out;
             }
             Ok(frames) => {
+                let frames = self.core().route_events(frames, now);
                 if !frames.is_empty() {
                     self.answer_frames(frames, now, &mut out);
                     return out;

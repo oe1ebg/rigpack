@@ -62,6 +62,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and the 24 capability rows of ADR 0033 '
                  '(F30-F38, P38-P52) covered, so no capability row stays planned; '
+                 'capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered; '
                  'ADR 0035 (in-use records in byte accounting) accepted; '
                  'ADR 0036 (the JS packages as git dependencies of a product) accepted')
 NEXT_CLAIM = ('next: the milestone check after ADR 0033, the schema review before 1.0, the 1.0 schema freeze, '

@@ -983,6 +983,7 @@ def build_fixtures():
     files.update(diagnostic_files())
     files.update(record_files())
     files.update(files_files())
+    files.update(ble_files())
     files.update(device_info_files())
     files.update(schema_cases('toypacket', files))
     return files
@@ -2410,6 +2411,98 @@ def record_fixtures():
 def record_files():
     return {'toypacket/record/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in record_fixtures().items()}
+
+
+# ---- the made-up Bluetooth model (schema 0.4.0, ADR 0037): conformance/toypacket/ble/<scenario>/
+# The same messages of a record read and of the file export of file 0 as above, on a GATT link and on an RFCOMM serial
+# port. 01-gatt.json is a packet transcript: one `send` event is one written value, one `recv` event is one notification
+# or indication. The negotiated MTU is 23, so a value holds at most 20 bytes (the MTU minus 3): a frame is cut into
+# consecutive slices and a reply or event spreads over several notifications. 01-stream.json is the same messages as a
+# byte stream (RFCOMM): one `send` and one `recv` event per message. Unsolicited events (the entries of `events` in the
+# protocol dictionary) sit between messages: never inside one. Every id, UUID and number is invented.
+BLE_MTU = 23
+BLE_EVENTS = {'link_alert': 0x7F01, 'level_note': 0x7F02}   # the command word of an event frame, at offset 3
+
+
+def event_frame(event_id, level):
+    return seal(struct.pack('>HB', BLE_EVENTS[event_id], level))
+
+
+def ble_messages(recorded, events):
+    """The messages [(kind, frame)] of a recording; `events` maps the index of a received message to the event frames
+    that arrive before it: [(event id, level)]."""
+    out, received = [], 0
+    for e in recorded:
+        if 'send' in e:
+            out.append(('send', bytes.fromhex(e['send'])))
+            continue
+        for event_id, level in events.get(received, []):
+            out.append(('event', event_frame(event_id, level)))
+        out.append(('recv', bytes.fromhex(e['recv'])))
+        received += 1
+    return out
+
+
+def ble_gatt_events(messages):
+    """The packet transcript events: every message in slices of the MTU minus 3 bytes, a notification every 5 ms."""
+    slice_len, now, out = BLE_MTU - 3, 0, []
+    for kind, frame in messages:
+        for a in range(0, len(frame), slice_len):
+            if kind == 'send':
+                out.append({'send': frame[a:a + slice_len].hex()})
+            else:
+                now += 5
+                out.append({'recv': frame[a:a + slice_len].hex(), 'at': now})
+    return out
+
+
+def ble_stream_events(messages):
+    now, out = 0, []
+    for kind, frame in messages:
+        if kind == 'send':
+            out.append({'send': frame.hex()})
+        else:
+            now += 5
+            out.append({'recv': frame.hex(), 'at': now})
+    return out
+
+
+def ble_fixtures():
+    """-> {'<scenario>/01-gatt.json' and '<scenario>/01-stream.json': transcript}."""
+    normal = radio_images()[0]
+    at, n = RECORD_AT[(1, 0)]
+    record = normal[at:at + n]
+    rec = Recorder()
+    rec.send(entry_request(1, 0))
+    rec.recv(answer(RENTRY, bytes([1]) + struct.pack('>H', 0) + bytes([len(record)]) + record))
+    scenarios = [
+        ('record_1_0', 'A record read of id 1, sub-selector 0, over Bluetooth. Two events arrive before the answer.',
+         rec.events, {0: [('link_alert', 3), ('level_note', 80)]}, {'session': 'record', 'id': 1, 'sub': 0,
+                                                                     'record': record.hex()}),
+        ('files_export_0', 'The export of file 0 over Bluetooth: the select request is written as two values. An event '
+         'arrives before the count answer and one before the close answer.',
+         f_session(index=0).events, {1: [('link_alert', 7)], 6: [('level_note', 20)]},
+         {'session': 'files', 'index': 0, 'bytes': 'toypacket/files/entry_0.bin'}),
+    ]
+    out = {}
+    for name, text, recorded, events, driver in scenarios:
+        messages = ble_messages(recorded, events)
+        meta = dict(driver, scenario=name, path='read', image=F_NORMAL, mtu=BLE_MTU,
+                    events=[{'id': i, 'frame': event_frame(i, lv).hex()}
+                            for k in sorted(events) for i, lv in events[k]])
+        for file, kind, evs in (('01-gatt.json', 'packet', ble_gatt_events(messages)),
+                                ('01-stream.json', 'stream', ble_stream_events(messages))):
+            out['%s/%s' % (name, file)] = {
+                'schema_version': SCHEMA_VERSION, 'kind': kind,
+                'description': '%s %s' % (text, 'One value or notification per event (the MTU is %d).' % BLE_MTU
+                                          if kind == 'packet' else 'RFCOMM: the same messages as a byte stream.'),
+                'events': evs, 'driver': dict(meta, link='gatt' if kind == 'packet' else 'rfcomm')}
+    return out
+
+
+def ble_files():
+    return {'toypacket/ble/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in ble_fixtures().items()}
 
 
 # ---- the file-management session (schema 0.3.23, P42): conformance/toypacket/files/<scenario>/01-files.json

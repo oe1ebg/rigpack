@@ -1,0 +1,43 @@
+{
+ "description": "A record read of id 1, sub-selector 0, over Bluetooth. Two events arrive before the answer. RFCOMM: the same messages as a byte stream.",
+ "driver": {
+  "events": [
+   {
+    "frame": "a500037f01032b",
+    "id": "link_alert"
+   },
+   {
+    "frame": "a500037f025079",
+    "id": "level_note"
+   }
+  ],
+  "id": 1,
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "link": "rfcomm",
+  "mtu": 23,
+  "path": "read",
+  "record": "36ce060048006f006d00650001021e00",
+  "scenario": "record_1_0",
+  "session": "record",
+  "sub": 0
+ },
+ "events": [
+  {
+   "send": "a5000751027a000100007a"
+  },
+  {
+   "at": 5,
+   "recv": "a500037f01032b"
+  },
+  {
+   "at": 10,
+   "recv": "a500037f025079"
+  },
+  {
+   "at": 15,
+   "recv": "a50018d1027a000100001036ce060048006f006d00650001021e00cf"
+  }
+ ],
+ "kind": "stream",
+ "schema_version": "0.1.0"
+}

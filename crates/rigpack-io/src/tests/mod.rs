@@ -8,6 +8,7 @@ use crate::{Event, Kind, Transcript};
 
 mod backup_dir;
 pub(crate) mod bench;
+mod ble;
 mod capture;
 mod capture_import;
 mod device_info;

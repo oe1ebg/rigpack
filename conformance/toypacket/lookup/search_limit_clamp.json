@@ -338,6 +338,18 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. An unsolicited alert frame of the toy packet device: the packet envelope with the command word 7f01 and one level byte. It can arrive at any time between messages.",
+     "key": "",
+     "section": "events"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. An unsolicited level note: the packet envelope with the command word 7f02 and one level byte.",
+     "key": "",
+     "section": "events"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Packet envelope: sync byte, payload length (big endian, frame = length + 4), the inner message, sum8 over everything before the checksum. Inner message without data.",
      "key": "tp_packet",
      "section": "frame_layouts"
@@ -637,8 +649,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 103,
-   "total": 103
+   "shown": 105,
+   "total": 105
   }
  },
  "name": "search_limit_clamp",

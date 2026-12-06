@@ -553,6 +553,16 @@ The MCP server is `--read-only` by default. A write tool refuses before any fram
 
 Offline analysis of a capture (`capture decode` and `capture import`) is not a radio session. It reads a file, drives the pack's read machine on the captured answers only to learn which frames it plans, and compares those frames with the captured ones. It opens no port, uses no transport, creates no gated frame or gated vendor request, and sends nothing, so it does not count as a second session loop: every radio session still runs on the one session core of `rigpack_io::run_session`. A unit test reads the source of the import module and fails if it names a transport type or trait, a gated frame or vendor request constructor, the gate check or `run_session`.
 
+## Bluetooth slices (schema 0.4.0, capability P53, ADR 0037)
+
+A GATT link is a packet transport, and the gate stays the only way to a value on it. `GattTransport::send` takes only a
+`GatedFrame`. It writes the frame as consecutive slices of at most the negotiated MTU minus 3 bytes: the bytes of the slices
+joined are the bytes of the gated frame, and a slice carries only gated-frame bytes (nothing added, no fragment header, no
+padding). The backend's write takes only a `GattValue`, which has no public constructor, so no public item sends raw bytes;
+compile-fail doctests in `crates/rigpack-io/src/ble.rs` prove it. At open the transport refuses, before any write, a
+backend that lacks the declared service or a characteristic or has an MTU below the declared minimum. Unsolicited events
+that a pack declares are set aside on receive; they are never a permission and never change a gate.
+
 ## Operator values (schema 0.3.27, capability P52)
 
 A pack may declare **operator value slots**: a value the operator supplies for one write (an unsigned integer in a
