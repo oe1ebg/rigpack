@@ -573,6 +573,8 @@ pub struct Driver<P: DriverPack + 'static> {
     options: DriverOptions,
     /// The operator's confirmation of a declared variant difference for a write ([`Driver::confirm_variant`]).
     variant_confirmed: bool,
+    /// The unsolicited events of the last identify, read, write or restore run ([`Driver::take_events`]).
+    events: std::cell::Cell<Vec<crate::RadioEvent>>,
     pack: PhantomData<fn() -> P>,
 }
 
@@ -779,8 +781,28 @@ impl<P: DriverPack + 'static> Driver<P> {
         Driver {
             options,
             variant_confirmed: false,
+            events: std::cell::Cell::new(Vec::new()),
             pack: PhantomData,
         }
+    }
+
+    /// The unsolicited events (ADR 0037) of the last identify, read, write or restore run of this driver (every
+    /// variant: stream, packet, interruptible, read mode), on success and on error: those of every session of the run
+    /// up to its end, in arrival order, each with the name of its session. Empty when none arrived or no session ran.
+    /// Each such run clears the list at its start; no other run changes it. Information only: no gate, verdict, result
+    /// or error code of the run depends on them.
+    pub fn take_events(&self) -> Vec<crate::RadioEvent> {
+        self.events.take()
+    }
+
+    /// Run `run` as an identify, read, write or restore run: its events replace those of the last one. They are also
+    /// handed to a collecting scope in force (an entry that runs through another entry).
+    fn collected<R>(&self, run: impl FnOnce() -> R) -> R {
+        self.events.take();
+        let (result, events) = step::collecting(run);
+        step::forward(events.clone());
+        self.events.set(events);
+        result
     }
 
     /// This driver with the operator's confirmation of a declared variant difference set to `confirmed` (P34, ADR
@@ -873,7 +895,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<Identity, DriverError> {
-        identify::identify(&Self::fns(), &mut Streams(opener), clock)
+        self.collected(|| identify::identify(&Self::fns(), &mut Streams(opener), clock))
     }
 
     /// [`Driver::identify`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's USB
@@ -883,7 +905,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<Identity, DriverError> {
-        identify::identify_packets(&Self::fns(), opener, clock)
+        self.collected(|| identify::identify_packets(&Self::fns(), opener, clock))
     }
 
     /// [`Driver::identify`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
@@ -897,12 +919,14 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<Identity, DriverError> {
-        identify::identify_interruptible(
-            &Self::interruptible_fns(),
-            &mut Streams(opener),
-            clock,
-            interrupt,
-        )
+        self.collected(|| {
+            identify::identify_interruptible(
+                &Self::interruptible_fns(),
+                &mut Streams(opener),
+                clock,
+                interrupt,
+            )
+        })
     }
 
     /// [`Driver::identify_interruptible`] over packet transports, with the rules of [`Driver::identify_packets`].
@@ -912,12 +936,14 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<Identity, DriverError> {
-        identify::identify_packets_interruptible(
-            &Self::interruptible_fns(),
-            opener,
-            clock,
-            interrupt,
-        )
+        self.collected(|| {
+            identify::identify_packets_interruptible(
+                &Self::interruptible_fns(),
+                opener,
+                clock,
+                interrupt,
+            )
+        })
     }
 
     /// Write `image` (or plan it, without the live flag) over stream transports. `opener` opens the line for each
@@ -928,14 +954,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
-        run_variant(
-            &Self::fns(),
-            &self.options,
-            self.variant_confirmed,
-            image,
-            &mut Streams(opener),
-            clock,
-        )
+        self.collected(|| {
+            run_variant(
+                &Self::fns(),
+                &self.options,
+                self.variant_confirmed,
+                image,
+                &mut Streams(opener),
+                clock,
+            )
+        })
     }
 
     /// Write `image` (or plan it, without the live flag) over packet transports, with the same rules and the same
@@ -948,14 +976,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
-        run_packets_variant(
-            &Self::fns(),
-            &self.options,
-            self.variant_confirmed,
-            image,
-            opener,
-            clock,
-        )
+        self.collected(|| {
+            run_packets_variant(
+                &Self::fns(),
+                &self.options,
+                self.variant_confirmed,
+                image,
+                opener,
+                clock,
+            )
+        })
     }
 
     /// Read the whole image of a radio of `identity` over stream transports, on a read-path session, and save it
@@ -967,7 +997,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        self.read_with(identity, ReadMode::Plan, opener, clock)
+        self.collected(|| self.read_with(identity, ReadMode::Plan, opener, clock))
     }
 
     /// [`Driver::read`] in a read mode (ADR 0032). [`ReadMode::Plan`] is [`Driver::read`]. [`ReadMode::RadioStarted`]
@@ -983,14 +1013,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        let core = Core::new(flow::read(
-            Self::fns(),
-            self.options.clone(),
-            identity.clone(),
-            None,
-            mode,
-        ));
-        pump(core, &mut StreamLines(&mut Streams(opener)), clock)
+        self.collected(|| {
+            let core = Core::new(flow::read(
+                Self::fns(),
+                self.options.clone(),
+                identity.clone(),
+                None,
+                mode,
+            ));
+            pump(core, &mut StreamLines(&mut Streams(opener)), clock)
+        })
     }
 
     /// [`Driver::read`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's USB
@@ -1001,7 +1033,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        read_packets(&Self::fns(), &self.options, identity, opener, clock)
+        self.collected(|| read_packets(&Self::fns(), &self.options, identity, opener, clock))
     }
 
     /// [`Driver::read_with`] over packet transports.
@@ -1012,7 +1044,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
+        self.collected(|| {
+            read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
+        })
     }
 
     /// [`Driver::write`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
@@ -1030,19 +1064,21 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<Report, DriverError> {
-        let core = Core::new(flow::write_variant(
-            Self::interruptible_fns(),
-            self.options.clone(),
-            self.variant_confirmed,
-            image,
-            None,
-        ));
-        pump_interruptible(
-            core,
-            &mut StreamLines(&mut Streams(opener)),
-            clock,
-            interrupt,
-        )
+        self.collected(|| {
+            let core = Core::new(flow::write_variant(
+                Self::interruptible_fns(),
+                self.options.clone(),
+                self.variant_confirmed,
+                image,
+                None,
+            ));
+            pump_interruptible(
+                core,
+                &mut StreamLines(&mut Streams(opener)),
+                clock,
+                interrupt,
+            )
+        })
     }
 
     /// [`Driver::write_interruptible`] over packet transports, with the rules of [`Driver::write_packets`].
@@ -1053,13 +1089,15 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<Report, DriverError> {
-        let core = Core::new(flow::write_packets_variant(
-            Self::interruptible_fns(),
-            self.options.clone(),
-            self.variant_confirmed,
-            image,
-        ));
-        pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+        self.collected(|| {
+            let core = Core::new(flow::write_packets_variant(
+                Self::interruptible_fns(),
+                self.options.clone(),
+                self.variant_confirmed,
+                image,
+            ));
+            pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+        })
     }
 
     /// [`Driver::read`] with the caller's `interrupt` handle (ADR 0033 WP14). The handle is asked at every progress
@@ -1073,7 +1111,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
-        self.read_with_interruptible(identity, ReadMode::Plan, opener, clock, interrupt)
+        self.collected(|| {
+            self.read_with_interruptible(identity, ReadMode::Plan, opener, clock, interrupt)
+        })
     }
 
     /// [`Driver::read_interruptible`] in a read mode: the core of [`Driver::read_with`] with the interruptible table.
@@ -1086,19 +1126,21 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
-        let core = Core::new(flow::read(
-            Self::interruptible_fns(),
-            self.options.clone(),
-            identity.clone(),
-            None,
-            mode,
-        ));
-        pump_interruptible(
-            core,
-            &mut StreamLines(&mut Streams(opener)),
-            clock,
-            interrupt,
-        )
+        self.collected(|| {
+            let core = Core::new(flow::read(
+                Self::interruptible_fns(),
+                self.options.clone(),
+                identity.clone(),
+                None,
+                mode,
+            ));
+            pump_interruptible(
+                core,
+                &mut StreamLines(&mut Streams(opener)),
+                clock,
+                interrupt,
+            )
+        })
     }
 
     /// [`Driver::read_interruptible`] over packet transports, with the rules of [`Driver::read_packets`].
@@ -1109,7 +1151,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
-        self.read_packets_with_interruptible(identity, ReadMode::Plan, opener, clock, interrupt)
+        self.collected(|| {
+            self.read_packets_with_interruptible(identity, ReadMode::Plan, opener, clock, interrupt)
+        })
     }
 
     /// [`Driver::read_with_interruptible`] over packet transports, with the rules of [`Driver::read_packets_with`].
@@ -1121,13 +1165,15 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
-        let core = Core::new(flow::read_packets(
-            Self::interruptible_fns(),
-            self.options.clone(),
-            identity.clone(),
-            mode,
-        ));
-        pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+        self.collected(|| {
+            let core = Core::new(flow::read_packets(
+                Self::interruptible_fns(),
+                self.options.clone(),
+                identity.clone(),
+                mode,
+            ));
+            pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+        })
     }
 
     /// Read the diagnostic region `region` of a radio of `identity` over stream transports (schema 0.3.20, P40;
@@ -1292,16 +1338,18 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
-        restore::run(
-            &Self::fns(),
-            &self.options,
-            self.variant_confirmed,
-            file,
-            items,
-            &mut Streams(opener),
-            clock,
-            interrupt,
-        )
+        self.collected(|| {
+            restore::run(
+                &Self::fns(),
+                &self.options,
+                self.variant_confirmed,
+                file,
+                items,
+                &mut Streams(opener),
+                clock,
+                interrupt,
+            )
+        })
     }
 
     /// [`Driver::restore`] with the caller's `interrupt` handle asked at every step of the run (ADR 0033 WP14; the
@@ -1318,16 +1366,18 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
         interrupt: &mut dyn Interrupt,
     ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
-        restore::run(
-            &Self::interruptible_fns(),
-            &self.options,
-            self.variant_confirmed,
-            file,
-            items,
-            &mut Streams(opener),
-            clock,
-            interrupt,
-        )
+        self.collected(|| {
+            restore::run(
+                &Self::interruptible_fns(),
+                &self.options,
+                self.variant_confirmed,
+                file,
+                items,
+                &mut Streams(opener),
+                clock,
+                interrupt,
+            )
+        })
     }
 }
 

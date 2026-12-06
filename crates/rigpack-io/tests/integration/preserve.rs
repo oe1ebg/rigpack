@@ -106,7 +106,7 @@ fn in_parts(i: usize, parts: &Value) -> bool {
 fn a_marker_chosen_set_is_laid_in_and_the_read_back_equals_the_merged_image() {
     let r = run("preserve_merge");
     let report = r.result.as_ref().unwrap();
-    let json = report_json(report);
+    let json = report_json(report, &[]);
     validate_def(
         "machine_results.schema.json",
         "report",
@@ -130,7 +130,7 @@ fn a_marker_chosen_set_is_laid_in_and_the_read_back_equals_the_merged_image() {
 fn the_clone_option_adds_the_clone_parts_and_the_report_names_the_kind() {
     let plain = run("preserve_merge");
     let clone = run("preserve_clone");
-    let json = report_json(clone.result.as_ref().unwrap());
+    let json = report_json(clone.result.as_ref().unwrap(), &[]);
     validate_def(
         "machine_results.schema.json",
         "report",

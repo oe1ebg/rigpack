@@ -16,7 +16,7 @@ use crate::driver::{
     DryRunPlan, LivePlan, LiveReport, LiveSet, LiveValues, PlannedSecretView, PlannedSession,
     ReadImage, Report, SecretGuardRecord, Unchanged, Written,
 };
-use crate::error::{DriverError, RestoreError};
+use crate::error::{DriverError, RadioEvent, RestoreError};
 
 fn path(p: &Path) -> String {
     p.display().to_string()
@@ -318,8 +318,58 @@ fn unchanged(u: &Unchanged) -> Value {
     })
 }
 
-/// The JSON form of a write report (`report` of the schema).
-pub fn report_json(r: &Report) -> Value {
+/// The JSON of unsolicited events (schema 0.1.20), in arrival order: session, id, time and the frame in hex.
+pub fn events_json(events: &[RadioEvent]) -> Value {
+    Value::Array(
+        events
+            .iter()
+            .map(|e| {
+                json!({
+                    "session": e.session,
+                    "id": e.id,
+                    "at_ms": e.at_ms,
+                    "hex": hex_of(&e.frame),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// One text line per event, for the text outputs; none when nothing arrived.
+pub fn event_lines(events: &[RadioEvent]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| {
+            format!(
+                "event: session {} id {} at {} ms: {}",
+                e.session,
+                e.id,
+                e.at_ms,
+                hex_of(&e.frame)
+            )
+        })
+        .collect()
+}
+
+fn with_events(mut v: Value, events: &[RadioEvent]) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.insert("events".to_string(), events_json(events));
+    }
+    v
+}
+
+/// The JSON form of the error of an identify, read, write or restore run: [`error_json`] with the `events` collected
+/// before the failure (schema 0.1.20).
+pub fn run_error_json(e: &DriverError, events: &[RadioEvent]) -> Value {
+    with_events(error_json(e), events)
+}
+
+/// The JSON form of a write report (`report` of the schema) with the run's `events`.
+pub fn report_json(r: &Report, events: &[RadioEvent]) -> Value {
+    with_events(report_value(r), events)
+}
+
+fn report_value(r: &Report) -> Value {
     match r {
         Report::DryRun(p) => dry_run(p),
         Report::Written(w) => written(w),
@@ -328,15 +378,16 @@ pub fn report_json(r: &Report) -> Value {
 }
 
 /// The JSON form of a read (`read` of the schema). The image is not in it.
-pub fn read_json(r: &ReadImage) -> Value {
-    json!({
+pub fn read_json(r: &ReadImage, events: &[RadioEvent]) -> Value {
+    let v = json!({
         "kind": "read",
         "identity": identity(&r.identity),
         "bytes": r.image.len(),
         "backup": path(&r.backup),
         "sidecar": path(&r.sidecar),
         "sha256": r.sha256,
-    })
+    });
+    with_events(v, events)
 }
 
 /// The result of a diagnostic region read (schema 0.3.20, P40): the blob saved in the backup folder as a diagnostic
@@ -461,11 +512,12 @@ pub fn record_json(r: &RecordBytes) -> Value {
 
 /// The JSON form of an identify result (`identify` of the schema). `firmware` is `""` and `size` is 0 where the pack
 /// could not tell them.
-pub fn identify_json(i: &Identity) -> Value {
-    json!({
+pub fn identify_json(i: &Identity, events: &[RadioEvent]) -> Value {
+    let v = json!({
         "kind": "identify",
         "identity": identity(i),
-    })
+    });
+    with_events(v, events)
 }
 
 /// The JSON form of a live get (`live_get` of the schema).
@@ -653,12 +705,13 @@ pub enum RestoreReport {
 }
 
 /// The JSON form of a restore result (`restore` of the schema): the three steps in order, each with its own result.
-pub fn restore_json(r: &RestoreReport) -> Value {
-    match r {
+/// `events` is the one list of the whole run; the write step's nested report has an empty one.
+pub fn restore_json(r: &RestoreReport, events: &[RadioEvent]) -> Value {
+    let v = match r {
         RestoreReport::DryRun(p) => json!({
             "kind": "restore-dry-run",
             "steps": [
-                {"step": "write", "plan": dry_run(&p.write)},
+                {"step": "write", "plan": with_events(dry_run(&p.write), &[])},
                 {"step": "restart", "limit_ms": p.limit_ms, "poll_ms": p.poll_ms},
                 {"step": "live-set", "plan": live_plan(&p.live_set), "temporary": p.temporary},
             ],
@@ -666,7 +719,7 @@ pub fn restore_json(r: &RestoreReport) -> Value {
         RestoreReport::Done(d) => json!({
             "kind": "restore",
             "steps": [
-                {"step": "write", "result": report_json(&d.write)},
+                {"step": "write", "result": report_json(&d.write, &[])},
                 {"step": "restart", "probes": d.restart.probes, "waited_ms": d.restart.waited_ms},
                 {"step": "live-set", "result": match &d.live_set.report {
                     LiveReport::Set(s) => live_set_detail_json(s, &d.live_set.detail),
@@ -674,12 +727,14 @@ pub fn restore_json(r: &RestoreReport) -> Value {
                 }},
             ],
         }),
-    }
+    };
+    with_events(v, events)
 }
 
-/// The JSON form of the error of a restore run: the driver error's members and, when a step ran, its name (`step`).
-pub fn restore_error_json(e: &RestoreError) -> Value {
-    let mut v = error_json(&e.error);
+/// The JSON form of the error of a restore run: the driver error's members, the run's `events` and, when a step ran,
+/// its name (`step`).
+pub fn restore_error_json(e: &RestoreError, events: &[RadioEvent]) -> Value {
+    let mut v = run_error_json(&e.error, events);
     if let (Some(o), Some(step)) = (v.as_object_mut(), e.step) {
         o.insert("step".to_string(), json!(step.name()));
     }

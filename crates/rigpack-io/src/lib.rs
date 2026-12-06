@@ -58,8 +58,8 @@ pub mod usb;
 pub mod wire_log;
 
 pub use ble::{
-    declared_layout, GattBackend, GattCharacteristic, GattFake, GattProperty, GattService,
-    GattTransport, GattValue,
+    declared_layout, GattBackend, GattCharacteristic, GattFake, GattFakeOpener, GattProperty,
+    GattService, GattTransport, GattValue,
 };
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
@@ -68,7 +68,9 @@ pub use driver::{
     RateFound, ReadImage, Report, SavedBackup, SecretDiff, SecretGuardRecord, SessionEnd,
     SessionLink, SessionPath, StreamLink, SystemClock, Unchanged, Written,
 };
-pub use error::{DriverError, IoError, LeaveOutcome, RestoreError, RestoreStep, Result};
+pub use error::{
+    DriverError, IoError, LeaveOutcome, RadioEvent, RestoreError, RestoreStep, Result,
+};
 pub use fake::{
     Delivery, FakeOpener, FakePacketOpener, Injection, InjectionKind, PacketFake, SentFrame,
     SharedFake, SharedPacketFake, StreamFake,

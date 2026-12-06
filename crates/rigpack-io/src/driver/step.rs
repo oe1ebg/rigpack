@@ -68,7 +68,7 @@ use super::{
     flow, Driver, DriverOptions, LiveReport, LiveValues, RateFound, ReadImage, Report, SessionEnd,
     SessionPath,
 };
-use crate::error::{DriverError, IoError};
+use crate::error::{DriverError, IoError, RadioEvent};
 use crate::transport::Control;
 
 /// A line setting the core admitted: its rate is one the pack declares. Only the core makes one.
@@ -234,10 +234,65 @@ pub(crate) fn unexpected(event: Option<Event>) -> DriverError {
     )))
 }
 
+thread_local! {
+    /// The unsolicited events of the innermost collecting scope ([`collecting`]) on this thread: none outside one.
+    static COLLECTED: std::cell::RefCell<Option<Vec<RadioEvent>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The scope that was in force before a collecting scope: put back when the collecting scope ends, also by a panic.
+struct Scope(Option<Vec<RadioEvent>>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        let outer = self.0.take();
+        COLLECTED.with(|c| c.replace(outer));
+    }
+}
+
+/// Run `run` in a fresh collecting scope: returns its result and the events [`collect`] and [`forward`] handed in
+/// meanwhile, in arrival order. The scope in force before is put back unchanged.
+pub(crate) fn collecting<R>(run: impl FnOnce() -> R) -> (R, Vec<RadioEvent>) {
+    let _outer = Scope(COLLECTED.with(|c| c.replace(Some(Vec::new()))));
+    let result = run();
+    let events = COLLECTED.with(|c| c.borrow_mut().take());
+    (result, events.unwrap_or_default())
+}
+
+/// The unsolicited events a machine set aside in the session `session` (`Machine::take_events`), handed to the
+/// collecting scope in force. Information only: nothing reads them to decide anything.
+pub(crate) fn collect(session: &'static str, events: Vec<rigpack_proto::Event>) {
+    forward(
+        events
+            .into_iter()
+            .map(|e| RadioEvent {
+                session: session.to_string(),
+                id: e.id,
+                at_ms: e.at,
+                frame: e.frame,
+            })
+            .collect(),
+    );
+}
+
+/// Hand collected events to the collecting scope in force; outside one they are dropped.
+pub(crate) fn forward(events: Vec<RadioEvent>) {
+    if events.is_empty() {
+        return;
+    }
+    COLLECTED.with(|c| {
+        if let Some(collected) = c.borrow_mut().as_mut() {
+            collected.extend(events);
+        }
+    });
+}
+
 /// The session core of one driver operation, with the result type `T`.
 pub struct Core<'a, T> {
     flow: Option<BoxFlow<'a, T>>,
     pending: bool,
+    /// The unsolicited events of the sessions that ended so far, in arrival order.
+    events: Vec<RadioEvent>,
 }
 
 impl<'a, T> Core<'a, T> {
@@ -245,7 +300,15 @@ impl<'a, T> Core<'a, T> {
         Core {
             flow: Some(flow),
             pending: false,
+            events: Vec::new(),
         }
+    }
+
+    /// Takes the unsolicited events (ADR 0037) that arrived in the sessions of this core since the last call, in
+    /// arrival order, each with the name of its session: after the core's end (`Ok` or `Err`) they are all of the
+    /// run's. Information only: no rule, gate or result of the core depends on them.
+    pub fn take_events(&mut self) -> Vec<RadioEvent> {
+        std::mem::take(&mut self.events)
     }
 
     /// The first output.
@@ -264,14 +327,17 @@ impl<'a, T> Core<'a, T> {
                 "the session core has ended".to_string(),
             ))));
         };
-        let poll = if self.pending == event.is_some() {
-            flow.resume(event.map(|e| match e {
-                Event::Disconnected => Event::Failed(IoError::Disconnected),
-                e => e,
-            }))
+        let (poll, events) = if self.pending == event.is_some() {
+            collecting(|| {
+                flow.resume(event.map(|e| match e {
+                    Event::Disconnected => Event::Failed(IoError::Disconnected),
+                    e => e,
+                }))
+            })
         } else {
-            Poll::Ready(Err(unexpected(event)))
+            (Poll::Ready(Err(unexpected(event))), Vec::new())
         };
+        self.events.extend(events);
         match poll {
             Poll::Emit(step) => {
                 self.pending = true;
