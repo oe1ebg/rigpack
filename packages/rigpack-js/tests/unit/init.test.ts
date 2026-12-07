@@ -62,7 +62,7 @@ describe('before initRigpack', () => {
       expect(e.message, name).toContain('initRigpack');
     }
     const radio = { radio: 'r', model: 'm', image: new Uint8Array(0), transport: {} as never };
-    for (const call of [() => pkg.identify(radio), () => pkg.read(radio), () => pkg.write(radio), () => pkg.requestUsbDevice('r')]) {
+    for (const call of [() => pkg.identify(radio), () => pkg.read(radio), () => pkg.write(radio), () => pkg.requestUsbDevice('r'), () => pkg.requestBluetoothDevice('r')]) {
       await expect(call()).rejects.toMatchObject({ kind: 'internal', message: expect.stringContaining('initRigpack') as string });
     }
   });

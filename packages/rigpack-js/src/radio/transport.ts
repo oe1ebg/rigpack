@@ -28,8 +28,18 @@ export interface UsbLink {
   resetOnStart: boolean;
 }
 
+/** The GATT settings of a packet link, from the pack's compiled protocol (ADR 0037). */
+export interface BleLink {
+  service: string;
+  writeCharacteristic: string;
+  replyCharacteristic: string;
+  writeKind: 'withResponse' | 'withoutResponse';
+  replyKind: 'notify' | 'indicate';
+  minMtu: number;
+}
+
 /** How a radio is reached. */
-export type RadioLink = { kind: 'stream'; serial: SerialLink } | { kind: 'packet'; usb: UsbLink };
+export type RadioLink = { kind: 'stream'; serial: SerialLink } | { kind: 'packet'; usb: UsbLink; ble?: BleLink };
 
 /** A radio of the product, as `radios()` lists it: the contract's descriptor, its link narrowed to `RadioLink`. */
 export type RadioInfo = Omit<RadioDescriptor, 'link'> & { link: RadioLink };

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RadioPanel from '../../src/components/RadioPanel.svelte';
 import { createSession } from '../../src/logic/session.js';
-import { fakeApi, fakePlatform } from './support.js';
+import { BLE_RADIOS, fakeApi, fakePlatform } from './support.js';
 
 afterEach(cleanup);
 
@@ -43,6 +43,28 @@ describe('RadioPanel', () => {
     expect(api.calls['read']?.[0]?.[0]).toMatchObject({ radio: 'made-a', model: 'ma2', transport });
     expect(session.state.source?.bytes).toEqual(new Uint8Array([9, 8, 7, 6]));
     expect(session.state.inputReport?.findings).toHaveLength(2);
+  });
+
+  it('offers a Bluetooth entry and hands the chosen way to the Platform', async () => {
+    const { platform } = mount({ radios: () => BLE_RADIOS }, fakePlatform({ transport: null }));
+    const picker = (): HTMLSelectElement => document.body.querySelectorAll('select')[0]!;
+    expect(Array.from(picker().options).map((o) => o.textContent)).toEqual(['Made Up A', 'Made Up B', 'Made Up B (Bluetooth)']);
+    const press = async (name: string | RegExp, count: number): Promise<void> => {
+      await fireEvent.click(screen.getByRole('button', { name }));
+      await waitFor(() => expect(platform.requested).toHaveLength(count));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Identify' }).hasAttribute('disabled')).toBe(false));
+    };
+    await press('Identify', 1);
+    await fireEvent.change(picker(), { target: { value: picker().options[1]!.value } });
+    expect(screen.getByText('USB packets, interface 3')).toBeTruthy();
+    await press('Identify', 2);
+    await fireEvent.change(picker(), { target: { value: picker().options[2]!.value } });
+    expect(screen.getByText('Bluetooth LE, service made-up-service')).toBeTruthy();
+    expect(Array.from(document.body.querySelectorAll('select')[1]!.options).map((o) => o.value)).toEqual(['mb1']);
+    await press('Identify', 3);
+    await press(/Read from the radio/, 4);
+    expect(platform.ways).toEqual(['serial', 'usb', 'bluetooth', 'bluetooth']);
+    expect(platform.requested[3]?.id).toBe('made-b');
   });
 
   it('shows a failed read and replaces no document', async () => {

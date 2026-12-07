@@ -91,9 +91,22 @@ A model that the product lists but has not verified ends with `model-unverified`
 A live write also stores, with no option (P49), the exact payload that the write session sends and the plan of the write in the backup folder, after the backup and before the first write-path frame, and never overwrites them. The `written` and `unchanged` results carry `stored_payload` (`payload`, `sha256`, `size`, `plan`, `plan_sha256`). A different file already under the same name rejects the write with the driver error `payload-exists-different`, a store failure with `payload-io`, each before any write-path frame. A dry run stores nothing.
 
 Transports: `nodeSerial(path, options?)` (Node; the optional peer dependency `serialport` >= 12, which this workspace does
-not install), `webSerial(port)` and `webUsb(device)` (browsers), with `requestPort()` and `requestUsbDevice(radio)`. A transport
+not install), `webSerial(port)`, `webUsb(device)` and `webBluetooth(device, options?)` (browsers), with `requestPort()`,
+`requestUsbDevice(radio)` and `requestBluetoothDevice(radio)`. A transport
 of the wrong kind for the radio, an unknown radio and an unknown model are `request` errors before anything is opened. A
 transport sends only a `SendFrame` that the pump took from a send step of the core: no `Uint8Array` is accepted.
+
+Bluetooth (ADR 0038): a radio whose packet link has `ble` is also reached over Web Bluetooth. `requestBluetoothDevice(radio)`
+opens the browser's chooser for the declared service. It needs a user gesture: call it first in the handler, before any
+other awaited call. `webBluetooth(device, { mtu })` is a packet transport that writes the frame in slices of the MTU minus
+3 bytes. The browser does not report the MTU, so it is the pack's declared minimum unless you pass a larger `mtu` (up to
+517) that you know the device negotiates. The API exists in a secure context in Chromium-based browsers, not in Firefox or
+Safari.
+
+```ts
+const device = await requestBluetoothDevice(radio); // in a click handler
+await identify({ radio, transport: webBluetooth(device) });
+```
 
 A read stores a full backup first. In Node the folder is `backup.dir`, or the product's default folder (ADR 0022). In a browser
 the only usable target is a `FileSystemDirectoryHandle` the user granted (`backup.handle`); the origin-private file system,

@@ -43,13 +43,20 @@ export interface SaveRequest {
   suggestedName: string;
 }
 
+/** How the user chose to reach a radio: the picker's entry. */
+export type RadioWay = 'serial' | 'usb' | 'bluetooth';
+
 export interface Platform {
   /** Ask the user for a file; nothing when they cancel. */
   openFile(): Promise<OpenedFile | null | undefined>;
   /** Offer data for saving under a suggested name. */
   saveFile(request: SaveRequest): Promise<void>;
-  /** Ask for a transport to the radio; nothing when the user cancels. */
-  requestTransport(radio: RadioInfo): Promise<Transport | null | undefined>;
+  /**
+   * Ask for a transport to the radio; nothing when the user cancels. `way` is the chosen entry of the picker. It is the
+   * first awaited call of a read and of an identify, so a host can open the browser's device chooser within the user
+   * gesture.
+   */
+  requestTransport(radio: RadioInfo, way?: RadioWay): Promise<Transport | null | undefined>;
   /** Where the full backup of a read goes; handed to `read` unchanged. */
   backup?: BackupOption;
 }

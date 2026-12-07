@@ -10,6 +10,8 @@ import type { BackupTarget, DirectoryHandleLike } from './backup.js';
 import { pump } from './pump.js';
 import type { Progress, SessionLike } from './pump.js';
 import type { RadioInfo, Transport } from './transport.js';
+import { requestBluetoothDeviceFor } from './webbluetooth.js';
+import type { WebBluetoothDeviceLike } from './webbluetooth.js';
 import { requestUsbDeviceFor } from './webusb.js';
 import type { WebUsbDeviceLike } from './webusb.js';
 
@@ -164,6 +166,7 @@ export interface RadioApi {
   read(options: ReadOptions): Promise<ReadResult>;
   write(options: WriteOptions): Promise<WriteResult>;
   requestUsbDevice(radio: string): Promise<WebUsbDeviceLike>;
+  requestBluetoothDevice(radio: string): Promise<WebBluetoothDeviceLike>;
 }
 
 /** The folder name for the core, and the target of its folder and store steps. */
@@ -289,6 +292,8 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
     },
 
     requestUsbDevice: async (radio) => requestUsbDeviceFor(radioOf(radio).link),
+
+    requestBluetoothDevice: async (radio) => requestBluetoothDeviceFor(radioOf(radio).link),
   };
 }
 
@@ -319,3 +324,7 @@ export const write = async (options: WriteOptions): Promise<WriteResult> => api(
 
 /** `navigator.usb.requestDevice` for the USB match of a radio (a user gesture is needed). */
 export const requestUsbDevice = async (radio: string): Promise<WebUsbDeviceLike> => api().requestUsbDevice(radio);
+
+/** `navigator.bluetooth.requestDevice` for the declared service of a radio (a user gesture is needed). */
+export const requestBluetoothDevice = async (radio: string): Promise<WebBluetoothDeviceLike> =>
+  api().requestBluetoothDevice(radio);
