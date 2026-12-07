@@ -227,6 +227,27 @@ mod through_the_driver {
         }
     }
 
+    #[test]
+    fn reset_on_start_on_the_native_windows_backend_is_refused_before_any_byte() {
+        let fake = FakeUsb::new();
+        let mut s = settings();
+        s.reset_on_start = true;
+        let m = s.device;
+        fake.plug(m.vendor_id, m.product_id, 64);
+        fake.act_as_native_windows();
+        let mut opener = fake.opener(s, Box::new(VirtualClock::default()));
+        let e = Driver::<TpGate>::new(DriverOptions::default())
+            .identify_packets(&mut opener, &mut VirtualClock::default())
+            .unwrap_err();
+        assert_eq!(e.code(), "io");
+        let text = e.to_string();
+        assert!(text.starts_with("io: usb-control-unsupported:"), "{text}");
+        assert!(text.contains("reset") && text.contains("Windows"), "{text}");
+        assert_eq!(fake.searches(), 0);
+        assert!(fake.opened().is_empty());
+        untouched(&fake);
+    }
+
     /// From the first reconnect sleep on, the device node is not accessible.
     struct Deny {
         fake: FakeUsb,

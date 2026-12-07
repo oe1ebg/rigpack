@@ -14,7 +14,10 @@ use rigpack_proto::{GatedVendorRequest, Millis, VendorData};
 
 use nusb::descriptors::TransferType;
 
-use super::{DeviceEntry, EndpointLayout, InterfaceLayout, TransferKind, UsbBackend, UsbDevice};
+use super::{
+    ControlLimits, DeviceControl, DeviceEntry, EndpointLayout, InterfaceLayout, TransferKind,
+    UsbBackend, UsbDevice,
+};
 use crate::error::{IoError, Result};
 
 /// The system's USB stack. A listed device is kept by the number of its listing, so that `open` opens the one that
@@ -54,6 +57,21 @@ fn map_claim(interface: u8, e: nusb::Error) -> IoError {
     }
 }
 
+/// A reset or a configuration that the USB stack does not support has an error of its own.
+fn map_control(control: DeviceControl, e: nusb::Error) -> IoError {
+    match e.kind() {
+        nusb::ErrorKind::Unsupported => IoError::UsbControlUnsupported {
+            control: control.name(),
+            platform: if cfg!(target_os = "windows") {
+                ControlLimits::WINDOWS.platform
+            } else {
+                std::env::consts::OS
+            },
+        },
+        _ => map_error(control.name(), e),
+    }
+}
+
 fn map_transfer(operation: &str, e: TransferError) -> IoError {
     match e {
         TransferError::Cancelled => IoError::Timeout,
@@ -66,6 +84,15 @@ fn map_transfer(operation: &str, e: TransferError) -> IoError {
 }
 
 impl UsbBackend for NusbBackend {
+    fn control_limits(&self) -> ControlLimits {
+        // chosen by the build target only
+        if cfg!(target_os = "windows") {
+            ControlLimits::WINDOWS
+        } else {
+            ControlLimits::NONE
+        }
+    }
+
     fn list(&mut self) -> Result<Vec<DeviceEntry>> {
         self.listed = nusb::list_devices()
             .wait()
@@ -120,7 +147,7 @@ impl UsbDevice for NusbDevice {
         self.device
             .set_configuration(configuration)
             .wait()
-            .map_err(|e| map_error("set configuration", e))
+            .map_err(|e| map_control(DeviceControl::SetConfiguration, e))
     }
 
     fn claim(&mut self, interface: u8) -> Result<()> {
@@ -137,7 +164,7 @@ impl UsbDevice for NusbDevice {
         self.device
             .reset()
             .wait()
-            .map_err(|e| map_error("reset", e))
+            .map_err(|e| map_control(DeviceControl::Reset, e))
     }
 
     fn max_packet_size(&mut self, endpoint: u8) -> Result<usize> {

@@ -100,6 +100,24 @@ fn the_system_usb_backend_maps_a_denied_access() {
     assert!(source.contains("_ => map_access(\"claim interface\", e)"));
 }
 
+/// The system backend maps an unsupported reset or configuration to its own error, and picks the Windows limits by
+/// the build target alone (read from the source, as below).
+#[test]
+fn the_system_usb_backend_maps_an_unsupported_device_control() {
+    let source = include_str!("../usb/nusb_backend.rs");
+    assert!(source.contains("ErrorKind::Unsupported => IoError::UsbControlUnsupported"));
+    assert!(source.contains("map_control(DeviceControl::SetConfiguration, e)"));
+    assert!(source.contains("map_control(DeviceControl::Reset, e)"));
+    let limits = source
+        .split_once("fn control_limits")
+        .and_then(|(_, rest)| rest.split_once("fn list"))
+        .expect("the backend reports its limits")
+        .0;
+    assert!(limits.contains("cfg!(target_os = \"windows\")"));
+    assert!(limits.contains("ControlLimits::WINDOWS") && limits.contains("ControlLimits::NONE"));
+    assert!(!limits.contains("env::") && !limits.contains("self."));
+}
+
 /// Nothing in rigpack detaches an operating-system driver from a USB interface: the system backend never calls a
 /// detach function of the USB crate (the source is read at compile time, so this runs without the `usb` feature).
 #[test]
