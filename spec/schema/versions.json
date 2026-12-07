@@ -86,12 +86,12 @@
       "sha256": "24db8113a410629fd1610da0d6ad76c45ad0e647b3f4462856185b6a6431ca46"
     },
     "machine_results.schema.json": {
-      "version": "0.1.19",
-      "sha256": "1bad16531197e084b7f54c8008556aa62700ed7ab7b8304d3753b3f433241d7b"
+      "version": "0.1.20",
+      "sha256": "14dac9d9615a326525b8437e91a889ad8d19441dd4d154b562433a02861f69b0"
     },
     "mcp_results.schema.json": {
-      "version": "0.1.16",
-      "sha256": "6fb01ecad75473ff4f7a4baa562e3fa0d5f5e212c62f85c8a6cc3c06dafe74c2"
+      "version": "0.1.17",
+      "sha256": "8b240387e15edb4777eb30113383aa3d13fa8699a0cdc235808454c2cc5dd49c"
     },
     "normalisation.schema.json": {
       "version": "0.1.0",

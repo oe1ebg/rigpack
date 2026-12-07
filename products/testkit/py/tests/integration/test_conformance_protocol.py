@@ -329,6 +329,7 @@ def test_a_live_restore_on_the_fake_succeeds_and_sets_the_items_in_the_declared_
     frames = [bytes.fromhex(f[1]) for f in sent]
     sets = [f for f in frames if f.startswith((b"SQL ", b"BL "))]
     assert sets == [b"SQL 4\r", b"SQL 2\r", b"BL 2\r"]
+    assert result["events"] == []
 
 
 @pytest.mark.parametrize("live", [False, True])

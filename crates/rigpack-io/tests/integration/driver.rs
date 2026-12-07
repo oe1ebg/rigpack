@@ -173,7 +173,7 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
             assert_eq!(got, expect, "{what}: {result:?}");
             // the JSON form of the result follows machine_results.schema.json
             let json = match &result {
-                Ok(report) => report_json(report),
+                Ok(report) => report_json(report, &[]),
                 Err(e) => error_json(e),
             };
             let def = if result.is_ok() {
@@ -271,7 +271,7 @@ fn a_dry_run_report_follows_the_schema() {
         .expect("a dry run succeeds");
     assert!(matches!(report, Report::DryRun(_)), "{report:?}");
     assert_eq!(opener.attempts(), 0);
-    let json = report_json(&report);
+    let json = report_json(&report, &[]);
     validate_def("machine_results.schema.json", "report", &json, "dry run")
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(json["kind"], "dry-run");

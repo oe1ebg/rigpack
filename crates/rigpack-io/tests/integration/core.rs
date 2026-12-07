@@ -232,12 +232,12 @@ fn through_the_pump(s: &Scenario) -> Run {
         Op::Identify => outcome(
             &Driver::<TcGate>::new(options).identify(&mut stream, &mut clock),
             &dir,
-            identify_json,
+            |i| identify_json(i, &[]),
         ),
         Op::IdentifyPackets => outcome(
             &Driver::<TpGate>::new(options).identify_packets(&mut packet, &mut clock),
             &dir,
-            identify_json,
+            |i| identify_json(i, &[]),
         ),
         Op::Search => outcome(
             &Driver::<TcGate>::new(options).search_rate(&mut stream, &mut clock),
@@ -249,17 +249,17 @@ fn through_the_pump(s: &Scenario) -> Run {
                 .confirm_variant(s.confirm_variant())
                 .write(s.image(), &mut stream, &mut clock),
             &dir,
-            report_json,
+            |r| report_json(r, &[]),
         ),
         Op::RateChange => outcome(
             &Driver::<TcRateChange>::new(options).write(s.image(), &mut stream, &mut clock),
             &dir,
-            report_json,
+            |r| report_json(r, &[]),
         ),
         Op::WritePackets => outcome(
             &Driver::<TpGate>::new(options).write_packets(s.image(), &mut packet, &mut clock),
             &dir,
-            report_json,
+            |r| report_json(r, &[]),
         ),
         Op::ReadGrown => outcome(
             &Driver::<TpGate>::new(options).read_packets_with(
@@ -486,15 +486,13 @@ fn through_the_core(s: &Scenario) -> Run {
     );
     let mut feeder = Feeder::new(s.transcripts(), packet);
     let outcome = match op_of(s) {
-        Op::Identify => outcome(
-            &feeder.drive(step::identify::<TcGate>()),
-            &dir,
-            identify_json,
-        ),
+        Op::Identify => outcome(&feeder.drive(step::identify::<TcGate>()), &dir, |i| {
+            identify_json(i, &[])
+        }),
         Op::IdentifyPackets => outcome(
             &feeder.drive(step::identify_packets::<TpGate>()),
             &dir,
-            identify_json,
+            |i| identify_json(i, &[]),
         ),
         Op::Search => outcome(
             &feeder.drive(step::search_rate::<TcGate>()),
@@ -508,17 +506,17 @@ fn through_the_core(s: &Scenario) -> Run {
                 s.image(),
             )),
             &dir,
-            report_json,
+            |r| report_json(r, &[]),
         ),
         Op::RateChange => outcome(
             &feeder.drive(step::write::<TcRateChange>(&options, s.image())),
             &dir,
-            report_json,
+            |r| report_json(r, &[]),
         ),
         Op::WritePackets => outcome(
             &feeder.drive(step::write_packets::<TpGate>(&options, s.image())),
             &dir,
-            report_json,
+            |r| report_json(r, &[]),
         ),
         Op::ReadGrown => outcome(
             &feeder.drive(step::read_packets_with::<TpGate>(
@@ -635,7 +633,7 @@ fn the_identity_and_the_rate_found_are_the_scenarios_own() {
                     firmware: s.meta()["identity"]["firmware"].as_str().unwrap().into(),
                     size: s.meta()["identity"]["size"].as_u64().unwrap() as usize,
                 };
-                assert_eq!(*v, identify_json(&want), "{}", s.pack);
+                assert_eq!(*v, identify_json(&want, &[]), "{}", s.pack);
             }
             ("rate_search_found", Ok(v)) => {
                 assert_eq!(v["rate"], s.meta()["rate_found"], "{}", s.name)
