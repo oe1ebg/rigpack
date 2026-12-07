@@ -3,11 +3,13 @@
 //! Every rule of the write (the backup, the identity checks, the image policy, the gate, the read-back) is the
 //! driver's; this module only parses, refuses what is missing before anything is opened, and prints the report.
 
-use rigpack_io::report::report_json;
+use rigpack_io::report::{event_lines, report_json};
 use rigpack_io::{DriverError, DriverOptions, Report};
 
 use crate::backup_dir;
-use crate::radio::{driver_failed, openers, overwrite_ok, pick, RadioEntry, RadioIo, Watch};
+use crate::radio::{
+    driver_failed, openers, overwrite_ok, pick, run_failed, RadioEntry, RadioIo, Watch,
+};
 use crate::util::{line, read};
 use crate::{Call, FAILED, OK, REFUSED};
 
@@ -98,6 +100,7 @@ fn write_run(
         sources: Some(sources),
         ..DriverOptions::default()
     };
+    let mut events = Vec::new();
     let result = opened.write(
         entry,
         options,
@@ -107,16 +110,20 @@ fn write_run(
         io.interrupt
             .as_mut()
             .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+        &mut events,
     );
     let saved = watch.finish(call.err);
     let report = match result {
         Ok(r) => r,
-        Err(e) => return Ok(driver_failed(call, &e)),
+        Err(e) => return Ok(run_failed(call, &e, &events)),
     };
     if call.json {
-        line(call.out, &report_json(&report).to_string());
+        line(call.out, &report_json(&report, &events).to_string());
     } else {
         print_report(call, &report, &folder);
+        for l in event_lines(&events) {
+            line(call.out, &l);
+        }
     }
     Ok(if saved { OK } else { FAILED })
 }

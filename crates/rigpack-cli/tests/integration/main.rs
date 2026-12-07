@@ -12,6 +12,7 @@ mod common;
 mod convert;
 mod device_info;
 mod docs;
+mod events;
 mod extension;
 mod interrupt;
 mod mcp;

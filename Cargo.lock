@@ -739,7 +739,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rigpack-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "getrandom",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "flate2",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rigpack-codec",
  "rigpack-pack-toyclone",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-io"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nusb",
  "rigpack-codec",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-pack-toyclone"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rigpack-codec",
  "rigpack-conformance",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-pack-toypacket"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rigpack-codec",
  "rigpack-conformance",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "rigpack-pack-toyclone",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pyo3",
  "rigpack-cli",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-spec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-testkit-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rigpack-cli",
  "rigpack-codec",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-testkit-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pyo3",
  "rigpack-cli",
@@ -886,7 +886,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-testkit-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rigpack-codec",
  "rigpack-pack-toyclone",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "rigpack-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "rigpack-codec",

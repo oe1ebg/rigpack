@@ -533,7 +533,7 @@ fn a_restore_dry_run_lists_the_slot_with_the_supplied_value_in_its_write_step() 
     );
     assert!(r.bench.opens().is_empty());
     assert!(r.files.is_empty());
-    let j = crate::report::restore_json(r.result.as_ref().unwrap());
+    let j = crate::report::restore_json(r.result.as_ref().unwrap(), &[]);
     assert_eq!(j["steps"][0]["step"], "write");
     let slot = &j["steps"][0]["plan"]["operator_values"][0];
     assert_eq!(
@@ -572,7 +572,7 @@ fn a_live_restore_with_a_valid_value_fills_it_into_the_write_step_and_reports_it
             value: 42
         }]
     );
-    let j = crate::report::restore_json(r.result.as_ref().unwrap());
+    let j = crate::report::restore_json(r.result.as_ref().unwrap(), &[]);
     assert_eq!(
         j["steps"][0]["result"]["operator_values"],
         json!([{"key": "tp_unit_id", "value": 42}]),

@@ -18,11 +18,11 @@ use std::sync::OnceLock;
 use rigpack_codec::Kit;
 use rigpack_io::backup_dir::Os;
 use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFailure};
-use rigpack_io::report::{error_json, exit_of_code, identify_json, read_json, report_json};
-use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage, Report};
+use rigpack_io::report::{exit_of_code, identify_json, read_json, report_json, run_error_json};
+use rigpack_io::{Control, DriverError, DriverOptions, IoError, RadioEvent, ReadImage, Report};
 use rigpack_proto::{
-    DriverPack, GatedVendorRequest, Identity, Parity, Protocol, ReadMode, TransportSettings,
-    UsbSettings, VendorData, VendorRequest,
+    BleReplyKind, BleSettings, BleWriteKind, DriverPack, GatedVendorRequest, Identity, Parity,
+    Protocol, ReadMode, TransportSettings, UsbSettings, VendorData, VendorRequest,
 };
 use serde_json::{json, Value};
 
@@ -122,7 +122,7 @@ impl RadioEntry {
 /// How a radio is reached.
 enum Link {
     Stream(TransportSettings),
-    Packet(UsbSettings),
+    Packet(UsbSettings, Option<BleSettings>),
 }
 
 impl RadioEntry {
@@ -133,7 +133,7 @@ impl RadioEntry {
             .map_err(|e| BindError::internal(format!("{}: {e}", self.id)))?;
         match (p.transport.clone(), p.usb().cloned()) {
             (Some(t), _) => Ok(Link::Stream(t)),
-            (None, Some(u)) => Ok(Link::Packet(u)),
+            (None, Some(u)) => Ok(Link::Packet(u, p.ble().cloned())),
             (None, None) => Err(BindError::internal(format!(
                 "{}: the pack declares no transport",
                 self.id
@@ -242,9 +242,29 @@ fn usb_json(u: &UsbSettings) -> Value {
     })
 }
 
+/// The `ble` object of a packet link: the pack's GATT declaration (ADR 0037).
+fn ble_json(b: &BleSettings) -> Value {
+    let write = match b.write_kind {
+        BleWriteKind::WithResponse => "withResponse",
+        BleWriteKind::WithoutResponse => "withoutResponse",
+    };
+    let reply = match b.reply_kind {
+        BleReplyKind::Notify => "notify",
+        BleReplyKind::Indicate => "indicate",
+    };
+    json!({
+        "service": b.service,
+        "writeCharacteristic": b.write_characteristic,
+        "replyCharacteristic": b.reply_characteristic,
+        "writeKind": write,
+        "replyKind": reply,
+        "minMtu": b.min_mtu,
+    })
+}
+
 /// The product name and its radios: `{product, radios: [{id, link, name, models}]}` (the `RadioDescriptor` of the
 /// contract). `link` is `{kind: "stream", serial: {...}}` or `{kind: "packet", usb: {...}}` from the pack's compiled
-/// protocol. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
+/// protocol; a packet link of a pack that declares `ble` also has `ble: {...}`. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
 /// `{code, name}` from that pack's version data, in spec order (a model without a name shows its code).
 pub fn radios() -> Result<Value, BindError> {
     radios_in(&REGISTRY, crate::api::kit()?)
@@ -256,7 +276,13 @@ pub(crate) fn radios_in(cell: &OnceLock<Registry>, kit: &Kit) -> Result<Value, B
     for r in reg.radios {
         let link = match r.link()? {
             Link::Stream(t) => json!({"kind": "stream", "serial": settings_json(&t)}),
-            Link::Packet(u) => json!({"kind": "packet", "usb": usb_json(&u)}),
+            Link::Packet(u, ble) => {
+                let mut link = json!({"kind": "packet", "usb": usb_json(&u)});
+                if let Some(b) = ble {
+                    link["ble"] = ble_json(&b);
+                }
+                link
+            }
         };
         let pack = kit.pack(r.id).ok_or_else(|| {
             BindError::internal(format!("the kit has no pack for the radio {}", r.id))
@@ -340,7 +366,7 @@ impl RadioSession {
         let e = entry(registry_in(cell)?, radio)?;
         let core = match e.link()? {
             Link::Stream(_) => (e.identify)(),
-            Link::Packet(_) => (e.identify_packets)(),
+            Link::Packet(..) => (e.identify_packets)(),
         };
         Ok(RadioSession {
             run: Some(Run::Identify(core)),
@@ -403,7 +429,7 @@ impl RadioSession {
         };
         let core = match e.link()? {
             Link::Stream(_) => (e.read)(&options, &identity, mode),
-            Link::Packet(_) => (e.read_packets)(&options, &identity, mode),
+            Link::Packet(..) => (e.read_packets)(&options, &identity, mode),
         };
         Ok(RadioSession {
             run: Some(Run::Read(core)),
@@ -547,7 +573,7 @@ impl RadioSession {
         };
         let core = match e.link()? {
             Link::Stream(_) => (e.write)(&options, variant_confirmed, image),
-            Link::Packet(_) => (e.write_packets)(&options, variant_confirmed, image),
+            Link::Packet(..) => (e.write_packets)(&options, variant_confirmed, image),
         };
         Ok(RadioSession {
             run: Some(Run::Write(core)),
@@ -567,35 +593,48 @@ impl RadioSession {
 
     fn advance(&mut self, event: Option<Event>) -> Out {
         let Some(run) = self.run.as_mut() else {
-            return end_error(&DriverError::Io(IoError::Unsupported(
-                "the session core has ended".to_string(),
-            )));
+            return end_error(
+                &DriverError::Io(IoError::Unsupported(
+                    "the session core has ended".to_string(),
+                )),
+                &[],
+            );
         };
+        // each arm takes the events of a core that ended: its end object carries them (ADR 0037)
         let out = match run {
-            Run::Identify(core) => match event {
-                None => core.start(),
-                Some(e) => core.step(e),
+            Run::Identify(core) => {
+                let out = match event {
+                    None => core.start(),
+                    Some(e) => core.step(e),
+                };
+                let events = ended_events(core, &out);
+                out.map_end(events, |i, events| Out {
+                    value: json!({"kind": "end", "ok": true, "result": identify_json(&i, events)}),
+                    bytes: None,
+                })
             }
-            .map_end(|i| Out {
-                value: json!({"kind": "end", "ok": true, "result": identify_json(&i)}),
-                bytes: None,
-            }),
-            Run::Read(core) => match event {
-                None => core.start(),
-                Some(e) => core.step(e),
+            Run::Read(core) => {
+                let out = match event {
+                    None => core.start(),
+                    Some(e) => core.step(e),
+                };
+                let events = ended_events(core, &out);
+                out.map_end(events, |r, events| Out {
+                    value: json!({"kind": "end", "ok": true, "result": read_json(&r, events)}),
+                    bytes: Some(("image", r.image)),
+                })
             }
-            .map_end(|r| Out {
-                value: json!({"kind": "end", "ok": true, "result": read_json(&r)}),
-                bytes: Some(("image", r.image)),
-            }),
-            Run::Write(core) => match event {
-                None => core.start(),
-                Some(e) => core.step(e),
+            Run::Write(core) => {
+                let out = match event {
+                    None => core.start(),
+                    Some(e) => core.step(e),
+                };
+                let events = ended_events(core, &out);
+                out.map_end(events, |r, events| Out {
+                    value: json!({"kind": "end", "ok": true, "result": report_json(&r, events)}),
+                    bytes: None,
+                })
             }
-            .map_end(|r| Out {
-                value: json!({"kind": "end", "ok": true, "result": report_json(&r)}),
-                bytes: None,
-            }),
         };
         match out {
             Ended::Step(step) => step_out(step),
@@ -603,9 +642,9 @@ impl RadioSession {
                 self.run = None;
                 out
             }
-            Ended::Failed(e) => {
+            Ended::Failed(e, events) => {
                 self.run = None;
-                end_error(&e)
+                end_error(&e, &events)
             }
         }
     }
@@ -614,28 +653,36 @@ impl RadioSession {
 enum Ended {
     Step(Step),
     Done(Out),
-    Failed(DriverError),
+    Failed(DriverError, Vec<RadioEvent>),
+}
+
+/// The events of a core whose output is its end; none before that.
+fn ended_events<T>(core: &mut Core<'static, T>, out: &Output<T>) -> Vec<RadioEvent> {
+    match out {
+        Output::Step(_) => Vec::new(),
+        Output::End(_) => core.take_events(),
+    }
 }
 
 trait MapEnd<T> {
-    fn map_end(self, f: impl FnOnce(T) -> Out) -> Ended;
+    fn map_end(self, events: Vec<RadioEvent>, f: impl FnOnce(T, &[RadioEvent]) -> Out) -> Ended;
 }
 
 impl<T> MapEnd<T> for Output<T> {
-    fn map_end(self, f: impl FnOnce(T) -> Out) -> Ended {
+    fn map_end(self, events: Vec<RadioEvent>, f: impl FnOnce(T, &[RadioEvent]) -> Out) -> Ended {
         match self {
             Output::Step(s) => Ended::Step(s),
-            Output::End(Ok(t)) => Ended::Done(f(t)),
-            Output::End(Err(e)) => Ended::Failed(e),
+            Output::End(Ok(t)) => Ended::Done(f(t, &events)),
+            Output::End(Err(e)) => Ended::Failed(e, events),
         }
     }
 }
 
-/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message}, exit}`, `exit` being the
-/// shared exit code of the error's code (`rigpack_io::report::exit_of_code`).
-pub fn end_error(e: &DriverError) -> Out {
+/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message, events}, exit}`, `exit` being
+/// the shared exit code of the error's code (`rigpack_io::report::exit_of_code`).
+pub fn end_error(e: &DriverError, events: &[RadioEvent]) -> Out {
     Out {
-        value: json!({"kind": "end", "ok": false, "error": error_json(e), "exit": exit_of_code(e.code())}),
+        value: json!({"kind": "end", "ok": false, "error": run_error_json(e, events), "exit": exit_of_code(e.code())}),
         bytes: None,
     }
 }

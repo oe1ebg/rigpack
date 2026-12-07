@@ -3,7 +3,7 @@
 // changes a radio.
 import type { BackupOption, IdentifyResult, Progress, RadioInfo, ReadOptions, ReadResult, Transport } from 'rigpack-js';
 import { describeError } from './errors.js';
-import type { Platform, RigpackApi } from './platform.js';
+import type { Platform, RadioWay, RigpackApi } from './platform.js';
 
 export type RadioModel = RadioInfo['models'][number];
 
@@ -17,9 +17,32 @@ export function findRadio(radios: readonly RadioInfo[], id: string): RadioInfo |
   return radios.find((r) => r.id === id);
 }
 
+/** The way of a radio's plain entry: its link. */
+export function plainWay(radio: RadioInfo): RadioWay {
+  return radio.link.kind === 'stream' ? 'serial' : 'usb';
+}
+
+/** One entry of the radio picker. */
+export interface RadioEntry {
+  key: string;
+  label: string;
+  radio: RadioInfo;
+  way: RadioWay;
+}
+
+/** The entries of the picker: each radio, and a second entry for a radio that has a Bluetooth link. */
+export function entriesOf(radios: readonly RadioInfo[]): RadioEntry[] {
+  return radios.flatMap((radio) => {
+    const plain: RadioEntry = { key: radio.id, label: radio.name, radio, way: plainWay(radio) };
+    if (radio.link.kind !== 'packet' || !radio.link.ble) return [plain];
+    return [plain, { key: `bluetooth:${radio.id}`, label: `${radio.name} (Bluetooth)`, radio, way: 'bluetooth' as const }];
+  });
+}
+
 /** One line about the link of a descriptor, from the descriptor alone. */
-export function linkSummary(radio: RadioInfo): string {
+export function linkSummary(radio: RadioInfo, way: RadioWay = plainWay(radio)): string {
   const link = radio.link;
+  if (way === 'bluetooth' && link.kind === 'packet' && link.ble) return `Bluetooth LE, service ${link.ble.service}`;
   if (link.kind === 'stream') {
     const s = link.serial;
     return `serial, ${s.rate} baud, ${s.dataBits} data bits, parity ${s.parity}, ${s.stopBits} stop bits`;
@@ -65,9 +88,10 @@ export async function runRead(
   radio: RadioInfo,
   model: string,
   onProgress: (p: Progress) => void,
+  way: RadioWay = plainWay(radio),
 ): Promise<ReadOutcome> {
   try {
-    const transport = await platform.requestTransport(radio);
+    const transport = await platform.requestTransport(radio, way);
     if (!transport) return { status: 'cancelled' };
     const result = await api.read(readOptions(radio.id, model, transport, platform.backup, onProgress));
     return { status: 'done', result, name: imageName(radio.id, model) };
@@ -78,9 +102,14 @@ export async function runRead(
 
 export type IdentifyOutcome = { status: 'cancelled' } | { status: 'failed'; error: string } | { status: 'done'; result: IdentifyResult };
 
-export async function runIdentify(api: RigpackApi, platform: Platform, radio: RadioInfo): Promise<IdentifyOutcome> {
+export async function runIdentify(
+  api: RigpackApi,
+  platform: Platform,
+  radio: RadioInfo,
+  way: RadioWay = plainWay(radio),
+): Promise<IdentifyOutcome> {
   try {
-    const transport = await platform.requestTransport(radio);
+    const transport = await platform.requestTransport(radio, way);
     if (!transport) return { status: 'cancelled' };
     const result = await api.identify({ radio: radio.id, transport });
     return { status: 'done', result };

@@ -4,6 +4,7 @@ import * as pkg from '../../src/index.js';
 import { SendFrame, VendorCall, issueFrame, issueVendor } from '../../src/radio/frame.js';
 import { nodeSerial } from '../../src/radio/node-serial.js';
 import type { Transport } from '../../src/radio/transport.js';
+import { webBluetooth } from '../../src/radio/webbluetooth.js';
 import { webSerial } from '../../src/radio/webserial.js';
 import { webUsb } from '../../src/radio/webusb.js';
 import { streamLink } from '../support/radio.js';
@@ -70,6 +71,7 @@ describe('what the package exports', () => {
       nodeSerial('placeholder-port'),
       webSerial({ readable: null, writable: null, open: () => Promise.resolve(), close: () => Promise.resolve() }),
       webUsb({} as never),
+      webBluetooth({} as never),
     ];
     for (const t of transports) {
       const proto = Object.getPrototypeOf(t) as object;

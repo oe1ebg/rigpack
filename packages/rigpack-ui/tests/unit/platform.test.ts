@@ -21,6 +21,6 @@ describe('platform', () => {
     expectTypeOf<keyof Platform>().toEqualTypeOf<'openFile' | 'saveFile' | 'requestTransport' | 'backup'>();
     expectTypeOf<keyof SaveRequest>().toEqualTypeOf<'data' | 'suggestedName'>();
     expectTypeOf<keyof OpenedFile>().toEqualTypeOf<'name' | 'bytes'>();
-    expect(Object.keys(fakePlatform()).sort()).toEqual(['opens', 'openFile', 'requestTransport', 'requested', 'saveFile', 'saved'].sort());
+    expect(Object.keys(fakePlatform()).sort()).toEqual(['opens', 'openFile', 'requestTransport', 'requested', 'saveFile', 'saved', 'ways'].sort());
   });
 });

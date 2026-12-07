@@ -47,7 +47,7 @@ use rigpack_proto::{BleReplyKind, BleSettings, BleWriteKind, GatePath, GatedFram
 use crate::error::{IoError, Result};
 use crate::hex;
 use crate::transcript::{Event, Kind, Transcript};
-use crate::transport::{Control, PacketTransport};
+use crate::transport::{Control, PacketOpener, PacketTransport};
 use crate::SentFrame;
 
 /// What a characteristic can do.
@@ -444,5 +444,35 @@ impl GattBackend for GattFake {
             }
         }
         Ok(())
+    }
+}
+
+/// A packet opener over the fake GATT peer, for tests: each open is the next transcript on a new peer that offers what
+/// `ble` declares, behind a [`GattTransport`]. An open past the last transcript fails.
+pub struct GattFakeOpener {
+    scripts: std::collections::VecDeque<Transcript>,
+    ble: BleSettings,
+    mtu: u16,
+}
+
+impl GattFakeOpener {
+    /// An opener that plays `scripts` in order at the negotiated `mtu`.
+    pub fn new(scripts: Vec<Transcript>, ble: &BleSettings, mtu: u16) -> GattFakeOpener {
+        GattFakeOpener {
+            scripts: scripts.into(),
+            ble: ble.clone(),
+            mtu,
+        }
+    }
+}
+
+impl PacketOpener for GattFakeOpener {
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>> {
+        let script = self
+            .scripts
+            .pop_front()
+            .ok_or_else(|| IoError::Unsupported("no further GATT transcript".to_string()))?;
+        let peer = GattFake::for_settings(&script, &self.ble, self.mtu)?;
+        Ok(Box::new(GattTransport::open(peer, &self.ble)?))
     }
 }

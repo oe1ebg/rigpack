@@ -142,7 +142,7 @@ fn the_lookup_subcommands_print_text_and_the_dictionary_result_with_json() {
 
     let o = cli(&["version"]);
     assert!(
-        o.out.contains("kit 0.1.0") && o.out.contains("pack "),
+        o.out.contains("kit 0.2.0") && o.out.contains("pack "),
         "{}",
         o.out
     );

@@ -48,6 +48,25 @@ export const RADIOS: RadioInfo[] = [
   },
 ] as unknown as RadioInfo[];
 
+/** The second made-up radio with a Bluetooth link besides its USB link. */
+export const BLE_RADIOS: RadioInfo[] = [
+  RADIOS[0]!,
+  {
+    ...RADIOS[1]!,
+    link: {
+      ...(RADIOS[1]!.link as Extract<RadioInfo['link'], { kind: 'packet' }>),
+      ble: {
+        service: 'made-up-service',
+        writeCharacteristic: 'made-up-write',
+        replyCharacteristic: 'made-up-reply',
+        writeKind: 'withoutResponse',
+        replyKind: 'notify',
+        minMtu: 23,
+      },
+    },
+  },
+];
+
 export const COLUMNS = [
   { key: 'label', type: 'text', choices: null, range: null, unit: null, read_only: false },
   { key: 'mode', type: 'u8', choices: ['alpha', 'beta'], range: null, unit: null, read_only: false },
@@ -115,7 +134,7 @@ export function fakeApi(over: Partial<Record<keyof RigpackApi, Fn>> = {}): FakeA
   return api as unknown as FakeApi;
 }
 
-export type FakePlatform = Platform & { saved: SaveRequest[]; requested: RadioInfo[]; opens: number };
+export type FakePlatform = Platform & { saved: SaveRequest[]; requested: RadioInfo[]; ways: unknown[]; opens: number };
 
 /** A recording Platform: `files` are handed out by `openFile` in order (then nothing, as a cancelled dialog). */
 export function fakePlatform(
@@ -125,6 +144,7 @@ export function fakePlatform(
   const platform: FakePlatform = {
     saved: [],
     requested: [],
+    ways: [],
     opens: 0,
     openFile: async () => {
       platform.opens += 1;
@@ -133,8 +153,9 @@ export function fakePlatform(
     saveFile: async (request) => {
       platform.saved.push(request);
     },
-    requestTransport: async (radio) => {
+    requestTransport: async (radio, way) => {
       platform.requested.push(radio);
+      platform.ways.push(way);
       return (options.transport === undefined ? { kind: 'stream' } : options.transport) as never;
     },
   };

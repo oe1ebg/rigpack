@@ -895,7 +895,18 @@ pub(crate) fn failure(ran: &Ran) -> String {
         None if !ran.out.trim().is_empty() => ran.out.trim().to_owned(),
         None => format!("the command failed (exit code {})", ran.code),
     };
-    text
+    // the events of a failed identify, read, write or restore run, one line each (ADR 0037); information only
+    let events = out.get("events").and_then(Value::as_array);
+    events.into_iter().flatten().fold(text, |text, e| {
+        let s = |k: &str| e[k].as_str().unwrap_or_default().to_owned();
+        format!(
+            "{text}\nevent: session {} id {} at {} ms: {}",
+            s("session"),
+            s("id"),
+            e["at_ms"],
+            s("hex")
+        )
+    })
 }
 
 /// The result of a command whose exit code is one of `ok`: its JSON (with `stderr` added when it said something); any
@@ -1417,7 +1428,8 @@ fn radio_identify(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     if ran.code != OK {
         return Err(failure(&ran));
     }
-    let identity = parse_out(&ran.out)["identity"].clone();
+    let out = parse_out(&ran.out);
+    let identity = out["identity"].clone();
     let radio = match (opt_s(a, "radio"), c.product.radios) {
         (Some(id), _) => id.to_owned(),
         (None, [one]) => one.id().to_owned(),
@@ -1427,7 +1439,7 @@ fn radio_identify(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     if let (Some(port), Some(m)) = (opt_s(a, "port"), details.as_object_mut()) {
         m.insert("port".into(), port.into());
     }
-    Ok(json!({ "identity": identity, "details": details }))
+    Ok(json!({ "identity": identity, "details": details, "events": out["events"] }))
 }
 
 /// The `mode` argument of a read call, or the tool error of an unknown one (no port is opened then).
