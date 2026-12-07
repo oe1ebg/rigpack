@@ -1,0 +1,20 @@
+{
+ "description": "After the write the radio is gone for two reopen attempts, then read back equal. Session 4: reopen. Over GATT: one value or notification per event (the MTU is 23).",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": "toypacket/proto/radio_edit.tpimg",
+  "link": "gatt",
+  "mtu": 23,
+  "path": "read",
+  "scenario": "reconnect_then_read_back",
+  "session": "reopen"
+ },
+ "events": [
+  {
+   "disconnect": true
+  }
+ ],
+ "kind": "packet",
+ "schema_version": "0.1.0"
+}
