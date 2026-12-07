@@ -984,6 +984,7 @@ def build_fixtures():
     files.update(record_files())
     files.update(files_files())
     files.update(ble_files())
+    files.update(ble_driver_files())
     files.update(device_info_files())
     files.update(schema_cases('toypacket', files))
     return files
@@ -2561,6 +2562,57 @@ def ble_run_fixtures():
 def ble_files():
     return {'toypacket/ble/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in {**ble_fixtures(), **ble_run_fixtures()}.items()}
+
+
+# The driver runs over a GATT link (ADR 0037 follow-up): conformance/toypacket/ble_driver/<scenario>/<NN>-<session>.json,
+# packet transcripts for the fake GATT peer. The sessions are those of the USB driver scenarios of the same name (and one
+# plan read), with every message cut into slices of at most the MTU minus 3 bytes. A session of one `disconnect` event is
+# a failed open attempt.
+BLE_DRIVER_SCENARIOS = ('identify', 'read', 'success', 'reconnect_then_read_back', 'firmware_mismatch',
+                        'maintenance_identity', 'disconnect_during_write', 'read_back_mismatch')
+
+
+def ble_slices(recorded):
+    """The GATT packet events of a recording: `send` and `recv` events in slices, a notification every 5 ms; any other
+    event is kept in its place."""
+    slice_len, now, out = BLE_MTU - 3, 0, []
+    for e in recorded:
+        if 'send' not in e and 'recv' not in e:
+            out.append(dict(e))
+            continue
+        kind = 'send' if 'send' in e else 'recv'
+        frame = bytes.fromhex(e[kind])
+        for a in range(0, len(frame), slice_len):
+            part = {kind: frame[a:a + slice_len].hex()}
+            if kind == 'recv':
+                now += 5
+                part['at'] = now
+            out.append(part)
+    return out
+
+
+def ble_driver_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the driver scenarios over GATT."""
+    usb = driver_fixtures()
+    usb['read/01-read.json'] = {
+        'description': 'A plan read of radio_normal. Session 1: read.', 'events': d_read(radio_images()[0]).events,
+        'driver': {'scenario': 'read', 'session': 'read', 'path': 'read', 'image': F_NORMAL, 'expect': 'ok',
+                   'corrupt_at': None}}
+    out = {}
+    for rel, doc in usb.items():
+        if rel.split('/')[0] not in BLE_DRIVER_SCENARIOS:
+            continue
+        out[rel] = {
+            'schema_version': SCHEMA_VERSION, 'kind': 'packet',
+            'description': '%s Over GATT: one value or notification per event (the MTU is %d).'
+                           % (doc['description'], BLE_MTU),
+            'events': ble_slices(doc['events']), 'driver': dict(doc['driver'], link='gatt', mtu=BLE_MTU)}
+    return out
+
+
+def ble_driver_files():
+    return {'toypacket/ble_driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in ble_driver_fixtures().items()}
 
 
 # ---- the file-management session (schema 0.3.23, P42): conformance/toypacket/files/<scenario>/01-files.json

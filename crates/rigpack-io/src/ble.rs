@@ -11,6 +11,9 @@
 //! * A receive returns one notification or indication per call. A purge discards the queued values. A timeout control
 //!   is kept; a line, modem or reset control is refused as unsupported and the error names it.
 //!
+//! A product or a shell hands a run its links through a [`GattOpener`]. Each backend it hands out is wrapped in a
+//! [`GattTransport`] for the pack's declared `ble` settings, and a receive takes at most [`GATT_MAX_RECEIVE`] bytes.
+//!
 //! No public item sends raw bytes. The backend's write takes only a [`GattValue`], which only the transport builds, from
 //! a [`GatedFrame`] it received:
 //!
@@ -41,6 +44,10 @@
 //!     let _ = b.write(&[0x01u8][..]);
 //! }
 //! ```
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use rigpack_proto::{BleReplyKind, BleSettings, BleWriteKind, GatePath, GatedFrame, Millis};
 
@@ -159,6 +166,60 @@ pub trait GattBackend {
     fn now(&self) -> Millis;
     /// Discard the values that were received and not handed on.
     fn purge(&mut self) -> Result<()>;
+}
+
+impl<B: GattBackend + ?Sized> GattBackend for Box<B> {
+    fn services(&self) -> Vec<GattService> {
+        (**self).services()
+    }
+    fn mtu(&self) -> u16 {
+        (**self).mtu()
+    }
+    fn write(&mut self, value: GattValue) -> Result<()> {
+        (**self).write(value)
+    }
+    fn recv(&mut self, timeout: Millis) -> Result<Vec<u8>> {
+        (**self).recv(timeout)
+    }
+    fn now(&self) -> Millis {
+        (**self).now()
+    }
+    fn purge(&mut self) -> Result<()> {
+        (**self).purge()
+    }
+}
+
+/// The most bytes one receive of a GATT session takes: a fixed value of the kit. It does not depend on a pack's USB
+/// settings.
+pub const GATT_MAX_RECEIVE: usize = 514;
+
+/// Opens a Bluetooth link: the first time, and again after the radio went away. A product or a shell supplies it. It
+/// hands out the connected backend only; it never sees or chooses the pack's `ble` settings.
+pub trait GattOpener {
+    /// Connect to the radio. An error is a failed attempt.
+    fn open(&mut self) -> Result<Box<dyn GattBackend>>;
+}
+
+/// A [`GattOpener`] as a [`PacketOpener`]: each backend behind a [`GattTransport`] for the pack's `ble` settings.
+#[cfg_attr(not(test), allow(dead_code))] // built by the GATT entries of the driver
+pub(crate) struct GattPacketOpener<'a> {
+    opener: &'a mut dyn GattOpener,
+    ble: BleSettings,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl<'a> GattPacketOpener<'a> {
+    /// `ble` is the pack's declared object, never a value of a caller.
+    pub(crate) fn new(opener: &'a mut dyn GattOpener, ble: BleSettings) -> GattPacketOpener<'a> {
+        GattPacketOpener { opener, ble }
+    }
+}
+
+impl PacketOpener for GattPacketOpener<'_> {
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>> {
+        let backend = self.opener.open()?;
+        Ok(Box::new(GattTransport::open(backend, &self.ble)?))
+    }
 }
 
 fn has(services: &[GattService], service: &str, ch: &str, want: GattProperty) -> Option<bool> {
@@ -474,5 +535,80 @@ impl PacketOpener for GattFakeOpener {
             .ok_or_else(|| IoError::Unsupported("no further GATT transcript".to_string()))?;
         let peer = GattFake::for_settings(&script, &self.ble, self.mtu)?;
         Ok(Box::new(GattTransport::open(peer, &self.ble)?))
+    }
+}
+
+/// A [`GattFake`] shared between an opener and the run that uses it, so the peer can be inspected afterwards.
+struct SharedGattFake(Rc<RefCell<GattFake>>);
+
+impl GattBackend for SharedGattFake {
+    fn services(&self) -> Vec<GattService> {
+        self.0.borrow().services()
+    }
+    fn mtu(&self) -> u16 {
+        self.0.borrow().mtu()
+    }
+    fn write(&mut self, value: GattValue) -> Result<()> {
+        self.0.borrow_mut().write(value)
+    }
+    fn recv(&mut self, timeout: Millis) -> Result<Vec<u8>> {
+        self.0.borrow_mut().recv(timeout)
+    }
+    fn now(&self) -> Millis {
+        self.0.borrow().now()
+    }
+    fn purge(&mut self) -> Result<()> {
+        self.0.borrow_mut().purge()
+    }
+}
+
+/// A [`GattOpener`] over scripted fake peers, for tests: each open attempt takes the next transcript. A transcript
+/// whose first event is a `disconnect`, or no transcript left, is a failed attempt (`Disconnected`).
+pub struct GattPeerOpener {
+    queue: VecDeque<Transcript>,
+    services: Vec<GattService>,
+    mtu: u16,
+    attempts: usize,
+    links: Vec<Rc<RefCell<GattFake>>>,
+}
+
+impl GattPeerOpener {
+    /// Peers that offer `services` at the negotiated `mtu` and play `transcripts` in order.
+    pub fn new(transcripts: Vec<Transcript>, services: Vec<GattService>, mtu: u16) -> Self {
+        GattPeerOpener {
+            queue: transcripts.into(),
+            services,
+            mtu,
+            attempts: 0,
+            links: Vec::new(),
+        }
+    }
+
+    /// The open attempts so far, failed ones included.
+    pub fn attempts(&self) -> usize {
+        self.attempts
+    }
+
+    /// The peers handed out so far, in order.
+    pub fn links(&self) -> &[Rc<RefCell<GattFake>>] {
+        &self.links
+    }
+}
+
+impl GattOpener for GattPeerOpener {
+    fn open(&mut self) -> Result<Box<dyn GattBackend>> {
+        self.attempts += 1;
+        let t = self
+            .queue
+            .pop_front()
+            .filter(|t| t.events.first() != Some(&Event::Disconnect))
+            .ok_or(IoError::Disconnected)?;
+        let peer = Rc::new(RefCell::new(GattFake::new(
+            &t,
+            self.services.clone(),
+            self.mtu,
+        )?));
+        self.links.push(Rc::clone(&peer));
+        Ok(Box::new(SharedGattFake(peer)))
     }
 }

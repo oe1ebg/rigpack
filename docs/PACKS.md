@@ -1635,6 +1635,19 @@ Toypacket declares a made-up `ble` (made-up UUIDs, `min_mtu` 23) and two events 
 length-prefixed framing. The scenarios are `conformance/toypacket/ble/record_1_0` and `conformance/toypacket/ble/files_export_0`
 (`01-gatt.json` as a packet transcript, `01-stream.json` for RFCOMM).
 
+The driver runs a pack with `ble` over a GATT opener (`GattOpener`) that the product or the shell supplies:
+`Driver::identify_gatt`, `Driver::read_gatt` and `Driver::write_gatt`. They take no Bluetooth setting: the driver wraps
+each backend in a `GattTransport` for the pack's declared `ble`. Every receive takes at most 514 bytes
+(`GATT_MAX_RECEIVE`), whatever the pack's USB `in_buffer_size`. A pack without `ble` is refused with `pack` before
+anything is opened. The scenarios are in `conformance/toypacket/ble_driver/<scenario>/<NN>-<session>.json`: packet
+transcripts for the fake GATT peer (`GattPeerOpener`) with every message cut into slices of at most 20 bytes (MTU 23).
+They are identify, read, success, reconnect then read back, firmware mismatch, maintenance identity, disconnect during
+write and read-back mismatch.
+
+The link a CLI radio entry names is the pack's serial `transport`, else its `usb`, else its `ble`. The CLI has no
+Bluetooth transport: it refuses a Bluetooth link before it opens anything. `link_settings` stays `unsupported` for a pack
+without `transport`, and for a pack with `ble` the message names the Bluetooth link.
+
 ### Operator values (schema 0.3.27, capability P52, ADR 0033 WP20)
 
 `operator_values` is an optional top-level list of slots for values that the operator supplies for one write. A slot has a

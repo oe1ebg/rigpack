@@ -504,14 +504,16 @@ impl RadioEntry {
         (self.import)(text, identity)
     }
 
-    /// How the radio is reached: a serial line when the pack has a `transport`, else a USB device.
+    /// How the radio is reached: a serial line when the pack has a `transport`, else a USB device when it has `usb`
+    /// settings, else a Bluetooth link when it has `ble` settings.
     pub(crate) fn link(&self) -> std::result::Result<Link, String> {
         let v: Value = serde_json::from_str(self.protocol).map_err(|e| e.to_string())?;
         let p = Protocol::from_value(&v).map_err(|e| e.to_string())?;
-        match (p.transport.clone(), p.usb().cloned()) {
-            (Some(t), _) => Ok(Link::Stream(t, p.flow_control)),
-            (None, Some(u)) => Ok(Link::Packet(u)),
-            (None, None) => Err(format!("{}: the pack declares no transport", self.id)),
+        match (p.transport.clone(), p.usb().cloned(), p.ble()) {
+            (Some(t), _, _) => Ok(Link::Stream(t, p.flow_control)),
+            (None, Some(u), _) => Ok(Link::Packet(u)),
+            (None, None, Some(_)) => Ok(Link::Bluetooth),
+            (None, None, None) => Err(format!("{}: the pack declares no transport", self.id)),
         }
     }
 }
@@ -521,6 +523,8 @@ pub(crate) enum Link {
     /// The line settings and the flow control the pack declares.
     Stream(TransportSettings, FlowControl),
     Packet(UsbSettings),
+    /// A pack with `ble` settings only. This shell has no Bluetooth transport and refuses it.
+    Bluetooth,
 }
 
 /// The ids of the radios, comma separated.
@@ -1276,7 +1280,8 @@ fn refuse(call: &mut Call, entry: &RadioEntry, message: &str) -> u8 {
 }
 
 /// The opener of the radio of `entry`: the system's, watched. A packet radio on a build without the USB transport
-/// is `Err(2)`, and so is a serial radio without a port (unless `dry`, which opens nothing). Nothing is opened here.
+/// is `Err(2)`, and so is a serial radio without a port (unless `dry`, which opens nothing). A Bluetooth link is
+/// always `Err(2)`, dry or not. Nothing is opened here.
 pub(crate) fn openers(
     call: &mut Call,
     io: &mut RadioIo,
@@ -1287,6 +1292,11 @@ pub(crate) fn openers(
 ) -> Result<Opened> {
     let link = entry.link().map_err(|m| refuse(call, entry, &m))?;
     match (link, io.packet.as_mut(), port) {
+        (Link::Bluetooth, _, _) => Err(refuse(
+            call,
+            entry,
+            "this pack reaches its radio over a Bluetooth link, and this shell has no Bluetooth transport",
+        )),
         (Link::Packet(_), None, _) => Err(refuse(
             call,
             entry,
@@ -1498,6 +1508,15 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         }
     }
     Ok(if saved { OK } else { FAILED })
+}
+
+/// For the unit tests: an entry whose link is read from another protocol text than its pack's.
+#[cfg(test)]
+impl RadioEntry {
+    pub(crate) fn with_protocol(mut self, protocol: &'static str) -> RadioEntry {
+        self.protocol = protocol;
+        self
+    }
 }
 
 #[cfg(test)]

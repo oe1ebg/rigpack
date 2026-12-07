@@ -6,10 +6,10 @@ use rigpack_pack_toyclone::proto::{protocol, IMAGE_LENGTH};
 use rigpack_proto::{BleReplyKind, BleSettings, BleWriteKind, Gate, GatePath, GatedFrame, Session};
 
 use super::{block0, ident};
-use crate::ble::{GattBackend, GattProperty, GattService, GattValue};
+use crate::ble::{GattBackend, GattPacketOpener, GattProperty, GattService, GattValue};
 use crate::{
-    declared_layout, Control, Event, GattFake, GattTransport, IoError, Kind, PacketTransport,
-    Transcript,
+    declared_layout, Control, Event, GattFake, GattOpener, GattPeerOpener, GattTransport, IoError,
+    Kind, PacketOpener, PacketTransport, Transcript, GATT_MAX_RECEIVE,
 };
 
 const SERVICE: &str = "0000aa00-0000-1000-8000-00805f9b34fb";
@@ -305,4 +305,51 @@ fn a_value_exposes_its_parts_to_a_backend() {
     assert_eq!(v.kind(), BleWriteKind::WithoutResponse);
     assert_eq!(v.path(), GatePath::Write);
     assert!(!v.entry().is_empty());
+}
+
+#[test]
+fn a_notification_of_the_receive_size_arrives_whole_over_the_opener() {
+    let value = vec![7u8; GATT_MAX_RECEIVE];
+    let mut peers = GattPeerOpener::new(
+        vec![packets(vec![recv(1, &value)])],
+        declared_layout(&ble(23)),
+        517,
+    );
+    let mut link = GattPacketOpener::new(&mut peers, ble(23)).open().unwrap();
+    assert_eq!(GATT_MAX_RECEIVE, 514);
+    assert_eq!(link.recv(10, GATT_MAX_RECEIVE).unwrap(), value);
+}
+
+#[test]
+fn the_opener_wraps_each_backend_for_the_given_settings_and_keeps_its_peers() {
+    let mut peers = GattPeerOpener::new(
+        vec![
+            packets(vec![Event::Send(long_frame().bytes().to_vec())]),
+            packets(vec![Event::Disconnect]),
+            packets(Vec::new()),
+        ],
+        declared_layout(&ble(23)),
+        53,
+    );
+    let mut link = GattPacketOpener::new(&mut peers, ble(23)).open().unwrap();
+    link.send(long_frame()).unwrap();
+    assert!(link.apply(Control::Purge).is_ok());
+    assert_eq!(link.now(), 0);
+    assert_eq!(peers.links()[0].borrow().written().len(), 1);
+    assert!(matches!(peers.open(), Err(IoError::Disconnected)));
+    assert!(peers.open().is_ok());
+    assert!(matches!(peers.open(), Err(IoError::Disconnected)));
+    assert_eq!((peers.attempts(), peers.links().len()), (4, 2));
+}
+
+#[test]
+fn the_opener_refuses_a_peer_below_the_minimum_mtu_before_any_write() {
+    let mut peers = GattPeerOpener::new(vec![packets(Vec::new())], declared_layout(&ble(23)), 23);
+    let e = GattPacketOpener::new(&mut peers, ble(24))
+        .open()
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("23") && e.contains("24"), "{e}");
+    assert!(peers.links()[0].borrow().written().is_empty());
 }

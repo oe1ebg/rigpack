@@ -27,7 +27,7 @@ def test_every_file_is_under_conformance_toypacket(files):
                                                       'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
-                                                      'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/'))
+                                                      'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/', 'toypacket/ble_driver/'))
                          for p in files)
 
 
@@ -1256,3 +1256,30 @@ def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
     assert doc['schema_version'] == '0.3.28'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'
+
+
+def test_the_ble_driver_scenarios_are_packet_transcripts_cut_at_the_mtu_and_listed_in_the_manifest(files):
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    fixtures = tp.ble_driver_fixtures()
+    assert fixtures == tp.ble_driver_fixtures()
+    assert {k.split('/')[0] for k in fixtures} == {
+        'identify', 'read', 'success', 'reconnect_then_read_back', 'firmware_mismatch', 'maintenance_identity',
+        'disconnect_during_write', 'read_back_mismatch'}
+    usb = tp.driver_fixtures()
+    for key, doc in fixtures.items():
+        name = 'toypacket/ble_driver/' + key
+        assert (tp.sha(files[name]), len(files[name])) == (manifest[name]['sha256'], manifest[name]['size'])
+        meta = doc['driver']
+        assert doc['kind'] == 'packet' and meta['mtu'] == 23 and key.startswith(meta['scenario'] + '/')
+        assert meta['session'] and meta['path'] in ('read', 'write') and meta['expect']
+        for e in doc['events']:
+            for kind in ('send', 'recv'):
+                assert len(bytes.fromhex(e.get(kind, ''))) <= 20, name
+        # the same bytes as the USB session of the same name
+        if key in usb:
+            for kind in ('send', 'recv'):
+                assert (''.join(e.get(kind, '') for e in doc['events'])
+                        == ''.join(e.get(kind, '') for e in usb[key]['events'])), name
+    assert sorted(k for k in fixtures if k.startswith('reconnect'))[2:4] == [
+        'reconnect_then_read_back/03-reopen.json', 'reconnect_then_read_back/04-reopen.json']
+    assert not any(k.startswith('read/') for k in usb)
