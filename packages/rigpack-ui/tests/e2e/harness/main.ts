@@ -21,8 +21,10 @@ import {
   radios,
   read,
   regions,
+  requestBluetoothDevice,
   settingsGet,
   settingsSet,
+  webBluetooth,
 } from 'rigpack-js';
 import * as glue from '../../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import { mount } from '../../../src/index.ts';
@@ -61,8 +63,10 @@ const platform: Platform = {
   saveFile: async (request) => {
     saved.push(request);
   },
-  requestTransport: async () => {
+  requestTransport: async (radio, way) => {
     transports += 1;
+    // the first awaited call, so the browser's chooser opens within the user gesture
+    if (way === 'bluetooth') return webBluetooth(await requestBluetoothDevice(radio.id));
     return null;
   },
 };

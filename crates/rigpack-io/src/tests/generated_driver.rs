@@ -110,7 +110,7 @@ fn a_generated_value_at_its_position_is_written_read_back_and_counted() {
     // the tolerance list is apart from the generated list and unchanged: three declared entries, none tolerated
     assert_eq!(w.readback_tolerance.len(), 3);
     assert!(w.readback_tolerance.iter().all(|t| t.count == 0));
-    let json = crate::report::report_json(&Report::Written(w));
+    let json = crate::report::report_json(&Report::Written(w), &[]);
     assert!(!json.to_string().contains("fixed-host"));
 }
 

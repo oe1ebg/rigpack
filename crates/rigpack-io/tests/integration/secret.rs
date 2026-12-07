@@ -112,7 +112,7 @@ fn with_the_flag_the_write_goes_ahead_and_the_report_names_the_view_that_differe
     assert_eq!((opened, saved), (3, 4));
     let (doc, _, _) = scenario("secret_allowed");
     let s = &doc["driver"]["secret"];
-    let j = report_json(&report);
+    let j = report_json(&report, &[]);
     assert_eq!(
         j["secret_guard"],
         json!({"checked": true, "allow_secret_change": true, "differing": [
@@ -133,7 +133,7 @@ fn a_dry_run_lists_the_declared_secret_views_and_the_flag_and_opens_nothing() {
         .write(image.clone(), &mut opener, &mut SystemClock)
         .unwrap();
         assert_eq!(opener.attempts(), 0);
-        let j = report_json(&report);
+        let j = report_json(&report, &[]);
         assert_eq!(
             j["secret_views"],
             json!([{"key": "tc_secret_keys", "ranges": [{"offset": 300, "size": 4}]}])
@@ -146,5 +146,5 @@ fn a_dry_run_lists_the_declared_secret_views_and_the_flag_and_opens_nothing() {
     let report = Driver::<TcGate>::new(DriverOptions::default())
         .write(plain, &mut opener, &mut SystemClock)
         .unwrap();
-    assert_eq!(report_json(&report)["secret_views"], json!([]));
+    assert_eq!(report_json(&report, &[])["secret_views"], json!([]));
 }

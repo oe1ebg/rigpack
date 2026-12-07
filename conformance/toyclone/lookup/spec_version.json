@@ -12,7 +12,7 @@
   "kind": "result",
   "result": {
    "binding_api_version": "0.1.7",
-   "kit_version": "0.1.0",
+   "kit_version": "0.2.0",
    "packs": [
     {
      "display_name": "TC-1 (toyclone, synthetic)",
@@ -43,8 +43,8 @@
     "findings.schema.json": "0.1.0",
     "info.schema.json": "0.1.0",
     "lookup_case.schema.json": "0.1.0",
-    "machine_results.schema.json": "0.1.19",
-    "mcp_results.schema.json": "0.1.16",
+    "machine_results.schema.json": "0.1.20",
+    "mcp_results.schema.json": "0.1.17",
     "normalisation.schema.json": "0.1.0",
     "normalisation_case.schema.json": "0.1.0",
     "pack.schema.json": "0.1.0",

@@ -14,8 +14,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyModule};
 use rigpack_cli::{PacketMaker, RadioIo};
 use rigpack_io::{
-    Clock, FakeOpener, FakePacketOpener, IoError, Opener, PacketOpener, PacketTransport,
-    StreamTransport, Transcript,
+    Clock, FakeOpener, FakePacketOpener, GattFakeOpener, IoError, Opener, PacketOpener,
+    PacketTransport, StreamTransport, Transcript,
 };
 use rigpack_py::radio::{
     device_info_with, files_with, identify_with, items_of, ports_with, read_diagnostic_with,
@@ -42,6 +42,17 @@ impl Opener for SharedStream {
 struct SharedPacket(Rc<RefCell<FakePacketOpener>>);
 
 impl PacketOpener for SharedPacket {
+    fn open(&mut self) -> Result<Box<dyn PacketTransport>, IoError> {
+        self.0.borrow_mut().open()
+    }
+}
+
+/// The MTU of the GATT transcripts of the conformance corpus.
+const GATT_MTU: u16 = 23;
+
+struct SharedGatt(Rc<RefCell<GattFakeOpener>>);
+
+impl PacketOpener for SharedGatt {
     fn open(&mut self) -> Result<Box<dyn PacketTransport>, IoError> {
         self.0.borrow_mut().open()
     }
@@ -92,6 +103,31 @@ impl Rig {
             data_base,
             listed: Rc::default(),
         })
+    }
+
+    /// [`Rig::io`] whose packet radio is on the fake GATT peer, one GATT transcript of toypacket per open.
+    fn io_gatt(
+        &self,
+        py: Python<'_>,
+        ask: Option<usize>,
+        gatt: Option<Vec<PathBuf>>,
+    ) -> PyResult<RadioIo> {
+        let mut io = self.io_interrupted(ask);
+        if gatt.is_some() {
+            let ble = rigpack_pack_toypacket::proto::protocol()
+                .ble()
+                .ok_or_else(|| rigpack_py_request(py, "no ble link is declared".to_owned()))?
+                .clone();
+            let opener = Rc::new(RefCell::new(GattFakeOpener::new(
+                transcripts(py, gatt)?,
+                &ble,
+                GATT_MTU,
+            )));
+            io.packet = Some(Box::new(move |_| {
+                Box::new(SharedGatt(opener.clone())) as Box<dyn PacketOpener>
+            }));
+        }
+        Ok(io)
     }
 
     fn io(&self) -> RadioIo {
@@ -211,7 +247,7 @@ fn ports(
 
 /// `read` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
 #[allow(clippy::too_many_arguments)]
 fn read<'py>(
     py: Python<'py>,
@@ -226,6 +262,7 @@ fn read<'py>(
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
     interrupt_ask: Option<usize>,
+    gatt: Option<Vec<PathBuf>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = ReadArgs {
@@ -237,9 +274,8 @@ fn read<'py>(
         force,
         mode,
     };
-    let r = rigpack_py::guard(py, || {
-        read_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
-    });
+    let mut io = rig.io_gatt(py, interrupt_ask, gatt)?;
+    let r = rigpack_py::guard(py, || read_with(py, &mut io, &args));
     rig.finish(py, r)
 }
 
@@ -373,7 +409,7 @@ fn device_info<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -394,6 +430,7 @@ fn write<'py>(
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
     interrupt_ask: Option<usize>,
+    gatt: Option<Vec<PathBuf>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = WriteArgs {
@@ -411,9 +448,8 @@ fn write<'py>(
         host_name,
         adapter_address,
     };
-    let r = rigpack_py::guard(py, || {
-        write_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
-    });
+    let mut io = rig.io_gatt(py, interrupt_ask, gatt)?;
+    let r = rigpack_py::guard(py, || write_with(py, &mut io, &args));
     rig.finish(py, r)
 }
 
@@ -456,7 +492,8 @@ fn restore<'py>(
 
 /// `identify` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio=None, *, port=None, stream=None, packet=None, data_base=None, interrupt_ask=None))]
+#[pyo3(signature = (radio=None, *, port=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
+#[allow(clippy::too_many_arguments)]
 fn identify<'py>(
     py: Python<'py>,
     radio: Option<&str>,
@@ -465,12 +502,12 @@ fn identify<'py>(
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
     interrupt_ask: Option<usize>,
+    gatt: Option<Vec<PathBuf>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = IdentifyArgs { radio, port };
-    let r = rigpack_py::guard(py, || {
-        identify_with(py, &mut rig.io_interrupted(interrupt_ask), &args)
-    });
+    let mut io = rig.io_gatt(py, interrupt_ask, gatt)?;
+    let r = rigpack_py::guard(py, || identify_with(py, &mut io, &args));
     rig.finish(py, r)
 }
 

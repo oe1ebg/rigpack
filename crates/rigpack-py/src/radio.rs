@@ -140,7 +140,8 @@ fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
     } else {
         text
     };
-    match ran.code {
+    let events = json.as_ref().and_then(|v| v.get("events")).cloned();
+    let err = match ran.code {
         // exit 2 is a refused request, except the driver's `generated-source-missing` (a host value the caller
         // did not supply or that does not fit) and its `operator-value-*` refusals (a missing, invalid or unknown
         // operator value): those are driver errors with their code and exit code 2
@@ -163,7 +164,14 @@ fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
             None | Some("io") => radio_error(py, "transport", text, code, ran.code),
             Some(_) => radio_error(py, "driver", text, code, ran.code),
         },
+    };
+    // the error of an identify, read, write or restore run carries the events collected before the failure
+    if let Some(events) = events {
+        if let Err(e) = to_py(py, &events).and_then(|v| err.value(py).setattr("events", v)) {
+            return e;
+        }
     }
+    err
 }
 
 /// The one JSON result of a command, or its error.

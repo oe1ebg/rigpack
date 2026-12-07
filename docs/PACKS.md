@@ -1629,6 +1629,7 @@ length-prefixed framing.
 least one byte) and `doc`. A complete frame of that framing whose bytes at the offset match is set aside with its id and
 arrival time. It is never an answer or a stray and never moves a deadline; the caller takes the events with
 `Machine::take_events`. The loader refuses an unknown framing or a repeated id and names the entry id.
+The driver collects them for identify, read, write and restore: their reports and errors list them in `events`.
 
 Toypacket declares a made-up `ble` (made-up UUIDs, `min_mtu` 23) and two events (`link_alert`, `level_note`) in its
 length-prefixed framing. The scenarios are `conformance/toypacket/ble/record_1_0` and `conformance/toypacket/ble/files_export_0`
