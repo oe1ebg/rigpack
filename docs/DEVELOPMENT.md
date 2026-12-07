@@ -291,6 +291,38 @@ section; the owner signs the commit and the tag. The flow, the staged workflow i
 - Otherwise the full tiers run locally (`just dev-tools`, `just audit`, `just ci --integration --coverage`) and in
   factory runs.
 
+## The capability-matrix check (factory oracle checks)
+
+`tools/check_capability_matrix.py` checks a list of needed capability row IDs against the matrix in
+[CAPABILITIES.md](CAPABILITIES.md) (SPEC R19). It uses only the Python standard library.
+
+Arguments:
+
+- exactly one source of the list: `--needs-file PATH`, or `--needs-command PROGRAM [ARG ...]`. Every argument after
+  `--needs-command` belongs to the command, so it comes last. The command runs without a shell. The file and the
+  command's stdout are UTF-8.
+- `--name LABEL`: the label of the oracle in the output (default `unnamed`).
+- `--matrix PATH`: another matrix file (default `docs/CAPABILITIES.md` of the repository).
+
+The list is split on whitespace. A row ID is uppercase ASCII letters followed by digits. A repeated ID counts once.
+
+Output: one summary line, `oracle <label>: <n> needed, <k> covered, <u> unknown, <p> not covered`, then one line per
+failing ID in the order of the list: `unknown <ID>` (no row of the matrix) or `not-covered <ID> (<status>)` (a row whose
+status is not `covered`). The tool never prints the command, a path, the command's stderr or any other text of the list.
+
+Exit codes: 0 every ID is covered, 1 an ID is unknown or not covered, 2 usage or input error (the command failed, no
+IDs, a token that is not a row ID, input that is not UTF-8, a need file or matrix that cannot be read).
+
+CI never runs an oracle. Only factory runs do, through the oracle checks of the policy, and the results stay in the run
+report. No counts go into the repository. The owner does two steps by hand:
+
+1. set the `runner_env` variables in `.archon/.env` in the owner's home folder;
+2. add one check entry per oracle to `.archon/radio-cps-factory.json`, with this command (placeholders only):
+
+```json
+["uv", "run", "python", "tools/check_capability_matrix.py", "--name", "a", "--needs-command", "{oracle_runner}"]
+```
+
 ## Extra data signatures
 
 `tools/check_no_radio_data.py` blocks radio images, captures and vendor files by extension, directory and content. It ships no

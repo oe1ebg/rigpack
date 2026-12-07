@@ -2,8 +2,11 @@
 import pathlib
 import re
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+from check_capability_matrix import table_rows  # noqa: E402
 
 
 def read(rel):
@@ -80,15 +83,6 @@ def test_verdict_pins_the_capability_row_claim():
     assert 'Updated:** 2026-12-06' in read('SPEC.md').splitlines()[2]
 
 
-def _table_rows(text, section):
-    body = text.split('## ' + section, 1)[1].split('\n## ', 1)[0]
-    rows = []
-    for line in body.splitlines():
-        if line.startswith('|') and not line.startswith('| #') and not line.startswith('| ---'):
-            rows.append([cell.strip() for cell in line.strip().strip('|').split(' | ')])
-    return rows
-
-
 def _capability_shape_errors(caps, spec):
     """Return the R19 shape problems of the capability tables as a list of strings."""
     errors = []
@@ -97,7 +91,7 @@ def _capability_shape_errors(caps, spec):
     planned = 0
     covered = {'F': 0, 'P': 0}
     for prefix, section in (('F', 'Files and documents'), ('P', 'Radio protocols')):
-        rows = _table_rows(caps, section)
+        rows = table_rows(caps, section)
         ids = [row[0] for row in rows]
         if ids != [prefix + str(n) for n in range(1, len(rows) + 1)]:
             errors.append(('ids', prefix, ids))
