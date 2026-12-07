@@ -18,8 +18,8 @@ use std::sync::OnceLock;
 use rigpack_codec::Kit;
 use rigpack_io::backup_dir::Os;
 use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFailure};
-use rigpack_io::report::{error_json, exit_of_code, identify_json, read_json, report_json};
-use rigpack_io::{Control, DriverError, DriverOptions, IoError, ReadImage, Report};
+use rigpack_io::report::{exit_of_code, identify_json, read_json, report_json, run_error_json};
+use rigpack_io::{Control, DriverError, DriverOptions, IoError, RadioEvent, ReadImage, Report};
 use rigpack_proto::{
     DriverPack, GatedVendorRequest, Identity, Parity, Protocol, ReadMode, TransportSettings,
     UsbSettings, VendorData, VendorRequest,
@@ -567,35 +567,48 @@ impl RadioSession {
 
     fn advance(&mut self, event: Option<Event>) -> Out {
         let Some(run) = self.run.as_mut() else {
-            return end_error(&DriverError::Io(IoError::Unsupported(
-                "the session core has ended".to_string(),
-            )));
+            return end_error(
+                &DriverError::Io(IoError::Unsupported(
+                    "the session core has ended".to_string(),
+                )),
+                &[],
+            );
         };
+        // each arm takes the events of a core that ended: its end object carries them (ADR 0037)
         let out = match run {
-            Run::Identify(core) => match event {
-                None => core.start(),
-                Some(e) => core.step(e),
+            Run::Identify(core) => {
+                let out = match event {
+                    None => core.start(),
+                    Some(e) => core.step(e),
+                };
+                let events = ended_events(core, &out);
+                out.map_end(events, |i, events| Out {
+                    value: json!({"kind": "end", "ok": true, "result": identify_json(&i, events)}),
+                    bytes: None,
+                })
             }
-            .map_end(|i| Out {
-                value: json!({"kind": "end", "ok": true, "result": identify_json(&i)}),
-                bytes: None,
-            }),
-            Run::Read(core) => match event {
-                None => core.start(),
-                Some(e) => core.step(e),
+            Run::Read(core) => {
+                let out = match event {
+                    None => core.start(),
+                    Some(e) => core.step(e),
+                };
+                let events = ended_events(core, &out);
+                out.map_end(events, |r, events| Out {
+                    value: json!({"kind": "end", "ok": true, "result": read_json(&r, events)}),
+                    bytes: Some(("image", r.image)),
+                })
             }
-            .map_end(|r| Out {
-                value: json!({"kind": "end", "ok": true, "result": read_json(&r)}),
-                bytes: Some(("image", r.image)),
-            }),
-            Run::Write(core) => match event {
-                None => core.start(),
-                Some(e) => core.step(e),
+            Run::Write(core) => {
+                let out = match event {
+                    None => core.start(),
+                    Some(e) => core.step(e),
+                };
+                let events = ended_events(core, &out);
+                out.map_end(events, |r, events| Out {
+                    value: json!({"kind": "end", "ok": true, "result": report_json(&r, events)}),
+                    bytes: None,
+                })
             }
-            .map_end(|r| Out {
-                value: json!({"kind": "end", "ok": true, "result": report_json(&r)}),
-                bytes: None,
-            }),
         };
         match out {
             Ended::Step(step) => step_out(step),
@@ -603,9 +616,9 @@ impl RadioSession {
                 self.run = None;
                 out
             }
-            Ended::Failed(e) => {
+            Ended::Failed(e, events) => {
                 self.run = None;
-                end_error(&e)
+                end_error(&e, &events)
             }
         }
     }
@@ -614,28 +627,36 @@ impl RadioSession {
 enum Ended {
     Step(Step),
     Done(Out),
-    Failed(DriverError),
+    Failed(DriverError, Vec<RadioEvent>),
+}
+
+/// The events of a core whose output is its end; none before that.
+fn ended_events<T>(core: &mut Core<'static, T>, out: &Output<T>) -> Vec<RadioEvent> {
+    match out {
+        Output::Step(_) => Vec::new(),
+        Output::End(_) => core.take_events(),
+    }
 }
 
 trait MapEnd<T> {
-    fn map_end(self, f: impl FnOnce(T) -> Out) -> Ended;
+    fn map_end(self, events: Vec<RadioEvent>, f: impl FnOnce(T, &[RadioEvent]) -> Out) -> Ended;
 }
 
 impl<T> MapEnd<T> for Output<T> {
-    fn map_end(self, f: impl FnOnce(T) -> Out) -> Ended {
+    fn map_end(self, events: Vec<RadioEvent>, f: impl FnOnce(T, &[RadioEvent]) -> Out) -> Ended {
         match self {
             Output::Step(s) => Ended::Step(s),
-            Output::End(Ok(t)) => Ended::Done(f(t)),
-            Output::End(Err(e)) => Ended::Failed(e),
+            Output::End(Ok(t)) => Ended::Done(f(t, &events)),
+            Output::End(Err(e)) => Ended::Failed(e, events),
         }
     }
 }
 
-/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message}, exit}`, `exit` being the
-/// shared exit code of the error's code (`rigpack_io::report::exit_of_code`).
-pub fn end_error(e: &DriverError) -> Out {
+/// The end of a session that failed: `{kind: "end", ok: false, error: {code, message, events}, exit}`, `exit` being
+/// the shared exit code of the error's code (`rigpack_io::report::exit_of_code`).
+pub fn end_error(e: &DriverError, events: &[RadioEvent]) -> Out {
     Out {
-        value: json!({"kind": "end", "ok": false, "error": error_json(e), "exit": exit_of_code(e.code())}),
+        value: json!({"kind": "end", "ok": false, "error": run_error_json(e, events), "exit": exit_of_code(e.code())}),
         bytes: None,
     }
 }

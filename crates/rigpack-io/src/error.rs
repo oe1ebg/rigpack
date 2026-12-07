@@ -593,6 +593,20 @@ pub enum DriverError {
     },
 }
 
+/// An unsolicited frame the radio sent during a session of an identify, read, write or restore run (ADR 0037). It is
+/// information only: no gate, verdict, exit code or result code depends on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadioEvent {
+    /// The driver's name of the session it arrived in, as in the errors (`identify`, `read`, `backup`, ...).
+    pub session: String,
+    /// The id of the declared event.
+    pub id: String,
+    /// The arrival time on that session's link clock, in milliseconds.
+    pub at_ms: u64,
+    /// The complete frame.
+    pub frame: Vec<u8>,
+}
+
 /// What became of the leave frame that the driver sent after a session that had entered the radio's mode ended in an
 /// error, an interrupt or a disconnect (ADR 0033 WP14). It is recorded and never changes the error's code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -173,6 +173,16 @@ pub struct Rig {
     /// The data base the run reports (ADR 0022): a folder of the rig's own, or an error a test sets.
     pub data_base: Rc<RefCell<Result<PathBuf, String>>>,
     base_dir: Rc<Dir>,
+    /// When set, the packet radio is on the fake GATT peer instead of the USB fake.
+    pub gatt: Option<Rc<RefCell<rigpack_io::GattFakeOpener>>>,
+}
+
+struct SharedGatt(Rc<RefCell<rigpack_io::GattFakeOpener>>);
+
+impl PacketOpener for SharedGatt {
+    fn open(&mut self) -> Result<Box<dyn rigpack_io::PacketTransport>, rigpack_io::IoError> {
+        self.0.borrow_mut().open()
+    }
 }
 
 impl Rig {
@@ -211,6 +221,7 @@ impl Rig {
             asked: Rc::default(),
             flows: Rc::default(),
             listed: Rc::default(),
+            gatt: None,
         }
     }
 
@@ -243,7 +254,12 @@ impl Rig {
         let list_error = self.list_error.clone();
         let packet = self.packet.clone();
         let data_base = self.data_base.clone();
-        let maker: rigpack_cli::PacketMaker = if self.usb {
+        let gatt = self.gatt.clone();
+        let maker: rigpack_cli::PacketMaker = if let Some(gatt) = gatt {
+            Some(Box::new(move |_| {
+                Box::new(SharedGatt(gatt.clone())) as Box<dyn PacketOpener>
+            }))
+        } else if self.usb {
             Some(Box::new(move |_| {
                 Box::new(SharedPacket(packet.clone())) as Box<dyn PacketOpener>
             }))

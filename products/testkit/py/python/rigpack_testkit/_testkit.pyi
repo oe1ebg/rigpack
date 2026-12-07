@@ -66,10 +66,16 @@ class JsonError(RigpackError): ...
 class TransportError(RigpackError):
     code: Optional[str]
     exit_code: int
+    # Set on the error of an `identify`, `read`, `write` or `restore` run only: the unsolicited radio events collected
+    # before the failure, each a dict with "session", "id", "at_ms" and "hex"; empty when none arrived.
+    events: List[Dict[str, Any]]
 
 class DriverError(RigpackError):
     code: Optional[str]
     exit_code: int
+    # Set on the error of an `identify`, `read`, `write` or `restore` run only: the unsolicited radio events collected
+    # before the failure, each a dict with "session", "id", "at_ms" and "hex"; empty when none arrived.
+    events: List[Dict[str, Any]]
 
 class RefusedError(RigpackError): ...
 class InternalError(RigpackError): ...
@@ -196,6 +202,8 @@ def device_info(
     port: Optional[str] = None,
     include_private: bool = False,
 ) -> Dict[str, Any]: ...
+# The results of `identify`, `read`, `write` and `restore` hold "events": the unsolicited radio events of the run, in
+# arrival order (dicts with "session", "id", "at_ms" and "hex"); an empty list when none arrived.
 def identify(
     radio: Optional[str] = None, *, port: Optional[str] = None
 ) -> Dict[str, Any]: ...

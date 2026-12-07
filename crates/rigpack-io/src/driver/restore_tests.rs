@@ -945,3 +945,212 @@ fn the_public_interruptible_entry_runs_the_pack_s_own_declarations_before_any_li
     assert_eq!(failed_step(&e), None);
     assert!(b.opens().is_empty());
 }
+
+/// A machine double (ADR 0037): the wrapped machine, which sets one made-up event aside when it starts, as if it had
+/// arrived then. Everything else is the wrapped machine's.
+struct Eventful {
+    inner: Box<dyn Machine>,
+    pending: Vec<rigpack_proto::Event>,
+}
+
+/// The made-up event frame of the double.
+const EVENT_FRAME: &[u8] = b"\x7e\x01EV\x7e";
+
+impl Machine for Eventful {
+    fn start(&mut self, now: rigpack_proto::Millis) -> Vec<Action> {
+        self.pending.push(rigpack_proto::Event {
+            id: "made-up".to_string(),
+            frame: EVENT_FRAME.to_vec(),
+            at: now,
+        });
+        self.inner.start(now)
+    }
+
+    fn feed(&mut self, bytes: &[u8], now: rigpack_proto::Millis) -> Vec<Action> {
+        self.inner.feed(bytes, now)
+    }
+
+    fn tick(&mut self, now: rigpack_proto::Millis) -> Vec<Action> {
+        self.inner.tick(now)
+    }
+
+    fn disconnected(&mut self) -> Vec<Action> {
+        self.inner.disconnected()
+    }
+
+    fn purge(&self) -> Option<rigpack_proto::PurgeDecl> {
+        self.inner.purge()
+    }
+
+    fn pause_before_send(&mut self) -> rigpack_proto::Millis {
+        self.inner.pause_before_send()
+    }
+
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        self.inner.take_repeat()
+    }
+
+    fn take_events(&mut self) -> Vec<rigpack_proto::Event> {
+        let mut events = self.inner.take_events();
+        events.append(&mut self.pending);
+        events
+    }
+
+    fn mode(&self) -> rigpack_proto::Mode {
+        self.inner.mode()
+    }
+
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        self.inner.leave_frame()
+    }
+
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        self.inner.accepts_leave_answer(bytes)
+    }
+}
+
+fn eventful(inner: Result<Box<dyn Machine>, ProtoError>) -> Result<Box<dyn Machine>, ProtoError> {
+    inner.map(|inner| {
+        Box::new(Eventful {
+            inner,
+            pending: Vec::new(),
+        }) as Box<dyn Machine>
+    })
+}
+
+fn eventful_read(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    eventful((declared_pack().read)(identity))
+}
+
+fn eventful_write(
+    identity: &Identity,
+    image: rigpack_proto::ApprovedImage,
+    values: &rigpack_proto::OperatorValues,
+) -> Result<Box<dyn Machine>, ProtoError> {
+    eventful((declared_pack().write)(identity, image, values))
+}
+
+fn eventful_identify() -> Result<Box<dyn Machine>, ProtoError> {
+    eventful((declared_pack().identify)())
+}
+
+fn eventful_get(identity: &Identity, keys: &[&str]) -> Result<Box<dyn Machine>, ProtoError> {
+    eventful(declared_get(identity, keys))
+}
+
+fn eventful_set(
+    identity: &Identity,
+    pairs: &[(&str, Value)],
+) -> Result<Box<dyn Machine>, ProtoError> {
+    eventful(declared_set(identity, pairs))
+}
+
+/// The declared pack whose machines each set one event aside (the restart probes run the identify machine).
+fn eventful_pack() -> PackFns {
+    let mut pack = declared_pack();
+    pack.read = eventful_read;
+    pack.write = eventful_write;
+    pack.identify = eventful_identify;
+    pack.live_get = eventful_get;
+    pack.live_set = eventful_set;
+    pack
+}
+
+#[test]
+fn a_restore_collects_the_events_of_every_session_in_order_and_changes_nothing_else() {
+    let quiet = bench(|r| r.restarts_after(2));
+    let plain = run_with(
+        &declared_pack(),
+        &quiet,
+        "events",
+        true,
+        &backup_c(),
+        &items(),
+    );
+    let loud = bench(|r| r.restarts_after(2));
+    let (eventful, events) = super::step::collecting(|| {
+        run_with(
+            &eventful_pack(),
+            &loud,
+            "events",
+            true,
+            &backup_c(),
+            &items(),
+        )
+    });
+    // the steps, their results and the frames are those of the run without events
+    assert_eq!(eventful.as_ref().unwrap(), plain.as_ref().unwrap());
+    assert_eq!(all(&loud), all(&quiet));
+    assert_eq!(loud.opens(), quiet.opens());
+    // one event per session that heard the radio, in order, each with its session's name
+    let sessions: Vec<&str> = events.iter().map(|e| e.session.as_str()).collect();
+    assert_eq!(
+        sessions,
+        [
+            "backup",
+            "write",
+            "read-back",
+            "restart-probe",
+            "restart-probe",
+            "restart-probe",
+            "backup",
+            "live-get",
+            "live-set",
+            "live-restore",
+            "live-read-back",
+            "live-link",
+        ]
+    );
+    assert!(events
+        .iter()
+        .all(|e| e.id == "made-up" && e.frame == EVENT_FRAME));
+    let times: Vec<u64> = events.iter().map(|e| e.at_ms).collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1]), "{times:?}");
+}
+
+#[test]
+fn a_failed_restore_step_keeps_its_code_and_the_events_up_to_the_failure() {
+    let quiet = bench(|r| r.restarts_after(0).corrupt_after_write(300));
+    let plain = run(&quiet, "events-failed", &backup_c()).unwrap_err();
+    let loud = bench(|r| r.restarts_after(0).corrupt_after_write(300));
+    let (e, events) = super::step::collecting(|| {
+        run_with(
+            &eventful_pack(),
+            &loud,
+            "events-failed",
+            true,
+            &backup_c(),
+            &items(),
+        )
+    });
+    let e = e.unwrap_err();
+    assert_eq!(e.code(), plain.code(), "{e}");
+    assert_eq!(e.code(), "readback-mismatch", "{e}");
+    assert_eq!(failed_step(&e), Some("write"));
+    assert_eq!(all(&loud), all(&quiet));
+    let sessions: Vec<&str> = events.iter().map(|e| e.session.as_str()).collect();
+    assert_eq!(sessions, ["backup", "write", "read-back"]);
+}
+
+#[test]
+fn the_driver_hands_out_the_events_of_its_last_run_and_a_refusal_has_none() {
+    let b = bench(|r| r.restarts_after(0));
+    let dd = dir("events-public");
+    let mut opener = b.clone();
+    let driver = Driver::<TcGate>::new(options(&dd, true));
+    let e = driver
+        .restore(
+            &backup_c(),
+            &items(),
+            &mut opener,
+            &mut b.clock(),
+            &mut b.radio.borrow().interrupt_flag(),
+        )
+        .unwrap_err();
+    fs::remove_dir_all(&dd).unwrap();
+    assert_eq!(e.code(), "restore-not-declared", "{e}");
+    assert!(driver.take_events().is_empty());
+    // a run whose machines set nothing aside has an empty list, too
+    driver.identify(&mut opener, &mut b.clock()).unwrap();
+    assert!(driver.take_events().is_empty());
+}

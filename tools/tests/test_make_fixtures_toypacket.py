@@ -1233,6 +1233,26 @@ def test_the_ble_transcripts_cut_every_message_at_the_mtu_minus_3_and_hold_event
         1 for e in json.loads(files['toypacket/ble/files_export_0/01-stream.json'])['events'] if 'send' in e)
 
 
+def test_the_ble_run_scenarios_list_their_events_and_are_in_the_manifest(files):
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    fixtures = tp.ble_run_fixtures()
+    assert fixtures == tp.ble_run_fixtures()
+    assert {k.split('/')[0] for k in fixtures} == {'identify_events', 'read_events', 'read_events_failed',
+                                                   'write_events'}
+    for key, doc in fixtures.items():
+        name = 'toypacket/ble/' + key
+        assert tp.sha(files[name]) == manifest[name]['sha256']
+        received = b''.join(bytes.fromhex(e['recv']) for e in doc['events'] if 'recv' in e)
+        for event in doc['driver']['events']:
+            assert bytes.fromhex(event['hex']) in received and event['session'] == doc['driver']['session']
+        if key.endswith('-gatt.json'):
+            stream = fixtures[key[:-len('gatt.json')] + 'stream.json']
+            assert [e['hex'] for e in stream['driver']['events']] == [e['hex'] for e in doc['driver']['events']]
+    failed = fixtures['read_events_failed/01-read-gatt.json']
+    assert failed['events'][-1] == {'disconnect': True} and len(failed['driver']['events']) == 1
+    assert not fixtures['write_events/02-write-gatt.json']['driver']['events']
+
+
 def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
     assert doc['schema_version'] == '0.3.28'

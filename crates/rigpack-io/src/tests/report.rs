@@ -169,7 +169,7 @@ fn every_kind_follows_its_definition() {
         }],
         allow_secret_change: true,
     };
-    let j = report_json(&Report::DryRun(plan));
+    let j = report_json(&Report::DryRun(plan), &[]);
     assert_eq!(
         j["secret_views"],
         json!([{"key": "keys", "ranges": [{"offset": 8, "size": 4}]}])
@@ -195,33 +195,36 @@ fn every_kind_follows_its_definition() {
     ok("dry_run", &j);
     ok("report", &j);
 
-    let w = report_json(&Report::Written(Written {
-        operator_values: vec![crate::operator::UsedOperatorValue {
-            key: "tc.unit".into(),
-            value: 7,
-        }],
-        identity: id(),
-        backup: PathBuf::from("dir/backup.bin"),
-        sidecar: PathBuf::from("dir/backup.json"),
-        sha256: SHA.into(),
-        reconnect_attempts: 1,
-        blocks_written: 3,
-        readback_tolerance: Vec::new(),
-        generated: Vec::new(),
-        compatibility: same(),
-        preserve: applied(),
-        secret_guard: SecretGuardRecord {
-            checked: true,
-            allow_secret_change: true,
-            differing: vec![SecretDiff {
-                key: "keys".into(),
-                offset: 8,
-                size: 4,
-                region: "secrets".into(),
+    let w = report_json(
+        &Report::Written(Written {
+            operator_values: vec![crate::operator::UsedOperatorValue {
+                key: "tc.unit".into(),
+                value: 7,
             }],
-        },
-        stored_payload: stored(),
-    }));
+            identity: id(),
+            backup: PathBuf::from("dir/backup.bin"),
+            sidecar: PathBuf::from("dir/backup.json"),
+            sha256: SHA.into(),
+            reconnect_attempts: 1,
+            blocks_written: 3,
+            readback_tolerance: Vec::new(),
+            generated: Vec::new(),
+            compatibility: same(),
+            preserve: applied(),
+            secret_guard: SecretGuardRecord {
+                checked: true,
+                allow_secret_change: true,
+                differing: vec![SecretDiff {
+                    key: "keys".into(),
+                    offset: 8,
+                    size: 4,
+                    region: "secrets".into(),
+                }],
+            },
+            stored_payload: stored(),
+        }),
+        &[],
+    );
     assert_eq!(
         w["stored_payload"],
         json!({"payload": "dir/payload.bin", "sha256": SHA, "size": 16,
@@ -242,30 +245,36 @@ fn every_kind_follows_its_definition() {
     ok("report", &w);
     assert_eq!(w["backup"], "dir/backup.bin");
 
-    let u = report_json(&Report::Unchanged(Unchanged {
-        identity: id(),
-        backup: PathBuf::from("dir/backup.bin"),
-        sidecar: PathBuf::from("dir/backup.json"),
-        sha256: SHA.into(),
-        compatibility: same(),
-        preserve: PreserveRecord::default(),
-        stored_payload: stored(),
-    }));
+    let u = report_json(
+        &Report::Unchanged(Unchanged {
+            identity: id(),
+            backup: PathBuf::from("dir/backup.bin"),
+            sidecar: PathBuf::from("dir/backup.json"),
+            sha256: SHA.into(),
+            compatibility: same(),
+            preserve: PreserveRecord::default(),
+            stored_payload: stored(),
+        }),
+        &[],
+    );
     ok("unchanged", &u);
     ok("report", &u);
 
-    let r = read_json(&ReadImage {
-        identity: id(),
-        image: vec![0; 64],
-        backup: PathBuf::from("r.bin"),
-        sidecar: PathBuf::from("r.json"),
-        sha256: SHA.into(),
-    });
+    let r = read_json(
+        &ReadImage {
+            identity: id(),
+            image: vec![0; 64],
+            backup: PathBuf::from("r.bin"),
+            sidecar: PathBuf::from("r.json"),
+            sha256: SHA.into(),
+        },
+        &[],
+    );
     ok("read", &r);
     assert_eq!(r["bytes"], 64);
     assert!(r.get("image").is_none());
 
-    let i = identify_json(&id());
+    let i = identify_json(&id(), &[]);
     assert_eq!(i["kind"], "identify");
     assert_eq!(i["identity"]["model"], "TC-1");
     ok("identify", &i);
@@ -313,15 +322,18 @@ fn every_kind_follows_its_definition() {
 
 #[test]
 fn a_value_of_the_wrong_kind_or_shape_is_refused() {
-    let w = report_json(&Report::Unchanged(Unchanged {
-        identity: id(),
-        backup: PathBuf::from("b"),
-        sidecar: PathBuf::from("s"),
-        sha256: SHA.into(),
-        compatibility: same(),
-        preserve: PreserveRecord::default(),
-        stored_payload: stored(),
-    }));
+    let w = report_json(
+        &Report::Unchanged(Unchanged {
+            identity: id(),
+            backup: PathBuf::from("b"),
+            sidecar: PathBuf::from("s"),
+            sha256: SHA.into(),
+            compatibility: same(),
+            preserve: PreserveRecord::default(),
+            stored_payload: stored(),
+        }),
+        &[],
+    );
     assert!(validate_def("machine_results.schema.json", "written", &w, "x").is_err());
     let mut bad = w.clone();
     bad["sha256"] = json!("ABC");
@@ -810,7 +822,7 @@ fn restore_plan() -> RestorePlan {
 
 #[test]
 fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
-    let j = restore_json(&RestoreReport::DryRun(Box::new(restore_plan())));
+    let j = restore_json(&RestoreReport::DryRun(Box::new(restore_plan())), &[]);
     ok("restore_report", &j);
     let names: Vec<&str> = j["steps"]
         .as_array()
@@ -854,7 +866,7 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
             },
         },
     };
-    let j = restore_json(&RestoreReport::Done(Box::new(done.clone())));
+    let j = restore_json(&RestoreReport::Done(Box::new(done.clone())), &[]);
     ok("restore_report", &j);
     assert_eq!(j["kind"], "restore");
     assert_eq!(
@@ -865,7 +877,7 @@ fn a_restore_result_lists_the_three_steps_in_order_and_validates() {
     dry.live_set.report = LiveReport::DryRun(restore_plan().live_set);
     ok(
         "restore_report",
-        &restore_json(&RestoreReport::Done(Box::new(dry))),
+        &restore_json(&RestoreReport::Done(Box::new(dry)), &[]),
     );
 }
 
@@ -911,7 +923,7 @@ fn the_failure_of_each_step_is_a_driver_error_that_names_the_step() {
         let code = error.code();
         let e = RestoreError { step, error };
         assert_eq!(e.code(), code);
-        let j = restore_error_json(&e);
+        let j = restore_error_json(&e, &[]);
         ok("driver_error", &j);
         assert_eq!(j["code"], code);
         assert_eq!(
@@ -1007,32 +1019,38 @@ fn a_written_and_an_unchanged_report_name_each_of_the_four_compatibility_outcome
             conversion: conversion.map(str::to_string),
         };
         let want = json!({"image_model": "A", "radio_model": "B", "outcome": name, "conversion": conversion});
-        let w = report_json(&Report::Written(Written {
-            operator_values: Vec::new(),
-            identity: id(),
-            backup: PathBuf::from("dir/backup.bin"),
-            sidecar: PathBuf::from("dir/backup.json"),
-            sha256: SHA.into(),
-            reconnect_attempts: 0,
-            blocks_written: 1,
-            readback_tolerance: Vec::new(),
-            generated: Vec::new(),
-            compatibility: c.clone(),
-            preserve: PreserveRecord::default(),
-            secret_guard: SecretGuardRecord::default(),
-            stored_payload: stored(),
-        }));
+        let w = report_json(
+            &Report::Written(Written {
+                operator_values: Vec::new(),
+                identity: id(),
+                backup: PathBuf::from("dir/backup.bin"),
+                sidecar: PathBuf::from("dir/backup.json"),
+                sha256: SHA.into(),
+                reconnect_attempts: 0,
+                blocks_written: 1,
+                readback_tolerance: Vec::new(),
+                generated: Vec::new(),
+                compatibility: c.clone(),
+                preserve: PreserveRecord::default(),
+                secret_guard: SecretGuardRecord::default(),
+                stored_payload: stored(),
+            }),
+            &[],
+        );
         assert_eq!(w["compatibility"], want, "{name}");
         ok("report", &w);
-        let u = report_json(&Report::Unchanged(Unchanged {
-            identity: id(),
-            backup: PathBuf::from("dir/backup.bin"),
-            sidecar: PathBuf::from("dir/backup.json"),
-            sha256: SHA.into(),
-            compatibility: c,
-            preserve: PreserveRecord::default(),
-            stored_payload: stored(),
-        }));
+        let u = report_json(
+            &Report::Unchanged(Unchanged {
+                identity: id(),
+                backup: PathBuf::from("dir/backup.bin"),
+                sidecar: PathBuf::from("dir/backup.json"),
+                sha256: SHA.into(),
+                compatibility: c,
+                preserve: PreserveRecord::default(),
+                stored_payload: stored(),
+            }),
+            &[],
+        );
         assert_eq!(u["compatibility"], want, "{name}");
         ok("report", &u);
     }
@@ -1105,15 +1123,18 @@ fn the_secret_error_names_the_view_the_range_and_the_region_and_exits_four() {
 
 #[test]
 fn a_written_or_unchanged_report_needs_stored_payload() {
-    let u = report_json(&Report::Unchanged(Unchanged {
-        identity: id(),
-        backup: PathBuf::from("b"),
-        sidecar: PathBuf::from("s"),
-        sha256: SHA.into(),
-        compatibility: same(),
-        preserve: PreserveRecord::default(),
-        stored_payload: stored(),
-    }));
+    let u = report_json(
+        &Report::Unchanged(Unchanged {
+            identity: id(),
+            backup: PathBuf::from("b"),
+            sidecar: PathBuf::from("s"),
+            sha256: SHA.into(),
+            compatibility: same(),
+            preserve: PreserveRecord::default(),
+            stored_payload: stored(),
+        }),
+        &[],
+    );
     ok("unchanged", &u);
     let mut bad = u.clone();
     bad.as_object_mut().unwrap().remove("stored_payload");
@@ -1122,4 +1143,50 @@ fn a_written_or_unchanged_report_needs_stored_payload() {
     let mut zero = u.clone();
     zero["stored_payload"]["size"] = json!(0);
     assert!(validate_def("machine_results.schema.json", "unchanged", &zero, "x").is_err());
+}
+
+#[test]
+fn events_have_four_members_and_reports_require_them() {
+    let ok =
+        |def: &str, v: &Value| validate_def("machine_results.schema.json", def, v, def).is_ok();
+    let event = crate::RadioEvent {
+        session: "read".to_string(),
+        id: "noted".to_string(),
+        at_ms: 7,
+        frame: vec![0xA5, 0x00, 0x0F],
+    };
+    let identity = rigpack_proto::Identity {
+        model: "m".to_string(),
+        firmware: "f".to_string(),
+        size: 4,
+    };
+    let none = crate::report::identify_json(&identity, &[]);
+    assert_eq!(none["events"], json!([]));
+    assert!(ok("identify", &none));
+    let one = crate::report::identify_json(&identity, std::slice::from_ref(&event));
+    assert_eq!(
+        one["events"],
+        json!([{"session": "read", "id": "noted", "at_ms": 7, "hex": "a5000f"}])
+    );
+    assert!(ok("identify", &one));
+    assert_eq!(
+        crate::report::event_lines(std::slice::from_ref(&event)),
+        ["event: session read id noted at 7 ms: a5000f"]
+    );
+    let mut extra = one.clone();
+    extra["events"][0]["other"] = json!(1);
+    assert!(!ok("identify", &extra));
+    let mut missing = one;
+    missing.as_object_mut().unwrap().remove("events");
+    assert!(!ok("identify", &missing));
+
+    let error = DriverError::Interrupted;
+    let plain = crate::report::error_json(&error);
+    assert!(plain.get("events").is_none());
+    assert!(ok("driver_error", &plain));
+    let with = crate::report::run_error_json(&error, std::slice::from_ref(&event));
+    assert_eq!(with["code"], plain["code"]);
+    assert_eq!(with["message"], plain["message"]);
+    assert_eq!(with["events"].as_array().unwrap().len(), 1);
+    assert!(ok("driver_error", &with));
 }

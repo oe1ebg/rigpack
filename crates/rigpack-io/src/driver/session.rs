@@ -243,13 +243,17 @@ fn answer(result: Result<Event>) -> Event {
 }
 
 impl Pump<'_, '_> {
-    /// Hand the core every answer until it ends.
+    /// Hand the core every answer until it ends. Its unsolicited events go to the collecting scope of the run
+    /// ([`Driver::take_events`](super::Driver::take_events)).
     fn run<T>(&mut self, mut core: Core<'_, T>) -> std::result::Result<T, DriverError> {
         let mut output = core.start();
         loop {
             let step = match output {
                 Output::Step(step) => step,
-                Output::End(result) => return result,
+                Output::End(result) => {
+                    step::forward(core.take_events());
+                    return result;
+                }
             };
             output = core.step(self.perform(step));
         }
