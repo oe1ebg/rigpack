@@ -880,3 +880,136 @@ fn without_an_observed_endpoint_only_the_declared_endpoints_are_touched() {
     assert!(fake.in_transfers().iter().all(|e| *e == 0x81));
     assert!(fake.outs().iter().all(|(e, _)| *e == 0x02));
 }
+
+// Device controls that the native Windows backend does not support (docs/USB.md).
+
+fn windows_bus() -> FakeUsb {
+    let fake = bus(64);
+    fake.act_as_native_windows();
+    fake
+}
+
+/// No search, no open and no device call at all.
+fn assert_untouched(fake: &FakeUsb) {
+    assert_eq!(fake.searches(), 0);
+    assert!(fake.opened().is_empty());
+    assert!(fake.claimed().is_empty() && fake.configured().is_empty());
+    assert_eq!(fake.resets(), 0);
+    assert!(fake.outs().is_empty() && fake.in_transfers().is_empty());
+    assert!(fake.controls().is_empty());
+}
+
+fn assert_refused(e: IoError, control: &str) {
+    assert!(
+        matches!(
+            e,
+            IoError::UsbControlUnsupported { control: c, platform: "Windows" } if c == control
+        ),
+        "{e:?}"
+    );
+    let text = e.to_string();
+    assert!(text.starts_with("usb-control-unsupported:"), "{text}");
+    assert!(
+        text.contains(control) && text.contains("Windows") && text.contains("docs/USB.md"),
+        "{text}"
+    );
+}
+
+#[test]
+fn windows_refuses_reset_on_start_before_any_search_on_every_open() {
+    let fake = windows_bus();
+    let s = UsbSettings {
+        reset_on_start: true,
+        ..settings()
+    };
+    let mut opener = fake.opener(s, Box::new(VirtualClock::default()));
+    for _ in 0..2 {
+        assert_refused(opener.open().err().unwrap(), "reset");
+        assert_untouched(&fake);
+    }
+}
+
+/// An adapter whose setup holds one operation, and whose reset control selects a configuration.
+struct Needs(fn() -> UsbOperation);
+
+impl UsbAdapter for Needs {
+    fn setup(&self, s: &UsbSettings) -> Vec<UsbOperation> {
+        vec![UsbOperation::ClaimInterface(s.interface), (self.0)()]
+    }
+    fn operation(&self, _: &Control) -> crate::Result<UsbOperation> {
+        Ok(UsbOperation::SetConfiguration(1))
+    }
+}
+
+/// A setup operation and the control name its refusal gives.
+type Case = (fn() -> UsbOperation, &'static str);
+
+#[test]
+fn windows_refuses_a_setup_that_needs_a_missing_control_before_any_search() {
+    let cases: [Case; 2] = [
+        (|| UsbOperation::SetConfiguration(1), "set configuration"),
+        (|| UsbOperation::Reset, "reset"),
+    ];
+    for (op, control) in cases {
+        let fake = windows_bus();
+        let mut opener = fake
+            .opener(settings(), Box::new(VirtualClock::default()))
+            .with_adapter(Needs(op));
+        assert_refused(opener.open().err().unwrap(), control);
+        assert_untouched(&fake);
+    }
+}
+
+#[test]
+fn windows_refuses_a_later_reset_without_a_device_call_and_stays_usable() {
+    let fake = windows_bus();
+    let mut t = open(&fake, settings());
+    assert_eq!(fake.claimed(), vec![(1, 1)]);
+    assert_refused(t.apply(Control::Reset).unwrap_err(), "reset");
+    assert_refused(t.reset().unwrap_err(), "reset");
+    assert_eq!(fake.resets(), 0);
+    t.send(ident()).unwrap();
+    fake.push_in(InStep::Packet(vec![1]));
+    assert_eq!(t.recv(10, 8).unwrap(), vec![1]);
+    assert_eq!(fake.outs().len(), 1);
+}
+
+#[test]
+fn windows_refuses_a_later_set_configuration_without_a_device_call() {
+    /// The kit's setup, with a control that selects a configuration.
+    struct Later;
+    impl UsbAdapter for Later {
+        fn setup(&self, s: &UsbSettings) -> Vec<UsbOperation> {
+            PlainUsb.setup(s)
+        }
+        fn operation(&self, _: &Control) -> crate::Result<UsbOperation> {
+            Ok(UsbOperation::SetConfiguration(1))
+        }
+    }
+    let fake = windows_bus();
+    let mut t = fake
+        .opener(settings(), Box::new(VirtualClock::default()))
+        .with_adapter(Later)
+        .open()
+        .unwrap();
+    assert_refused(
+        t.apply(Control::Timeout(1)).unwrap_err(),
+        "set configuration",
+    );
+    assert!(fake.configured().is_empty());
+    t.send(ident()).unwrap();
+    assert_eq!(fake.outs().len(), 1);
+}
+
+#[test]
+fn a_session_ending_with_an_unsupported_control_has_the_code_io() {
+    let e = crate::DriverError::Io(IoError::UsbControlUnsupported {
+        control: "reset",
+        platform: "Windows",
+    });
+    assert_eq!(e.code(), "io");
+    assert!(
+        e.to_string().starts_with("io: usb-control-unsupported:"),
+        "{e}"
+    );
+}

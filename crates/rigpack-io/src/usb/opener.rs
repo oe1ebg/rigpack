@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use rigpack_proto::{Millis, UsbSettings};
 
-use super::{check_layout, PlainUsb, UsbAdapter, UsbBackend, UsbPacketTransport};
+use super::{
+    check_layout, DeviceControl, PlainUsb, UsbAdapter, UsbBackend, UsbOperation, UsbPacketTransport,
+};
 use crate::driver::Clock;
 use crate::error::{IoError, Result};
 use crate::transport::{PacketOpener, PacketTransport};
@@ -80,6 +82,33 @@ impl UsbOpener {
         self
     }
 
+    /// Refuse the open when the settings or the adapter's setup of any product id of the table need a device control
+    /// that the backend cannot carry out. No device call is made.
+    fn check_controls(&self) -> Result<()> {
+        let limits = self.backend.control_limits();
+        for product_id in self.settings.product_ids() {
+            let settings = self
+                .settings
+                .for_product(product_id)
+                .expect("every listed product id has a row");
+            if settings.reset_on_start {
+                limits.check(DeviceControl::Reset)?;
+            }
+            for op in self.adapter.setup(&settings) {
+                match op {
+                    UsbOperation::Reset => limits.check(DeviceControl::Reset)?,
+                    UsbOperation::SetConfiguration(_) => {
+                        limits.check(DeviceControl::SetConfiguration)?
+                    }
+                    UsbOperation::ClaimInterface(_)
+                    | UsbOperation::RecvTimeout(_)
+                    | UsbOperation::Vendor(_) => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// One search: the address and product id of the single device of the vendor id with a row in the table, `None`
     /// when there is none. A device of the vendor id without a row is noted in `unknown`.
     fn search(&mut self, unknown: &mut Option<u16>) -> Result<Option<(u64, u16)>> {
@@ -143,6 +172,8 @@ impl UsbOpener {
 
 impl PacketOpener for UsbOpener {
     fn open(&mut self) -> Result<Box<dyn PacketTransport>> {
+        // before the first search: nothing is listed or opened for a control the platform lacks
+        self.check_controls()?;
         let (address, product_id) = self.find()?;
         let settings = self
             .settings
@@ -163,6 +194,7 @@ impl PacketOpener for UsbOpener {
             Rc::clone(&self.observed),
         );
         transport.set_interfaces(layout.len());
+        transport.set_control_limits(self.backend.control_limits());
         for op in self.adapter.setup(&settings) {
             transport.run(op)?;
         }

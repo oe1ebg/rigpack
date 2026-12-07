@@ -78,6 +78,16 @@ pub enum IoError {
         /// The declared interface number.
         interface: u8,
     },
+    /// The native USB backend cannot carry out a device control on the running platform (a reset or a configuration
+    /// on Windows, `docs/USB.md`). The opener refuses before its first search; an open transport refuses without a
+    /// device call.
+    #[error("usb-control-unsupported: the native USB backend cannot carry out the device control `{control}` on {platform}; nothing was opened or sent, and the product has to avoid this control on that platform (see docs/USB.md)")]
+    UsbControlUnsupported {
+        /// The control: `reset` or `set configuration`.
+        control: &'static str,
+        /// The platform, for example `Windows`.
+        platform: &'static str,
+    },
     /// The device does not match the pack's USB interface and endpoint table (`usb.layouts`, P51): a product id of the
     /// declared vendor id without a row, or a descriptor that differs from the row. Nothing was configured, claimed
     /// or transferred.

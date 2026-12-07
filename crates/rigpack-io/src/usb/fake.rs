@@ -12,7 +12,8 @@ use std::rc::Rc;
 use rigpack_proto::{GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest};
 
 use super::{
-    DeviceEntry, EndpointLayout, InterfaceLayout, TransferKind, UsbBackend, UsbDevice, UsbOpener,
+    ControlLimits, DeviceEntry, EndpointLayout, InterfaceLayout, TransferKind, UsbBackend,
+    UsbDevice, UsbOpener,
 };
 use crate::driver::Clock;
 use crate::error::{IoError, Result};
@@ -66,6 +67,8 @@ struct State {
     deny_open: bool,
     /// The operating system denies access when an interface is claimed.
     deny_claim: bool,
+    /// The backend reports the limits of the native Windows backend.
+    native_windows: bool,
     now: Millis,
     responder: Option<Responder>,
     /// Answers each OUT transfer with IN steps on another endpoint.
@@ -207,6 +210,12 @@ impl FakeUsb {
         self.state.borrow_mut().deny_claim = deny;
     }
 
+    /// Act as the native Windows backend: it reports that it cannot reset a device or set a configuration. The fake
+    /// device still counts such a call, so a test sees one that should not have been made.
+    pub fn act_as_native_windows(&self) {
+        self.state.borrow_mut().native_windows = true;
+    }
+
     /// The endpoint address of every IN transfer so far (polls included), in order.
     pub fn in_transfers(&self) -> Vec<u8> {
         self.state.borrow().in_transfers.clone()
@@ -293,6 +302,14 @@ impl FakeUsb {
 }
 
 impl UsbBackend for FakeUsb {
+    fn control_limits(&self) -> ControlLimits {
+        if self.state.borrow().native_windows {
+            ControlLimits::WINDOWS
+        } else {
+            ControlLimits::NONE
+        }
+    }
+
     fn list(&mut self) -> Result<Vec<DeviceEntry>> {
         let mut s = self.state.borrow_mut();
         s.searches += 1;
