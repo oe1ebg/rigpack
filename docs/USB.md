@@ -31,6 +31,28 @@ pack declares.
 - Browser: `usb-claim-refused: the operating system refused the claim of USB interface N ...` (reason `io`). The
   browser does not say whether another driver holds the interface or no usable driver is bound.
 
+## Device controls on Windows
+
+The native backend on Windows (WinUSB) cannot carry out two device controls: a device **reset** and **set
+configuration** (selecting a configuration). The Windows API has no such calls, so no setting or driver binding of the
+product changes this. rigpack refuses them with its own error.
+
+- Native: `io: usb-control-unsupported: the native USB backend cannot carry out the device control \`reset\` on Windows;
+  nothing was opened or sent, ...` (or `` `set configuration` ``).
+- When: if the pack declares `usb.reset_on_start`, or the setup of its `UsbAdapter` contains one of the two controls,
+  every open is refused before the first device search, so before any byte reaches a device. A reset or configuration
+  that is asked for later in a session is refused without a device call, and the connection stays usable.
+- Other platforms are not affected. The browser transport (`webUsb`) is not covered by this section.
+
+What a product can do instead:
+
+- Leave `usb.reset_on_start` off in the pack it ships for Windows, and bring the radio into a known state through the
+  protocol's own start (for example a purge or a handshake).
+- Ask the user to unplug the radio and plug it in again.
+- Use a native shell on another platform.
+
+A device that needs a configuration other than its active one cannot be used natively on Windows.
+
 ## Device permissions on Linux
 
 A user without special rights cannot open a USB device unless a device permission rule (udev) allows it. The product

@@ -21,6 +21,10 @@
 //! * The other platform limits (`docs/USB.md`) have errors of their own: a denied access
 //!   ([`IoError::UsbPermissionDenied`](crate::IoError::UsbPermissionDenied)) and an interface without a usable driver
 //!   ([`IoError::UsbDriverMissing`](crate::IoError::UsbDriverMissing)).
+//! * A device control that the native backend cannot carry out on the platform (a reset or a configuration on
+//!   Windows) is refused ([`IoError::UsbControlUnsupported`](crate::IoError::UsbControlUnsupported)): by the opener
+//!   before its first search when the settings or the adapter's setup need it, and by an open transport without a
+//!   device call.
 //! * The interface and endpoint table (`usb.layouts`, P51): the opener finds a device by the vendor id and any product
 //!   id of the table, refuses a device of the vendor id whose product id has no row
 //!   ([`IoError::UsbLayoutMismatch`](crate::IoError::UsbLayoutMismatch)), and checks the opened device's descriptor
@@ -281,8 +285,60 @@ pub(crate) trait UsbDevice {
     fn layout(&mut self) -> Result<Vec<InterfaceLayout>>;
 }
 
+/// A device control that the USB stack of a platform may lack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceControl {
+    Reset,
+    SetConfiguration,
+}
+
+impl DeviceControl {
+    /// The name in the error text.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            DeviceControl::Reset => "reset",
+            DeviceControl::SetConfiguration => "set configuration",
+        }
+    }
+}
+
+/// The device controls a backend cannot carry out, and the platform that lacks them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ControlLimits {
+    pub platform: &'static str,
+    pub unsupported: &'static [DeviceControl],
+}
+
+impl ControlLimits {
+    /// Every control can be carried out.
+    pub(crate) const NONE: ControlLimits = ControlLimits {
+        platform: "",
+        unsupported: &[],
+    };
+
+    /// The limits of the native Windows backend (the WinUSB API has neither control).
+    #[cfg(any(test, feature = "integration", feature = "usb"))]
+    pub(crate) const WINDOWS: ControlLimits = ControlLimits {
+        platform: "Windows",
+        unsupported: &[DeviceControl::Reset, DeviceControl::SetConfiguration],
+    };
+
+    /// Refuse `control` when it is one of the unsupported ones.
+    pub(crate) fn check(&self, control: DeviceControl) -> Result<()> {
+        if self.unsupported.contains(&control) {
+            return Err(IoError::UsbControlUnsupported {
+                control: control.name(),
+                platform: self.platform,
+            });
+        }
+        Ok(())
+    }
+}
+
 /// The bus calls of the opener.
 pub(crate) trait UsbBackend {
+    /// The device controls this backend cannot carry out; no device call.
+    fn control_limits(&self) -> ControlLimits;
     fn list(&mut self) -> Result<Vec<DeviceEntry>>;
     fn open(&mut self, address: u64) -> Result<Box<dyn UsbDevice>>;
 }

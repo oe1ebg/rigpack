@@ -7,7 +7,7 @@ use rigpack_proto::{
     GatedFrame, GatedVendorRequest, Millis, UsbSettings, VendorData, VendorRequest,
 };
 
-use super::{Observation, UsbAdapter, UsbDevice, UsbOperation};
+use super::{ControlLimits, DeviceControl, Observation, UsbAdapter, UsbDevice, UsbOperation};
 use crate::error::{IoError, Result};
 use crate::transport::{Control, PacketTransport};
 
@@ -25,6 +25,8 @@ pub struct UsbPacketTransport {
     observing: bool,
     /// The number of interfaces of the device's active configuration (0 until the opener sets it).
     interfaces: usize,
+    /// The device controls the backend cannot carry out (none until the opener sets them).
+    limits: ControlLimits,
 }
 
 /// The most packets one collection takes from the observed endpoint.
@@ -49,6 +51,7 @@ impl UsbPacketTransport {
             log,
             settings,
             interfaces: 0,
+            limits: ControlLimits::NONE,
         }
     }
 
@@ -57,8 +60,14 @@ impl UsbPacketTransport {
         self.interfaces = n;
     }
 
+    /// Record the backend's limits: such a control is refused without a device call.
+    pub(crate) fn set_control_limits(&mut self, limits: ControlLimits) {
+        self.limits = limits;
+    }
+
     /// A device reset resets every interface, so it is refused on a composite device.
     fn reset_device(&mut self) -> Result<()> {
+        self.limits.check(DeviceControl::Reset)?;
         if self.interfaces > 1 {
             return Err(IoError::Unsupported(format!(
                 "reset of a composite USB device ({} interfaces): a device reset resets every interface",
@@ -114,6 +123,7 @@ impl UsbPacketTransport {
     pub(crate) fn run(&mut self, op: UsbOperation) -> Result<Vec<u8>> {
         match op {
             UsbOperation::SetConfiguration(c) => {
+                self.limits.check(DeviceControl::SetConfiguration)?;
                 self.device.set_configuration(c).map(|()| Vec::new())
             }
             UsbOperation::ClaimInterface(i) => self.device.claim(i).map(|()| Vec::new()),

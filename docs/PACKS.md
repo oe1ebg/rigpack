@@ -389,7 +389,8 @@ guesses, `[?]`):
 
 `endpoint_out` has the direction bit clear (1..15), `endpoint_in` has it set (0x81..0x8F, written as decimal in
 JSON); `in_buffer_size` is at least 1. `zero_length_packets` and `reset_on_start` default to false; without
-`reenumeration` the opener makes one search. If the radio's USB bridge needs more than configuration, claim and reset,
+`reenumeration` the opener makes one search. On the native Windows backend `reset_on_start` is refused before any
+device search ([USB.md](USB.md#device-controls-on-windows)). If the radio's USB bridge needs more than configuration, claim and reset,
 the product or pack supplies a `UsbAdapter` at compile time; the kit has no bridge-chip adapter.
 
 ### Vendor control table (schema 0.3.3)
