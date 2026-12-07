@@ -117,6 +117,86 @@ describe('the WebUSB transport', () => {
     await expect(webUsb(new FakeUsbDevice()).open(streamLink, null)).rejects.toMatchObject({ reason: 'unsupported' });
   });
 
+  const named = (name: string): Error => Object.assign(new Error(`rejected: ${name}`), { name });
+
+  /** No frame, control transfer, IN transfer or reset reached the device. */
+  const untouched = (d: FakeUsbDevice): void => {
+    expect(d.out).toEqual([]);
+    expect(d.controls).toEqual([]);
+    expect(d.inRequests).toEqual([]);
+    expect(d.calls).not.toContain('reset');
+  };
+
+  const refusedClaim = (name: string): FakeUsbDevice => {
+    const d = new FakeUsbDevice();
+    d.claimInterface = (n) => {
+      d.calls.push(`claim:${String(n)}`);
+      return Promise.reject(named(name));
+    };
+    return d;
+  };
+
+  /** A link that asks for a reset, so that a reset after a refusal would show. */
+  const resetting = (): typeof packetLink => {
+    if (packetLink.kind !== 'packet') throw new Error('unreachable');
+    return { kind: 'packet', usb: { ...packetLink.usb, resetOnStart: true } };
+  };
+
+  const startsWith = (prefix: string): string => expect.stringMatching(new RegExp(`^${prefix}: .*`)) as string;
+
+  it('names a claim that the browser blocks for its interface class usb-interface-blocked', async () => {
+    const d = refusedClaim('SecurityError');
+    const e = await webUsb(d).open(resetting(), null).catch((x: unknown) => x);
+    expect(e).toMatchObject({ reason: 'unsupported', operation: 'open', message: startsWith('usb-interface-blocked') });
+    expect((e as Error).message).toContain('interface 1');
+    expect((e as Error).message).toContain('native shell');
+    untouched(d);
+  });
+
+  it('names a denied device open usb-permission-denied and claims nothing', async () => {
+    const d = new FakeUsbDevice();
+    d.failOpen = named('SecurityError');
+    const e = await webUsb(d).open(resetting(), null).catch((x: unknown) => x);
+    expect(e).toMatchObject({ reason: 'io', operation: 'open', message: startsWith('usb-permission-denied') });
+    expect(d.calls).toEqual(['open']);
+    untouched(d);
+  });
+
+  it('names a claim the operating system refuses usb-claim-refused, not disconnected', async () => {
+    const d = refusedClaim('NetworkError');
+    const e = await webUsb(d).open(resetting(), null).catch((x: unknown) => x);
+    expect(e).toMatchObject({ reason: 'io', operation: 'open', message: startsWith('usb-claim-refused') });
+    expect((e as Error).message).toContain('interface 1');
+    untouched(d);
+  });
+
+  it('keeps a claim that finds no device as disconnected', async () => {
+    const d = refusedClaim('NotFoundError');
+    await expect(webUsb(d).open(resetting(), null)).rejects.toMatchObject({ reason: 'disconnected', operation: 'open' });
+    untouched(d);
+  });
+
+  it('names a reopen of a device that is gone usb-device-replaced, and a first open disconnected', async () => {
+    const { d, t } = await opened();
+    await t.close();
+    d.failOpen = named('NotFoundError');
+    await expect(t.open(packetLink, null)).rejects.toMatchObject({ reason: 'io', operation: 'open', message: startsWith('usb-device-replaced') });
+    // and again on the next attempt of a bounded reconnect
+    await expect(t.open(packetLink, null)).rejects.toMatchObject({ message: startsWith('usb-device-replaced') });
+    const first = new FakeUsbDevice();
+    first.failOpen = named('NotFoundError');
+    await expect(webUsb(first).open(packetLink, null)).rejects.toMatchObject({ reason: 'disconnected', operation: 'open' });
+  });
+
+  it('keeps the failures of the configuration and the reset of an open', async () => {
+    const d = new FakeUsbDevice();
+    d.selectConfiguration = () => Promise.reject(new Error('no configuration'));
+    await expect(webUsb(d).open(packetLink, null)).rejects.toMatchObject({ reason: 'io', operation: 'open' });
+    const r = new FakeUsbDevice();
+    r.failReset = new Error('reset failed');
+    await expect(webUsb(r).open(resetting(), null)).rejects.toMatchObject({ reason: 'io', operation: 'open' });
+  });
+
   it('builds the request filters from the USB match, and a missing navigator.usb is a transport error', async () => {
     expect(usbFilters(packetLink)).toEqual([{ vendorId: 4660, productId: 22136 }]);
     expect(() => usbFilters(streamLink)).toThrow(/no USB link/);

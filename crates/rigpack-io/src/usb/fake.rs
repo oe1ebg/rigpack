@@ -60,6 +60,12 @@ struct State {
     in_transfers: Vec<u8>,
     /// Interfaces that an OS driver holds: a claim fails as held.
     held: Vec<u8>,
+    /// Interfaces without a driver the USB stack can use: a claim fails as such.
+    driverless: Vec<u8>,
+    /// The operating system denies access when a device is opened.
+    deny_open: bool,
+    /// The operating system denies access when an interface is claimed.
+    deny_claim: bool,
     now: Millis,
     responder: Option<Responder>,
     /// Answers each OUT transfer with IN steps on another endpoint.
@@ -182,6 +188,25 @@ impl FakeUsb {
         self.state.borrow().held.contains(&interface)
     }
 
+    /// Mark `interface` as having no usable driver (or clear the mark): a claim of it fails as such.
+    pub fn set_driver_missing(&self, interface: u8, missing: bool) {
+        let mut s = self.state.borrow_mut();
+        s.driverless.retain(|i| *i != interface);
+        if missing {
+            s.driverless.push(interface);
+        }
+    }
+
+    /// Deny (or allow again) access to every device when it is opened.
+    pub fn deny_open(&self, deny: bool) {
+        self.state.borrow_mut().deny_open = deny;
+    }
+
+    /// Deny (or allow again) access when an interface is claimed.
+    pub fn deny_claim(&self, deny: bool) {
+        self.state.borrow_mut().deny_claim = deny;
+    }
+
     /// The endpoint address of every IN transfer so far (polls included), in order.
     pub fn in_transfers(&self) -> Vec<u8> {
         self.state.borrow().in_transfers.clone()
@@ -297,6 +322,11 @@ impl UsbBackend for FakeUsb {
             .find(|d| d.address == address)
             .cloned()
             .ok_or(IoError::Disconnected)?;
+        if s.deny_open {
+            return Err(IoError::UsbPermissionDenied {
+                operation: "open".to_string(),
+            });
+        }
         s.opened.push(address);
         Ok(Box::new(FakeDevice {
             state: Rc::clone(&self.state),
@@ -336,6 +366,14 @@ impl UsbDevice for FakeDevice {
         self.alive()?;
         if self.state.borrow().held.contains(&interface) {
             return Err(IoError::InterfaceHeld { interface });
+        }
+        if self.state.borrow().driverless.contains(&interface) {
+            return Err(IoError::UsbDriverMissing { interface });
+        }
+        if self.state.borrow().deny_claim {
+            return Err(IoError::UsbPermissionDenied {
+                operation: "claim interface".to_string(),
+            });
         }
         self.state
             .borrow_mut()

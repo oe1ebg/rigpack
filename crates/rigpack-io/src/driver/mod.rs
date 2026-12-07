@@ -65,7 +65,8 @@
 //!    `served-bytes-differ` (offset and region) before that frame is sent; a checked frame still goes through the
 //!    write-path gate.
 //! 9. The driver reconnects through the [`Opener`] (or the [`PacketOpener`]), a bounded number of attempts spaced
-//!    on the injected [`Clock`] (`reconnect-exhausted`). This is the only reopen of a run.
+//!    on the injected [`Clock`] (`reconnect-exhausted`, naming the error of the last failed open). This is the only
+//!    reopen of a run.
 //! 10. A fresh read-path session reads the whole image back, after a partial write too; it is compared with the
 //!     whole approved image, leaving out the
 //!     volatile ranges of the layout's regions. A differing byte is then tolerated only inside a commit-rewritten

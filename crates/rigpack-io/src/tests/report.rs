@@ -467,7 +467,12 @@ fn every_variant() -> Vec<DriverError> {
             announced: 9,
             limit: Some(8),
         },
-        DriverError::ReconnectExhausted { attempts: 3 },
+        DriverError::ReconnectExhausted {
+            attempts: 3,
+            last: Some(crate::IoError::UsbPermissionDenied {
+                operation: "open".to_string(),
+            }),
+        },
         DriverError::ReadbackMismatch {
             offset: 4,
             region: "tc.settings".into(),
