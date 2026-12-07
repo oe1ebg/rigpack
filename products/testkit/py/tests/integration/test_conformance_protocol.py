@@ -506,13 +506,14 @@ def test_a_live_packet_restore_on_the_fake_returns_the_done_result(tmp_path):
     assert opens == len(packet_sessions("full")) and sent
 
 
-@pytest.mark.parametrize("scenario, file, code", [
-    ("restart_timeout", "radio_edit.tpimg", "restore-restart-timeout"),
-    ("undeclared_model", "radio_edit_tp1b.tpimg", "restore-not-declared"),
+@pytest.mark.parametrize("scenario, file, code, step", [
+    ("restart_timeout", "radio_edit.tpimg", "restore-restart-timeout", "restart"),
+    ("undeclared_model", "radio_edit_tp1b.tpimg", "restore-not-declared", None),
 ])
-def test_a_refused_or_failed_packet_restore_raises_with_the_code(scenario, file, code, tmp_path):
+def test_a_refused_or_failed_packet_restore_raises_with_the_code(scenario, file, code, step, tmp_path):
     with pytest.raises(rk.DriverError) as e:
         fake.restore(
             str(PACKET_RESTORE / "inputs" / file), radio="toypacket", items=PACKET_ITEMS, live=True,
             backup_dir=str(tmp_path), packet=packet_sessions(scenario))
     assert e.value.code == code
+    assert getattr(e.value, "step", None) == step
