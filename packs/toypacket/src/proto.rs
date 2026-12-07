@@ -47,7 +47,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use rigpack_proto::machine::{Core, Flow, Resolved};
-use rigpack_proto::plan::SequenceKind;
+use rigpack_proto::plan::{ItemDef, SequenceKind};
 use rigpack_proto::{framer_for, LeaveFrame, Mode, OperatorSlot};
 use rigpack_proto::{
     send_served, Action, AnswerError, ApprovedImage, Block, Coverage, DiagnosticHooks,
@@ -97,6 +97,11 @@ pub const PADDED_MODEL: &str = "TP1A";
 /// The made-up firmware of that identity.
 pub const PADDED_FIRMWARE: &str = "PD-1.0";
 
+/// The made-up model that has live items.
+pub const LIVE_MODEL: &str = "TP1A";
+/// The made-up live items and the largest value of each; their commands are the `items` of `protocol.json`.
+pub const LIVE_MAXIMA: [(&str, u64); 2] = [("gain", 15), ("tone", 9)];
+
 /// The command codes of the requests (an answer carries the code with the top bit set).
 pub mod cmd {
     /// Enter a mode (the mode field says which).
@@ -119,6 +124,10 @@ pub mod cmd {
     /// Made up: the stamp frame of a stamped write; its address field holds the operator's unit number (schema 0.3.27,
     /// P52). The value equals [`REQUEST`], which only the radio sends: the host's frame is a different message.
     pub const STAMP: u16 = 0x5203;
+    /// Made up: read one live item; the data is the item's get command.
+    pub const LIVE_GET: u16 = 0x5601;
+    /// Made up: set one live item; the data is the item's set command with its value.
+    pub const LIVE_SET: u16 = 0x5602;
     /// Set the clock (needs the opt-in `tp_clock`).
     pub const CLOCK: u16 = 0x5301;
     /// Enter the diagnostic mode (schema 0.3.20, P40).
@@ -292,6 +301,11 @@ enum Job {
     Write(ApprovedImage),
     Served(Box<RequestServer>),
     Identify,
+    /// Live items, one frame each: a set when `set`, a get otherwise.
+    Live {
+        set: bool,
+        commands: Vec<(ItemDef, String)>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -300,6 +314,7 @@ enum Phase {
     Ident,
     Read(usize),
     Entry(usize),
+    Live(usize),
     Announce,
     Stream(usize),
     Stamp,
@@ -323,6 +338,7 @@ pub struct TpMachine {
     ident: Resolved,
     read: Option<Resolved>,
     entry: Option<Resolved>,
+    live: Option<Resolved>,
     announce: Option<Resolved>,
     write: Option<Resolved>,
     request: Option<Resolved>,
@@ -355,7 +371,7 @@ impl TpMachine {
         };
         let plan = p.block_plan()?;
         let blocks = match (&job, plan.growth) {
-            (Job::Entries(_) | Job::Identify, _) => Vec::new(),
+            (Job::Entries(_) | Job::Identify | Job::Live { .. }, _) => Vec::new(),
             (Job::Sized, Some(g)) => vec![g.first_block()],
             (Job::Sized, None) => {
                 return Err(ProtoError::Spec {
@@ -377,7 +393,7 @@ impl TpMachine {
             enter: need("enter")?,
             ident: need("ident")?,
             leave: need("leave")?,
-            read: if matches!(job, Job::Entries(_) | Job::Identify) {
+            read: if matches!(job, Job::Entries(_) | Job::Identify | Job::Live { .. }) {
                 None
             } else {
                 Some(need(read_step)?)
@@ -386,6 +402,11 @@ impl TpMachine {
                 Some(need("read_entry")?)
             } else {
                 None
+            },
+            live: match &job {
+                Job::Live { set: true, .. } => Some(need("live_set")?),
+                Job::Live { set: false, .. } => Some(need("live_get")?),
+                _ => None,
             },
             announce: if matches!(job, Job::Write(_)) {
                 Some(need("announce")?)
@@ -485,6 +506,15 @@ impl TpMachine {
                     if let Some(step) = &self.entry {
                         let key = format!("{t}/{e}");
                         self.core.send(out, now, step, f, (None, Some(&key)));
+                    }
+                }
+                None => self.go(Phase::Leave, now, out),
+            },
+            Phase::Live(i) => match self.live_command(i) {
+                Some((set, item, text)) => {
+                    let f = live_message(set, &text);
+                    if let Some(step) = &self.live {
+                        self.core.send(out, now, step, f, (None, Some(&item.key)));
                     }
                 }
                 None => self.go(Phase::Leave, now, out),
@@ -607,6 +637,16 @@ impl TpMachine {
         }
     }
 
+    /// The live command `i`: whether it sets, its item and the text it sends.
+    fn live_command(&self, i: usize) -> Option<(bool, ItemDef, String)> {
+        match &self.job {
+            Job::Live { set, commands } => commands
+                .get(i)
+                .map(|(item, text)| (*set, item.clone(), text.clone())),
+            _ => None,
+        }
+    }
+
     fn judge(&mut self, frame: &[u8]) -> Result<(), AnswerError> {
         match self.phase {
             Phase::Enter => check_answer(cmd::ENTER, frame).map(|_| ()),
@@ -668,6 +708,31 @@ impl TpMachine {
                 }
                 self.values
                     .push((format!("{t}/{e}"), Value::from(hex(&body[4..]))));
+                Ok(())
+            }
+            Phase::Live(i) => {
+                let Some((set, item, text)) = self.live_command(i) else {
+                    return Err(AnswerError::Unexpected);
+                };
+                if set {
+                    let body = check_answer(cmd::LIVE_SET, frame)?;
+                    let expected = if item.set_answer == "echo" {
+                        text.as_str()
+                    } else {
+                        item.set_answer.as_str()
+                    };
+                    return if body == expected.as_bytes() {
+                        Ok(())
+                    } else {
+                        Err(AnswerError::Unexpected)
+                    };
+                }
+                let body = check_answer(cmd::LIVE_GET, frame)?;
+                let value = body
+                    .strip_prefix(item.answer_prefix.as_bytes())
+                    .and_then(|payload| decode_live(&item.key, payload))
+                    .ok_or(AnswerError::Unexpected)?;
+                self.values.push((item.key, value));
                 Ok(())
             }
             Phase::Announce => match check_answer(cmd::ANNOUNCE, frame)? {
@@ -786,6 +851,7 @@ impl Flow for TpMachine {
             }
             Phase::Ident if matches!(self.job, Job::Entries(_)) => Phase::Entry(0),
             Phase::Ident if matches!(self.job, Job::Identify) => Phase::Leave,
+            Phase::Ident if matches!(self.job, Job::Live { .. }) => Phase::Live(0),
             Phase::Ident => Phase::Read(0),
             Phase::Read(i) => {
                 if i == 0 && matches!(self.job, Job::Sized) && !self.grow(out) {
@@ -796,6 +862,7 @@ impl Flow for TpMachine {
                 Phase::Read(i + 1)
             }
             Phase::Entry(i) => Phase::Entry(i + 1),
+            Phase::Live(i) => Phase::Live(i + 1),
             Phase::Announce => Phase::Stream(0),
             Phase::Stamp => Phase::Leave,
             Phase::Stream(i) => {
@@ -821,7 +888,12 @@ impl Flow for TpMachine {
                         Outcome::Image(image)
                     }
                     Job::Entries(_) => Outcome::Values(std::mem::take(&mut self.values)),
-                    Job::Write(_) | Job::Served(_) => Outcome::Completed,
+                    Job::Live { set: false, .. } => {
+                        Outcome::Values(std::mem::take(&mut self.values))
+                    }
+                    Job::Write(_) | Job::Served(_) | Job::Live { set: true, .. } => {
+                        Outcome::Completed
+                    }
                     Job::Identify => match self.identity.take() {
                         Some(identity) => Outcome::Identity(identity),
                         None => Outcome::Completed,
@@ -839,6 +911,89 @@ impl TpMachine {
     fn leave_message() -> Vec<u8> {
         message(cmd::LEAVE, mode::NORMAL, 0, 0, &[])
     }
+}
+
+/// The largest value of the live item `key`.
+fn live_maximum(key: &str) -> Option<u64> {
+    LIVE_MAXIMA.iter().find(|(k, _)| *k == key).map(|(_, m)| *m)
+}
+
+/// The value in the payload of a live get answer: decimal digits within the item's range.
+pub(crate) fn decode_live(key: &str, payload: &[u8]) -> Option<Value> {
+    let n: u64 = std::str::from_utf8(payload).ok()?.parse().ok()?;
+    (n <= live_maximum(key)?).then(|| Value::from(n))
+}
+
+fn live_item(sequence: &str, key: &str) -> Result<ItemDef, ProtoError> {
+    protocol()
+        .item(key)
+        .cloned()
+        .ok_or_else(|| ProtoError::Spec {
+            step: sequence.to_string(),
+            message: format!("unknown live item {key:?}"),
+        })
+}
+
+/// A machine that reads the live items `keys` (enter, ident, one frame per item, leave). It ends with their values in
+/// this order. A key the spec does not list is refused.
+pub fn live_get(keys: &[&str]) -> Result<TpMachine, ProtoError> {
+    let commands = keys
+        .iter()
+        .map(|k| live_item("tp_live_get", k).map(|i| (i.clone(), i.get)))
+        .collect::<Result<Vec<_>, _>>()?;
+    TpMachine::build(
+        "tp_live_get",
+        Job::Live {
+            set: false,
+            commands,
+        },
+    )
+}
+
+/// The message of one live command: `text` as the data of a get or a set.
+fn live_message(set: bool, text: &str) -> Vec<u8> {
+    let code = if set { cmd::LIVE_SET } else { cmd::LIVE_GET };
+    message(code, mode::NORMAL, 0, text.len() as u16, text.as_bytes())
+}
+
+/// The items of `pairs` with the text each set sends.
+fn live_set_commands(pairs: &[(&str, Value)]) -> Result<Vec<(ItemDef, String)>, ProtoError> {
+    pairs
+        .iter()
+        .map(|(key, value)| {
+            let item = live_item("tp_live_set", key)?;
+            let n = value
+                .as_u64()
+                .filter(|n| live_maximum(key).is_some_and(|m| *n <= m))
+                .ok_or_else(|| ProtoError::Spec {
+                    step: "tp_live_set".to_string(),
+                    message: format!("the value of {key:?} cannot be encoded"),
+                })?;
+            let text = item.set.replace("{value}", &n.to_string());
+            Ok((item, text))
+        })
+        .collect()
+}
+
+/// A machine that sets the live items of `pairs`; each item is acknowledged before the next is sent. A key the spec
+/// does not list, or a value that is no whole number within the item's range, is refused.
+pub fn live_set(pairs: &[(&str, Value)]) -> Result<TpMachine, ProtoError> {
+    let commands = live_set_commands(pairs)?;
+    TpMachine::build(
+        "tp_live_set",
+        Job::Live {
+            set: true,
+            commands,
+        },
+    )
+}
+
+/// The set frames [`live_set`] sends for `pairs`, in order. It refuses what [`live_set`] refuses.
+pub fn live_set_frames(pairs: &[(&str, Value)]) -> Result<Vec<Vec<u8>>, ProtoError> {
+    Ok(live_set_commands(pairs)?
+        .iter()
+        .map(|(_, text)| live_message(true, text))
+        .collect())
 }
 
 /// Whether `frame` is an answer to enter that asks for a password: a whole packet whose status byte is

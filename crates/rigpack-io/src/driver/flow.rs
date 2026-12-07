@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
-    ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
+    Action, ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
     OperatorValues, PreserveRecord, ProtoError, RateSearch, ReadMode, TransportSettings,
     VendorRequest, WriteKind,
 };
@@ -35,7 +35,7 @@ use super::{
     DriverOptions, DryRunPlan, PackFns, PlannedSecretView, RateFound, ReadImage, Report,
     SecretGuardRecord, SessionEnd, SessionPath, StoredPayload, Unchanged, Written,
 };
-use crate::error::DriverError;
+use crate::error::{DriverError, IoError};
 use crate::transport::Control;
 
 /// The session name of an identify.
@@ -155,11 +155,11 @@ pub(super) fn open<'a>(receive: Option<usize>) -> BoxFlow<'a, ()> {
     })
 }
 
-/// One reconnect attempt: did the link open.
-fn attempt<'a>(receive: Option<usize>) -> BoxFlow<'a, bool> {
+/// One reconnect attempt: `None` when the link opened, else the error of the failed open.
+fn attempt<'a>(receive: Option<usize>) -> BoxFlow<'a, Option<IoError>> {
     ask(Step::Open { receive }, |event| match event {
-        Event::Opened => Ok(Ok(true)),
-        Event::Failed(_) => Ok(Ok(false)),
+        Event::Opened => Ok(Ok(None)),
+        Event::Failed(error) => Ok(Ok(Some(error))),
         event => Err(event),
     })
 }
@@ -501,24 +501,30 @@ pub(crate) fn save<'a>(
 }
 
 /// Open the link again: at most `attempts` times, each after `delay` milliseconds. The attempt that opened it (1 for
-/// the first), or `reconnect-exhausted`.
+/// the first), or `reconnect-exhausted` naming the error of the last failed open.
 pub(crate) fn reconnect<'a>(
     attempts: u32,
     delay: Millis,
     receive: Option<usize>,
 ) -> BoxFlow<'a, u32> {
-    retry(1, attempts, delay, receive)
+    retry(1, attempts, delay, receive, None)
 }
 
-fn retry<'a>(n: u32, attempts: u32, delay: Millis, receive: Option<usize>) -> BoxFlow<'a, u32> {
+fn retry<'a>(
+    n: u32,
+    attempts: u32,
+    delay: Millis,
+    receive: Option<usize>,
+    last: Option<IoError>,
+) -> BoxFlow<'a, u32> {
     if n > attempts {
-        return done(Err(DriverError::ReconnectExhausted { attempts }));
+        return done(Err(DriverError::ReconnectExhausted { attempts, last }));
     }
     sleep(delay)
         .then(move |()| attempt(receive))
-        .then(move |opened| match opened {
-            true => done(Ok(n)),
-            false => retry(n + 1, attempts, delay, receive),
+        .then(move |failed| match failed {
+            None => done(Ok(n)),
+            Some(error) => retry(n + 1, attempts, delay, receive, Some(error)),
         })
 }
 
@@ -1181,9 +1187,37 @@ pub(crate) fn live_get<'a>(
     identity: Identity,
     keys: Vec<String>,
 ) -> BoxFlow<'a, LiveValues> {
+    live_get_on(pack, identity, keys, false)
+}
+
+/// [`live_get`] over packet transports: after the keys, a pack without USB settings is `pack`, before anything is
+/// opened. The receive size itself is the packet lines' ([`super::session::SizedPacketLines`]).
+pub(crate) fn live_get_packets<'a>(
+    pack: PackFns,
+    identity: Identity,
+    keys: Vec<String>,
+) -> BoxFlow<'a, LiveValues> {
+    live_get_on(pack, identity, keys, true)
+}
+
+/// The receive-size rule of a live entry: over packets (`packets`), the pack's USB settings must declare one.
+fn live_receive(pack: &PackFns, packets: bool) -> Result<(), DriverError> {
+    match packets {
+        true => packet_size(pack.protocol).map(drop),
+        false => Ok(()),
+    }
+}
+
+fn live_get_on<'a>(
+    pack: PackFns,
+    identity: Identity,
+    keys: Vec<String>,
+    packets: bool,
+) -> BoxFlow<'a, LiveValues> {
     let checked = check_id(pack.id)
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
-        .and_then(|()| check_keys(keys.iter().map(String::as_str)));
+        .and_then(|()| check_keys(keys.iter().map(String::as_str)))
+        .and_then(|()| live_receive(&pack, packets));
     and(checked, move |()| {
         get_session(pack, identity.clone(), keys, "live-get")
             .then(move |values| done(Ok(LiveValues { identity, values })))
@@ -1214,6 +1248,28 @@ pub(crate) fn live_set<'a>(
     identity: Identity,
     pairs: Vec<(String, Value)>,
 ) -> BoxFlow<'a, LiveOutcome> {
+    live_set_on(pack, options, identity, pairs, false)
+}
+
+/// [`live_set`] over packet transports: with the machine factories, a pack without USB settings is `pack`, in a dry
+/// run too and before anything is opened. The receive size itself is the packet lines'
+/// ([`super::session::SizedPacketLines`]).
+pub(crate) fn live_set_packets<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+    pairs: Vec<(String, Value)>,
+) -> BoxFlow<'a, LiveOutcome> {
+    live_set_on(pack, options, identity, pairs, true)
+}
+
+fn live_set_on<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+    pairs: Vec<(String, Value)>,
+    packets: bool,
+) -> BoxFlow<'a, LiveOutcome> {
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
     let declared = (pack.live_set_options)(&identity);
     let checked = check_id(pack.id)
@@ -1226,7 +1282,8 @@ pub(crate) fn live_set<'a>(
             (pack.live_set)(&identity, &pair_refs(&pairs))
                 .and_then(|_| (pack.live_get)(&identity, &key_refs(&keys)))
                 .map_err(DriverError::Pack)
-        });
+        })
+        .and_then(|_| live_receive(&pack, packets));
     and(checked, move |_| match options.live {
         false => usable_dir(options.backup_dir.clone()).then(move |dir| {
             let sessions = live_sessions(pack.protocol, &declared, &keys);
@@ -1256,29 +1313,35 @@ pub(crate) fn live_set<'a>(
     })
 }
 
-/// Step 5: every pair on its own, its set machine started and its first batch gated on the write path. The gated
-/// frames are dropped here.
+/// Step 5: every pair on its own, its set machine started and its first batch gated on the write path, then each set
+/// frame the pack lists for the pair ([`rigpack_proto::DriverPack::live_set_frames`]) gated on its own, on the same
+/// write-path gate. A factory error is `pack`, a refusal `gate-refused`. The gated frames are dropped here.
 pub(super) fn preflight(
     pack: PackFns,
     identity: &Identity,
     pairs: &[(String, Value)],
 ) -> Result<(), DriverError> {
-    (pack.gate)(GatePath::Write, identity, &[])
-        .map_err(DriverError::Pack)
-        .and_then(|gate| {
-            pair_refs(pairs).into_iter().try_for_each(|pair| {
-                (pack.live_set)(identity, std::slice::from_ref(&pair))
-                    .map_err(DriverError::Pack)
-                    .and_then(|mut machine| {
-                        gate.actions(machine.start(0)).map(drop).map_err(|refusal| {
-                            DriverError::GateRefused {
-                                path: GatePath::Write,
-                                refusal,
-                            }
-                        })
-                    })
+    let refused = |refusal| DriverError::GateRefused {
+        path: GatePath::Write,
+        refusal,
+    };
+    let gate = (pack.gate)(GatePath::Write, identity, &[]).map_err(DriverError::Pack)?;
+    pair_refs(pairs).into_iter().try_for_each(|pair| {
+        let pair = std::slice::from_ref(&pair);
+        (pack.live_set)(identity, pair)
+            .map_err(DriverError::Pack)
+            .and_then(|mut machine| gate.actions(machine.start(0)).map_err(refused))
+            // the set frames the machine sends after its first batch (past an enter frame, say): each gated on its
+            // own, then dropped
+            .and_then(|_| (pack.live_set_frames)(identity, pair).map_err(DriverError::Pack))
+            .and_then(|frames| {
+                frames.into_iter().try_for_each(|frame| {
+                    gate.actions(vec![Action::Send(frame)])
+                        .map(drop)
+                        .map_err(refused)
+                })
             })
-        })
+    })
 }
 
 /// Steps 6 to 11 of a live set: the backup, then the steps of a model without options, or those of

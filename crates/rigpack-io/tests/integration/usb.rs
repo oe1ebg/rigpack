@@ -191,4 +191,98 @@ mod through_the_driver {
         assert_eq!(*sleeps.0.borrow(), [10, 10, 10]);
         assert_eq!(radio.borrow().image(), edited.as_slice());
     }
+
+    /// No claim, reset, control transfer or bulk transfer reached the device.
+    fn untouched(fake: &FakeUsb) {
+        assert!(fake.claimed().is_empty() && fake.configured().is_empty());
+        assert!(fake.outs().is_empty() && fake.in_transfers().is_empty());
+        assert!(fake.controls().is_empty());
+        assert_eq!(fake.resets(), 0);
+    }
+
+    #[test]
+    fn a_refused_platform_limit_ends_the_session_with_io_and_the_usb_code() {
+        type Refusal = (&'static str, fn(&FakeUsb));
+        let refusals: [Refusal; 3] = [
+            ("usb-permission-denied: open:", |f| f.deny_open(true)),
+            ("usb-permission-denied: claim interface:", |f| {
+                f.deny_claim(true)
+            }),
+            ("usb-driver-missing:", |f| {
+                f.set_driver_missing(settings().interface, true)
+            }),
+        ];
+        for (code, refuse) in refusals {
+            let fake = FakeUsb::new();
+            let m = settings().device;
+            fake.plug(m.vendor_id, m.product_id, 64);
+            refuse(&fake);
+            let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+            let e = Driver::<TpGate>::new(DriverOptions::default())
+                .identify_packets(&mut opener, &mut VirtualClock::default())
+                .unwrap_err();
+            assert_eq!(e.code(), "io");
+            assert!(e.to_string().starts_with(&format!("io: {code}")), "{e}");
+            untouched(&fake);
+        }
+    }
+
+    /// From the first reconnect sleep on, the device node is not accessible.
+    struct Deny {
+        fake: FakeUsb,
+        sleeps: Vec<Millis>,
+    }
+
+    impl Clock for Deny {
+        fn sleep(&mut self, ms: Millis) {
+            self.sleeps.push(ms);
+            if ms == DELAY {
+                self.fake.deny_open(true);
+            }
+        }
+    }
+
+    #[test]
+    fn an_exhausted_reconnect_names_the_last_open_failure() {
+        let held = fs::read(root().join("toypacket/proto/radio_normal.tpimg")).unwrap();
+        let edited = fs::read(root().join("toypacket/proto/radio_edit.tpimg")).unwrap();
+        let fake = FakeUsb::new();
+        let m = settings().device;
+        fake.plug(m.vendor_id, m.product_id, 64);
+        let radio = Rc::new(RefCell::new(FakeRadio::new(held, Who::Normal)));
+        let r = Rc::clone(&radio);
+        fake.respond_with(move |out: &[u8]| match r.borrow_mut().handle(out) {
+            Reply::Packet(p) => Some(InStep::Packet(p)),
+            Reply::Silence => None,
+            Reply::Gone => Some(InStep::Disconnect),
+        });
+        let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+        let dir =
+            std::env::temp_dir().join(format!("rigpack-usb-denied-it-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let options = DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            reconnect_attempts: 2,
+            reconnect_delay_ms: DELAY,
+            ..DriverOptions::default()
+        };
+        let mut clock = Deny {
+            fake: fake.clone(),
+            sleeps: Vec::new(),
+        };
+        let e = Driver::<TpGate>::new(options)
+            .write_packets(edited, &mut opener, &mut clock)
+            .unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(e.code(), "reconnect-exhausted");
+        let text = e.to_string();
+        assert!(text.contains("after 2 attempts"), "{text}");
+        assert!(
+            text.contains("last failure: usb-permission-denied: open:"),
+            "{text}"
+        );
+        assert_eq!(clock.sleeps.iter().filter(|ms| **ms == DELAY).count(), 2);
+    }
 }

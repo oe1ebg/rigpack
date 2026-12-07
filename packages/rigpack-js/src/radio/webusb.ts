@@ -2,6 +2,7 @@
 // USB settings, does `transferOut` and `transferIn` on the pack's endpoints with the receive size of the open step, does
 // control transfers only for the vendor steps of the core, applies reset, maps no vendor requests, and opens the same device
 // again on a reopen step. It sends only a `SendFrame` or a `VendorCall` the pump issued. The browser types are structural.
+// A platform limit of an open (docs/USB.md) fails with a message that starts with its `usb-...` code.
 import { takeFrame, takeVendor } from './frame.js';
 import type { SendFrame, VendorCall } from './frame.js';
 import { TransportFailure, messageOf } from './transport.js';
@@ -40,6 +41,44 @@ function gone(e: unknown): boolean {
   return n === 'NotFoundError' || n === 'NetworkError' || /disconnect|no device|not found/i.test(messageOf(e));
 }
 
+const nameOf = (e: unknown): unknown => (e as { name?: unknown } | null)?.name;
+
+/** The failure of a refused or failed device open; `reopen` when this transport had opened the device before. */
+function openFailure(e: unknown, reopen: boolean): TransportFailure {
+  if (nameOf(e) === 'SecurityError') {
+    return new TransportFailure(
+      'io',
+      `usb-permission-denied: access to the USB device was denied; the product must give the user access to the device (on Linux a device permission rule): ${messageOf(e)}`,
+      'open',
+    );
+  }
+  if (reopen && gone(e)) {
+    return new TransportFailure(
+      'io',
+      `usb-device-replaced: the device came back as a new device; the browser needs a new device permission from a user gesture: ${messageOf(e)}`,
+      'open',
+    );
+  }
+  return failure(e, 'open');
+}
+
+/** The failure of a refused interface claim after a successful device open. */
+function claimFailure(e: unknown, number: number): TransportFailure {
+  if (nameOf(e) === 'SecurityError') {
+    return new TransportFailure(
+      'unsupported',
+      `usb-interface-blocked: the browser blocks the interface class of USB interface ${String(number)}; a native shell is needed: ${messageOf(e)}`,
+      'open',
+    );
+  }
+  if (nameOf(e) === 'NotFoundError') return failure(e, 'open');
+  return new TransportFailure(
+    'io',
+    `usb-claim-refused: the operating system refused the claim of USB interface ${String(number)} (another driver holds it, or no usable driver such as WinUSB is bound): ${messageOf(e)}`,
+    'open',
+  );
+}
+
 function failure(e: unknown, operation: string): TransportFailure {
   if (e instanceof TransportFailure) return e;
   return gone(e)
@@ -56,6 +95,7 @@ class WebUsbTransport implements Transport {
   #start = globalThis.performance.now();
   #pending: Promise<InResult> | null = null;
   #claimed = false;
+  #openedBefore = false;
 
   constructor(device: WebUsbDeviceLike) {
     this.#device = device;
@@ -67,15 +107,28 @@ class WebUsbTransport implements Transport {
     const u = link.usb;
     try {
       await this.#device.open();
+    } catch (e) {
+      throw openFailure(e, this.#openedBefore);
+    }
+    try {
       if (this.#device.configuration === null || this.#device.configuration === undefined) {
         await this.#device.selectConfiguration(1);
       }
+    } catch (e) {
+      throw failure(e, 'open');
+    }
+    try {
       await this.#device.claimInterface(u.interface);
-      this.#claimed = true;
+    } catch (e) {
+      throw claimFailure(e, u.interface);
+    }
+    this.#claimed = true;
+    try {
       if (u.resetOnStart) await this.#device.reset();
     } catch (e) {
       throw failure(e, 'open');
     }
+    this.#openedBefore = true;
     this.#usb = u;
     this.#receive = receive ?? u.inBufferSize;
     this.#start = globalThis.performance.now();

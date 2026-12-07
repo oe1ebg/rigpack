@@ -65,7 +65,8 @@
 //!    `served-bytes-differ` (offset and region) before that frame is sent; a checked frame still goes through the
 //!    write-path gate.
 //! 9. The driver reconnects through the [`Opener`] (or the [`PacketOpener`]), a bounded number of attempts spaced
-//!    on the injected [`Clock`] (`reconnect-exhausted`). This is the only reopen of a run.
+//!    on the injected [`Clock`] (`reconnect-exhausted`, naming the error of the last failed open). This is the only
+//!    reopen of a run.
 //! 10. A fresh read-path session reads the whole image back, after a partial write too; it is compared with the
 //!     whole approved image, leaving out the
 //!     volatile ranges of the layout's regions. A differing byte is then tolerated only inside a commit-rewritten
@@ -100,8 +101,11 @@
 //! [`SessionLink`] ([`StreamLink`], [`PacketLink`]); a packet receive takes at most the `in_buffer_size` of the pack's
 //! declared USB settings, and a pack without them cannot run a packet session (`pack`, before anything is opened).
 //!
-//! [`Driver::live_get`] and [`Driver::live_set`] run the live items of the pack's protocol over stream transports
-//! ([`live`], ADR 0017). A live get is a read-path entry: one line, one read-path session with the pack's
+//! [`Driver::live_get`] and [`Driver::live_set`] run the live items of the pack's protocol over stream transports,
+//! [`Driver::live_get_packets`] and [`Driver::live_set_packets`] the same flows over packet transports ([`live`], ADR
+//! 0017); a packet receive takes at most the `in_buffer_size` of the pack's USB settings, and a pack without them is
+//! `pack` before anything is opened (for a live set together with the machine factories, so in a dry run too). A live
+//! get is a read-path entry: one line, one read-path session with the pack's
 //! [`DriverPack::live_get_machine`], no live flag, no backup directory, no write-path gate, nothing saved. A live set
 //! is a dry run by default ([`LiveReport::DryRun`]). A live one needs the live flag and an existing backup directory;
 //! every set frame passes a pre-flight write-path gate before any line opens (`gate-refused`), then the full backup is
@@ -224,6 +228,8 @@ mod leave_tests;
 pub(crate) mod link;
 pub mod live;
 mod live_declared;
+#[cfg(test)]
+mod live_packets_tests;
 #[cfg(test)]
 mod live_set_tests;
 #[cfg(test)]
@@ -597,6 +603,9 @@ type BackupState = Option<(Vec<u8>, bool)>;
 /// A machine factory of a pack.
 type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
+/// The set frames of a live set, or the pack's error ([`DriverPack::live_set_frames`]).
+type FramesResult = Result<Vec<Vec<u8>>, ProtoError>;
+
 /// The export machine of a file and the handle of the exported entry's name.
 type ExportMachine = Result<(Box<dyn Machine>, rigpack_proto::FileName), ProtoError>;
 
@@ -650,6 +659,9 @@ pub(crate) struct PackFns {
     pub(crate) live_get: fn(&Identity, &[&str]) -> MachineResult,
     /// The live-set machine of an identity for key and value pairs.
     pub(crate) live_set: fn(&Identity, &[(&str, serde_json::Value)]) -> MachineResult,
+    /// The set frames the live-set machine of an identity sends for key and value pairs
+    /// ([`DriverPack::live_set_frames`]): the pre-flight gates each of them on the write path before any line opens.
+    pub(crate) live_set_frames: fn(&Identity, &[(&str, serde_json::Value)]) -> FramesResult,
     /// The probe machine of the rate search.
     pub(crate) probe: fn() -> MachineResult,
     /// The read-path gate of the empty session (no opt-in, no target, no bounds): the gate of every probe.
@@ -853,6 +865,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             protocol: P::PROTOCOL,
             live_get: P::live_get_machine,
             live_set: P::live_set_machine,
+            live_set_frames: P::live_set_frames,
             probe: P::probe_machine,
             probe_gate: probe_gate_of::<P>,
             identify: P::identify_machine,
@@ -1372,6 +1385,51 @@ impl<P: DriverPack + 'static> Driver<P> {
             identity,
             pairs,
             &mut Streams(opener),
+            clock,
+            interrupt,
+        )
+    }
+
+    /// [`Driver::live_get`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's USB
+    /// settings. A pack without USB settings is `pack`, after the keys and before anything is opened.
+    pub fn live_get_packets(
+        &self,
+        identity: &Identity,
+        keys: &[&str],
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<LiveValues, DriverError> {
+        live::get_packets(&Self::fns(), identity, keys, opener, clock)
+    }
+
+    /// [`Driver::live_set`] over packet transports, in the same rule order: a receive takes at most the
+    /// `in_buffer_size` of the pack's USB settings. A pack without USB settings is `pack`, checked together with the
+    /// machine factories, so in a dry run too, and before anything is opened.
+    pub fn live_set_packets(
+        &self,
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<LiveReport, DriverError> {
+        live::set_packets(&Self::fns(), &self.options, identity, pairs, opener, clock)
+    }
+
+    /// [`Driver::live_set_interruptible`] over packet transports, with the rules of [`Driver::live_set_packets`].
+    pub fn live_set_packets_interruptible(
+        &self,
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<LiveOutcome, DriverError> {
+        live::set_packets_interruptible(
+            &Self::fns(),
+            &self.options,
+            identity,
+            pairs,
+            opener,
             clock,
             interrupt,
         )

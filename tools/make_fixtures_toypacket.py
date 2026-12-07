@@ -975,6 +975,7 @@ def build_fixtures():
     files.update(port_cases('toypacket'))
     files.update(radio_files())
     files.update(driver_files())
+    files.update(live_files())
     files.update(leave_files())
     files.update(identify_files())
     files.update(request_write_files())
@@ -1095,6 +1096,7 @@ def schema_cases(pack, files):
 SYNC, SEL = 0xA5, 0x7A
 ENTER, LEAVE, IDENT, READ, RENTRY, ANNOUNCE, WRITE, CLOCK = 0x5001, 0x5002, 0x5003, 0x5101, 0x5102, 0x5201, 0x5202, 0x5301
 REQUEST = 0x5203       # the radio's request for a slice of the image (request-driven write, schema 0.3.15)
+LIVE_GET, LIVE_SET = 0x5601, 0x5602   # made up: one live item per frame, the item's command as data
 STAMP = 0x5203         # the host's stamp frame of a stamped write (schema 0.3.27, P52): the address field holds the unit number
 PROGRAMMING, MAINTENANCE, NORMAL, UNSAFE_LEAVE = 0x50, 0x4D, 0x00, 0xEE
 PASSWORD = b'tp-pw1'
@@ -1452,6 +1454,8 @@ def admitted_seeds():
     """Frames the machines send, and the clock set."""
     seeds = [enter_request(), message(IDENT, NORMAL), message(LEAVE, NORMAL), message(CLOCK, NORMAL, 600),
              entry_request(1, 3), entry_request(3, 0), announce_request(90, IMAGE_SIZE)]
+    seeds += [live_get_request('gain'), live_get_request('tone'), live_set_request('gain', 12),
+              live_set_request('tone', 5)]
     seeds += [message(READ, NORMAL, a, min(BLOCK, IMAGE_SIZE - a)) for a in range(0, IMAGE_SIZE, BLOCK)]
     seeds += [message(WRITE, NORMAL, a, 8, bytes(range(a, a + 8))) for a in (0, 64)]
     return seeds
@@ -1507,6 +1511,11 @@ def gate_frames():
     out.append(('boundary', message(ENTER, PROGRAMMING, 0, 24, bytes(24))))
     out.append(('boundary', message(ENTER, PROGRAMMING, 0, 25, bytes(25))))
     out.append(('boundary', message(ENTER, PROGRAMMING, 0, 0)))
+    # live items: the data length bounds of a get (3) and of a set (4 or 5)
+    for cmd in (LIVE_GET, LIVE_SET):
+        for n in (0, 2, 3, 4, 5, 6):
+            out.append(('boundary', message(cmd, NORMAL, 0, n, b'GN 150'[:n])))
+        out.append(('wrong_mode', message(cmd, PROGRAMMING, 0, 4, b'GN 1')))
     # wrong mode or selector, inside the inner message
     for cmd in (ENTER, LEAVE, IDENT):
         for mode in (0x01, MAINTENANCE, UNSAFE_LEAVE, 0xFF):
@@ -1888,6 +1897,104 @@ def driver_fixtures():
             }
     out.update(grown_fixtures())
     return out
+
+
+# ---- live get and live set over packets (ADR 0017, conformance/toypacket/live/<scenario>/NN-<session>.json)
+# One folder per case, one transcript per line the driver opens. The item commands come from the `items` of
+# packs/toypacket/spec/protocol.json; the values are made up (the old ones are those the fake radio starts with).
+# A gate refusal opens no line: its one transcript is that of the write-path session, with no event.
+LIVE_OLD = [('tone', 2), ('gain', 7)]
+LIVE_NEW = [('tone', 5), ('gain', 12)]
+
+
+def live_items():
+    proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    return {i['key']: i for i in proto['items']}
+
+
+def live_get_request(key):
+    text = live_items()[key]['get'].encode('ascii')
+    return message(LIVE_GET, NORMAL, 0, len(text), text)
+
+
+def live_set_request(key, value):
+    text = live_items()[key]['set'].replace('{value}', str(value)).encode('ascii')
+    return message(LIVE_SET, NORMAL, 0, len(text), text)
+
+
+def live_end(rec):
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def d_live_get(image, pairs):
+    """enter, ident, one get per item (its answer holds the value of `pairs`), leave."""
+    rec = Recorder()
+    head_events(rec, image)
+    for key, value in pairs:
+        rec.send(live_get_request(key))
+        rec.recv(answer(LIVE_GET, (live_items()[key]['answer_prefix'] + str(value)).encode('ascii')))
+    return live_end(rec)
+
+
+def d_live_set(image, pairs, fail=None):
+    """enter, ident, one set per item, leave. `fail`: 'nak' (the radio refuses the first set; the one leave frame
+    follows) or 'disconnect' (the link drops at the first set; nothing more is sent)."""
+    rec = Recorder()
+    head_events(rec, image)
+    for key, value in pairs:
+        rec.send(live_set_request(key, value))
+        if fail == 'disconnect':
+            rec.disconnect()
+            return rec
+        if fail == 'nak':
+            rec.recv(answer(LIVE_SET, status=0x15))
+            leave_events(rec)
+            return rec
+        rec.recv(answer(LIVE_SET, live_items()[key]['set_answer'].encode('ascii')))
+    return live_end(rec)
+
+
+def live_fixtures():
+    normal = radio_images()[0]
+    other = edit(normal, 4, b'TP1B')
+    backup = ('backup', 'read', d_read(normal))
+    get = ('live-get', 'read', d_live_get(normal, LIVE_OLD))
+    setting = ('live-set', 'write', d_live_set(normal, LIVE_NEW))
+    ignored = [LIVE_NEW[0], LIVE_OLD[1]]
+    scenarios = [
+        ('get', 'A live get of two items.', 'ok', [('live-get', 'read', d_live_get(normal, LIVE_OLD))]),
+        ('set', 'A live set of two items with its read-back.', 'ok',
+         [backup, get, setting, ('live-read-back', 'read', d_live_get(normal, LIVE_NEW))]),
+        ('gate_refused', 'The pre-flight gate refuses a set frame: no line is opened.', 'gate-refused',
+         [('live-set', 'write', Recorder())]),
+        ('write_disconnected', 'The link drops at the first set.', 'write-disconnected',
+         [backup, get, ('live-set', 'write', d_live_set(normal, LIVE_NEW, 'disconnect'))]),
+        ('machine_failed', 'The radio refuses the first set.', 'machine-failed',
+         [backup, get, ('live-set', 'write', d_live_set(normal, LIVE_NEW, 'nak'))]),
+        ('readback_mismatch', 'The radio acknowledges the second item and keeps its old value.',
+         'live-readback-mismatch',
+         [backup, get, setting, ('live-read-back', 'read', d_live_get(normal, ignored))]),
+        ('identity_mismatch', 'The backup shows another model.', 'model-mismatch',
+         [('backup', 'read', d_read(other))]),
+    ]
+    out = {}
+    for name, text, expect, sessions in scenarios:
+        pairs = LIVE_OLD if name == 'get' else LIVE_NEW
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            driver = {'scenario': name, 'session': session, 'path': path, 'expect': expect,
+                      'image': 'toypacket/proto/radio_normal.tpimg', 'pairs': [list(p) for p in pairs]}
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
+                'events': rec.events, 'driver': driver,
+            }
+    return out
+
+
+def live_files():
+    return {'toypacket/live/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+            for k, v in live_fixtures().items()}
 
 
 def driver_files():

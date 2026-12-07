@@ -90,6 +90,16 @@ pub(crate) fn script(kind: Kind) -> Transcript {
     )
 }
 
+/// The system backend maps a permission refusal of the open and of the claim to its own error (read from the source,
+/// as below).
+#[test]
+fn the_system_usb_backend_maps_a_denied_access() {
+    let source = include_str!("../usb/nusb_backend.rs");
+    assert!(source.contains("ErrorKind::PermissionDenied => IoError::UsbPermissionDenied"));
+    assert!(source.contains("map_access(\"open\", e)"));
+    assert!(source.contains("_ => map_access(\"claim interface\", e)"));
+}
+
 /// Nothing in rigpack detaches an operating-system driver from a USB interface: the system backend never calls a
 /// detach function of the USB crate (the source is read at compile time, so this runs without the `usb` feature).
 #[test]
@@ -104,6 +114,7 @@ fn the_system_usb_backend_never_detaches_a_driver() {
         "the system backend must not call any detach function"
     );
     assert!(source.contains("ErrorKind::Busy => IoError::InterfaceHeld"));
+    assert!(source.contains("ErrorKind::Unsupported => IoError::UsbDriverMissing"));
     // the device trait has no such operation either
     let device_trait = include_str!("../usb/mod.rs");
     assert!(!device_trait.to_lowercase().contains("fn detach"));

@@ -34,11 +34,23 @@ fn map_error(operation: &str, e: nusb::Error) -> IoError {
     }
 }
 
-/// A claim fails as busy when another driver holds the interface: that is a refusal, never a reason to take it.
+/// The operating system refuses the user access to the device: a permission the product has to provide.
+fn map_access(operation: &str, e: nusb::Error) -> IoError {
+    match e.kind() {
+        nusb::ErrorKind::PermissionDenied => IoError::UsbPermissionDenied {
+            operation: operation.to_string(),
+        },
+        _ => map_error(operation, e),
+    }
+}
+
+/// A claim fails as busy when another driver holds the interface, and as unsupported when the interface has no driver
+/// the USB stack can use: both are refusals, never a reason to take or replace a driver.
 fn map_claim(interface: u8, e: nusb::Error) -> IoError {
     match e.kind() {
         nusb::ErrorKind::Busy => IoError::InterfaceHeld { interface },
-        _ => map_error("claim interface", e),
+        nusb::ErrorKind::Unsupported => IoError::UsbDriverMissing { interface },
+        _ => map_access("claim interface", e),
     }
 }
 
@@ -76,7 +88,7 @@ impl UsbBackend for NusbBackend {
             .ok()
             .and_then(|i| self.listed.get(i))
             .ok_or(IoError::Disconnected)?;
-        let device = info.open().wait().map_err(|e| map_error("open", e))?;
+        let device = info.open().wait().map_err(|e| map_access("open", e))?;
         Ok(Box::new(NusbDevice {
             device,
             interface: None,

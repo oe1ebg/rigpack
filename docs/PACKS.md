@@ -874,6 +874,13 @@ and one way to approve an image, and the pack itself has no gate builder.
      `pack` error with the step `live`): the machines of `Driver::live_get` and `Driver::live_set` (ADR 0017). They
      are built at compile time from the pack's `live_memory` sequences; a key the pack does not list or a value its
      hooks cannot encode is a `pack` error before anything is opened. Every set frame is gated on the write path.
+     The same machines serve the packet entries `Driver::live_get_packets`, `Driver::live_set_packets` and
+     `Driver::live_set_packets_interruptible`, which need the pack's USB settings (`in_buffer_size`).
+   - `live_set_frames(&Identity, pairs)` (optional, the default is empty): the set frames of the `live_set_machine` of
+     `pairs`, byte for byte. The driver's pre-flight gates each of them on the write path before any line opens. A pack
+     whose machine sends its set frames only after an answer (toypacket enters the programming mode first) must list
+     them, or a gate refusal of a set frame appears only after the backup. It adds checks only: nothing is sent or
+     admitted by it.
    - `identify_machine()` (optional, the default is a `pack` error with the step `identify`): the machine of
      `Driver::identify` and `Driver::identify_packets` (ADR 0023). It sends only frames of the `read_allowlist` that the
      read-path gate of the empty session admits (no opt-in, no target, no bounds: an entry that names a session bound
@@ -1069,6 +1076,15 @@ three containers, one with a non-canonical body; each with plain and lossless do
 and a findings sidecar) and `conformance/toypacket/check/` (mutants with their expected findings). The integration
 harness replays all of them (`cargo test -p rigpack-pack-toypacket --features integration`); a Kit that holds both
 synthetic packs detects every fixture of both as exactly one format of one pack.
+
+### The toypacket live items (ADR 0017)
+
+All made up. The model `TP1A` alone has the live items `gain` (0 to 15) and `tone` (0 to 9), listed in `items` of its
+protocol. The live machines enter the programming mode, ask for the identity, send one frame per item and leave: the
+get frames are admitted by `rd_live_get` on the read path, the set frames by `wr_live_set` in the write set only.
+`DriverPack::live_set_frames` lists the set frames. The model declares no live-set options. The fake radio can refuse
+an item (`refusing_live_item`), keep the old value after the acknowledgement (`ignoring_live_item`) and drop the link
+at a set (`dropping_at_live_set`). The generated scenarios are in `conformance/toypacket/live/`.
 
 ### The toypacket protocol (schema 0.3.1)
 

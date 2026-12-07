@@ -64,6 +64,20 @@ pub enum IoError {
         /// The declared interface number.
         interface: u8,
     },
+    /// The operating system denied the user access to the USB device while it was opened or its interface claimed.
+    /// Nothing was configured, claimed, reset or transferred.
+    #[error("usb-permission-denied: {operation}: the operating system denied access to the USB device; the product must give the user access to the device (on Linux a device permission rule)")]
+    UsbPermissionDenied {
+        /// What was attempted (`open` or `claim interface`).
+        operation: String,
+    },
+    /// The declared USB interface has no driver that the USB stack can use. rigpack never detaches or replaces a
+    /// driver.
+    #[error("usb-driver-missing: USB interface {interface} has no driver that the USB stack can use; the product must bind a usable driver (on Windows WinUSB) to that interface")]
+    UsbDriverMissing {
+        /// The declared interface number.
+        interface: u8,
+    },
     /// The device does not match the pack's USB interface and endpoint table (`usb.layouts`, P51): a product id of the
     /// declared vendor id without a row, or a descriptor that differs from the row. Nothing was configured, claimed
     /// or transferred.
@@ -383,10 +397,12 @@ pub enum DriverError {
         limit: Option<u64>,
     },
     /// The radio did not come back for the read-back.
-    #[error("reconnect-exhausted: no connection after {attempts} attempts")]
+    #[error("reconnect-exhausted: no connection after {attempts} attempts{}", last_failure(.last))]
     ReconnectExhausted {
         /// The attempts made.
         attempts: u32,
+        /// The error of the last failed open attempt (`None` when no attempt was made).
+        last: Option<IoError>,
     },
     /// The read-back differs from the approved image outside the volatile ranges.
     #[error("readback-mismatch: byte {offset:#06x} in {region}: expected {expected:#04x}, read {read:#04x}")]
@@ -645,6 +661,11 @@ impl std::fmt::Display for LeaveOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
     }
+}
+
+fn last_failure(last: &Option<IoError>) -> String {
+    last.as_ref()
+        .map_or_else(String::new, |e| format!("; last failure: {e}"))
 }
 
 fn keys_of(pairs: &[(String, serde_json::Value)]) -> String {

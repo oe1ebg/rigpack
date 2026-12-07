@@ -11,6 +11,8 @@ import type { BackupOption, RadioModule } from '../../src/radio/api.js';
 import { takeFrame } from '../../src/radio/frame.js';
 import type { SendFrame } from '../../src/radio/frame.js';
 import { TransportFailure } from '../../src/radio/transport.js';
+import { webUsb } from '../../src/radio/webusb.js';
+import type { WebUsbDeviceLike } from '../../src/radio/webusb.js';
 import type { Control, FailureReason, MappedRequest, RadioLink, Transport } from '../../src/radio/transport.js';
 import init, * as testModule from '../../wasm-pkg-test/rigpack_wasm.js';
 import { PACKS, conformanceDir, driverScenarios, firstSession, sessions } from '../support/conformance.js';
@@ -526,5 +528,53 @@ describe('the host values of a live write (P33)', () => {
       expect(t.fake.opens()).toBe(0);
       expect((e as RigpackError).message).not.toContain('fixed-host');
     }
+  });
+});
+
+/**
+ * A WebUSB device over a fake packet radio that re-enumerates after the write: from then on the old device object is
+ * gone, and opening it rejects as a browser does.
+ */
+function replacedAfterWrite(fake: testModule.FakeRadio): WebUsbDeviceLike {
+  const wrote = (): boolean => (fake.sent() as Sent[]).some((s) => s.path === 'write');
+  const ok = (r: Reply): Promise<{ status: 'ok' }> => (r.ok ? Promise.resolve({ status: 'ok' }) : Promise.reject(new Error(r.message)));
+  return {
+    configuration: { configurationValue: 1 },
+    open: () =>
+      wrote()
+        ? Promise.reject(Object.assign(new Error('the device was not found'), { name: 'NotFoundError' }))
+        : ok(fake.open() as Reply).then(() => undefined),
+    close: () => Promise.resolve(),
+    reset: () => Promise.resolve(),
+    selectConfiguration: () => Promise.resolve(),
+    claimInterface: () => Promise.resolve(),
+    releaseInterface: () => Promise.resolve(),
+    transferOut: (_endpoint, data) => ok(fake.send(data) as Reply),
+    transferIn: (_endpoint, length) => {
+      const r = fake.recv(60_000, length) as Reply;
+      // a silent radio leaves the transfer pending, so the transport's own timeout ends the receive
+      if (!r.ok || !r.bytes) return new Promise(() => undefined);
+      return Promise.resolve({ status: 'ok', data: { buffer: r.bytes.slice().buffer, byteOffset: 0, byteLength: r.bytes.length } });
+    },
+    controlTransferOut: () => Promise.resolve({ status: 'ok' }),
+    controlTransferIn: () => Promise.resolve({ status: 'ok' }),
+  };
+}
+
+describe('a USB device that re-enumerates after the write', () => {
+  it('ends with reconnect-exhausted, and the message names usb-device-replaced', async () => {
+    const fake = testModule.FakeRadio.packet(sessions('toypacket', 'success'));
+    const e = await api
+      .write({
+        radio: radioOf('toypacket'),
+        image: imageOf('toypacket', 'success'),
+        transport: webUsb(replacedAfterWrite(fake)),
+        live: true,
+        backup: { dir: path.join(tempDir(), 'backups') },
+      })
+      .catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(RigpackError);
+    expect(e).toMatchObject({ kind: 'driver', code: 'reconnect-exhausted' });
+    expect((e as RigpackError).message).toContain('usb-device-replaced');
   });
 });

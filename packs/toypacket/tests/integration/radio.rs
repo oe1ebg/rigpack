@@ -25,8 +25,8 @@ use rigpack_pack_toypacket::proto::{
 use rigpack_pack_toypacket::seal::compress;
 use rigpack_pack_toypacket::TpGate;
 use rigpack_proto::{
-    Action, ApprovedImage, Gate, GatePath, GatedFrame, ImagePolicy, Machine, Millis, Outcome,
-    PolicyRefusal, ProtoError, Refusal, Session,
+    Action, ApprovedImage, DriverPack, Gate, GatePath, GatedFrame, ImagePolicy, Machine, Millis,
+    Outcome, PolicyRefusal, ProtoError, Refusal, Session,
 };
 
 fn proto_dir() -> PathBuf {
@@ -1001,4 +1001,67 @@ fn a_password_request_ends_the_machine_at_the_enter_step_after_one_frame() {
             r.outcome
         );
     }
+}
+
+#[test]
+fn the_live_transcripts_replay_with_the_live_machines_on_their_paths() {
+    let identity = rigpack_pack_toypacket::driver::identity(&image_at("proto/radio_normal.tpimg"))
+        .expect("the TP1A identity");
+    let mut replayed = 0;
+    for scenario in fs::read_dir(conformance().join("toypacket/live")).unwrap() {
+        let scenario = scenario.unwrap().path();
+        for file in fs::read_dir(&scenario).unwrap() {
+            let file = file.unwrap().path();
+            let doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let session = doc["driver"]["session"].as_str().unwrap();
+            if session == "backup" || doc["events"] == json!([]) {
+                continue;
+            }
+            let pairs: Vec<(&str, Value)> = doc["driver"]["pairs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_str().unwrap(), p[1].clone()))
+                .collect();
+            let keys: Vec<&str> = pairs.iter().map(|p| p.0).collect();
+            let (mut machine, path) = if session == "live-set" {
+                let m = TpGate::live_set_machine(&identity, &pairs).unwrap();
+                (m, GatePath::Write)
+            } else {
+                let m = TpGate::live_get_machine(&identity, &keys).unwrap();
+                (m, GatePath::Read)
+            };
+            let dir = backup_dir();
+            let saved = (path == GatePath::Write).then(|| {
+                let image = image_at("proto/radio_normal.tpimg");
+                save_backup::<TpGate>(&dir, &identity, &image).unwrap()
+            });
+            let on = match &saved {
+                Some(s) => SessionPath::Write(s),
+                None => SessionPath::Read,
+            };
+            let mut fake = Transcript::from_json(&doc).unwrap().packet_fake();
+            // the end of a failed session is checked by its scenario in the driver tier; here every frame counts
+            let _ = {
+                let mut link = PacketLink::new(&mut fake, 4096);
+                run_session::<TpGate>(
+                    "replay",
+                    on,
+                    &identity,
+                    &mut *machine,
+                    &mut link,
+                    &mut NoWait,
+                )
+            };
+            fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(fake.unconsumed_sends(), 0, "{}", file.display());
+            assert!(
+                fake.sent().iter().all(|f| f.path == path),
+                "{}",
+                file.display()
+            );
+            replayed += 1;
+        }
+    }
+    assert!(replayed > 0);
 }

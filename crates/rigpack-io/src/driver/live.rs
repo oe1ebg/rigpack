@@ -15,7 +15,9 @@
 //!    run by default: without the live flag nothing is opened or sent ([`LiveReport::DryRun`]);
 //! 4. the live flag and an existing backup directory (`backup-dir-missing`);
 //! 5. the pre-flight gate: each pair on its own, its set machine started and its first action batch gated with the
-//!    write-path gate, before any line opens (`gate-refused`); the gated frames are dropped and never reach a link;
+//!    write-path gate, then every set frame the pack lists for the pair ([`rigpack_proto::DriverPack::live_set_frames`],
+//!    which a machine that sends an enter frame first uses) gated on the same gate, before any line opens
+//!    (`gate-refused`; a factory error is `pack`); the gated frames are dropped and never reach a link;
 //! 6. a full backup on its own read-path session, checked in the order `backup-unknown`, `firmware-below-minimum`,
 //!    `model-mismatch`, `firmware-mismatch`, `size-mismatch`;
 //! 7. the backup is saved under the backup rules (`backup-exists-different`);
@@ -27,6 +29,11 @@
 //!     naming the item on a failed answer);
 //! 11. a fresh read-path live-get of the same keys; the first value that differs, as a JSON value, from the one set is
 //!     `live-readback-mismatch`.
+//!
+//! [`get_packets`], [`set_packets`] and [`set_packets_interruptible`] run the same flows over packet transports. A
+//! receive takes at most the `in_buffer_size` of the pack's USB settings; a pack without them is `pack`, checked for a
+//! get after the keys and for a set together with the machine factories (rule 3), so in a dry run too, and before
+//! anything is opened.
 //!
 //! Each session opens its line once through the opener; nothing is retried, reconnected, reopened or sent again. A set
 //! that fails after its first item leaves the earlier items set; the live record holds their old values.
@@ -70,11 +77,13 @@ use rigpack_proto::Identity;
 use serde_json::Value;
 
 use super::link::LinkOpener;
-use super::session::{pump, pump_interruptible, StreamLines};
+use super::rules::packet_size;
+use super::session::{pump, pump_interruptible, SizedPacketLines, StreamLines};
 use super::step::{owned_keys, owned_pairs, Core};
 use super::{flow, Clock, DriverOptions, Interrupt, PackFns, PlannedSession};
 use crate::error::DriverError;
 use crate::report::LiveDetail;
+use crate::transport::PacketOpener;
 
 /// The values of a live get, in request order, with the identity they were read for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,4 +198,66 @@ pub(crate) fn set_interruptible(
         owned_pairs(pairs),
     ));
     pump_interruptible(core, &mut StreamLines(opener), clock, interrupt)
+}
+
+/// The packet lines of a live entry: the receive size of the pack's USB settings. A pack without them gets size 0
+/// here; its flow refuses it (`pack`) at its rule, before any line opens.
+fn packet_lines<'o>(pack: &PackFns, opener: &'o mut dyn PacketOpener) -> SizedPacketLines<'o> {
+    SizedPacketLines {
+        opener,
+        receive: packet_size(pack.protocol).unwrap_or_default(),
+    }
+}
+
+/// [`get`] over packet transports.
+pub(crate) fn get_packets(
+    pack: &PackFns,
+    identity: &Identity,
+    keys: &[&str],
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+) -> Result<LiveValues, DriverError> {
+    let core = Core::new(flow::live_get_packets(
+        *pack,
+        identity.clone(),
+        owned_keys(keys),
+    ));
+    pump(core, &mut packet_lines(pack, opener), clock)
+}
+
+/// [`set`] over packet transports.
+pub(crate) fn set_packets(
+    pack: &PackFns,
+    options: &DriverOptions,
+    identity: &Identity,
+    pairs: &[(&str, Value)],
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+) -> Result<LiveReport, DriverError> {
+    let core = Core::new(flow::live_set_packets(
+        *pack,
+        options.clone(),
+        identity.clone(),
+        owned_pairs(pairs),
+    ));
+    pump(core, &mut packet_lines(pack, opener), clock).map(|o| o.report)
+}
+
+/// [`set_interruptible`] over packet transports.
+pub(crate) fn set_packets_interruptible(
+    pack: &PackFns,
+    options: &DriverOptions,
+    identity: &Identity,
+    pairs: &[(&str, Value)],
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+    interrupt: &mut dyn Interrupt,
+) -> Result<LiveOutcome, DriverError> {
+    let core = Core::new(flow::live_set_packets(
+        *pack,
+        options.clone(),
+        identity.clone(),
+        owned_pairs(pairs),
+    ));
+    pump_interruptible(core, &mut packet_lines(pack, opener), clock, interrupt)
 }

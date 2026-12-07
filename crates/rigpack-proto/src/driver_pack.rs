@@ -12,7 +12,9 @@
 //!
 //! A pack with live items supplies the machines of a live get and a live set through
 //! [`DriverPack::live_get_machine`] and [`DriverPack::live_set_machine`] (ADR 0017). Both have a default that is a
-//! pack error.
+//! pack error. A pack whose live-set machine sends its set frames only after other frames (an enter frame, say) lists
+//! them through [`DriverPack::live_set_frames`], so the driver's pre-flight gates them on the write path before any line
+//! opens. The default lists none.
 //!
 //! A pack whose protocol declares a serial rate search (schema 0.3.2) supplies the probe machine of its search through
 //! [`DriverPack::probe_machine`]. The driver runs it on a line it has set to each candidate rate, behind the read-path
@@ -416,6 +418,17 @@ pub trait DriverPack: GatePack {
         _pairs: &[(&str, serde_json::Value)],
     ) -> Result<Box<dyn Machine>> {
         Err(no_live_items())
+    }
+
+    /// The set frames the [`DriverPack::live_set_machine`] of `pairs` sends, byte for byte. The driver's pre-flight
+    /// gates every one of them on the write path before any line opens, in addition to the machine's first batch; a
+    /// refusal ends the run there. It only adds checks: it sends nothing and admits nothing, and every frame the machine
+    /// sends is still gated when it is sent. The default is empty: the pre-flight sees the first batch only.
+    fn live_set_frames(
+        _identity: &Identity,
+        _pairs: &[(&str, serde_json::Value)],
+    ) -> Result<Vec<Vec<u8>>> {
+        Ok(Vec::new())
     }
 
     /// The probe machine of the pack's serial rate search: it sends the ident of the probe sequence and ends with

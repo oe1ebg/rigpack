@@ -59,7 +59,7 @@ only; the pack id comes from the pack type (`GatePack::ID`), never from the call
 | 7 | The pack's image policy approves the image against the backup, with the generated values of the model (P33) laid into the image before the policy sees it | `policy-refused` |
 | 8 | The write machine comes only from the `ApprovedImage`; its `SaveBackup` must have the saved digest (no block-write frame otherwise); a frame that announces a session bound narrows it for the rest of the write session, and a larger or unknown announced bound ends the session before that frame is sent; the driver raises `write-disconnected` on any transport disconnect during the write, whatever the write machine answers, with no retry, reopen or resend | `backup-digest`, `announced-bound`, `gate-refused`, `write-disconnected`, `machine-failed` |
 | 8a | In a request-driven write (schema 0.3.15, ADR 0026 option 2), before the gate, the driver decodes the radio's request and each data frame of the machine by the pack's compile-time declaration and compares them with the `ApprovedImage`: the frame's address and count equal the request, its payload equals the approved image at that address and count, and a request outside the image is refused; every write-path frame of such a session other than the declared control frames is such a checked data frame. A difference ends the session before that frame is sent, and every checked frame still goes through the unchanged gate | `served-bytes-differ` |
-| 9 | A bounded reconnect through the transport's opener (`Opener` or `PacketOpener`), the attempts spaced on the injected clock; the only reopen of a run | `reconnect-exhausted` |
+| 9 | A bounded reconnect through the transport's opener (`Opener` or `PacketOpener`), the attempts spaced on the injected clock; the only reopen of a run. The error names the last failed open attempt | `reconnect-exhausted` |
 | 10 | A fresh read-path session reads the image back; it equals the approved image outside the volatile ranges of the layout's regions and outside the declared per-bit masks and commit-rewritten ranges of the compiled-in pack for the model (each tolerated byte is counted per declared entry, zero included, and reported; at a declared generated position it equals exactly the bytes generated and written in this run, counted and reported per entry apart from the tolerated ones; names the offset, the region, the expected and the read byte of any other difference) | `readback-mismatch` |
 | 10a | The restore run (schema 0.3.17, capability P31): the write above unchanged, then a bounded wait for the radio's restart, then the live set of the caller's items in the pack's declared order with the live-set rules above. A backup file whose state marker is not radio-read is refused before any line opens (F25). The restart wait is the restore run's own bounded reopen: one line open per probe, each probe the pack's identify machine on the read path behind the read-path gate of the empty session, spaced on the injected clock, never a write-path frame; rule 9 and its only reopen stay as they are for the write step. A failed step ends the run, later steps do not run, and the error keeps its code and names the step | `backup-not-radio-read`, `restore-not-declared`, `restore-restart-timeout` |
 
@@ -426,8 +426,14 @@ that an operator can see afterwards what was put on the radio.
 ### Live get and live set (ADR 0017)
 
 `Driver::live_get` reads live items on the read path: no live flag, no backup directory, one line, one read-path
-session, nothing saved, no write-path gate. `Driver::live_set` is a dry run by default and runs on stream transports.
-Its rule order:
+session, nothing saved, no write-path gate. `Driver::live_set` is a dry run by default. Both run over stream
+transports; `Driver::live_get_packets`, `Driver::live_set_packets` and `Driver::live_set_packets_interruptible` run the
+same flows over packet transports, with the same rules and protections. A packet receive takes at most the
+`in_buffer_size` of the pack's USB settings: a pack without USB settings is `pack` before anything is opened, in a live
+get after the keys and in a live set together with the machine factories, so in a dry run too. A restore run over packet
+radios is not available yet.
+
+The rule order of a live set:
 
 1. the pack id (`pack`);
 2. the keys: an empty list or a key twice is `live-keys`; both checks run before any machine factory and before
@@ -436,7 +442,9 @@ Its rule order:
    missing preconditions);
 4. the live flag and an existing backup directory (`backup-dir-missing`);
 5. a pre-flight gate of every set frame on the write path before any line opens (`gate-refused`), so a gate refusal
-   cannot leave a half-applied set; the frames of the pre-flight are dropped;
+   cannot leave a half-applied set; the frames of the pre-flight are dropped. It gates the first batch of the live-set
+   machine and every frame the pack lists in `DriverPack::live_set_frames`, which a pack needs when its machine sends
+   its set frames only after an answer (an enter frame, say);
 6. a full backup on its own read-path session, checked in the order `backup-unknown`, `model-mismatch`,
    `firmware-mismatch`, `size-mismatch`;
 7. the backup is saved and flushed (`backup-exists-different`);
