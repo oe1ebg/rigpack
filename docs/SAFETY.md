@@ -571,6 +571,12 @@ compile-fail doctests in `crates/rigpack-io/src/ble.rs` prove it. At open the tr
 backend that lacks the declared service or a characteristic or has an MTU below the declared minimum. Unsolicited events
 that a pack declares are set aside on receive; they are never a permission and never change a gate.
 
+The GATT entries of the driver (`identify_gatt`, `read_gatt`, `write_gatt`) keep the one session core, the gate and the
+rule order of the USB packet entries. A GATT write keeps the dry-run default (it opens nothing), the live flag, the
+existing backup folder, the full backup saved before the write, the identity checks (model, image size, firmware), the
+image policy, the gated write, the reconnect through the same opener and the read-back compare. No caller supplies a
+service, a characteristic or any other Bluetooth setting: only the pack's declared `ble` is used.
+
 The Web Bluetooth transport of rigpack-js (ADR 0038) writes only slices of a frame the pump issued: its `send` takes only a
 `SendFrame`, writes its bytes to the declared write characteristic in order, in slices of at most the MTU minus 3 bytes,
 and no other method writes to a characteristic. It refuses at open, before any write, a device that lacks the declared
