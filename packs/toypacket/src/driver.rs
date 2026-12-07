@@ -29,6 +29,9 @@
 //!   session (an opt-in, no target) calls `Gate::<TpGate>::new(path, &Session { .. })`.
 //! * The identify machine is [`crate::proto::identify`] (enter, ident, leave, ADR 0023): its identity is read from the
 //!   ident answer, which holds the header bytes 4 to 16 (the model code and the firmware).
+//! * The live machines (ADR 0017) are [`crate::proto::live_get`] and [`crate::proto::live_set`], for the made-up model
+//!   TP1A only; every other model gets a pack error. The model declares no live-set options.
+//!   [`DriverPack::live_set_frames`] lists the set frames of that machine for the driver's pre-flight gate.
 //! * The regions are those the spec lists for `tp_image` (the regions of an image that has run-time tables are
 //!   found from its directory, see `TpImage`).
 
@@ -42,9 +45,9 @@ use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, diagnostic_read, files_export, files_list, identify, protocol, read_image, read_sized,
-    record_read, write_image, write_padded, write_requested, write_stamped, writes_padded,
-    IMAGE_LENGTH, SELECTOR, SYNC, TRANSFER_LENGTH,
+    cmd, diagnostic_read, files_export, files_list, identify, live_get, live_set, live_set_frames,
+    protocol, read_image, read_sized, record_read, write_image, write_padded, write_requested,
+    write_stamped, writes_padded, IMAGE_LENGTH, LIVE_MODEL, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -178,6 +181,18 @@ fn regions() -> &'static [Region] {
     })
 }
 
+/// Only the made-up model [`LIVE_MODEL`] has live items.
+fn live_model(identity: &Identity) -> Result<(), ProtoError> {
+    if identity.model == LIVE_MODEL {
+        Ok(())
+    } else {
+        Err(ProtoError::Spec {
+            step: "live".to_string(),
+            message: format!("the model {:?} has no live items", identity.model),
+        })
+    }
+}
+
 impl DriverPack for TpGate {
     fn identity(image: &[u8]) -> Option<Identity> {
         identity(image)
@@ -293,6 +308,30 @@ impl DriverPack for TpGate {
 
     fn announced(frame: &[u8]) -> Option<(&'static str, u64)> {
         announced(frame)
+    }
+
+    fn live_get_machine(
+        identity: &Identity,
+        keys: &[&str],
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        live_model(identity)?;
+        live_get(keys).map(|m| Box::new(m) as _)
+    }
+
+    fn live_set_machine(
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        live_model(identity)?;
+        live_set(pairs).map(|m| Box::new(m) as _)
+    }
+
+    fn live_set_frames(
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+    ) -> Result<Vec<Vec<u8>>, ProtoError> {
+        live_model(identity)?;
+        live_set_frames(pairs)
     }
 
     fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {

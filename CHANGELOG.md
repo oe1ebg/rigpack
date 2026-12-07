@@ -2,6 +2,12 @@
 
 Generated from Conventional Commits by `release.py bump`; edit freely before committing.
 
+Not yet released:
+
+- **driver:** live get, live set and the interruptible live set run over packet transports. A pack lists its set frames
+  through `DriverPack::live_set_frames`, so the pre-flight gates them before any line opens. toypacket has made-up live
+  items. A restore run over packet radios is not available yet.
+
 ## v0.2.0 - 2026-12-07
 
 Development tag before 1.0, so that products can pin the kit as a git dependency. Not a stable release: schemas and APIs

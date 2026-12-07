@@ -518,6 +518,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up: read one live item; the data is its get command.",
+     "key": "rd_live_get",
+     "section": "read_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Made up. Only the model TP1A with the made-up firmware RQ-1.0 writes at the radio's requests; every other identity writes as before. The request is a plain message (command, selector, mode, address, length); the data frame is a write block the wr_block rule admits.",
      "key": "tp_request_write",
      "section": "request_write"
@@ -647,10 +653,16 @@
      "doc": "Set the clock to a minute of the day; only with the opt-in tp_clock.",
      "key": "wr_clock",
      "section": "write_set"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up: set one live item; the data is its set command with the value.",
+     "key": "wr_live_set",
+     "section": "write_set"
     }
    ],
-   "shown": 105,
-   "total": 105
+   "shown": 107,
+   "total": 107
   }
  },
  "name": "search_limit_clamp",

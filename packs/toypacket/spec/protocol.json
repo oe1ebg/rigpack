@@ -151,6 +151,32 @@
    "capture"
   ]
  },
+ "items": [
+  {
+   "key": "gain",
+   "get": "GN?",
+   "set": "GN {value}",
+   "answer_prefix": "GN=",
+   "set_answer": "OK",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: a gain, 0 to 15 in decimal; a set is answered with OK."
+  },
+  {
+   "key": "tone",
+   "get": "TN?",
+   "set": "TN {value}",
+   "answer_prefix": "TN=",
+   "set_answer": "OK",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: a tone number, 0 to 9 in decimal; a set is answered with OK."
+  }
+ ],
  "steps": [
   {
    "key": "enter",
@@ -334,6 +360,24 @@
     "capture"
    ],
    "doc": "Made up. Closes the file session."
+  },
+  {
+   "key": "live_get",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "live_set",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
   },
   {
    "key": "leave",
@@ -528,6 +572,42 @@
     "capture"
    ],
    "doc": "Made up. The write of an identity whose radio takes a unit number after the image (schema 0.3.27, P52): the steps of tp_write_image, then the stamp frame with the operator's value."
+  },
+  {
+   "key": "tp_live_get",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "live_get",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: read live items, one frame each."
+  },
+  {
+   "key": "tp_live_set",
+   "kind": "packet",
+   "steps": [
+    "enter",
+    "ident",
+    "live_set",
+    "leave"
+   ],
+   "hints": [
+    "Connect the toy USB cable."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: set live items, one frame each."
   }
  ],
  "frame_layouts": [
@@ -1415,6 +1495,42 @@
     "capture"
    ],
    "doc": "Leave programming mode (the normal mode value only)."
+  },
+  {
+   "id": "rd_live_get",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 22017
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         11,
+         11
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: read one live item; the data is its get command."
   }
  ],
  "write_set": [
@@ -1662,6 +1778,45 @@
     "capture"
    ],
    "doc": "Set the clock to a minute of the day; only with the opt-in tp_clock."
+  },
+  {
+   "id": "wr_live_set",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_packet_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 22018
+       },
+       {
+        "field": "selector",
+        "equals": 122
+       },
+       {
+        "field": "mode",
+        "equals": 0
+       },
+       {
+        "frame_length": [
+         12,
+         13
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    "TP1A"
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: set one live item; the data is its set command with the value."
   }
  ],
  "deny": [

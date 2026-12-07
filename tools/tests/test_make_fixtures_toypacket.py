@@ -27,7 +27,8 @@ def test_every_file_is_under_conformance_toypacket(files):
                                                       'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
-                                                      'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/'))
+                                                      'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/',
+                                                      'toypacket/live/'))
                          for p in files)
 
 
@@ -313,7 +314,7 @@ def test_the_gate_corpus_is_deterministic_and_its_twin_decisions_are_recomputed_
     assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
     entries = {c['twin']['entry'] for c in corpus['cases'] if c['twin']['decision'] == 'admit'}
     assert entries == {'rd_enter', 'rd_ident', 'rd_block', 'rd_entry', 'rd_leave', 'wr_announce', 'wr_block',
-                       'wr_clock', 'wr_stamp'}
+                       'wr_clock', 'wr_stamp', 'rd_live_get', 'wr_live_set'}
     assert all(c['twin']['refinement'] is False for c in corpus['cases'] if c['twin']['decision'] == 'admit')
     denied = {c['twin']['deny'] for c in corpus['cases'] if c['twin'].get('refusal') == 'denied'}
     assert denied == {'dn_enter_other', 'dn_leave_unsafe'}
@@ -1256,3 +1257,38 @@ def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
     assert doc['schema_version'] == '0.3.28'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'
+
+
+def test_the_live_scenarios_have_one_transcript_per_session(files):
+    found = {}
+    for name, data in files.items():
+        if name.startswith('toypacket/live/'):
+            _, _, scenario, session = name.split('/')
+            doc = json.loads(data)
+            assert doc['driver']['scenario'] == scenario
+            assert session.endswith('-%s.json' % doc['driver']['session'])
+            found.setdefault(scenario, []).append((session[:-5], doc))
+    ordered = {k: [s for s, _ in sorted(v)] for k, v in found.items()}
+    assert ordered == {
+        'get': ['01-live-get'],
+        'set': ['01-backup', '02-live-get', '03-live-set', '04-live-read-back'],
+        'gate_refused': ['01-live-set'],
+        'write_disconnected': ['01-backup', '02-live-get', '03-live-set'],
+        'machine_failed': ['01-backup', '02-live-get', '03-live-set'],
+        'readback_mismatch': ['01-backup', '02-live-get', '03-live-set', '04-live-read-back'],
+        'identity_mismatch': ['01-backup'],
+    }
+    assert found['gate_refused'][0][1]['events'] == []
+
+
+def test_the_gate_corpus_holds_the_live_frames_on_their_paths(files):
+    cases = json.loads(files['toypacket/gate/corpus.json'])['cases']
+
+    def decisions(frame):
+        return {c['config']: c['twin']['decision'] for c in cases if c['frame'] == frame.hex()}
+
+    get = decisions(tp.live_get_request('gain'))
+    assert (get['read'], get['write_narrow']) == ('admit', 'admit')
+    setting = decisions(tp.live_set_request('gain', 12))
+    # TP1C (config write_target) is no target of the set rule
+    assert (setting['read'], setting['write_narrow'], setting['write_target']) == ('refuse', 'admit', 'refuse')

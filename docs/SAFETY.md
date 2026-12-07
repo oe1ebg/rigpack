@@ -426,8 +426,14 @@ that an operator can see afterwards what was put on the radio.
 ### Live get and live set (ADR 0017)
 
 `Driver::live_get` reads live items on the read path: no live flag, no backup directory, one line, one read-path
-session, nothing saved, no write-path gate. `Driver::live_set` is a dry run by default and runs on stream transports.
-Its rule order:
+session, nothing saved, no write-path gate. `Driver::live_set` is a dry run by default. Both run over stream
+transports; `Driver::live_get_packets`, `Driver::live_set_packets` and `Driver::live_set_packets_interruptible` run the
+same flows over packet transports, with the same rules and protections. A packet receive takes at most the
+`in_buffer_size` of the pack's USB settings: a pack without USB settings is `pack` before anything is opened, in a live
+get after the keys and in a live set together with the machine factories, so in a dry run too. A restore run over packet
+radios is not available yet.
+
+The rule order of a live set:
 
 1. the pack id (`pack`);
 2. the keys: an empty list or a key twice is `live-keys`; both checks run before any machine factory and before
@@ -436,7 +442,9 @@ Its rule order:
    missing preconditions);
 4. the live flag and an existing backup directory (`backup-dir-missing`);
 5. a pre-flight gate of every set frame on the write path before any line opens (`gate-refused`), so a gate refusal
-   cannot leave a half-applied set; the frames of the pre-flight are dropped;
+   cannot leave a half-applied set; the frames of the pre-flight are dropped. It gates the first batch of the live-set
+   machine and every frame the pack lists in `DriverPack::live_set_frames`, which a pack needs when its machine sends
+   its set frames only after an answer (an enter frame, say);
 6. a full backup on its own read-path session, checked in the order `backup-unknown`, `model-mismatch`,
    `firmware-mismatch`, `size-mismatch`;
 7. the backup is saved and flushed (`backup-exists-different`);

@@ -31,13 +31,19 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up: read live items, one frame each.",
+     "key": "tp_live_get",
+     "section": "sequences"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Made up. The block read whose answer is a fixed padded frame.",
      "key": "read_block_fixed",
      "section": "steps"
     }
    ],
-   "shown": 3,
-   "total": 3
+   "shown": 4,
+   "total": 4
   }
  },
  "name": "search_words",
