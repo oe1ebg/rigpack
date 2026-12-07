@@ -3201,3 +3201,25 @@ fn an_ignored_live_set_is_acknowledged_and_keeps_the_old_value() {
     let want = [("tone", json!(5)), ("gain", json!(7))];
     assert_eq!(run(&mut get, &mut r).end, Some(values(&want)));
 }
+
+#[test]
+fn the_listed_set_frames_are_the_set_frames_the_live_set_machine_sends() {
+    let pairs = live_pairs();
+    let listed = TpGate::live_set_frames(&tp1a(), &pairs).unwrap();
+    assert_eq!(listed.len(), pairs.len());
+    let mut r = radio(base());
+    let mut set = proto::live_set(&pairs).unwrap();
+    let out = run_write(&mut set, &mut r, &base());
+    let sent: Vec<Vec<u8>> = out
+        .sent()
+        .into_iter()
+        .filter(|f| f.get(3..5) == Some(&cmd::LIVE_SET.to_be_bytes()[..]))
+        .map(|f| f.to_vec())
+        .collect();
+    assert_eq!(listed, sent);
+    let mut other = tp1a();
+    other.model = "TP1B".to_string();
+    assert!(TpGate::live_set_frames(&other, &pairs).is_err());
+    assert!(TpGate::live_set_frames(&tp1a(), &[("gain", json!(16))]).is_err());
+    assert!(TpGate::live_set_frames(&tp1a(), &[("volume", json!(1))]).is_err());
+}

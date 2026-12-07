@@ -512,8 +512,7 @@ impl TpMachine {
             },
             Phase::Live(i) => match self.live_command(i) {
                 Some((set, item, text)) => {
-                    let code = if set { cmd::LIVE_SET } else { cmd::LIVE_GET };
-                    let f = message(code, mode::NORMAL, 0, text.len() as u16, text.as_bytes());
+                    let f = live_message(set, &text);
                     if let Some(step) = &self.live {
                         self.core.send(out, now, step, f, (None, Some(&item.key)));
                     }
@@ -951,10 +950,15 @@ pub fn live_get(keys: &[&str]) -> Result<TpMachine, ProtoError> {
     )
 }
 
-/// A machine that sets the live items of `pairs`; each item is acknowledged before the next is sent. A key the spec
-/// does not list, or a value that is no whole number within the item's range, is refused.
-pub fn live_set(pairs: &[(&str, Value)]) -> Result<TpMachine, ProtoError> {
-    let commands = pairs
+/// The message of one live command: `text` as the data of a get or a set.
+fn live_message(set: bool, text: &str) -> Vec<u8> {
+    let code = if set { cmd::LIVE_SET } else { cmd::LIVE_GET };
+    message(code, mode::NORMAL, 0, text.len() as u16, text.as_bytes())
+}
+
+/// The items of `pairs` with the text each set sends.
+fn live_set_commands(pairs: &[(&str, Value)]) -> Result<Vec<(ItemDef, String)>, ProtoError> {
+    pairs
         .iter()
         .map(|(key, value)| {
             let item = live_item("tp_live_set", key)?;
@@ -968,7 +972,13 @@ pub fn live_set(pairs: &[(&str, Value)]) -> Result<TpMachine, ProtoError> {
             let text = item.set.replace("{value}", &n.to_string());
             Ok((item, text))
         })
-        .collect::<Result<Vec<_>, ProtoError>>()?;
+        .collect()
+}
+
+/// A machine that sets the live items of `pairs`; each item is acknowledged before the next is sent. A key the spec
+/// does not list, or a value that is no whole number within the item's range, is refused.
+pub fn live_set(pairs: &[(&str, Value)]) -> Result<TpMachine, ProtoError> {
+    let commands = live_set_commands(pairs)?;
     TpMachine::build(
         "tp_live_set",
         Job::Live {
@@ -976,6 +986,14 @@ pub fn live_set(pairs: &[(&str, Value)]) -> Result<TpMachine, ProtoError> {
             commands,
         },
     )
+}
+
+/// The set frames [`live_set`] sends for `pairs`, in order. It refuses what [`live_set`] refuses.
+pub fn live_set_frames(pairs: &[(&str, Value)]) -> Result<Vec<Vec<u8>>, ProtoError> {
+    Ok(live_set_commands(pairs)?
+        .iter()
+        .map(|(_, text)| live_message(true, text))
+        .collect())
 }
 
 /// Whether `frame` is an answer to enter that asks for a password: a whole packet whose status byte is

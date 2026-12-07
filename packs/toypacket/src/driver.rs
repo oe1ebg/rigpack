@@ -31,6 +31,7 @@
 //!   ident answer, which holds the header bytes 4 to 16 (the model code and the firmware).
 //! * The live machines (ADR 0017) are [`crate::proto::live_get`] and [`crate::proto::live_set`], for the made-up model
 //!   TP1A only; every other model gets a pack error. The model declares no live-set options.
+//!   [`DriverPack::live_set_frames`] lists the set frames of that machine for the driver's pre-flight gate.
 //! * The regions are those the spec lists for `tp_image` (the regions of an image that has run-time tables are
 //!   found from its directory, see `TpImage`).
 
@@ -44,9 +45,9 @@ use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, diagnostic_read, files_export, files_list, identify, live_get, live_set, protocol,
-    read_image, read_sized, record_read, write_image, write_padded, write_requested, write_stamped,
-    writes_padded, IMAGE_LENGTH, LIVE_MODEL, SELECTOR, SYNC, TRANSFER_LENGTH,
+    cmd, diagnostic_read, files_export, files_list, identify, live_get, live_set, live_set_frames,
+    protocol, read_image, read_sized, record_read, write_image, write_padded, write_requested,
+    write_stamped, writes_padded, IMAGE_LENGTH, LIVE_MODEL, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -323,6 +324,14 @@ impl DriverPack for TpGate {
     ) -> Result<Box<dyn Machine>, ProtoError> {
         live_model(identity)?;
         live_set(pairs).map(|m| Box::new(m) as _)
+    }
+
+    fn live_set_frames(
+        identity: &Identity,
+        pairs: &[(&str, serde_json::Value)],
+    ) -> Result<Vec<Vec<u8>>, ProtoError> {
+        live_model(identity)?;
+        live_set_frames(pairs)
     }
 
     fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {

@@ -13,9 +13,11 @@ use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Who};
 use rigpack_pack_toypacket::TpGate;
 use rigpack_proto::{
-    Action, DriverPack, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, ProtoError,
-    Refusal, VendorRequest,
+    Action, ApprovedImage, DriverPack, GatePack, GatePath, GatedAction, GatedVendorRequest,
+    Identity, Machine, ModelAccess, ProtoError, Refinement, Refusal, Resolver, Session,
+    VendorRequest,
 };
+use rigpack_spec::Region;
 use serde_json::{json, Value};
 
 use super::exchange::{GateFn, PathGate};
@@ -444,6 +446,121 @@ fn a_pre_flight_gate_refusal_is_gate_refused_before_any_line_opens() {
     nothing_happened(&b);
     assert!(files(&d).is_empty());
     assert_eq!(values(&b), [7, 2]);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// toypacket with a gate session that targets another model (TP1B): toypacket's real write-path gate admits the enter
+/// frame of a live set, which carries no target, and refuses its set frames, which target the live model.
+struct TpOtherTarget;
+
+impl GatePack for TpOtherTarget {
+    const ID: &'static str = TpGate::ID;
+    const PROTOCOL: &'static str = TpGate::PROTOCOL;
+    const REFINEMENTS: &'static [Refinement] = TpGate::REFINEMENTS;
+    const RESOLVERS: &'static [Resolver] = TpGate::RESOLVERS;
+}
+
+impl DriverPack for TpOtherTarget {
+    fn identity(image: &[u8]) -> Option<Identity> {
+        TpGate::identity(image)
+    }
+    fn model_access(model: &str) -> ModelAccess {
+        TpGate::model_access(model)
+    }
+    fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        TpGate::read_machine(identity)
+    }
+    fn write_machine(
+        identity: &Identity,
+        image: ApprovedImage,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        TpGate::write_machine(identity, image)
+    }
+    fn session(identity: &Identity) -> Session<'_> {
+        Session {
+            target: Some("TP1B"),
+            ..TpGate::session(identity)
+        }
+    }
+    fn regions(identity: &Identity) -> &'static [Region] {
+        TpGate::regions(identity)
+    }
+}
+
+#[test]
+fn a_refused_set_frame_after_enter_is_gate_refused_before_any_line_opens() {
+    let mut pack = tp();
+    pack.gate = Driver::<TpOtherTarget>::fns().gate;
+    // the machine's first batch (the enter frame) passes this gate: only a set frame is refused
+    let gate = (pack.gate)(GatePath::Write, &tp1a(), &[]).unwrap();
+    for pair in pairs() {
+        let pair = std::slice::from_ref(&pair);
+        let mut machine = (pack.live_set)(&tp1a(), pair).unwrap();
+        gate.actions(machine.start(0)).unwrap();
+        let frames = (pack.live_set_frames)(&tp1a(), pair).unwrap();
+        assert_eq!(frames.len(), 1);
+        for frame in frames {
+            gate.actions(vec![Action::Send(frame)]).unwrap_err();
+        }
+    }
+    let b = radio();
+    let d = dir("preflight-set-frame");
+    let e = set_with(&pack, &b, &live_options(&d), &tp1a(), &pairs()).unwrap_err();
+    assert!(
+        matches!(
+            &e,
+            DriverError::GateRefused {
+                path: GatePath::Write,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert_eq!(e.code(), "gate-refused");
+    nothing_happened(&b);
+    assert!(files(&d).is_empty());
+    assert_eq!(values(&b), [7, 2]);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_failing_set_frame_factory_is_pack_before_any_line_opens() {
+    fn failing(_: &Identity, _: &[(&str, Value)]) -> Result<Vec<Vec<u8>>, ProtoError> {
+        TpGate::live_set_frames(&TpGate::identity(&image("TP1B", "1.01")).unwrap(), &[])
+    }
+    let mut pack = tp();
+    pack.live_set_frames = failing;
+    let b = radio();
+    let d = dir("preflight-frames-pack");
+    let e = set_with(&pack, &b, &live_options(&d), &tp1a(), &pairs()).unwrap_err();
+    assert!(matches!(&e, DriverError::Pack(_)), "{e:?}");
+    nothing_happened(&b);
+    assert!(files(&d).is_empty());
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_failing_write_path_gate_factory_is_pack_before_any_line_opens() {
+    fn failing(
+        path: GatePath,
+        identity: &Identity,
+        narrowed: &[(&'static str, u64)],
+    ) -> Result<GateFn, ProtoError> {
+        match path {
+            GatePath::Write => {
+                Err(TpGate::live_set_frames(&tp1a(), &[("volume", json!(1))]).unwrap_err())
+            }
+            GatePath::Read => (tp().gate)(path, identity, narrowed),
+        }
+    }
+    let mut pack = tp();
+    pack.gate = failing;
+    let b = radio();
+    let d = dir("preflight-gate-pack");
+    let e = set_with(&pack, &b, &live_options(&d), &tp1a(), &pairs()).unwrap_err();
+    assert!(matches!(&e, DriverError::Pack(_)), "{e:?}");
+    nothing_happened(&b);
+    assert!(files(&d).is_empty());
     fs::remove_dir_all(&d).unwrap();
 }
 

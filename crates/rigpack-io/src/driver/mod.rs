@@ -593,6 +593,9 @@ type BackupState = Option<(Vec<u8>, bool)>;
 /// A machine factory of a pack.
 type MachineResult = Result<Box<dyn Machine>, ProtoError>;
 
+/// The set frames of a live set, or the pack's error ([`DriverPack::live_set_frames`]).
+type FramesResult = Result<Vec<Vec<u8>>, ProtoError>;
+
 /// The export machine of a file and the handle of the exported entry's name.
 type ExportMachine = Result<(Box<dyn Machine>, rigpack_proto::FileName), ProtoError>;
 
@@ -646,6 +649,9 @@ pub(crate) struct PackFns {
     pub(crate) live_get: fn(&Identity, &[&str]) -> MachineResult,
     /// The live-set machine of an identity for key and value pairs.
     pub(crate) live_set: fn(&Identity, &[(&str, serde_json::Value)]) -> MachineResult,
+    /// The set frames the live-set machine of an identity sends for key and value pairs
+    /// ([`DriverPack::live_set_frames`]): the pre-flight gates each of them on the write path before any line opens.
+    pub(crate) live_set_frames: fn(&Identity, &[(&str, serde_json::Value)]) -> FramesResult,
     /// The probe machine of the rate search.
     pub(crate) probe: fn() -> MachineResult,
     /// The read-path gate of the empty session (no opt-in, no target, no bounds): the gate of every probe.
@@ -849,6 +855,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             protocol: P::PROTOCOL,
             live_get: P::live_get_machine,
             live_set: P::live_set_machine,
+            live_set_frames: P::live_set_frames,
             probe: P::probe_machine,
             probe_gate: probe_gate_of::<P>,
             identify: P::identify_machine,

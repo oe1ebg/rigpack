@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
-    ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
+    Action, ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
     OperatorValues, PreserveRecord, ProtoError, RateSearch, ReadMode, TransportSettings,
     VendorRequest, WriteKind,
 };
@@ -1307,29 +1307,35 @@ fn live_set_on<'a>(
     })
 }
 
-/// Step 5: every pair on its own, its set machine started and its first batch gated on the write path. The gated
-/// frames are dropped here.
+/// Step 5: every pair on its own, its set machine started and its first batch gated on the write path, then each set
+/// frame the pack lists for the pair ([`rigpack_proto::DriverPack::live_set_frames`]) gated on its own, on the same
+/// write-path gate. A factory error is `pack`, a refusal `gate-refused`. The gated frames are dropped here.
 pub(super) fn preflight(
     pack: PackFns,
     identity: &Identity,
     pairs: &[(String, Value)],
 ) -> Result<(), DriverError> {
-    (pack.gate)(GatePath::Write, identity, &[])
-        .map_err(DriverError::Pack)
-        .and_then(|gate| {
-            pair_refs(pairs).into_iter().try_for_each(|pair| {
-                (pack.live_set)(identity, std::slice::from_ref(&pair))
-                    .map_err(DriverError::Pack)
-                    .and_then(|mut machine| {
-                        gate.actions(machine.start(0)).map(drop).map_err(|refusal| {
-                            DriverError::GateRefused {
-                                path: GatePath::Write,
-                                refusal,
-                            }
-                        })
-                    })
+    let refused = |refusal| DriverError::GateRefused {
+        path: GatePath::Write,
+        refusal,
+    };
+    let gate = (pack.gate)(GatePath::Write, identity, &[]).map_err(DriverError::Pack)?;
+    pair_refs(pairs).into_iter().try_for_each(|pair| {
+        let pair = std::slice::from_ref(&pair);
+        (pack.live_set)(identity, pair)
+            .map_err(DriverError::Pack)
+            .and_then(|mut machine| gate.actions(machine.start(0)).map_err(refused))
+            // the set frames the machine sends after its first batch (past an enter frame, say): each gated on its
+            // own, then dropped
+            .and_then(|_| (pack.live_set_frames)(identity, pair).map_err(DriverError::Pack))
+            .and_then(|frames| {
+                frames.into_iter().try_for_each(|frame| {
+                    gate.actions(vec![Action::Send(frame)])
+                        .map(drop)
+                        .map_err(refused)
+                })
             })
-        })
+    })
 }
 
 /// Steps 6 to 11 of a live set: the backup, then the steps of a model without options, or those of

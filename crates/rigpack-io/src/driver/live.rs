@@ -15,7 +15,9 @@
 //!    run by default: without the live flag nothing is opened or sent ([`LiveReport::DryRun`]);
 //! 4. the live flag and an existing backup directory (`backup-dir-missing`);
 //! 5. the pre-flight gate: each pair on its own, its set machine started and its first action batch gated with the
-//!    write-path gate, before any line opens (`gate-refused`); the gated frames are dropped and never reach a link;
+//!    write-path gate, then every set frame the pack lists for the pair ([`rigpack_proto::DriverPack::live_set_frames`],
+//!    which a machine that sends an enter frame first uses) gated on the same gate, before any line opens
+//!    (`gate-refused`; a factory error is `pack`); the gated frames are dropped and never reach a link;
 //! 6. a full backup on its own read-path session, checked in the order `backup-unknown`, `firmware-below-minimum`,
 //!    `model-mismatch`, `firmware-mismatch`, `size-mismatch`;
 //! 7. the backup is saved under the backup rules (`backup-exists-different`);
