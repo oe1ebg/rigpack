@@ -40,6 +40,18 @@ describe('the WebSerial transport', () => {
     await t.close();
   });
 
+  it('sends a frame once: a second send writes nothing', async () => {
+    const port = new FakeWebSerialPort();
+    const t = webSerial(port);
+    await t.open(streamLink, null);
+    const frame = issueFrame(new Uint8Array([1, 2]));
+    await t.send(frame);
+    await expect(t.send(frame)).rejects.toThrow(TypeError);
+    await expect(t.send(frame)).rejects.toThrow(/already taken/);
+    expect(port.written).toEqual([new Uint8Array([1, 2])]);
+    await t.close();
+  });
+
   it('refuses software flow control as a transport failure at open, and a packet link', async () => {
     const t = webSerial(new FakeWebSerialPort());
     const soft = { kind: 'stream', serial: { ...streamLink.serial, flowControl: 'software' } } as const;
