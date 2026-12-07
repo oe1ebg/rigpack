@@ -75,6 +75,8 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   index or data of a control transfer: `UsbOperation::Vendor` and the transports' `vendor` take only a
   `GatedVendorRequest`, which only `Gate::check_vendor` creates from the pack's `vendor_control` table. The backend
   issues it as a vendor-type, device-recipient control transfer; an IN transfer returns at most the gated length.
+- The platform limits a product has to know (driver binding, device permissions, blocked interface classes, a new
+  permission after re-enumeration) and their errors are in [USB.md](USB.md).
 - A held interface is refused (P35): when an operating-system driver holds the declared interface, the claim fails
   as busy and the opener returns `IoError::InterfaceHeld` (code `interface-held`, the message names the interface)
   before any frame. rigpack never detaches a driver: the internal device trait and `UsbOperation` have no detach

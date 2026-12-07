@@ -552,8 +552,24 @@ fn a_radio_that_never_comes_back_exhausts_the_reconnect() {
     let dir = backup_dir("gone");
     let b = Bench::new(FakeRadio::new(held()).drop_at(DropAt::AfterWrite, None));
     let e = err(write(&b, live(&dir), edited()));
-    assert!(matches!(e, DriverError::ReconnectExhausted { attempts: 5 }));
-    assert!(e.to_string().contains('5'));
+    assert!(matches!(
+        &e,
+        DriverError::ReconnectExhausted {
+            attempts: 5,
+            last: Some(_)
+        }
+    ));
+    let DriverError::ReconnectExhausted {
+        last: Some(last), ..
+    } = &e
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        e.to_string(),
+        format!("reconnect-exhausted: no connection after 5 attempts; last failure: {last}")
+    );
+    assert_eq!(e.code(), "reconnect-exhausted");
     assert_eq!(b.opens().len(), 2 + 5);
 }
 
@@ -565,7 +581,14 @@ fn the_serial_opener_counts_a_missing_path_as_a_failed_attempt() {
     let e = session::reconnect(&mut opener, &mut clock, 3, 100)
         .err()
         .unwrap();
-    assert!(matches!(e, DriverError::ReconnectExhausted { attempts: 3 }));
+    assert!(matches!(
+        e,
+        DriverError::ReconnectExhausted {
+            attempts: 3,
+            last: Some(_)
+        }
+    ));
+    assert!(e.to_string().contains("; last failure: "), "{e}");
     assert_eq!(clock.0.get(), 300);
 }
 
@@ -1419,7 +1442,13 @@ mod packets {
         let b = Bench::holding(held()).failing(3..=6);
         let e = err(write(&b, "exhausted"));
         assert!(
-            matches!(e, DriverError::ReconnectExhausted { attempts: 4 }),
+            matches!(
+                e,
+                DriverError::ReconnectExhausted {
+                    attempts: 4,
+                    last: Some(_)
+                }
+            ),
             "{e:?}"
         );
         assert_eq!(b.sleeps_of(DELAY), 4);

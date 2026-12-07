@@ -18,6 +18,9 @@
 //! * An operating-system driver that holds the declared interface refuses the session
 //!   ([`IoError::InterfaceHeld`](crate::IoError::InterfaceHeld)) before any frame. Nothing is ever detached: the device
 //!   trait and [`UsbOperation`] have no such operation.
+//! * The other platform limits (`docs/USB.md`) have errors of their own: a denied access
+//!   ([`IoError::UsbPermissionDenied`](crate::IoError::UsbPermissionDenied)) and an interface without a usable driver
+//!   ([`IoError::UsbDriverMissing`](crate::IoError::UsbDriverMissing)).
 //! * The interface and endpoint table (`usb.layouts`, P51): the opener finds a device by the vendor id and any product
 //!   id of the table, refuses a device of the vendor id whose product id has no row
 //!   ([`IoError::UsbLayoutMismatch`](crate::IoError::UsbLayoutMismatch)), and checks the opened device's descriptor

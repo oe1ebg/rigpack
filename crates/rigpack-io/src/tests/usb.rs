@@ -742,6 +742,67 @@ fn a_claim_failure_that_is_not_held_keeps_its_own_error() {
     assert!(opener.open().is_ok());
 }
 
+// ------------------------------------------------------------------------------------------- platform limits
+
+/// No claim, configuration, reset, control transfer or bulk transfer reached the device.
+fn untouched(fake: &FakeUsb) {
+    assert!(fake.claimed().is_empty() && fake.configured().is_empty());
+    assert!(fake.outs().is_empty() && fake.in_transfers().is_empty());
+    assert!(fake.controls().is_empty());
+    assert_eq!(fake.resets(), 0);
+}
+
+#[test]
+fn a_denied_access_at_open_or_claim_has_its_own_error() {
+    for (operation, at_open) in [("open", true), ("claim interface", false)] {
+        let fake = bus(64);
+        if at_open {
+            fake.deny_open(true);
+        } else {
+            fake.deny_claim(true);
+        }
+        let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+        let e = opener.open().err().unwrap();
+        assert!(
+            matches!(&e, IoError::UsbPermissionDenied { operation: o } if o == operation),
+            "{e:?}"
+        );
+        let text = e.to_string();
+        assert!(
+            text.starts_with(&format!("usb-permission-denied: {operation}:")),
+            "{text}"
+        );
+        assert!(text.contains("device permission rule"), "{text}");
+        untouched(&fake);
+        fake.deny_open(false);
+        fake.deny_claim(false);
+        assert!(opener.open().is_ok());
+    }
+}
+
+#[test]
+fn an_interface_without_a_usable_driver_has_its_own_error() {
+    let fake = bus(64);
+    fake.set_driver_missing(1, true);
+    let mut opener = fake.opener(settings(), Box::new(VirtualClock::default()));
+    let e = opener.open().err().unwrap();
+    assert!(
+        matches!(e, IoError::UsbDriverMissing { interface: 1 }),
+        "{e:?}"
+    );
+    let text = e.to_string();
+    assert!(
+        text.starts_with("usb-driver-missing:") && text.contains("interface 1"),
+        "{text}"
+    );
+    assert!(text.contains("WinUSB"), "{text}");
+    untouched(&fake);
+    fake.set_driver_missing(1, false);
+    let mut t = opener.open().unwrap();
+    t.send(ident()).unwrap();
+    assert_eq!(fake.outs().len(), 1);
+}
+
 // ------------------------------------------------------------------------------- observed endpoint (P36)
 
 fn observing() -> UsbSettings {

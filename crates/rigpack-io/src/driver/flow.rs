@@ -35,7 +35,7 @@ use super::{
     DriverOptions, DryRunPlan, PackFns, PlannedSecretView, RateFound, ReadImage, Report,
     SecretGuardRecord, SessionEnd, SessionPath, StoredPayload, Unchanged, Written,
 };
-use crate::error::DriverError;
+use crate::error::{DriverError, IoError};
 use crate::transport::Control;
 
 /// The session name of an identify.
@@ -155,11 +155,11 @@ pub(super) fn open<'a>(receive: Option<usize>) -> BoxFlow<'a, ()> {
     })
 }
 
-/// One reconnect attempt: did the link open.
-fn attempt<'a>(receive: Option<usize>) -> BoxFlow<'a, bool> {
+/// One reconnect attempt: `None` when the link opened, else the error of the failed open.
+fn attempt<'a>(receive: Option<usize>) -> BoxFlow<'a, Option<IoError>> {
     ask(Step::Open { receive }, |event| match event {
-        Event::Opened => Ok(Ok(true)),
-        Event::Failed(_) => Ok(Ok(false)),
+        Event::Opened => Ok(Ok(None)),
+        Event::Failed(error) => Ok(Ok(Some(error))),
         event => Err(event),
     })
 }
@@ -501,24 +501,30 @@ pub(crate) fn save<'a>(
 }
 
 /// Open the link again: at most `attempts` times, each after `delay` milliseconds. The attempt that opened it (1 for
-/// the first), or `reconnect-exhausted`.
+/// the first), or `reconnect-exhausted` naming the error of the last failed open.
 pub(crate) fn reconnect<'a>(
     attempts: u32,
     delay: Millis,
     receive: Option<usize>,
 ) -> BoxFlow<'a, u32> {
-    retry(1, attempts, delay, receive)
+    retry(1, attempts, delay, receive, None)
 }
 
-fn retry<'a>(n: u32, attempts: u32, delay: Millis, receive: Option<usize>) -> BoxFlow<'a, u32> {
+fn retry<'a>(
+    n: u32,
+    attempts: u32,
+    delay: Millis,
+    receive: Option<usize>,
+    last: Option<IoError>,
+) -> BoxFlow<'a, u32> {
     if n > attempts {
-        return done(Err(DriverError::ReconnectExhausted { attempts }));
+        return done(Err(DriverError::ReconnectExhausted { attempts, last }));
     }
     sleep(delay)
         .then(move |()| attempt(receive))
-        .then(move |opened| match opened {
-            true => done(Ok(n)),
-            false => retry(n + 1, attempts, delay, receive),
+        .then(move |failed| match failed {
+            None => done(Ok(n)),
+            Some(error) => retry(n + 1, attempts, delay, receive, Some(error)),
         })
 }
 
