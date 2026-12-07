@@ -28,7 +28,7 @@ def test_every_file_is_under_conformance_toypacket(files):
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
                                                       'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/', 'toypacket/ble_driver/',
-                                                      'toypacket/live/'))
+                                                      'toypacket/live/', 'toypacket/restore/'))
                          for p in files)
 
 
@@ -1284,6 +1284,58 @@ def test_the_ble_driver_scenarios_are_packet_transcripts_cut_at_the_mtu_and_list
     assert sorted(k for k in fixtures if k.startswith('reconnect'))[2:4] == [
         'reconnect_then_read_back/03-reopen.json', 'reconnect_then_read_back/04-reopen.json']
     assert not any(k.startswith('read/') for k in usb)
+
+
+def restore_scenarios(files):
+    """-> {scenario: [(session, transcript)] in file order} of the packet restore scenarios."""
+    found = {}
+    for name in sorted(files):
+        if name.startswith('toypacket/restore/') and name.endswith('.json'):
+            _, _, scenario, session = name.split('/')
+            doc = json.loads(files[name])
+            assert doc['driver']['scenario'] == scenario
+            assert doc['driver']['input'] in files
+            found.setdefault(scenario, []).append((session[:-len('.json')], doc))
+    return found
+
+
+def test_the_restore_scenarios_hold_their_sessions_in_order(files):
+    found = restore_scenarios(files)
+    assert sorted(found) == ['full', 'live_set_failed', 'other_model', 'restart_timeout', 'stamped',
+                             'undeclared_model', 'write_failed']
+    write = ['backup', 'write', 'read-back']
+    probes = ['restart-probe'] * 3
+    live = ['live-backup', 'live-get', 'live-set', 'live-read-back']
+    for scenario, sessions in (('full', write + probes + live), ('stamped', write + probes + live),
+                               ('restart_timeout', write + ['restart-probe'] * 6),
+                               ('other_model', write + ['restart-probe'] * 2), ('write_failed', write),
+                               ('live_set_failed', write + ['restart-probe'] + live[:3])):
+        assert [name for name, _ in found[scenario]] == ['%02d-%s' % (i, s) for i, s in enumerate(sessions, 1)]
+        assert [doc['driver']['session'] for _, doc in found[scenario]] == sessions
+    assert [name for name, _ in found['undeclared_model']] == ['scenario']
+    assert 'events' not in found['undeclared_model'][0][1]
+
+
+def test_a_failed_restore_probe_open_is_a_disconnect_only(files):
+    full = restore_scenarios(files)['full']
+    probes = [doc['events'] for name, doc in full if name.endswith('restart-probe')]
+    assert probes[0] == probes[1] == [{'disconnect': True}]
+    assert probes[2][0] != {'disconnect': True}
+
+
+def test_the_restore_set_frames_follow_the_declared_item_order(files):
+    full = restore_scenarios(files)['full']
+    sends = [e['send'] for name, doc in full if name.endswith('live-set') for e in doc['events'] if 'send' in e]
+    tone, gain = tp.live_set_request('tone', 5).hex(), tp.live_set_request('gain', 12).hex()
+    assert sends.index(tone) < sends.index(gain)
+    assert full[0][1]['driver']['items'] == [['gain', 12], ['tone', 5]]
+
+
+def test_only_the_stamped_restore_write_session_sends_the_stamp_frame(files):
+    stamp = tp.message(tp.STAMP, tp.NORMAL, tp.OPERATOR_UNIT).hex()
+    sent_in = [name for name, doc in restore_scenarios(files)['stamped']
+               if any(e.get('send') == stamp for e in doc['events'])]
+    assert sent_in == ['02-write']
 
 
 def test_the_live_scenarios_have_one_transcript_per_session(files):

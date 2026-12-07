@@ -1,6 +1,6 @@
 //! The `restore` subcommand (SPEC R13, R10, G3; schema 0.3.17, capability P31): the image write, the wait for the
-//! radio's restart and the live sets, as one run of the driver. A dry run by default; a live restore needs `--live`
-//! and an explicit `--port`. Every rule (the backup file's state marker, the declared order, the three steps, the gate
+//! radio's restart and the live sets, as one run of the driver. A dry run by default; a live restore needs `--live`,
+//! and on a serial radio an explicit `--port` (a packet radio needs none). Every rule (the backup file's state marker, the declared order, the three steps, the gate
 //! of each session) is the driver's; this module parses, refuses what is missing before anything is opened and
 //! prints the result.
 
@@ -9,7 +9,7 @@ use rigpack_io::{DriverOptions, RestoreReport};
 use serde_json::Value;
 
 use crate::backup_dir;
-use crate::radio::{openers, overwrite_ok, pick, RadioEntry, RadioIo, Watch};
+use crate::radio::{openers, overwrite_ok, pick, Link, RadioEntry, RadioIo, Watch};
 use crate::util::{line, read};
 use crate::{Call, FAILED, OK, REFUSED};
 
@@ -64,7 +64,10 @@ fn restore_run(
         );
         return Err(REFUSED);
     }
-    if live && v.one("port").is_none() {
+    // a restore never picks a port: a serial radio needs it named; a packet radio (or a Bluetooth link, refused
+    // below) has none to name
+    let serial = matches!(entry.link(), Ok(Link::Stream(..)));
+    if live && serial && v.one("port").is_none() {
         line(call.err, "refused: a live restore needs an explicit --port");
         return Err(REFUSED);
     }
@@ -225,13 +228,22 @@ fn print_report(call: &mut Call, report: &RestoreReport) {
             );
         }
         RestoreReport::Done(d) => {
+            // the per-item part is empty for a model without live-set options: count the values read before the set
+            let set = match d.live_set.detail.items.len() {
+                0 => {
+                    let old = &restore_json(report, &[])["steps"][2]["result"]["old"];
+                    old.as_array()
+                        .map(Vec::len)
+                        .or_else(|| old.as_object().map(serde_json::Map::len))
+                        .unwrap_or_default()
+                }
+                n => n,
+            };
             line(
                 call.out,
                 &format!(
-                    "restored: write done, restart after {} probes ({} ms), {} items set",
-                    d.restart.probes,
-                    d.restart.waited_ms,
-                    d.live_set.detail.items.len()
+                    "restored: write done, restart after {} probes ({} ms), {set} items set",
+                    d.restart.probes, d.restart.waited_ms
                 ),
             );
             match &d.write {

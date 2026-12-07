@@ -477,3 +477,42 @@ def test_a_second_write_does_not_inherit_the_operator_value_of_the_first(tmp_pat
     with pytest.raises(rk.DriverError) as e:
         fake.write(str(CORPUS / meta["image"]), **base, **feed(pack, "operator_value_missing"))
     assert e.value.code == "operator-value-missing" and e.value.opens == 0
+
+
+# ---- the restore run over packets: the generated scenarios of conformance/toypacket/restore/
+
+PACKET_RESTORE = CORPUS / "toypacket" / "restore"
+PACKET_ITEMS = {"gain": 12, "tone": 5}
+
+
+def packet_sessions(scenario):
+    return [str(p) for p in sorted((PACKET_RESTORE / scenario).glob("[0-9]*.json"))]
+
+
+def test_a_dry_run_packet_restore_needs_no_port_and_opens_nothing():
+    plan, opens, sent = fake.restore(
+        str(PACKET_RESTORE / "inputs" / "radio_edit.tpimg"), radio="toypacket", items=PACKET_ITEMS)
+    assert plan["kind"] == "restore-dry-run"
+    assert [s["step"] for s in plan["steps"]] == ["write", "restart", "live-set"]
+    assert (opens, sent) == (0, [])
+
+
+def test_a_live_packet_restore_on_the_fake_returns_the_done_result(tmp_path):
+    result, opens, sent = fake.restore(
+        str(PACKET_RESTORE / "inputs" / "radio_edit.tpimg"), radio="toypacket", items=PACKET_ITEMS, live=True,
+        backup_dir=str(tmp_path), packet=packet_sessions("full"))
+    assert result["kind"] == "restore"
+    assert result["steps"][1]["probes"] == 3
+    assert opens == len(packet_sessions("full")) and sent
+
+
+@pytest.mark.parametrize("scenario, file, code", [
+    ("restart_timeout", "radio_edit.tpimg", "restore-restart-timeout"),
+    ("undeclared_model", "radio_edit_tp1b.tpimg", "restore-not-declared"),
+])
+def test_a_refused_or_failed_packet_restore_raises_with_the_code(scenario, file, code, tmp_path):
+    with pytest.raises(rk.DriverError) as e:
+        fake.restore(
+            str(PACKET_RESTORE / "inputs" / file), radio="toypacket", items=PACKET_ITEMS, live=True,
+            backup_dir=str(tmp_path), packet=packet_sessions(scenario))
+    assert e.value.code == code
