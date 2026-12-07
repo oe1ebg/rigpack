@@ -1263,3 +1263,74 @@ fn an_applied_settings_edit_of_a_masked_file_leaves_no_stored_seed_in_the_docume
         "{keys:?}"
     );
 }
+
+/// The toypacket protocol without its USB settings: a pack that declares only `ble`.
+fn ble_only_protocol() -> &'static str {
+    use rigpack_proto::GatePack;
+    let mut v: Value =
+        serde_json::from_str(rigpack_pack_toypacket::gate::TpGate::PROTOCOL).unwrap();
+    v.as_object_mut().unwrap().remove("usb");
+    Box::leak(v.to_string().into_boxed_str())
+}
+
+fn toypacket_entry() -> crate::RadioEntry {
+    crate::RadioEntry::of::<rigpack_pack_toypacket::gate::TpGate>(
+        rigpack_pack_toypacket::driver::expected_identity,
+    )
+}
+
+#[test]
+fn the_link_of_a_pack_is_serial_then_usb_then_bluetooth() {
+    use crate::radio::Link;
+    assert!(matches!(toypacket_entry().link(), Ok(Link::Packet(_))));
+    let ble = toypacket_entry().with_protocol(ble_only_protocol());
+    assert!(matches!(ble.link(), Ok(Link::Bluetooth)));
+}
+
+#[test]
+fn a_bluetooth_link_is_refused_before_a_port_lookup_or_an_opener() {
+    let radios: &'static [crate::RadioEntry] = Box::leak(Box::new([
+        toypacket_entry().with_protocol(ble_only_protocol())
+    ]));
+    let product = crate::Product {
+        name: "bleonly",
+        version: "0",
+        about: "A product whose radio has a Bluetooth link only",
+        kit: PRODUCT.kit,
+        extensions: &[],
+        radios,
+    };
+    let dir = std::env::temp_dir().join(format!("rigpack-cli-{}-bleonly", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = |n: &str| dir.join(n).to_str().unwrap().to_owned();
+    std::fs::write(at("in"), [0u8; 4]).unwrap();
+    let (folder, input, out_file) = (at(""), at("in"), at("img"));
+    let runs: [&[&str]; 4] = [
+        &["identify"],
+        &[
+            "read",
+            "--model",
+            "TP1A",
+            "-o",
+            &out_file,
+            "--backup-dir",
+            &folder,
+        ],
+        &["write", &input],
+        &["write", &input, "--live", "--backup-dir", &folder],
+    ];
+    for words in runs {
+        let mut io = dead_io(Ok(vec![]));
+        io.list_ports = Box::new(|| panic!("a Bluetooth link looks up no port"));
+        io.packet = Some(Box::new(|_| panic!("a Bluetooth link makes no opener")));
+        let mut args = vec!["bleonly".to_owned()];
+        args.extend(words.iter().map(|s| (*s).to_owned()));
+        args.extend(["--radio".to_owned(), "toypacket".to_owned()]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::run_with(&product, &args, &mut io, &mut out, &mut err);
+        let err = String::from_utf8(err).unwrap();
+        assert_eq!(code, 2, "{words:?}: {err}");
+        assert!(err.contains("Bluetooth link"), "{words:?}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

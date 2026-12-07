@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RigpackError } from '../../src/errors.js';
+import { takeFrame, takeVendor } from '../../src/radio/frame.js';
+import type { SendFrame, VendorCall } from '../../src/radio/frame.js';
 import { pump } from '../../src/radio/pump.js';
 import type { StepOut } from '../../src/radio/pump.js';
 import { TransportFailure } from '../../src/radio/transport.js';
@@ -94,6 +96,42 @@ describe('the pump answers each step with exactly one event of the matching kind
     const session = new ScriptedSession([{ kind: 'sleep', ms: 1 }, okEnd()]);
     await pump(session, new RecordingTransport(), { link: streamLink, backup: new MemoryTarget() });
     expect(session.events).toEqual([{ kind: 'slept' }]);
+  });
+});
+
+describe('the pump issues a new frame and a new vendor call for every step', () => {
+  const send: StepOut = { kind: 'send', notBefore: 0, path: 'read', bytes: new Uint8Array([9]) };
+  const vendor: StepOut = { kind: 'vendor', direction: 'out', request: 1, value: 1, index: 1, path: 'read', bytes: new Uint8Array(0) };
+
+  it('hands the transport a different object for each step, also for equal bytes and fields', async () => {
+    const t = setup([send, send, vendor, vendor, okEnd()]);
+    const seen: object[] = [];
+    t.transport.send = (frame: SendFrame) => {
+      seen.push(frame);
+      takeFrame(frame);
+      return Promise.resolve();
+    };
+    t.transport.vendor = (call: VendorCall) => {
+      seen.push(call);
+      takeVendor(call);
+      return Promise.resolve(new Uint8Array(0));
+    };
+    await t.run();
+    expect(new Set(seen).size).toBe(4);
+    expect(t.session.events.map((e) => e['kind'])).toEqual(['sent', 'sent', 'applied', 'applied']);
+  });
+
+  it('reports a failed write to the core and does not send that frame again', async () => {
+    const t = setup([send, errorEnd('io')]);
+    const seen: SendFrame[] = [];
+    t.transport.send = (frame: SendFrame) => {
+      seen.push(frame);
+      takeFrame(frame);
+      return Promise.reject(new Error('boom'));
+    };
+    await expect(t.run()).rejects.toMatchObject({ kind: 'driver', code: 'io' });
+    expect(seen).toHaveLength(1);
+    expect(t.session.events).toEqual([expect.objectContaining({ kind: 'failed', reason: 'io', message: 'boom' })]);
   });
 });
 

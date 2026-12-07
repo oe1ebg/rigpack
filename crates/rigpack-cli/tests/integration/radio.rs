@@ -643,6 +643,14 @@ fn a_packet_radio_on_a_build_without_usb_is_refused_before_any_open() {
     assert!(o.err.contains("usb"), "{}", o.err);
     let o = rig.run(&["write", &path(TP_RADIO)]);
     assert_eq!((o.code, rig.opens()), (2, 0), "{}", o.err);
+    // toypacket declares `usb` and `ble`: its link stays USB in identify, read and write
+    let o = rig.run(&["identify", "--radio", "toypacket"]);
+    assert_eq!((o.code, rig.opens()), (2, 0), "{}", o.err);
+    assert!(
+        o.err.contains("USB") && !o.err.contains("Bluetooth"),
+        "{}",
+        o.err
+    );
 }
 
 // --- write ----------------------------------------------------------------------------------------------------

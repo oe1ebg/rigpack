@@ -367,6 +367,18 @@ pub(crate) fn packet_size(protocol: &str) -> Result<usize, DriverError> {
         .map_err(DriverError::Pack)
 }
 
+/// The `ble` settings of a GATT session: only the object the pack's `protocol` declares, never a caller's value.
+pub(crate) fn gatt_settings(protocol: &str) -> Result<rigpack_proto::BleSettings, DriverError> {
+    protocol_of(protocol)
+        .and_then(|p| {
+            p.ble().cloned().ok_or_else(|| ProtoError::Spec {
+                step: "ble".to_string(),
+                message: "a GATT session needs the pack's ble settings".to_string(),
+            })
+        })
+        .map_err(DriverError::Pack)
+}
+
 /// The rates a `Configure` may set: the pack's `transport` rate, its `rate_search` candidates and its `rate_change`
 /// rate, sorted.
 pub(crate) fn declared_rates(protocol: &str) -> Result<Vec<u32>, DriverError> {

@@ -502,7 +502,9 @@ driver end error is thrown as `RigpackError` of kind `driver` with the driver's 
   the core made (a vendor step from a `GatedVendorRequest`, a control step from a `GatedControl`). The pump wraps them in a
   nominal `SendFrame` (a `#private` field, a constructor token that does not leave the module, a `WeakSet` of what the pump
   issued). A transport's `send` accepts only that type: a `Uint8Array`, a forged object or a cast value does not compile and is
-  refused at run time before any byte reaches a port. No exported function or method takes bytes to send, and the module
+  refused at run time before any byte reaches a port. A frame or vendor call that the pump issued is single use, on every JS
+  transport: taking it removes it from the issued set, and a second take is refused before any byte is written (a taken one
+  stays used up also when the write fails or the link is closed). No exported function or method takes bytes to send, and the module
   exports no `live_set`, `search_rate` or session constructor; its one `write` takes the image as the core's input file, never bytes to send.
 - **The fake radios reach JavaScript only in the test module** (`wasm-pkg-test/`, built with the feature `fake-radios`, git-ignored,
   not in the package's files). A frame reaches a fake as the core's own `GatedFrame`, moved inside wasm; the fake refuses bytes
@@ -571,9 +573,16 @@ compile-fail doctests in `crates/rigpack-io/src/ble.rs` prove it. At open the tr
 backend that lacks the declared service or a characteristic or has an MTU below the declared minimum. Unsolicited events
 that a pack declares are set aside on receive; they are never a permission and never change a gate.
 
+The GATT entries of the driver (`identify_gatt`, `read_gatt`, `write_gatt`) keep the one session core, the gate and the
+rule order of the USB packet entries. A GATT write keeps the dry-run default (it opens nothing), the live flag, the
+existing backup folder, the full backup saved before the write, the identity checks (model, image size, firmware), the
+image policy, the gated write, the reconnect through the same opener and the read-back compare. No caller supplies a
+service, a characteristic or any other Bluetooth setting: only the pack's declared `ble` is used.
+
 The Web Bluetooth transport of rigpack-js (ADR 0038) writes only slices of a frame the pump issued: its `send` takes only a
 `SendFrame`, writes its bytes to the declared write characteristic in order, in slices of at most the MTU minus 3 bytes,
-and no other method writes to a characteristic. It refuses at open, before any write, a device that lacks the declared
+and no other method writes to a characteristic. As on every JS transport, a frame is single use (see the JavaScript
+section above). It refuses at open, before any write, a device that lacks the declared
 layout.
 
 The reports and driver errors of identify, read, write and restore list the events of the run (`events`). They are
