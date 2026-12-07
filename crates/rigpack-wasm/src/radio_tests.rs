@@ -339,7 +339,7 @@ fn controls_round_trip() {
 
 #[test]
 fn every_driver_error_has_a_plain_end() {
-    let e = end_error(&DriverError::Io(IoError::Timeout));
+    let e = end_error(&DriverError::Io(IoError::Timeout), &[]);
     assert_eq!(e.value["kind"], "end");
     assert_eq!(e.value["ok"], false);
     assert_eq!(e.value["error"]["code"], "io");
@@ -491,7 +491,7 @@ fn a_failed_end_carries_the_shared_exit_code() {
         DriverError::Io(IoError::Timeout),
         DriverError::Io(IoError::Disconnected),
     ] {
-        let e = end_error(&code_err);
+        let e = end_error(&code_err, &[]);
         let code = e.value["error"]["code"].as_str().unwrap();
         assert_eq!(e.value["exit"], rigpack_io::report::exit_of_code(code));
     }
@@ -624,4 +624,24 @@ fn the_identify_core_is_the_interruptible_one_and_answers_interrupted_like_read_
     assert_eq!(kind(&end.value), "end");
     assert_eq!(end.value["ok"], false);
     assert_eq!(end.value["error"]["code"], "io");
+}
+
+#[test]
+fn a_failed_end_carries_the_events_of_the_run() {
+    let error = DriverError::Io(IoError::Timeout);
+    let none = end_error(&error, &[]);
+    assert_eq!(none.value["error"]["events"], json!([]));
+    let event = rigpack_io::RadioEvent {
+        session: "read".to_string(),
+        id: "noted".to_string(),
+        at_ms: 5,
+        frame: vec![0x01, 0xAB],
+    };
+    let one = end_error(&error, std::slice::from_ref(&event));
+    assert_eq!(
+        one.value["error"]["events"],
+        json!([{"session": "read", "id": "noted", "at_ms": 5, "hex": "01ab"}])
+    );
+    assert_eq!(one.value["error"]["code"], none.value["error"]["code"]);
+    assert_eq!(one.value["exit"], none.value["exit"]);
 }

@@ -19,6 +19,7 @@ use crate::common::{
     cli, conformance, excluded_port, files, plain_port, programming_port, s, scenario, transcripts,
     Dir, Rig, PACKS, PRODUCT,
 };
+use crate::events::ble_rig;
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
@@ -1650,6 +1651,7 @@ fn a_restore_token_runs_the_whole_restore_once_and_is_not_a_write_token() {
         let done = c.ok("radio_restore", json!({"token": token}));
         assert_result(MCP_SCHEMA, Some("radio_restore"), &done, "restore");
         assert_eq!(done["kind"], "restore");
+        assert_eq!(done["events"], json!([]));
         let opened = c.opened();
         assert!(opened > 0);
         let again = c.err("radio_restore", json!({"token": token}));
@@ -2090,4 +2092,58 @@ fn the_second_plan_does_not_inherit_the_values_of_the_first() {
         assert!(t.contains("operator-value-missing"), "{t}");
     });
     assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn identify_read_and_write_return_the_events_over_the_fake_gatt_peer() {
+    let image = s(&conformance("toypacket/proto/radio_edit.tpimg"));
+    for quiet in [false, true] {
+        let d = Dir::new(&format!("mcp-events-{quiet}"));
+
+        let (rig, want) = ble_rig("identify_events", quiet);
+        session(&rig, &[], move |c| {
+            let v = c.ok("radio_identify", json!({"radio": "toypacket"}));
+            assert_result(MCP_SCHEMA, Some("radio_identify"), &v, "identify");
+            assert_eq!(v["events"], json!(want));
+        });
+
+        let (rig, want) = ble_rig("read_events", quiet);
+        let file = d.path("read.img");
+        session(&rig, &[], move |c| {
+            let v = c.ok(
+                "radio_read",
+                json!({"radio": "toypacket", "model": "TP1A", "output": file}),
+            );
+            assert_result(MCP_SCHEMA, Some("radio_read"), &v, "read");
+            assert_eq!(v["events"], json!(want));
+        });
+
+        let (rig, want) = ble_rig("read_events_failed", quiet);
+        let file = d.path("failed.img");
+        session(&rig, &[], move |c| {
+            let text = c.err(
+                "radio_read",
+                json!({"radio": "toypacket", "model": "TP1A", "output": file}),
+            );
+            let lines = text.lines().filter(|l| l.starts_with("event: ")).count();
+            assert_eq!(lines, want.len(), "{text}");
+        });
+
+        let (rig, want) = ble_rig("write_events", quiet);
+        let backups = d.path("backups");
+        std::fs::create_dir(&backups).unwrap();
+        let image = image.clone();
+        session(
+            &rig,
+            &["--allow-write", "--backup-dir", &backups],
+            move |c| {
+                let plan = c.ok("radio_write_plan", json!({"file": image}));
+                assert_result(MCP_SCHEMA, Some("radio_write_plan"), &plan, "plan");
+                assert_eq!(plan["events"], json!([]));
+                let v = c.ok("radio_write", json!({"token": plan["plan_token"]}));
+                assert_result(MCP_SCHEMA, Some("radio_write"), &v, "write");
+                assert_eq!(v["events"], json!(want));
+            },
+        );
+    }
 }

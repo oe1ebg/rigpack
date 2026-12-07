@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/mcp_results.schema.json",
   "title": "The results of the MCP tools",
-  "x-schema-version": "0.1.16",
+  "x-schema-version": "0.1.17",
   "description": "One definition per tool of the MCP server (SPEC R3, R14), and `error_result`. `x-group` is files, lookup, doc, radio-read or radio-write. `x-tier` is read-only, or write for the tools that exist only with --allow-write and --backup-dir. Radio facts are pack-defined strings or open objects.",
   "$defs": {
     "error_result": {
@@ -561,9 +561,13 @@
       "additionalProperties": false,
       "required": [
         "identity",
-        "details"
+        "details",
+        "events"
       ],
       "properties": {
+        "events": {
+          "$ref": "machine_results.schema.json#/$defs/events"
+        },
         "identity": {
           "$ref": "machine_results.schema.json#/$defs/identity"
         },
@@ -719,9 +723,13 @@
         "preserve",
         "secret_views",
         "allow_secret_change",
-        "operator_values"
+        "operator_values",
+        "events"
       ],
       "properties": {
+        "events": {
+          "$ref": "machine_results.schema.json#/$defs/events"
+        },
         "kind": {
           "$ref": "machine_results.schema.json#/$defs/dry_run/properties/kind"
         },
@@ -796,9 +804,13 @@
         "steps",
         "plan_token",
         "token_valid_seconds",
-        "file_sha256"
+        "file_sha256",
+        "events"
       ],
       "properties": {
+        "events": {
+          "$ref": "machine_results.schema.json#/$defs/events"
+        },
         "kind": {
           "const": "restore-dry-run"
         },

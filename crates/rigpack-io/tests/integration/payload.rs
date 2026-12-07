@@ -91,7 +91,7 @@ fn the_stored_payload_equals_the_image_that_was_sent_and_the_plan_names_it() {
     let report = result.unwrap();
     assert!(write_frames > 0 && opened == 3);
     let (doc, _, image) = scenario("payload_stored");
-    let j = report_json(&report);
+    let j = report_json(&report, &[]);
     assert_eq!(j["kind"], "written");
     let s = &j["stored_payload"];
     let payload = fs::read(s["payload"].as_str().unwrap()).unwrap();
@@ -116,8 +116,8 @@ fn the_stored_payload_equals_the_image_that_was_sent_and_the_plan_names_it() {
 #[test]
 fn two_equal_runs_make_the_same_plan_and_the_same_file_names() {
     let (a, b) = (temp("equal-a"), temp("equal-b"));
-    let ra = report_json(&run("payload_stored", &a, true).0.unwrap());
-    let rb = report_json(&run("payload_stored", &b, true).0.unwrap());
+    let ra = report_json(&run("payload_stored", &a, true).0.unwrap(), &[]);
+    let rb = report_json(&run("payload_stored", &b, true).0.unwrap(), &[]);
     assert_eq!(
         ra["stored_payload"]["plan_sha256"],
         rb["stored_payload"]["plan_sha256"]
@@ -130,12 +130,12 @@ fn two_equal_runs_make_the_same_plan_and_the_same_file_names() {
 #[test]
 fn a_second_write_into_the_same_folder_leaves_the_first_files_and_adds_its_own() {
     let dir = temp("second");
-    let first = report_json(&run("payload_stored", &dir, true).0.unwrap());
+    let first = report_json(&run("payload_stored", &dir, true).0.unwrap(), &[]);
     let kept: Vec<(String, Vec<u8>)> = names(&dir)
         .into_iter()
         .map(|n| (n.clone(), fs::read(dir.join(n)).unwrap()))
         .collect();
-    let second = report_json(&run("payload_second", &dir, true).0.unwrap());
+    let second = report_json(&run("payload_second", &dir, true).0.unwrap(), &[]);
     for (n, bytes) in &kept {
         assert_eq!(&fs::read(dir.join(n)).unwrap(), bytes, "{n}");
     }
@@ -150,7 +150,7 @@ fn a_second_write_into_the_same_folder_leaves_the_first_files_and_adds_its_own()
 #[test]
 fn a_planted_different_file_under_either_name_ends_the_run_before_the_write_session() {
     let probe = temp("plant-probe");
-    let done = report_json(&run("payload_stored", &probe, true).0.unwrap());
+    let done = report_json(&run("payload_stored", &probe, true).0.unwrap(), &[]);
     for which in ["payload", "plan"] {
         let dir = temp(&format!("plant-{which}"));
         let name = Path::new(done["stored_payload"][which].as_str().unwrap())

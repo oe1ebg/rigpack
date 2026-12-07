@@ -19,8 +19,11 @@ use rigpack_codec::Kit;
 use rigpack_io::capture::Tap;
 use rigpack_io::capture_import::ImportReport;
 use rigpack_io::device_info::{DeviceInfo, DeviceInfoError, PrivateMask};
-use rigpack_io::report::{error_json, identify_json, read_json, DiagnosticBlob, RecordBytes};
+use rigpack_io::report::{
+    error_json, event_lines, identify_json, read_json, run_error_json, DiagnosticBlob, RecordBytes,
+};
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
+use rigpack_io::RadioEvent;
 use rigpack_io::{
     pack_gate, Clock, Driver, DriverError, DriverOptions, DynPacket, DynStream, EventLog,
     Interrupt, IoError, Kind, ReadImage, Report, RestoreError, RestoreReport, SerialOpener,
@@ -46,6 +49,7 @@ type ReadFn = fn(
     &mut dyn Opener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<ReadImage, DriverError>;
 type ReadPacketsFn = fn(
     DriverOptions,
@@ -54,6 +58,7 @@ type ReadPacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<ReadImage, DriverError>;
 type DiagnosticFn = fn(
     DriverOptions,
@@ -111,11 +116,13 @@ type IdentifyFn = fn(
     &mut dyn Opener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<Identity, DriverError>;
 type IdentifyPacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<Identity, DriverError>;
 type WriteFn = fn(
     DriverOptions,
@@ -124,6 +131,7 @@ type WriteFn = fn(
     &mut dyn Opener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<Report, DriverError>;
 type WritePacketsFn = fn(
     DriverOptions,
@@ -132,6 +140,7 @@ type WritePacketsFn = fn(
     &mut dyn PacketOpener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<Report, DriverError>;
 type RestoreFn = fn(
     DriverOptions,
@@ -140,6 +149,7 @@ type RestoreFn = fn(
     &mut dyn Opener,
     &mut dyn Clock,
     Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<RestoreReport, RestoreError>;
 /// The backup-file hook of a pack: the embedded image and whether the state marker is radio-read.
 type BackupStateFn = fn(&[u8]) -> Option<(Vec<u8>, bool)>;
@@ -156,11 +166,15 @@ fn read_of<P: DriverPack + 'static>(
     op: &mut dyn Opener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<ReadImage, DriverError> {
-    match int {
-        Some(h) => Driver::<P>::new(o).read_with_interruptible(i, m, op, c, h),
-        None => Driver::<P>::new(o).read_with(i, m, op, c),
-    }
+    let d = Driver::<P>::new(o);
+    let result = match int {
+        Some(h) => d.read_with_interruptible(i, m, op, c, h),
+        None => d.read_with(i, m, op, c),
+    };
+    *events = d.take_events();
+    result
 }
 
 fn read_packets_of<P: DriverPack + 'static>(
@@ -170,11 +184,15 @@ fn read_packets_of<P: DriverPack + 'static>(
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<ReadImage, DriverError> {
-    match int {
-        Some(h) => Driver::<P>::new(o).read_packets_with_interruptible(i, m, op, c, h),
-        None => Driver::<P>::new(o).read_packets_with(i, m, op, c),
-    }
+    let d = Driver::<P>::new(o);
+    let result = match int {
+        Some(h) => d.read_packets_with_interruptible(i, m, op, c, h),
+        None => d.read_packets_with(i, m, op, c),
+    };
+    *events = d.take_events();
+    result
 }
 
 fn read_diagnostic_of<P: DriverPack + 'static>(
@@ -239,24 +257,30 @@ fn identify_of<P: DriverPack + 'static>(
     op: &mut dyn Opener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<Identity, DriverError> {
     let d = Driver::<P>::new(DriverOptions::default());
-    match int {
+    let result = match int {
         Some(h) => d.identify_interruptible(op, c, h),
         None => d.identify(op, c),
-    }
+    };
+    *events = d.take_events();
+    result
 }
 
 fn identify_packets_of<P: DriverPack + 'static>(
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<Identity, DriverError> {
     let d = Driver::<P>::new(DriverOptions::default());
-    match int {
+    let result = match int {
         Some(h) => d.identify_packets_interruptible(op, c, h),
         None => d.identify_packets(op, c),
-    }
+    };
+    *events = d.take_events();
+    result
 }
 
 fn write_of<P: DriverPack + 'static>(
@@ -266,12 +290,15 @@ fn write_of<P: DriverPack + 'static>(
     op: &mut dyn Opener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<Report, DriverError> {
     let d = Driver::<P>::new(o).confirm_variant(variant_confirmed);
-    match int {
+    let result = match int {
         Some(h) => d.write_interruptible(image, op, c, h),
         None => d.write(image, op, c),
-    }
+    };
+    *events = d.take_events();
+    result
 }
 
 fn restore_of<P: DriverPack + 'static>(
@@ -281,16 +308,20 @@ fn restore_of<P: DriverPack + 'static>(
     op: &mut dyn Opener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<RestoreReport, RestoreError> {
     let pairs: Vec<(&str, Value)> = items.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    match int {
+    let d = Driver::<P>::new(o);
+    let result = match int {
         // the caller's handle is asked at every step of the run (the interruptible restore entry)
-        Some(h) => Driver::<P>::new(o).restore_interruptible(&file, &pairs, op, c, h),
+        Some(h) => d.restore_interruptible(&file, &pairs, op, c, h),
         None => {
             let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            Driver::<P>::new(o).restore(&file, &pairs, op, c, &mut never)
+            d.restore(&file, &pairs, op, c, &mut never)
         }
-    }
+    };
+    *events = d.take_events();
+    result
 }
 
 fn write_packets_of<P: DriverPack + 'static>(
@@ -300,12 +331,15 @@ fn write_packets_of<P: DriverPack + 'static>(
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
     int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<Report, DriverError> {
     let d = Driver::<P>::new(o).confirm_variant(variant_confirmed);
-    match int {
+    let result = match int {
         Some(h) => d.write_packets_interruptible(image, op, c, h),
         None => d.write_packets(image, op, c),
-    }
+    };
+    *events = d.take_events();
+    result
 }
 
 /// The verdict of the pack gate of `path` for `identity` on `frame`: the admitting entry, or the refusal.
@@ -636,6 +670,20 @@ pub(crate) fn driver_failed(call: &mut Call, e: &DriverError) -> u8 {
         line(call.out, &error_json(e).to_string());
     } else {
         line(call.err, &e.to_string());
+    }
+    exit_of(e)
+}
+
+/// [`driver_failed`] for an identify, read or write run: the JSON carries the `events` collected before the failure,
+/// the text output one line per event after the message.
+pub(crate) fn run_failed(call: &mut Call, e: &DriverError, events: &[RadioEvent]) -> u8 {
+    if call.json {
+        line(call.out, &run_error_json(e, events).to_string());
+    } else {
+        line(call.err, &e.to_string());
+        for l in event_lines(events) {
+            line(call.err, &l);
+        }
     }
     exit_of(e)
 }
@@ -1064,6 +1112,7 @@ pub(crate) enum Opened {
 
 impl Opened {
     /// Read over the transport kind of the radio.
+    #[allow(clippy::too_many_arguments)]
     fn read(
         &mut self,
         entry: &RadioEntry,
@@ -1072,11 +1121,14 @@ impl Opened {
         mode: ReadMode,
         clock: &mut dyn Clock,
         interrupt: Option<&mut dyn Interrupt>,
+        events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<ReadImage, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.read)(options, expected, mode, &mut **o, clock, interrupt),
+            Opened::Stream(o) => {
+                (entry.read)(options, expected, mode, &mut **o, clock, interrupt, events)
+            }
             Opened::Packet(o) => {
-                (entry.read_packets)(options, expected, mode, &mut **o, clock, interrupt)
+                (entry.read_packets)(options, expected, mode, &mut **o, clock, interrupt, events)
             }
         }
     }
@@ -1151,14 +1203,16 @@ impl Opened {
         entry: &RadioEntry,
         clock: &mut dyn Clock,
         interrupt: Option<&mut dyn Interrupt>,
+        events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<Identity, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.identify)(&mut **o, clock, interrupt),
-            Opened::Packet(o) => (entry.identify_packets)(&mut **o, clock, interrupt),
+            Opened::Stream(o) => (entry.identify)(&mut **o, clock, interrupt, events),
+            Opened::Packet(o) => (entry.identify_packets)(&mut **o, clock, interrupt, events),
         }
     }
 
     /// Write (or plan) over the transport kind of the radio.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn restore(
         &mut self,
         entry: &RadioEntry,
@@ -1167,9 +1221,12 @@ impl Opened {
         items: Vec<(String, Value)>,
         clock: &mut dyn Clock,
         interrupt: Option<&mut dyn Interrupt>,
+        events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<RestoreReport, RestoreError> {
         match self {
-            Opened::Stream(o) => (entry.restore)(options, file, items, &mut **o, clock, interrupt),
+            Opened::Stream(o) => {
+                (entry.restore)(options, file, items, &mut **o, clock, interrupt, events)
+            }
             Opened::Packet(_) => Err(RestoreError {
                 step: None,
                 error: DriverError::RestoreNotDeclared(
@@ -1179,6 +1236,7 @@ impl Opened {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn write(
         &mut self,
         entry: &RadioEntry,
@@ -1187,6 +1245,7 @@ impl Opened {
         image: Vec<u8>,
         clock: &mut dyn Clock,
         interrupt: Option<&mut dyn Interrupt>,
+        events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<Report, DriverError> {
         match self {
             Opened::Stream(o) => (entry.write)(
@@ -1196,6 +1255,7 @@ impl Opened {
                 &mut **o,
                 clock,
                 interrupt,
+                events,
             ),
             Opened::Packet(o) => (entry.write_packets)(
                 options,
@@ -1204,6 +1264,7 @@ impl Opened {
                 &mut **o,
                 clock,
                 interrupt,
+                events,
             ),
         }
     }
@@ -1278,20 +1339,22 @@ fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Res
     let port = resolve_port(call, io, entry, FAILED)?;
     let watch = Watch::new(io, v.one("capture"), None).wire_log(call, v.one("wire-log"))?;
     let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
+    let mut events = Vec::new();
     let result = opened.identify(
         entry,
         &mut *io.clock,
         io.interrupt
             .as_mut()
             .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+        &mut events,
     );
     let saved = watch.finish(call.err);
     let identity = match result {
         Ok(i) => i,
-        Err(e) => return Ok(driver_failed(call, &e)),
+        Err(e) => return Ok(run_failed(call, &e, &events)),
     };
     if call.json {
-        line(call.out, &identify_json(&identity).to_string());
+        line(call.out, &identify_json(&identity, &events).to_string());
     } else {
         let firmware = match identity.firmware.as_str() {
             "" => "unknown".to_string(),
@@ -1308,6 +1371,9 @@ fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Res
                 entry.id, identity.model
             ),
         );
+        for l in event_lines(&events) {
+            line(call.out, &l);
+        }
     }
     Ok(if saved { OK } else { FAILED })
 }
@@ -1393,6 +1459,7 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
             &radio_started_notice(&entry.radio_started_hints()),
         );
     }
+    let mut events = Vec::new();
     let result = opened.read(
         entry,
         options,
@@ -1402,18 +1469,19 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         io.interrupt
             .as_mut()
             .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+        &mut events,
     );
     let saved = watch.finish(call.err);
     let image = match result {
         Ok(i) => i,
-        Err(e) => return Ok(driver_failed(call, &e)),
+        Err(e) => return Ok(run_failed(call, &e, &events)),
     };
     if let Err(e) = std::fs::write(out_path, &image.image) {
         line(call.err, &format!("{out_path}: {e}"));
         return Ok(FAILED);
     }
     if call.json {
-        line(call.out, &read_json(&image).to_string());
+        line(call.out, &read_json(&image, &events).to_string());
     } else {
         line(
             call.out,
@@ -1425,6 +1493,9 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
                 image.backup.display()
             ),
         );
+        for l in event_lines(&events) {
+            line(call.out, &l);
+        }
     }
     Ok(if saved { OK } else { FAILED })
 }

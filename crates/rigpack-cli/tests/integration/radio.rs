@@ -1966,6 +1966,7 @@ fn a_live_restore_on_the_fake_succeeds_and_returns_the_three_step_result() {
     let j = one_json(&o);
     machine_schema("restore_report", &j);
     assert_eq!(j["kind"], "restore");
+    assert_eq!(j["events"], serde_json::json!([]));
     assert_eq!(step_names(&j), ["write", "restart", "live-set"]);
     assert_eq!(j["steps"][1]["probes"], 3);
     let sent: Vec<String> = rig

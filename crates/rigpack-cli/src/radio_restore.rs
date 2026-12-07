@@ -4,7 +4,7 @@
 //! of each session) is the driver's; this module parses, refuses what is missing before anything is opened and
 //! prints the result.
 
-use rigpack_io::report::{restore_error_json, restore_json};
+use rigpack_io::report::{event_lines, restore_error_json, restore_json};
 use rigpack_io::{DriverOptions, RestoreReport};
 use serde_json::Value;
 
@@ -116,6 +116,7 @@ fn restore_run(
         sources: Some(sources),
         ..DriverOptions::default()
     };
+    let mut events = Vec::new();
     let result = opened.restore(
         entry,
         options,
@@ -125,26 +126,33 @@ fn restore_run(
         io.interrupt
             .as_mut()
             .map(|b| &mut **b as &mut dyn rigpack_io::Interrupt),
+        &mut events,
     );
     let saved = watch.finish(call.err);
     let report = match result {
         Ok(r) => r,
         Err(e) => {
             if call.json {
-                line(call.out, &restore_error_json(&e).to_string());
+                line(call.out, &restore_error_json(&e, &events).to_string());
             } else {
                 match e.step {
                     Some(step) => line(call.err, &format!("step {}: {e}", step.name())),
                     None => line(call.err, &e.to_string()),
+                }
+                for l in event_lines(&events) {
+                    line(call.err, &l);
                 }
             }
             return Ok(crate::radio::exit_of(&e.error));
         }
     };
     if call.json {
-        line(call.out, &restore_json(&report).to_string());
+        line(call.out, &restore_json(&report, &events).to_string());
     } else {
         print_report(call, &report);
+        for l in event_lines(&events) {
+            line(call.out, &l);
+        }
     }
     Ok(if saved { OK } else { FAILED })
 }

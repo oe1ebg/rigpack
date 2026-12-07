@@ -2500,9 +2500,67 @@ def ble_fixtures():
     return out
 
 
+# The identify, read and write runs with the two events between messages (the report member `events`, results schema
+# 0.1.20): conformance/toypacket/ble/<scenario>/<NN>-<session>-gatt.json and -stream.json, one pair per session. The
+# `driver.events` of a file lists what arrives in that session, with the arrival time on that link's clock.
+def ble_run_scenarios():
+    """-> [(scenario, text, run, expect, [(session, path, recorded, {received index: [(event id, level)]}, ends)])]."""
+    normal, edited = radio_images()[:2]
+    two = {1: [('link_alert', 5)], 2: [('level_note', 40)]}
+    return [
+        ('identify_events', 'An identity read with two events.', 'identify', 'ok',
+         [('identify', 'read', d_identify(normal).events, two, None)]),
+        ('read_events', 'A plan read of radio_normal with two events.', 'read', 'ok',
+         [('read', 'read', d_read(normal).events, two, None)]),
+        ('read_events_failed', 'A plan read in which an event arrives and then the radio is gone.', 'read',
+         'machine-failed',
+         [('read', 'read', d_read(normal).events[:3], {}, ('link_alert', 9))]),
+        ('write_events', 'A live write of radio_edit with an event in the backup and one in the read-back.', 'write',
+         'ok',
+         [('backup', 'read', d_read(normal).events, {1: [('link_alert', 11)]}, None),
+          ('write', 'write', d_write(normal, edited).events, {}, None),
+          ('read-back', 'read', d_read(edited).events, {2: [('level_note', 60)]}, None)]),
+    ]
+
+
+def ble_run_fixtures():
+    out = {}
+    for name, text, run, expect, sessions in ble_run_scenarios():
+        for i, (session, path, recorded, events, ends) in enumerate(sessions, 1):
+            messages = ble_messages(recorded, events)
+            if ends:
+                messages.append(('event', event_frame(*ends)))
+            for link, kind, evs in (('gatt', 'packet', ble_gatt_events(messages)),
+                                    ('rfcomm', 'stream', ble_stream_events(messages))):
+                arrived, now = [], 0
+                for what, frame in messages:
+                    if what == 'send':
+                        continue
+                    parts = (len(frame) + BLE_MTU - 4) // (BLE_MTU - 3) if link == 'gatt' else 1
+                    now += 5 * parts
+                    if what == 'event':
+                        ident = next(k for k, v in BLE_EVENTS.items() if v == int.from_bytes(frame[3:5], 'big'))
+                        arrived.append({'session': session, 'id': ident, 'at_ms': now, 'hex': frame.hex()})
+                if ends:
+                    evs = evs + [{'disconnect': True}]
+                file = '%s/%02d-%s-%s.json' % (name, i, session, 'gatt' if link == 'gatt' else 'stream')
+                out[file] = {
+                    'schema_version': SCHEMA_VERSION, 'kind': kind,
+                    'description': '%s Session %d: %s, %s.' % (
+                        text, i, session,
+                        'one value or notification per event (the MTU is %d)' % BLE_MTU if link == 'gatt'
+                        else 'RFCOMM: the same messages as a byte stream'),
+                    'events': evs,
+                    'driver': {'scenario': name, 'session': session, 'path': path, 'run': run, 'expect': expect,
+                               'link': link, 'mtu': BLE_MTU,
+                               'image': 'toypacket/proto/radio_edit.tpimg' if run == 'write' else None,
+                               'events': arrived}}
+    return out
+
+
 def ble_files():
     return {'toypacket/ble/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
-            for k, v in ble_fixtures().items()}
+            for k, v in {**ble_fixtures(), **ble_run_fixtures()}.items()}
 
 
 # ---- the file-management session (schema 0.3.23, P42): conformance/toypacket/files/<scenario>/01-files.json
