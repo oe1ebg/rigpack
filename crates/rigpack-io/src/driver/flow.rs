@@ -1181,9 +1181,37 @@ pub(crate) fn live_get<'a>(
     identity: Identity,
     keys: Vec<String>,
 ) -> BoxFlow<'a, LiveValues> {
+    live_get_on(pack, identity, keys, false)
+}
+
+/// [`live_get`] over packet transports: after the keys, a pack without USB settings is `pack`, before anything is
+/// opened. The receive size itself is the packet lines' ([`super::session::SizedPacketLines`]).
+pub(crate) fn live_get_packets<'a>(
+    pack: PackFns,
+    identity: Identity,
+    keys: Vec<String>,
+) -> BoxFlow<'a, LiveValues> {
+    live_get_on(pack, identity, keys, true)
+}
+
+/// The receive-size rule of a live entry: over packets (`packets`), the pack's USB settings must declare one.
+fn live_receive(pack: &PackFns, packets: bool) -> Result<(), DriverError> {
+    match packets {
+        true => packet_size(pack.protocol).map(drop),
+        false => Ok(()),
+    }
+}
+
+fn live_get_on<'a>(
+    pack: PackFns,
+    identity: Identity,
+    keys: Vec<String>,
+    packets: bool,
+) -> BoxFlow<'a, LiveValues> {
     let checked = check_id(pack.id)
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
-        .and_then(|()| check_keys(keys.iter().map(String::as_str)));
+        .and_then(|()| check_keys(keys.iter().map(String::as_str)))
+        .and_then(|()| live_receive(&pack, packets));
     and(checked, move |()| {
         get_session(pack, identity.clone(), keys, "live-get")
             .then(move |values| done(Ok(LiveValues { identity, values })))
@@ -1214,6 +1242,28 @@ pub(crate) fn live_set<'a>(
     identity: Identity,
     pairs: Vec<(String, Value)>,
 ) -> BoxFlow<'a, LiveOutcome> {
+    live_set_on(pack, options, identity, pairs, false)
+}
+
+/// [`live_set`] over packet transports: with the machine factories, a pack without USB settings is `pack`, in a dry
+/// run too and before anything is opened. The receive size itself is the packet lines'
+/// ([`super::session::SizedPacketLines`]).
+pub(crate) fn live_set_packets<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+    pairs: Vec<(String, Value)>,
+) -> BoxFlow<'a, LiveOutcome> {
+    live_set_on(pack, options, identity, pairs, true)
+}
+
+fn live_set_on<'a>(
+    pack: PackFns,
+    options: DriverOptions,
+    identity: Identity,
+    pairs: Vec<(String, Value)>,
+    packets: bool,
+) -> BoxFlow<'a, LiveOutcome> {
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
     let declared = (pack.live_set_options)(&identity);
     let checked = check_id(pack.id)
@@ -1226,7 +1276,8 @@ pub(crate) fn live_set<'a>(
             (pack.live_set)(&identity, &pair_refs(&pairs))
                 .and_then(|_| (pack.live_get)(&identity, &key_refs(&keys)))
                 .map_err(DriverError::Pack)
-        });
+        })
+        .and_then(|_| live_receive(&pack, packets));
     and(checked, move |_| match options.live {
         false => usable_dir(options.backup_dir.clone()).then(move |dir| {
             let sessions = live_sessions(pack.protocol, &declared, &keys);

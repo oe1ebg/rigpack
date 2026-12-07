@@ -23,6 +23,10 @@
 //!   regions of [`diagnostic_blob`], and `leave` closes it. [`FakeRadio::with_diagnostic_size`] makes the radio report
 //!   another size for a region. A record is a table entry of the image, read by `read entry`.
 //!
+//! * Live items (made up, ADR 0017): `live get` and `live set` answer from the radio's own live state while it is in
+//!   programming mode. [`FakeRadio::refusing_live_item`] refuses a set, [`FakeRadio::dropping_at_live_set`] loses the
+//!   link at the first set and [`FakeRadio::ignoring_live_item`] acknowledges a set and keeps the old value.
+//!
 //! Error injection: no answer, a short answer, a wrong checksum, a refusal or a disconnect, at the packet with a
 //! given index. The fake holds no clock and does no I/O.
 
@@ -30,8 +34,9 @@ use std::collections::VecDeque;
 
 use crate::image::read_layout;
 use crate::proto::{
-    answer, checksum, cmd, fixed_answer, message, mode, request_framing, CLASS_MAINTENANCE,
-    CLASS_NORMAL, PASSWORD, SELECTOR, STATUS_NAK, STATUS_OK, STATUS_PASSWORD, SYNC,
+    answer, checksum, cmd, decode_live, fixed_answer, message, mode, protocol, request_framing,
+    CLASS_MAINTENANCE, CLASS_NORMAL, LIVE_MAXIMA, PASSWORD, SELECTOR, STATUS_NAK, STATUS_OK,
+    STATUS_PASSWORD, SYNC,
 };
 use crate::seal::decompress;
 use crate::tp_spec;
@@ -133,7 +138,18 @@ pub struct FakeRadio {
     file_short: bool,
     /// Whether the radio answers an enter with a request for a password (made up) instead of an accepted answer.
     asks_password: bool,
+    /// The live items: key and current value, in the order of [`LIVE_MAXIMA`].
+    live: Vec<(&'static str, u64)>,
+    /// The live item whose set is refused.
+    live_refused: Option<&'static str>,
+    /// The live item whose set is acknowledged and not applied.
+    live_ignored: Option<&'static str>,
+    /// Whether the link drops at a live set.
+    live_drop: bool,
 }
+
+/// The made-up values the live items start with, in the order of [`LIVE_MAXIMA`].
+pub const LIVE_DEFAULTS: [u64; 2] = [7, 2];
 
 /// The made-up files of the fake radio: name and size (schema 0.3.23, P42).
 pub const FILES: [(&str, usize); 3] = [("alpha.dat", 100), ("beta.dat", 64), ("gamma.dat", 0)];
@@ -214,6 +230,14 @@ impl FakeRadio {
             file_select: None,
             file_short: false,
             asks_password: false,
+            live: LIVE_MAXIMA
+                .iter()
+                .zip(LIVE_DEFAULTS)
+                .map(|((key, _), value)| (*key, value))
+                .collect(),
+            live_refused: None,
+            live_ignored: None,
+            live_drop: false,
         }
     }
 
@@ -326,6 +350,71 @@ impl FakeRadio {
         self
     }
 
+    /// The same radio refusing every set of the live item `key` with [`STATUS_NAK`].
+    pub fn refusing_live_item(mut self, key: &'static str) -> FakeRadio {
+        self.live_refused = Some(key);
+        self
+    }
+
+    /// The same radio acknowledging a set of the live item `key` and keeping the old value.
+    pub fn ignoring_live_item(mut self, key: &'static str) -> FakeRadio {
+        self.live_ignored = Some(key);
+        self
+    }
+
+    /// The same radio losing the link when it gets a live set.
+    pub fn dropping_at_live_set(mut self) -> FakeRadio {
+        self.live_drop = true;
+        self
+    }
+
+    /// The current value of the live item `key`.
+    pub fn live_value(&self, key: &str) -> Option<u64> {
+        self.live.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+
+    /// The same radio with another value of the live item `key`.
+    pub fn with_live_value(mut self, key: &str, value: u64) -> FakeRadio {
+        self.set_live(key, value);
+        self
+    }
+
+    fn set_live(&mut self, key: &str, value: u64) {
+        if let Some(item) = self.live.iter_mut().find(|(k, _)| *k == key) {
+            item.1 = value;
+        }
+    }
+
+    /// The answer body of a live get with the command `text`.
+    fn live_read(&self, text: &str) -> Option<Vec<u8>> {
+        self.live.iter().find_map(|(key, value)| {
+            let item = protocol().item(key)?;
+            (item.get == text).then(|| format!("{}{value}", item.answer_prefix).into_bytes())
+        })
+    }
+
+    /// Apply a live set with the command `text` and return the answer body; `None` refuses it.
+    fn live_write(&mut self, text: &str) -> Option<Vec<u8>> {
+        let (key, value, set_answer) = self.live.iter().find_map(|(key, _)| {
+            let item = protocol().item(key)?;
+            let (head, tail) = item.set.split_once("{value}")?;
+            let digits = text.strip_prefix(head)?.strip_suffix(tail)?;
+            let value = decode_live(key, digits.as_bytes())?.as_u64()?;
+            Some((*key, value, item.set_answer.clone()))
+        })?;
+        if self.live_refused == Some(key) {
+            return None;
+        }
+        if self.live_ignored != Some(key) {
+            self.set_live(key, value);
+        }
+        Some(if set_answer == "echo" {
+            text.as_bytes().to_vec()
+        } else {
+            set_answer.into_bytes()
+        })
+    }
+
     /// The same radio with an injected error.
     pub fn with_fault(mut self, fault: Fault) -> FakeRadio {
         self.fault = fault;
@@ -356,6 +445,9 @@ impl FakeRadio {
     pub fn handle(&mut self, packet: &[u8]) -> Reply {
         let index = self.packets;
         self.packets += 1;
+        if self.live_drop && packet.get(3..5) == Some(&cmd::LIVE_SET.to_be_bytes()) {
+            return Reply::Gone;
+        }
         let (command, answered) = match self.respond(packet) {
             Some(r) => r,
             None => return Reply::Silence,
@@ -615,6 +707,21 @@ impl FakeRadio {
                 }
                 self.entered = false;
                 ok(&[])
+            }
+            cmd::LIVE_GET | cmd::LIVE_SET
+                if self.entered && p.len() >= 8 && p.len() == 8 + word(&p[6..8]) =>
+            {
+                let body = std::str::from_utf8(&p[8..]).ok().and_then(|text| {
+                    if command == cmd::LIVE_GET {
+                        self.live_read(text)
+                    } else {
+                        self.live_write(text)
+                    }
+                });
+                match body {
+                    Some(body) => ok(&body),
+                    None => Self::nak(command),
+                }
             }
             cmd::CLOCK if p.len() == 8 && word(&p[4..6]) < 1440 => {
                 self.clock = Some(word(&p[4..6]) as u16);

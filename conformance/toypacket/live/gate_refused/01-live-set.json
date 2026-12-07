@@ -1,0 +1,22 @@
+{
+ "description": "The pre-flight gate refuses a set frame: no line is opened. Session 1: live-set.",
+ "driver": {
+  "expect": "gate-refused",
+  "image": "toypacket/proto/radio_normal.tpimg",
+  "pairs": [
+   [
+    "tone",
+    5
+   ],
+   [
+    "gain",
+    12
+   ]
+  ],
+  "path": "write",
+  "scenario": "gate_refused",
+  "session": "live-set"
+ },
+ "events": [],
+ "schema_version": "0.1.0"
+}

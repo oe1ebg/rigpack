@@ -3071,3 +3071,133 @@ mod stamped_write {
         };
     }
 }
+
+// ------------------------------------------------------------------------------------------------ live items
+
+fn live_pairs() -> Vec<(&'static str, Value)> {
+    vec![("tone", json!(5)), ("gain", json!(12))]
+}
+
+fn values(pairs: &[(&str, Value)]) -> Action {
+    Action::Done(Outcome::Values(
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect(),
+    ))
+}
+
+#[test]
+fn a_live_set_and_a_live_get_run_in_programming_mode() {
+    let mut r = radio(base());
+    let mut set = proto::live_set(&live_pairs()).unwrap();
+    let out = run_write(&mut set, &mut r, &base());
+    assert_eq!(out.end, Some(Action::Done(Outcome::Completed)));
+    assert!(!r.entered());
+    // enter, ident, one frame per item, leave
+    assert_eq!(r.packets(), 5);
+    let mut get = proto::live_get(&["tone", "gain"]).unwrap();
+    assert_eq!(run(&mut get, &mut r).end, Some(values(&live_pairs())));
+    assert!(!r.entered());
+}
+
+#[test]
+fn the_live_factories_refuse_unknown_keys_bad_values_and_other_models() {
+    for bad in [json!(16), json!(-1), json!("5"), json!(1.5)] {
+        assert!(proto::live_set(&[("gain", bad)]).is_err());
+    }
+    assert!(proto::live_set(&[("tone", json!(10))]).is_err());
+    assert!(proto::live_set(&[("volume", json!(1))]).is_err());
+    assert!(proto::live_get(&["volume"]).is_err());
+    let mut other = tp1a();
+    other.model = "TP1B".to_string();
+    assert!(TpGate::live_get_machine(&other, &["gain"]).is_err());
+    assert!(TpGate::live_set_machine(&other, &[("gain", json!(1))]).is_err());
+    assert!(TpGate::live_get_machine(&tp1a(), &["gain"]).is_ok());
+    assert!(TpGate::live_set_machine(&tp1a(), &[("gain", json!(1))]).is_ok());
+    assert!(TpGate::live_set_options(&tp1a()).is_empty());
+}
+
+#[test]
+fn live_get_frames_are_read_path_frames_and_live_set_frames_only_write_path_frames() {
+    for (key, value) in [("gain", 0), ("gain", 15), ("tone", 9)] {
+        let item = proto::protocol().item(key).unwrap();
+        let get = message(
+            cmd::LIVE_GET,
+            mode::NORMAL,
+            0,
+            item.get.len() as u16,
+            item.get.as_bytes(),
+        );
+        let text = item.set.replace("{value}", &value.to_string());
+        let set = message(
+            cmd::LIVE_SET,
+            mode::NORMAL,
+            0,
+            text.len() as u16,
+            text.as_bytes(),
+        );
+        assert!(gate(GatePath::Read).check(&get).is_ok());
+        assert!(gate(GatePath::Write).check(&get).is_ok());
+        assert!(gate(GatePath::Read).check(&set).is_err());
+        assert!(gate(GatePath::Write).check(&set).is_ok());
+    }
+}
+
+#[test]
+fn a_live_set_on_the_read_path_is_refused_by_the_gate() {
+    let mut r = radio(base());
+    let mut set = proto::live_set(&live_pairs()).unwrap();
+    let out = run(&mut set, &mut r);
+    assert_eq!(out.code, Some("gate-refused"));
+    assert_eq!(r.live_value("tone"), Some(2));
+}
+
+#[test]
+fn a_maintenance_identity_is_refused_by_the_live_machines() {
+    let mut r = FakeRadio::new(base(), Who::Maintenance);
+    let mut get = proto::live_get(&["gain"]).unwrap();
+    let out = run(&mut get, &mut r);
+    assert_eq!(
+        out.end,
+        Some(failed(Reason::UnexpectedAnswer, "ident", None))
+    );
+}
+
+#[test]
+fn a_refused_live_set_fails_the_machine_at_its_item() {
+    let mut r = radio(base()).refusing_live_item("gain");
+    let mut set = proto::live_set(&live_pairs()).unwrap();
+    let out = run_write(&mut set, &mut r, &base());
+    assert_eq!(
+        out.end,
+        Some(Action::Failed(Failure {
+            reason: Reason::Nak,
+            step: "live_set".to_string(),
+            address: None,
+            key: Some("gain".to_string()),
+        }))
+    );
+    assert_eq!(r.live_value("tone"), Some(5));
+    assert_eq!(r.live_value("gain"), Some(7));
+}
+
+#[test]
+fn a_dropped_link_at_a_live_set_ends_the_write() {
+    let mut r = radio(base()).dropping_at_live_set();
+    let mut set = proto::live_set(&live_pairs()).unwrap();
+    let out = run_write(&mut set, &mut r, &base());
+    assert_eq!(out.code, Some("write-disconnected"));
+    assert_eq!(r.live_value("tone"), Some(2));
+}
+
+#[test]
+fn an_ignored_live_set_is_acknowledged_and_keeps_the_old_value() {
+    let mut r = radio(base()).ignoring_live_item("gain");
+    let mut set = proto::live_set(&live_pairs()).unwrap();
+    let out = run_write(&mut set, &mut r, &base());
+    assert_eq!(out.end, Some(Action::Done(Outcome::Completed)));
+    let mut get = proto::live_get(&["tone", "gain"]).unwrap();
+    let want = [("tone", json!(5)), ("gain", json!(7))];
+    assert_eq!(run(&mut get, &mut r).end, Some(values(&want)));
+}

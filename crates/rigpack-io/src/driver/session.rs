@@ -182,6 +182,24 @@ impl Lines for PacketLines<'_> {
     }
 }
 
+/// The links of a packet opener for a flow whose sessions do not carry the receive size (the live get and live set):
+/// each link receives at most `receive`, the `in_buffer_size` of the pack's USB settings, unless the core names its
+/// own size. The flow refuses a pack without USB settings (`pack`) before any line opens.
+pub(crate) struct SizedPacketLines<'a> {
+    pub(crate) opener: &'a mut dyn PacketOpener,
+    pub(crate) receive: usize,
+}
+
+impl Lines for SizedPacketLines<'_> {
+    fn open(&mut self, receive: Option<usize>) -> Result<Box<dyn SessionLink>> {
+        Packets {
+            opener: &mut *self.opener,
+            max_len: receive.unwrap_or(self.receive),
+        }
+        .open_link()
+    }
+}
+
 /// The caller's link of [`run_session`], as a link the pump holds.
 struct Lent<'a>(&'a mut dyn SessionLink);
 
