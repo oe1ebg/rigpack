@@ -3,11 +3,16 @@
 // session core (which the gate created). The classes have a `#private` field, so no `Uint8Array`, no forged object and no
 // object of another class is assignable to them; the constructors need a token that does not leave this module, and
 // every value the pump issued is tracked, so a cast value is refused at run time too, before any byte reaches a port.
+// A value is single use, as a `GatedFrame` that moves on the Rust side: a take removes it from the issued set, so a second
+// take is refused before any byte is written, on every transport, also when the first write failed.
 //
 // This module is internal: the package index exports the two types and nothing that makes or opens one.
 
 const token: unique symbol = Symbol('issued by the pump');
-const issued = new WeakSet<object>();
+const frames = new WeakSet<SendFrame>();
+const calls = new WeakSet<VendorCall>();
+// what was taken, only to name the refusal of a second take
+const taken = new WeakSet<object>();
 
 /** The bytes of one send step of the session core. Only the pump makes one. */
 export class SendFrame {
@@ -54,25 +59,33 @@ export interface VendorRequestData {
 /** @internal The pump issues the frame of a send step. */
 export function issueFrame(bytes: Uint8Array): SendFrame {
   const frame = new SendFrame(token, bytes);
-  issued.add(frame);
+  frames.add(frame);
   return frame;
 }
 
 /** @internal The pump issues the call of a vendor step. */
 export function issueVendor(request: VendorRequestData): VendorCall {
   const call = new VendorCall(token, request);
-  issued.add(call);
+  calls.add(call);
   return call;
 }
 
-/** @internal The bytes of a frame the pump issued; anything else is refused before any byte is written. */
+/** @internal The bytes of a frame the pump issued, once; anything else is refused before any byte is written. */
 export function takeFrame(frame: SendFrame): Uint8Array {
-  if (!issued.has(frame)) throw new TypeError('refused: not a frame of the pump');
+  if (!frames.delete(frame)) {
+    throw new TypeError(taken.has(frame) ? 'refused: the frame was already taken' : 'refused: not a frame of the pump');
+  }
+  taken.add(frame);
   return SendFrame.bytesOf(frame);
 }
 
-/** @internal The request of a vendor call the pump issued; anything else is refused. */
+/** @internal The request of a vendor call the pump issued, once; anything else is refused. */
 export function takeVendor(call: VendorCall): VendorRequestData {
-  if (!issued.has(call)) throw new TypeError('refused: not a vendor call of the pump');
+  if (!calls.delete(call)) {
+    throw new TypeError(
+      taken.has(call) ? 'refused: the vendor call was already taken' : 'refused: not a vendor call of the pump',
+    );
+  }
+  taken.add(call);
   return VendorCall.requestOf(call);
 }

@@ -94,7 +94,9 @@ Transports: `nodeSerial(path, options?)` (Node; the optional peer dependency `se
 not install), `webSerial(port)`, `webUsb(device)` and `webBluetooth(device, options?)` (browsers), with `requestPort()`,
 `requestUsbDevice(radio)` and `requestBluetoothDevice(radio)`. A transport
 of the wrong kind for the radio, an unknown radio and an unknown model are `request` errors before anything is opened. A
-transport sends only a `SendFrame` that the pump took from a send step of the core: no `Uint8Array` is accepted.
+transport sends only a `SendFrame` that the pump took from a send step of the core: no `Uint8Array` is accepted. A
+`SendFrame` or `VendorCall` can be taken only once: a second send or vendor call with the same object is refused with a
+`TypeError` before any byte is written, on every transport, also when the first attempt failed.
 
 Bluetooth (ADR 0038): a radio whose packet link has `ble` is also reached over Web Bluetooth. `requestBluetoothDevice(radio)`
 opens the browser's chooser for the declared service. It needs a user gesture: call it first in the handler, before any

@@ -44,9 +44,6 @@ export interface WebBluetoothOptions {
   mtu?: number;
 }
 
-// a frame goes to a characteristic once
-const written = new WeakSet<SendFrame>();
-
 function gone(e: unknown): boolean {
   return (e as { name?: unknown } | null)?.name === 'NetworkError' || /disconnect|not connected/i.test(messageOf(e));
 }
@@ -162,9 +159,7 @@ class WebBluetoothTransport implements Transport {
 
   async send(frame: SendFrame): Promise<void> {
     const bytes = takeFrame(frame);
-    if (written.has(frame)) throw new TypeError('refused: not a frame of the pump (it was sent already)');
     this.#live('write');
-    written.add(frame);
     try {
       for (let at = 0; at < bytes.length; at += this.#slice) {
         const { ble, write } = this.#live('write');
