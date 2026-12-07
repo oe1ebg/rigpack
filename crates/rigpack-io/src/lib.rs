@@ -15,6 +15,8 @@
 //!   flushes one block per event (P50).
 //! * [`usb`] (feature `usb`, off by default): the USB packet transport, its opener and the adapter trait.
 //! * [`backup_dir`]: the default backup folder rules of ADR 0022, pure and usable from wasm.
+//! * [`ble`]: a GATT link as a packet transport ([`GattTransport`], ADR 0037), and the opener of such links
+//!   ([`GattOpener`]).
 //! * [`hex`]: the hex encoding of both.
 //! * [`explain`]: the gate verdicts of `command_describe`, read only, under the empty session (ADR 0031).
 //! * [`report`]: the JSON forms of the driver's results (`spec/schema/machine_results.schema.json`).
@@ -58,8 +60,8 @@ pub mod usb;
 pub mod wire_log;
 
 pub use ble::{
-    declared_layout, GattBackend, GattCharacteristic, GattFake, GattFakeOpener, GattProperty,
-    GattService, GattTransport, GattValue,
+    declared_layout, GattBackend, GattCharacteristic, GattFake, GattFakeOpener, GattOpener,
+    GattPeerOpener, GattProperty, GattService, GattTransport, GattValue, GATT_MAX_RECEIVE,
 };
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{

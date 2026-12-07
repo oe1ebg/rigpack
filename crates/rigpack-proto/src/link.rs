@@ -371,7 +371,8 @@ pub(crate) fn classify_loaded(protocols: &[(&str, Protocol)], ports: &[Port]) ->
 }
 
 /// `link_settings`: the serial settings of the pack `id`, as its `protocol.json` declares them. An unknown id is a
-/// `request` error; a pack without a serial transport is `unsupported`.
+/// `request` error; a pack without a serial transport is `unsupported`, and the message of one that declares `ble`
+/// also names the Bluetooth link.
 pub fn link_settings(packs: &[LinkPack<'_>], id: &str) -> rigpack_spec::Result<Value> {
     let p = packs
         .iter()
@@ -383,7 +384,10 @@ pub fn link_settings(packs: &[LinkPack<'_>], id: &str) -> rigpack_spec::Result<V
 /// The link settings of a loaded protocol.
 pub(crate) fn settings_of(id: &str, proto: &Protocol) -> rigpack_spec::Result<Value> {
     let Some(t) = proto.transport.as_ref() else {
-        return Err(Error::Unsupported("the pack has no serial transport"));
+        return Err(Error::Unsupported(match proto.ble() {
+            Some(_) => "the pack has no serial transport; it declares a Bluetooth link",
+            None => "the pack has no serial transport",
+        }));
     };
     let mut bauds: Vec<u32> = match &proto.rate_search {
         Some(s) => s.rates.clone(),

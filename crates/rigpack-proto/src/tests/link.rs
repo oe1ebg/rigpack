@@ -241,7 +241,23 @@ fn link_settings_follow_the_dictionary() {
 fn a_pack_without_a_serial_transport_is_unsupported() {
     let mut p = proto(vec![]);
     p.transport = None;
-    assert!(matches!(settings_of("x", &p), Err(Error::Unsupported(_))));
+    assert!(matches!(
+        settings_of("x", &p),
+        Err(Error::Unsupported("the pack has no serial transport"))
+    ));
+}
+
+#[test]
+fn the_unsupported_message_of_a_ble_pack_names_the_bluetooth_link() {
+    let v: Value = serde_json::from_str(include_str!(
+        "../../../../packs/toypacket/spec/protocol.json"
+    ))
+    .unwrap();
+    let p = Protocol::from_value(&v).unwrap();
+    assert!(p.transport.is_none() && p.ble().is_some());
+    let message = settings_of("toypacket", &p).unwrap_err().to_string();
+    assert!(message.contains("no serial transport"), "{message}");
+    assert!(message.contains("Bluetooth link"), "{message}");
 }
 
 #[test]

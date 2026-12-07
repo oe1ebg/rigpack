@@ -2165,6 +2165,74 @@
    "sha256": "eca0a42b0e1a1a34ea5f2968e37e21060852916b046bf987a8ffa109918c7acf",
    "size": 1613
   },
+  "toypacket/ble_driver/disconnect_during_write/01-backup.json": {
+   "sha256": "0a6f805434bce15b2b6e7b6a00121bee5f3ab5fb9c7059d87e0da174fc2e6c71",
+   "size": 1833
+  },
+  "toypacket/ble_driver/disconnect_during_write/02-write.json": {
+   "sha256": "b9dc31990ddf3580c310be5757ee7f6853c6df802f71d0fd4c7bce3621ac51fb",
+   "size": 2419
+  },
+  "toypacket/ble_driver/firmware_mismatch/01-backup.json": {
+   "sha256": "4b708fb5bece59aec8f8a8135f9cb8da2aea0934e4726ea4a7c8db3244d2ac18",
+   "size": 1800
+  },
+  "toypacket/ble_driver/identify/01-identify.json": {
+   "sha256": "dcad907585b94263a4e52e746c824aef2b1458d553121090b1060c41612ac42d",
+   "size": 868
+  },
+  "toypacket/ble_driver/maintenance_identity/01-backup.json": {
+   "sha256": "93623ff4a666b4e157feb27fda11b43eac7c1c53d8b64f5fa79e79e7c5718c93",
+   "size": 903
+  },
+  "toypacket/ble_driver/read/01-read.json": {
+   "sha256": "ad98a74bbdc3e8b0722cdcfcb749f4235ba04e2b373ce58653645ea11f4d841a",
+   "size": 1715
+  },
+  "toypacket/ble_driver/read_back_mismatch/01-backup.json": {
+   "sha256": "7e8939018b16b11009dccc79859b8ac125bc7e966ef3b08ef13cb633f0b053d0",
+   "size": 1789
+  },
+  "toypacket/ble_driver/read_back_mismatch/02-write.json": {
+   "sha256": "6225082346c73129ab8f98f81359a767f2a9310c2542c55948ba17d01d16afc4",
+   "size": 2722
+  },
+  "toypacket/ble_driver/read_back_mismatch/03-read-back.json": {
+   "sha256": "f4936fb8236eddf10da2b226cf36a3e18b740f449e8f3b5f0000a6561db39fec",
+   "size": 1795
+  },
+  "toypacket/ble_driver/reconnect_then_read_back/01-backup.json": {
+   "sha256": "7f74f328a3af00d31a8d84e3430cc43afa06f1e1c436d37fae6d43ec424722db",
+   "size": 1789
+  },
+  "toypacket/ble_driver/reconnect_then_read_back/02-write.json": {
+   "sha256": "c2cdc7d110c10a4fc0855fe8c183f53c990412b575df88c00e70a735254b1194",
+   "size": 2722
+  },
+  "toypacket/ble_driver/reconnect_then_read_back/03-reopen.json": {
+   "sha256": "396c650451b23501a6268d0c2bdc356a2b0f1e82524273d123537c0c6090bc84",
+   "size": 497
+  },
+  "toypacket/ble_driver/reconnect_then_read_back/04-reopen.json": {
+   "sha256": "94cdf0772e7446d0f854cbc8590d9db5e3377ab86ff0306e5d5d9e045419e5fb",
+   "size": 497
+  },
+  "toypacket/ble_driver/reconnect_then_read_back/05-read-back.json": {
+   "sha256": "780998797f29517ce820204211d1b1bfc14d05960b204878fd1bb46f392b42d2",
+   "size": 1795
+  },
+  "toypacket/ble_driver/success/01-backup.json": {
+   "sha256": "272b1d6fed0b2732013c672a29e2abca3e2605c61bbfcb821b4ac3ef9214416d",
+   "size": 1771
+  },
+  "toypacket/ble_driver/success/02-write.json": {
+   "sha256": "e17c105d915e1550710958922181d0e982af00983aa9f4db7a6627313fad7986",
+   "size": 2704
+  },
+  "toypacket/ble_driver/success/03-read-back.json": {
+   "sha256": "d1924a548b6299f3520a6f26ce93bf8ab46235f9fd18de8ae463daa7aafc8a96",
+   "size": 1777
+  },
   "toypacket/check/bad_checksum.findings.json": {
    "sha256": "7850c9ef77eb6a17f1fafb02ff533045bf78b55bfe928ad0e49875d110dfa4e8",
    "size": 367
