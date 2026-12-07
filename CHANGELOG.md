@@ -8,6 +8,48 @@ Not yet released:
   through `DriverPack::live_set_frames`, so the pre-flight gates them before any line opens. toypacket has made-up live
   items. A restore run over packet radios is not available yet.
 
+## v0.2.0 - 2026-12-07
+
+Development tag before 1.0, so that products can pin the kit as a git dependency. Not a stable release: schemas and APIs
+can still change before 1.0.
+
+No shell reaches a real Bluetooth radio yet: this tag holds the Bluetooth transport and its schema, and the backends
+follow in #270 and #271.
+
+### Features
+
+- **Capability matrix:** the ADR 0033 capability rows (F30-F38, P38-P52) are covered (`docs/CAPABILITIES.md`):
+  - **Codec:** more container checksum kinds, variable-length file-only attributes per record, copies with declared
+    authority and transforms, field dependency rules (edit API, bindings and UI), references by target name, link rings
+    and self-index fields, more number scalings, keyed field masking, and a generated document schema per pack with
+    validation of an export (CLI `schema` and `validate`).
+  - **Reads:** padded fixed-size frames, diagnostic region, prepare-sized and record reads, a read-only file-management
+    session, a declared device-info list whose private entries stay out of output, pcapng export and import of
+    transcripts with a crash-safe wire log, and a USB interface and endpoint table per product id.
+  - **Write safety:** the declared leave frame after any failure once the mode was entered, refusal of writes to
+    unverified models without an explicit flag, model compatibility pairs, radio-owned parts laid into the image, a
+    secret guard, the sent payload and plan kept before the first write frame, and operator-supplied per-write values
+    (also for restore).
+- **Interrupt:** read, write, identify and restore can be interrupted in the shells that offer them: Python and the CLI
+  (Ctrl-C), and wasm/JS (identify, read and write, by an `AbortSignal`). A write that was sent is still read back.
+- **In-use records (ADR 0035):** a counted region can declare which records are in use; byte accounting skips the
+  value and field-range checks of unused records.
+- **Spec:** `copy_of` may name a region of an embedded format.
+- **JS packages (ADR 0036):** a product uses `rigpack-js` and `rigpack-ui` as git dependencies at the kit commit.
+  `rigpack-js` loads no module on import: the product hands it over once through `initRigpack`.
+- **Bluetooth transport (ADR 0037):** a GATT transport adapter over a backend trait, RFCOMM as a serial byte stream,
+  and unsolicited radio events, with protocol schema 0.3.28. The reports and driver errors of identify, read, write and
+  restore carry the events.
+
+### Fixes
+
+- **Codec:** unseen content in unknown ranges that list no `values_seen` now gives a warning.
+- **Secret scan:** deny patterns that betterleaks cannot compile are skipped.
+
+### Documentation
+
+- **License:** the kit is now licensed as MIT (before: MIT OR Apache-2.0), and the repository is public (ADR 0034).
+
 ## v0.1.0 - 2026-11-29
 
 First development tag, so that products can pin the kit as a git dependency while 1.0 is built. Not a stable release:

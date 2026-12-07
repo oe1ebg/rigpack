@@ -13,7 +13,8 @@ import { takeFrame } from '../../../rigpack-js/dist/radio/frame.js';
 import type { SendFrame } from '../../../rigpack-js/dist/radio/frame.js';
 import * as normalModule from '../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import init, * as testModule from '../../../rigpack-js/wasm-pkg-test/rigpack_wasm.js';
-import type { OpenedFile, Platform, RigpackApi, SaveRequest } from '../../src/logic/platform.js';
+import { bluetoothPeer } from '../../../rigpack-js/tests/support/bluetooth.js';
+import type { OpenedFile, Platform, RadioWay, RigpackApi, SaveRequest } from '../../src/logic/platform.js';
 
 export const conformanceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../conformance');
 export const PACKS = ['toyclone', 'toypacket'] as const;
@@ -95,7 +96,7 @@ export interface MemoryPlatform extends Platform {
   transports: number;
 }
 
-export function memoryPlatform(options: { files?: OpenedFile[]; transport?: (radio: RadioInfo) => Transport; backup?: string } = {}): MemoryPlatform {
+export function memoryPlatform(options: { files?: OpenedFile[]; transport?: (radio: RadioInfo, way?: RadioWay) => Transport; backup?: string } = {}): MemoryPlatform {
   const files = [...(options.files ?? [])];
   const platform: MemoryPlatform = {
     saved: [],
@@ -104,9 +105,9 @@ export function memoryPlatform(options: { files?: OpenedFile[]; transport?: (rad
     saveFile: async (request) => {
       platform.saved.push(request);
     },
-    requestTransport: async (radio) => {
+    requestTransport: async (radio, way) => {
       platform.transports += 1;
-      return options.transport ? options.transport(radio) : null;
+      return options.transport ? options.transport(radio, way) : null;
     },
   };
   if (options.backup !== undefined) platform.backup = { dir: options.backup };
@@ -185,4 +186,12 @@ export function fakeTransport(pack: Pack, scenario: string): Transport {
 /** The pack whose radio a descriptor describes: the toyclone pack has a stream link, the toypacket pack a packet link. */
 export function packOfRadio(radio: RadioInfo): Pack {
   return radio.link.kind === 'stream' ? 'toyclone' : 'toypacket';
+}
+
+/** `webBluetooth` over a fake GATT device on the packet fake radio that replays the sessions of a toypacket scenario. */
+export function bluetoothTransport(radio: RadioInfo, scenario: string): Transport {
+  if (radio.link.kind !== 'packet' || !radio.link.ble) throw new Error('the radio has no Bluetooth link');
+  const fake = testModule.FakeRadio.packet(sessionsOf('toypacket', scenario));
+  // an MTU of 517 keeps each frame in one write, as the packet fake expects
+  return rigpack.webBluetooth(bluetoothPeer(radio.link.ble, fake, radio.link.usb.inBufferSize), { mtu: 517 });
 }

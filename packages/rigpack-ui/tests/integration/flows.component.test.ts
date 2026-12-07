@@ -14,6 +14,7 @@ import {
   PACKS,
   api,
   baseOf,
+  bluetoothTransport,
   editCase,
   expectedOf,
   fakeTransport,
@@ -156,5 +157,31 @@ describe.each(PACKS)('%s: the read panel over the fake radio', (pack) => {
     expect(platform.saved).toEqual([]);
     expect(readdirSync(backup)).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Findings' }).getAttribute('aria-current')).toBe('page');
+  });
+});
+
+describe('the Bluetooth entry of the picker', () => {
+  afterEach(cleanup);
+
+  it('identifies toypacket over webBluetooth', async () => {
+    const ways: unknown[] = [];
+    const platform = memoryPlatform({
+      transport: (radio, way) => {
+        ways.push(way);
+        return bluetoothTransport(radio, 'identify');
+      },
+    });
+    render(App, { props: { api, platform, session: createSession(api) } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Read from a radio…' }));
+    const radio = api.radios().find((r) => packOfRadio(r) === 'toypacket');
+    if (!radio) throw new Error('no radio for toypacket');
+    const picker = document.body.querySelectorAll('select')[0]!;
+    const entry = Array.from(picker.options).find((o) => o.textContent === `${radio.name} (Bluetooth)`);
+    if (!entry) throw new Error('no Bluetooth entry');
+    await fireEvent.change(picker, { target: { value: entry.value } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    await waitFor(() => expect(document.body.querySelector('code.json')?.textContent).toContain('identify'));
+    expect(ways).toEqual(['bluetooth']);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
