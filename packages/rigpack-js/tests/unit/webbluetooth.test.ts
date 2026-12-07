@@ -125,8 +125,17 @@ describe('send', () => {
     expect(device.write.writes).toEqual([]);
     const frame = issueFrame(bytes(1));
     await t.send(frame);
-    await expect(t.send(frame)).rejects.toThrow(/not a frame of the pump/);
+    await expect(t.send(frame)).rejects.toThrow(TypeError);
+    await expect(t.send(frame)).rejects.toThrow(/already taken/);
     expect(device.write.writes).toHaveLength(1);
+  });
+
+  it('writes the slices of one frame only when it is sent twice', async () => {
+    const { device, t } = await opened();
+    const frame = issueFrame(bytes(50));
+    await t.send(frame);
+    await expect(t.send(frame)).rejects.toThrow(/already taken/);
+    expect(device.write.writes.map((w) => w.data.length)).toEqual([20, 20, 10]);
   });
 
   it('maps a failed write', async () => {

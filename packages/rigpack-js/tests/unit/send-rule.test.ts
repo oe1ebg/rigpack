@@ -1,7 +1,7 @@
 // REQ-8: a transport can send only what the pump took from a send step, at the type level and at run time.
 import { describe, expect, it } from 'vitest';
 import * as pkg from '../../src/index.js';
-import { SendFrame, VendorCall, issueFrame, issueVendor } from '../../src/radio/frame.js';
+import { SendFrame, VendorCall, issueFrame, issueVendor, takeFrame, takeVendor } from '../../src/radio/frame.js';
 import { nodeSerial } from '../../src/radio/node-serial.js';
 import type { Transport } from '../../src/radio/transport.js';
 import { webBluetooth } from '../../src/radio/webbluetooth.js';
@@ -43,6 +43,26 @@ describe('the send rule at run time', () => {
     expect(port.written).toEqual([]);
     await t.send(issueFrame(new Uint8Array([1, 2])));
     expect(port.written).toEqual([new Uint8Array([1, 2])]);
+  });
+
+  it('gives the bytes of a frame to one take only', () => {
+    const frame = issueFrame(new Uint8Array([1, 2]));
+    expect(takeFrame(frame)).toEqual(new Uint8Array([1, 2]));
+    expect(() => takeFrame(frame)).toThrow(TypeError);
+    expect(() => takeFrame(frame)).toThrow(/already taken/);
+  });
+
+  it('gives the request of a vendor call to one take only, and refuses forged and cast values', () => {
+    const request = { direction: 'in', request: 1, value: 0, index: 0, length: 1 } as const;
+    const call = issueVendor(request);
+    // a cast to the other kind is refused and uses nothing up
+    expect(() => takeFrame(call as unknown as SendFrame)).toThrow(/not a frame of the pump/);
+    expect(takeVendor(call)).toEqual(request);
+    expect(() => takeVendor(call)).toThrow(TypeError);
+    expect(() => takeVendor(call)).toThrow(/already taken/);
+    for (const other of [{ ...request }, new Uint8Array(1), Object.create(VendorCall.prototype) as object]) {
+      expect(() => takeVendor(other as unknown as VendorCall)).toThrow(/not a vendor call of the pump/);
+    }
   });
 
   it('refuses a frame from a call of the vendor kind and the constructors without the token', () => {

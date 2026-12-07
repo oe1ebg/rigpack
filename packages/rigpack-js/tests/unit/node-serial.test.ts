@@ -32,6 +32,20 @@ describe('the Node serial transport', () => {
     await expect(t.send(issueFrame(new Uint8Array([1])))).rejects.toMatchObject({ reason: 'io' });
   });
 
+  it('sends a frame once: a second send writes nothing, also after a failed write', async () => {
+    const port = new FakeSerialPort();
+    const t = await open(port);
+    const frame = issueFrame(new Uint8Array([4, 5]));
+    await t.send(frame);
+    await expect(t.send(frame)).rejects.toThrow(TypeError);
+    await expect(t.send(frame)).rejects.toThrow(/already taken/);
+    expect(port.written).toEqual([new Uint8Array([4, 5])]);
+    port.failWrite = new Error('write failed');
+    const failing = issueFrame(new Uint8Array([6]));
+    await expect(t.send(failing)).rejects.toMatchObject({ reason: 'io' });
+    await expect(t.send(failing)).rejects.toThrow(/already taken/);
+  });
+
   it('applies a purge as an input flush and writes nothing', async () => {
     const port = new FakeSerialPort();
     const t = await open(port);

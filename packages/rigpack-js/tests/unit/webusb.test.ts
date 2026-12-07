@@ -44,6 +44,29 @@ describe('the WebUSB transport', () => {
     expect(e.inRequests[0]?.length).toBe(64);
   });
 
+  it('sends a frame once and does a vendor call once', async () => {
+    const { d, t } = await opened();
+    const frame = issueFrame(new Uint8Array([1, 2, 3]));
+    await t.send(frame);
+    await expect(t.send(frame)).rejects.toThrow(TypeError);
+    await expect(t.send(frame)).rejects.toThrow(/already taken/);
+    expect(d.out).toEqual([{ endpoint: 2, data: new Uint8Array([1, 2, 3]) }]);
+    const call = issueVendor({ direction: 'out', request: 49, value: 96, index: 1, data: new Uint8Array([1]) });
+    await t.vendor(call);
+    await expect(t.vendor(call)).rejects.toThrow(TypeError);
+    await expect(t.vendor(call)).rejects.toThrow(/already taken/);
+    expect(d.controls).toHaveLength(1);
+  });
+
+  it('keeps a frame used up when the link is closed', async () => {
+    const { d, t } = await opened();
+    await t.close();
+    const frame = issueFrame(new Uint8Array([1]));
+    await expect(t.send(frame)).rejects.toMatchObject({ reason: 'disconnected' });
+    await expect(t.send(frame)).rejects.toThrow(/already taken/);
+    expect(d.out).toEqual([]);
+  });
+
   it('sends a zero-length packet when the settings ask for it', async () => {
     const d = new FakeUsbDevice();
     const t = webUsb(d);
