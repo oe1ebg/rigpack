@@ -192,3 +192,14 @@ describe('the backup folder of a read, over a module double', () => {
     await expect(radioApi(m).requestUsbDevice('nope')).rejects.toMatchObject({ kind: 'request' });
   });
 });
+
+describe('the events of an end object', () => {
+  it('are handed on as the core gave them, empty or not', async () => {
+    for (const events of [[], [{ session: 'identify', id: 'noted', at_ms: 5, hex: '01ab' }]]) {
+      const session = new ScriptedSession([okEnd({ kind: 'identify', events })]);
+      const api = radioApi({ radios: () => ({ radios: [{ id: 'r', link: streamLink }] }), identify: () => session } as unknown as RadioModule);
+      const result = await api.identify({ radio: 'r', transport: new RecordingTransport() });
+      expect(result.events).toEqual(events);
+    }
+  });
+});

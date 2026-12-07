@@ -571,6 +571,7 @@ mod tests {
         assert!(!check("file_import", with_data).is_empty());
         let plan = json!({
             "kind": "dry-run",
+            "events": [],
             "identity": {"model": "m", "firmware": "f", "size": 4},
             "image_size": 4,
             "sessions": [{"name": "backup", "path": "read", "read_blocks": 1, "write_blocks": 0}],

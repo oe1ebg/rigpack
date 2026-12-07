@@ -56,7 +56,7 @@ use rigpack_proto::{
 
 use super::rules::{check_digest, gate_requests};
 use super::served::{outside, CheckedFrame, ServedCheck};
-use super::step::{unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
+use super::step::{collect, unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
 use super::{PackFns, SessionEnd};
 use crate::error::{DriverError, IoError, LeaveOutcome};
 use crate::transport::Control;
@@ -687,7 +687,21 @@ pub(crate) fn left(error: DriverError, leave: Option<LeaveOutcome>) -> DriverErr
 }
 
 impl Flow<SessionEnd> for Exchange<'_> {
+    /// The session's answer to `event`. When the session ends, by its outcome, its failure, a rule, a disconnect, an
+    /// interrupt or after its leave, the unsolicited events its machine set aside are collected with the session's name
+    /// (ADR 0037). That changes nothing of the end. A machine the caller lent ([`super::run_session`]) keeps its
+    /// events for the caller.
     fn resume(&mut self, event: Option<Event>) -> Poll<SessionEnd> {
+        let poll = self.answer(event);
+        if let (Poll::Ready(_), Held::Owned(machine)) = (&poll, &mut self.setup.machine) {
+            collect(self.setup.name, machine.take_events());
+        }
+        poll
+    }
+}
+
+impl Exchange<'_> {
+    fn answer(&mut self, event: Option<Event>) -> Poll<SessionEnd> {
         let state = std::mem::replace(&mut self.state, State::Over);
         match (state, event) {
             (State::LeaveSending(ending), Some(Event::Sent { now })) => {

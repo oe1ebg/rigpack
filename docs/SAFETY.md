@@ -568,6 +568,10 @@ The Web Bluetooth transport of rigpack-js (ADR 0038) writes only slices of a fra
 and no other method writes to a characteristic. It refuses at open, before any write, a device that lacks the declared
 layout.
 
+The reports and driver errors of identify, read, write and restore list the events of the run (`events`). They are
+information only (G3): no gate, verdict, write precondition, read-back comparison, model check, plan token, exit code or
+result code reads them. Collecting them changes no frame and no deadline.
+
 ## Operator values (schema 0.3.27, capability P52)
 
 A pack may declare **operator value slots**: a value the operator supplies for one write (an unsigned integer in a

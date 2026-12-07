@@ -123,7 +123,7 @@ fn a_write_as_is_pair_sends_the_user_image_with_the_radios_model_string() {
     // the generator's expectation: the bytes of image_a_edit
     let edit = fs::read(root().join("toyclone/files/image_a_edit.tcimg")).unwrap();
     assert_eq!(written, edit);
-    let json = report_json(r.result.as_ref().unwrap());
+    let json = report_json(r.result.as_ref().unwrap(), &[]);
     validate_def("machine_results.schema.json", "report", &json, "as is")
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(json["compatibility"], r.driver["compatibility"]);
@@ -146,7 +146,7 @@ fn a_convert_pair_sends_the_result_of_the_named_rule_over_the_radios_backup() {
     let mut expect = r.user.clone();
     expect[4..8].copy_from_slice(b"TC1A");
     assert_eq!(converted, expect);
-    let json = report_json(r.result.as_ref().unwrap());
+    let json = report_json(r.result.as_ref().unwrap(), &[]);
     validate_def("machine_results.schema.json", "report", &json, "convert")
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(json["compatibility"], r.driver["compatibility"]);
@@ -170,7 +170,7 @@ fn the_dry_run_of_a_declared_image_model_lists_its_pairs() {
         .write(image, &mut opener, &mut Counted(0))
         .unwrap();
     assert_eq!(opener.attempts(), 0);
-    let json = report_json(&report);
+    let json = report_json(&report, &[]);
     validate_def("machine_results.schema.json", "report", &json, "dry run")
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(

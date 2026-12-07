@@ -60,3 +60,32 @@ fn an_mtu_below_the_declared_minimum_is_refused_at_open_and_nothing_is_written()
         "{e}"
     );
 }
+
+/// The driver collects the events of its sessions (ADR 0037): an identify over the fake GATT peer, with and without
+/// the event frames.
+#[test]
+fn an_identify_over_the_fake_gatt_peer_collects_the_events_of_its_session() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/toypacket/ble/identify_events/01-identify-gatt.json");
+    let text = fs::read_to_string(path).unwrap();
+    let ble = protocol().ble().unwrap();
+    for quiet in [false, true] {
+        let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let listed = doc["driver"]["events"].as_array().unwrap().clone();
+        if quiet {
+            doc["events"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|e| listed.iter().all(|l| e["recv"] != l["hex"]));
+        }
+        let script = rigpack_io::Transcript::from_json(&doc).unwrap();
+        let mut opener = rigpack_io::GattFakeOpener::new(vec![script], ble, 23);
+        let driver = rigpack_io::Driver::<TpGate>::new(rigpack_io::DriverOptions::default());
+        let identity = driver
+            .identify_packets(&mut opener, &mut NoWait)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let got = rigpack_io::report::identify_json(&identity, &driver.take_events());
+        let want = if quiet { Vec::new() } else { listed };
+        assert_eq!(got["events"], serde_json::Value::Array(want));
+    }
+}
