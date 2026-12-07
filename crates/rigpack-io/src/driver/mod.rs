@@ -169,6 +169,12 @@
 //! write-path gate, never calls the write factory, the image policy or the live factories, and saves nothing. A
 //! `Done` that is not an identity is a `pack` error. Nothing is reconnected, retried or reopened.
 //!
+//! [`Driver::identify_gatt`], [`Driver::read_gatt`] and [`Driver::write_gatt`] run the identify, the read and the
+//! write over Bluetooth GATT links ([`gatt`], ADR 0037): the caller's [`crate::ble::GattOpener`] hands out backends,
+//! each wrapped in a [`crate::ble::GattTransport`] for the pack's own declared `ble` settings only. A pack without
+//! them is a `pack` error before anything is opened; a receive takes at most [`crate::ble::GATT_MAX_RECEIVE`] bytes.
+//! The runs keep the one session core, the gate and the rule order of the packet entries.
+//!
 //! Every `Configure` must set a rate the pack declares (its `transport` rate, its `rate_search` candidates, its
 //! `rate_change` rate); another ends the session before anything of its batch is sent or applied (`configure-rate`).
 //!
@@ -213,6 +219,9 @@ mod files;
 #[cfg(test)]
 mod files_tests;
 mod flow;
+mod gatt;
+#[cfg(test)]
+mod gatt_tests;
 pub(crate) mod identify;
 #[cfg(test)]
 mod leave_tests;
@@ -991,6 +1000,49 @@ impl<P: DriverPack + 'static> Driver<P> {
     ) -> Result<Report, DriverError> {
         self.collected(|| {
             run_packets_variant(
+                &Self::fns(),
+                &self.options,
+                self.variant_confirmed,
+                image,
+                opener,
+                clock,
+            )
+        })
+    }
+
+    /// [`Driver::identify`] over Bluetooth GATT links: `opener` hands out the connected backend, which is opened as a
+    /// [`crate::ble::GattTransport`] for the pack's declared `ble` settings. A receive takes at most
+    /// [`crate::ble::GATT_MAX_RECEIVE`] bytes. A pack without `ble` settings fails with a `pack` error before anything
+    /// is opened; a backend without the declared layout, or below the declared MTU, fails before any value is written.
+    pub fn identify_gatt(
+        &self,
+        opener: &mut dyn crate::ble::GattOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<Identity, DriverError> {
+        self.collected(|| gatt::identify(&Self::fns(), opener, clock))
+    }
+
+    /// [`Driver::read`] over Bluetooth GATT links, with the rules of [`Driver::identify_gatt`].
+    pub fn read_gatt(
+        &self,
+        identity: &Identity,
+        opener: &mut dyn crate::ble::GattOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<ReadImage, DriverError> {
+        self.collected(|| gatt::read(&Self::fns(), &self.options, identity, opener, clock))
+    }
+
+    /// [`Driver::write`] over Bluetooth GATT links, with the same rules and the same session core as
+    /// [`Driver::write_packets`]: a dry run by default, backup before write, the identity checks, the image policy, the
+    /// write, the reopen through `opener` and the read-back. The rules of [`Driver::identify_gatt`] hold.
+    pub fn write_gatt(
+        &self,
+        image: Vec<u8>,
+        opener: &mut dyn crate::ble::GattOpener,
+        clock: &mut dyn Clock,
+    ) -> Result<Report, DriverError> {
+        self.collected(|| {
+            gatt::write(
                 &Self::fns(),
                 &self.options,
                 self.variant_confirmed,

@@ -140,6 +140,10 @@ indication, is one packet. It checks at open that the backend offers the declare
 their kinds and an MTU of at least the declared minimum (`protocol().ble()`, schema 0.3.28). A send writes the gated
 frame as consecutive slices of at most the negotiated MTU minus 3 bytes, with nothing added; the pack's framer puts
 replies back together. `GattFake` is the fake peer of the tests, scripted by a packet transcript on the virtual clock.
+A product or a shell hands the driver its links through `GattOpener`, and `Driver::identify_gatt`, `read_gatt` and
+`write_gatt` wrap each backend in a `GattTransport` for the pack's declared `ble`, with a receive of at most 514 bytes.
+They keep the one session core and the rule order of the USB packet entries; there is no second loop.
+`GattPeerOpener` is the opener over fake peers for tests.
 RFCOMM needs no code: it is a serial port, so it runs over the stream transport with the pack's length-prefixed framer.
 The browser backend is `webBluetooth` of rigpack-js (`packages/rigpack-js/src/radio/webbluetooth.ts`, ADR 0038): a
 TypeScript packet transport over `navigator.bluetooth`, which slices at the declared minimum MTU minus 3 unless the host
