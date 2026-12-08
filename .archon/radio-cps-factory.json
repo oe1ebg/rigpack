@@ -38,8 +38,18 @@
      "outputs": ["pnpm-lock.yaml"], "when_changed": ["**/package.json", "pnpm-workspace.yaml"]}
   ],
   "oracles": [
-    {"id": "a", "source_env": "RIGPACK_ORACLE_A", "fixtures": [], "checks": []},
-    {"id": "b", "source_env": "RIGPACK_ORACLE_B", "fixtures": [], "checks": []}
+    {"id": "a", "source_env": "RIGPACK_ORACLE_A", "runner_env": "RIGPACK_ORACLE_A_RUNNER", "fixtures": [],
+     "checks": [{"id": "capability-matrix-a", "timeout_seconds": 120,
+                 "argv": ["uv", "run", "--group", "dev", "python", "tools/check_capability_matrix.py",
+                          "--name", "a", "--needs-command", "{oracle_runner}"]}]},
+    {"id": "b", "source_env": "RIGPACK_ORACLE_B", "runner_env": "RIGPACK_ORACLE_B_RUNNER", "fixtures": [],
+     "checks": [{"id": "capability-matrix-b", "timeout_seconds": 120,
+                 "argv": ["uv", "run", "--group", "dev", "python", "tools/check_capability_matrix.py",
+                          "--name", "b", "--needs-command", "{oracle_runner}"]}]},
+    {"id": "c", "source_env": "RIGPACK_ORACLE_C", "runner_env": "RIGPACK_ORACLE_C_RUNNER", "fixtures": [],
+     "checks": [{"id": "capability-matrix-c", "timeout_seconds": 120,
+                 "argv": ["uv", "run", "--group", "dev", "python", "tools/check_capability_matrix.py",
+                          "--name", "c", "--needs-command", "{oracle_runner}"]}]}
   ],
   "allow_device_access": false,
   "max_rounds": 4,

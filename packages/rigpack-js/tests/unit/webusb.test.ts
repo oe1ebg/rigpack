@@ -71,7 +71,7 @@ describe('the WebUSB transport', () => {
     const d = new FakeUsbDevice();
     const t = webUsb(d);
     if (packetLink.kind !== 'packet') throw new Error('unreachable');
-    await t.open({ kind: 'packet', usb: { ...packetLink.usb, zeroLengthPackets: true, resetOnStart: true } }, null);
+    await t.open({ kind: 'packet', usb: { ...packetLink.usb!, zeroLengthPackets: true, resetOnStart: true } }, null);
     await t.send(issueFrame(new Uint8Array([1])));
     expect(d.out.map((o) => o.data.length)).toEqual([1, 0]);
     expect(d.calls).toContain('reset');
@@ -162,7 +162,7 @@ describe('the WebUSB transport', () => {
   /** A link that asks for a reset, so that a reset after a refusal would show. */
   const resetting = (): typeof packetLink => {
     if (packetLink.kind !== 'packet') throw new Error('unreachable');
-    return { kind: 'packet', usb: { ...packetLink.usb, resetOnStart: true } };
+    return { kind: 'packet', usb: { ...packetLink.usb!, resetOnStart: true } };
   };
 
   const startsWith = (prefix: string): string => expect.stringMatching(new RegExp(`^${prefix}: .*`)) as string;
@@ -237,5 +237,14 @@ describe('the WebUSB transport', () => {
     });
     expect(await requestUsbDeviceFor(packetLink)).toBe(device);
     expect(asked).toEqual([{ filters: [{ vendorId: 4660, productId: 22136 }] }]);
+  });
+});
+
+describe('a packet link without usb', () => {
+  it('is refused as unsupported before any device call, and gives no filter', async () => {
+    const d = new FakeUsbDevice();
+    await expect(webUsb(d).open({ kind: 'packet' }, 514)).rejects.toMatchObject({ reason: 'unsupported', operation: 'open' });
+    expect(d.calls).toEqual([]);
+    expect(() => usbFilters({ kind: 'packet' })).toThrow(/no USB link/);
   });
 });

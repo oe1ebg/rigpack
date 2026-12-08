@@ -20,6 +20,9 @@
 //! * [`driver`]: `DriverPack` for [`TpGate`], the image approval and the session gate.
 //! * [`fake_radio`]: a stateful, sans-IO fake TP-1 with error injection.
 //!
+//! [`ble_only`] is a variant of the pack that is reached only over Bluetooth GATT: its own id and format names, and a
+//! protocol derived from this one without `usb`.
+//!
 //! See `docs/PACKS.md`.
 
 use std::sync::OnceLock;
@@ -28,6 +31,7 @@ use rigpack_codec::check::accounting::ByteAccounting;
 use rigpack_codec::format::walker::Codec;
 use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, Spec};
 
+pub mod ble_only;
 pub mod driver;
 pub mod fake_radio;
 mod formats;
@@ -39,6 +43,7 @@ pub mod proto;
 mod rules;
 pub mod seal;
 
+pub use ble_only::{ToyPacketBle, TpBleGate, TOYPACKET_BLE};
 pub use formats::{TpContainer, TpImage, TpSealed, IMAGE_MAGIC};
 pub use gate::TpGate;
 pub use image::IMAGE;

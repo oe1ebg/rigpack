@@ -1663,6 +1663,14 @@ transcripts for the fake GATT peer (`GattPeerOpener`) with every message cut int
 They are identify, read, success, reconnect then read back, firmware mismatch, maintenance identity, disconnect during
 write and read-back mismatch.
 
+A pack that declares `ble` and no `usb` (and no serial `transport`) is a Bluetooth-only radio. The wasm and JS bindings
+list it as a packet link with `ble` alone and run it over the GATT step cores of the driver. The synthetic example is the
+variant `toypacketble` of the toypacket crate (`TpBleGate`, `TOYPACKET_BLE`), registered only in the wasm test product.
+`packs/toypacket/build.rs` derives it from toypacket's spec files, so there is no second copy of them: its gate protocol
+is toypacket's without `usb`; the format names are renamed (`tpble_*`); the pack's spec also leaves out the port rules,
+because the radio owns no serial port. Its formats match no file, so a file of this radio detects as a toypacket file.
+Its behaviour is that of `TpGate`.
+
 The link a CLI radio entry names is the pack's serial `transport`, else its `usb`, else its `ble`. The CLI has no
 Bluetooth transport: it refuses a Bluetooth link before it opens anything. `link_settings` stays `unsupported` for a pack
 without `transport`, and for a pack with `ble` the message names the Bluetooth link.

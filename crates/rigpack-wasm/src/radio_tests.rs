@@ -9,7 +9,7 @@ use rigpack_io::{Control, DriverError, IoError};
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toyclone::TOYCLONE;
 use rigpack_pack_toypacket::gate::TpGate;
-use rigpack_pack_toypacket::TOYPACKET;
+use rigpack_pack_toypacket::{TpBleGate, TOYPACKET, TOYPACKET_BLE};
 use rigpack_proto::{GatePack, Parity, TransportSettings};
 use serde_json::{json, Value};
 
@@ -387,10 +387,13 @@ fn with_protocol(protocol: &'static str) -> &'static [RadioEntry] {
         protocol,
         identify: e.identify,
         identify_packets: e.identify_packets,
+        identify_gatt: e.identify_gatt,
         read: e.read,
         read_packets: e.read_packets,
+        read_gatt: e.read_gatt,
         write: e.write,
         write_packets: e.write_packets,
+        write_gatt: e.write_gatt,
         describe: e.describe,
     }]))
 }
@@ -667,4 +670,100 @@ fn a_failed_end_carries_the_events_of_the_run() {
     );
     assert_eq!(one.value["error"]["code"], none.value["error"]["code"]);
     assert_eq!(one.value["exit"], none.value["exit"]);
+}
+
+// ------------------------------------------------------------------------------------- a Bluetooth-only radio
+
+static BLE_RADIOS: [RadioEntry; 3] = [
+    RadioEntry::of::<TcGate>(rigpack_pack_toyclone::driver::expected_identity),
+    RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity),
+    RadioEntry::of::<TpBleGate>(rigpack_pack_toypacket::driver::expected_identity),
+];
+static BLE_KIT: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET, &TOYPACKET_BLE]);
+
+fn with_ble_only() -> OnceLock<Registry> {
+    let cell = OnceLock::new();
+    register_in(&cell, "unit-product", &BLE_RADIOS).unwrap();
+    cell
+}
+
+/// The first `open` step of a session, after the folder and progress steps before it.
+fn first_open(mut s: RadioSession) -> Value {
+    let mut out = s.start();
+    loop {
+        let answer = match kind(&out.value) {
+            "open" => return out.value,
+            "folder" => json!({"kind": "folder", "usable": true}),
+            "progress" => json!({"kind": "noted"}),
+            _ => panic!("{}", out.value),
+        };
+        out = s.step(&answer, None).unwrap();
+    }
+}
+
+/// The first `open` step of an identify, a read and a live write of `radio`.
+fn opens(cell: &OnceLock<Registry>, radio: &str) -> [Value; 3] {
+    let dir = base().join("neutral-backups");
+    let image = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/toypacket/proto/radio_normal.tpimg"),
+    )
+    .unwrap();
+    let write = RadioSession::write_in_confirming(
+        cell,
+        radio,
+        image,
+        true,
+        dir.to_str(),
+        false,
+        false,
+        false,
+        false,
+        false,
+        Default::default(),
+        Some(rigpack_proto::Snapshot::fixed()),
+    )
+    .unwrap();
+    [
+        first_open(RadioSession::identify_in(cell, radio).unwrap()),
+        first_open(RadioSession::read_in(cell, radio, "TP1A", dir.to_str()).unwrap()),
+        first_open(write),
+    ]
+}
+
+#[test]
+fn a_bluetooth_only_radio_has_a_packet_link_with_ble_and_no_usb() {
+    let r = radios_in(&with_ble_only(), &BLE_KIT).unwrap();
+    let list = r["radios"].as_array().unwrap();
+    assert_eq!(list[2]["id"], TpBleGate::ID);
+    assert_eq!(list[2]["link"]["kind"], "packet");
+    assert!(list[2]["link"].get("usb").is_none());
+    assert_eq!(list[2]["link"]["ble"], list[1]["link"]["ble"]);
+    assert_eq!(list[2]["models"], list[1]["models"]);
+    let before = radios_in(&registered(), &KIT).unwrap();
+    assert_eq!(list[..2], before["radios"].as_array().unwrap()[..]);
+}
+
+#[test]
+fn a_bluetooth_only_radio_opens_with_the_gatt_receive_size() {
+    let cell = with_ble_only();
+    for open in opens(&cell, TpBleGate::ID) {
+        assert_eq!(open["receive"], 514, "{open}");
+    }
+    // a packet link with usb keeps the receive size of its USB settings
+    for open in opens(&cell, TpGate::ID) {
+        assert_eq!(open["receive"], 256, "{open}");
+    }
+}
+
+#[test]
+fn a_pack_that_declares_no_link_is_an_internal_error() {
+    let mut protocol: Value = serde_json::from_str(TpBleGate::PROTOCOL).unwrap();
+    protocol.as_object_mut().unwrap().remove("ble");
+    let entry = RadioEntry {
+        protocol: Box::leak(protocol.to_string().into_boxed_str()),
+        ..RadioEntry::of::<TpBleGate>(rigpack_pack_toypacket::driver::expected_identity)
+    };
+    let e = entry.link().err().expect("no link");
+    assert_eq!(e.kind, "internal");
 }

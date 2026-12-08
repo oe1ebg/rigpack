@@ -3,7 +3,8 @@
 //!
 //! A product hands the binding its radios once, as a static list of [`RadioEntry`]. The only way to make an entry is
 //! [`RadioEntry::of`] for one compiled pack type, so an entry's id is `P::ID` and no caller supplies one. A
-//! [`RadioSession`] wraps one [`rigpack_io::driver::step::Core`] (identify, read or write, over a stream or a packet link). The
+//! [`RadioSession`] wraps one [`rigpack_io::driver::step::Core`] (identify, read or write, over a stream, a USB packet or a Bluetooth
+//! GATT link). The
 //! pump in JavaScript answers each step with one event. A step carries the bytes of a gated frame, a gated control or a
 //! gated vendor request that the core made, copied out of that value; nothing here takes bytes to send (a write takes
 //! the image as the core's input file), and there is no live get or set or rate-search session. Every rule (identity,
@@ -75,6 +76,26 @@ fn write_packets_of<P: DriverPack + 'static>(
     rigpack_io::driver::step::write_packets_variant_interruptible::<P>(o, variant_confirmed, image)
 }
 
+fn identify_gatt_of<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    rigpack_io::driver::step::identify_gatt_interruptible::<P>()
+}
+
+fn read_gatt_of<P: DriverPack + 'static>(
+    o: &DriverOptions,
+    i: &Identity,
+    m: ReadMode,
+) -> Core<'static, ReadImage> {
+    rigpack_io::driver::step::read_gatt_with_interruptible::<P>(o, i, m)
+}
+
+fn write_gatt_of<P: DriverPack + 'static>(
+    o: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    rigpack_io::driver::step::write_gatt_variant_interruptible::<P>(o, variant_confirmed, image)
+}
+
 /// One radio of a product. There is no other constructor than [`RadioEntry::of`].
 pub struct RadioEntry {
     id: &'static str,
@@ -82,10 +103,13 @@ pub struct RadioEntry {
     protocol: &'static str,
     identify: IdentifyFn,
     identify_packets: IdentifyFn,
+    identify_gatt: IdentifyFn,
     read: ReadFn,
     read_packets: ReadFn,
+    read_gatt: ReadFn,
     write: WriteFn,
     write_packets: WriteFn,
+    write_gatt: WriteFn,
     describe: DescribeFn,
 }
 
@@ -99,10 +123,13 @@ impl RadioEntry {
             protocol: P::PROTOCOL,
             identify: identify_of::<P>,
             identify_packets: identify_packets_of::<P>,
+            identify_gatt: identify_gatt_of::<P>,
             read: read_of::<P>,
             read_packets: read_packets_of::<P>,
+            read_gatt: read_gatt_of::<P>,
             write: write_of::<P>,
             write_packets: write_packets_of::<P>,
+            write_gatt: write_gatt_of::<P>,
             describe: rigpack_io::explain::gate_verdicts::<P>,
         }
     }
@@ -122,7 +149,10 @@ impl RadioEntry {
 /// How a radio is reached.
 enum Link {
     Stream(TransportSettings),
+    /// A packet link with USB, and with Bluetooth GATT when the pack declares it too.
     Packet(UsbSettings, Option<BleSettings>),
+    /// A packet link that is reached only over Bluetooth GATT.
+    Gatt(BleSettings),
 }
 
 impl RadioEntry {
@@ -131,10 +161,11 @@ impl RadioEntry {
             .map_err(|e| BindError::internal(format!("{}: {e}", self.id)))?;
         let p = Protocol::from_value(&v)
             .map_err(|e| BindError::internal(format!("{}: {e}", self.id)))?;
-        match (p.transport.clone(), p.usb().cloned()) {
-            (Some(t), _) => Ok(Link::Stream(t)),
-            (None, Some(u)) => Ok(Link::Packet(u, p.ble().cloned())),
-            (None, None) => Err(BindError::internal(format!(
+        match (p.transport.clone(), p.usb().cloned(), p.ble().cloned()) {
+            (Some(t), _, _) => Ok(Link::Stream(t)),
+            (None, Some(u), ble) => Ok(Link::Packet(u, ble)),
+            (None, None, Some(ble)) => Ok(Link::Gatt(ble)),
+            (None, None, None) => Err(BindError::internal(format!(
                 "{}: the pack declares no transport",
                 self.id
             ))),
@@ -264,7 +295,8 @@ fn ble_json(b: &BleSettings) -> Value {
 
 /// The product name and its radios: `{product, radios: [{id, link, name, models}]}` (the `RadioDescriptor` of the
 /// contract). `link` is `{kind: "stream", serial: {...}}` or `{kind: "packet", usb: {...}}` from the pack's compiled
-/// protocol; a packet link of a pack that declares `ble` also has `ble: {...}`. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
+/// protocol; a packet link of a pack that declares `ble` also has `ble: {...}`, and that of a pack without `usb` has
+/// only `ble`. `name` is the display name of the pack of the kit whose id is the radio's id, and `models` lists
 /// `{code, name}` from that pack's version data, in spec order (a model without a name shows its code).
 pub fn radios() -> Result<Value, BindError> {
     radios_in(&REGISTRY, crate::api::kit()?)
@@ -283,6 +315,7 @@ pub(crate) fn radios_in(cell: &OnceLock<Registry>, kit: &Kit) -> Result<Value, B
                 }
                 link
             }
+            Link::Gatt(b) => json!({"kind": "packet", "ble": ble_json(&b)}),
         };
         let pack = kit.pack(r.id).ok_or_else(|| {
             BindError::internal(format!("the kit has no pack for the radio {}", r.id))
@@ -367,6 +400,7 @@ impl RadioSession {
         let core = match e.link()? {
             Link::Stream(_) => (e.identify)(),
             Link::Packet(..) => (e.identify_packets)(),
+            Link::Gatt(_) => (e.identify_gatt)(),
         };
         Ok(RadioSession {
             run: Some(Run::Identify(core)),
@@ -430,6 +464,7 @@ impl RadioSession {
         let core = match e.link()? {
             Link::Stream(_) => (e.read)(&options, &identity, mode),
             Link::Packet(..) => (e.read_packets)(&options, &identity, mode),
+            Link::Gatt(_) => (e.read_gatt)(&options, &identity, mode),
         };
         Ok(RadioSession {
             run: Some(Run::Read(core)),
@@ -574,6 +609,7 @@ impl RadioSession {
         let core = match e.link()? {
             Link::Stream(_) => (e.write)(&options, variant_confirmed, image),
             Link::Packet(..) => (e.write_packets)(&options, variant_confirmed, image),
+            Link::Gatt(_) => (e.write_gatt)(&options, variant_confirmed, image),
         };
         Ok(RadioSession {
             run: Some(Run::Write(core)),

@@ -64,10 +64,12 @@ use serde_json::Value;
 
 use super::exchange::Held;
 use super::flow::FlowExt;
+use super::rules::{check_id, gatt_settings};
 use super::{
-    flow, Driver, DriverOptions, LiveReport, LiveValues, RateFound, ReadImage, Report, SessionEnd,
-    SessionPath,
+    flow, Driver, DriverOptions, LiveReport, LiveValues, PackFns, RateFound, ReadImage, Report,
+    SessionEnd, SessionPath,
 };
+use crate::ble::GATT_MAX_RECEIVE;
 use crate::error::{DriverError, IoError, RadioEvent};
 use crate::transport::Control;
 
@@ -527,6 +529,100 @@ pub fn identify_interruptible<P: DriverPack + 'static>() -> Core<'static, Identi
 /// [`identify_interruptible`] over a packet link.
 pub fn identify_packets_interruptible<P: DriverPack + 'static>() -> Core<'static, Identity> {
     Core::new(flow::identify_packets(Driver::<P>::interruptible_fns()))
+}
+
+/// The receive size of a GATT step core: [`GATT_MAX_RECEIVE`], independent of any USB settings, after the pack's id
+/// is a key and the pack declares `ble` settings (`pack` otherwise, before any step), as in the native GATT runs.
+fn gatt_receive(pack: &PackFns) -> Result<usize, DriverError> {
+    check_id(pack.id)?;
+    gatt_settings(pack.protocol)?;
+    Ok(GATT_MAX_RECEIVE)
+}
+
+/// [`identify`] over a GATT link: the frames, gate paths and rule order of [`identify_packets`], with a receive size of
+/// [`GATT_MAX_RECEIVE`]. A pack without `ble` settings ends with `pack` before any open step.
+pub fn identify_gatt<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    gatt_identify(Driver::<P>::fns())
+}
+
+/// [`identify_gatt`] with the interruptible table (as [`identify_interruptible`]).
+pub fn identify_gatt_interruptible<P: DriverPack + 'static>() -> Core<'static, Identity> {
+    gatt_identify(Driver::<P>::interruptible_fns())
+}
+
+/// The GATT identify core of a function table.
+pub(super) fn gatt_identify(pack: PackFns) -> Core<'static, Identity> {
+    Core::new(flow::and(gatt_receive(&pack), move |n| {
+        flow::identify(pack, Some(n))
+    }))
+}
+
+/// [`read_with`] over a GATT link: the flow of [`read_packets_with`], with a receive size of [`GATT_MAX_RECEIVE`]. A
+/// pack without `ble` settings ends with `pack` before any step.
+pub fn read_gatt_with<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
+    gatt_read(Driver::<P>::fns(), options, identity, mode)
+}
+
+/// [`read_gatt_with`] with the interruptible table (as [`read_with_interruptible`]).
+pub fn read_gatt_with_interruptible<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
+    gatt_read(Driver::<P>::interruptible_fns(), options, identity, mode)
+}
+
+fn gatt_read(
+    pack: PackFns,
+    options: &DriverOptions,
+    identity: &Identity,
+    mode: ReadMode,
+) -> Core<'static, ReadImage> {
+    let (options, identity) = (options.clone(), identity.clone());
+    Core::new(flow::and(gatt_receive(&pack), move |n| {
+        flow::read(pack, options, identity, Some(n), mode)
+    }))
+}
+
+/// [`write_variant`] over a GATT link: the flow of [`write_packets_variant`] (dry run by default, backup before the
+/// write, identity checks, policy, write, reconnect, read-back and compare), with a receive size of
+/// [`GATT_MAX_RECEIVE`]. A pack without `ble` settings ends with `pack` before any step.
+pub fn write_gatt_variant<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    gatt_write(Driver::<P>::fns(), options, variant_confirmed, image)
+}
+
+/// [`write_gatt_variant`] with the interruptible table (as [`write_variant_interruptible`]).
+pub fn write_gatt_variant_interruptible<P: DriverPack + 'static>(
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    gatt_write(
+        Driver::<P>::interruptible_fns(),
+        options,
+        variant_confirmed,
+        image,
+    )
+}
+
+fn gatt_write(
+    pack: PackFns,
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    image: Vec<u8>,
+) -> Core<'static, Report> {
+    let options = options.clone();
+    Core::new(flow::and(gatt_receive(&pack), move |n| {
+        flow::write_variant(pack, options, variant_confirmed, image, Some(n))
+    }))
 }
 
 /// A live get of `keys` ([`super::Driver::live_get`]).
