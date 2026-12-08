@@ -276,6 +276,17 @@ def test_javascript_installs_frozen_with_stdin_closed(repo):
     assert not any("test:browser" in c or "test:e2e" in c for c in calls)
 
 
+def test_javascript_turns_off_automatic_git_maintenance_and_keeps_the_callers_git_config(repo):
+    repo.hook("""
+case "$line" in
+  "pnpm -r build") echo "git $GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1" ;;
+esac
+""")
+    done, _ = repo.run(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="a.b", GIT_CONFIG_VALUE_0="c")
+    assert done.returncode == 0, done.stdout
+    assert "git 2 a.b=c maintenance.auto=false" in block(done.stdout, "javascript")
+
+
 @pytest.mark.parametrize("hook, words", [
     ('case "$line" in "rustup target list --installed") echo other; exit 0 ;; esac\n',
      ("wasm32-unknown-unknown", "just dev-tools")),

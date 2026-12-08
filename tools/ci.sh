@@ -329,6 +329,10 @@ elif ! command -v pnpm >/dev/null || ! command -v wasm-pack >/dev/null; then
 else
   exec </dev/null  # unattended: no command of this step may wait for input
   javascript_prerequisites
+  # no detached git maintenance in the repositories that the tests create: it repacks the objects while the next command
+  # (a clone of that repository) still reads them. Added after the caller's own GIT_CONFIG_* entries
+  local n=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$n=maintenance.auto" "GIT_CONFIG_VALUE_$n=false" "GIT_CONFIG_COUNT=$((n + 1))"
   pnpm install --frozen-lockfile
   # build first: the wasm module and the generated types that the lint, the type check and the tests use
   pnpm -r build

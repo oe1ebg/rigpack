@@ -58,7 +58,9 @@ runs the six checks; the switch is meant for the windows job, which repeats them
 **Unattended javascript step.** It needs pnpm 12.15.0 and wasm-pack 0.15.0 (the pins of `tools/build_deps.json`), the
 rustup target `wasm32-unknown-unknown` and Node.js as `engines` in `package.json` asks. Without pnpm or wasm-pack it is
 skipped. With both, a missing target or a too old Node.js fails the step before the build, with the command that installs
-it. Its commands have stdin closed and the install uses `--frozen-lockfile`. The browser tier and the UI end-to-end test
+it. Its commands have stdin closed and the install uses `--frozen-lockfile`. The step turns off automatic git
+maintenance (`maintenance.auto`, through `GIT_CONFIG_*`) for its commands: a detached repack can remove objects of a test
+repository while it is cloned. The browser tier and the UI end-to-end test
 stay part of `--integration` and need an installed Chromium; the runbook installs no browser.
 
 ## The deny list
