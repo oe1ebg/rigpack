@@ -267,3 +267,17 @@ describe('the device request', () => {
     expect(bluetooth.requests).toEqual([]);
   });
 });
+
+describe('a link without usb', () => {
+  it('opens on the declared layout, with the receive size the pump hands over from the open step', async () => {
+    const device = new FakeBluetoothDevice(ble);
+    const t = webBluetooth(device);
+    const open = vi.spyOn(t, 'open');
+    const only: RadioLink = { kind: 'packet', ble };
+    const session = new ScriptedSession([{ kind: 'open', receive: 514 }, okEnd()] as never);
+    await pump(session, t, { link: only, backup: new MemoryTarget() });
+    expect(open).toHaveBeenCalledWith(only, 514);
+    expect(device.calls[0]).toBe('connect');
+    expect(device.reply.started).toBe(1);
+  });
+});

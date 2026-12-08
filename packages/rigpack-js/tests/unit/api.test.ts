@@ -188,7 +188,7 @@ describe('the dictionaries (ADR 0031)', () => {
 
   it('reports the versions of the kit, the schemas and the packs', () => {
     const v = rigpack.specVersion();
-    expect(v.packs.map((p) => p.id)).toEqual(['toyclone', 'toypacket']);
+    expect(v.packs.map((p) => p.id)).toEqual(['toyclone', 'toypacket', 'toypacketble']);
     expect(Object.keys(v.schemas)).toContain('binding_api.schema.json');
     const minor = (s: string): string => s.split('.').slice(0, 2).join('.');
     expect(minor(v.binding_api_version)).toBe(minor(String(v.schemas['binding_api.schema.json'])));

@@ -233,7 +233,7 @@ describe('the transports run in the browser', () => {
     const radio = api.radios().find((r) => r.link.kind === 'packet');
     if (radio?.link.kind !== 'packet' || !radio.link.ble) throw new Error('no packet radio with ble');
     const fake = testModule.FakeRadio.packet(scenario('toypacket', 'identify'));
-    const device = bluetoothPeer(radio.link.ble, fake, radio.link.usb.inBufferSize);
+    const device = bluetoothPeer(radio.link.ble, fake, radio.link.usb!.inBufferSize);
     const result = await api.identify({ radio: radio.id, transport: webBluetooth(device, { mtu: 517 }) });
     expect(result).toMatchObject({ kind: 'identify' });
     const sent = fake.sent() as { path: string }[];

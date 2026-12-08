@@ -103,8 +103,9 @@ class WebUsbTransport implements Transport {
 
   async open(link: RadioLink, receive: number | null): Promise<void> {
     if (link.kind !== 'packet') throw new TransportFailure('unsupported', 'a USB device needs a packet link', 'open');
-    await this.#release();
     const u = link.usb;
+    if (u === undefined) throw new TransportFailure('unsupported', 'this radio has no USB link', 'open');
+    await this.#release();
     try {
       await this.#device.open();
     } catch (e) {
@@ -251,7 +252,7 @@ export function webUsb(device: WebUsbDeviceLike): Transport {
 
 /** The filters of `navigator.usb.requestDevice` for a packet link: its USB match. */
 export function usbFilters(link: RadioLink): { vendorId: number; productId: number }[] {
-  if (link.kind !== 'packet') throw new TransportFailure('unsupported', 'this radio has no USB link', 'open');
+  if (link.kind !== 'packet' || link.usb === undefined) throw new TransportFailure('unsupported', 'this radio has no USB link', 'open');
   return [{ vendorId: link.usb.match.vendorId, productId: link.usb.match.productId }];
 }
 

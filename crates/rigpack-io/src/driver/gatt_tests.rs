@@ -238,3 +238,330 @@ fn a_pack_id_that_is_not_a_key_is_refused_before_any_open() {
     assert!(e.to_string().contains("Not A Key"), "{e}");
     assert_eq!(opener.attempts(), 0);
 }
+
+// ------------------------------------------------------------------ the GATT step cores (SPEC R10)
+
+mod cores {
+    use std::cell::Cell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Who};
+    use rigpack_pack_toypacket::{TpBleGate, TpGate};
+    use rigpack_proto::{DriverPack, GatePack, Identity, ReadMode};
+    use serde_json::json;
+
+    use super::super::session::{pump_interruptible, PacketLines};
+    use super::super::step::{self, Core, Event, Output, Step};
+    use super::temp;
+    use crate::ble::GATT_MAX_RECEIVE;
+    use crate::tests::bench::PacketBench;
+    use crate::{DriverOptions, Interrupt, SentFrame};
+
+    /// A made-up TP-1 image of the plan's size, with the settings label `label`.
+    fn image(label: &str) -> Vec<u8> {
+        let doc = json!({
+            "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+            "directory": [
+                {"table": "channels", "flags": 0, "record_size": 16},
+                {"table": "zones", "flags": 0, "record_size": 20},
+                {"table": "settings", "flags": 0, "record_size": 12}],
+            "channels": [
+                {"freq_khz": 446006, "name": "Home", "mode": "NFM", "power": 2, "dwell_ms": 300},
+                {"freq_khz": 145500, "name": "Rel", "mode": "FM", "power": 1, "dwell_ms": 0},
+                {"freq_khz": 433500, "name": "Dor1", "mode": 7, "power": 3, "dwell_ms": 5000},
+                {"freq_khz": 118250, "name": "Air", "mode": "AM", "power": 0, "dwell_ms": 120}],
+            "zones": [
+                {"name": "Local", "members": 3, "first_channel": 0, "locked": false, "depth": 2},
+                {"name": "Far", "members": 1, "first_channel": 3, "locked": true, "depth": 8}],
+            "settings": {"pin": 7316, "volume": 11, "language": "de", "label": label},
+        });
+        rigpack_pack_toypacket::image::encode(&rigpack_pack_toypacket::tp_codec(), &doc).unwrap()
+    }
+
+    fn held() -> Vec<u8> {
+        image("Base")
+    }
+
+    fn edited() -> Vec<u8> {
+        image("Edit")
+    }
+
+    fn tp1a() -> Identity {
+        TpGate::identity(&held()).unwrap()
+    }
+
+    fn live(dir: &Path) -> DriverOptions {
+        DriverOptions {
+            live: true,
+            backup_dir: Some(dir.to_path_buf()),
+            ..DriverOptions::default()
+        }
+    }
+
+    /// An interrupt handle raised from the `from`-th question on (from 1); `0` is never raised.
+    struct From {
+        from: usize,
+        asked: Rc<Cell<usize>>,
+    }
+
+    impl Interrupt for From {
+        fn interrupted(&mut self) -> bool {
+            self.asked.set(self.asked.get() + 1);
+            self.from > 0 && self.asked.get() >= self.from
+        }
+    }
+
+    /// What a run did on the bench: its result's code (or `ok`), the frames that reached the radio, the receive sizes
+    /// of the receives, and the radio's image afterwards.
+    #[derive(Debug, PartialEq)]
+    struct Run {
+        end: String,
+        frames: Vec<SentFrame>,
+        sizes: Vec<usize>,
+        image: Vec<u8>,
+    }
+
+    fn run<T>(core: Core<'_, T>, from: usize) -> Run {
+        let bench = PacketBench::new(PacketRadio::new(held(), Who::Normal));
+        let mut opener = bench.clone();
+        let mut interrupt = From {
+            from,
+            asked: Rc::default(),
+        };
+        let result = pump_interruptible(
+            core,
+            &mut PacketLines(&mut opener),
+            &mut bench.clock(),
+            &mut interrupt,
+        );
+        let end = match result {
+            Ok(_) => "ok".to_string(),
+            Err(e) => e.code().to_string(),
+        };
+        let sizes = bench.recvs.borrow().iter().map(|(_, n)| *n).collect();
+        let image = bench.radio.borrow().image().to_vec();
+        Run {
+            end,
+            frames: bench.frames(),
+            sizes,
+            image,
+        }
+    }
+
+    /// The receive size of the first open step of `core`, answering a folder step as usable.
+    fn first_open<T>(mut core: Core<'_, T>) -> Option<usize> {
+        let mut output = core.start();
+        loop {
+            match output {
+                Output::Step(Step::Folder(_)) => output = core.step(Event::Folder { usable: true }),
+                Output::Step(Step::Open { receive }) => return receive,
+                Output::Step(s) => panic!("no open step: {s:?}"),
+                Output::End(r) => panic!("ended before an open: {:?}", r.err()),
+            }
+        }
+    }
+
+    /// The code of a core's end, which must come before any step.
+    fn ends_at_once<T>(mut core: Core<'_, T>) -> String {
+        match core.start() {
+            Output::End(Err(e)) => e.code().to_string(),
+            Output::End(Ok(_)) => "ok".to_string(),
+            Output::Step(s) => panic!("a step came first: {s:?}"),
+        }
+    }
+
+    fn usb_size() -> usize {
+        super::super::rules::packet_size(TpGate::PROTOCOL).unwrap()
+    }
+
+    #[test]
+    fn the_first_open_of_each_gatt_core_takes_the_fixed_receive_size() {
+        let dir = temp("cores-open");
+        let o = live(&dir);
+        let plan = ReadMode::Plan;
+        let opens = [
+            first_open(step::identify_gatt::<TpBleGate>()),
+            first_open(step::identify_gatt_interruptible::<TpBleGate>()),
+            first_open(step::read_gatt_with::<TpBleGate>(&o, &tp1a(), plan)),
+            first_open(step::read_gatt_with_interruptible::<TpBleGate>(
+                &o,
+                &tp1a(),
+                plan,
+            )),
+            first_open(step::write_gatt_variant::<TpBleGate>(&o, false, edited())),
+            first_open(step::write_gatt_variant_interruptible::<TpBleGate>(
+                &o,
+                false,
+                edited(),
+            )),
+            // a pack with usb too: still the GATT size, not its USB size
+            first_open(step::identify_gatt::<TpGate>()),
+        ];
+        assert_eq!(GATT_MAX_RECEIVE, 514);
+        assert!(opens.iter().all(|n| *n == Some(514)), "{opens:?}");
+        assert_ne!(usb_size(), 514);
+        // the packet cores of the variant have no USB settings to take a size from
+        let e = ends_at_once(step::identify_packets::<TpBleGate>());
+        assert_eq!(e, "pack");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pack_without_ble_ends_each_gatt_core_with_pack_before_any_step() {
+        let o = live(Path::new("/nowhere"));
+        let id = TcGate::identity(&crate::tests::bench::held()).unwrap();
+        let plan = ReadMode::Plan;
+        let image = crate::tests::bench::held;
+        let codes = [
+            ends_at_once(step::identify_gatt::<TcGate>()),
+            ends_at_once(step::identify_gatt_interruptible::<TcGate>()),
+            ends_at_once(step::read_gatt_with::<TcGate>(&o, &id, plan)),
+            ends_at_once(step::read_gatt_with_interruptible::<TcGate>(&o, &id, plan)),
+            ends_at_once(step::write_gatt_variant::<TcGate>(&o, false, image())),
+            ends_at_once(step::write_gatt_variant_interruptible::<TcGate>(
+                &o,
+                false,
+                image(),
+            )),
+        ];
+        assert!(codes.iter().all(|c| c == "pack"), "{codes:?}");
+    }
+
+    #[test]
+    fn a_pack_id_that_is_not_a_key_ends_a_gatt_core_with_pack_before_any_step() {
+        let pack = super::super::PackFns {
+            id: "Not A Key",
+            ..super::super::Driver::<TpBleGate>::fns()
+        };
+        assert_eq!(ends_at_once(step::gatt_identify(pack)), "pack");
+    }
+
+    /// The runs of a packet core and the GATT cores of toypacket and its variant: the same frames on the same paths
+    /// and the same end; the packet core receives at the USB size, the GATT cores at 514.
+    fn same_frames(runs: [Run; 3]) {
+        let [packet, gatt, variant] = runs;
+        assert!(!packet.frames.is_empty());
+        assert!(packet.sizes.iter().all(|n| *n == usb_size()));
+        for other in [&gatt, &variant] {
+            assert_eq!(other.end, packet.end);
+            assert_eq!(other.frames, packet.frames);
+            assert_eq!(other.image, packet.image);
+            assert_eq!(other.sizes.len(), packet.sizes.len());
+            assert!(other.sizes.iter().all(|n| *n == 514), "{:?}", other.sizes);
+        }
+    }
+
+    #[test]
+    fn a_gatt_core_sends_the_frames_of_the_packet_core_on_the_same_paths() {
+        same_frames([
+            run(step::identify_packets::<TpGate>(), 0),
+            run(step::identify_gatt::<TpGate>(), 0),
+            run(step::identify_gatt::<TpBleGate>(), 0),
+        ]);
+        let dir = temp("cores-read");
+        let o = live(&dir);
+        let plan = ReadMode::Plan;
+        same_frames([
+            run(step::read_packets_with::<TpGate>(&o, &tp1a(), plan), 0),
+            run(step::read_gatt_with::<TpGate>(&o, &tp1a(), plan), 0),
+            run(step::read_gatt_with::<TpBleGate>(&o, &tp1a(), plan), 0),
+        ]);
+        let runs = [
+            run(
+                step::write_packets_variant::<TpGate>(&o, false, edited()),
+                0,
+            ),
+            run(step::write_gatt_variant::<TpGate>(&o, false, edited()), 0),
+            run(
+                step::write_gatt_variant::<TpBleGate>(&o, false, edited()),
+                0,
+            ),
+        ];
+        assert_eq!(runs[0].end, "ok");
+        assert_eq!(runs[0].image, edited());
+        assert!(runs[0]
+            .frames
+            .iter()
+            .any(|f| f.path == rigpack_proto::GatePath::Write));
+        same_frames(runs);
+        // a dry run opens nothing
+        let dry = run(
+            step::write_gatt_variant::<TpBleGate>(&DriverOptions::default(), false, edited()),
+            0,
+        );
+        assert_eq!(dry.end, "ok");
+        assert!(dry.frames.is_empty() && dry.sizes.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_answer_ends_a_gatt_core_as_it_ends_the_packet_core() {
+        let dir = temp("cores-interrupt");
+        let o = live(&dir);
+        let plan = ReadMode::Plan;
+        // raised at the first question, and later ones (past the last point of a short run, nothing interrupts)
+        for from in [1, 2, 5] {
+            same_frames([
+                run(step::identify_packets_interruptible::<TpGate>(), from),
+                run(step::identify_gatt_interruptible::<TpGate>(), from),
+                run(step::identify_gatt_interruptible::<TpBleGate>(), from),
+            ]);
+            let reads = [
+                run(
+                    step::read_packets_with_interruptible::<TpGate>(&o, &tp1a(), plan),
+                    from,
+                ),
+                run(
+                    step::read_gatt_with_interruptible::<TpGate>(&o, &tp1a(), plan),
+                    from,
+                ),
+                run(
+                    step::read_gatt_with_interruptible::<TpBleGate>(&o, &tp1a(), plan),
+                    from,
+                ),
+            ];
+            if from == 1 {
+                assert_eq!(reads[0].end, "interrupted");
+            }
+            same_frames(reads);
+            let writes = [
+                run(
+                    step::write_packets_variant_interruptible::<TpGate>(&o, false, edited()),
+                    from,
+                ),
+                run(
+                    step::write_gatt_variant_interruptible::<TpGate>(&o, false, edited()),
+                    from,
+                ),
+                run(
+                    step::write_gatt_variant_interruptible::<TpBleGate>(&o, false, edited()),
+                    from,
+                ),
+            ];
+            if from == 1 {
+                assert_eq!(writes[0].end, "interrupted");
+            }
+            same_frames(writes);
+        }
+        // the plain GATT core reads a raised handle as noted
+        let plain = run(step::identify_gatt::<TpBleGate>(), 1);
+        assert_eq!(plain.end, "ok");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refusal_of_the_read_keeps_its_code_in_the_gatt_core() {
+        // a model the pack does not know is the read's own rule, at the same point
+        let mut other = tp1a();
+        other.model = "TP9Z".to_string();
+        let o = live(Path::new("/nowhere/at/all"));
+        let plan = ReadMode::Plan;
+        let a = run(step::read_packets_with::<TpGate>(&o, &other, plan), 0);
+        let b = run(step::read_gatt_with::<TpBleGate>(&o, &other, plan), 0);
+        assert_eq!(a.end, b.end);
+        assert_ne!(a.end, "ok");
+        assert_eq!(a.frames, b.frames);
+    }
+}

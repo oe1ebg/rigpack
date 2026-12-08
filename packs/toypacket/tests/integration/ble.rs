@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use rigpack_io::driver::Driver;
 use rigpack_io::{
-    run_session, Clock, Control, DriverError, GattFake, GattTransport, PacketLink, SessionLink,
-    SessionPath, StreamLink, Transcript,
+    run_session, Clock, Control, DriverError, DriverOptions, GattFake, GattTransport, PacketLink,
+    SessionLink, SessionPath, StreamLink, Transcript,
 };
 use rigpack_pack_toypacket::proto::{files_export, protocol, record_read};
-use rigpack_pack_toypacket::TpGate;
-use rigpack_proto::{Action, GatedFrame, Machine, Millis, Outcome};
+use rigpack_pack_toypacket::{TpBleGate, TpGate};
+use rigpack_proto::{Action, GatePack, GatedFrame, Machine, Millis, Outcome};
 
 struct NoWait;
 
@@ -326,4 +327,61 @@ fn the_rfcomm_replay_gives_the_record_and_events_of_the_gatt_replay_whole_or_byt
             assert_eq!(over_stream.events, expected_events(&driver));
         }
     }
+}
+
+// ------------------------------------------------------------------------------------------ the Bluetooth-only variant
+
+/// The documents of a `ble_driver` scenario of one session, and a GATT peer that plays them with the variant's layout.
+fn variant_peer(name: &str, file: &str) -> (Value, rigpack_io::GattPeerOpener) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/toypacket/ble_driver")
+        .join(name)
+        .join(file);
+    let doc: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let protocol: Value = serde_json::from_str(TpBleGate::PROTOCOL).unwrap();
+    let protocol = rigpack_proto::Protocol::from_value(&protocol).unwrap();
+    assert!(protocol.usb().is_none());
+    let opener = rigpack_io::GattPeerOpener::new(
+        vec![Transcript::from_json(&doc).unwrap()],
+        rigpack_io::declared_layout(protocol.ble().unwrap()),
+        doc["driver"]["mtu"].as_u64().unwrap() as u16,
+    );
+    (doc, opener)
+}
+
+#[test]
+fn the_bluetooth_only_variant_identifies_over_gatt() {
+    assert_eq!(rigpack_io::GATT_MAX_RECEIVE, 514);
+    let (doc, mut opener) = variant_peer("identify", "01-identify.json");
+    let got = Driver::<TpBleGate>::new(DriverOptions::default())
+        .identify_gatt(&mut opener, &mut NoWait)
+        .unwrap();
+    let want = &doc["driver"]["identity"];
+    assert_eq!(got.model, want["model"].as_str().unwrap());
+    assert_eq!(got.firmware, want["firmware"].as_str().unwrap());
+    assert_eq!(opener.attempts(), 1);
+}
+
+#[test]
+fn the_bluetooth_only_variant_reads_over_gatt_and_saves_the_backup() {
+    let (doc, mut opener) = variant_peer("read", "01-read.json");
+    let want = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance")
+            .join(doc["driver"]["image"].as_str().unwrap()),
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("rigpack-ble-only-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let options = DriverOptions {
+        backup_dir: Some(dir.clone()),
+        ..DriverOptions::default()
+    };
+    let identity = rigpack_pack_toypacket::driver::identity(&want).expect("an identity");
+    let got = Driver::<TpBleGate>::new(options)
+        .read_gatt(&identity, &mut opener, &mut NoWait)
+        .unwrap();
+    assert_eq!(got.image, want);
+    assert_eq!(fs::read(&got.backup).unwrap(), want);
+    fs::remove_dir_all(&dir).unwrap();
 }
