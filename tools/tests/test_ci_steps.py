@@ -1,0 +1,301 @@
+"""Unit tier: the timing summary, --skip-text-checks, the parallel steps and the javascript prerequisites of tools/ci.sh.
+
+The script runs for real in a temporary folder that has one placeholder per component. Every tool (uv, cargo, pnpm,
+wasm-pack, rustup, node) is a stub that logs its command line and then runs the test's hook: no network, no build. PATH
+holds only the stubs and links to the few system programs the script uses.
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BASH = shutil.which("bash")
+SYSTEM = ("bash", "cat", "dirname", "grep", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "touch")
+SWITCH = "--skip-text-checks"
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or BASH is None, reason="needs bash, not on Windows")
+
+OPENING = ["deny list", "no radio data", "tracked paths", "secret scan", "action pins", "ADR index"]
+LATER = ["tool tests", "spec", "fixtures", "rust", "dependency policy (cargo-deny, deny.toml)", "python", "javascript"]
+TEXT_CHECKS = ["deny list", "no radio data", "tracked paths", "action pins", "ADR index", "spec"]
+TEXT_SCRIPTS = ["check_deny_list", "check_no_radio_data", "check_tracked_paths", "check_action_pins",
+                "check_adr_index", "spec_check"]
+
+STUB = """#!{bash}
+name=${0##*/}
+line="$name $*"
+echo "$line" >> "$STUB_DIR/log"
+if [ -f "$STUB_DIR/hook.sh" ]; then . "$STUB_DIR/hook.sh"; fi
+case "$line" in
+  "rustup target list --installed") echo wasm32-unknown-unknown ;;
+  "node --version") echo v26.1.0 ;;
+esac
+exit 0
+"""
+
+
+class Repo:
+    def __init__(self, base):
+        self.root = base / "repo"
+        self.stubs = base / "stubs"
+        for folder in ("tools/tests", "packs/p/spec", "conformance", "products/testkit/py"):
+            (self.root / folder).mkdir(parents=True)
+        self.stubs.mkdir()
+        shutil.copy(ROOT / "tools" / "ci.sh", self.root / "tools" / "ci.sh")
+        for name in ("tools/spec_check.py", "tools/make_fixtures.py", "packs/p/spec/fields.json",
+                     "conformance/MANIFEST.json", "Cargo.toml", "deny.toml", "pnpm-workspace.yaml"):
+            (self.root / name).write_text("\n", encoding="utf-8")
+        (self.root / "package.json").write_text(json.dumps({"engines": {"node": ">=26.0.0"}}), encoding="utf-8")
+        for tool in SYSTEM:
+            os.symlink(shutil.which(tool), self.stubs / tool)
+        for tool in ("uv", "cargo", "pnpm", "wasm-pack", "rustup", "node"):
+            path = self.stubs / tool
+            path.write_text(STUB.replace("{bash}", BASH), encoding="utf-8")
+            path.chmod(0o755)
+
+    def hook(self, text):
+        (self.stubs / "hook.sh").write_text(text, encoding="utf-8")
+
+    def run(self, *args, **env):
+        log = self.stubs / "log"
+        if log.exists():
+            log.unlink()
+        environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST")}
+        environ.update(PATH=str(self.stubs), STUB_DIR=str(self.stubs), RIGPACK_DENY_LIST="zzqx-never-present")
+        environ.update(env)
+        done = subprocess.run([BASH, "tools/ci.sh", *args], cwd=self.root, env=environ, capture_output=True,
+                              text=True, encoding="utf-8", timeout=120)
+        calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return done, calls
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return Repo(tmp_path)
+
+
+def headings(out):
+    return [line[3:] for line in out.splitlines() if line.startswith("== ")]
+
+
+def summary(out):
+    """name -> result of the timing summary, in its order"""
+    lines = out.split("\ntiming summary\n", 1)[1].splitlines()
+    assert re.fullmatch(r"\s+total\s+\d+s", lines[-1])
+    rows = [re.fullmatch(r"\s+(.+?)\s+\d+s\s+(ran|skipped|failed)", line) for line in lines[:-1]]
+    assert all(rows), lines
+    return {m.group(1): m.group(2) for m in rows}
+
+
+def block(out, name):
+    return re.split(r"\n== |\ntiming summary\n|\nall steps done\n", out.split("\n== " + name + "\n", 1)[1])[0]
+
+
+def test_a_passing_run_ends_with_one_summary_line_per_heading(repo):
+    done, _ = repo.run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert headings(done.stdout) == OPENING + LATER
+    rows = summary(done.stdout)
+    assert list(rows) == OPENING + LATER
+    assert rows.pop("secret scan") == "skipped"  # no betterleaks on this PATH
+    assert set(rows.values()) == {"ran"}
+    assert "all steps done" in done.stdout
+
+
+def test_a_step_that_only_prints_a_note_is_listed_as_skipped(repo):
+    (repo.root / "deny.toml").unlink()
+    (repo.stubs / "wasm-pack").unlink()
+    done, _ = repo.run()
+    rows = summary(done.stdout)
+    assert rows["dependency policy (cargo-deny, deny.toml)"] == "skipped"
+    assert rows["javascript"] == "skipped"
+    assert "skipped: pnpm or wasm-pack not installed (just dev-tools)" in block(done.stdout, "javascript")
+
+
+@pytest.mark.parametrize("extra", [[], ["--integration"], ["--coverage"], ["--coverage", "--integration"]])
+def test_the_switch_skips_exactly_the_six_text_checks(repo, extra):
+    for args in ([SWITCH, *extra], [*extra, SWITCH]):
+        done, calls = repo.run(*args, GITHUB_ACTIONS="true", RIGPACK_DENY_LIST="")
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert headings(done.stdout)[0] == "deny list"
+        for name in TEXT_CHECKS:
+            assert SWITCH in block(done.stdout, name), name
+        assert not [c for c in calls if any(script in c for script in TEXT_SCRIPTS)]
+        rows = summary(done.stdout)
+        assert {n for n, r in rows.items() if r == "skipped"} == set(TEXT_CHECKS) | {"secret scan"}
+        assert any("pytest tools/tests" in c and "error::EncodingWarning" in c for c in calls)
+        assert any("make_fixtures.py --check" in c for c in calls)
+
+
+def test_an_unknown_argument_names_every_switch(repo):
+    done, calls = repo.run("--nope")
+    assert done.returncode == 2 and calls == []
+    for switch in ("--integration", "--coverage", SWITCH):
+        assert switch in done.stderr
+
+
+def test_a_failing_opening_step_starts_no_later_step(repo):
+    repo.hook('case "$line" in *check_adr_index*) exit 7 ;; esac\n')
+    done, _ = repo.run()
+    assert done.returncode == 7
+    assert headings(done.stdout) == OPENING
+    assert summary(done.stdout)["ADR index"] == "failed"
+    assert "all steps done" not in done.stdout
+
+
+def test_no_later_step_starts_before_the_opening_steps_have_ended(repo):
+    repo.hook('case "$line" in *check_adr_index*) sleep 0.5; echo "adr done" >> "$STUB_DIR/log" ;; esac\n')
+    _, calls = repo.run()
+    end = calls.index("adr done")
+    assert calls[end - 1].endswith("check_adr_index.py")
+    assert any("pytest" in c for c in calls[end + 1:])
+
+
+NOISY = """
+say() { for n in 1 2 3; do echo "$1 out $n"; echo "$1 err $n" >&2; sleep "$2"; done; }
+case "$line" in
+  *"pytest tools/tests"*) say tools 0.3 ;;
+  *spec_check.py*) say spec 0.1 ;;
+  "cargo fmt"*) say rust 0.05 ;;
+esac
+"""
+
+
+def test_the_output_of_parallel_steps_comes_in_whole_blocks_in_a_fixed_order(repo):
+    repo.hook(NOISY)
+    done, _ = repo.run()
+    assert done.returncode == 0, done.stdout
+    for name, word in (("tool tests", "tools"), ("spec", "spec"), ("rust", "rust")):
+        expected = [f"{word} {kind} {n}" for n in (1, 2, 3) for kind in ("out", "err")]
+        assert [line for line in block(done.stdout, name).splitlines() if line] == expected
+    assert headings(done.stdout) == OPENING + LATER
+
+
+def test_the_later_steps_do_run_at_the_same_time(repo):
+    # the tool tests end only once the fixtures step has started
+    repo.hook("""
+case "$line" in
+  *"pytest tools/tests"*) n=0; while [ ! -f "$STUB_DIR/fixtures" ]; do sleep 0.1; n=$((n + 1)); [ $n -lt 100 ] || exit 9; done ;;
+  *make_fixtures.py*) touch "$STUB_DIR/fixtures" ;;
+esac
+""")
+    done, _ = repo.run()
+    assert done.returncode == 0, done.stdout
+
+
+def test_a_parallel_step_keeps_the_default_handling_of_ctrl_c(repo):
+    # a program that a step starts must not inherit an ignored SIGINT (the Python interrupt tests rely on it)
+    probe = "import signal; print(signal.getsignal(signal.SIGINT) is signal.default_int_handler)"
+    repo.hook(f'case "$line" in *"pytest tools/tests"*) "{sys.executable}" -c "{probe}" ;; esac\n')
+    done, _ = repo.run()
+    assert block(done.stdout, "tool tests").strip() == "True"
+
+
+def test_a_failing_parallel_step_fails_the_run_and_stops_new_steps(repo):
+    repo.hook("""
+case "$line" in
+  "cargo fmt"*) echo "first line"; echo "error: rust broke" >&2; exit 5 ;;
+  *"pytest tools/tests"*) sleep 1; echo "tools finished" ;;
+esac
+""")
+    done, calls = repo.run()
+    assert done.returncode == 5
+    assert "all steps done" not in done.stdout
+    assert "first line\nerror: rust broke" in block(done.stdout, "rust")
+    assert "tools finished" in block(done.stdout, "tool tests")  # a running step finishes
+    rows = summary(done.stdout)
+    assert rows["rust"] == "failed" and rows["tool tests"] == "ran"
+    # python waits for rust and javascript for the tool tests: neither starts after the failure
+    assert "python" not in rows and "javascript" not in rows
+    assert not any("maturin" in c or c.startswith("pnpm") for c in calls)
+    assert headings(done.stdout) == OPENING + LATER[:5]
+
+
+def test_a_failure_of_the_last_step_is_not_lost(repo):
+    repo.hook('case "$line" in "pnpm -r lint") exit 3 ;; esac\n')
+    done, _ = repo.run()
+    assert done.returncode == 3 and "all steps done" not in done.stdout
+    assert summary(done.stdout)["javascript"] == "failed"
+
+
+def test_the_coverage_floors_are_checked_after_their_data_is_written(repo):
+    repo.hook("""
+case "$line" in
+  *"coverage run -m pytest tools/tests"*) sleep 1; echo "tools data" >> "$STUB_DIR/log" ;;
+  *"coverage run --rcfile"*) sleep 0.3; echo "python data" >> "$STUB_DIR/log" ;;
+esac
+""")
+    done, calls = repo.run("--coverage", "--integration")
+    assert done.returncode == 0, done.stdout
+    floor = next(i for i, c in enumerate(calls) if "check_coverage.py --python" in c)
+    assert calls.index("tools data") < floor and calls.index("python data") < floor
+    assert calls.index("tools data") < next(i for i, c in enumerate(calls) if "maturin develop" in c)
+    rust = next(i for i, c in enumerate(calls) if "check_coverage.py --rust" in c)
+    assert next(i for i, c in enumerate(calls) if c.startswith("cargo llvm-cov --workspace")) < rust
+    js = next(i for i, c in enumerate(calls) if "check_coverage.py --js" in c)
+    assert all(i < js for i, c in enumerate(calls) if "vitest run --coverage" in c)
+    assert calls.index("pnpm -r build") < calls.index("pnpm -r lint") < calls.index("pnpm -r typecheck") < js
+
+
+@pytest.mark.parametrize("args", [[], ["--integration"], ["--coverage"], ["--coverage", "--integration"]])
+def test_no_cargo_command_runs_twice(repo, args):
+    done, calls = repo.run(*args)
+    assert done.returncode == 0, done.stdout
+    cargo = [c for c in calls if c.startswith("cargo ")]
+    assert len(cargo) == len(set(cargo))
+
+
+def test_the_unit_tier_keeps_every_cargo_configuration_and_sets_no_build_environment(repo):
+    _, calls = repo.run()
+    for command in (
+        "cargo clippy --workspace --all-targets --all-features -- -D warnings",
+        "cargo clippy -p rigpack-io --all-targets -- -D warnings",
+        "cargo clippy -p rigpack-io --no-default-features -- -D warnings",
+        "cargo tree -p rigpack-io -e normal --prefix none",
+        "cargo tree -p rigpack-io -e normal --no-default-features --prefix none",
+        "cargo build -p rigpack-io --no-default-features --target wasm32-unknown-unknown",
+        "cargo test --workspace",
+        "cargo test -p rigpack-io --features usb",
+    ):
+        assert command in calls, command
+    text = (ROOT / "tools" / "ci.sh").read_text(encoding="utf-8")
+    assert "RUSTFLAGS" not in text and "CARGO_TARGET_DIR" not in text
+
+
+def test_javascript_installs_frozen_with_stdin_closed(repo):
+    repo.hook('case "$name" in pnpm) if read -r _; then echo "stdin open"; exit 4; fi ;; esac\n')
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout
+    assert "pnpm install --frozen-lockfile" in calls
+    assert not any("test:browser" in c or "test:e2e" in c for c in calls)
+
+
+@pytest.mark.parametrize("hook, words", [
+    ('case "$line" in "rustup target list --installed") echo other; exit 0 ;; esac\n',
+     ("wasm32-unknown-unknown", "just dev-tools")),
+    ('case "$line" in "node --version") echo v25.9.0; exit 0 ;; esac\n', ("Node.js >= 26.0.0", "brew install node")),
+])
+def test_a_missing_javascript_prerequisite_fails_before_the_build(repo, hook, words):
+    repo.hook(hook)
+    done, calls = repo.run()
+    assert done.returncode != 0
+    for word in words:
+        assert word in block(done.stdout, "javascript"), word
+    assert not any(c.startswith("pnpm") for c in calls)
+    assert summary(done.stdout)["javascript"] == "failed"
+
+
+def test_the_guide_and_the_decision_log_describe_the_runbook():
+    guide = (ROOT / "docs" / "DEVELOPMENT.md").read_text(encoding="utf-8")
+    section = guide.split("## The test runbook", 1)[1].split("\n## ", 1)[0]
+    for word in (SWITCH, "`ran`", "`skipped`", "`failed`", "12.15.0", "0.15.0", "wasm32-unknown-unknown", "parallel",
+                 *OPENING, *(name.split(" (")[0] for name in LATER)):
+        assert word in section, word
+    notes = (ROOT / "SPEC.notes.md").read_text(encoding="utf-8").splitlines()
+    assert sum(1 for line in notes if SWITCH in line and "#293" in line) == 1
