@@ -122,14 +122,17 @@
 //! [`Driver::live_set_interruptible`] takes the caller's [`Interrupt`] handle, which the native pump turns into a core
 //! event; [`Driver::live_set`] is never interrupted. A model without options keeps the order above unchanged.
 //!
-//! [`Driver::restore`] runs a restore of a backup file over stream transports ([`restore`], schema 0.3.17, P31, F25):
+//! [`Driver::restore`] runs a restore of a backup file over stream transports, [`Driver::restore_packets`] over packet
+//! transports ([`restore`], schema 0.3.17, P31, F25):
 //! a file whose state marker is not radio-read is refused (`backup-not-radio-read`), and a model without a restore
 //! declaration or an item outside its declared order is `restore-not-declared`, both before anything is opened and
 //! also in a dry run. Then three steps, each on the gated sessions it uses today: the write (steps 1 to 10 above,
 //! unchanged), the restart wait (the run's own bounded reopen: one read-path identify session per probe behind the
 //! gate of the empty session, `restore-restart-timeout` when the declared limit runs out) and the live set of the
 //! caller's items in the declared order. A failed step ends the run with its own error and names the step. Rule 9
-//! stays the only reopen of the write step.
+//! stays the only reopen of the write step. Over packets a receive takes at most the `in_buffer_size` of the pack's
+//! USB settings (a pack without them is `pack` before anything is opened), and a restart probe whose device open fails
+//! is unanswered and waited out; over streams a failed open ends the restart step.
 //!
 //! [`Driver::read`] and [`Driver::read_packets`] read the whole image of a radio of an expected identity over a
 //! read-path session, with no live flag and no write-path gate. The read needs an existing backup directory
@@ -246,6 +249,8 @@ mod readback;
 #[cfg(test)]
 mod readback_tests;
 mod restore;
+#[cfg(test)]
+mod restore_packets_tests;
 #[cfg(test)]
 mod restore_tests;
 mod rules;
@@ -1435,7 +1440,8 @@ impl<P: DriverPack + 'static> Driver<P> {
         )
     }
 
-    /// The restore run of a backup `file` over stream transports (schema 0.3.17, P31, F25; [`restore`]): the image
+    /// The restore run of a backup `file` over stream transports (schema 0.3.17, P31, F25; [`restore`]; over packet
+    /// transports [`Driver::restore_packets`]): the image
     /// write with every rule of [`Driver::write`], the bounded wait for the radio's restart on read-path identify
     /// probes, then the live set of the caller's `items` in the pack's declared order, with the rules of
     /// [`Driver::live_set_interruptible`]. Without the live flag it is a dry run that opens nothing. A failed step
@@ -1484,6 +1490,57 @@ impl<P: DriverPack + 'static> Driver<P> {
                 file,
                 items,
                 &mut Streams(opener),
+                clock,
+                interrupt,
+            )
+        })
+    }
+
+    /// [`Driver::restore`] over packet transports, in the same rule order with the same codes and steps: a receive
+    /// takes at most the `in_buffer_size` of the pack's USB settings, and a pack without them is `pack` before anything
+    /// is opened, in a dry run too. The write step is the packet write (its reconnect through `opener`). In the
+    /// restart wait a probe whose device open fails counts as unanswered and is waited out (a packet radio may drop
+    /// off the bus while it restarts); over streams a failed open still ends the step.
+    pub fn restore_packets(
+        &self,
+        file: &[u8],
+        items: &[(&str, serde_json::Value)],
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
+        self.collected(|| {
+            restore::run_packets(
+                &Self::fns(),
+                &self.options,
+                self.variant_confirmed,
+                file,
+                items,
+                opener,
+                clock,
+                interrupt,
+            )
+        })
+    }
+
+    /// [`Driver::restore_interruptible`] over packet transports, with the rules of [`Driver::restore_packets`]. A run
+    /// that is not interrupted gives the result, the files and the frames of [`Driver::restore_packets`].
+    pub fn restore_packets_interruptible(
+        &self,
+        file: &[u8],
+        items: &[(&str, serde_json::Value)],
+        opener: &mut dyn PacketOpener,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<crate::report::RestoreReport, crate::error::RestoreError> {
+        self.collected(|| {
+            restore::run_packets(
+                &Self::interruptible_fns(),
+                &self.options,
+                self.variant_confirmed,
+                file,
+                items,
+                opener,
                 clock,
                 interrupt,
             )

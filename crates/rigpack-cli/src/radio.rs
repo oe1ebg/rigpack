@@ -151,6 +151,15 @@ type RestoreFn = fn(
     Option<&mut dyn Interrupt>,
     &mut Vec<RadioEvent>,
 ) -> std::result::Result<RestoreReport, RestoreError>;
+type RestorePacketsFn = fn(
+    DriverOptions,
+    Vec<u8>,
+    Vec<(String, Value)>,
+    &mut dyn PacketOpener,
+    &mut dyn Clock,
+    Option<&mut dyn Interrupt>,
+    &mut Vec<RadioEvent>,
+) -> std::result::Result<RestoreReport, RestoreError>;
 /// The backup-file hook of a pack: the embedded image and whether the state marker is radio-read.
 type BackupStateFn = fn(&[u8]) -> Option<(Vec<u8>, bool)>;
 type VerdictFn = fn(GatePath, &Identity, &[u8]) -> std::result::Result<String, String>;
@@ -324,6 +333,28 @@ fn restore_of<P: DriverPack + 'static>(
     result
 }
 
+fn restore_packets_of<P: DriverPack + 'static>(
+    o: DriverOptions,
+    file: Vec<u8>,
+    items: Vec<(String, Value)>,
+    op: &mut dyn PacketOpener,
+    c: &mut dyn Clock,
+    int: Option<&mut dyn Interrupt>,
+    events: &mut Vec<RadioEvent>,
+) -> std::result::Result<RestoreReport, RestoreError> {
+    let pairs: Vec<(&str, Value)> = items.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let d = Driver::<P>::new(o);
+    let result = match int {
+        Some(h) => d.restore_packets_interruptible(&file, &pairs, op, c, h),
+        None => {
+            let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            d.restore_packets(&file, &pairs, op, c, &mut never)
+        }
+    };
+    *events = d.take_events();
+    result
+}
+
 fn write_packets_of<P: DriverPack + 'static>(
     o: DriverOptions,
     variant_confirmed: bool,
@@ -382,6 +413,7 @@ pub struct RadioEntry {
     write: WriteFn,
     write_packets: WritePacketsFn,
     restore: RestoreFn,
+    restore_packets: RestorePacketsFn,
     backup_state: BackupStateFn,
     verdict: VerdictFn,
     describe: DescribeFn,
@@ -417,6 +449,7 @@ impl RadioEntry {
             write: write_of::<P>,
             write_packets: write_packets_of::<P>,
             restore: restore_of::<P>,
+            restore_packets: restore_packets_of::<P>,
             backup_state: P::backup_state,
             verdict: verdict_of::<P>,
             describe: rigpack_io::explain::gate_verdicts::<P>,
@@ -1215,7 +1248,7 @@ impl Opened {
         }
     }
 
-    /// Write (or plan) over the transport kind of the radio.
+    /// Restore (or plan) over the transport kind of the radio.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn restore(
         &mut self,
@@ -1231,15 +1264,13 @@ impl Opened {
             Opened::Stream(o) => {
                 (entry.restore)(options, file, items, &mut **o, clock, interrupt, events)
             }
-            Opened::Packet(_) => Err(RestoreError {
-                step: None,
-                error: DriverError::RestoreNotDeclared(
-                    "the restore run is stream only".to_string(),
-                ),
-            }),
+            Opened::Packet(o) => {
+                (entry.restore_packets)(options, file, items, &mut **o, clock, interrupt, events)
+            }
         }
     }
 
+    /// Write (or plan) over the transport kind of the radio.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn write(
         &mut self,

@@ -291,7 +291,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
             about: "Plan a restore of a backup file: the dry run of the `restore` command (the image write, the bounded wait for the radio's restart and the live sets of `items` in the order the pack declares; the file must be a radio-read container or a raw image of a radio of the product). Opens no port and sends nothing. Returns the three-step plan and a single-use plan token (valid 10 minutes, bound to the port, the radio, the sha256 of the file, the items and every option), which radio_restore needs; radio_write does not accept it.".to_owned(),
             schema: props(
                 vec![
-                    ("port", st("Serial port of the radio (never picked for you; radio_list_ports lists the ports).")),
+                    ("port", st("Serial port of the radio (never picked for you, also not when only one port is a programming port; a packet radio needs none; radio_list_ports lists the ports).")),
                     ("file", st("Path of the backup file to restore (a radio-read container, or a raw image).")),
                     ("radio", st("The radio id of the product (default: the one radio whose file this is).")),
                     ("items", json!({"type": "object", "description": "The live items to set after the restart, key to value; the pack declares the order they are set in.", "additionalProperties": true})),
@@ -300,7 +300,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
                     ("adapter_address", st("The adapter address, as hex digits, a live restore lays into the image where the pack declares one (a value only).")),
                     ("operator_values", json!({"type": "object", "additionalProperties": {"type": ["integer", "string"]}, "description": "Operator values for this restore only (P52): slot key to a decimal unsigned integer (a number or a decimal string), for a pack that declares the slots. The plan lists the slots and the supplied values and the token is bound to exactly these values; radio_restore takes none and runs with the planned ones. Nothing is remembered for a later plan."})),
                 ],
-                &["file", "port"],
+                &["file"],
             ),
             run: Run::Builtin(radio_restore_plan),
         },
@@ -458,13 +458,7 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     let sha256 = sha256_hex(&bytes);
     let radio = resolve_radio(c, &bytes, opt_s(a, "radio"))?;
     // a write never picks a port: a serial radio needs the port named, in the plan as in the write
-    let serial = c
-        .product
-        .radios
-        .iter()
-        .find(|r| r.id() == radio)
-        .is_some_and(|r| matches!(r.link(), Ok(crate::radio::Link::Stream(..))));
-    if serial && port.is_none() {
+    if is_serial(c, &radio) && port.is_none() {
         return Err(format!(
             "`port` is required for a serial radio: a write never picks a port (radio_list_ports lists them). {NOTHING}"
         ));
@@ -506,6 +500,15 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         m.insert("file_sha256".into(), sha256.into());
     }
     Ok(v)
+}
+
+/// Whether the product's radio `id` is on a serial line.
+fn is_serial(c: &Ctx, id: &str) -> bool {
+    c.product
+        .radios
+        .iter()
+        .find(|r| r.id() == id)
+        .is_some_and(|r| matches!(r.link(), Ok(crate::radio::Link::Stream(..))))
 }
 
 /// The command line of `restore` for a plan: every value as `--option=value`, the file after `--`.
@@ -550,9 +553,9 @@ fn radio_restore_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     let tier = tier(c)?;
     let file = req_s(a, "file")?;
     let port = opt_s(a, "port").map(str::to_owned);
-    if port.as_deref().is_none_or(|p| p.trim().is_empty()) {
+    if port.as_deref().is_some_and(|p| p.trim().is_empty()) {
         return Err(format!(
-            "`port` is required: a restore never picks a port (radio_list_ports lists them). {NOTHING}"
+            "`port` is empty: name the serial port (radio_list_ports lists them). {NOTHING}"
         ));
     }
     let bytes = read_file(file).map_err(|e| format!("{e}. {NOTHING}"))?;
@@ -564,6 +567,12 @@ fn radio_restore_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         .find_map(|r| r.backup_image(&bytes))
         .unwrap_or_else(|| bytes.clone());
     let radio = resolve_radio(c, &image, opt_s(a, "radio"))?;
+    // a restore never picks a port: a serial radio needs the port named, a packet radio needs none
+    if is_serial(c, &radio) && port.is_none() {
+        return Err(format!(
+            "`port` is required for a serial radio: a restore never picks a port (radio_list_ports lists them). {NOTHING}"
+        ));
+    }
     let items: Vec<(String, Value)> = a
         .get("items")
         .and_then(Value::as_object)

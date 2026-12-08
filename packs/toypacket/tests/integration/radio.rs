@@ -1065,3 +1065,104 @@ fn the_live_transcripts_replay_with_the_live_machines_on_their_paths() {
     }
     assert!(replayed > 0);
 }
+
+#[test]
+fn the_restore_transcripts_replay_with_the_pack_machines_on_their_paths() {
+    let radio = |input: &str| match input.ends_with("radio_id_edit.tpimg") {
+        true => image_at("operator_value/radio_id_normal.tpimg"),
+        false => image_at("proto/radio_normal.tpimg"),
+    };
+    let mut replayed = 0;
+    for scenario in fs::read_dir(conformance().join("toypacket/restore")).unwrap() {
+        let scenario = scenario.unwrap().path();
+        if scenario.ends_with("inputs") {
+            continue;
+        }
+        for file in fs::read_dir(&scenario).unwrap() {
+            let file = file.unwrap().path();
+            let doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let what = file.display().to_string();
+            // no device: a scenario without a transcript, or a device open that fails
+            if doc.get("events").is_none() || doc["events"][0].get("disconnect").is_some() {
+                continue;
+            }
+            let d = &doc["driver"];
+            let input = d["input"].as_str().unwrap();
+            let image = fs::read(conformance().join(input)).unwrap();
+            let identity = TpGate::identity(&image).expect("the TP1A identity");
+            let pairs: Vec<(&str, Value)> = d["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .map(|p| (p[0].as_str().unwrap(), p[1].clone()))
+                .collect();
+            let keys: Vec<&str> = pairs.iter().map(|p| p.0).collect();
+            let path = match d["path"].as_str().unwrap() {
+                "write" => GatePath::Write,
+                _ => GatePath::Read,
+            };
+            let mut machine = match d["session"].as_str().unwrap() {
+                "backup" | "read-back" | "live-backup" => TpGate::read_machine(&identity),
+                "write" => {
+                    let supplied = d["operator_values"]
+                        .as_object()
+                        .map(|m| {
+                            m.iter()
+                                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let values = rigpack_proto::operator_value::check(
+                        &TpGate::operator_slots(&identity),
+                        &supplied,
+                    )
+                    .unwrap();
+                    let approved = approve(&radio(input), image.clone()).unwrap();
+                    TpGate::write_machine_with(&identity, approved, &values)
+                }
+                "restart-probe" => TpGate::identify_machine(),
+                "live-get" | "live-read-back" => TpGate::live_get_machine(&identity, &keys),
+                "live-set" => TpGate::live_set_machine(&identity, &pairs),
+                other => panic!("{what}: unknown session {other}"),
+            }
+            .unwrap();
+            let dir = backup_dir();
+            let saved = (path == GatePath::Write)
+                .then(|| save_backup::<TpGate>(&dir, &identity, &radio(input)).unwrap());
+            let on = match &saved {
+                Some(s) => SessionPath::Write(s),
+                None => SessionPath::Read,
+            };
+            let transcript = Transcript::from_json(&doc).unwrap();
+            let sends: Vec<Vec<u8>> = transcript
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Send(frame) => Some(frame.clone()),
+                    _ => None,
+                })
+                .collect();
+            let mut fake = transcript.packet_fake();
+            // the end of a failed session is checked by its scenario in the driver tier; here every frame counts
+            let _ = {
+                let mut link = PacketLink::new(&mut fake, 4096);
+                run_session::<TpGate>(
+                    "replay",
+                    on,
+                    &identity,
+                    &mut *machine,
+                    &mut link,
+                    &mut NoWait,
+                )
+            };
+            fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(fake.unconsumed_sends(), 0, "{what}");
+            let sent: Vec<Vec<u8>> = fake.sent().iter().map(|f| f.bytes.clone()).collect();
+            assert_eq!(sent, sends, "{what}");
+            assert!(fake.sent().iter().all(|f| f.path == path), "{what}");
+            replayed += 1;
+        }
+    }
+    assert!(replayed > 0);
+}

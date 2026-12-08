@@ -1,0 +1,52 @@
+{
+ "description": "The radio refuses the first set of the live-set step: machine-failed at step live-set.",
+ "driver": {
+  "expect": "machine-failed",
+  "failed_step": "live-set",
+  "input": "toypacket/restore/inputs/radio_edit.tpimg",
+  "items": [
+   [
+    "gain",
+    12
+   ],
+   [
+    "tone",
+    5
+   ]
+  ],
+  "path": "write",
+  "scenario": "live_set_failed",
+  "session": "live-set"
+ },
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a00f4"
+  },
+  {
+   "send": "a5000850037a00000000007a"
+  },
+  {
+   "at": 10,
+   "recv": "a50011d0037a000154503141312e3031202020205a"
+  },
+  {
+   "send": "a5000c56027a0000000004544e20357e"
+  },
+  {
+   "at": 15,
+   "recv": "a50004d6027a1510"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 20,
+   "recv": "a50004d0027a00f5"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

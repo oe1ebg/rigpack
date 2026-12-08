@@ -1,0 +1,27 @@
+{
+ "description": "A complete run: the write step, two restart probes whose device open fails, one answered probe, then the live set in the declared order (tone, then gain) with its read-back.",
+ "driver": {
+  "expect": "ok",
+  "failed_step": null,
+  "input": "toypacket/restore/inputs/radio_edit.tpimg",
+  "items": [
+   [
+    "gain",
+    12
+   ],
+   [
+    "tone",
+    5
+   ]
+  ],
+  "path": "read",
+  "scenario": "full",
+  "session": "restart-probe"
+ },
+ "events": [
+  {
+   "disconnect": true
+  }
+ ],
+ "schema_version": "0.1.0"
+}

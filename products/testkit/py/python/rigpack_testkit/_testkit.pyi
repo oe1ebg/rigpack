@@ -69,6 +69,9 @@ class TransportError(RigpackError):
     # Set on the error of an `identify`, `read`, `write` or `restore` run only: the unsolicited radio events collected
     # before the failure, each a dict with "session", "id", "at_ms" and "hex"; empty when none arrived.
     events: List[Dict[str, Any]]
+    # Set on the error of a `restore` run only, and only when a step of the run failed: "write", "restart" or
+    # "live-set". An error raised by a check before the first step has no such attribute.
+    step: str
 
 class DriverError(RigpackError):
     code: Optional[str]
@@ -76,6 +79,9 @@ class DriverError(RigpackError):
     # Set on the error of an `identify`, `read`, `write` or `restore` run only: the unsolicited radio events collected
     # before the failure, each a dict with "session", "id", "at_ms" and "hex"; empty when none arrived.
     events: List[Dict[str, Any]]
+    # Set on the error of a `restore` run only, and only when a step of the run failed: "write", "restart" or
+    # "live-set". An error raised by a check before the first step has no such attribute.
+    step: str
 
 class RefusedError(RigpackError): ...
 class InternalError(RigpackError): ...

@@ -3398,8 +3398,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "56774c31f6e4404731844b24b0fec49da1d333534093e4e3447f2682b3656e65",
-   "size": 22793
+   "sha256": "a8e58981c1197c1ddc201f6031f3046610eeb38168819c08338587d677dd5216",
+   "size": 23117
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -3616,6 +3616,198 @@
   "toypacket/request_write/success/03-read-back.json": {
    "sha256": "90c00e227dd33aa2f0168f98ee7624ee8b2b8b14ab5fc87bbc4259d5923aba2a",
    "size": 1594
+  },
+  "toypacket/restore/full/01-backup.json": {
+   "sha256": "b06101d6669a810151703802fd14237ae8b2cd98a4d970bcee14d98f0beb762f",
+   "size": 1491
+  },
+  "toypacket/restore/full/02-write.json": {
+   "sha256": "b9a9ce1a9a22c543e83a3c220f946b09728af26b1811039818ee0211ce2326b4",
+   "size": 2241
+  },
+  "toypacket/restore/full/03-read-back.json": {
+   "sha256": "e22e00530045cd35facb3489518f8da0cecfc8a5e91f47e5eb940f70a23151d6",
+   "size": 1494
+  },
+  "toypacket/restore/full/04-restart-probe.json": {
+   "sha256": "c52ab9660e4564ed3b1c5b09815b612799acd03a8ee381aec46af9a14f44dda4",
+   "size": 530
+  },
+  "toypacket/restore/full/05-restart-probe.json": {
+   "sha256": "c52ab9660e4564ed3b1c5b09815b612799acd03a8ee381aec46af9a14f44dda4",
+   "size": 530
+  },
+  "toypacket/restore/full/06-restart-probe.json": {
+   "sha256": "ff956fecb597d6693e16d565a9d3ebed86fd6af605f6febc1245aab7cc828dbc",
+   "size": 833
+  },
+  "toypacket/restore/full/07-live-backup.json": {
+   "sha256": "2a252d8969de5d1e55181d5324f705ee3226291e3120462bf7efa2a34c903bc4",
+   "size": 1496
+  },
+  "toypacket/restore/full/08-live-get.json": {
+   "sha256": "ac8b244a3438b1e4a1b6b6228c85378f5ab51de66a54a53f2aa2e566b50c1349",
+   "size": 1054
+  },
+  "toypacket/restore/full/09-live-set.json": {
+   "sha256": "7c9843d3375900105c171792c93362190bba321073f15dacd0c5b0f31cdd654f",
+   "size": 1053
+  },
+  "toypacket/restore/full/10-live-read-back.json": {
+   "sha256": "16b9135f119fdf04d49829ea29df72577e5a1cb2c36427705ba8aab5d24dcc94",
+   "size": 1062
+  },
+  "toypacket/restore/inputs/radio_edit.tpimg": {
+   "sha256": "c4cdbbe89174b4e523ead1855d3d17ab33fb62ec8db02521faf0a61b80643424",
+   "size": 172
+  },
+  "toypacket/restore/inputs/radio_edit_tp1b.tpimg": {
+   "sha256": "3c7350cb421ba56a63dcfc658cbb8140e311012df7bb22f9d9b7d94a2908ee01",
+   "size": 172
+  },
+  "toypacket/restore/inputs/radio_id_edit.tpimg": {
+   "sha256": "586e3d045fe111b93edf9d40b0895c9c4fa4a214db5bf9845df4d6e6c97ca442",
+   "size": 172
+  },
+  "toypacket/restore/live_set_failed/01-backup.json": {
+   "sha256": "8994f6af7ac139a89bbc07405ec70793c9199d3eb592b8cc6796ca71493c280b",
+   "size": 1433
+  },
+  "toypacket/restore/live_set_failed/02-write.json": {
+   "sha256": "816f4161f4c5bbeb009ce721f3933483e4df18755d152af877b2a7c62ff52442",
+   "size": 2183
+  },
+  "toypacket/restore/live_set_failed/03-read-back.json": {
+   "sha256": "a67148a63d1d79f70ab1b540b0deb5fccb7b392309a7d7248d05602cf2fb381b",
+   "size": 1436
+  },
+  "toypacket/restore/live_set_failed/04-restart-probe.json": {
+   "sha256": "58e2d4411a60562e367ba20eb1ac8be31c15737099cf096410ae6d4305df0bcd",
+   "size": 775
+  },
+  "toypacket/restore/live_set_failed/05-live-backup.json": {
+   "sha256": "99f7322670a250e8355c094e521b798c8a83abc5710a3e551c11b8caef56e21d",
+   "size": 1438
+  },
+  "toypacket/restore/live_set_failed/06-live-get.json": {
+   "sha256": "1a995793c704f96fd5c3748b0f50a5fe8455c1c297a5fe42b45e11f7689cf344",
+   "size": 996
+  },
+  "toypacket/restore/live_set_failed/07-live-set.json": {
+   "sha256": "6fc912e7af44b67df9abfa08cfb677ced6fcdffa90b2a3a9b1a6cb9b67116dda",
+   "size": 878
+  },
+  "toypacket/restore/other_model/01-backup.json": {
+   "sha256": "30cdaa72c4a8b813196aa733ab87b4985e24340ba44d88fd8f11b5eadfa8a14e",
+   "size": 1419
+  },
+  "toypacket/restore/other_model/02-write.json": {
+   "sha256": "17b0e069f6d1d48ec8426fe910bc983c84c7b402f60f3a0a988a97b6eb32995b",
+   "size": 2169
+  },
+  "toypacket/restore/other_model/03-read-back.json": {
+   "sha256": "6f0bd623c829469bb19680d7de6cd2b2674a4e6fb3e95d6dbfd04f5fa11d0996",
+   "size": 1422
+  },
+  "toypacket/restore/other_model/04-restart-probe.json": {
+   "sha256": "e0355e554fb39519f64177f0d9c8272f0a16b7b88b51290434442d649789a15c",
+   "size": 458
+  },
+  "toypacket/restore/other_model/05-restart-probe.json": {
+   "sha256": "b56eee3e5eda6accd3c228885e0389a4ca5bfd7a219fc906cb42ce5f28c97de9",
+   "size": 761
+  },
+  "toypacket/restore/restart_timeout/01-backup.json": {
+   "sha256": "316533fae51c469cca74d9eb5d2e97cdb0e34382ad7e0143bd4cee0edc05cd6f",
+   "size": 1551
+  },
+  "toypacket/restore/restart_timeout/02-write.json": {
+   "sha256": "c803d850076c42e40f07da4d1e7ea0d63951358222ce5890a11a0bab8de77890",
+   "size": 2301
+  },
+  "toypacket/restore/restart_timeout/03-read-back.json": {
+   "sha256": "0539d7b5ca36b3c13685882bf6258c4ac75a795dbe0cb990a24f193f25e28e2d",
+   "size": 1554
+  },
+  "toypacket/restore/restart_timeout/04-restart-probe.json": {
+   "sha256": "da332e9904854812908a1c4b9dcd1b586515e53b6bd83b7e3da5f2a153dabde5",
+   "size": 590
+  },
+  "toypacket/restore/restart_timeout/05-restart-probe.json": {
+   "sha256": "da332e9904854812908a1c4b9dcd1b586515e53b6bd83b7e3da5f2a153dabde5",
+   "size": 590
+  },
+  "toypacket/restore/restart_timeout/06-restart-probe.json": {
+   "sha256": "de68ec7b71a3f125114589839843abe144838c5beff7875d68a61cd2cbc2c961",
+   "size": 642
+  },
+  "toypacket/restore/restart_timeout/07-restart-probe.json": {
+   "sha256": "de68ec7b71a3f125114589839843abe144838c5beff7875d68a61cd2cbc2c961",
+   "size": 642
+  },
+  "toypacket/restore/restart_timeout/08-restart-probe.json": {
+   "sha256": "de68ec7b71a3f125114589839843abe144838c5beff7875d68a61cd2cbc2c961",
+   "size": 642
+  },
+  "toypacket/restore/restart_timeout/09-restart-probe.json": {
+   "sha256": "da332e9904854812908a1c4b9dcd1b586515e53b6bd83b7e3da5f2a153dabde5",
+   "size": 590
+  },
+  "toypacket/restore/stamped/01-backup.json": {
+   "sha256": "74fc23f1a5fa686023b8855a11add63b7262f748eb3bcb566bc2850bab33b084",
+   "size": 1522
+  },
+  "toypacket/restore/stamped/02-write.json": {
+   "sha256": "4ab47103b9c20550ca17bddac38a759ba573b07871baf6274421a1acb37bfa73",
+   "size": 2381
+  },
+  "toypacket/restore/stamped/03-read-back.json": {
+   "sha256": "291744b9533c55422bf7fc102c724efa98aa22efd02a21ae9113b10e4f857bab",
+   "size": 1525
+  },
+  "toypacket/restore/stamped/04-restart-probe.json": {
+   "sha256": "6cccb11bf5bba6f459f59617c0e843761cd37a483e21845760216ebcb45e6553",
+   "size": 561
+  },
+  "toypacket/restore/stamped/05-restart-probe.json": {
+   "sha256": "6cccb11bf5bba6f459f59617c0e843761cd37a483e21845760216ebcb45e6553",
+   "size": 561
+  },
+  "toypacket/restore/stamped/06-restart-probe.json": {
+   "sha256": "a37020e6b1599a9ad8a13d1280277525e5777924b13bba64e6c341e221ff2738",
+   "size": 864
+  },
+  "toypacket/restore/stamped/07-live-backup.json": {
+   "sha256": "63ef542ca432d5281df497540660ca63c859d1373a97d1a6bc0565f71a3be36c",
+   "size": 1527
+  },
+  "toypacket/restore/stamped/08-live-get.json": {
+   "sha256": "e6cf2afcc79e2097a9a74803e22b85ad4aa9f751e10794d8f8d109b445cf1501",
+   "size": 1085
+  },
+  "toypacket/restore/stamped/09-live-set.json": {
+   "sha256": "de866926d851aca6ae27d6067020b7a4d00dd7fee63f1d5a784cc186273dece5",
+   "size": 1084
+  },
+  "toypacket/restore/stamped/10-live-read-back.json": {
+   "sha256": "68fed0deef8c986a97f4ef48c6ccc9a67e96d305d951126780ffa19bf52f4751",
+   "size": 1093
+  },
+  "toypacket/restore/undeclared_model/scenario.json": {
+   "sha256": "52f380105414827e17a344067c4b5775cd0731eb6f8164e59a104a9557d0d976",
+   "size": 456
+  },
+  "toypacket/restore/write_failed/01-backup.json": {
+   "sha256": "8af32f289dfc3ec5cb98cc9a3241b57d47594aaa9cda15da64a86537d9bf8256",
+   "size": 1441
+  },
+  "toypacket/restore/write_failed/02-write.json": {
+   "sha256": "04babfc6e19f48a307a71ee436f11c4a295d557bb6e71bf854b029be12ce8e26",
+   "size": 2191
+  },
+  "toypacket/restore/write_failed/03-read-back.json": {
+   "sha256": "4736fd0698688b879cce29310ba57d425eb60e691022e980ea3efae1d961a47a",
+   "size": 1444
   },
   "toypacket/schema/enum_outside_list.json": {
    "sha256": "3f24c912a6e38ef8245f8bd53cd7145789270c30540a1f00316b40f8ed3852fc",

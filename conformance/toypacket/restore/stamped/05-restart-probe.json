@@ -1,0 +1,30 @@
+{
+ "description": "A complete run of a stamped write (firmware ID-1.0) with the operator value tp_unit_id=1234: the stamp frame carries it in the write session only.",
+ "driver": {
+  "expect": "ok",
+  "failed_step": null,
+  "input": "toypacket/restore/inputs/radio_id_edit.tpimg",
+  "items": [
+   [
+    "gain",
+    12
+   ],
+   [
+    "tone",
+    5
+   ]
+  ],
+  "operator_values": {
+   "tp_unit_id": "1234"
+  },
+  "path": "read",
+  "scenario": "stamped",
+  "session": "restart-probe"
+ },
+ "events": [
+  {
+   "disconnect": true
+  }
+ ],
+ "schema_version": "0.1.0"
+}

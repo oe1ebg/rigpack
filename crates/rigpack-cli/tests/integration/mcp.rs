@@ -1692,6 +1692,39 @@ fn a_restore_plan_of_the_new_file_container_is_refused_and_a_changed_file_voids_
     assert_eq!(e.code, 0, "{}", e.err);
 }
 
+#[test]
+fn a_packet_restore_is_planned_and_run_without_a_port() {
+    let backup = Dir::new("mcp-packet-restore");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let file = crate::common::conformance("toypacket/restore/inputs/radio_edit.tpimg")
+        .to_string_lossy()
+        .into_owned();
+    let serial_file = restore_input("container_radio_read.tcx");
+    let rig = Rig::new(vec![], crate::common::packet_restore("full"));
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let t = c.err(
+            "radio_restore_plan",
+            json!({"file": serial_file, "items": {"squelch": 4}, "allow_unverified": true}),
+        );
+        assert!(t.contains("port"), "{t}");
+        let plan = c.ok(
+            "radio_restore_plan",
+            json!({"file": file, "radio": "toypacket", "items": {"gain": 12, "tone": 5}}),
+        );
+        assert_result(MCP_SCHEMA, Some("radio_restore_plan"), &plan, "plan");
+        assert_eq!(plan["kind"], "restore-dry-run");
+        let t = c.err("radio_restore", json!({"token": "nonsense"}));
+        assert!(t.contains("unknown plan token"), "{t}");
+        assert_eq!(c.opened(), 0);
+        let done = c.ok("radio_restore", json!({"token": plan["plan_token"]}));
+        assert_result(MCP_SCHEMA, Some("radio_restore"), &done, "restore");
+        assert_eq!(done["kind"], "restore");
+        assert!(c.opened() > 0);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
 // ---- the capture tools (P50) -------------------------------------------------------------------------------------------
 
 #[test]

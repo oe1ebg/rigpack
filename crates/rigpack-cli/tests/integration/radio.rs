@@ -13,8 +13,8 @@ use rigpack_proto::GatePath;
 use rigpack_spec::schema::validate_def;
 
 use crate::common::{
-    assert_cli, conformance, excluded_port, plain_port, programming_port, scenario, transcripts,
-    Dir, Out, Rig, RADIOS,
+    assert_cli, conformance, excluded_port, packet_restore, plain_port, programming_port, scenario,
+    transcripts, Dir, Out, Rig, RADIOS,
 };
 
 const TC_RADIO: &str = "toyclone/files/image_a_basic.tcimg";
@@ -2045,6 +2045,142 @@ fn a_failed_restart_names_its_step_and_exits_with_the_code_of_its_error() {
         (j["code"].as_str(), j["step"].as_str()),
         (Some("restore-restart-timeout"), Some("restart"))
     );
+}
+
+// --- the restore run over packets -----------------------------------------------------------------------------
+
+/// The arguments of a toypacket restore of the input `file`, items in reverse of the declared order, no port.
+fn packet_restore_args<'a>(file: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "restore",
+        "--radio",
+        "toypacket",
+        "--set",
+        "gain=12",
+        "--set",
+        "tone=5",
+    ];
+    args.extend_from_slice(more);
+    args.push(file);
+    args
+}
+
+#[test]
+fn a_dry_run_packet_restore_needs_no_port_and_opens_nothing() {
+    let rig = Rig::new(vec![], packet_restore("full"));
+    let file = path("toypacket/restore/inputs/radio_edit.tpimg");
+    let o = rig.run(&packet_restore_args(&file, &["--json"]));
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("restore_report", &j);
+    assert_eq!(j["kind"], "restore-dry-run");
+    assert_eq!(step_names(&j), ["write", "restart", "live-set"]);
+    assert_eq!(j["steps"][2]["plan"]["pairs"][0]["key"], "tone");
+    assert_eq!(j["steps"][2]["plan"]["pairs"][1]["key"], "gain");
+    let t = rig.run(&packet_restore_args(&file, &[]));
+    assert_eq!(t.code, 0, "{}", t.err);
+    for word in ["probe every 250 ms, for at most 3000 ms", "tone, gain"] {
+        assert!(t.out.contains(word), "{}", t.out);
+    }
+    assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+}
+
+#[test]
+fn a_live_packet_restore_needs_no_port_and_reports_the_three_steps() {
+    let dir = Dir::new("packet-restore");
+    let backups = dir.path("");
+    let file = path("toypacket/restore/inputs/radio_edit.tpimg");
+    let rig = Rig::new(vec![], packet_restore("full"));
+    let o = rig.run(&packet_restore_args(
+        &file,
+        &["--json", "--live", "--backup-dir", &backups],
+    ));
+    assert_eq!(o.code, 0, "{} {}", o.out, o.err);
+    let j = one_json(&o);
+    machine_schema("restore_report", &j);
+    assert_eq!(j["kind"], "restore");
+    assert_eq!(step_names(&j), ["write", "restart", "live-set"]);
+    assert_eq!(j["steps"][1]["probes"], 3);
+    let rig = Rig::new(vec![], packet_restore("full"));
+    let t = rig.run(&packet_restore_args(
+        &file,
+        &["--live", "--backup-dir", &backups],
+    ));
+    assert_eq!(t.code, 0, "{} {}", t.out, t.err);
+    for word in ["restored: write done", "3 probes", "2 items set"] {
+        assert!(t.out.contains(word), "{}", t.out);
+    }
+}
+
+#[test]
+fn each_failing_packet_restore_exits_with_its_code_and_names_the_step() {
+    for (name, input, code, step) in [
+        (
+            "restart_timeout",
+            "radio_edit",
+            "restore-restart-timeout",
+            Some("restart"),
+        ),
+        (
+            "other_model",
+            "radio_edit",
+            "model-mismatch",
+            Some("restart"),
+        ),
+        (
+            "write_failed",
+            "radio_edit",
+            "readback-mismatch",
+            Some("write"),
+        ),
+        (
+            "live_set_failed",
+            "radio_edit",
+            "machine-failed",
+            Some("live-set"),
+        ),
+        (
+            "undeclared_model",
+            "radio_edit_tp1b",
+            "restore-not-declared",
+            None,
+        ),
+    ] {
+        let dir = Dir::new(&format!("packet-restore-{name}"));
+        let backups = dir.path("");
+        let file = path(&format!("toypacket/restore/inputs/{input}.tpimg"));
+        let handed = packet_restore(name);
+        let count = handed.len();
+        let rig = Rig::new(vec![], handed);
+        let o = rig.run(&packet_restore_args(
+            &file,
+            &["--json", "--live", "--backup-dir", &backups],
+        ));
+        assert_eq!(
+            o.code,
+            rigpack_io::report::exit_of_code(code),
+            "{name}: {} {}",
+            o.out,
+            o.err
+        );
+        let j = one_json(&o);
+        assert_eq!(
+            (j["code"].as_str(), j["step"].as_str()),
+            (Some(code), step),
+            "{name}"
+        );
+        assert_eq!(rig.opens(), count, "{name}");
+    }
+}
+
+#[test]
+fn a_live_restore_of_a_serial_radio_without_a_port_is_still_refused() {
+    let rig = Rig::new(restore_transcripts("full"), vec![]);
+    let file = restore_file("container_radio_read.tcx");
+    let o = rig.run(&["restore", "--live", "--set", "squelch=4", &file]);
+    assert_eq!(o.code, 4, "{} {}", o.out, o.err);
+    assert!(o.err.contains("--port"), "{}", o.err);
+    assert_eq!(rig.opens(), 0);
 }
 
 // --- the wire log (P50) -----------------------------------------------------------------------------------------

@@ -1,0 +1,27 @@
+{
+ "description": "A restart probe is answered by another model: model-mismatch at step restart.",
+ "driver": {
+  "expect": "model-mismatch",
+  "failed_step": "restart",
+  "input": "toypacket/restore/inputs/radio_edit.tpimg",
+  "items": [
+   [
+    "gain",
+    12
+   ],
+   [
+    "tone",
+    5
+   ]
+  ],
+  "path": "read",
+  "scenario": "other_model",
+  "session": "restart-probe"
+ },
+ "events": [
+  {
+   "disconnect": true
+  }
+ ],
+ "schema_version": "0.1.0"
+}

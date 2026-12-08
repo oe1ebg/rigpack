@@ -4,9 +4,12 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **restore:** the restore run works over packet radios (`Driver::restore_packets` and its interruptible form); the CLI,
+  the MCP restore tools and Python restore accept them, with no port. In the packet restart wait a failed device open is
+  waited out; streams are unchanged. toypacket has a made-up restore declaration.
 - **driver:** live get, live set and the interruptible live set run over packet transports. A pack lists its set frames
   through `DriverPack::live_set_frames`, so the pre-flight gates them before any line opens. toypacket has made-up live
-  items. A restore run over packet radios is not available yet.
+  items.
 
 ## v0.2.0 - 2026-12-07
 
