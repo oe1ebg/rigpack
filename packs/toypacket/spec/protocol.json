@@ -151,6 +151,27 @@
    "capture"
   ]
  },
+ "restore": [
+  {
+   "key": "restore_tp1a",
+   "models": [
+    "TP1A"
+   ],
+   "items": [
+    "tone",
+    "gain"
+   ],
+   "restart": {
+    "limit_ms": 3000,
+    "poll_ms": 250
+   },
+   "doc": "Made up: after the image write a TP1A restarts and drops off the bus. The restore run probes it with the identify machine every 250 ms for at most 3000 ms, then sets the tone number and last the gain.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
  "items": [
   {
    "key": "gain",

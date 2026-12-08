@@ -53,6 +53,7 @@ mod read;
 mod record_read;
 mod request_write;
 mod restore;
+mod restore_packets;
 mod secret;
 mod timing;
 #[cfg(feature = "usb")]

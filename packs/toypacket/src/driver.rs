@@ -18,6 +18,8 @@
 //!   operator value `tp_unit_id`; [`DriverPack::operator_slots`] returns it and `write_machine_with` is
 //!   [`crate::proto::write_stamped`], which fills the checked value into the stamp frame after the image. Every other
 //!   identity declares no slot and writes as before.
+//! * A restore run (schema 0.3.17, P31): the protocol declares the made-up restore entry of the model TP1A (tone,
+//!   then gain; made-up restart bounds), which [`DriverPack::restore`] returns for any firmware of that model.
 //! * The grown identity ([`grown_identity`], ADR 0032) is the identity of an image whose length the header declares
 //!   within the limits of `read_growth`; the growing read machine is [`crate::proto::read_sized`]. The plan identity
 //!   keeps its size rule, so a write of a shortened image is refused.
@@ -39,7 +41,7 @@ use std::sync::OnceLock;
 
 use rigpack_proto::{
     ApprovedImage, DriverPack, GeneratedValues, Identity, Machine, OperatorSlot, OperatorValues,
-    ProtoError, Readback, RequestWrite, Session,
+    ProtoError, Readback, RequestWrite, Restore, Session,
 };
 use rigpack_spec::{ModelStatus, Region};
 
@@ -336,5 +338,9 @@ impl DriverPack for TpGate {
 
     fn identify_machine() -> Result<Box<dyn Machine>, ProtoError> {
         identify().map(|m| Box::new(m) as _)
+    }
+
+    fn restore(identity: &Identity) -> Option<Restore> {
+        protocol().restore().for_model(&identity.model)
     }
 }

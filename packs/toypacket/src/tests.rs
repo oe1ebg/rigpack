@@ -1408,3 +1408,21 @@ fn the_model_access_is_the_detection_status_with_both_allowances_open() {
         assert!(a.read && a.write, "{code}");
     }
 }
+
+#[test]
+fn the_restore_declaration_is_that_of_the_model_tp1a_only() {
+    use rigpack_proto::{DriverPack, Identity};
+    let id = |model: &str, firmware: &str| Identity {
+        firmware: firmware.to_string(),
+        ..crate::driver::expected_identity(model).unwrap()
+    };
+    let of = |identity: &Identity| crate::TpGate::restore(identity);
+    for firmware in ["1.01", "ID-1.0"] {
+        let r = of(&id("TP1A", firmware)).unwrap();
+        assert_eq!(r.items, ["tone", "gain"]);
+        assert_eq!((r.limit_ms, r.poll_ms), (3000, 250));
+    }
+    for model in ["TP1B", "TP1C"] {
+        assert!(of(&id(model, "1.01")).is_none(), "{model}");
+    }
+}
