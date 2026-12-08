@@ -1,0 +1,20 @@
+{
+ "description": "The image is of the model TP1B, which has no restore declaration: refused with restore-not-declared before any device opens, so the scenario has no transcript.",
+ "driver": {
+  "expect": "restore-not-declared",
+  "failed_step": null,
+  "input": "toypacket/restore/inputs/radio_edit_tp1b.tpimg",
+  "items": [
+   [
+    "gain",
+    12
+   ],
+   [
+    "tone",
+    5
+   ]
+  ],
+  "scenario": "undeclared_model"
+ },
+ "schema_version": "0.1.0"
+}

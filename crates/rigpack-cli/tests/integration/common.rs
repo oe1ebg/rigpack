@@ -365,6 +365,24 @@ pub fn transcripts(pack: &str, name: &str) -> Vec<Transcript> {
     scenario(pack, name).into_iter().map(|(_, t)| t).collect()
 }
 
+/// The device transcripts of a packet restore scenario, in order (none for a scenario that opens no device).
+pub fn packet_restore(name: &str) -> Vec<Transcript> {
+    let dir = root("toypacket").join("restore").join(name);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().as_encoded_bytes()[0].is_ascii_digit())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|p| {
+            let v: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            Transcript::from_json(&v).unwrap()
+        })
+        .collect()
+}
+
 /// A file of the conformance directory, by its path below `conformance/`.
 pub fn conformance(rel: &str) -> PathBuf {
     root("toyclone").join("..").join(rel)

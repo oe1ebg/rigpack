@@ -976,6 +976,7 @@ def build_fixtures():
     files.update(radio_files())
     files.update(driver_files())
     files.update(live_files())
+    files.update(restore_files())
     files.update(leave_files())
     files.update(identify_files())
     files.update(request_write_files())
@@ -2000,6 +2001,107 @@ def live_files():
 def driver_files():
     return {'toypacket/driver/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in driver_fixtures().items()}
+
+
+# ---- the restore run over packets (conformance/toypacket/restore/<scenario>/NN-<session>.json, SPEC R10, capability P31)
+# One folder per scenario, one transcript per device the driver opens for a restore run of the made-up model TP1A: the
+# write step (the backup read, the write, the read-back), the restart probes (the identify machine; a transcript that
+# starts with a disconnect is a device open that fails while the radio is off the bus) and the live-set step (the backup
+# read, the live get, the live set and the live read-back). The request lists the items in reverse order; the driver
+# sets them in the order the pack declares (tone, then gain). A scenario without a device has only `scenario.json`.
+RESTORE_ITEMS = [['gain', 12], ['tone', 5]]
+RESTORE_FAILED_OPENS = 2        # probes whose open fails before the radio answers
+RESTORE_INPUTS = 'toypacket/restore/inputs/'
+
+
+def restore_inputs():
+    """-> {'<name>': bytes} of the images the restore scenarios write."""
+    edited = radio_images()[1]
+    return {'radio_edit.tpimg': edited,
+            'radio_id_edit.tpimg': operator_images()[1],
+            'radio_edit_tp1b.tpimg': edit(edited, 4, b'TP1B')}
+
+
+def d_silent_probe():
+    """A restart probe whose device opens and never answers the enter."""
+    rec = Recorder()
+    rec.send(enter_request())
+    rec.tick(rec.now + STEP_TIMEOUT['enter'] + 1)
+    return rec
+
+
+def restore_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the restore scenarios."""
+    normal, edited = radio_images()[0], radio_images()[1]
+    id_normal, id_edited = operator_images()
+    corrupt = edit(edited, DRIVER_CORRUPT_AT, bytes([edited[DRIVER_CORRUPT_AT] ^ 0xFF]))
+    other = edit(edited, 4, b'TP1B')
+    declared = [tuple(p) for p in reversed(RESTORE_ITEMS)]
+    old = [(k, dict(LIVE_OLD)[k]) for k, _ in declared]
+
+    def write_step(radio, new, write=None, read_back=None):
+        return [('backup', 'read', d_read(radio)), ('write', 'write', write or d_write(radio, new)),
+                ('read-back', 'read', d_read(new if read_back is None else read_back))]
+
+    def probe(rec):
+        return ('restart-probe', 'read', rec)
+
+    def live_step(image, fail=None):
+        sessions = [('live-backup', 'read', d_read(image)), ('live-get', 'read', d_live_get(image, old)),
+                    ('live-set', 'write', d_live_set(image, declared, fail))]
+        if fail is None:
+            sessions.append(('live-read-back', 'read', d_live_get(image, declared)))
+        return sessions
+
+    def answered(image):
+        return [probe(d_gone()) for _ in range(RESTORE_FAILED_OPENS)] + [probe(d_identify(image))]
+
+    stamped = d_stamped_write(id_normal, id_edited, OPERATOR_UNIT)
+    scenarios = [
+        ('full', 'A complete run: the write step, two restart probes whose device open fails, one answered probe, then '
+         'the live set in the declared order (tone, then gain) with its read-back.', 'radio_edit.tpimg', 'ok', None,
+         write_step(normal, edited) + answered(edited) + live_step(edited)),
+        ('restart_timeout', 'The radio never answers after the write step: failed opens and silent probes run until the '
+         'declared limit, then the run ends with restore-restart-timeout at step restart; no live-set device opens.',
+         'radio_edit.tpimg', 'restore-restart-timeout', 'restart',
+         write_step(normal, edited) + [probe(d_gone()), probe(d_gone()), probe(d_silent_probe()),
+                                       probe(d_silent_probe()), probe(d_silent_probe()), probe(d_gone())]),
+        ('other_model', 'A restart probe is answered by another model: model-mismatch at step restart.',
+         'radio_edit.tpimg', 'model-mismatch', 'restart',
+         write_step(normal, edited) + [probe(d_gone()), probe(d_identify(other))]),
+        ('write_failed', 'The read-back of the write step differs: readback-mismatch at step write; no restart probe '
+         'opens.', 'radio_edit.tpimg', 'readback-mismatch', 'write',
+         write_step(normal, edited, read_back=corrupt)),
+        ('live_set_failed', 'The radio refuses the first set of the live-set step: machine-failed at step live-set.',
+         'radio_edit.tpimg', 'machine-failed', 'live-set',
+         write_step(normal, edited) + [probe(d_identify(edited))] + live_step(edited, fail='nak')),
+        ('undeclared_model', 'The image is of the model TP1B, which has no restore declaration: refused with '
+         'restore-not-declared before any device opens, so the scenario has no transcript.', 'radio_edit_tp1b.tpimg',
+         'restore-not-declared', None, []),
+        ('stamped', 'A complete run of a stamped write (firmware ID-1.0) with the operator value %s=%d: the stamp '
+         'frame carries it in the write session only.' % (OPERATOR_SLOT, OPERATOR_UNIT), 'radio_id_edit.tpimg', 'ok',
+         None, write_step(id_normal, id_edited, write=stamped) + answered(id_edited) + live_step(id_edited)),
+    ]
+    out = {}
+    for name, text, file, expect, step, sessions in scenarios:
+        info = {'scenario': name, 'input': RESTORE_INPUTS + file, 'items': RESTORE_ITEMS, 'expect': expect,
+                'failed_step': step}
+        if name == 'stamped':
+            info['operator_values'] = {OPERATOR_SLOT: str(OPERATOR_UNIT)}
+        if not sessions:
+            out['%s/scenario.json' % name] = {'schema_version': SCHEMA_VERSION, 'description': text, 'driver': info}
+        for i, (session, path, rec) in enumerate(sessions, 1):
+            out['%s/%02d-%s.json' % (name, i, session)] = {
+                'schema_version': SCHEMA_VERSION, 'description': text,
+                'events': rec.events, 'driver': dict(info, session=session, path=path)}
+    return out
+
+
+def restore_files():
+    files = {'toypacket/restore/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in restore_fixtures().items()}
+    files.update({RESTORE_INPUTS + k: v for k, v in restore_inputs().items()})
+    return files
 
 # ---- the leave after a failure (ADR 0033 WP14, conformance/toypacket/leave/<scenario>/NN-<session>.json)
 # Once a session has entered the radio's mode, the driver sends the declared leave frame once after an error, an

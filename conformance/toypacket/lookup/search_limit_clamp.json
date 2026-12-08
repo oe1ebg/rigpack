@@ -530,6 +530,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up: after the image write a TP1A restarts and drops off the bus. The restore run probes it with the identify machine every 250 ms for at most 3000 ms, then sets the tone number and last the gain.",
+     "key": "restore_tp1a",
+     "section": "restore"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "A read whose total size comes from the image header; the block answers are padded.",
      "key": "tp_read_sized",
      "section": "sequences"
@@ -661,8 +667,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 107,
-   "total": 107
+   "shown": 108,
+   "total": 108
   }
  },
  "name": "search_limit_clamp",

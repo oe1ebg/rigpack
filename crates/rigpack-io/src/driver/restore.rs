@@ -1,6 +1,6 @@
 //! The restore run (SPEC G3, R10; schema 0.3.17, capability P31, F25): a backup file written to the radio, a bounded
 //! wait for the radio's restart, then the live set of the caller's items in the pack's declared order, on the session
-//! core.
+//! core. [`run`] carries it out over stream transports, [`run_packets`] over packet transports, with one rule order.
 //!
 //! Before anything is opened, also in a dry run, in this order (a refusal names no step):
 //!
@@ -11,29 +11,35 @@
 //!    or a requested key outside the declared items, is `restore-not-declared` and names the model or the item.
 //! 3. The live-set pre-checks of [`super::live`], unchanged: an empty request or a key twice is `live-keys`, a link
 //!    item without its opt-in `live-link-not-opted-in`, a key or value the pack's live machines cannot build `pack`;
-//!    in a live run, every set frame passes the pre-flight write-path gate (`gate-refused`).
+//!    over packets, a pack without USB settings is `pack` too (a receive takes at most their `in_buffer_size`); in a
+//!    live run, every set frame passes the pre-flight write-path gate (`gate-refused`).
 //!
 //! The caller's items are sorted into the declared order. Then three steps, each on the gated sessions it uses today:
 //!
 //! * `write`: the write of [`super::flow::write_variant`] with every rule of [`super::Driver::write`] (backup, identity
 //!   checks, image policy, gated write, the reconnect of rule 9, read-back), except the secret guard of step 5 (P48):
-//!   a restore puts back the radio's own backup, so its written report has the guard unchecked. Without the live flag it returns its own
-//!   dry-run plan, and the run returns the plan of the three steps without opening anything.
+//!   a restore puts back the radio's own backup, so its written report has the guard unchecked. Over packets it is the
+//!   packet write, with its reconnect through the packet opener. Without the live flag it returns its own dry-run
+//!   plan, and the run returns the plan of the three steps without opening anything.
 //! * `restart`: the run's own bounded reopen. Each probe opens one line and runs the pack's identify machine on one
 //!   read-path session behind the read-path gate of the empty session (no write-path gate, no write factory). The
 //!   wait time is the link time of each probe plus the `poll_ms` pause before the next probe, slept on the injected
 //!   clock; no probe starts once `limit_ms` has passed since the wait began, and no pause is slept for a probe that
 //!   would start after it (`restore-restart-timeout`, naming the
-//!   limit and the probes). An unanswered probe is waited out; an answer of another model than the written image's is
-//!   `model-mismatch`; any other error of a probe ends the step.
+//!   limit and the probes). An unanswered probe (its session ended without an identity) is waited out; an answer of
+//!   another model than the written image's is `model-mismatch`; any other error of a probe ends the step. Over
+//!   packets only, a probe whose device open fails is unanswered too, with a link time of 0, and counts in the probes:
+//!   a packet radio may drop off the bus while it restarts. Over streams a failed open still ends the step (`io`).
 //! * `live-set`: the caller's interrupt is asked first (a raised one ends the run with `live-interrupted` and nothing
-//!   put back, before any live-set frame), then the live set of [`super::flow::live_set`] with its full rule order.
+//!   put back, before any live-set frame), then the live set of [`super::flow::live_set`] (over packets
+//!   [`super::flow::live_set_packets`]) with its full rule order.
 //!
 //! A failed step ends the run with its own error, code unchanged, and names the step; no later step runs.
 //!
-//! The interrupt (ADR 0033 WP14). [`super::Driver::restore`] asks the caller's handle only at the start of the
-//! `live-set` step. [`super::Driver::restore_interruptible`] asks it at every step; the checks before any line opens
-//! and a dry run take none and open nothing:
+//! The interrupt (ADR 0033 WP14). [`super::Driver::restore`] and [`super::Driver::restore_packets`] ask the caller's
+//! handle only at the start of the `live-set` step. [`super::Driver::restore_interruptible`] and
+//! [`super::Driver::restore_packets_interruptible`] ask it at every step; the checks before any line opens and a dry
+//! run take none and open nothing:
 //!
 //! * `write`: at the progress points of the backup read, the drift check and the write session up to its last write
 //!   frame, as an interruptible write. A raised handle ends the run with `interrupted`, step `write`; the leave frame is
@@ -49,20 +55,21 @@ use serde_json::Value;
 
 use super::exchange::Held;
 use super::flow::{
-    and, done, exchange, interrupt_point, live_set, nobody, open, preflight, sleep,
-    uninterruptible, write_guarded, FlowExt,
+    and, ask, done, exchange, interrupt_point, live_set, live_set_packets, nobody, preflight,
+    sleep, uninterruptible, write_guarded, FlowExt,
 };
 use super::link::LinkOpener;
 use super::live::LivePlan;
 use super::live_declared::interrupted;
 use super::rules::{
-    check_id, check_keys, check_link_opt_in, check_model, identity_of, live_sessions,
+    check_id, check_keys, check_link_opt_in, check_model, identity_of, live_sessions, packet_size,
 };
-use super::session::{pump_interruptible, StreamLines};
+use super::session::{pump_interruptible, Lines, SizedPacketLines, StreamLines};
 use super::step::{owned_pairs, BoxFlow, Core, Event, Flow, Poll, Step};
 use super::{Clock, DriverOptions, Interrupt, PackFns, Report};
 use crate::error::{DriverError, RestoreError, RestoreStep};
 use crate::report::{RestartWait, RestoreDone, RestorePlan, RestoreReport};
+use crate::transport::PacketOpener;
 
 /// The session name of a restart probe.
 const PROBE: &str = "restart-probe";
@@ -84,16 +91,77 @@ pub(crate) fn run(
     clock: &mut dyn Clock,
     interrupt: &mut dyn Interrupt,
 ) -> Result<RestoreReport, RestoreError> {
-    let core = Core::new(restore(
-        *pack,
-        options.clone(),
+    let run = Run {
+        pack,
+        options,
         variant_confirmed,
-        file.to_vec(),
-        owned_pairs(items),
-    ));
-    match pump_interruptible(core, &mut StreamLines(opener), clock, interrupt) {
-        Ok(ended) => ended,
-        Err(error) => Err(RestoreError { step: None, error }),
+        file,
+        items,
+        packets: false,
+    };
+    run.on(&mut StreamLines(opener), clock, interrupt)
+}
+
+/// [`run`] over the devices of a packet `opener`: a receive takes at most the `in_buffer_size` of the pack's USB
+/// settings. A pack without them is refused (`pack`) with the checks before any line, so in a dry run too, and the
+/// opener is never asked.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_packets(
+    pack: &PackFns,
+    options: &DriverOptions,
+    variant_confirmed: bool,
+    file: &[u8],
+    items: &[(&str, Value)],
+    opener: &mut dyn PacketOpener,
+    clock: &mut dyn Clock,
+    interrupt: &mut dyn Interrupt,
+) -> Result<RestoreReport, RestoreError> {
+    let mut lines = SizedPacketLines {
+        opener,
+        // a pack without USB settings gets size 0 here; the checks refuse it before any line opens
+        receive: packet_size(pack.protocol).unwrap_or_default(),
+    };
+    let run = Run {
+        pack,
+        options,
+        variant_confirmed,
+        file,
+        items,
+        packets: true,
+    };
+    run.on(&mut lines, clock, interrupt)
+}
+
+/// The inputs of one restore run, and its transport kind.
+struct Run<'r> {
+    pack: &'r PackFns,
+    options: &'r DriverOptions,
+    variant_confirmed: bool,
+    file: &'r [u8],
+    items: &'r [(&'r str, Value)],
+    packets: bool,
+}
+
+impl Run<'_> {
+    /// The core's restore run over `lines`.
+    fn on(
+        self,
+        lines: &mut dyn Lines,
+        clock: &mut dyn Clock,
+        interrupt: &mut dyn Interrupt,
+    ) -> Result<RestoreReport, RestoreError> {
+        let core = Core::new(restore(
+            *self.pack,
+            self.options.clone(),
+            self.variant_confirmed,
+            self.file.to_vec(),
+            owned_pairs(self.items),
+            self.packets,
+        ));
+        match pump_interruptible(core, lines, clock, interrupt) {
+            Ok(ended) => ended,
+            Err(error) => Err(RestoreError { step: None, error }),
+        }
     }
 }
 
@@ -130,6 +198,8 @@ struct Checked {
     declaration: Restore,
     /// The caller's items in the declared order.
     pairs: Vec<(String, Value)>,
+    /// Over packets, the receive size of the pack's USB settings; `None` over streams.
+    receive: Option<usize>,
 }
 
 /// Rule 1: the image of a backup file, or `backup-not-radio-read`.
@@ -166,12 +236,14 @@ fn declared(
     Ok((declaration, sorted))
 }
 
-/// Rules 1 to 3, before any line opens.
+/// Rules 1 to 3, before any line opens. Over packets (`packets`), a pack without USB settings is `pack` with the
+/// live-set pre-checks, before the pre-flight gate.
 fn check(
     pack: &PackFns,
     live: bool,
     file: Vec<u8>,
     pairs: Vec<(String, Value)>,
+    packets: bool,
 ) -> Result<Ended<Checked>, DriverError> {
     check_id(pack.id)?;
     let image = backup_image(pack, file)?;
@@ -190,6 +262,10 @@ fn check(
     (pack.live_set)(&identity, &refs)
         .and_then(|_| (pack.live_get)(&identity, &key_refs))
         .map_err(DriverError::Pack)?;
+    let receive = match packets {
+        true => Some(packet_size(pack.protocol)?),
+        false => None,
+    };
     if live {
         preflight(*pack, &identity, &pairs)?;
     }
@@ -198,6 +274,7 @@ fn check(
         identity,
         declaration,
         pairs,
+        receive,
     }))
 }
 
@@ -208,44 +285,52 @@ fn restore<'a>(
     variant_confirmed: bool,
     file: Vec<u8>,
     pairs: Vec<(String, Value)>,
+    packets: bool,
 ) -> BoxFlow<'a, Ended<RestoreReport>> {
-    and(check(&pack, options.live, file, pairs), move |checked| {
-        let Checked {
-            image,
-            identity,
-            declaration,
-            pairs,
-        } = match checked {
-            Ok(checked) => checked,
-            Err(e) => return done(Ok(Err(e))),
-        };
-        // a restore uses no write kind and runs no secret guard (P48): neither option reaches its write step.
-        // P52: the run's explicit operator values reach its write step unchanged, which checks them as a write does;
-        // the restart probes and the live-set sessions never use them.
-        let write_options = DriverOptions {
-            clone: false,
-            allow_secret_change: false,
-            ..options.clone()
-        };
-        // the write step asks no interrupt after its compare: in an interruptible run the restart step asks it first
-        let write = write_guarded(
-            pack,
-            write_options,
-            variant_confirmed,
-            image,
-            None,
-            false,
-            false,
-        );
-        at(RestoreStep::Write, write).then(move |written| match written {
-            Err(e) => done(Ok(Err(e))),
-            Ok(Report::DryRun(write)) => {
-                let plan = dry_run(&pack, write, identity, declaration, pairs);
-                done(Ok(Ok(RestoreReport::DryRun(Box::new(plan)))))
-            }
-            Ok(report) => live_steps(pack, options, identity, declaration, pairs, report),
-        })
-    })
+    and(
+        check(&pack, options.live, file, pairs, packets),
+        move |checked| {
+            let Checked {
+                image,
+                identity,
+                declaration,
+                pairs,
+                receive,
+            } = match checked {
+                Ok(checked) => checked,
+                Err(e) => return done(Ok(Err(e))),
+            };
+            // a restore uses no write kind and runs no secret guard (P48): neither option reaches its write step.
+            // P52: the run's explicit operator values reach its write step unchanged, which checks them as a write does;
+            // the restart probes and the live-set sessions never use them.
+            let write_options = DriverOptions {
+                clone: false,
+                allow_secret_change: false,
+                ..options.clone()
+            };
+            // the write step asks no interrupt after its compare: in an interruptible run the restart step asks it first.
+            // Over packets it is the packet write: its sessions and its reconnect receive at most the USB settings' size.
+            let write = write_guarded(
+                pack,
+                write_options,
+                variant_confirmed,
+                image,
+                receive,
+                false,
+                false,
+            );
+            at(RestoreStep::Write, write).then(move |written| match written {
+                Err(e) => done(Ok(Err(e))),
+                Ok(Report::DryRun(write)) => {
+                    let plan = dry_run(&pack, write, identity, declaration, pairs);
+                    done(Ok(Ok(RestoreReport::DryRun(Box::new(plan)))))
+                }
+                Ok(report) => {
+                    live_steps(pack, options, identity, declaration, pairs, report, receive)
+                }
+            })
+        },
+    )
 }
 
 /// The plan of the three steps without the live flag: nothing is opened.
@@ -278,7 +363,8 @@ fn dry_run(
     }
 }
 
-/// The restart wait and the live set, after the write step `written`.
+/// The restart wait and the live set, after the write step `written`. `receive` is the packet receive size of a
+/// run over packets, `None` over streams.
 fn live_steps<'a>(
     pack: PackFns,
     options: DriverOptions,
@@ -286,12 +372,14 @@ fn live_steps<'a>(
     declaration: Restore,
     pairs: Vec<(String, Value)>,
     written: Report,
+    receive: Option<usize>,
 ) -> BoxFlow<'a, Ended<RestoreReport>> {
     let wait = Wait {
         pack,
         expected: identity.clone(),
         limit_ms: declaration.limit_ms,
         poll_ms: declaration.poll_ms,
+        receive,
     };
     at(RestoreStep::Restart, wait.probe(1, 0)).then(move |restart| {
         let restart = match restart {
@@ -304,7 +392,10 @@ fn live_steps<'a>(
                 restored: Vec::new(),
             })),
             // the live set takes the interrupt only at its own points, between its sessions
-            false => live_set(uninterruptible(pack), options, identity, pairs),
+            false => match receive {
+                Some(_) => live_set_packets(uninterruptible(pack), options, identity, pairs),
+                None => live_set(uninterruptible(pack), options, identity, pairs),
+            },
         });
         at(RestoreStep::LiveSet, live).then(move |outcome| {
             done(Ok(outcome.map(|live_set| {
@@ -326,6 +417,8 @@ struct Wait {
     expected: Identity,
     limit_ms: Millis,
     poll_ms: Millis,
+    /// Over packets, the receive size of each probe's device; `None` over streams.
+    receive: Option<usize>,
 }
 
 impl Wait {
@@ -340,39 +433,45 @@ impl Wait {
             .and_then(|m| (self.pack.probe_gate)().map(|g| (m, g)))
             .map_err(DriverError::Pack);
         let pack = self.pack;
+        let receive = self.receive;
         and(built, move |(machine, gate)| {
-            open(None)
-                .then(|()| tick())
-                .then(move |start| {
-                    exchange(
-                        pack,
-                        PROBE,
-                        GatePath::Read,
-                        String::new(),
-                        nobody(),
-                        Held::Owned(machine),
-                        gate,
-                        false,
-                        None,
-                    )
-                    .then(move |end| {
-                        tick().then(move |now| done(Ok((end, now.saturating_sub(start)))))
+            probe_open(receive).then(move |opened| {
+                if !opened {
+                    // over packets only: the radio is off the bus while it restarts, a probe with link time 0
+                    return self.next(n, waited);
+                }
+                tick()
+                    .then(move |start| {
+                        exchange(
+                            pack,
+                            PROBE,
+                            GatePath::Read,
+                            String::new(),
+                            nobody(),
+                            Held::Owned(machine),
+                            gate,
+                            false,
+                            None,
+                        )
+                        .then(move |end| {
+                            tick().then(move |now| done(Ok((end, now.saturating_sub(start)))))
+                        })
                     })
-                })
-                .then(move |(end, took)| {
-                    let waited = waited + took;
-                    match end.outcome {
-                        Ok(outcome) => done(
-                            identity_of(outcome, PROBE)
-                                .and_then(|radio| check_model(&self.expected, &radio))
-                                .map(|()| RestartWait {
-                                    probes: n,
-                                    waited_ms: waited,
-                                }),
-                        ),
-                        Err(_) => self.next(n, waited),
-                    }
-                })
+                    .then(move |(end, took)| {
+                        let waited = waited + took;
+                        match end.outcome {
+                            Ok(outcome) => done(
+                                identity_of(outcome, PROBE)
+                                    .and_then(|radio| check_model(&self.expected, &radio))
+                                    .map(|()| RestartWait {
+                                        probes: n,
+                                        waited_ms: waited,
+                                    }),
+                            ),
+                            Err(_) => self.next(n, waited),
+                        }
+                    })
+            })
         })
     }
 
@@ -387,6 +486,17 @@ impl Wait {
         }
         sleep(self.poll_ms).then(move |()| self.probe(n + 1, waited))
     }
+}
+
+/// Open the line of a probe: `true` when it opened. Over packets (`receive` set) a failed device open is `false`, an
+/// unanswered probe; over streams it is `io` and ends the step, as before.
+pub(super) fn probe_open<'a>(receive: Option<usize>) -> BoxFlow<'a, bool> {
+    ask(Step::Open { receive }, move |event| match event {
+        Event::Opened => Ok(Ok(true)),
+        Event::Failed(_) if receive.is_some() => Ok(Ok(false)),
+        Event::Failed(error) => Ok(Err(DriverError::Io(error))),
+        event => Err(event),
+    })
 }
 
 /// The link's clock now.
