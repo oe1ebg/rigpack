@@ -579,6 +579,12 @@ existing backup folder, the full backup saved before the write, the identity che
 image policy, the gated write, the reconnect through the same opener and the read-back compare. No caller supplies a
 service, a characteristic or any other Bluetooth setting: only the pack's declared `ble` is used.
 
+The GATT step cores of `driver::step` (`identify_gatt`, `read_gatt_with`, `write_gatt_variant` and their
+`_interruptible` forms) are the same flows for a pump outside the driver: the same gates, gate paths and rule order as the
+packet step cores. They differ only in the receive size of the open step, the fixed 514 bytes, and they end with `pack`
+before any open step for a pack without `ble`. The wasm `Session` uses them for a pack that declares `ble` without
+`usb`; a frame still reaches the browser's transport only as the bytes of a send step.
+
 The Web Bluetooth transport of rigpack-js (ADR 0038) writes only slices of a frame the pump issued: its `send` takes only a
 `SendFrame`, writes its bytes to the declared write characteristic in order, in slices of at most the MTU minus 3 bytes,
 and no other method writes to a characteristic. As on every JS transport, a frame is single use (see the JavaScript

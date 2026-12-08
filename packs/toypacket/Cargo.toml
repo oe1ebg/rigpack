@@ -16,6 +16,10 @@ rigpack-codec = { path = "../../crates/rigpack-codec" }
 rigpack-proto = { path = "../../crates/rigpack-proto" }
 serde_json.workspace = true
 
+[build-dependencies]
+# build.rs derives the spec of the Bluetooth-only variant from spec/
+serde_json.workspace = true
+
 [dev-dependencies]
 # the shared conformance runner and gate-corpus replay of the integration tier (dev-only, never published)
 rigpack-conformance = { path = "../../crates/rigpack-conformance" }

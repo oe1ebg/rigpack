@@ -17,9 +17,10 @@ export function findRadio(radios: readonly RadioInfo[], id: string): RadioInfo |
   return radios.find((r) => r.id === id);
 }
 
-/** The way of a radio's plain entry: its link. */
+/** The way of a radio's plain entry: its link. A packet link without `usb` is reached the Bluetooth way. */
 export function plainWay(radio: RadioInfo): RadioWay {
-  return radio.link.kind === 'stream' ? 'serial' : 'usb';
+  if (radio.link.kind === 'stream') return 'serial';
+  return radio.link.usb ? 'usb' : 'bluetooth';
 }
 
 /** One entry of the radio picker. */
@@ -30,12 +31,16 @@ export interface RadioEntry {
   way: RadioWay;
 }
 
-/** The entries of the picker: each radio, and a second entry for a radio that has a Bluetooth link. */
+/**
+ * The entries of the picker: each radio, and a second entry for a radio that has a Bluetooth link beside its USB link. A
+ * radio that is reached only over Bluetooth has that one entry.
+ */
 export function entriesOf(radios: readonly RadioInfo[]): RadioEntry[] {
   return radios.flatMap((radio) => {
     const plain: RadioEntry = { key: radio.id, label: radio.name, radio, way: plainWay(radio) };
     if (radio.link.kind !== 'packet' || !radio.link.ble) return [plain];
-    return [plain, { key: `bluetooth:${radio.id}`, label: `${radio.name} (Bluetooth)`, radio, way: 'bluetooth' as const }];
+    const bluetooth: RadioEntry = { key: `bluetooth:${radio.id}`, label: `${radio.name} (Bluetooth)`, radio, way: 'bluetooth' };
+    return radio.link.usb ? [plain, bluetooth] : [bluetooth];
   });
 }
 
@@ -47,7 +52,7 @@ export function linkSummary(radio: RadioInfo, way: RadioWay = plainWay(radio)): 
     const s = link.serial;
     return `serial, ${s.rate} baud, ${s.dataBits} data bits, parity ${s.parity}, ${s.stopBits} stop bits`;
   }
-  return `USB packets, interface ${link.usb.interface}`;
+  return link.usb ? `USB packets, interface ${link.usb.interface}` : 'packets, no USB link';
 }
 
 /** The options of `read`: the radio, the model, the transport, the backup target when the Platform gave one, and the progress callback. */

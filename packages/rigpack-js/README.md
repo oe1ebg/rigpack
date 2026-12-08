@@ -5,7 +5,7 @@ are `Uint8Array`, documents and results are plain objects, and every type is gen
 (`spec/schema/`) and its API dictionary (`spec/dictionary/binding_api.json`). The package is private and not published.
 
 The packs in the module are the ones the product compiled in. This repository's test product holds the two synthetic
-packs, toyclone and toypacket. No pack, spec or rule is loaded at run time: nothing a caller passes can add one.
+packs, toyclone and toypacket, and toypacket's Bluetooth-only variant toypacketble. No pack, spec or rule is loaded at run time: nothing a caller passes can add one.
 
 There is no radio access in this package: no machine, no transport and no function that sends or receives frame bytes.
 
@@ -98,7 +98,8 @@ transport sends only a `SendFrame` that the pump took from a send step of the co
 `SendFrame` or `VendorCall` can be taken only once: a second send or vendor call with the same object is refused with a
 `TypeError` before any byte is written, on every transport, also when the first attempt failed.
 
-Bluetooth (ADR 0038): a radio whose packet link has `ble` is also reached over Web Bluetooth. `requestBluetoothDevice(radio)`
+Bluetooth (ADR 0038): a radio whose packet link has `ble` is reached over Web Bluetooth. A link with `ble` and no `usb`
+is reached only that way: `webUsb` and `requestUsbDevice` refuse it. `requestBluetoothDevice(radio)`
 opens the browser's chooser for the declared service. It needs a user gesture: call it first in the handler, before any
 other awaited call. `webBluetooth(device, { mtu })` is a packet transport that writes the frame in slices of the MTU minus
 3 bytes. The browser does not report the MTU, so it is the pack's declared minimum unless you pass a larger `mtu` (up to

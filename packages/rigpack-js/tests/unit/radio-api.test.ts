@@ -19,8 +19,8 @@ describe('the package module (the real core)', () => {
   const stream = radios.find((r) => r.link.kind === 'stream') as RadioInfo;
   const packet = radios.find((r) => r.link.kind === 'packet') as RadioInfo;
 
-  it('lists the two radios of the test product with the links of their protocols', () => {
-    expect(radios).toHaveLength(2);
+  it('lists the three radios of the test product with the links of their protocols', () => {
+    expect(radios.map((r) => r.id)).toEqual(['toyclone', 'toypacket', 'toypacketble']);
     expect(stream.link).toMatchObject({ kind: 'stream', serial: { rate: expect.any(Number) as number } });
     expect(packet.link).toMatchObject({ kind: 'packet', usb: { match: { vendorId: expect.any(Number) as number } } });
     expect(packet.link).toMatchObject({
@@ -34,6 +34,16 @@ describe('the package module (the real core)', () => {
       },
     });
     expect(stream.link).not.toHaveProperty('ble');
+  });
+
+  it('lists the Bluetooth-only radio with the ble link of its pack and no usb', async () => {
+    const only = radios.find((r) => r.id === 'toypacketble') as RadioInfo;
+    expect(only.link).toEqual({ kind: 'packet', ble: packet.link.kind === 'packet' ? packet.link.ble : undefined });
+    expect(only.models).toEqual(packet.models);
+    const usb = { requestDevice: vi.fn() };
+    vi.stubGlobal('navigator', { usb });
+    await expect(pkg.requestUsbDevice(only.id)).rejects.toMatchObject({ kind: 'request' });
+    expect(usb.requestDevice).not.toHaveBeenCalled();
   });
 
   it('describes each radio with the name of its pack and its models, in spec order', () => {

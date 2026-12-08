@@ -193,5 +193,5 @@ export function bluetoothTransport(radio: RadioInfo, scenario: string): Transpor
   if (radio.link.kind !== 'packet' || !radio.link.ble) throw new Error('the radio has no Bluetooth link');
   const fake = testModule.FakeRadio.packet(sessionsOf('toypacket', scenario));
   // an MTU of 517 keeps each frame in one write, as the packet fake expects
-  return rigpack.webBluetooth(bluetoothPeer(radio.link.ble, fake, radio.link.usb.inBufferSize), { mtu: 517 });
+  return rigpack.webBluetooth(bluetoothPeer(radio.link.ble, fake, radio.link.usb?.inBufferSize ?? 514), { mtu: 517 });
 }

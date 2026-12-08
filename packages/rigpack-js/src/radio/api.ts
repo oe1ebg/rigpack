@@ -291,7 +291,13 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       return end.result as unknown as WriteResult;
     },
 
-    requestUsbDevice: async (radio) => requestUsbDeviceFor(radioOf(radio).link),
+    requestUsbDevice: async (radio) => {
+      const { id, link } = radioOf(radio);
+      if (link.kind === 'packet' && link.usb === undefined) {
+        throw new RigpackError('request', `radio ${id} has no USB link; use requestBluetoothDevice`);
+      }
+      return requestUsbDeviceFor(link);
+    },
 
     requestBluetoothDevice: async (radio) => requestBluetoothDeviceFor(radioOf(radio).link),
   };

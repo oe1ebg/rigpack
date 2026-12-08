@@ -38,8 +38,8 @@ export interface BleLink {
   minMtu: number;
 }
 
-/** How a radio is reached. */
-export type RadioLink = { kind: 'stream'; serial: SerialLink } | { kind: 'packet'; usb: UsbLink; ble?: BleLink };
+/** How a radio is reached. A packet link without `usb` is reached only over Bluetooth, through its `ble`. */
+export type RadioLink = { kind: 'stream'; serial: SerialLink } | { kind: 'packet'; usb?: UsbLink; ble?: BleLink };
 
 /** A radio of the product, as `radios()` lists it: the contract's descriptor, its link narrowed to `RadioLink`. */
 export type RadioInfo = Omit<RadioDescriptor, 'link'> & { link: RadioLink };

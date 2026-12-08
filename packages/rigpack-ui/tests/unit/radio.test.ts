@@ -1,6 +1,6 @@
 import type { Progress } from 'rigpack-js';
 import { describe, expect, it } from 'vitest';
-import { entriesOf, findRadio, imageName, linkSummary, modelsOf, progressText, readOptions, runIdentify, runRead } from '../../src/logic/radio.js';
+import { entriesOf, findRadio, imageName, linkSummary, modelsOf, plainWay, progressText, readOptions, runIdentify, runRead } from '../../src/logic/radio.js';
 import { BLE_RADIOS, RADIOS, fakeApi, fakePlatform } from './support.js';
 
 const [radioA, radioB] = RADIOS;
@@ -84,6 +84,14 @@ describe('the Bluetooth entry', () => {
     ]);
     expect(entriesOf(RADIOS)).toHaveLength(2);
     expect(new Set(entriesOf(BLE_RADIOS).map((e) => e.key)).size).toBe(3);
+  });
+
+  it('is the only entry of a radio without a usb link, reached the Bluetooth way', () => {
+    if (packet.link.kind !== 'packet') throw new Error('not a packet radio');
+    const only = { ...packet, id: 'made-c', name: 'Made Up C', link: { kind: 'packet' as const, ble: packet.link.ble! } };
+    expect(entriesOf([only]).map((e) => [e.label, e.way])).toEqual([['Made Up C (Bluetooth)', 'bluetooth']]);
+    expect(plainWay(only)).toBe('bluetooth');
+    expect(linkSummary(only)).toBe('Bluetooth LE, service made-up-service');
   });
 
   it('has its own link line', () => {

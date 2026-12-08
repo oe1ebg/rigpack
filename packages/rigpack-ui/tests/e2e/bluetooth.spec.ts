@@ -2,13 +2,20 @@
 // request and the refusal of a device without the declared service. The injected `navigator.bluetooth` is a fake whose
 // device offers no service; Playwright has no Web Bluetooth device emulation.
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 interface BluetoothLog {
   requests: unknown[];
   writes: number;
 }
 
-test('the Bluetooth entry asks for the declared service and reports a device without it', async ({ page }) => {
+// the radios of the test product that have a Bluetooth entry, by the full label of that entry
+const ENTRIES = [
+  { title: 'the Bluetooth entry', label: 'TP-1 (toypacket, synthetic) (Bluetooth)' },
+  { title: 'the entry of the Bluetooth-only radio', label: 'TP-1 BLE (toypacketble, synthetic) (Bluetooth)' },
+];
+
+async function checkEntry(page: Page, label: string): Promise<void> {
   await page.addInitScript(() => {
     const log = { requests: [] as unknown[], writes: 0 };
     const write = () => {
@@ -47,8 +54,7 @@ test('the Bluetooth entry asks for the declared service and reports a device wit
 
   // the radio picker is the first selection of the panel
   const picker = page.locator('main select').first();
-  const label = await picker.locator('option', { hasText: '(Bluetooth)' }).textContent();
-  await picker.selectOption({ label: label ?? '' });
+  await picker.selectOption({ label });
   const line = page.getByText(/^Bluetooth LE, service /);
   await expect(line).toBeVisible();
   const service = ((await line.textContent()) ?? '').replace('Bluetooth LE, service ', '').trim().toLowerCase();
@@ -59,4 +65,10 @@ test('the Bluetooth entry asks for the declared service and reports a device wit
   const log = await page.evaluate(() => (window as unknown as { bluetoothLog: BluetoothLog }).bluetoothLog);
   expect(log.requests).toEqual([{ filters: [{ services: [service] }] }]);
   expect(log.writes).toBe(0);
-});
+}
+
+for (const { title, label } of ENTRIES) {
+  test(`${title} asks for the declared service and reports a device without it`, async ({ page }) => {
+    await checkEntry(page, label);
+  });
+}
