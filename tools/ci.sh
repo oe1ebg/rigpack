@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The test runbook. Unit tier by default (what GitHub CI runs). --integration adds the integration tier, --coverage
 # adds coverage; the full tiers run locally and in factory runs (docs/DEVELOPMENT.md). --skip-text-checks skips the six
-# radio-neutral text checks (a CI job that repeats them elsewhere). The opening checks run one after another, the later
-# steps in parallel; every run ends with a timing summary.
+# radio-neutral text checks (a CI job that repeats them elsewhere). The opening steps (the checks, then the pinned Rust
+# toolchain) run one after another, the later steps in parallel; every run ends with a timing summary.
 # Every step is skipped with a note while the component it tests does not exist yet (bootstrap phase).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -194,6 +194,14 @@ end
 begin "ADR index"
 if [ "$SKIP_TEXT" = 1 ]; then skip_step "--skip-text-checks"
 else uv run tools/check_adr_index.py; fi
+end
+
+# alone, before the parallel steps: several of them start cargo or rustup, and parallel installs of the pinned toolchain
+# race in the rustup download folder. Without a toolchain name, rustup takes it and its components from rust-toolchain.toml
+begin "rust toolchain"
+if [ ! -f Cargo.toml ] || [ ! -f rust-toolchain.toml ]; then skip_step "no Cargo workspace or no rust-toolchain.toml"
+elif ! command -v rustup >/dev/null; then skip_step "rustup not installed (the Rust on PATH is used as it is)"
+else rustup toolchain install --no-self-update </dev/null; fi
 end
 
 # The later steps run in parallel (see the registrations at the end). Each is one function

@@ -21,7 +21,8 @@ SWITCH = "--skip-text-checks"
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or BASH is None, reason="needs bash, not on Windows")
 
-OPENING = ["deny list", "no radio data", "tracked paths", "secret scan", "action pins", "ADR index"]
+OPENING = ["deny list", "no radio data", "tracked paths", "secret scan", "action pins", "ADR index", "rust toolchain"]
+TOOLCHAIN = "rustup toolchain install --no-self-update"
 LATER = ["tool tests", "spec", "fixtures", "rust", "dependency policy (cargo-deny, deny.toml)", "python", "javascript"]
 TEXT_CHECKS = ["deny list", "no radio data", "tracked paths", "action pins", "ADR index", "spec"]
 TEXT_SCRIPTS = ["check_deny_list", "check_no_radio_data", "check_tracked_paths", "check_action_pins",
@@ -49,7 +50,8 @@ class Repo:
         self.stubs.mkdir()
         shutil.copy(ROOT / "tools" / "ci.sh", self.root / "tools" / "ci.sh")
         for name in ("tools/spec_check.py", "tools/make_fixtures.py", "packs/p/spec/fields.json",
-                     "conformance/MANIFEST.json", "Cargo.toml", "deny.toml", "pnpm-workspace.yaml"):
+                     "conformance/MANIFEST.json", "Cargo.toml", "rust-toolchain.toml", "deny.toml",
+                     "pnpm-workspace.yaml"):
             (self.root / name).write_text("\n", encoding="utf-8")
         (self.root / "package.json").write_text(json.dumps({"engines": {"node": ">=26.0.0"}}), encoding="utf-8")
         for tool in SYSTEM:
@@ -144,8 +146,57 @@ def test_a_failing_opening_step_starts_no_later_step(repo):
     repo.hook('case "$line" in *check_adr_index*) exit 7 ;; esac\n')
     done, _ = repo.run()
     assert done.returncode == 7
-    assert headings(done.stdout) == OPENING
+    assert headings(done.stdout) == OPENING[:-1]
     assert summary(done.stdout)["ADR index"] == "failed"
+    assert "all steps done" not in done.stdout
+
+
+def test_the_toolchain_is_installed_before_any_later_command_starts(repo):
+    repo.hook(f'case "$line" in "{TOOLCHAIN}") sleep 0.5; echo "toolchain done" >> "$STUB_DIR/log" ;; esac\n')
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout
+    start = calls.index(TOOLCHAIN)
+    assert calls[start + 1] == "toolchain done"
+    # before it only the opening checks: no cargo, maturin, pnpm, wasm-pack, pytest or other rustup call
+    assert all(c.startswith("uv run tools/check_") for c in calls[:start]), calls[:start]
+    assert calls.count(TOOLCHAIN) == 1
+    for word in ("cargo ", "maturin", "pnpm ", "pytest", "rustup target list"):
+        assert any(word in c for c in calls[start + 2:]), word
+
+
+def test_the_runbook_takes_the_toolchain_from_its_file():
+    text = (ROOT / "tools" / "ci.sh").read_text(encoding="utf-8")
+    pin = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+    assert re.search(r'channel = "([^"]+)"', pin).group(1) not in text
+
+
+def test_without_rustup_the_toolchain_step_is_skipped(repo):
+    (repo.stubs / "rustup").unlink()
+    (repo.stubs / "wasm-pack").unlink()  # the javascript build needs the wasm target through rustup
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "skipped: rustup not installed" in block(done.stdout, "rust toolchain")
+    assert summary(done.stdout)["rust toolchain"] == "skipped"
+    assert "cargo test --workspace" in calls
+
+
+@pytest.mark.parametrize("missing", ["Cargo.toml", "rust-toolchain.toml"])
+def test_without_a_workspace_or_a_toolchain_file_the_toolchain_step_is_skipped(repo, missing):
+    (repo.root / missing).unlink()
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "skipped: no Cargo workspace or no rust-toolchain.toml" in block(done.stdout, "rust toolchain")
+    assert summary(done.stdout)["rust toolchain"] == "skipped"
+    assert not any(c.startswith("rustup toolchain") for c in calls)
+
+
+def test_a_failing_toolchain_install_starts_no_later_step(repo):
+    repo.hook(f'case "$line" in "{TOOLCHAIN}") exit 6 ;; esac\n')
+    done, calls = repo.run()
+    assert done.returncode == 6
+    assert headings(done.stdout) == OPENING
+    assert summary(done.stdout)["rust toolchain"] == "failed"
+    assert calls[-1] == TOOLCHAIN
     assert "all steps done" not in done.stdout
 
 

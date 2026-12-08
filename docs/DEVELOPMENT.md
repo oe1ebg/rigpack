@@ -35,11 +35,19 @@ into the table above. A test checks that every pinned tool is listed here.
 `tools/ci.sh` takes `--integration`, `--coverage` and `--skip-text-checks`, in any order.
 
 **Order and parallel steps.** The opening checks run one after another, and each must pass or skip before the next one
-starts: deny list, no radio data, tracked paths, secret scan, action pins, ADR index. Only then do the later steps start.
+starts: deny list, no radio data, tracked paths, secret scan, action pins, ADR index and, last, rust toolchain. Only then
+do the later steps start.
 They run in parallel: tool tests, spec, fixtures, rust and dependency policy start together. python starts after rust
 (one host build at a time in the cargo target directory), and with `--coverage` also after the tool tests, whose Python
 coverage data its floor check reads. javascript starts after the tool tests, which read sources that its build generates.
 There is no switch for a serial run.
+
+**Rust toolchain.** The step runs `rustup toolchain install --no-self-update` (rustup 1.28 or later), which installs the
+toolchain pinned in `rust-toolchain.toml` with the components that file names, and does nothing when they are there. It
+runs alone before the parallel group because parallel installs of the pinned toolchain race in the rustup download
+folder (a fresh CI runner has no toolchain yet). It does not install the target `wasm32-unknown-unknown`
+(`just dev-tools` does). It is skipped with a note without `Cargo.toml`, without `rust-toolchain.toml` or without rustup
+on `PATH` (a Rust from a package manager).
 
 **Output and failure.** The heading and the whole output (stdout and stderr, both on stdout) of a later step are printed
 as one block when it ends. The blocks always come in the order of the script, so a block can wait for an earlier, slower
