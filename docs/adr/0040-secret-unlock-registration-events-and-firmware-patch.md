@@ -1,6 +1,6 @@
 # 0040. Secret unlock, registration, event subscription and firmware patch
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-09)
 **Date:** 2026-12-09
 
 ## Context
