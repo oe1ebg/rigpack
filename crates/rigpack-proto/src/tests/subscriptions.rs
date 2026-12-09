@@ -1,4 +1,4 @@
-//! Event subscriptions (schema 0.3.32, P61): the loader's refusals, the read-back and the default refusal by the gate.
+//! Event subscriptions (schema 0.3.32, P58): the loader's refusals, the read-back and the default refusal by the gate.
 
 use serde_json::{json, Value};
 

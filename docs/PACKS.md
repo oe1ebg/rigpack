@@ -1846,7 +1846,7 @@ value is refused as unknown, and the refusal never repeats the value. `Protocol:
 the entry for an identity and a path, without any secret value. The field of a secret slot is a plain field of 1, 2 or 4
 bytes (a field with a bit range is refused for an operator value).
 
-### Event body layout and subscriptions (schema 0.3.32, capability P61, ADR 0040 WP-E1)
+### Event body layout and subscriptions (schema 0.3.32, capability P58, ADR 0040 WP-E1)
 
 Two optional, additive declarations. A document below 0.3.32 that uses either is refused, and the message names the
 event id (or the section `subscriptions`) and `0.3.32`. Every existing dictionary validates unchanged. They are

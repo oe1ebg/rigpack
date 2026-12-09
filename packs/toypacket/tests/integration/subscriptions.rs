@@ -1,4 +1,4 @@
-//! The event body layout and the subscriptions (schema 0.3.32, P61) on the toypacket protocol, in the integration tier
+//! The event body layout and the subscriptions (schema 0.3.32, P58) on the toypacket protocol, in the integration tier
 //! (SPEC R16): the protocol of the pack is taken as a value, raised to 0.3.32 in the test and extended with a made-up
 //! event, an event body on a record that has flag fields, made-up subscribe and cancel steps and layouts and a
 //! subscriptions entry. Nothing is added to the pack's own protocol, its fixtures or the conformance tree.

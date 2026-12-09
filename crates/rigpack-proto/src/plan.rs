@@ -768,7 +768,7 @@ impl Protocol {
         self.ble.as_ref()
     }
 
-    /// The subscription declarations (schema 0.3.32, P61); empty when the spec declares none.
+    /// The subscription declarations (schema 0.3.32, P58); empty when the spec declares none.
     pub fn subscriptions(&self) -> &crate::subscriptions::SubscriptionSet {
         &self.subscriptions
     }

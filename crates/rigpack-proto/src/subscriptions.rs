@@ -1,4 +1,4 @@
-//! The event subscription declaration (schema 0.3.32, capability P61, ADR 0040 WP-E1).
+//! The event subscription declaration (schema 0.3.32, capability P58, ADR 0040 WP-E1).
 //!
 //! A pack's protocol may declare, per declared event id, the step and frame layout that subscribe to the event and
 //! those that cancel the subscription.
