@@ -93,6 +93,7 @@ pub mod record_read;
 pub mod request_write;
 pub mod restore;
 pub mod timing;
+pub mod unlock;
 pub mod usb_settings;
 pub mod variant;
 pub mod write_policy;
@@ -166,6 +167,7 @@ pub use request_write::{
 };
 pub use restore::{Restore, RestoreSet};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
+pub use unlock::{SecretEncoding, SecretSlot, UnlockEntry, UnlockPath, UnlockSet, UnlockStep};
 pub use usb_settings::{Reenumeration, UsbLayout, UsbMatch, UsbSettings};
 pub use variant::{PlannedVariant, VariantPair, VariantSet};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};

@@ -44,24 +44,24 @@ fn spec_err(key: &str, message: String) -> ProtoError {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct FieldDef {
-    name: String,
-    offset: usize,
-    width: usize,
+pub(crate) struct FieldDef {
+    pub(crate) name: String,
+    pub(crate) offset: usize,
+    pub(crate) width: usize,
     #[serde(default)]
     byte_order: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct ChecksumDef {
-    kind: String,
+pub(crate) struct ChecksumDef {
+    pub(crate) kind: String,
     start: i64,
     end: i64,
     at: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct PayloadDef {
+pub(crate) struct PayloadDef {
     start: i64,
     end: i64,
     #[serde(default)]
@@ -69,18 +69,18 @@ struct PayloadDef {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct LayoutDef {
-    key: String,
-    kind: String,
+pub(crate) struct LayoutDef {
+    pub(crate) key: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    fields: Vec<FieldDef>,
+    pub(crate) fields: Vec<FieldDef>,
     #[serde(default)]
-    checksum: Option<ChecksumDef>,
+    pub(crate) checksum: Option<ChecksumDef>,
     #[serde(default)]
-    payload: Option<PayloadDef>,
+    pub(crate) payload: Option<PayloadDef>,
 }
 
-type Layouts = BTreeMap<String, LayoutDef>;
+pub(crate) type Layouts = BTreeMap<String, LayoutDef>;
 
 fn at(v: i64, n: usize) -> i64 {
     if v < 0 {
@@ -96,7 +96,7 @@ fn span(start: i64, end: i64, n: usize) -> Option<(usize, usize)> {
 }
 
 /// A field reference: `name`, or `layout.name` when the field name is not unique along the payload layouts.
-fn split(reference: &str) -> (Option<&str>, &str) {
+pub(crate) fn split(reference: &str) -> (Option<&str>, &str) {
     match reference.split_once('.') {
         Some((layout, name)) => (Some(layout), name),
         None => (None, reference),
@@ -105,7 +105,7 @@ fn split(reference: &str) -> (Option<&str>, &str) {
 
 /// The chain of layout keys from `key` through the payload layouts, to and including the layout that holds the field
 /// `reference`; `None` when no layout of the chain holds it.
-fn chain(layouts: &Layouts, key: &str, reference: &str) -> Option<Vec<String>> {
+pub(crate) fn chain(layouts: &Layouts, key: &str, reference: &str) -> Option<Vec<String>> {
     let (only, field) = split(reference);
     let mut out = Vec::new();
     let mut cur = key;
@@ -353,6 +353,7 @@ struct Decl {
     #[serde(default)]
     firmware: Vec<String>,
     step: String,
+    #[serde(default)]
     rule: String,
     layout: String,
     field: String,
@@ -457,7 +458,8 @@ pub(crate) fn load(v: &Value) -> Result<OperatorSlotSet> {
     let rules = v["write_set"].as_array().cloned().unwrap_or_default();
     let mut keys = BTreeSet::new();
     let mut items = Vec::new();
-    for d in f.operator_values {
+    // A secret slot (schema 0.3.31) is not a uint slot: the unlock loader checks it, and it never enters this set.
+    for d in f.operator_values.into_iter().filter(|d| d.kind != "secret") {
         let bad = |m: String| spec_err(&d.key, m);
         if !keys.insert(d.key.clone()) {
             return Err(bad("the key is listed twice".to_string()));

@@ -487,6 +487,7 @@ pub struct Protocol {
     compat: crate::compat::CompatSet,
     radio_owned: crate::preserve::RadioOwned,
     operator_values: crate::operator_value::OperatorSlotSet,
+    unlock: crate::unlock::UnlockSet,
     device_info: Option<crate::device_info::DeviceInfoDecl>,
     ble: Option<crate::ble_settings::BleSettings>,
     events: Vec<crate::events::EventDef>,
@@ -614,6 +615,7 @@ impl Protocol {
             radio_owned.check(p.image_size)?;
         }
         let operator_values = crate::operator_value::load(v)?;
+        let unlock = crate::unlock::load(v)?;
         let device_info = crate::device_info::check(v, record.as_ref())?;
         let usb = UsbSettings::from_protocol(v)?;
         let ble = crate::ble_settings::load(v)?;
@@ -646,6 +648,7 @@ impl Protocol {
             compat,
             radio_owned,
             operator_values,
+            unlock,
             device_info,
             ble,
             events,
@@ -732,6 +735,11 @@ impl Protocol {
     /// The operator value slots (schema 0.3.27, P52); empty when the spec declares none.
     pub fn operator_values(&self) -> &crate::operator_value::OperatorSlotSet {
         &self.operator_values
+    }
+
+    /// The unlock declarations (schema 0.3.31, P57), without any secret value; empty when the spec declares none.
+    pub fn unlock(&self) -> &crate::unlock::UnlockSet {
+        &self.unlock
     }
 
     /// The device-info declaration (schema 0.3.21, P47), when the spec has one.
