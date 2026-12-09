@@ -45,3 +45,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0038](0038-web-bluetooth-backend.md) | Web Bluetooth backend of the GATT transport | proposed | 2026-12-06 |
 | [0039](0039-read-back-record-scope-and-verification-read.md) | Read-back record scope, verification read and verify-pass marker | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0040](0040-secret-unlock-registration-events-and-firmware-patch.md) | Secret unlock, registration, event subscription and firmware patch | accepted (owner, 2026-12-09) | 2026-12-09 |
+| [0041](0041-freeze-kit-schemas-for-1-0.md) | Freeze the kit schemas for 1.0 | proposed | 2026-12-09 |
