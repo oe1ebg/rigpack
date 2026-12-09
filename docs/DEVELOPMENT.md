@@ -30,6 +30,47 @@ Development and the dev tests need Python 3.10 or newer, while the test product'
 Adding a tool to either list is a dependency decision for the owner. A new pinned tool goes into `tools/build_deps.json` and
 into the table above. A test checks that every pinned tool is listed here.
 
+## The test runbook (`tools/ci.sh`)
+
+`tools/ci.sh` takes `--integration`, `--coverage` and `--skip-text-checks`, in any order.
+
+**Order and parallel steps.** The opening checks run one after another, and each must pass or skip before the next one
+starts: deny list, no radio data, tracked paths, secret scan, action pins, ADR index and, last, rust toolchain. Only then
+do the later steps start.
+They run in parallel: tool tests, spec, fixtures, rust and dependency policy start together. python starts after rust
+(one host build at a time in the cargo target directory), and with `--coverage` also after the tool tests, whose Python
+coverage data its floor check reads. javascript starts after the tool tests, which read sources that its build generates.
+There is no switch for a serial run.
+
+**Rust toolchain.** The step runs `rustup toolchain install --no-self-update` (rustup 1.28 or later), which installs the
+toolchain pinned in `rust-toolchain.toml` with the components that file names, and does nothing when they are there. It
+runs alone before the parallel group because parallel installs of the pinned toolchain race in the rustup download
+folder (a fresh CI runner has no toolchain yet). It does not install the target `wasm32-unknown-unknown`
+(`just dev-tools` does). It is skipped with a note without `Cargo.toml`, without `rust-toolchain.toml` or without rustup
+on `PATH` (a Rust from a package manager).
+
+**Output and failure.** The heading and the whole output (stdout and stderr, both on stdout) of a later step are printed
+as one block when it ends. The blocks always come in the order of the script, so a block can wait for an earlier, slower
+step. A failure in an opening check ends the run at once. When a later step fails, no further step starts, the running
+ones finish and are printed, and the run exits non-zero without `all steps done`.
+
+**Timing summary.** Every run ends with one line per step that started, in the order of the script, with its time in
+seconds and its result, then the total time. The results are `ran`, `skipped` (the step only printed a skip note) and
+`failed`. A step that ran with one part skipped (for example without the browser tier) counts as `ran`.
+
+**`--skip-text-checks`** skips six checks that do not depend on the platform: deny list, no radio data, tracked paths,
+action pins, ADR index and the spec check. Each still prints its heading and a note that names the switch, and the deny
+list then needs no secret. Every other step runs as without it, tool tests and fixtures included. The checks job still
+runs the six checks; the switch is meant for the windows job, which repeats them (the workflow change is issue #293).
+
+**Unattended javascript step.** It needs pnpm 12.15.0 and wasm-pack 0.15.0 (the pins of `tools/build_deps.json`), the
+rustup target `wasm32-unknown-unknown` and Node.js as `engines` in `package.json` asks. Without pnpm or wasm-pack it is
+skipped. With both, a missing target or a too old Node.js fails the step before the build, with the command that installs
+it. Its commands have stdin closed and the install uses `--frozen-lockfile`. The step turns off automatic git
+maintenance (`maintenance.auto`, through `GIT_CONFIG_*`) for its commands: a detached repack can remove objects of a test
+repository while it is cloned. The browser tier and the UI end-to-end test
+stay part of `--integration` and need an installed Chromium; the runbook installs no browser.
+
 ## The deny list
 
 The deny list holds words and paths that must never appear in this repository. It is not stored here. It lives in the
@@ -43,11 +84,11 @@ export RIGPACK_DENY_LIST="$(cat .local/deny-list.txt)"
 The `deny-list` pre-commit hook and `just deny` fail while the variable is unset or empty. CI reads it from the
 `RIGPACK_DENY_LIST` secret.
 
-`tools/ci.sh` runs the deny list as its first step. With the variable set and non-empty it runs `tools/check_deny_list.py`.
-With the variable unset or empty it fails in GitHub CI (recognised by `GITHUB_ACTIONS=true`; a missing secret is an empty
+`tools/ci.sh` runs the deny list as its first step (`--skip-text-checks` skips it). With the variable set and non-empty it
+runs `tools/check_deny_list.py`. With the variable unset or empty it fails in GitHub CI (recognised by `GITHUB_ACTIONS=true`; a missing secret is an empty
 string) and skips with a note on a developer machine. A factory run always exports the variable, so it always runs the
-check. The next step, `tools/check_no_radio_data.py --tracked`, is never skipped: a clone without the pre-commit hooks is
-still checked for radio images, captures and vendor files.
+check. The next step, `tools/check_no_radio_data.py --tracked`, is skipped only by `--skip-text-checks`: a clone without
+the pre-commit hooks is still checked for radio images, captures and vendor files.
 
 ## Tracked paths
 
@@ -60,7 +101,7 @@ plus a kit path must stay below 260 characters.
 
 The tool has the three modes of the radio-data tool: `--tracked` (every tracked file), `--staged` (the git index, for a
 pre-commit hook) and explicit paths (git is not consulted). It prints one line per refused path and a count, and exits
-non-zero on a refusal. `tools/ci.sh` runs it with `--tracked` right after the radio-data step; the step is never skipped.
+non-zero on a refusal. `tools/ci.sh` runs it with `--tracked` right after the radio-data step; only `--skip-text-checks` skips it.
 
 ## Secret scan
 
