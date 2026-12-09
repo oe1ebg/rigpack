@@ -26,6 +26,7 @@ use rigpack_pack_toypacket::{image, seal, tp_spec, TpImage, TOYPACKET};
 
 mod ble;
 mod radio;
+mod subscriptions;
 mod unlock;
 
 /// The deterministic seed source of the tests: the plain imports of the masked fixtures draw their seeds from it.

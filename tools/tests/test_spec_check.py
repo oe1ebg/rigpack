@@ -1094,3 +1094,59 @@ def test_an_unlock_entry_with_a_wrong_shape_does_not_validate(change):
     entry = copy.deepcopy(UNLOCK_ENTRY)
     change(entry)
     assert _def_errors('unlock_entry', entry) != []
+
+
+# ------------------------------------------------------------------ the event body and the subscriptions (0.3.32)
+
+EVENT = {'id': 'e', 'framing': 'f', 'offset': 0, 'bytes': '21', 'doc': 'd'}
+BODY = {'record': 'tc.channel_a', 'offset': 3, 'bit_order': 'lsb0'}
+SUBSCRIPTION = {'event': 'e', 'subscribe': {'step': 's', 'layout': 'l'}, 'cancel': {'step': 't', 'layout': 'm'},
+                'evidence': '?', 'source': ['capture']}
+
+
+def test_an_event_with_and_without_a_body_validates():
+    assert _def_errors('events', [EVENT]) == []
+    assert _def_errors('events', [dict(EVENT, body=BODY)]) == []
+    assert _def_errors('events', [dict(EVENT, body=dict(BODY, bit_order='msb0', offset=0))]) == []
+    assert _def_errors('event_body', BODY) == []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.pop('record'), lambda d: d.pop('offset'), lambda d: d.pop('bit_order'),
+    lambda d: d.update(extra=1), lambda d: d.update(offset=-1), lambda d: d.update(bit_order='big'),
+    lambda d: d.update(offset=1.5), lambda d: d.update(record='Not A Key'),
+])
+def test_a_body_with_a_wrong_shape_does_not_validate(change):
+    body = copy.deepcopy(BODY)
+    change(body)
+    assert _def_errors('event_body', body) != []
+    assert _def_errors('events', [dict(EVENT, body=body)]) != []
+
+
+def test_a_subscriptions_section_validates():
+    assert _def_errors('subscriptions', [SUBSCRIPTION]) == []
+    assert _def_errors('subscriptions', [dict(SUBSCRIPTION, doc='d')]) == []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.pop('subscribe'), lambda d: d.pop('cancel'), lambda d: d.pop('event'),
+    lambda d: d.pop('evidence'), lambda d: d.pop('source'), lambda d: d.update(extra=1),
+    lambda d: d['subscribe'].pop('step'), lambda d: d['subscribe'].pop('layout'),
+    lambda d: d['cancel'].update(extra=1), lambda d: d['cancel'].update(step=''),
+    lambda d: d['cancel'].update(layout=''),
+])
+def test_a_subscription_with_a_wrong_shape_does_not_validate(change):
+    entry = copy.deepcopy(SUBSCRIPTION)
+    change(entry)
+    assert _def_errors('subscriptions', [entry]) != []
+
+
+def test_an_empty_subscriptions_array_does_not_validate():
+    assert _def_errors('subscriptions', []) != []
+
+
+def test_the_descriptions_of_the_body_and_the_subscriptions_name_the_schema_and_the_adr():
+    defs = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')['$defs']
+    for name in ('event_body', 'subscriptions'):
+        text = defs[name]['description']
+        assert '0.3.32' in text and 'ADR 0040' in text and 'Information only' in text, name

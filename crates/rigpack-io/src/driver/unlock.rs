@@ -1,4 +1,4 @@
-//! The per-run secret and the unlock and re-lock steps of the driver (schema 0.3.33, P58, ADR 0040 WP-A2).
+//! The per-run secret and the unlock and re-lock steps of the driver (schema 0.3.33, P59, ADR 0040 WP-A2).
 //!
 //! * The secret is one explicit per-run input of the read and write entries ([`super::Driver::with_secret`]). Before
 //!   anything opens (also in a dry run) [`admit`] checks it against the unlock entry that applies to the run's known
@@ -16,7 +16,9 @@
 //!   session that leads to a write opens: before the write session has opened (a read, a write's backup read or drift
 //!   check) the run ends there with `relock-failed`, before any further frame. Once the write session has opened, its
 //!   write is kept: the read-back and the verification read that check it still run, and a run that would succeed then
-//!   ends with `relock-failed`. It names the first session and step whose re-lock failed; the run keeps every one.
+//!   ends with `relock-failed`. It names the first session and step whose re-lock failed, lists every session whose
+//!   re-lock failed and says whether the write was done and verified (the write session opened) or nothing further
+//!   was written.
 //!
 //! Nothing here holds a rule: the gate decides every frame.
 
@@ -45,13 +47,17 @@ struct Run {
 }
 
 impl Run {
-    /// The run's end after a failed re-lock: the first session and step whose re-lock failed.
+    /// The run's end after a failed re-lock: the first session and step whose re-lock failed, every session whose
+    /// re-lock failed in order, and whether the write session opened. It is the run's result only when the run would
+    /// otherwise succeed or a session is stopped before the write, so `written` means the write was done and verified.
     fn relock_error(&self) -> Option<DriverError> {
         self.relock_failed
             .first()
             .map(|(session, step)| DriverError::RelockFailed {
                 session: session.clone(),
                 step: step.clone(),
+                sessions: self.relock_failed.iter().map(|(s, _)| s.clone()).collect(),
+                written: self.wrote,
             })
     }
 }

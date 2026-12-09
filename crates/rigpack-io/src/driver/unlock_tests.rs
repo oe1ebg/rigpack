@@ -1,4 +1,4 @@
-//! Unit tier of the per-run secret, the unlock and the re-lock (schema 0.3.33, P58, ADR 0040 WP-A2) on the toypacket
+//! Unit tier of the per-run secret, the unlock and the re-lock (schema 0.3.33, P59, ADR 0040 WP-A2) on the toypacket
 //! fake radio locked with its made-up phrase.
 
 use std::fs;
@@ -197,10 +197,13 @@ fn a_refused_relock_ends_a_finished_read_with_relock_failed_after_its_leave() {
     );
     let e = read(&b, "relock", Some(GOOD)).unwrap_err();
     assert!(
-        matches!(&e, DriverError::RelockFailed { session, step } if session == "read" && step == "tp_relock_step"),
+        matches!(&e, DriverError::RelockFailed { session, step, sessions, written: false }
+            if session == "read" && step == "tp_relock_step" && sessions == &["read"]),
         "{e:?}"
     );
     assert_eq!(e.code(), "relock-failed");
+    let text = e.to_string();
+    assert!(text.contains("nothing further was written"), "{text}");
     assert_eq!(count(&b, "cr_relock"), 1);
     let sent = line(&b, 1);
     assert_eq!(sent.last().map(String::as_str), Some("rd_leave"));
@@ -509,10 +512,16 @@ fn a_refused_relock_in_the_backup_read_opens_no_later_session_and_writes_nothing
         .unwrap_err();
     fs::remove_dir_all(&d).unwrap();
     assert!(
-        matches!(&e, DriverError::RelockFailed { session, step } if session == "backup" && step == "tp_relock_step"),
+        matches!(&e, DriverError::RelockFailed { session, step, sessions, written: false }
+            if session == "backup" && step == "tp_relock_step" && sessions == &["backup"]),
         "{e:?}"
     );
     assert_eq!(e.code(), "relock-failed");
+    let text = e.to_string();
+    assert!(
+        text.contains("nothing further was written") && !text.contains("verified"),
+        "{text}"
+    );
     // the backup read alone unlocked and sent its one re-lock: no drift check, write session or read-back followed
     assert_eq!(count(&b, "cr_unlock"), 1);
     assert_eq!(count(&b, "cr_relock"), 1);
@@ -535,12 +544,13 @@ fn after_a_failed_relock_only_the_read_back_of_an_opened_write_still_opens() {
         })
         .unwrap_err();
         assert!(
-            matches!(&e, DriverError::RelockFailed { session, .. } if session == "backup"),
+            matches!(&e, DriverError::RelockFailed { session, sessions, written: false, .. }
+                if session == "backup" && sessions == &["backup"]),
             "{e:?}"
         );
     }
     // once the write session has opened, the read-back and the verification read still open; every failure is kept
-    // and the run ends with the first one
+    // and the run ends with the first one, every one listed and the write marked done
     let e = unlock::scoped(secret(), || {
         unlock::session_unlock(&pack, &identity, GatePath::Write)?;
         unlock::note_relock_failed("write", "tp_relock_step");
@@ -556,8 +566,15 @@ fn after_a_failed_relock_only_the_read_back_of_an_opened_write_still_opens() {
     })
     .unwrap_err();
     assert!(
-        matches!(&e, DriverError::RelockFailed { session, .. } if session == "write"),
+        matches!(&e, DriverError::RelockFailed { session, sessions, written: true, .. }
+            if session == "write" && sessions == &["write", "read-back"]),
         "{e:?}"
+    );
+    // the text lists every failed session and says plainly that the write was done, verified and kept
+    let text = e.to_string();
+    assert!(
+        text.contains("write") && text.contains("read-back") && text.contains("done and verified"),
+        "{text}"
     );
     // a failure inside the run's own error keeps that error
     let e = unlock::scoped(secret(), || -> Result<(), DriverError> {

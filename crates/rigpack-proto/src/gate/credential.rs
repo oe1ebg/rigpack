@@ -1,4 +1,4 @@
-//! The credential frame class of the gate (schema 0.3.33, P58, ADR 0040 WP-A2): the marked gate and the decision of
+//! The credential frame class of the gate (schema 0.3.33, P59, ADR 0040 WP-A2): the marked gate and the decision of
 //! the `credential_allowlist` entries.
 //!
 //! [`Gate::new_with_secret`] is the only constructor of a marked gate. It takes the run's secret as proof that the

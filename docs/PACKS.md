@@ -1846,7 +1846,40 @@ value is refused as unknown, and the refusal never repeats the value. `Protocol:
 the entry for an identity and a path, without any secret value. The field of a secret slot is a plain field of 1, 2 or 4
 bytes (a field with a bit range is refused for an operator value).
 
-### Credential frames (schema 0.3.33, capability P58, ADR 0040 WP-A2)
+### Event body layout and subscriptions (schema 0.3.32, capability P58, ADR 0040 WP-E1)
+
+Two optional, additive declarations. A document below 0.3.32 that uses either is refused, and the message names the
+event id (or the section `subscriptions`) and `0.3.32`. Every existing dictionary validates unchanged. They are
+information only: no machine, driver, report or binding reads them in this version, and decoding a body into report
+values comes in a later package.
+
+- **`body`** is an optional member of an `events` entry: `record` (a record of the field dictionary), `offset` (a byte
+  position in the frame, at least 0, where the record starts) and `bit_order` (`lsb0` or `msb0`), all three required and
+  nothing else. The masks of the fields stay physical (as in the byte), so the bit order never changes a decoded value.
+  It only numbers the **status bits** of the bits and flag fields, counted from the start of the body: with `lsb0` the
+  bit with value 2^k of the byte at record offset `o` is number `8*o+k`, with `msb0` it is `8*o+(7-k)`. A bits field
+  lists its numbers in ascending order. The offset is not checked against a frame length, which is not known when the
+  pack loads.
+- **`subscriptions`** is an optional top-level list (not empty when present). An entry has `event` (the id of a declared
+  event), `subscribe` and `cancel` (each exactly a non-empty `step` and `layout`), an optional `doc`, `evidence` and
+  `source`.
+
+When the protocol is loaded with the pack's field dictionary, the loader refuses a body, naming the event id, whose
+record is not a record of the pack or is a variable record, whose record has no bits or flag field, or whose bits or
+flag field has no mask or a zero mask or whose flag field has a mask of more than one bit (the message names the field
+key too). `Protocol::events()` then gives each body with the record, the offset, the bit order and, per bits or flag
+field in field order, the key, the type and the status bit numbers; an event without a body has none.
+
+The loader refuses a `subscriptions` entry, naming the event id and the reason, whose event is not a declared event, that
+is a second entry for an event, whose subscribe or cancel step is not a step or whose layout is not a frame layout,
+whose subscribe and cancel layouts are equal, or whose layout is also an unlock or re-lock layout. It refuses a
+`read_allowlist` or `write_set` entry whose match layout is a subscribe or cancel layout, naming the rule id and the
+event id. A `deny` entry on such a layout is allowed. The gate is unchanged: with no rule that admits them, it refuses
+a subscribe or cancel frame by default, on the read and on the write path. The later package that adds a read-only
+opt-in must relax the rule that keeps these layouts out of the read rules. `Protocol::subscriptions()` lists the entries
+and is empty without the section.
+
+### Credential frames (schema 0.3.33, capability P59, ADR 0040 WP-A2)
 
 The optional top-level **`credential_allowlist`** is the gate's third frame class next to `read_allowlist` and `write_set`.
 A document below 0.3.33 that has it is refused, and the message names `credential_allowlist` and `0.3.33`. An entry has

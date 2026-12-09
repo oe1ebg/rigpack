@@ -46,7 +46,7 @@
 //!   path the last progress of the write (after the machine's `SaveBackup`, its `done` at its `total`) follows the last
 //!   write frame's answer: there the interrupt is not taken, the session runs to its end, and the run's read-back of
 //!   the sent write runs before the run ends ([`super::flow`]).
-//! * The unlock and the re-lock (schema 0.3.33, P58, ADR 0040 WP-A2): a session that [`super::unlock`] unlocks runs
+//! * The unlock and the re-lock (schema 0.3.33, P59, ADR 0040 WP-A2): a session that [`super::unlock`] unlocks runs
 //!   behind the marked gate of its path and starts with one unlock exchange before the machine starts: one frame, its
 //!   answer with the framing and timeout of the declared step, judged by the pack's check. A refused, missing or late
 //!   answer, or a disconnect during it, ends the session with `unlock-refused`, which names the session and the step;

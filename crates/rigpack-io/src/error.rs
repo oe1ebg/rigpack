@@ -575,14 +575,20 @@ pub enum DriverError {
         /// The declared unlock step.
         step: String,
     },
-    /// The radio did not accept the re-lock frame of a session (schema 0.3.33). The work of the session was done; the
-    /// radio may be left unlocked. The re-lock is never retried.
-    #[error("relock-failed: the radio did not accept the re-lock in the {session} session at the step {step}; the work of the session was done and the radio may be left unlocked")]
+    /// The radio did not accept the re-lock frame of a session (schema 0.3.33). The radio may be left unlocked. The
+    /// re-lock is never retried. A failed re-lock before the write session opened stops the run there, so nothing
+    /// further was written; a failed re-lock of the write session or a later one leaves the write done, verified and
+    /// kept.
+    #[error("relock-failed: the radio did not accept the re-lock in the {} at the step {step}; {}", relock_sessions(.sessions), relock_tail(*.written))]
     RelockFailed {
-        /// The driver's name of the session.
+        /// The driver's name of the first session whose re-lock failed.
         session: String,
-        /// The declared re-lock step.
+        /// The declared re-lock step of that session.
         step: String,
+        /// Every session whose re-lock failed, in order; the first one is `session`.
+        sessions: Vec<String>,
+        /// A write was done and verified in the run (the write session opened before the run ended).
+        written: bool,
     },
     /// A diagnostic region, a record id or a sub-selector that the pack does not declare, or a pack without that read
     /// (schema 0.3.20, P40 and P46). Nothing was opened.
@@ -853,5 +859,21 @@ impl RestoreError {
     /// The stable code of the step's error.
     pub fn code(&self) -> &'static str {
         self.error.code()
+    }
+}
+
+/// The sessions whose re-lock failed, for the text of `relock-failed`: one name, or all of them.
+fn relock_sessions(sessions: &[String]) -> String {
+    match sessions {
+        [one] => format!("{one} session"),
+        many => format!("{} sessions", many.join(", ")),
+    }
+}
+
+/// What the text of `relock-failed` says about the write.
+fn relock_tail(written: bool) -> &'static str {
+    match written {
+        true => "the write was done and verified and is kept; the radio may be left unlocked",
+        false => "nothing further was written and the radio may be left unlocked",
     }
 }

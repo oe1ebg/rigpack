@@ -111,7 +111,7 @@
     },
     "protocol.schema.json": {
       "version": "0.3.33",
-      "sha256": "09073de53fa726d7d07fb50dd16af0b552c63df798a3658cf1b5e89db82036bb"
+      "sha256": "ec705133880a7d94b01854dc436afb1668a40491b772c20b1ad4b89b856a89c5"
     },
     "schema_case.schema.json": {
       "version": "0.1.0",

@@ -178,6 +178,9 @@
     "events": {
       "$ref": "#/$defs/events"
     },
+    "subscriptions": {
+      "$ref": "#/$defs/subscriptions"
+    },
     "diagnostic_read": {
       "type": "object",
       "additionalProperties": false,
@@ -1096,6 +1099,94 @@
           },
           "doc": {
             "type": "string"
+          },
+          "body": {
+            "$ref": "#/$defs/event_body"
+          }
+        }
+      }
+    },
+    "event_body": {
+      "description": "Schema 0.3.32 (ADR 0040). The body layout of an event: `record` is a record of the pack's field dictionary that describes the frame bytes from `offset` (a byte position in the frame), and `bit_order` (`lsb0` or `msb0`) numbers the status bits of its bits and flag fields from the start of the body. The masks stay physical, so the bit order never changes a decoded value. Information only: no machine, driver, report or binding reads it in this schema version. A body in a document below 0.3.32 is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record",
+        "offset",
+        "bit_order"
+      ],
+      "properties": {
+        "record": {
+          "$ref": "common.schema.json#/$defs/key"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bit_order": {
+          "type": "string",
+          "enum": [
+            "lsb0",
+            "msb0"
+          ]
+        }
+      }
+    },
+    "subscription_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "layout"
+      ],
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layout": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "subscriptions": {
+      "description": "Schema 0.3.32 (ADR 0040). Per declared event id, the step and frame layout that subscribe to the event and those that cancel the subscription. Information only: the loader checks the references and keeps the layouts out of every read_allowlist and write_set rule, so the gate refuses these frames by default; sending them comes in a later package. A section in a document below 0.3.32 is refused.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event",
+          "subscribe",
+          "cancel",
+          "evidence",
+          "source"
+        ],
+        "properties": {
+          "event": {
+            "$ref": "common.schema.json#/$defs/key"
+          },
+          "subscribe": {
+            "$ref": "#/$defs/subscription_frame"
+          },
+          "cancel": {
+            "$ref": "#/$defs/subscription_frame"
+          },
+          "doc": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "common.schema.json#/$defs/evidence"
+          },
+          "source": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "common.schema.json#/$defs/source"
+            }
           }
         }
       }

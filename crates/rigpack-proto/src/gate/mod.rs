@@ -42,7 +42,7 @@
 //!   passes, its valid bytes: a match on either denies (the `except` rule is unchanged). The gated frame is always the
 //!   whole frame.
 //!
-//! # Credential frames (schema 0.3.33, P58, ADR 0040 WP-A2)
+//! # Credential frames (schema 0.3.33, P59, ADR 0040 WP-A2)
 //!
 //! * The `credential_allowlist` entries admit only the unlock and re-lock frames of a declared unlock entry. They
 //!   decide only in a gate built with the kit's per-run secret marker ([`Gate::new_with_secret`], in

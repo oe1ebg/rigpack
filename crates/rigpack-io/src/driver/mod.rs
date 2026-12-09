@@ -189,7 +189,7 @@
 //! Every `Configure` must set a rate the pack declares (its `transport` rate, its `rate_search` candidates, its
 //! `rate_change` rate); another ends the session before anything of its batch is sent or applied (`configure-rate`).
 //!
-//! # The per-run secret, the unlock and the re-lock (schema 0.3.33, P58, ADR 0040 WP-A2)
+//! # The per-run secret, the unlock and the re-lock (schema 0.3.33, P59, ADR 0040 WP-A2)
 //!
 //! [`Driver::with_secret`] hands the driver the secret of the next read or write run: one explicit per-run input, not
 //! an option. [`DriverOptions`] and the gate session are unchanged. The read and write entries (stream, packet, GATT,
@@ -911,7 +911,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         }
     }
 
-    /// This driver with `secret` as the secret of its next read or write run (schema 0.3.33, P58, ADR 0040 WP-A2). That
+    /// This driver with `secret` as the secret of its next read or write run (schema 0.3.33, P59, ADR 0040 WP-A2). That
     /// run takes it at its start and drops it when it ends; a later run has none unless it is given again. It is
     /// checked before anything opens against the unlock entry of the run's identity (`secret-missing`,
     /// `secret-invalid`), dropped at once when no entry applies, and otherwise used only to fill the unlock frame and to

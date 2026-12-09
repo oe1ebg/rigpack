@@ -30,6 +30,7 @@ mod radio_clone;
 mod readback;
 mod readback_scope;
 mod record_read;
+mod subscriptions;
 mod timing;
 mod unlock;
 mod variant;

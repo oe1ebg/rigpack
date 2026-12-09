@@ -675,7 +675,7 @@ filling inside an admitted frame, never a permission:
 
 Log every session against a real radio here: date, radio, what was sent, outcome. rigpack itself has no live session yet.
 
-## Credential frames and the per-run secret (schema 0.3.33, capability P58, ADR 0040 WP-A2)
+## Credential frames and the per-run secret (schema 0.3.33, capability P59, ADR 0040 WP-A2)
 
 - A credential frame is a new gate frame class. A `credential_allowlist` entry admits only the unlock or the re-lock frame
   of a declared unlock entry. It admits only in a gate that the run built after the caller supplied a secret, only on a

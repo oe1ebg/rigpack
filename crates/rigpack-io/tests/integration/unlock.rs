@@ -147,7 +147,7 @@ fn a_refused_relock_ends_the_run_with_relock_failed_after_one_relock_and_the_lea
     let e = result.unwrap_err();
     assert_eq!(e.code(), first["expect"].as_str().unwrap());
     assert!(
-        matches!(&e, DriverError::RelockFailed { session, step } if session == "read" && step == "tp_relock_step"),
+        matches!(&e, DriverError::RelockFailed { session, step, sessions, written: false } if session == "read" && step == "tp_relock_step" && sessions == &["read"]),
         "{e:?}"
     );
     let link = opener.links()[0].borrow();
