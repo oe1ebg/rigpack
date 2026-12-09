@@ -2477,9 +2477,8 @@
                   },
                   "bit_count": {
                     "type": "integer",
-                    "minimum": 1,
-                    "maximum": 64,
-                    "description": "(0.3.30) Number of bits of the range, most significant first. The range must lie inside the field's bytes."
+                    "minimum": 0,
+                    "description": "(0.3.30) Number of bits of the range, most significant first. The loader accepts 1 to 64 and names the layout and field when it refuses a count of 0 or above 64. The range must lie inside the field's bytes."
                   },
                   "long_only": {
                     "type": "boolean",
