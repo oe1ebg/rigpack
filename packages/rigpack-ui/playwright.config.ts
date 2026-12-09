@@ -1,12 +1,15 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
+import { e2ePort, PORT_VARIABLE } from './tests/e2e/port.js';
 
 // Browser end-to-end tier of the UI shell (SPEC R15): the harness page of tests/e2e/harness, served from source by Vite, in
 // headless Chromium. There is no global setup and no app build; rigpack-js comes from `pnpm -r build`. The server starts on
-// a fixed local port and is never reused. Everything is resolved relative to this file.
+// the port of RIGPACK_UI_E2E_PORT or a free local port, and is never reused. Everything is resolved relative to this file.
 const here = dirname(fileURLToPath(import.meta.url));
-const port = 5199;
+// Playwright loads this file again in every worker: the port chosen once goes into the environment, so all of them agree.
+const port = e2ePort();
+process.env[PORT_VARIABLE] = String(port);
 
 export default defineConfig({
   testDir: resolve(here, 'tests/e2e'),
