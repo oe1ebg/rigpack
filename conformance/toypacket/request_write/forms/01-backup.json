@@ -1,0 +1,56 @@
+{
+ "description": "A live request-driven write of radio_rq2_edit to a radio that holds radio_rq2_normal (TP1A, firmware RQ-2.0, schema 0.3.30): the same slices as the first scenario, but the radio's requests carry the address, the flag bits and the count in bit fields (numbered from the most significant bit) and alternate between the long form (4 inner bytes) and the short form (3 inner bytes); the host answers each with a write block of exactly that slice, then the read-back is equal. Session 1: backup.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "ok",
+  "image": "toypacket/request_write/radio_rq2_edit.tpimg",
+  "path": "read",
+  "scenario": "forms",
+  "session": "backup"
+ },
+ "events": [
+  {
+   "send": "a5000e50017a500000000674702d707731fd"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d0017a00f4"
+  },
+  {
+   "send": "a5000850037a00000000007a"
+  },
+  {
+   "at": 10,
+   "recv": "a50011d0037a00015450314152512d322e302020ba"
+  },
+  {
+   "send": "a5000851017a0000000040b9"
+  },
+  {
+   "at": 15,
+   "recv": "a50048d1017a000000004054504b545450314152512d322e3020200300ac00000000000000000000000000010038001000040002007800140002000300a0000c00010036ce060048006f006f"
+  },
+  {
+   "send": "a5000851017a0000400040f9"
+  },
+  {
+   "at": 20,
+   "recv": "a50048d1017a00004000406d00650001021e005c380200520065006c000000000100005c9d06005400fc00720031000703f401eacd0100410069007200000002000c004c006f0063006100b8"
+  },
+  {
+   "send": "a5000851017a000080002c25"
+  },
+  {
+   "at": 25,
+   "recv": "a50034d1017a000080002c6c00200020002000030000024600650072006e007a006f006e0065000103010873160b01420061007300650006"
+  },
+  {
+   "send": "a5000850027a000000000079"
+  },
+  {
+   "at": 30,
+   "recv": "a50004d0027a00f5"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

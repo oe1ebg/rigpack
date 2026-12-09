@@ -175,6 +175,9 @@ pub struct ItemDef {
     pub answer_prefix: String,
     /// `echo` (the radio answers with the command) or the literal answer text.
     pub set_answer: String,
+    /// The channel field the item mirrors (schema 0.3.30), when it declares one.
+    #[serde(default)]
+    pub mirror: Option<crate::mirror::Mirror>,
 }
 
 /// A block of the image: its address and its length in bytes.
@@ -505,6 +508,7 @@ impl Protocol {
         let mut p = Protocol::from_value(v)?;
         p.check_models(spec)?;
         p.compat.check_spec(spec)?;
+        crate::mirror::check_spec(&p.items, spec)?;
         p.readback
             .check_spec(spec, p.plan.as_ref().map(|b| b.image_size))?;
         p.radio_owned = std::mem::take(&mut p.radio_owned).resolve(spec)?;
@@ -537,6 +541,8 @@ impl Protocol {
         rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
         crate::gate::rules::Rules::load(v)?;
+        crate::bit_fields::check(v)?;
+        crate::mirror::check(v)?;
         let f: File = serde_json::from_value(v.clone())
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
         let mut keys = BTreeSet::new();

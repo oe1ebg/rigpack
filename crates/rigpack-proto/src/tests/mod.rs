@@ -1,6 +1,7 @@
 //! Unit tier of rigpack-proto: framers, plan, both machines and the failure reasons, the gate and the write policy, with the in-crate demo
 //! protocol (`testkit`).
 
+mod bit_fields;
 mod ble_settings;
 mod clone;
 mod compat;
@@ -16,6 +17,7 @@ mod generation;
 mod growing_read;
 mod link;
 mod live;
+mod mirror;
 mod model_access;
 mod operator_value;
 mod padded_gate;

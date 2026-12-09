@@ -762,13 +762,13 @@ fn replay_request_write(scenario: &str) -> (Vec<Vec<u8>>, Vec<Action>) {
     let dir = conformance().join("toypacket/request_write").join(scenario);
     let backup_doc = json_file(&dir.join("01-backup.json"));
     let write_doc = json_file(&dir.join("02-write.json"));
-    let image = image_at(
-        backup_doc["driver"]["image"]
-            .as_str()
-            .unwrap()
-            .trim_start_matches("toypacket/"),
-    );
-    let backup = image_at("request_write/radio_rq_normal.tpimg");
+    let image_name = backup_doc["driver"]["image"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("toypacket/");
+    let image = image_at(image_name);
+    // the radio holds the matching `_normal` image of the edited one
+    let backup = image_at(&image_name.replace("_edit", "_normal"));
     let identity = rigpack_pack_toypacket::driver::identity(&backup).unwrap();
     let decl = protocol()
         .request_write()
@@ -842,6 +842,58 @@ fn a_request_outside_the_image_is_served_as_no_data_frame() {
     assert_eq!(served.len(), 1);
     assert!(served[0].frame.is_empty());
     assert_eq!(left, vec![Vec::<u8>::new()], "only the empty serve is left");
+}
+
+/// Schema 0.3.30: the radio's requests carry the address, the flag bits and the count in MSB-first bit fields and come in a
+/// short and a long form (`conformance/toypacket/request_write/forms/`). The machine serves the recorded slices for both
+/// forms, and the decoder reads exactly the address and the count of each recorded request.
+#[test]
+fn the_forms_scenario_serves_the_recorded_slices_for_a_short_and_a_long_request() {
+    let (left, acts) = replay_request_write("forms");
+    assert!(left.is_empty(), "no frame beyond the recording");
+    assert!(matches!(
+        acts.last(),
+        Some(Action::Done(Outcome::Completed))
+    ));
+    let served: Vec<&rigpack_proto::Served> = acts
+        .iter()
+        .filter_map(|a| match a {
+            Action::Serve(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(served.len(), 4);
+    // the recorded requests: inner message of 4 bytes (long form) and of 3 bytes (short form)
+    let dir = conformance().join("toypacket/request_write/forms");
+    let write_doc = json_file(&dir.join("02-write.json"));
+    let backup = image_at("request_write/radio_rq2_normal.tpimg");
+    let identity = rigpack_pack_toypacket::driver::identity(&backup).unwrap();
+    let decl = protocol()
+        .request_write()
+        .for_identity(&identity)
+        .expect("RQ-2.0 is in scope");
+    assert_eq!(decl.key, "tp_request_write_forms");
+    let mut lens = Vec::new();
+    for s in &served {
+        let req = decl
+            .decode_request(&s.request)
+            .expect("a request of the declaration");
+        let data = decl.decode_data(&s.frame).expect("a data frame");
+        assert_eq!((req.address, req.count), (data.address, data.count));
+        assert_eq!(data.payload.len() as u32, req.count);
+        lens.push(s.request.len() - 4);
+    }
+    assert_eq!(lens, [4, 3, 4, 3], "long and short forms alternate");
+    // the closing request for zero bytes is a request of the declaration too
+    let last = write_doc["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.get("recv").and_then(Value::as_str))
+        .map(unhex)
+        .find(|f| decl.decode_request(f).is_some_and(|r| r.count == 0))
+        .expect("the closing request");
+    assert_eq!(decl.decode_request(&last).unwrap().count, 0);
 }
 
 // ---------------------------------------------------------------------------------------------- the padded write
