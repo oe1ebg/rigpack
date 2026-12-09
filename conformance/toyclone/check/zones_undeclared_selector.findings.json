@@ -1,0 +1,58 @@
+{
+ "base": "zones_names",
+ "case": "zones_undeclared_selector",
+ "findings": [
+  {
+   "code": "value",
+   "message": "tc.zn_zone.band: the selector tc.zn_header.region holds 9, which no case of its value_select names",
+   "offset": 11,
+   "region": "tc_zones.body",
+   "rule": "field_enum",
+   "severity": "error"
+  },
+  {
+   "code": "value",
+   "message": "tc.zn_zone.levels: the selector tc.zn_header.region holds 9, which no case of its value_select names",
+   "offset": 12,
+   "region": "tc_zones.body",
+   "rule": "field_enum",
+   "severity": "error"
+  },
+  {
+   "code": "value",
+   "message": "tc.zn_zone.band: the selector tc.zn_header.region holds 9, which no case of its value_select names",
+   "offset": 16,
+   "region": "tc_zones.body",
+   "rule": "field_enum",
+   "severity": "error"
+  },
+  {
+   "code": "value",
+   "message": "tc.zn_zone.levels: the selector tc.zn_header.region holds 9, which no case of its value_select names",
+   "offset": 17,
+   "region": "tc_zones.body",
+   "rule": "field_enum",
+   "severity": "error"
+  },
+  {
+   "code": "value",
+   "message": "tc.zn_zone.band: the selector tc.zn_header.region holds 9, which no case of its value_select names",
+   "offset": 21,
+   "region": "tc_zones.body",
+   "rule": "field_enum",
+   "severity": "error"
+  },
+  {
+   "code": "value",
+   "message": "tc.zn_zone.levels: the selector tc.zn_header.region holds 9, which no case of its value_select names",
+   "offset": 22,
+   "region": "tc_zones.body",
+   "rule": "field_enum",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_zones",
+ "input": "file",
+ "mutation": "the region code is 9, which no case of the band and levels names",
+ "schema_version": "0.1.0"
+}

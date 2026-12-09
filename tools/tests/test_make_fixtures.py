@@ -165,7 +165,7 @@ def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
         meta = json.loads(files[p.rsplit('.', 1)[0] + '.findings.json'])
         assert meta['findings'], p
         base = meta['base']
-        ext = {'tc_container': '.tcx', 'tc_banner': '.tcb', 'tc_linked': '.tcl'}.get(meta['format'], '.tcimg')
+        ext = {'tc_container': '.tcx', 'tc_banner': '.tcb', 'tc_linked': '.tcl', 'tc_zones': '.tcz'}.get(meta['format'], '.tcimg')
         assert data != files['toyclone/files/' + base + ext], p
         offs = [f['offset'] for f in meta['findings']]
         assert offs == sorted(offs), p
@@ -1595,3 +1595,33 @@ def test_the_container_mirror_repeats_the_image_settings_and_one_mutant_breaks_i
     found = json.loads(files['toyclone/check/container_mirror_differs.findings.json'])['findings']
     assert [(f['rule'], f['offset'], f['region']) for f in found] == [
         ('tc_copy', mf.OFF_MIRROR + 5, 'tc_container.settings_mirror')]
+
+
+def test_the_zones_fixtures_hold_every_selector_value_and_a_raw_fallback(files):
+    """Schema 0.1.16: the region code of the zones file chooses the coding of band and levels, written down again here."""
+    names = ['zones_names', 'zones_offset', 'zones_names_offset', 'zones_raw']
+    docs = {n: json.loads(files['toyclone/files/%s.plain.json' % n]) for n in names}
+    for n in names:
+        data = files['toyclone/files/%s.tcz' % n]
+        assert data[:4] == b'TCZN' and len(data) == 26, n
+        assert json.loads(files['toyclone/files/%s.detect.json' % n])['format'] == 'tc_zones', n
+        assert json.loads(files['toyclone/files/%s.lossless.json' % n]) == docs[n], n
+        secrets = json.loads(files['toyclone/files/%s.secrets.json' % n])['secrets']
+        assert secrets == {'header.pin': struct.unpack('<H', data[9:11])[0]}, n
+    assert [docs[n]['header']['region_code'] for n in names] == [0, 1, 2, 2]
+    band = {n: [z['band'] for z in docs[n]['zones']] for n in names}
+    assert band['zones_names'] == ['low', 'mid', 'top']
+    assert band['zones_offset'] == [100, 105, 300]  # an offset-shifted number
+    assert band['zones_names_offset'] == ['alpha', 'beta', 'gamma']  # an offset-shifted name
+    assert band['zones_raw'] == ['alpha', 107, 355]  # outside the selected enum: the number
+    # the same stored byte reads differently by the region code
+    assert files['toyclone/files/zones_names.tcz'][11] == files['toyclone/files/zones_names_offset.tcz'][11] == 0
+    assert docs['zones_names']['zones'][0]['band'] != docs['zones_names_offset']['zones'][0]['band']
+    # the check mutant has an undeclared region code and one finding per selected field of each zone
+    meta = json.loads(files['toyclone/check/zones_undeclared_selector.findings.json'])
+    mutant = files['toyclone/check/zones_undeclared_selector.tcz']
+    assert mutant[8] == 9 and mutant != files['toyclone/files/zones_names.tcz']
+    assert [(f['code'], f['rule'], f['region']) for f in meta['findings']] == [('value', 'field_enum', 'tc_zones.body')] * 6
+    assert [f['offset'] for f in meta['findings']] == [11, 12, 16, 17, 21, 22]
+    manifest = json.loads(files['MANIFEST.json'])['files']
+    assert all('toyclone/files/%s.tcz' % n in manifest for n in names)

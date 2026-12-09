@@ -266,6 +266,25 @@ pub fn check_schema_version(declared: &str, schema_name: &str, what: &str) -> Re
     }
 }
 
+/// A property that needs at least schema `needed`: a dictionary that declares an older `schema_version` and uses it
+/// (`used_at` names where) is refused with the property and the version that it needs.
+pub(crate) fn check_property_version(
+    what: &str,
+    declared: &str,
+    needed: (u64, u64, u64),
+    property: &str,
+    used_at: Option<&str>,
+) -> Result<()> {
+    let Some(at) = used_at else { return Ok(()) };
+    match parse_semver(declared) {
+        Some(d) if d < needed => Err(Error::Spec(format!(
+            "{what}: {at} uses {property}, which needs schema_version {}.{}.{} (the file declares {declared})",
+            needed.0, needed.1, needed.2
+        ))),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,11 +292,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fields_dictionaries_from_0_1_0_to_0_1_15_load_and_0_2_0_does_not() {
-        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.15");
+    fn fields_dictionaries_from_0_1_0_to_0_1_16_load_and_0_2_0_does_not() {
+        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.16");
         for v in [
             "0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8",
-            "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15",
+            "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "0.1.16",
         ] {
             check_schema_version(v, "fields.schema.json", "fields.json").unwrap();
         }

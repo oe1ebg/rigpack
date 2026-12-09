@@ -43,7 +43,8 @@
       "fatal": true,
       "formats": [
        "tc_image",
-       "tc_container"
+       "tc_container",
+       "tc_zones"
       ],
       "input": "file",
       "key": "size",
@@ -65,7 +66,8 @@
       "fatal": false,
       "formats": [
        "tc_image",
-       "tc_container"
+       "tc_container",
+       "tc_zones"
       ],
       "input": "file",
       "key": "tiling",

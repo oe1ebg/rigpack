@@ -1,0 +1,52 @@
+{
+ "header": {
+  "magic": "TCZN",
+  "model": "TC1A",
+  "pin": {
+   "redacted": true
+  },
+  "region_code": 2
+ },
+ "layout": "main",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "source": {
+  "file": {
+   "sha256": "371064735075a5d01360f9a0fe87f3dc1aab911091fa0b98fc8df894d270079f",
+   "size": 26
+  },
+  "format": "tc_zones"
+ },
+ "zones": [
+  {
+   "band": "alpha",
+   "index": 0,
+   "levels": [
+    "alpha",
+    "beta",
+    "gamma",
+    "alpha"
+   ]
+  },
+  {
+   "band": 107,
+   "index": 1,
+   "levels": [
+    "beta",
+    "beta",
+    "gamma",
+    103
+   ]
+  },
+  {
+   "band": 355,
+   "index": 2,
+   "levels": [
+    "gamma",
+    "beta",
+    "alpha",
+    "alpha"
+   ]
+  }
+ ]
+}

@@ -1118,3 +1118,56 @@ fn an_unreadable_bitmap_counts_every_record_as_in_use() {
     moved[0].offset = 1000;
     assert_eq!(values(&moved), 4);
 }
+
+/// The spec of [`spec`] at schema 0.1.16 whose item level is selected by the version byte of the head (another
+/// record): version 1 is the mode enum behind the offset -4, version 2 is the offset 3 alone.
+fn selected_spec() -> &'static Spec {
+    build_with(false, true, &[], None, &|f| {
+        f["schema_version"] = json!("0.1.16");
+        let level = &mut f["fields"][5];
+        level.as_object_mut().unwrap().remove("range");
+        level["value_select"] = json!({"selector": "acct.head.version", "cases": [
+            {"value": 1, "enum": "acct.mode", "offset": -4}, {"value": 2, "offset": 3}]});
+    })
+}
+
+#[test]
+fn a_selected_value_is_checked_against_the_enum_of_the_case_its_selector_picks() {
+    let s = selected_spec();
+    // item levels 5 and 9: 5 - 4 = 1 is B; 9 - 4 = 5 is not in the enum
+    assert_eq!(
+        run(s, &good(), "l"),
+        [(
+            "value".into(),
+            Some(21),
+            "acct_file.items".into(),
+            Severity::Error
+        )]
+    );
+    // 11 - 4 = 7 is a declared raw value of the enum: no finding
+    let mut b = good();
+    b[21] = 11;
+    assert!(run(s, &b, "l").is_empty());
+    // an offset-only case has no enum check
+    b[0] = 2;
+    b[21] = 200;
+    assert!(run(s, &b, "l").is_empty());
+}
+
+#[test]
+fn a_selector_value_without_a_case_is_a_finding_at_the_selected_field() {
+    let mut b = good();
+    b[0] = 9;
+    let r = run(selected_spec(), &b, "l");
+    let at: Vec<_> = r
+        .iter()
+        .map(|f| (f.0.as_str(), f.1, f.2.as_str()))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            ("value", Some(17), "acct_file.items"),
+            ("value", Some(21), "acct_file.items")
+        ]
+    );
+}
