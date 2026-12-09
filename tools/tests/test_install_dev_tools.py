@@ -134,6 +134,31 @@ def test_npm_global_tools_install_with_npm_and_wasm_pack_adds_its_target(monkeyp
     assert ['rustup', 'target', 'add', 'wasm32-unknown-unknown'] in r.calls
 
 
+def test_rustup_parts_are_added_also_for_tools_that_are_already_installed(monkeypatch):
+    monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
+    r = Runner(pinned())
+    assert idt.main([], run=r) == 0
+    assert ['rustup', 'target', 'add', 'wasm32-unknown-unknown'] in r.calls
+    assert ['rustup', 'component', 'add', 'llvm-tools-preview'] in r.calls
+    assert not any(c[:2] == ['cargo', 'install'] or c[0] == 'npm' for c in r.calls)
+
+
+def test_each_rustup_part_is_added_once_when_the_tools_are_missing(monkeypatch):
+    monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
+    r = Runner(None)
+    assert idt.main([], run=r) == 0
+    rustup = [c for c in r.calls if c[0] == 'rustup']
+    assert len(rustup) == len({tuple(c) for c in rustup})
+    assert ['cargo', 'install', '--locked', 'cargo-llvm-cov', '--version', pinned()] in r.calls
+
+
+def test_only_adds_the_rustup_parts_of_the_named_tool(monkeypatch):
+    monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
+    r = Runner(pinned())
+    assert idt.main(['--only', 'wasm_pack'], run=r) == 0
+    assert [c for c in r.calls if c[0] == 'rustup'] == [['rustup', 'target', 'add', 'wasm32-unknown-unknown']]
+
+
 def test_a_compatible_local_version_is_accepted(monkeypatch):
     monkeypatch.setattr(idt.shutil, 'which', lambda name: '/x/rustup' if name == 'rustup' else None)
     assert idt.compatible('12.18.0', '12.15.0') and idt.compatible('0.15.1', '0.15.0')

@@ -8,8 +8,10 @@
                                                 build_deps.json, e.g. betterleaks); an unknown name exits 2
     uv run tools/install_dev_tools.py --llvm-env print `export LLVM_COV=... LLVM_PROFDATA=...` when needed (see below)
 
-For each tool: `rustup component add` of its components, then `cargo install --locked <crate> --version <pin>` unless
-`cargo <subcommand> --version` already reports the pinned version. Without rustup (a Rust from a package manager), the
+For each cargo tool: `rustup component add` of its components and `rustup target add` of its targets (always, also when
+the tool is already installed: a restored cache brings the binary, not the toolchain parts), then
+`cargo install --locked <crate> --version <pin>` unless `cargo <subcommand> --version` already reports the pinned
+version. Without rustup (a Rust from a package manager), the
 rustup components are skipped. When the active rustc's sysroot has no `llvm-cov` (a package-manager Rust, also when a
 rustup is installed next to it), cargo-llvm-cov uses an `llvm-cov`/`llvm-profdata` whose LLVM major version equals
 rustc's (e.g. Homebrew's `llvm`); `--llvm-env` prints the variables that point it there (tools/ci.sh uses it).
@@ -232,6 +234,8 @@ def main(argv=None, run=subprocess.run, fetch=None, key=None):
             continue
         npm = t['kind'] == 'npm-global'
         label = t['package'] if npm else t['crate']
+        if not npm:
+            add_rustup(t, run)
         have = npm_version(t['package'], run) if npm else installed_version(t['crate'], run)
         if have == t['version']:
             print('%s %s: installed' % (label, have))
@@ -243,7 +247,6 @@ def main(argv=None, run=subprocess.run, fetch=None, key=None):
             run([exe('npm'), 'install', '-g', '%s@%s' % (t['package'], t['version'])], check=True, cwd=ROOT)
             print('%s %s: installed now' % (label, t['version']))
             continue
-        add_rustup(t, run)
         run(['cargo', 'install', '--locked', t['crate'], '--version', t['version']], check=True, cwd=ROOT)
         print('%s %s: installed now' % (label, t['version']))
     status = 0
