@@ -59,6 +59,7 @@
 //! This crate defines no transport and writes to no device.
 
 pub mod action;
+pub mod bit_fields;
 pub mod ble_settings;
 pub mod block_clone;
 pub mod compat;
@@ -78,6 +79,7 @@ pub mod link;
 pub mod live_memory;
 pub mod live_set;
 pub mod machine;
+pub mod mirror;
 pub mod model_access;
 pub mod operator_value;
 pub mod plan;
@@ -101,6 +103,7 @@ pub mod testkit;
 pub use action::{
     Action, Failure, ItemResult, Millis, Outcome, Parity, Reason, Served, TransportSettings,
 };
+pub use bit_fields::{msb_bits, Forms};
 pub use ble_settings::{BleReplyKind, BleSettings, BleWriteKind};
 pub use block_clone::{BlockClone, BlockHooks};
 pub use compat::{
@@ -136,6 +139,7 @@ pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, 
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use live_set::{LinkItem, LiveSetOptions, LiveSetSet};
 pub use machine::{AnswerError, LeaveFrame, Machine, Mode};
+pub use mirror::{mirror_target, Mirror, MirrorError, MirrorTarget};
 pub use model_access::{ModelAccess, ModelAccessSet};
 pub use operator_value::{OperatorRefusal, OperatorSlot, OperatorSlotSet, OperatorValues};
 pub use plan::{

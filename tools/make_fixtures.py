@@ -734,6 +734,23 @@ def clone_read_events(image, rec, upto=None, fault=None, rate_line=False, size=P
     return None
 
 
+def mirror_fixture():
+    """The mirrored live item (schema 0.3.30): a live get of the selector item `channel` and of `channel_tone`, which
+    mirrors the tone field of the channel record whose number (from 1) the selector holds. Channel 3 is the instance 2
+    of the 100 channel records. A declaration only: the frames are those of any live get."""
+    rec = Recorder()
+    rec.send(b'CH?\r')
+    rec.recv(b'CH=3\r')
+    rec.send(b'CT?\r')
+    rec.recv(b'CT=2\r')
+    doc = proto_sequence('live_get_mirror', 'Live get of the selected channel and of the tone code it mirrors.',
+                         'live_get', {'keys': ['channel', 'channel_tone']}, rec,
+                         {'done': {'values': [['channel', 3], ['channel_tone', 2]]}})
+    doc['mirror'] = {'item': 'channel_tone', 'selector': 'channel', 'instances': 100,
+                     'target': {'record': 'tc.channel_a', 'instance': 2, 'field': 'tc.channel_a.tone', 'value': 2}}
+    return doc
+
+
 def proto_fixtures(images):
     basic = image_bytes(images['image_a_basic'])
     edit = image_bytes(images['image_a_edit'])
@@ -2792,6 +2809,7 @@ def build_fixtures():
             'schema_version': SCHEMA_VERSION})
     for name, seq in proto_fixtures(images).items():
         put_json('toyclone/proto/%s.json' % name, seq)
+    put_json('toyclone/mirror/get.json', mirror_fixture())
     put_json('toyclone/gate/corpus.json', gate_corpus())
     put_json('toyclone/gate/vendor_corpus.json', vendor_corpus())
     for rel, doc in driver_fixtures(images).items():

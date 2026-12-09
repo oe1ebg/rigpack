@@ -80,7 +80,7 @@ fn replay(name: &str) -> (Result<Report, rigpack_io::DriverError>, FakePacketOpe
 fn every_request_write_transcript_validates_and_names_its_scenario() {
     let all = scenarios();
     let names: Vec<&str> = all.keys().map(String::as_str).collect();
-    assert_eq!(names, ["out_of_image", "success"]);
+    assert_eq!(names, ["forms", "out_of_image", "success"]);
     for (name, files) in &all {
         for (i, (file, doc)) in files.iter().enumerate() {
             assert!(file.starts_with(&format!("{:02}-", i + 1)), "{name}/{file}");
@@ -98,6 +98,21 @@ fn the_success_scenario_writes_at_the_radios_requests_and_reads_back_equal() {
     };
     assert_eq!(w.reconnect_attempts, 1);
     // the backup, the write and the read-back session opened, and every recorded frame was sent
+    assert_eq!(opener.attempts(), 3);
+    for link in opener.links() {
+        assert_eq!(link.borrow().unconsumed_sends(), 0, "a send is left");
+    }
+}
+
+/// Schema 0.3.30: the same write, but the radio's requests are bit-field messages in a short and a long form. The driver
+/// decodes each request with the declaration, serves exactly the requested slice of the approved image and reads back equal.
+#[test]
+fn the_forms_scenario_writes_at_requests_in_a_short_and_a_long_form_and_reads_back_equal() {
+    let (result, opener) = replay("forms");
+    let Ok(Report::Written(w)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(w.reconnect_attempts, 1);
     assert_eq!(opener.attempts(), 3);
     for link in opener.links() {
         assert_eq!(link.borrow().unconsumed_sends(), 0, "a send is left");

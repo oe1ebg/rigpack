@@ -1656,3 +1656,20 @@ def test_the_zones_fixtures_hold_every_selector_value_and_a_raw_fallback(files):
     assert [f['offset'] for f in meta['findings']] == [11, 12, 16, 17, 21, 22]
     manifest = json.loads(files['MANIFEST.json'])['files']
     assert all('toyclone/files/%s.tcz' % n in manifest for n in names)
+
+
+# ---- the mirrored live item (schema 0.3.30)
+
+def test_the_mirror_transcript_names_the_selector_the_item_and_the_target_instance(tmp_path):
+    doc = mf.mirror_fixture()
+    assert doc['machine'] == 'live_get' and doc['inputs'] == {'keys': ['channel', 'channel_tone']}
+    sent = [bytes.fromhex(e['send']) for e in doc['events'] if 'send' in e]
+    assert sent == [b'CH?\r', b'CT?\r']
+    values = dict(doc['outcome']['done']['values'])
+    target = doc['mirror']['target']
+    # the selector counts from 1: channel 3 is the instance 2 of the 100 channel records
+    assert target['instance'] == values['channel'] - 1 == 2
+    assert target['value'] == values['channel_tone'] and doc['mirror']['instances'] == 100
+    proto = json.loads((ROOT / 'packs/toyclone/spec/protocol.json').read_text(encoding='utf-8'))
+    item = {i['key']: i for i in proto['items']}['channel_tone']
+    assert item['mirror'] == {'record': target['record'], 'field': target['field'], 'selector': 'channel'}

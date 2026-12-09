@@ -1578,8 +1578,8 @@
    "size": 347
   },
   "toyclone/lookup/search_limit_clamp.json": {
-   "sha256": "81c9fd21656cb4bbf91d588bf7e640ecb7b8299d6c84eee8804c20f2aeafea28",
-   "size": 22574
+   "sha256": "a73e0fa8ce9977f938d4d6075ed415d8936428a456c7425bb35d3aa9ed4021bc",
+   "size": 23180
   },
   "toyclone/lookup/search_no_words.json": {
    "sha256": "93e45db12237a8f8adc5ade325ba46cc9f0d375902ebc6eebcce8a0e93dbbb87",
@@ -1594,8 +1594,12 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "ac28b69d94c45c25e44010cd2b0fec79ec8465e0b98a9ee520145533cf8291c7",
+   "sha256": "4a710c6229120abfbac22d3035a9aa44ac7f0f1d581ca93b8e508ee457c2c4a9",
    "size": 1871
+  },
+  "toyclone/mirror/get.json": {
+   "sha256": "56f53ac0d721563dc80b0ad8fa2d0493f12f2ca93e6cb6ed4957cfde2c49be18",
+   "size": 732
   },
   "toyclone/normalisation/step_above.json": {
    "sha256": "3074a171d72b1ee2a5fabed9a13bda379bc3463436f4c0cd1fc5f994099b0408",
@@ -3538,8 +3542,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "a8e58981c1197c1ddc201f6031f3046610eeb38168819c08338587d677dd5216",
-   "size": 23117
+   "sha256": "7972cf3d8136db5772dc4bd36380b4cb5a6eaf3ae79db8e0ab06c5df03fe67f1",
+   "size": 24169
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -3554,7 +3558,7 @@
    "size": 1540
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "b75e83a0260d164380be11cce43044a3e7b3b738d5fc64dd515233942d7e5912",
+   "sha256": "d2abae33e36e0b275323d3983d09558dd47a4355264ffa938860691f856bc19d",
    "size": 1874
   },
   "toypacket/operator_value/radio_id_edit.tpimg": {
@@ -3729,6 +3733,18 @@
    "sha256": "1d8097e9c4c2199f65b0f1b158c78af5e716fbb5040a0f5f1e0949ee7b8a95c2",
    "size": 392
   },
+  "toypacket/request_write/forms/01-backup.json": {
+   "sha256": "f54eb45f0cf1f729673a9f9fab92f2bb56b21fc4045728feb798b87e415deb8f",
+   "size": 1735
+  },
+  "toypacket/request_write/forms/02-write.json": {
+   "sha256": "c947e3f71e5239bbdb4f50020fa25708156b79f81f08aec9965d0a964fdad445",
+   "size": 2576
+  },
+  "toypacket/request_write/forms/03-read-back.json": {
+   "sha256": "5696f25be964a52f28be580bd6a7ad83ebe531912f82004dc332de1574425933",
+   "size": 1741
+  },
   "toypacket/request_write/out_of_image/01-backup.json": {
    "sha256": "50cbe95f91c1e67bee3bb45ec452eba7a7ab381df5cbcb7acf7e09b5e05ebfd5",
    "size": 1469
@@ -3736,6 +3752,14 @@
   "toypacket/request_write/out_of_image/02-write.json": {
    "sha256": "1c820af85206e619c7452a8651b7bb353675729ed8f27bbcc17aa111aa93026d",
    "size": 1429
+  },
+  "toypacket/request_write/radio_rq2_edit.tpimg": {
+   "sha256": "281255c53a9531858629e08ac91896695b184fb0c677b5614aa4cc301163fabb",
+   "size": 172
+  },
+  "toypacket/request_write/radio_rq2_normal.tpimg": {
+   "sha256": "b161ee916147e9582597a2c0b419d412788121135657a88e46c3bd7123dfc762",
+   "size": 172
   },
   "toypacket/request_write/radio_rq_edit.tpimg": {
    "sha256": "0db0bf7e32f68abc88532fa0a68ffc6a2434321c149faf2ecad9a02f0b35711c",

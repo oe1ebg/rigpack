@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.29",
+ "schema_version": "0.3.30",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -179,6 +179,35 @@
     "capture"
    ],
    "doc": "Backlight, the code of the tc.backlight enum in decimal; a set is answered with OK."
+  },
+  {
+   "key": "channel",
+   "get": "CH?",
+   "set": "CH {value}",
+   "answer_prefix": "CH=",
+   "set_answer": "OK",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up. The number of the selected channel, decimal, counted from 1; a set is answered with OK. The selector of channel_tone."
+  },
+  {
+   "key": "channel_tone",
+   "get": "CT?",
+   "set": "CT {value}",
+   "answer_prefix": "CT=",
+   "set_answer": "OK",
+   "mirror": {
+    "record": "tc.channel_a",
+    "field": "tc.channel_a.tone",
+    "selector": "channel"
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up (schema 0.3.30). The tone code of the selected channel, decimal: it mirrors the field tc.channel_a.tone of the channel record whose number (from 1) the item channel holds. A declaration only: the live get and set are as for every item."
   }
  ],
  "steps": [

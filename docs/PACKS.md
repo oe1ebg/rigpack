@@ -1020,6 +1020,48 @@ verification read `tc_verify_channels` (the channel records, 98 and 1600 bytes, 
 pass). The driver scenarios `verify_accepted` and `verify_mismatch` record the clean write and the mismatch that the
 verification read catches.
 
+### Mirrored live item, bit fields and short and long forms (schema 0.3.30)
+
+Three optional, additive declarations. A dictionary below 0.3.30 that uses one is refused, and the message names the
+property and `0.3.30`. Every existing dictionary validates unchanged.
+
+- **`items[].mirror`** (`record`, `field`, `selector`): the live item mirrors one field of the currently selected
+  channel. `selector` is the key of another declared item whose decimal value is the number of the selected channel,
+  counted from 1. The protocol loader refuses a selector that is not a declared item, is the item itself or is itself a
+  mirror; the pack's spec check (`Protocol::from_spec`) refuses a `record` that is not a record of the pack and a
+  `field` that is not a field of that record. Every refusal names the item. It is a declaration only: live get and set,
+  the driver and the write path do not change. The one consumer is `rigpack_proto::mirror_target`: from the mirrored
+  item, the selector item's answer value, the mirrored item's answer value and the number of instances of the record it
+  returns the record, the 0-based instance (the channel number minus 1), the field key and the value, or a named
+  `MirrorError` (the item mirrors nothing, the selector is 0, is not a decimal number, or is past the instances).
+- **`bit_offset` and `bit_count`** on a field of a binary frame layout: an MSB-first bit range. Bits are numbered across
+  the field's bytes in frame order, bit 0 is the most significant bit of the field's first byte, and the value is the
+  unsigned integer those bits form, most significant first (`rigpack_proto::msb_bits`). The two come together. The field
+  `width` may then be 1 to 8 bytes (without a range it stays 1, 2 or 4). The loader refuses a count of 0 or above 64, a
+  range past the field's last bit, and a bit field that declares `byte_order` `le`, naming the layout and the field. Two
+  bit fields may share the same bytes and each reads only its own bits.
+- **`forms`** on a binary frame layout (`short_length`, `long_length`) and **`long_only`** on its fields: the layout has a
+  short form and a long form of exact frame lengths. A frame of the short length has the fields that are not `long_only`,
+  a frame of the long length has every field, a frame of any other length does not parse; a declared length field and
+  checksum must still hold for the frame's actual length. The loader refuses a short length that is not below the long
+  length, a common field past the short length, a long-only field past the long length, a field marked `long_only` in a
+  layout without `forms`, and a length field that is `long_only`.
+
+What each kit consumer does with them. The **request-driven write decoder** (`request_write`) reads both: its request and
+data layouts may use bit ranges and the two forms, and the rules for serving slices from the approved image do not change.
+The **operator value fill** and the **gate** do not read them: the protocol loader (which every pack loads) refuses an
+operator value, and a gate entry (`read_allowlist`, `write_set`, `deny`) whose structured matcher reads such a layout,
+also through a payload layout, naming the operator value or the entry and the layout. The gate's matcher and its
+decisions do not change. (The gate's own layout loader still ignores unknown layout properties; the refusal lives in the
+protocol loader.)
+
+toyclone declares the made-up items `channel` and `channel_tone` (`channel_tone` mirrors `tc.channel_a.tone`, selector
+`channel`), with the transcript `conformance/toyclone/mirror/get.json`. toypacket declares the made-up request layout
+`tp_rq_packet` / `tp_rq_msg` (a 12 bit address and 4 flag bits, a more bit and a 7 bit count, a long-only tag byte; short
+form 3 inner bytes, long form 4) and the request-driven write `tp_request_write_forms` (model `TP1A`, made-up firmware
+`RQ-2.0`), with the transcripts `conformance/toypacket/request_write/forms/`. All values are guesses (`[?]`).
+
+
 ### Request-driven write (schema 0.3.15, capability P26, ADR 0026 option 2)
 
 In a request-driven write the radio asks for an address and a count, and the host answers with that slice of the approved image, in the radio's order and size. A protocol dictionary may declare one optional `request_write` array, checked once by the Rust loader of `rigpack-proto`. Every entry has a `key`; the `models` and the `firmware` strings it applies to (an identity matches when both are listed); the write `sequence` and the `request_step` of that sequence (its framing and timeout apply to the radio's requests); the `request` (the frame layout of the radio's request with its `address` and `count` fields) and the `data` (the frame layout of the host's data frame with its `address` and `count` fields); the `payload_offset` where the image bytes start, counted from the start of the layout that holds the address and count fields; and `zero_count` (`end`: a request for zero bytes ends the data phase, or `refuse`). A field is `name`, or `layout.name` when the name is not unique along the payload layouts. The loader refuses, naming the entry: a repeated key, an empty scope, a model that no `write_set` entry targets, an unknown sequence, a request step that is not a step of the sequence, an unknown or non-binary layout, an address or count field that does not exist or that lies in two layouts, a payload offset inside the address and count fields, and a schema version below 0.3.15. The declarations are compile-time pack data; nothing at run time adds, widens or switches off one.

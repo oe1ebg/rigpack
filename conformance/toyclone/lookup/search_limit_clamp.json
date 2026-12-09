@@ -434,6 +434,18 @@
     },
     {
      "dictionary": "toyclone/protocol",
+     "doc": "Made up. The number of the selected channel, decimal, counted from 1; a set is answered with OK. The selector of channel_tone.",
+     "key": "channel",
+     "section": "items"
+    },
+    {
+     "dictionary": "toyclone/protocol",
+     "doc": "Made up (schema 0.3.30). The tone code of the selected channel, decimal: it mirrors the field tc.channel_a.tone of the channel record whose number (from 1) the item channel holds. A declaration only: the live get and set are as for every item.",
+     "key": "channel_tone",
+     "section": "items"
+    },
+    {
+     "dictionary": "toyclone/protocol",
      "doc": "Made up: on a TC1C the squelch level is a temporary item that a live set puts back to its old value when it ends, and the backlight code stands for a link-changing item (it is set last, on its own session, with no read-back) that a request may set only because the pack opts in.",
      "key": "live_set_tc1c",
      "section": "live_set"
@@ -655,8 +667,8 @@
      "section": "rules"
     }
    ],
-   "shown": 106,
-   "total": 106
+   "shown": 108,
+   "total": 108
   }
  },
  "name": "search_limit_clamp",
