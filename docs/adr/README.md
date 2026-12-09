@@ -44,3 +44,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0037](0037-bluetooth-transport.md) | Bluetooth transport: a GATT adapter on the packet transport | accepted | 2026-12-06 |
 | [0038](0038-web-bluetooth-backend.md) | Web Bluetooth backend of the GATT transport | proposed | 2026-12-06 |
 | [0039](0039-read-back-record-scope-and-verification-read.md) | Read-back record scope, verification read and verify-pass marker | proposed | 2026-12-09 |
+| [0040](0040-secret-unlock-registration-events-and-firmware-patch.md) | Secret unlock, registration, event subscription and firmware patch | proposed | 2026-12-09 |
