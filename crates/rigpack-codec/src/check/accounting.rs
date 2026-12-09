@@ -31,7 +31,7 @@
 
 use serde_json::Value;
 
-use rigpack_spec::{Field, Region, Spec, UndecodedRange};
+use rigpack_spec::{Field, Region, Spec, UndecodedRange, ValueSelect};
 
 use super::{codes, CheckRule, Ctx, Finding, Severity};
 use crate::format::walker::{hex, logical_index, stored_int};
@@ -446,13 +446,14 @@ fn values(
                 settings: true,
             }
         };
-        values_in(ctx, record, (rec, rsize), &r.key, (&loc, 0), out);
+        values_in(ctx, m, record, (rec, rsize), &r.key, (&loc, 0), out);
     }
 }
 
 /// The enum and range checks of the fields of `record` at `rec` (sub-records are followed).
 fn values_in(
     ctx: &Ctx,
+    m: &Mount,
     record: &str,
     (rec, limit): (usize, usize),
     region: &str,
@@ -473,6 +474,7 @@ fn values_in(
                 let child = loc.child(f, i);
                 values_in(
                     ctx,
+                    m,
                     el,
                     (rec + f.offset + i * size, usize::MAX),
                     region,
@@ -487,7 +489,10 @@ fn values_in(
         }
         let path = loc.field(spec, f);
         if let Some(key) = &f.enum_key {
-            enum_member(ctx, f, key, rec, region, path.as_deref(), out);
+            enum_member(ctx, f, (key, 0), rec, region, path.as_deref(), out);
+        }
+        if let Some(vs) = &f.value_select {
+            select_member(ctx, m, f, vs, (rec, region, path.as_deref()), out);
         }
         if let Some(range) = &f.range {
             if let Ok(v) = ctx.codec.field_doc(f, ctx.bytes, rec) {
@@ -497,10 +502,65 @@ fn values_in(
     }
 }
 
+/// The stored integer of the selector of `f` in the file: the same record at `rec`, else the one region of the mount
+/// that places the selector's record.
+fn selector_stored(ctx: &Ctx, m: &Mount, f: &Field, vs: &ValueSelect, rec: usize) -> Option<i128> {
+    let sel = ctx.spec.field(&vs.selector)?;
+    let at = if sel.record == f.record {
+        rec + sel.offset
+    } else {
+        let r = ctx
+            .spec
+            .regions_of(m.format, m.layout)
+            .find(|r| r.record.as_deref() == Some(sel.record.as_str()) && r.count.is_none())?;
+        m.base + r.offset + sel.offset
+    };
+    stored_int(sel, ctx.bytes.get(at..)?).ok().flatten()
+}
+
+/// The value check of a field with a `value_select`: the stored value plus the offset of the case that its selector
+/// picks is checked against the enum of the case; a case without enum has no check; a selector value without a case
+/// is a finding.
+fn select_member(
+    ctx: &Ctx,
+    m: &Mount,
+    f: &Field,
+    vs: &ValueSelect,
+    (rec, region, path): (usize, &str, Option<&str>),
+    out: &mut Vec<Finding>,
+) {
+    let Some(value) = selector_stored(ctx, m, f, vs, rec) else {
+        return;
+    };
+    match vs.case(value) {
+        Some(case) => {
+            if let Some(key) = &case.enum_key {
+                let offset = i128::from(case.offset.unwrap_or(0));
+                enum_member(ctx, f, (key, offset), rec, region, path, out);
+            }
+        }
+        None => {
+            let mut fi = ctx.emit(
+                value_rule(ctx, RULE_ENUM),
+                (codes::VALUE, Severity::Error),
+                Some(rec + f.offset),
+                region,
+                format!(
+                    "{}: the selector {} holds {value}, which no case of its value_select names",
+                    f.key, vs.selector
+                ),
+            );
+            fi.path = path.map(str::to_owned);
+            out.push(fi);
+        }
+    }
+}
+
+/// The enum check of a field: the stored value plus `offset` must be a value (or a declared raw value) of `key`.
 fn enum_member(
     ctx: &Ctx,
     f: &Field,
-    key: &str,
+    (key, offset): (&str, i128),
     rec: usize,
     region: &str,
     path: Option<&str>,
@@ -522,7 +582,7 @@ fn enum_member(
         let Ok(Some(raw)) = stored_int(f, slice) else {
             continue;
         };
-        let known = i64::try_from(raw)
+        let known = i64::try_from(raw + offset)
             .map(|c| en.values.iter().any(|v| v.value == c) || en.raw_values.contains(&c))
             .unwrap_or(false);
         if !known {
@@ -536,7 +596,11 @@ fn enum_member(
                 (codes::VALUE, Severity::Error),
                 Some(at),
                 region,
-                format!("code {shown} is not in enum {key}"),
+                if offset == 0 {
+                    format!("code {shown} is not in enum {key}")
+                } else {
+                    format!("code {shown} with the offset {offset} is not in enum {key}")
+                },
             );
             fi.path = path.map(|p| {
                 if f.count.is_some() && f.ty != "bitmap" && f.ty != "bytes" {

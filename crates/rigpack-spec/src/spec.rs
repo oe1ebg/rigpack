@@ -503,6 +503,35 @@ pub struct UnionDef {
     pub cases: Vec<UnionCase>,
 }
 
+/// One case of a `value_select`: the coding of the field while its selector holds `value` (schema 0.1.16).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SelectCase {
+    pub value: i64,
+    /// Key of the enum that names the (offset-shifted) value.
+    #[serde(default, rename = "enum")]
+    pub enum_key: Option<String>,
+    /// Added to the stored value on decode, before the enum lookup; subtracted on encode, after it.
+    #[serde(default)]
+    pub offset: Option<i64>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// The `value_select` of a field (schema 0.1.16): the stored integer of the `selector` field picks the case that
+/// codes the value.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ValueSelect {
+    pub selector: String,
+    pub cases: Vec<SelectCase>,
+}
+
+impl ValueSelect {
+    /// The case for the selector value `v`.
+    pub fn case(&self, v: i128) -> Option<&SelectCase> {
+        self.cases.iter().find(|c| i128::from(c.value) == v)
+    }
+}
+
 /// An entry of `fields`: a value at an offset (and optionally a bit mask) of a record.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Field {
@@ -584,6 +613,9 @@ pub struct Field {
     /// Text fields: this field holds the first characters of another text field (schema 0.1.10).
     #[serde(default)]
     pub text_copy: Option<TextCopy>,
+    /// Integer fields: the value coding is chosen by the stored integer of a selector field (schema 0.1.16).
+    #[serde(default)]
+    pub value_select: Option<ValueSelect>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1014,6 +1046,16 @@ impl Spec {
                 .ok_or_else(|| Error::Spec(format!("the spec has no {name}")))
         };
         let f: FieldsFile = parse_file("fields.json", need("fields.json")?)?;
+        schema::check_property_version(
+            "fields.json",
+            &f.schema_version,
+            (0, 1, 16),
+            "value_select",
+            f.fields
+                .iter()
+                .find(|x| x.value_select.is_some())
+                .map(|x| x.key.as_str()),
+        )?;
         let info: VersionInfo = parse_file("version.json", need("version.json")?)?;
         if info.spec_version != f.spec_version {
             return Err(Error::Spec(format!(
@@ -1413,6 +1455,100 @@ impl Spec {
         Ok(())
     }
 
+    /// A selector of a `value_select`: a plain stored integer field (no count, not secret).
+    fn is_stored_int(f: &Field) -> bool {
+        (f.ty == "bits" || crate::container::int_type_width(&f.ty).is_some())
+            && f.count.is_none()
+            && !f.secret
+    }
+
+    /// `value_select` of one field (schema 0.1.16): the selector, the cases, the chain of selectors and the placement
+    /// of the selector's record.
+    pub(crate) fn check_value_select(&self, f: &Field) -> Result<()> {
+        let Some(vs) = &f.value_select else {
+            return Ok(());
+        };
+        let bad = |m: String| Err(Error::Spec(format!("field {}: value_select {m}", f.key)));
+        if f.ty != "bits" && crate::container::int_type_width(&f.ty).is_none() {
+            return bad(format!("needs an integer or bits field, not {}", f.ty));
+        }
+        if f.enum_key.is_some() {
+            return bad("cannot be used together with enum".into());
+        }
+        let Some(sel) = self.field(&vs.selector) else {
+            return bad(format!("names the unknown selector {}", vs.selector));
+        };
+        // the chain of selectors ends (no cycle, also not the field itself)
+        let mut cur = sel;
+        let mut seen = vec![f.key.as_str()];
+        loop {
+            if seen.contains(&cur.key.as_str()) {
+                return bad(format!("has a cycle of selectors through {}", cur.key));
+            }
+            seen.push(cur.key.as_str());
+            match cur
+                .value_select
+                .as_ref()
+                .and_then(|v| self.field(&v.selector))
+            {
+                Some(next) => cur = next,
+                None => break,
+            }
+        }
+        if !Self::is_stored_int(sel) {
+            return bad(format!(
+                "selector {} is not a stored integer field (an integer or bits type without count, not secret)",
+                sel.key
+            ));
+        }
+        if sel.record != f.record {
+            let mut places = Vec::new();
+            for r in self.regions_of_record_any(&f.record) {
+                for l in &r.layouts {
+                    if !places.contains(&(r.format.as_str(), l.as_str())) {
+                        places.push((r.format.as_str(), l.as_str()));
+                    }
+                }
+            }
+            for (format, layout) in places {
+                let held = self
+                    .regions_of_record(format, &sel.record)
+                    .filter(|b| b.layouts.iter().any(|x| x == layout))
+                    .collect::<Vec<_>>();
+                if held.len() != 1 || held[0].count.is_some() {
+                    return bad(format!(
+                        "selector {}: the layout {layout} of format {format} must place its record {} exactly once, in a region without a count",
+                        sel.key, sel.record
+                    ));
+                }
+            }
+        }
+        for (i, c) in vs.cases.iter().enumerate() {
+            if c.enum_key.is_none() && c.offset.is_none() {
+                return bad(format!("case {} has neither enum nor offset", c.value));
+            }
+            if let Some(e) = &c.enum_key {
+                if self.enumeration(e).is_none() {
+                    return bad(format!("case {} names the unknown enum {e}", c.value));
+                }
+            }
+            if vs.cases[..i].iter().any(|o| o.value == c.value) {
+                return bad(format!("has two cases for the value {}", c.value));
+            }
+        }
+        Ok(())
+    }
+
+    /// The regions of any format that place `record`.
+    fn regions_of_record_any<'a>(
+        &'a self,
+        record: &'a str,
+    ) -> impl Iterator<Item = &'a Region> + 'a {
+        self.regions
+            .iter()
+            .filter(move |r| r.record.as_deref() == Some(record))
+    }
+
     /// `text_copy` of every field (schema 0.1.10).
     fn check_text_copies(&self) -> Result<()> {
         let text = |f: &Field| matches!(f.ty.as_str(), "ascii" | "utf8");
@@ -1594,6 +1730,7 @@ impl Spec {
                     return bad(format!("field {}: unknown enum {e}", f.key));
                 }
             }
+            self.check_value_select(f)?;
             if let Some(u) = &f.union {
                 if f.ty != "union" {
                     return bad(format!(

@@ -26,6 +26,8 @@ fn section(record: &str) -> &'static str {
         "tc.lk_slot" => "slots",
         "tc.lk_tag" => "tags",
         "tc.lk_trailer" => "trailer",
+        "tc.zn_header" => "header",
+        "tc.zn_zone" => "zones",
         _ => "channels",
     }
 }
@@ -74,6 +76,9 @@ pub fn decode_part(
     base: usize,
     out: &mut Part,
 ) -> Result<()> {
+    // the stored integers of the selectors that lie in another record than the fields they select for (schema 0.1.16)
+    let selectors = codec.read_selectors(format, layout, bytes, base)?;
+    let codec = &(*codec).with_selectors(&selectors);
     for r in regions(codec.spec, format, layout) {
         if r.copy_of.is_some() || only_derived(codec.spec, r, model) {
             continue;
@@ -122,7 +127,7 @@ pub fn decode_part(
                 }
             }
             let mut entry = Value::Object(m);
-            if rec == "tc.settings" || rec == "tc.lk_trailer" {
+            if matches!(rec, "tc.settings" | "tc.lk_trailer" | "tc.zn_header") {
                 secrets::redact_record(codec.spec, rec, &mut entry, sec, false, &mut out.secrets);
             }
             items.push(entry);
@@ -175,6 +180,11 @@ pub fn encode_part(
     buf: &mut [u8],
     base: usize,
 ) -> Result<()> {
+    // the selectors as this build writes them from the document (not stale bytes of the buffer)
+    let selectors = codec.doc_selectors(format, layout, &|r: &Region| {
+        doc.get(section(r.record.as_deref()?))
+    })?;
+    let codec = &(*codec).with_selectors(&selectors);
     for r in regions(codec.spec, format, layout) {
         let (Some(rec), None) = (r.record.as_deref(), r.copy_of.as_deref()) else {
             continue;

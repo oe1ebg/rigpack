@@ -1,5 +1,5 @@
 {
- "schema_version": "0.1.15",
+ "schema_version": "0.1.16",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -337,6 +337,62 @@
       "TC1F"
      ],
      "doc": "The size is the header and the image; the notes table follows."
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_zones",
+   "name": "TC-1 zones file (.tcz)",
+   "radio": "TC-1",
+   "doc": "Made up: a header with its own magic, the model code and a region code, then three zones. The region code chooses how the band and the levels of every zone are coded.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "54435a4e",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 26,
+     "models": [
+      "TC1A",
+      "TC1B"
+     ]
     }
    ],
    "evidence": "E",
@@ -1075,6 +1131,40 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc_zones.header",
+   "format": "tc_zones",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 11,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tc.zn_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc_zones.body",
+   "format": "tc_zones",
+   "layouts": [
+    "main"
+   ],
+   "offset": 11,
+   "size": 15,
+   "kind": "decoded",
+   "name": "Zones",
+   "record": "tc.zn_zone",
+   "count": 3,
+   "doc": "Three zones; the region code of the header chooses the coding of their band and levels.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "records": [
@@ -1217,6 +1307,24 @@
    "key": "tc.notes_header",
    "name": "Notes header",
    "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_header",
+   "name": "Zones header",
+   "size": 11,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_zone",
+   "name": "Zone",
+   "size": 5,
    "evidence": "E",
    "source": [
     "capture"
@@ -2068,6 +2176,132 @@
    "type": "ascii",
    "kind": "decoded",
    "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_header.magic",
+   "record": "tc.zn_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_header.model",
+   "record": "tc.zn_header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_header.region",
+   "record": "tc.zn_header",
+   "offset": 8,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "region_code",
+   "doc": "The region code: chooses the coding of the band and the levels of every zone.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_header.pin",
+   "record": "tc.zn_header",
+   "offset": 9,
+   "size": 2,
+   "type": "u16le",
+   "kind": "decoded",
+   "doc_key": "pin",
+   "secret": true,
+   "doc": "A secret of its own (made up).",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_zone.band",
+   "record": "tc.zn_zone",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "band",
+   "value_select": {
+    "selector": "tc.zn_header.region",
+    "cases": [
+     {
+      "value": 0,
+      "enum": "tc.zn_band_low",
+      "name": "names"
+     },
+     {
+      "value": 1,
+      "offset": 100,
+      "name": "number above 100"
+     },
+     {
+      "value": 2,
+      "enum": "tc.zn_band_high",
+      "offset": 100,
+      "name": "names above 100"
+     }
+    ],
+    "doc": "Region 0: a band name; region 1: the number 100 above the stored value; region 2: a band name of the values above 100."
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_zone.levels",
+   "record": "tc.zn_zone",
+   "offset": 1,
+   "size": 4,
+   "count": 4,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "levels",
+   "value_select": {
+    "selector": "tc.zn_header.region",
+    "cases": [
+     {
+      "value": 0,
+      "enum": "tc.zn_band_low",
+      "name": "names"
+     },
+     {
+      "value": 1,
+      "offset": 100,
+      "name": "number above 100"
+     },
+     {
+      "value": 2,
+      "enum": "tc.zn_band_high",
+      "offset": 100,
+      "name": "names above 100"
+     }
+    ],
+    "doc": "The same selected coding, for each of the four levels."
+   },
    "evidence": "E",
    "source": [
     "capture"

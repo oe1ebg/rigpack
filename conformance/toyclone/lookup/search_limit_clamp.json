@@ -104,6 +104,12 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "The region code: chooses the coding of the band and the levels of every zone.",
+     "key": "tc.zn_header.region",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The raw image of the made-up TC-1: header, bitmaps, settings (twice), 100 channel slots.",
      "key": "tc_image",
      "section": "formats"
@@ -130,6 +136,12 @@
      "dictionary": "toyclone/fields",
      "doc": "Made up: a header with its own magic and the model code, the image verbatim, then a file-only table of notes keyed by slot (an entry count, then per entry the slot, the byte length and the text). The file grows and shrinks with the notes.",
      "key": "tc_notes",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toyclone/fields",
+     "doc": "Made up: a header with its own magic, the model code and a region code, then three zones. The region code chooses how the band and the levels of every zone are coded.",
+     "key": "tc_zones",
      "section": "formats"
     },
     {
@@ -224,9 +236,21 @@
     },
     {
      "dictionary": "toyclone/fields",
+     "doc": "Three zones; the region code of the header chooses the coding of their band and levels.",
+     "key": "tc_zones.body",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toyclone/fields",
      "doc": "The 100 channel slots; the used bitmap says which are live. A delete leaves the record as a stale slot.",
      "key": "tc.channels",
      "section": "tables"
+    },
+    {
+     "dictionary": "toyclone/enums",
+     "doc": "The values above 100 (the stored value plus the offset 100 of the case); 103, 107 and 355 are seen without a name.",
+     "key": "tc.zn_band_high",
+     "section": "enums"
     },
     {
      "dictionary": "toyclone/check",
@@ -631,8 +655,8 @@
      "section": "rules"
     }
    ],
-   "shown": 102,
-   "total": 102
+   "shown": 106,
+   "total": 106
   }
  },
  "name": "search_limit_clamp",
