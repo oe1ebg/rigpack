@@ -1,6 +1,6 @@
 # 0039. Read-back record scope, verification read and verify-pass marker
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-09)
 **Date:** 2026-12-09
 
 ## Context
