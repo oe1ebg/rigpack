@@ -299,8 +299,19 @@ pub fn decoded(codec: &Codec, vs: &[View], name: &str) -> Result<Value> {
     decoded_resolved(codec, vs, &all, r)
 }
 
+/// The selectors that lie in another record than the field they select for, read from the bytes of `view` (offsets of
+/// the view's regions are relative to its bytes). A view whose bytes end before a selector gives what it can: the
+/// field that needs the missing one then reports that its selectors are not known.
+fn view_selectors(codec: &Codec, view: &View) -> walker::Selectors {
+    codec
+        .read_selectors(&view.format, &view.layout, &view.bytes, 0)
+        .unwrap_or_default()
+}
+
 fn decoded_resolved(codec: &Codec, vs: &[View], all: &[Resolved], r: &Resolved) -> Result<Value> {
     let v = &vs[r.view];
+    let selectors = view_selectors(codec, v);
+    let codec = &(*codec).with_selectors(&selectors);
     if r.region.secret {
         return Ok(
             json!({"kind": r.region.kind, "secret": true, "size": r.end.saturating_sub(r.start)}),
@@ -471,8 +482,12 @@ pub fn unexplained_ranges(
         }
         let elems = o.region.record.as_deref().and_then(|rec| {
             let size = record_stride(codec.spec, &o.region)?;
-            let ev_o = element_values(codec, &o.region, rec, ob)?;
-            let ev_n = element_values(codec, &n.region, rec, nb)?;
+            let (so, sn) = (
+                view_selectors(codec, &ov[o.view]),
+                view_selectors(codec, &nv[n.view]),
+            );
+            let ev_o = element_values(&(*codec).with_selectors(&so), &o.region, rec, ob)?;
+            let ev_n = element_values(&(*codec).with_selectors(&sn), &n.region, rec, nb)?;
             (size > 0).then_some((size, ev_o, ev_n))
         });
         match elems {
