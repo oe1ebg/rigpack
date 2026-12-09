@@ -1,6 +1,7 @@
 # Unit tier (SPEC R16, R17). Lean by default to save CI minutes while the repository is private:
 # - every PR: the full unit tier on Ubuntu, and the same script on Windows in parallel (catches encoding and path bugs);
-# - push to main: Ubuntu only;
+# - push to main: `checks` and `windows`; the windows run on main saves the caches that PR and queue runs restore
+#   (a cache saved on a PR branch is visible only to that PR);
 # - merge queue (`merge_group`): `checks` and `windows` on the queue's combined commit; `safety` is skipped there (a
 #   skipped required check counts as passed), because its full tiers already ran on the PR. The concurrency group is
 #   the queue ref, which is unique per entry, and queue runs are never cancelled.
@@ -8,6 +9,10 @@
 #   cargo-deny (job `safety`).
 # tools/ci.sh runs the deny-list check first and fails in CI when RIGPACK_DENY_LIST is empty, so every job that runs
 # it gets the secret.
+# Caches (actions/cache): cargo registry, git deps, `target/` and the pinned wasm-pack binary, keyed on OS, job,
+# rust-toolchain.toml, Cargo.lock and tools/build_deps.json; the pnpm store, keyed on OS, job and pnpm-lock.yaml.
+# Node, pnpm and wasm-pack are installed at their pins so the javascript step of tools/ci.sh runs here too.
+# `windows` runs tools/ci.sh --skip-text-checks: the radio-neutral text checks run once, in `checks`.
 # Every action must be SHA-pinned. tools/check_action_pins.py enforces it.
 name: ci
 on:
@@ -35,7 +40,38 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/wasm-pack
+            ~/.cargo/bin/wasm-pack.exe
+            target
+          key: ${{ runner.os }}-${{ github.job }}-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/build_deps.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ github.job }}-cargo-
       - run: uv sync --group dev
+      - name: pinned pnpm and wasm-pack
+        shell: bash
+        run: uv run tools/install_dev_tools.py --only pnpm --only wasm_pack
+      - name: pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: pnpm store cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-${{ github.job }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ github.job }}-pnpm-
       - name: pinned betterleaks
         run: |
           uv run tools/install_dev_tools.py --only betterleaks --bin-dir "$RUNNER_TEMP/bin"
@@ -44,8 +80,7 @@ jobs:
         run: uv run tools/check_secrets.py --history
       - run: tools/ci.sh
   windows:
-    # Runs next to `checks`, not after it.
-    if: github.event_name != 'push'
+    # Runs next to `checks`, not after it. On push to main it runs too, to save the caches PR runs restore.
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -56,8 +91,39 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/wasm-pack
+            ~/.cargo/bin/wasm-pack.exe
+            target
+          key: ${{ runner.os }}-${{ github.job }}-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/build_deps.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ github.job }}-cargo-
       - run: uv sync --group dev
-      - run: bash tools/ci.sh
+      - name: pinned pnpm and wasm-pack
+        shell: bash
+        run: uv run tools/install_dev_tools.py --only pnpm --only wasm_pack
+      - name: pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: pnpm store cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-${{ github.job }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ github.job }}-pnpm-
+      - run: bash tools/ci.sh --skip-text-checks
   safety:
     # Full tiers only for PRs that touch a safety path. The paths come from .archon/radio-cps-factory.json, so the
     # list is kept in one place; the tool versions come from tools/build_deps.json.
