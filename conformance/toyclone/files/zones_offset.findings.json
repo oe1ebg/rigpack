@@ -1,0 +1,9 @@
+{
+ "base": "zones_offset",
+ "case": "zones_offset",
+ "findings": [],
+ "format": "tc_zones",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "0.1.0"
+}

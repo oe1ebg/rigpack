@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "0.1.15",
+  "x-schema-version": "0.1.16",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -875,6 +875,60 @@
                 }
               }
             }
+          }
+        },
+        "value_select": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "selector",
+            "cases"
+          ],
+          "description": "Schema 0.1.16. The value coding of an integer or bits field is chosen by the stored integer of another field (the selector). Each case ties a selector value to an enum of enums.json, an integer offset, or both. A decode adds the offset to the stored value, then looks the sum up in the enum (the number stays when the enum lacks it); an encode turns a name into the code, then subtracts the offset. A selector value without a case is an error. Exclusive with `enum`.",
+          "properties": {
+            "selector": {
+              "$ref": "common.schema.json#/$defs/key",
+              "description": "Key of another field: a stored integer of the same record, or of a record that the format places exactly once."
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value"
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "enum"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "offset"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer"
+                  },
+                  "enum": {
+                    "$ref": "common.schema.json#/$defs/key",
+                    "description": "Key of an enum in enums.json."
+                  },
+                  "offset": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "doc": true
           }
         },
         "params": {
