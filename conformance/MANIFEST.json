@@ -3322,8 +3322,8 @@
    "size": 971
   },
   "toypacket/gate/corpus.json": {
-   "sha256": "3fe8aceae447a91486a81523825c4a1345eafeb38e3ff83d527d7531b24a77d7",
-   "size": 407658
+   "sha256": "93e155b5b4cb427ee9a4f6b3c8e1f2a74df31ae081a17600635f8948f8d5df7a",
+   "size": 550588
   },
   "toypacket/identify/interrupted/01-identify.json": {
    "sha256": "14c400541614da51832351ea61a653251f7228edd0a95d8185b61b1069e35c76",
@@ -4016,6 +4016,26 @@
   "toypacket/ui_e2e/dependency_rules.tpimg": {
    "sha256": "ad0c78397aa8430a0467a040aeacc30d55223ee7aa392ea6b65c9fc36827d629",
    "size": 172
+  },
+  "toypacket/unlock/radio_locked.tpimg": {
+   "sha256": "76794ead29e683eae0aa898ad892b811bd54e60d2be3eed501394740a455a5a5",
+   "size": 172
+  },
+  "toypacket/unlock/relock_refused/01-read.json": {
+   "sha256": "23b54f8d28047c3ceee7c588ce0051a63824b33221b527606aabb51490c6e076",
+   "size": 1766
+  },
+  "toypacket/unlock/unlock_accepted/01-read.json": {
+   "sha256": "497b688e9396f792db6e0f4f148bb1e6eafb2890c96ff36afc6d72706562f4e5",
+   "size": 1726
+  },
+  "toypacket/unlock/unlock_refused/01-read.json": {
+   "sha256": "01e047eec164adda45669336e045f4bcc0646efa312fa9ac92c526d4a01c9bc4",
+   "size": 638
+  },
+  "toypacket/unlock/unlock_silent/01-read.json": {
+   "sha256": "cd436926e5d90ea4774a073b24d0f3954af8b1d888abf4510e784f8377c7f1f6",
+   "size": 604
   }
  },
  "generator": "tools/make_fixtures.py"

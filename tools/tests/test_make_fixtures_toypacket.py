@@ -23,7 +23,7 @@ def test_generation_is_deterministic(files):
 
 def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
-                                                      'toypacket/driver/', 'toypacket/leave/', 'toypacket/identify/', 'toypacket/request_write/',
+                                                      'toypacket/driver/', 'toypacket/leave/', 'toypacket/unlock/', 'toypacket/identify/', 'toypacket/request_write/',
                                                       'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
                                                       'toypacket/device_info/', 'toypacket/edits/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
@@ -304,7 +304,8 @@ def test_the_gate_corpus_is_deterministic_and_its_twin_decisions_are_recomputed_
     corpus = json.loads(files['toypacket/gate/corpus.json'])
     assert files['toypacket/gate/corpus.json'] == tp.radio_files()['toypacket/gate/corpus.json']
     proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    gates = {c['name']: tp.protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds'])
+    gates = {c['name']: tp.protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds'],
+                                              c.get('secret_marker', False))
              for c in corpus['configs']}
     for case in corpus['cases']:
         assert gates[case['config']].check(bytes.fromhex(case['frame'])) == case['twin']
@@ -314,7 +315,7 @@ def test_the_gate_corpus_is_deterministic_and_its_twin_decisions_are_recomputed_
     assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
     entries = {c['twin']['entry'] for c in corpus['cases'] if c['twin']['decision'] == 'admit'}
     assert entries == {'rd_enter', 'rd_ident', 'rd_block', 'rd_entry', 'rd_leave', 'wr_announce', 'wr_block',
-                       'wr_clock', 'wr_stamp', 'rd_live_get', 'wr_live_set'}
+                       'wr_clock', 'wr_stamp', 'rd_live_get', 'wr_live_set', 'cr_unlock', 'cr_relock'}
     assert all(c['twin']['refinement'] is False for c in corpus['cases'] if c['twin']['decision'] == 'admit')
     denied = {c['twin']['deny'] for c in corpus['cases'] if c['twin'].get('refusal') == 'denied'}
     assert denied == {'dn_enter_other', 'dn_leave_unsafe'}
@@ -1194,6 +1195,65 @@ def test_the_leave_files_are_in_the_manifest_and_generation_is_byte_identical(fi
         assert k in manifest and tp.sha(files[k]) == manifest[k]['sha256']
     assert tp.leave_files() == tp.leave_files()
     assert {k: v for k, v in files.items() if k.startswith('toypacket/leave/')} == tp.leave_files()
+
+
+# ---- the credential frame class and the unlock scenarios (schema 0.3.33, P58)
+
+def test_the_gate_corpus_decides_credential_frames_with_and_without_the_marker_on_both_paths(files):
+    corpus = json.loads(files['toypacket/gate/corpus.json'])
+    marked = {c['name'] for c in corpus['configs'] if c.get('secret_marker')}
+    assert marked == {'read_secret', 'write_secret'}
+    by_frame = {}
+    for case in corpus['cases']:
+        by_frame.setdefault(case['frame'], {})[case['config']] = case['twin']
+    good, relock = tp.unlock_frame().hex(), tp.relock_frame().hex()
+    for frame, entry in ((good, 'cr_unlock'), (relock, 'cr_relock')):
+        for config, twin in by_frame[frame].items():
+            if config in marked:
+                assert (twin['decision'], twin['entry']) == ('admit', entry), config
+            else:
+                assert (twin['decision'], twin['refusal']) == ('refuse', 'not_admitted'), config
+    # a wrong checksum, another layout and the set-secret frame are never admitted, marked or not
+    bad = [f[:-1] + bytes([f[-1] ^ 1]) for f in (tp.unlock_frame(), tp.relock_frame())] + [tp.unlock_frame(sync=0xB2),
+           tp.relock_frame(sync=0xB1), tp.setsecret_frame(), tp.setsecret_frame(sync=0xB1)]
+    for frame in bad:
+        assert frame.hex() in by_frame
+        assert all(t['decision'] == 'refuse' for t in by_frame[frame.hex()].values()), frame.hex()
+    assert {c['path'] for c in corpus['configs'] if c['name'] in marked} == {'read', 'write'}
+
+
+def test_the_marked_configurations_decide_every_ordinary_frame_as_the_unmarked_ones(files):
+    corpus = json.loads(files['toypacket/gate/corpus.json'])
+    by_frame = {}
+    for case in corpus['cases']:
+        by_frame.setdefault(case['frame'], {})[case['config']] = case['twin']
+    credential = {tp.unlock_frame(p).hex() for p in (b'ab  ', b'wxyz', b'    ')} | {tp.relock_frame().hex()}
+    for frame, configs in by_frame.items():
+        if frame not in credential:
+            assert configs['read_secret'] == configs['read']
+            assert configs['write_secret'] == configs['write']
+
+
+def test_the_unlock_scenarios_are_generated_listed_and_byte_identical(files):
+    manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
+    found = {k: v for k, v in files.items() if k.startswith('toypacket/unlock/')}
+    assert found == tp.unlock_files()
+    assert all(k in manifest and tp.sha(v) == manifest[k]['sha256'] for k, v in found.items())
+    names = sorted({k.split('/')[2] for k in found if k.endswith('.json')})
+    assert names == ['relock_refused', 'unlock_accepted', 'unlock_refused', 'unlock_silent']
+    frames = {n: [bytes.fromhex(e['send']) for e in json.loads(files['toypacket/unlock/%s/01-read.json' % n])['events']
+                  if 'send' in e] for n in names}
+    unlock = tp.unlock_frame(b'ok  ')
+    for n in names:
+        assert frames[n][0] == unlock and frames[n].count(unlock) == 1
+    assert len(frames['unlock_refused']) == len(frames['unlock_silent']) == 1
+    for n in ('unlock_accepted', 'relock_refused'):
+        assert frames[n][-2:] == [tp.relock_frame(), tp.message(tp.LEAVE, tp.NORMAL)]
+        assert frames[n].count(tp.relock_frame()) == 1
+    for n in names:
+        doc = json.loads(files['toypacket/unlock/%s/01-read.json' % n])
+        assert doc['driver']['image'] == 'toypacket/unlock/radio_locked.tpimg' and doc['driver']['secret'] == 'ok'
+    assert files['toypacket/unlock/radio_locked.tpimg'][8:16] == b'LK-1.0  '
 
 
 # ---- the operator value scenarios (schema 0.3.27, P52)

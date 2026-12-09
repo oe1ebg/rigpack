@@ -302,3 +302,144 @@ fn an_entry_with_an_unknown_member_or_frame_fails_the_schema() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------- the recorded scenarios
+
+/// Replay one scenario of `conformance/toypacket/unlock/` (a plain read run with the made-up secret) through the kit's
+/// driver over the packet fake: the result and the entries of the frames that reached the radio.
+fn replay_unlock(name: &str) -> (Result<(), rigpack_io::DriverError>, Vec<String>, Value) {
+    use rigpack_io::{Clock, Driver, DriverOptions, FakePacketOpener, Transcript};
+    struct Quiet;
+    impl Clock for Quiet {
+        fn sleep(&mut self, _ms: rigpack_proto::Millis) {}
+    }
+    let dir = super::root().join("unlock").join(name);
+    let doc: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("01-read.json")).unwrap()).unwrap();
+    let image = std::fs::read(
+        super::root().join(
+            doc["driver"]["image"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("toypacket/")
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    let mut opener = FakePacketOpener::new(vec![Transcript::from_json(&doc).unwrap()]);
+    let backup = std::env::temp_dir().join(format!(
+        "rigpack-tp-unlock-it-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&backup);
+    std::fs::create_dir_all(&backup).unwrap();
+    let result = Driver::<rigpack_pack_toypacket::TpGate>::new(DriverOptions {
+        backup_dir: Some(backup.clone()),
+        ..DriverOptions::default()
+    })
+    .with_secret(SecretValue::new(doc["driver"]["secret"].as_str().unwrap()))
+    .read_packets(
+        &rigpack_pack_toypacket::driver::identity(&image).unwrap(),
+        &mut opener,
+        &mut Quiet,
+    )
+    .map(|_| ());
+    std::fs::remove_dir_all(&backup).unwrap();
+    let entries = opener.links()[0]
+        .borrow()
+        .sent()
+        .iter()
+        .map(|f| f.entry.clone())
+        .collect();
+    (result, entries, doc["driver"].clone())
+}
+
+#[test]
+fn the_unlock_scenarios_replay_through_the_driver_and_end_as_recorded() {
+    for name in [
+        "unlock_accepted",
+        "unlock_refused",
+        "unlock_silent",
+        "relock_refused",
+    ] {
+        let (result, entries, driver) = replay_unlock(name);
+        match driver["expect"].as_str().unwrap() {
+            "ok" => result.unwrap(),
+            code => assert_eq!(result.unwrap_err().code(), code, "{name}"),
+        }
+        assert_eq!(
+            entries.iter().filter(|e| *e == "cr_unlock").count() as u64,
+            driver["unlock"]["sent"].as_u64().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            entries.iter().filter(|e| *e == "cr_relock").count() as u64,
+            driver["unlock"]["relock"].as_u64().unwrap(),
+            "{name}"
+        );
+        assert_eq!(entries[0], "cr_unlock", "{name}");
+    }
+}
+
+#[test]
+fn the_gate_corpus_admits_credential_frames_only_in_the_marked_configurations_and_keeps_every_other_verdict(
+) {
+    let corpus: Value =
+        serde_json::from_slice(&std::fs::read(super::root().join("gate/corpus.json")).unwrap())
+            .unwrap();
+    let marked: Vec<&str> = corpus["configs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["secret_marker"] == true)
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(marked, ["read_secret", "write_secret"]);
+    let mut admitted = std::collections::BTreeSet::new();
+    for case in corpus["cases"].as_array().unwrap() {
+        let entry = case["twin"]["entry"].as_str().unwrap_or("");
+        if entry.starts_with("cr_") {
+            assert!(marked.contains(&case["config"].as_str().unwrap()), "{case}");
+            admitted.insert(entry.to_owned());
+        }
+        // the set-secret layout is never admitted, whatever the configuration
+        if case["frame"].as_str().unwrap().starts_with("b3")
+            && case["frame"].as_str().unwrap().len() == 24
+        {
+            assert_eq!(case["twin"]["decision"], "refuse", "{case}");
+        }
+    }
+    assert_eq!(
+        admitted.into_iter().collect::<Vec<_>>(),
+        ["cr_relock", "cr_unlock"]
+    );
+    // the unmarked and the marked configurations of one path decide every other frame alike
+    let credential: std::collections::BTreeSet<&str> = corpus["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["twin"]["entry"].as_str().unwrap_or("").starts_with("cr_"))
+        .map(|c| c["frame"].as_str().unwrap())
+        .collect();
+    assert_eq!(credential.len(), 4);
+    let verdict = |config: &str, frame: &str| {
+        corpus["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["config"] == config && c["frame"] == frame)
+            .map(|c| c["twin"].clone())
+    };
+    for case in corpus["cases"].as_array().unwrap() {
+        let frame = case["frame"].as_str().unwrap();
+        for (plain, with_marker) in [("read", "read_secret"), ("write", "write_secret")] {
+            if case["config"] == plain && !credential.contains(frame) {
+                assert_eq!(
+                    verdict(with_marker, frame),
+                    Some(case["twin"].clone()),
+                    "{frame}"
+                );
+            }
+        }
+    }
+}
