@@ -221,7 +221,9 @@ published and there is no registry configuration (ADR 0025).
   `.svelte` files).
 - `pnpm --filter rigpack-ui run test:e2e` is the end-to-end test: Playwright in Chromium only, over the harness page of
   `packages/rigpack-ui/tests/e2e/harness/` (the App from source with the built rigpack-js and an in-memory Platform, served by
-  Vite on a fixed local port; no app build). Run `pnpm -r build` first and `just browser-tier` once to install Chromium (the
+  Vite on one local port per run; no app build). The port is `RIGPACK_UI_E2E_PORT` when set (an integer from 1024 to 65535;
+  any other value fails the run at config load with an error that names the variable and the value) and otherwise a free
+  local port found at start, so two runs on one machine do not collide. Run `pnpm -r build` first and `just browser-tier` once to install Chromium (the
   same Playwright version serves rigpack-js's browser tier). `tools/ci.sh --integration` runs it when that Chromium is installed
   and otherwise skips it with a message that names `just browser-tier`; `tools/ci.sh` without `--integration` never runs it. It
   is outside coverage: the floor and the vitest coverage scope are unchanged.

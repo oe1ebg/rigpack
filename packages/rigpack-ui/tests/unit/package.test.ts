@@ -130,6 +130,12 @@ describe('the end-to-end tier', () => {
     expect(config).not.toContain('globalSetup');
     expect(config).toContain('reuseExistingServer: false');
     expect(config).toContain('retries: 0');
+    expect(config).toContain('--strictPort');
+  });
+
+  it('names no fixed port in the config or the harness server', () => {
+    expect(read(path.join(packageDir, 'playwright.config.ts'))).not.toMatch(/\b\d{4,5}\b(?!_)/);
+    expect(hits(harness, /\bport\s*:\s*\d/)).toEqual([]);
   });
 
   it('keeps the exports of the package and imports nothing of tests/ into src', () => {
