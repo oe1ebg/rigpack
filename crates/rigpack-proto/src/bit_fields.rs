@@ -148,7 +148,10 @@ fn check_layout(l: &Value, since_ok: bool) -> Result<()> {
             if count == 0 || count > 64 {
                 return Err(bad(format!("the bit count {count} is not in 1..=64")));
             }
-            if first + count > width * 8 {
+            if first
+                .checked_add(count)
+                .is_none_or(|end| end > width.saturating_mul(8))
+            {
                 return Err(bad(format!(
                     "the bit range {first}+{count} reaches past the last bit ({}) of the {width} byte field",
                     width * 8
