@@ -51,6 +51,14 @@ struct FieldDef {
     width: usize,
     #[serde(default)]
     byte_order: Option<String>,
+    /// The MSB-first bit range of the field (schema 0.3.30).
+    #[serde(default)]
+    bit_offset: Option<u32>,
+    #[serde(default)]
+    bit_count: Option<u32>,
+    /// The field exists only in the long form (schema 0.3.30).
+    #[serde(default)]
+    long_only: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +94,9 @@ struct LayoutDef {
     checksum: Option<ChecksumDef>,
     #[serde(default)]
     payload: Option<PayloadDef>,
+    /// The short and the long form (schema 0.3.30).
+    #[serde(default)]
+    forms: Option<crate::bit_fields::Forms>,
 }
 
 type Layouts = BTreeMap<String, LayoutDef>;
@@ -107,14 +118,27 @@ impl LayoutDef {
     /// The frame through this layout: every field, after the length and the checksum held.
     fn read(&self, frame: &[u8]) -> Option<BTreeMap<&str, u64>> {
         let n = frame.len();
+        // a layout with forms parses a frame of exactly its short or its long length, nothing else
+        let long = match &self.forms {
+            Some(forms) => Some(forms.admits(n)?),
+            None => None,
+        };
         let mut values = BTreeMap::new();
         for f in &self.fields {
+            if f.long_only && long != Some(true) {
+                continue;
+            }
             let raw = frame.get(f.offset..f.offset + f.width)?;
-            let fold = |a: u64, b: &u8| (a << 8) | u64::from(*b);
-            let v = if f.byte_order.as_deref() == Some("le") {
-                raw.iter().rev().fold(0, fold)
-            } else {
-                raw.iter().fold(0, fold)
+            let v = match (f.bit_offset, f.bit_count) {
+                (Some(first), Some(count)) => crate::bit_fields::msb_bits(raw, first, count)?,
+                _ => {
+                    let fold = |a: u64, b: &u8| (a << 8) | u64::from(*b);
+                    if f.byte_order.as_deref() == Some("le") {
+                        raw.iter().rev().fold(0, fold)
+                    } else {
+                        raw.iter().fold(0, fold)
+                    }
+                }
             };
             values.insert(f.name.as_str(), v);
         }

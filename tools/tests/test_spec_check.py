@@ -57,7 +57,7 @@ def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.28' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.30' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -296,7 +296,7 @@ def with_usb(tree, edit=lambda u: None):
 
 def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.29'
+    assert doc['schema_version'] == '0.3.30'
     purged = [q for q in doc['sequences'] if 'purge' in q]
     assert [q['key'] for q in purged] == ['clone_read_purge']
     assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.29' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.30' in x
                for x in problems_of(tree))
 
 
@@ -577,14 +577,14 @@ def edit_packet(tree, fn):
 
 def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.29' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '0.3.30' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 
 
 def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
     doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.28'
+    assert doc['schema_version'] == '0.3.30'
     assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
     assert problems_of(packet_tree) == []
 
@@ -689,7 +689,7 @@ def test_toyclone_declares_generations_a_minimum_and_a_variant_query_and_the_sch
 
 def test_toyclone_declares_the_live_set_options_of_one_model_at_0_3_17(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.29'
+    assert doc['schema_version'] == '0.3.30'
     assert [(e['models'], [t['item'] for t in e['temporary']], [(l['item'], l['opt_in']) for l in e['link']])
             for e in doc['live_set']] == [(['TC1C', 'TC1F'], ['squelch'], [('backlight', True)])]
     assert problems_of(tree) == []
@@ -907,18 +907,18 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
 
 
-# ------------------------------------------------------------------ the version rule (0.3.29) and the ble section (0.3.28)
+# ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_0_3_29_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_0_3_30_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.3.29'
+    assert schema['x-schema-version'] == '0.3.30'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '0.3.29'
+    assert row['version'] == '0.3.30'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29'])
+@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30'])
 def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
@@ -927,13 +927,13 @@ def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
 @pytest.mark.parametrize('declared', ['0.2.0', '0.4.0', '0.5.0'])
 def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 0.3.29' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 0.3.30' % declared in x
                for x in problems_of(tree))
 
 
-def test_the_toyclone_protocol_is_at_0_3_29_and_passes(tree):
+def test_the_toyclone_protocol_is_at_0_3_30_and_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.29'
+    assert doc['schema_version'] == '0.3.30'
     assert problems_of(tree) == []
 
 

@@ -2278,20 +2278,34 @@ def leave_files():
 # equal the backup (so the read-back still matches) and ends with a request for zero bytes. The refused scenario asks for a
 # range that is not inside the image: the driver ends the session before any data frame is sent.
 RQ_FIRMWARE = b'RQ-1.0'.ljust(8, b' ')
+RQ2_FIRMWARE = b'RQ-2.0'.ljust(8, b' ')   # schema 0.3.30: the same write, but the request has bit fields and two forms
 RQ_FLIPS = (60, 61, 110, 111)             # bytes of the channel table the request-driven image changes besides byte 98
 RQ_OUT_OF_IMAGE = (IMAGE_SIZE - 2, 8)    # made up: starts inside the image and ends 6 bytes beyond it
+RQ_FLAGS, RQ_TAG = 0x5, 0xA7             # made up: the flag bits and the tag byte of a request of the forms scenario
 
 
 def request_message(address, count):
     return message(REQUEST, NORMAL, address, count)
 
 
-def request_images():
-    """(normal, edited): the radio's image before and after the write, both with the firmware RQ-1.0."""
+def request_forms_message(address, count, long_form, more=0):
+    """The request of the forms scenario (schema 0.3.30, packs/toypacket/spec/protocol.json, tp_rq_msg), written down a
+    second time here on purpose: the inner message numbers its bits from the most significant bit of the field's first
+    byte. Bits 0..11 of the first two bytes are the address, bits 12..15 the flags, bit 16 the more bit and bits 17..23
+    the count. A long form adds one tag byte."""
+    assert 0 <= address < 1 << 12 and 0 <= count < 1 << 7 and more in (0, 1)
+    inner = struct.pack('>H', (address << 4) | RQ_FLAGS) + bytes([(more << 7) | count])
+    if long_form:
+        inner += bytes([RQ_TAG])
+    return seal(inner)
+
+
+def request_images(firmware=RQ_FIRMWARE):
+    """(normal, edited): the radio's image before and after the write, both with the given firmware."""
     normal, edited, _, _ = radio_images()
     for at in RQ_FLIPS:       # more changed bytes in the writable table area, so that several slices differ
         edited = edit(edited, at, bytes([edited[at] ^ 0x01]))
-    return edit(normal, 8, RQ_FIRMWARE), edit(edited, 8, RQ_FIRMWARE)
+    return edit(normal, 8, firmware), edit(edited, 8, firmware)
 
 
 def request_asks(old, new):
@@ -2305,15 +2319,17 @@ def request_asks(old, new):
     return asks
 
 
-def d_request_write(radio, new, asks):
-    """The write session of a request-driven write: enter, ident, the backup read, then per request one data frame."""
+def d_request_write(radio, new, asks, request=None):
+    """The write session of a request-driven write: enter, ident, the backup read, then per request one data frame.
+    `request(i, address, count)` builds the radio's i-th request (default: the plain request message)."""
+    request = request or (lambda i, a, n: request_message(a, n))
     rec = Recorder()
     read_events(rec, radio)
-    for a, n in asks:
-        rec.recv(request_message(a, n))
+    for i, (a, n) in enumerate(asks):
+        rec.recv(request(i, a, n))
         rec.send(message(WRITE, NORMAL, a, n, new[a:a + n]))
         rec.recv(answer(WRITE, struct.pack('>HH', a, n)))
-    rec.recv(request_message(0, 0))
+    rec.recv(request(len(asks), 0, 0))
     rec.send(message(LEAVE, NORMAL))
     rec.recv(answer(LEAVE))
     return rec
@@ -2327,30 +2343,47 @@ def d_request_refused(radio, ask):
     return rec
 
 
+def forms_request(i, address, count):
+    """The requests of the forms scenario alternate between the long form (even index) and the short form (odd index),
+    the closing request for zero bytes included."""
+    return request_forms_message(address, count, long_form=i % 2 == 0, more=1 if count else 0)
+
+
 def request_write_fixtures():
     """-> {'<scenario>/<NN>-<session>.json': transcript} of the request-driven write scenarios."""
     normal, edited = request_images()
     f_edit = 'toypacket/request_write/radio_rq_edit.tpimg'
+    normal2, edited2 = request_images(RQ2_FIRMWARE)
+    f_edit2 = 'toypacket/request_write/radio_rq2_edit.tpimg'
     asks = request_asks(normal, edited)
+    asks2 = request_asks(normal2, edited2)
     scenarios = [
         ('success', 'A live request-driven write of radio_rq_edit to a radio that holds radio_rq_normal (TP1A, firmware '
          'RQ-1.0): the radio asks for %d slices in its own order and sizes, the second one twice, and skips every byte '
          'that equals the backup; the host answers each with a write block of exactly that slice, then the read-back is '
-         'equal.' % len(asks), 'ok',
+         'equal.' % len(asks), 'ok', f_edit,
          [('backup', 'read', d_read(normal)), ('write', 'write', d_request_write(normal, edited, asks)),
           ('read-back', 'read', d_read(edited))]),
         ('out_of_image', 'The radio asks for %d bytes at %d, which ends beyond the image of %d bytes: the driver ends the '
          'write session with served-bytes-differ and sends no data frame; nothing is read back.'
-         % (RQ_OUT_OF_IMAGE[1], RQ_OUT_OF_IMAGE[0], IMAGE_SIZE), 'served-bytes-differ',
+         % (RQ_OUT_OF_IMAGE[1], RQ_OUT_OF_IMAGE[0], IMAGE_SIZE), 'served-bytes-differ', f_edit,
          [('backup', 'read', d_read(normal)), ('write', 'write', d_request_refused(normal, RQ_OUT_OF_IMAGE))]),
+        ('forms', 'A live request-driven write of radio_rq2_edit to a radio that holds radio_rq2_normal (TP1A, firmware '
+         'RQ-2.0, schema 0.3.30): the same slices as the first scenario, but the radio\'s requests carry the address, '
+         'the flag bits and the count in bit fields (numbered from the most significant bit) and alternate between the '
+         'long form (4 inner bytes) and the short form (3 inner bytes); the host answers each with a write block of exactly '
+         'that slice, then the read-back is equal.', 'ok', f_edit2,
+         [('backup', 'read', d_read(normal2)),
+          ('write', 'write', d_request_write(normal2, edited2, asks2, forms_request)),
+          ('read-back', 'read', d_read(edited2))]),
     ]
     out = {}
-    for name, text, expect, sessions in scenarios:
+    for name, text, expect, image, sessions in scenarios:
         for i, (session, path, rec) in enumerate(sessions, 1):
             out['%s/%02d-%s.json' % (name, i, session)] = {
                 'schema_version': SCHEMA_VERSION, 'description': '%s Session %d: %s.' % (text, i, session),
                 'events': rec.events,
-                'driver': {'scenario': name, 'session': session, 'path': path, 'image': f_edit, 'expect': expect,
+                'driver': {'scenario': name, 'session': session, 'path': path, 'image': image, 'expect': expect,
                            'corrupt_at': None}}
     return out
 
@@ -2361,6 +2394,9 @@ def request_write_files():
     normal, edited = request_images()
     files['toypacket/request_write/radio_rq_normal.tpimg'] = normal
     files['toypacket/request_write/radio_rq_edit.tpimg'] = edited
+    normal2, edited2 = request_images(RQ2_FIRMWARE)
+    files['toypacket/request_write/radio_rq2_normal.tpimg'] = normal2
+    files['toypacket/request_write/radio_rq2_edit.tpimg'] = edited2
     return files
 
 

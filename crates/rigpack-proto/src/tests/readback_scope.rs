@@ -58,6 +58,10 @@ fn the_toy_declarations_load_and_check_against_the_layout() {
 fn a_dictionary_below_0_3_29_that_uses_the_new_properties_is_refused() {
     let mut v = toy();
     v["schema_version"] = json!("0.3.28");
+    // the item mirror needs 0.3.30 of its own (tests/bit_fields.rs): drop it here
+    for i in v["items"].as_array_mut().unwrap() {
+        i.as_object_mut().unwrap().remove("mirror");
+    }
     let e = Protocol::from_value(&v).unwrap_err().to_string();
     assert!(
         e.contains("needs a schema_version of 0.3.29 or above"),

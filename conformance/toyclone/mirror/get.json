@@ -1,0 +1,53 @@
+{
+ "description": "Live get of the selected channel and of the tone code it mirrors.",
+ "events": [
+  {
+   "send": "43483f0d"
+  },
+  {
+   "at": 5,
+   "recv": "43483d330d"
+  },
+  {
+   "send": "43543f0d"
+  },
+  {
+   "at": 10,
+   "recv": "43543d320d"
+  }
+ ],
+ "inputs": {
+  "keys": [
+   "channel",
+   "channel_tone"
+  ]
+ },
+ "machine": "live_get",
+ "mirror": {
+  "instances": 100,
+  "item": "channel_tone",
+  "selector": "channel",
+  "target": {
+   "field": "tc.channel_a.tone",
+   "instance": 2,
+   "record": "tc.channel_a",
+   "value": 2
+  }
+ },
+ "name": "live_get_mirror",
+ "outcome": {
+  "done": {
+   "values": [
+    [
+     "channel",
+     3
+    ],
+    [
+     "channel_tone",
+     2
+    ]
+   ]
+  }
+ },
+ "schema_version": "0.1.0"
+}

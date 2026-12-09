@@ -676,7 +676,7 @@ def rq_scenario(files, name):
 def test_the_request_driven_scenarios_exist_with_their_sessions_and_results(files):
     names = sorted({k.split('/')[2] for k in files
                     if k.startswith('toypacket/request_write/') and k.endswith('.json')})
-    assert names == ['out_of_image', 'success']
+    assert names == ['forms', 'out_of_image', 'success']
     ok = rq_scenario(files, 'success')
     assert [d['driver']['session'] for _, d in ok] == ['backup', 'write', 'read-back']
     assert ok[0][1]['driver']['expect'] == 'ok'
@@ -725,7 +725,7 @@ def test_the_request_driven_images_carry_the_made_up_firmware_and_the_files_are_
     assert files['toypacket/request_write/radio_rq_normal.tpimg'] == normal
     manifest = json.loads((ROOT / 'conformance' / 'MANIFEST.json').read_text(encoding='utf-8'))['files']
     mine = [k for k in files if k.startswith('toypacket/request_write/')]
-    assert len(mine) == 2 + 5
+    assert len(mine) == 4 + 8
     for k in mine:
         assert k in manifest and tp.sha(files[k]) == manifest[k]['sha256']
     decl = json.loads((ROOT / 'packs/toypacket/spec/protocol.json').read_text(encoding='utf-8'))['request_write'][0]
@@ -734,6 +734,56 @@ def test_the_request_driven_images_carry_the_made_up_firmware_and_the_files_are_
              for d in [json.loads(v)] if d.get('driver')}
     assert not any(normal[8:16] == fw for fw in (b'1.01     ',)), 'no existing image has this firmware'
     assert 'toypacket/request_write/radio_rq_edit.tpimg' not in other
+
+
+# ---- the request-driven write with bit fields and a short and a long form (schema 0.3.30)
+
+def bits(raw, first, count):
+    """The unsigned integer of `count` bits of `raw` from bit `first`, bit 0 being the most significant bit of raw[0]."""
+    return int(''.join(format(b, '08b') for b in raw)[first:first + count], 2)
+
+
+def test_the_forms_scenario_requests_alternate_between_the_long_and_the_short_form_with_msb_first_bit_fields(files):
+    normal, edited = tp.request_images(tp.RQ2_FIRMWARE)
+    asks = tp.request_asks(normal, edited)
+    docs = rq_scenario(files, 'forms')
+    assert [d['driver']['session'] for _, d in docs] == ['backup', 'write', 'read-back']
+    assert all(d['driver']['image'] == 'toypacket/request_write/radio_rq2_edit.tpimg' for _, d in docs)
+    events = docs[1][1]['events']
+    recvs = [bytes.fromhex(e['recv']) for e in events if 'recv' in e]
+    # the radio's requests are the recorded frames that carry the 12 bit address and the 7 bit count of each ask, in order
+    expected = [tp.forms_request(i, a, n) for i, (a, n) in enumerate(asks + [(0, 0)])]
+    positions = [recvs.index(f) for f in expected]
+    assert positions == sorted(positions)
+    requests = expected
+    seen = []
+    for i, (frame, (a, n)) in enumerate(zip(requests, asks + [(0, 0)])):
+        inner = frame[3:-1]
+        assert len(inner) == (4 if i % 2 == 0 else 3), 'long form first, then alternating'
+        # the numbering from the most significant bit of the first byte: 12 bit address, 4 flag bits, more, 7 bit count
+        assert (bits(inner[:2], 0, 12), bits(inner[:2], 12, 4)) == (a, tp.RQ_FLAGS)
+        assert (bits(inner[2:3], 0, 1), bits(inner[2:3], 1, 7)) == (1 if n else 0, n)
+        assert tp.request_forms_message(a, n, long_form=i % 2 == 0, more=1 if n else 0) == frame
+        if len(inner) == 4:
+            assert inner[3] == tp.RQ_TAG
+        seen.append(len(inner))
+    assert set(seen) == {3, 4}
+    data = [bytes.fromhex(e['send']) for e in events if 'send' in e and bytes.fromhex(e['send'])[3:5] == b'\x52\x02']
+    assert data == [tp.message(tp.WRITE, tp.NORMAL, a, n, edited[a:a + n]) for a, n in asks]
+
+
+def test_the_forms_images_carry_the_second_made_up_firmware_and_the_declaration_names_it():
+    normal, edited = tp.request_images(tp.RQ2_FIRMWARE)
+    assert normal[8:16] == b'RQ-2.0  ' and edited[8:16] == b'RQ-2.0  '
+    proto = json.loads((ROOT / 'packs/toypacket/spec/protocol.json').read_text(encoding='utf-8'))
+    decl = {d['key']: d for d in proto['request_write']}['tp_request_write_forms']
+    assert decl['firmware'] == ['RQ-2.0'] and decl['models'] == ['TP1A']
+    layouts = {l['key']: l for l in proto['frame_layouts']}
+    inner = layouts['tp_rq_msg']
+    assert inner['forms'] == {'short_length': 3, 'long_length': 4}
+    # no gate entry reads a layout with a bit range or forms
+    gate_layouts = {e['match'].get('layout') for k in ('read_allowlist', 'write_set', 'deny') for e in proto[k]}
+    assert not gate_layouts & {'tp_rq_packet', 'tp_rq_msg'}
 
 
 def test_the_padded_write_session_sends_every_stream_block_in_the_padded_request_framing(files):
@@ -1255,7 +1305,7 @@ def test_the_ble_run_scenarios_list_their_events_and_are_in_the_manifest(files):
 
 def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    assert doc['schema_version'] == '0.3.28'
+    assert doc['schema_version'] == '0.3.30'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'
 
 

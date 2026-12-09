@@ -620,6 +620,80 @@ fn every_recorded_frame_is_admitted_on_the_path_of_its_machine() {
     assert!(n > 20, "{n} recorded frames");
 }
 
+/// The mirrored live item (schema 0.3.30) of `conformance/toyclone/mirror/get.json`: the live get machine of the pack
+/// sends the recorded frames and reads the recorded answers; the selector value and the mirrored item's value then map to
+/// the channel instance and field the transcript names. The frames are those of any live get.
+#[test]
+fn the_mirrored_item_transcript_maps_the_selector_and_the_value_to_the_channel_instance_and_field()
+{
+    use rigpack_pack_toyclone::proto::{live_get, protocol};
+    use rigpack_proto::{mirror_target, Action, Machine, Outcome};
+
+    let doc = json_file(&root().join("mirror").join("get.json"));
+    let keys: Vec<&str> = doc["inputs"]["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    let unhex = |h: &str| -> Vec<u8> {
+        (0..h.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut m = live_get(&keys).unwrap();
+    let mut queue: Vec<Vec<u8>> = Vec::new();
+    let mut values = None;
+    let take =
+        |acts: Vec<Action>, queue: &mut Vec<Vec<u8>>, values: &mut Option<Vec<(String, Value)>>| {
+            for a in acts {
+                match a {
+                    Action::Send(f) => queue.push(f),
+                    Action::Done(Outcome::Values(v)) => *values = Some(v),
+                    _ => {}
+                }
+            }
+        };
+    take(m.start(0), &mut queue, &mut values);
+    for (i, e) in doc["events"].as_array().unwrap().iter().enumerate() {
+        if let Some(h) = e.get("send").and_then(Value::as_str) {
+            assert_eq!(queue.remove(0), unhex(h), "the frame the recording sends");
+        } else if let Some(h) = e.get("recv").and_then(Value::as_str) {
+            take(m.feed(&unhex(h), i as u64), &mut queue, &mut values);
+        }
+    }
+    let values = values.expect("the run ends with its values");
+    let want: Vec<(String, Value)> = doc["outcome"]["done"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p[0].as_str().unwrap().to_string(), p[1].clone()))
+        .collect();
+    assert_eq!(values, want);
+
+    let mirror = &doc["mirror"];
+    let item = protocol().item(mirror["item"].as_str().unwrap()).unwrap();
+    let value_of = |k: &str| values.iter().find(|(n, _)| n == k).unwrap().1.clone();
+    let t = mirror_target(
+        item,
+        &value_of(mirror["selector"].as_str().unwrap()),
+        &value_of(mirror["item"].as_str().unwrap()),
+        mirror["instances"].as_u64().unwrap() as usize,
+    )
+    .unwrap();
+    let want = &mirror["target"];
+    assert_eq!(t.record, want["record"].as_str().unwrap());
+    assert_eq!(t.instance as u64, want["instance"].as_u64().unwrap());
+    assert_eq!(t.field, want["field"].as_str().unwrap());
+    assert_eq!(t.value, want["value"]);
+    // the pack's spec has the record and the field the item names
+    assert!(toyclone_spec().record(&t.record).is_some());
+    assert_eq!(toyclone_spec().field(&t.field).unwrap().record, t.record);
+    // the instance count is the one of the image layout: the channel region of the image holds 100 records
+    assert_eq!(mirror["instances"], 100);
+}
+
 mod fake_radio {
     //! The fake radio against the recorded driver scenarios of `conformance/toyclone/driver/` (made by
     //! `tools/make_fixtures.py` from its own facts): it answers every recorded send with exactly the recorded bytes.

@@ -374,6 +374,18 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. The packet envelope around the request of a request-driven write that uses bit fields and a short and a long form (no gate entry reads this layout).",
+     "key": "tp_rq_packet",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up (schema 0.3.30). The request of a slice: a 12 bit address and 4 flag bits in two bytes, then a more bit and a 7 bit count in one byte, numbered from the most significant bit of the field's first byte. The short form has these 3 bytes; the long form adds a tag byte.",
+     "key": "tp_rq_msg",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Inner message with data: 8 bytes header, then length bytes of data.",
      "key": "tp_data_msg",
      "section": "frame_layouts"
@@ -530,6 +542,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up (schema 0.3.30). The model TP1A with the made-up firmware RQ-2.0 writes at the radio's requests like RQ-1.0, but the radio's request is a packet whose inner message has bit fields and comes in a short and a long form.",
+     "key": "tp_request_write_forms",
+     "section": "request_write"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Made up: after the image write a TP1A restarts and drops off the bus. The restore run probes it with the identify machine every 250 ms for at most 3000 ms, then sets the tone number and last the gain.",
      "key": "restore_tp1a",
      "section": "restore"
@@ -667,8 +685,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 108,
-   "total": 108
+   "shown": 111,
+   "total": 111
   }
  },
  "name": "search_limit_clamp",
