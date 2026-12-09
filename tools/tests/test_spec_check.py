@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.31' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.32' in x
                for x in problems_of(tree))
 
 
@@ -909,16 +909,16 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_0_3_31_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_0_3_32_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.3.31'
+    assert schema['x-schema-version'] == '0.3.32'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '0.3.31'
+    assert row['version'] == '0.3.32'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30', '0.3.31'])
+@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30', '0.3.31', '0.3.32'])
 def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
@@ -927,7 +927,7 @@ def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
 @pytest.mark.parametrize('declared', ['0.2.0', '0.4.0', '0.5.0'])
 def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 0.3.31' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 0.3.32' % declared in x
                for x in problems_of(tree))
 
 
@@ -1094,3 +1094,59 @@ def test_an_unlock_entry_with_a_wrong_shape_does_not_validate(change):
     entry = copy.deepcopy(UNLOCK_ENTRY)
     change(entry)
     assert _def_errors('unlock_entry', entry) != []
+
+
+# ------------------------------------------------------------------ the event body and the subscriptions (0.3.32)
+
+EVENT = {'id': 'e', 'framing': 'f', 'offset': 0, 'bytes': '21', 'doc': 'd'}
+BODY = {'record': 'tc.channel_a', 'offset': 3, 'bit_order': 'lsb0'}
+SUBSCRIPTION = {'event': 'e', 'subscribe': {'step': 's', 'layout': 'l'}, 'cancel': {'step': 't', 'layout': 'm'},
+                'evidence': '?', 'source': ['capture']}
+
+
+def test_an_event_with_and_without_a_body_validates():
+    assert _def_errors('events', [EVENT]) == []
+    assert _def_errors('events', [dict(EVENT, body=BODY)]) == []
+    assert _def_errors('events', [dict(EVENT, body=dict(BODY, bit_order='msb0', offset=0))]) == []
+    assert _def_errors('event_body', BODY) == []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.pop('record'), lambda d: d.pop('offset'), lambda d: d.pop('bit_order'),
+    lambda d: d.update(extra=1), lambda d: d.update(offset=-1), lambda d: d.update(bit_order='big'),
+    lambda d: d.update(offset=1.5), lambda d: d.update(record='Not A Key'),
+])
+def test_a_body_with_a_wrong_shape_does_not_validate(change):
+    body = copy.deepcopy(BODY)
+    change(body)
+    assert _def_errors('event_body', body) != []
+    assert _def_errors('events', [dict(EVENT, body=body)]) != []
+
+
+def test_a_subscriptions_section_validates():
+    assert _def_errors('subscriptions', [SUBSCRIPTION]) == []
+    assert _def_errors('subscriptions', [dict(SUBSCRIPTION, doc='d')]) == []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.pop('subscribe'), lambda d: d.pop('cancel'), lambda d: d.pop('event'),
+    lambda d: d.pop('evidence'), lambda d: d.pop('source'), lambda d: d.update(extra=1),
+    lambda d: d['subscribe'].pop('step'), lambda d: d['subscribe'].pop('layout'),
+    lambda d: d['cancel'].update(extra=1), lambda d: d['cancel'].update(step=''),
+    lambda d: d['cancel'].update(layout=''),
+])
+def test_a_subscription_with_a_wrong_shape_does_not_validate(change):
+    entry = copy.deepcopy(SUBSCRIPTION)
+    change(entry)
+    assert _def_errors('subscriptions', [entry]) != []
+
+
+def test_an_empty_subscriptions_array_does_not_validate():
+    assert _def_errors('subscriptions', []) != []
+
+
+def test_the_descriptions_of_the_body_and_the_subscriptions_name_the_schema_and_the_adr():
+    defs = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')['$defs']
+    for name in ('event_body', 'subscriptions'):
+        text = defs[name]['description']
+        assert '0.3.32' in text and 'ADR 0040' in text and 'Information only' in text, name

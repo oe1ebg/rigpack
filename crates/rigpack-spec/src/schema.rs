@@ -801,10 +801,10 @@ mod tests {
     }
 
     #[test]
-    fn the_protocol_schema_at_0_3_31_follows_every_0_3_x_and_names_itself_in_a_refusal() {
-        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.31");
+    fn the_protocol_schema_at_0_3_32_follows_every_0_3_x_and_names_itself_in_a_refusal() {
+        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.32");
         for v in [
-            "0.3.0", "0.3.26", "0.3.27", "0.3.28", "0.3.29", "0.3.30", "0.3.31",
+            "0.3.0", "0.3.26", "0.3.27", "0.3.28", "0.3.29", "0.3.30", "0.3.31", "0.3.32",
         ] {
             check_schema_version(v, "protocol.schema.json", "protocol.json").unwrap();
         }
@@ -814,7 +814,7 @@ mod tests {
                 .to_string();
             assert!(
                 e.contains(&format!(
-                    "schema_version {v} is not supported by protocol.schema.json 0.3.31"
+                    "schema_version {v} is not supported by protocol.schema.json 0.3.32"
                 )),
                 "{e}"
             );

@@ -491,6 +491,7 @@ pub struct Protocol {
     device_info: Option<crate::device_info::DeviceInfoDecl>,
     ble: Option<crate::ble_settings::BleSettings>,
     events: Vec<crate::events::EventDef>,
+    subscriptions: crate::subscriptions::SubscriptionSet,
 }
 
 fn spec_err(step: &str, message: String) -> ProtoError {
@@ -506,7 +507,15 @@ impl Protocol {
         let v = spec
             .dictionary("protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
+        Protocol::from_value_in(v, spec)
+    }
+
+    /// The protocol from a `protocol.json` value, loaded together with the pack's spec: every check of
+    /// [`Protocol::from_value`] and every check against the spec's dictionaries (models, compat, mirror, readback,
+    /// radio-owned fields and the event bodies).
+    pub fn from_value_in(v: &Value, spec: &Spec) -> Result<Protocol> {
         let mut p = Protocol::from_value(v)?;
+        crate::events::check_spec(&mut p.events, spec)?;
         p.check_models(spec)?;
         p.compat.check_spec(spec)?;
         crate::mirror::check_spec(&p.items, spec)?;
@@ -620,6 +629,7 @@ impl Protocol {
         let usb = UsbSettings::from_protocol(v)?;
         let ble = crate::ble_settings::load(v)?;
         let events = crate::events::load(v)?;
+        let subscriptions = crate::subscriptions::load(v)?;
         let blocks = crate::link::load_blocks(v)?;
         Ok(Protocol {
             transport: f.transport,
@@ -652,6 +662,7 @@ impl Protocol {
             device_info,
             ble,
             events,
+            subscriptions,
         })
     }
 
@@ -757,7 +768,13 @@ impl Protocol {
         self.ble.as_ref()
     }
 
-    /// The declared unsolicited events (schema 0.3.28); empty when the spec declares none.
+    /// The subscription declarations (schema 0.3.32, P61); empty when the spec declares none.
+    pub fn subscriptions(&self) -> &crate::subscriptions::SubscriptionSet {
+        &self.subscriptions
+    }
+
+    /// The declared unsolicited events (schema 0.3.28); empty when the spec declares none. Their bodies (schema 0.3.32)
+    /// carry the resolved bits and flag fields when the protocol was loaded with the pack's spec.
     pub fn events(&self) -> &[crate::events::EventDef] {
         &self.events
     }

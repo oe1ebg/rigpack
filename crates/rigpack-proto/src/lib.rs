@@ -92,6 +92,7 @@ pub mod readback_scope;
 pub mod record_read;
 pub mod request_write;
 pub mod restore;
+pub mod subscriptions;
 pub mod timing;
 pub mod unlock;
 pub mod usb_settings;
@@ -116,7 +117,7 @@ pub use device_info::{
 pub use diagnostic_read::{DiagnosticDecl, DiagnosticHooks, DiagnosticRead, DiagnosticRegion};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
-pub use events::{Event, EventDef};
+pub use events::{BodyBitOrder, BodyField, Event, EventBody, EventDef};
 pub use file_session::{ChunkAddress, FileDecl, FileEntry, FileHooks, FileName, FileSession};
 pub use fixed_padded::{Coverage, FixedPadded, FixedPaddedDef, PaddedChecksum, PaddedFrame};
 pub use framer::{
@@ -166,6 +167,7 @@ pub use request_write::{
     RequestWriteSet, ServeRefusal, ZeroCount,
 };
 pub use restore::{Restore, RestoreSet};
+pub use subscriptions::{Subscription, SubscriptionFrame, SubscriptionSet};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
 pub use unlock::{SecretEncoding, SecretSlot, UnlockEntry, UnlockPath, UnlockSet, UnlockStep};
 pub use usb_settings::{Reenumeration, UsbLayout, UsbMatch, UsbSettings};
