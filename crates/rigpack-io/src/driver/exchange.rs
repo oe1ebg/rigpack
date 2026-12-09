@@ -54,7 +54,7 @@
 //!   re-lock frame after its data work and before any leave frame: before the machine's own leave frame, before the
 //!   machine's end (success or failure), and before the leave frame of an error or an interrupt; never after a
 //!   disconnect. A failed re-lock is noted for the run ([`super::unlock::note_relock_failed`]) and the session goes on
-//!   to its leave. Neither frame is repeated, retried or sent again after a reconnect; neither passes the served check
+//!   to its leave; the run then opens no later session that leads to a write ([`super::unlock`]). Neither frame is repeated, retried or sent again after a reconnect; neither passes the served check
 //!   of a request-driven write.
 
 use std::collections::VecDeque;

@@ -489,3 +489,275 @@ fn no_shell_binding_or_mcp_code_builds_a_marked_gate() {
         .collect();
     assert_eq!(builders, ["mod.rs"]);
 }
+
+// ------------------------------------------------------------------ a failed re-lock ends the run (REQ-10)
+
+#[test]
+fn a_refused_relock_in_the_backup_read_opens_no_later_session_and_writes_nothing() {
+    let b = PacketBench::new(
+        PacketRadio::new(locked_image(), Who::Normal)
+            .locked(LOCK_PHRASE)
+            .refusing_relock(),
+    );
+    let d = dir("write-relock");
+    let e = driver(&d, true, Some(GOOD))
+        .write_packets(
+            image(LOCKED_FIRMWARE, "Away"),
+            &mut b.clone(),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+    fs::remove_dir_all(&d).unwrap();
+    assert!(
+        matches!(&e, DriverError::RelockFailed { session, step } if session == "backup" && step == "tp_relock_step"),
+        "{e:?}"
+    );
+    assert_eq!(e.code(), "relock-failed");
+    // the backup read alone unlocked and sent its one re-lock: no drift check, write session or read-back followed
+    assert_eq!(count(&b, "cr_unlock"), 1);
+    assert_eq!(count(&b, "cr_relock"), 1);
+    assert_eq!(b.radio.borrow().unlock_frames(), 1);
+    assert_eq!(b.write_frames(), 0);
+    assert!((2..=b.opens.get()).all(|l| line(&b, l).is_empty()));
+}
+
+#[test]
+fn after_a_failed_relock_only_the_read_back_of_an_opened_write_still_opens() {
+    let pack = Driver::<TpGate>::fns();
+    let identity = locked_identity();
+    let secret = || Some(SecretValue::new(GOOD));
+    // before the write session: the next session of either path ends with relock-failed before it opens
+    for path in [GatePath::Read, GatePath::Write] {
+        let e = unlock::scoped(secret(), || {
+            unlock::session_unlock(&pack, &identity, GatePath::Read)?;
+            unlock::note_relock_failed("backup", "tp_relock_step");
+            unlock::session_unlock(&pack, &identity, path).map(drop)
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&e, DriverError::RelockFailed { session, .. } if session == "backup"),
+            "{e:?}"
+        );
+    }
+    // once the write session has opened, the read-back and the verification read still open; every failure is kept
+    // and the run ends with the first one
+    let e = unlock::scoped(secret(), || {
+        unlock::session_unlock(&pack, &identity, GatePath::Write)?;
+        unlock::note_relock_failed("write", "tp_relock_step");
+        assert!(unlock::session_unlock(&pack, &identity, GatePath::Read)?.is_some());
+        unlock::note_relock_failed("read-back", "tp_relock_step");
+        assert!(unlock::session_unlock(&pack, &identity, GatePath::Read)?.is_some());
+        let failed: Vec<String> = unlock::relocks_failed()
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+        assert_eq!(failed, ["write", "read-back"]);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&e, DriverError::RelockFailed { session, .. } if session == "write"),
+        "{e:?}"
+    );
+    // a failure inside the run's own error keeps that error
+    let e = unlock::scoped(secret(), || -> Result<(), DriverError> {
+        unlock::note_relock_failed("read", "tp_relock_step");
+        Err(DriverError::Interrupted)
+    })
+    .unwrap_err();
+    assert_eq!(e.code(), "interrupted");
+    assert!(unlock::relocks_failed().is_empty());
+}
+
+// ------------------------------------------------------------------ no credential frame twice (REQ-11)
+
+/// A read-path session machine that sends `frame`, then once sends it again as a declared block-read retry would (with
+/// a repeat of the frame), then ends.
+struct Retrying {
+    frame: Vec<u8>,
+    fed: usize,
+    repeat: bool,
+}
+
+impl rigpack_proto::Machine for Retrying {
+    fn start(&mut self, now: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        vec![
+            rigpack_proto::Action::Send(self.frame.clone()),
+            rigpack_proto::Action::Wait(now + 200),
+        ]
+    }
+
+    fn feed(&mut self, _: &[u8], now: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.fed += 1;
+        match self.fed {
+            1 => {
+                self.repeat = true;
+                vec![
+                    rigpack_proto::Action::Send(self.frame.clone()),
+                    rigpack_proto::Action::Wait(now + 200),
+                ]
+            }
+            _ => vec![rigpack_proto::Action::Done(
+                rigpack_proto::Outcome::Completed,
+            )],
+        }
+    }
+
+    fn tick(&mut self, _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Failed(rigpack_proto::Failure {
+            reason: rigpack_proto::Reason::Timeout,
+            step: "read_block".to_string(),
+            address: None,
+            key: None,
+        })]
+    }
+
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        Vec::new()
+    }
+
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        std::mem::take(&mut self.repeat).then_some(rigpack_proto::Repeat {
+            window_ms: 5,
+            pause_ms: 5,
+        })
+    }
+}
+
+/// The test's link to the locked fake radio: every frame goes to the radio, its answers come back in order; with
+/// `event` set, that frame arrives before the answer to the first frame.
+struct RadioLink {
+    radio: PacketRadio,
+    now: rigpack_proto::Millis,
+    pending: std::collections::VecDeque<Vec<u8>>,
+    event: Option<Vec<u8>>,
+    sent: Vec<Vec<u8>>,
+}
+
+impl RadioLink {
+    fn answer(&mut self, step: super::step::Step) -> super::step::Event {
+        use super::step::{Event, Step};
+        use rigpack_pack_toypacket::fake_radio::Reply;
+        self.now += 1;
+        match step {
+            Step::Clock => Event::Tick { now: self.now },
+            Step::Map(_) => Event::Requests(Vec::new()),
+            Step::Control(_) | Step::Vendor(_) => Event::Applied,
+            Step::Sleep(_) => Event::Slept,
+            Step::Progress(_) => Event::Noted,
+            Step::Send { frame, .. } => {
+                let bytes = frame.bytes().to_vec();
+                if let Reply::Packet(p) = self.radio.handle(&bytes) {
+                    self.pending.push_back(p);
+                }
+                if let Some(event) = self.event.take().filter(|_| self.sent.is_empty()) {
+                    self.pending.push_front(event);
+                }
+                self.sent.push(bytes);
+                Event::Sent { now: self.now }
+            }
+            Step::Receive { .. } => match self.pending.pop_front() {
+                Some(bytes) => Event::Received {
+                    bytes,
+                    now: self.now,
+                },
+                None => Event::Received {
+                    bytes: Vec::new(),
+                    now: self.now + 1000,
+                },
+            },
+            other => panic!("unexpected step {other:?}"),
+        }
+    }
+}
+
+/// One read-path session of `machine` in a run with the good secret, on the locked radio; `event` arrives before the
+/// unlock answer.
+fn unlocked_session(
+    machine: Box<dyn rigpack_proto::Machine>,
+    event: Option<Vec<u8>>,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    use super::step::{Core, Output};
+    let mut link = RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE),
+        now: 0,
+        pending: Default::default(),
+        event,
+        sent: Vec::new(),
+    };
+    let end = unlock::scoped(Some(SecretValue::new(GOOD)), || {
+        let mut core = Core::new(super::flow::session_on(
+            Driver::<TpGate>::fns(),
+            "read",
+            None,
+            locked_identity(),
+            super::exchange::Held::Owned(machine),
+            super::served::Serving::Off,
+        ));
+        let mut output = core.start();
+        loop {
+            match output {
+                Output::Step(step) => output = core.step(link.answer(step)),
+                Output::End(result) => return result,
+            }
+        }
+    });
+    (end, link)
+}
+
+fn ident_frame() -> Vec<u8> {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode};
+    message(cmd::IDENT, mode::NORMAL, 0, 0, &[])
+}
+
+fn sent_with(link: &RadioLink, sync: u8) -> usize {
+    link.sent
+        .iter()
+        .filter(|f| f.first() == Some(&sync))
+        .count()
+}
+
+#[test]
+fn a_read_with_a_block_read_retry_and_a_repeat_never_sends_the_unlock_frame_twice() {
+    use rigpack_pack_toypacket::proto::{RELOCK_SYNC, UNLOCK_SYNC};
+    let machine = Retrying {
+        frame: ident_frame(),
+        fed: 0,
+        repeat: false,
+    };
+    let (end, link) = unlocked_session(Box::new(machine), None);
+    let end = end.unwrap();
+    assert_eq!(end.outcome, Ok(rigpack_proto::Outcome::Completed));
+    // the machine's frame went out twice; the unlock and the re-lock once each, the unlock first
+    let ident = ident_frame();
+    assert_eq!(link.sent.iter().filter(|f| **f == ident).count(), 2);
+    assert_eq!(sent_with(&link, UNLOCK_SYNC), 1);
+    assert_eq!(sent_with(&link, RELOCK_SYNC), 1);
+    assert_eq!(
+        link.sent.first().and_then(|f| f.first()),
+        Some(&UNLOCK_SYNC)
+    );
+    assert_eq!(link.radio.unlock_frames(), 1);
+    assert_eq!(link.radio.relocks(), 1);
+}
+
+#[test]
+fn an_event_before_the_unlock_answer_is_set_aside_and_the_answer_still_counts() {
+    use rigpack_pack_toypacket::proto::{packet, RELOCK_SYNC, UNLOCK_SYNC};
+    // the declared link alert: the packet envelope with the command word 7f01 and one level byte
+    let alert = packet(&[0x7f, 0x01, 0x03]);
+    let machine = Retrying {
+        frame: ident_frame(),
+        fed: 1,
+        repeat: false,
+    };
+    let (end, link) = unlocked_session(Box::new(machine), Some(alert));
+    let end = end.unwrap();
+    // the unlock was accepted: the machine ran and the session re-locked; no credential frame went out twice
+    assert_eq!(end.outcome, Ok(rigpack_proto::Outcome::Completed));
+    assert_eq!(sent_with(&link, UNLOCK_SYNC), 1);
+    assert_eq!(sent_with(&link, RELOCK_SYNC), 1);
+    assert_eq!(link.sent.iter().filter(|f| **f == ident_frame()).count(), 1);
+    assert_eq!(link.radio.unlock_frames(), 1);
+    assert_eq!(link.radio.relocks(), 1);
+}

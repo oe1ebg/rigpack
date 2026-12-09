@@ -12,9 +12,11 @@
 //!   and the restore run outside the scope and never unlock.
 //! * The pack builds the unlock frame without the secret; the kit fills the declared field
 //!   ([`rigpack_proto::UnlockEntry::fill_secret`]). The pack's compiled-in checks judge the answers.
-//! * A refused, missing or late re-lock answer is noted for the run: the session goes on to its leave and the run to its
-//!   end (a write is kept, read back and verified), and a run that would succeed ends with `relock-failed`, which names
-//!   the first session and step whose re-lock failed.
+//! * A refused, missing or late re-lock answer is noted for the run and the session goes on to its leave. No later
+//!   session that leads to a write opens: before the write session has opened (a read, a write's backup read or drift
+//!   check) the run ends there with `relock-failed`, before any further frame. Once the write session has opened, its
+//!   write is kept: the read-back and the verification read that check it still run, and a run that would succeed then
+//!   ends with `relock-failed`. It names the first session and step whose re-lock failed; the run keeps every one.
 //!
 //! Nothing here holds a rule: the gate decides every frame.
 
@@ -32,10 +34,26 @@ use super::rules::protocol_of;
 use super::PackFns;
 use crate::error::DriverError;
 
-/// The secret of the run in force on this thread and the first re-lock that failed in it.
+/// The secret of the run in force on this thread, the re-locks that failed in it and whether its write session opened.
 struct Run {
     secret: Rc<SecretValue>,
-    relock_failed: Option<(String, String)>,
+    /// Every session whose re-lock failed, with its declared re-lock step, in order.
+    relock_failed: Vec<(String, String)>,
+    /// A write-path session of the run has opened: from then on a failed re-lock no longer stops the sessions that
+    /// read back and verify the write.
+    wrote: bool,
+}
+
+impl Run {
+    /// The run's end after a failed re-lock: the first session and step whose re-lock failed.
+    fn relock_error(&self) -> Option<DriverError> {
+        self.relock_failed
+            .first()
+            .map(|(session, step)| DriverError::RelockFailed {
+                session: session.clone(),
+                step: step.clone(),
+            })
+    }
 }
 
 thread_local! {
@@ -107,13 +125,14 @@ pub(crate) fn scoped<R>(
     };
     let fresh = Run {
         secret: Rc::new(secret),
-        relock_failed: None,
+        relock_failed: Vec::new(),
+        wrote: false,
     };
     let _outer = Outer(RUN.with(|r| r.replace(Some(fresh))));
     let result = run();
-    let failed = RUN.with(|r| r.borrow_mut().take().and_then(|run| run.relock_failed));
+    let failed = RUN.with(|r| r.borrow_mut().take().and_then(|run| run.relock_error()));
     match (result, failed) {
-        (Ok(_), Some((session, step))) => Err(DriverError::RelockFailed { session, step }),
+        (Ok(_), Some(e)) => Err(e),
         (result, _) => result,
     }
 }
@@ -149,14 +168,41 @@ pub(crate) fn held(held: bool) -> &'static str {
     }
 }
 
-/// Note that the re-lock of `session` at `step` failed; the first one is reported.
+/// Note that the re-lock of `session` at `step` failed; every one is kept, the first one is reported.
 pub(crate) fn note_relock_failed(session: &str, step: &str) {
     RUN.with(|r| {
         r.borrow_mut().iter_mut().for_each(|run| {
             run.relock_failed
-                .get_or_insert_with(|| (session.to_string(), step.to_string()));
+                .push((session.to_string(), step.to_string()));
         })
     });
+}
+
+/// The sessions whose re-lock failed in the run in force, with their steps, in order (none outside a run).
+#[cfg(test)]
+pub(crate) fn relocks_failed() -> Vec<(String, String)> {
+    RUN.with(|r| {
+        r.borrow()
+            .as_ref()
+            .map(|run| run.relock_failed.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// Whether a session on `path` may open in the run in force: after a failed re-lock no session opens until the write
+/// session has; the read-back and the verification read after it still do. A write-path session marks the write.
+fn may_open(path: GatePath) -> Result<Option<Rc<SecretValue>>, DriverError> {
+    RUN.with(|r| {
+        let mut run = r.borrow_mut();
+        let Some(run) = run.as_mut() else {
+            return Ok(None);
+        };
+        if let Some(e) = run.relock_error().filter(|_| !run.wrote) {
+            return Err(e);
+        }
+        run.wrote |= path == GatePath::Write;
+        Ok(Some(Rc::clone(&run.secret)))
+    })
 }
 
 /// The unlock and re-lock exchanges of one session, with the marked gate's secret.
@@ -176,13 +222,14 @@ pub(crate) struct SessionUnlock {
 /// The unlock of a session of `identity` on `path` in the run in force: `None` outside a scoped run, for an identity
 /// or path no unlock entry covers, and for an identity or probe session (the caller decides that). The unlock frame
 /// comes from the pack without the secret and is filled by the kit; a pack that supplies none, or a frame the secret
-/// does not fit, is an error before the session opens anything.
+/// does not fit, is an error before the session opens anything. After a failed re-lock and before the write session
+/// has opened, every session ends here with `relock-failed` ([`may_open`]).
 pub(crate) fn session_unlock(
     pack: &PackFns,
     identity: &Identity,
     path: GatePath,
 ) -> Result<Option<SessionUnlock>, DriverError> {
-    let Some(secret) = RUN.with(|r| r.borrow().as_ref().map(|run| Rc::clone(&run.secret))) else {
+    let Some(secret) = may_open(path)? else {
         return Ok(None);
     };
     let upath = match path {
