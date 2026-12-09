@@ -35,8 +35,8 @@ use std::collections::VecDeque;
 use crate::image::read_layout;
 use crate::proto::{
     answer, checksum, cmd, decode_live, fixed_answer, message, mode, protocol, request_framing,
-    CLASS_MAINTENANCE, CLASS_NORMAL, LIVE_MAXIMA, PASSWORD, SELECTOR, STATUS_NAK, STATUS_OK,
-    STATUS_PASSWORD, SYNC,
+    CLASS_MAINTENANCE, CLASS_NORMAL, LIVE_MAXIMA, PASSWORD, RELOCK_SYNC, SELECTOR, SETSECRET_SYNC,
+    STATUS_NAK, STATUS_OK, STATUS_PASSWORD, SYNC, UNLOCK_SYNC,
 };
 use crate::seal::decompress;
 use crate::tp_spec;
@@ -146,6 +146,17 @@ pub struct FakeRadio {
     live_ignored: Option<&'static str>,
     /// Whether the link drops at a live set.
     live_drop: bool,
+    /// The phrase of a locked radio (schema 0.3.33, P58): every command but an unlock is refused until the phrase
+    /// arrives, and a leave locks the radio again.
+    lock: Option<Vec<u8>>,
+    /// Whether the locked radio is unlocked now.
+    unlocked: bool,
+    /// How many unlock frames (right or wrong) the radio got.
+    unlock_frames: usize,
+    /// How many re-lock frames the radio accepted.
+    relocks: usize,
+    /// Whether the radio refuses every re-lock frame.
+    relock_refused: bool,
 }
 
 /// The made-up values the live items start with, in the order of [`LIVE_MAXIMA`].
@@ -238,6 +249,71 @@ impl FakeRadio {
             live_refused: None,
             live_ignored: None,
             live_drop: false,
+            lock: None,
+            unlocked: false,
+            unlock_frames: 0,
+            relocks: 0,
+            relock_refused: false,
+        }
+    }
+
+    /// The same radio locked with `phrase` (schema 0.3.33, P58): it refuses every command until a good unlock frame
+    /// arrives, takes a re-lock frame, and is locked again after a leave. The set-secret frame is always refused.
+    pub fn locked(mut self, phrase: &[u8]) -> FakeRadio {
+        self.lock = Some(phrase.to_vec());
+        self
+    }
+
+    /// The same locked radio refusing every re-lock frame.
+    pub fn refusing_relock(mut self) -> FakeRadio {
+        self.relock_refused = true;
+        self
+    }
+
+    /// How many unlock frames the radio got, right or wrong.
+    pub fn unlock_frames(&self) -> usize {
+        self.unlock_frames
+    }
+
+    /// How many re-lock frames the radio accepted.
+    pub fn relocks(&self) -> usize {
+        self.relocks
+    }
+
+    /// Whether a locked radio is unlocked now.
+    pub fn unlocked(&self) -> bool {
+        self.unlocked
+    }
+
+    /// The answer of a locked radio to a frame, when it decides before the ordinary commands: an unlock, a re-lock,
+    /// the set-secret frame, or any other frame while the radio is locked. `None`: the ordinary commands decide.
+    #[allow(clippy::type_complexity)]
+    fn respond_locked(&mut self, packet: &[u8]) -> Option<Option<(u16, Vec<u8>)>> {
+        let phrase = self.lock.clone()?;
+        let sum_ok = |n: usize| packet.len() == n && checksum(&packet[..n - 1]) == packet[n - 1];
+        match packet.first().copied() {
+            Some(UNLOCK_SYNC) => {
+                self.unlock_frames += 1;
+                let ok = sum_ok(6) && packet[1..5] == phrase[..];
+                self.unlocked |= ok;
+                let status = if ok { STATUS_OK } else { STATUS_NAK };
+                Some(Some((cmd::UNLOCK, answer(cmd::UNLOCK, status, &[]))))
+            }
+            Some(RELOCK_SYNC) => {
+                let ok = sum_ok(2) && self.unlocked && !self.relock_refused;
+                if ok {
+                    self.unlocked = false;
+                    self.relocks += 1;
+                }
+                let status = if ok { STATUS_OK } else { STATUS_NAK };
+                Some(Some((cmd::RELOCK, answer(cmd::RELOCK, status, &[]))))
+            }
+            Some(SETSECRET_SYNC) => Some(Self::nak(cmd::SET_SECRET)),
+            _ if !self.unlocked => {
+                let command = u16::from_be_bytes([*packet.get(3)?, *packet.get(4)?]);
+                Some(Self::nak(command))
+            }
+            _ => None,
         }
     }
 
@@ -482,6 +558,9 @@ impl FakeRadio {
     }
 
     fn respond(&mut self, packet: &[u8]) -> Option<(u16, Vec<u8>)> {
+        if let Some(decided) = self.respond_locked(packet) {
+            return decided;
+        }
         let valid;
         let packet = if self.padded_writes && packet.get(3..5) == Some(&cmd::WRITE.to_be_bytes()) {
             match request_framing().strict_valid(packet) {
@@ -687,6 +766,7 @@ impl FakeRadio {
                 }
             }
             cmd::LEAVE if p.len() == 8 && md == mode::NORMAL => {
+                self.unlocked = false;
                 if let Some(image) = self.pending.take() {
                     self.image = image;
                     self.commit();

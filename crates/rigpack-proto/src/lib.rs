@@ -63,6 +63,7 @@ pub mod bit_fields;
 pub mod ble_settings;
 pub mod block_clone;
 pub mod compat;
+pub mod credential;
 pub mod device_info;
 pub mod diagnostic_read;
 pub mod driver_pack;
@@ -110,6 +111,7 @@ pub use block_clone::{BlockClone, BlockHooks};
 pub use compat::{
     CompatKind, CompatOutcome, CompatPair, CompatResult, CompatSet, ModelPosition, PlannedCompat,
 };
+pub use credential::{CredentialMachine, SecretValue};
 pub use device_info::{
     decode_entry, DeviceEntry, DeviceInfoDecl, EntryType, InfoValue, TextEncoding, UintOrder,
 };
@@ -167,7 +169,10 @@ pub use request_write::{
 };
 pub use restore::{Restore, RestoreSet};
 pub use timing::{BlockReadRetry, Repeat, RepeatedStart, RetryDecl, TimingDecl};
-pub use unlock::{SecretEncoding, SecretSlot, UnlockEntry, UnlockPath, UnlockSet, UnlockStep};
+pub use unlock::{
+    CredentialEntry, CredentialFrame, SecretEncoding, SecretSlot, UnlockEntry, UnlockPath,
+    UnlockSet, UnlockStep,
+};
 pub use usb_settings::{Reenumeration, UsbLayout, UsbMatch, UsbSettings};
 pub use variant::{PlannedVariant, VariantPair, VariantSet};
 pub use write_policy::{ApprovedImage, ImagePolicy, PolicyRefusal, Resolver};

@@ -13,10 +13,18 @@ The padded request form (schema 0.3.22, capability P38, ADR 0033 approval (a)): 
 on its valid bytes, and never matches any other frame. Deny entries see the whole frame and the valid bytes under every
 framing an allow entry names whose strict check the frame passes.
 
+Credential frames (schema 0.3.33, P58, ADR 0040 WP-A2): the `credential_allowlist` entries admit only the unlock and
+re-lock frames of a declared unlock entry, on the paths of that entry, and only in a gate built with the secret marker
+(`Gate(..., marked=True)`, `--secret-marker`). Without it no credential entry decides and a credential frame gets the
+default refusal (`not_admitted`). They are tried after the write set and the read allowlist; deny wins unless it lists
+the entry in `except`. The marker carries no secret. The loader refuses the credential rule sets the Rust unlock loader
+refuses, with the same entry id, before every other problem.
+
 The check of gate rules is the Rust loader in crates/rigpack-proto/src/gate/. The loader part here (`problems`, `load`)
 is its reference twin and refuses the same rule sets with the same messages. tools/spec_check.py does not call it.
 
-Usage: protocol_gate.py PROTOCOL_JSON --path read|write [--opt-in ID]... [--target T] [--bound NAME=N]... HEX...
+Usage: protocol_gate.py PROTOCOL_JSON --path read|write [--opt-in ID]... [--target T] [--bound NAME=N]...
+       [--secret-marker] HEX...
 prints one decision per frame as JSON.
 """
 import argparse
@@ -270,9 +278,13 @@ def strict_valid(framing, frame):
     return frame[:valid]
 
 
+def _version(proto):
+    return tuple(int(x) for x in proto['schema_version'].split('.'))
+
+
 def _versioned(proto):
     """True when the dictionary's schema_version admits request_framing (0.3.22 or above)."""
-    return tuple(int(x) for x in proto['schema_version'].split('.')) >= (0, 3, 22)
+    return _version(proto) >= (0, 3, 22)
 
 
 # ---------------------------------------------------------------------------------------------- the loader
@@ -303,12 +315,13 @@ class _Loader:
         allow = set()
         lists = [p.get(name, []) for name in ALLOW_LISTS + ('deny', 'opt_ins')]
         lists += [vendor.get('requests', []), vendor.get('deny', [])]
+        lists += [p.get('credential_allowlist', [])]
         for n, entries in enumerate(lists):
             for e in entries:
                 if e['id'] in seen:
                     self.bad(e['id'], 'the id is used twice (ids are unique across the gate lists)')
                 seen.add(e['id'])
-                if n < len(ALLOW_LISTS):
+                if n < len(ALLOW_LISTS) or n == len(lists) - 1:
                     allow.add(e['id'])
         framings = {f['key']: f for f in p.get('framings', [])}
         for name in ALLOW_LISTS:
@@ -329,6 +342,8 @@ class _Loader:
             self.check_match(e['id'], e['match'])
         for e in vendor.get('requests', []) + vendor.get('deny', []):
             self.check_vendor_entry(e, opt_ins)
+        for e in p.get('credential_allowlist', []):
+            self.check_match(e['id'], e['match'])
         usb = p.get('usb')
         if usb is not None and usb.get('in_header_bytes', 0) >= usb['in_buffer_size']:
             self.bad('usb', 'in_header_bytes %d must be below in_buffer_size %d'
@@ -492,9 +507,83 @@ class _Loader:
                     self.bad(id2, 'the %s range overlaps the %s range %s' % (k2, k1, id1))
 
 
+def _split(reference):
+    """The field name of a field reference `name` or `layout.name`."""
+    return reference.rsplit('.', 1)[-1]
+
+
+def _names_field(v, reference):
+    """Whether a `where` value holds a predicate on the field `reference` at any depth (a `field` member, or an
+    address range that names it as its address or length)."""
+    name = _split(reference)
+    hit = lambda f: isinstance(f, str) and (f == reference or _split(f) == name)
+    if isinstance(v, dict):
+        a = v.get('address_range')
+        return (hit(v.get('field'))
+                or (isinstance(a, dict) and (hit(a.get('address')) or hit(a.get('length'))))
+                or any(_names_field(x, reference) for x in v.values()))
+    if isinstance(v, list):
+        return any(_names_field(x, reference) for x in v)
+    return False
+
+
+def _credential_problem(proto):
+    """The first problem of the credential rules (schema 0.3.33), as the Rust unlock loader finds it: the section's
+    schema version, an ordinary rule on an unlock or re-lock layout, then the checks of each credential entry. None
+    when there is none."""
+    creds = proto.get('credential_allowlist', [])
+    if creds and _version(proto) < (0, 3, 33):
+        return 'credential_allowlist: the section credential_allowlist needs a schema_version of 0.3.33 or above'
+    items = proto.get('unlock', [])
+    for section in ALLOW_LISTS:
+        for r in proto.get(section, []):
+            layout = r['match'].get('layout')
+            if layout is None:
+                continue
+            hit = [e for e in items if layout in (e['unlock']['layout'], e.get('relock', {}).get('layout'))]
+            if hit:
+                return ('%s: the entry in %s matches the layout %s, which the unlock entry "%s" uses for a credential '
+                        'frame: no ordinary rule may admit it' % (r['id'], section, layout, hit[0]['key']))
+    used = {r['id'] for s in ALLOW_LISTS + ('deny',) for r in proto.get(s, [])}
+    vendor = proto.get('vendor_control', {})
+    used |= {r['id'] for s in ('requests', 'deny') for r in vendor.get(s, [])}
+    slots = {o['key']: o for o in proto.get('operator_values', [])}
+    for d in creds:
+        who = d['id']
+        if who in used:
+            return '%s: the id is already used in a gate section' % who
+        used.add(who)
+        entry = next((e for e in items if e['key'] == d['unlock']), None)
+        if entry is None:
+            return '%s: "%s" is not a declared unlock entry' % (who, d['unlock'])
+        if d['frame'] not in ('unlock', 'relock'):
+            return '%s: the frame "%s" is not unlock or relock' % (who, d['frame'])
+        step = entry['unlock'] if d['frame'] == 'unlock' else entry.get('relock')
+        if step is None:
+            return '%s: the unlock entry "%s" declares no re-lock' % (who, entry['key'])
+        m = d['match']
+        if m.get('kind') != 'structured':
+            return '%s: a credential entry needs a structured match of the layout of its frame' % who
+        layout = m.get('layout') or ''
+        if layout != step['layout']:
+            return ('%s: the match layout "%s" is not the %s layout "%s" of the unlock entry "%s"'
+                    % (who, layout, d['frame'], step['layout'], entry['key']))
+        field = slots.get(entry['secret'], {}).get('field', '')
+        if _names_field(m.get('where'), field):
+            return '%s: a where predicate names the secret field "%s"' % (who, field)
+    return None
+
+
+def unlock_paths(proto):
+    """The paths of each declared unlock entry, by key."""
+    return {e['key']: list(e['paths']) for e in proto.get('unlock', [])}
+
+
 def problems(proto):
-    """Every problem of the gate rules and the image policy of a protocol dictionary (already schema-valid)."""
-    return _Loader(proto).run()
+    """Every problem of the gate rules and the image policy of a protocol dictionary (already schema-valid). A problem
+    of the credential rules comes first: the Rust loader refuses it before it checks anything else."""
+    first = _credential_problem(proto)
+    return ([first] if first else []) + _Loader(proto).run()
 
 
 def load(proto):
@@ -516,9 +605,10 @@ def vendor_matches(e, direction, request, value, index, length):
 
 
 class Gate:
-    """The gate of one path. `opt_ins`, `target` and `bounds` only narrow it."""
+    """The gate of one path. `opt_ins`, `target` and `bounds` only narrow it. With `marked` (the per-run secret marker,
+    which carries no secret) the credential entries of the path's unlock entries decide as well."""
 
-    def __init__(self, proto, path, opt_ins=(), target=None, bounds=None):
+    def __init__(self, proto, path, opt_ins=(), target=None, bounds=None, marked=False):
         load(proto)
         if path not in PATHS:
             raise RuleError('gate: unknown path %s' % path)
@@ -540,6 +630,9 @@ class Gate:
         vendor = proto.get('vendor_control', {})
         self.vendor = [e for e in vendor.get('requests', []) if path in e['paths']]
         self.vendor_deny = vendor.get('deny', [])
+        paths = unlock_paths(proto)
+        self.credentials = [e for e in proto.get('credential_allowlist', [])
+                            if marked and path in paths[e['unlock']]]
 
     def verdict(self, m, frame):
         """False (no match), True (match) or the name of the session bound that fails."""
@@ -611,6 +704,7 @@ class Gate:
                 soft = soft or {'refusal': 'bound_exceeded', 'entry': e['id'], 'bound': v}
             else:
                 admitters.append(e)
+        admitters += [e for e in self.credentials if self.verdict(e['match'], frame) is True]
         ids = [e['id'] for e in admitters]
         subjects = [frame] + [v for v in (strict_valid(f, frame) for f in self.padded) if v is not None]
         for d in self.deny:
@@ -645,12 +739,13 @@ def main(argv=None):
     ap.add_argument('--opt-in', action='append', default=[])
     ap.add_argument('--target')
     ap.add_argument('--bound', action='append', default=[], help='NAME=N')
+    ap.add_argument('--secret-marker', action='store_true', help='the per-run secret marker (no secret)')
     ap.add_argument('frames', nargs='*', help='frames in hex')
     args = ap.parse_args(argv)
     proto = json.loads(pathlib.Path(args.protocol).read_text(encoding='utf-8'))
     bounds = {k: int(v) for k, v in (b.split('=', 1) for b in args.bound)}
     try:
-        gate = Gate(proto, args.path, args.opt_in, args.target, bounds)
+        gate = Gate(proto, args.path, args.opt_in, args.target, bounds, args.secret_marker)
     except RuleError as e:
         print('error: %s' % e, file=sys.stderr)
         return 1

@@ -533,6 +533,26 @@ fn every_variant() -> Vec<DriverError> {
             key: "tc.other".into(),
             message: "no such operator value".into(),
         },
+        DriverError::SecretMissing {
+            slot: "tc.phrase".into(),
+            min: 2,
+            max: 4,
+            encoding: "ascii",
+        },
+        DriverError::SecretInvalid {
+            slot: "tc.phrase".into(),
+            min: 2,
+            max: 4,
+            encoding: "ascii",
+        },
+        DriverError::UnlockRefused {
+            session: "read".into(),
+            step: "tc_unlock".into(),
+        },
+        DriverError::RelockFailed {
+            session: "write".into(),
+            step: "tc_relock".into(),
+        },
         DriverError::FileChangeRefused {
             action: "delete".into(),
         },
@@ -618,6 +638,10 @@ fn every_variant_is_listed() {
             | DriverError::RestoreNotDeclared(_)
             | DriverError::ReadNotDeclared(_)
             | DriverError::OperatorValue { .. }
+            | DriverError::SecretMissing { .. }
+            | DriverError::SecretInvalid { .. }
+            | DriverError::UnlockRefused { .. }
+            | DriverError::RelockFailed { .. }
             | DriverError::FileChangeRefused { .. }
             | DriverError::ExportDirMissing { .. }
             | DriverError::ExportExistsDifferent { .. }

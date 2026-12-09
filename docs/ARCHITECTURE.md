@@ -158,7 +158,7 @@ by the shared machine core (`Core`, `Machine::take_events`), never as an answer,
 The session core takes them after every session of an identify, read, write or restore run and keeps one list in arrival
 order (`RadioEvent`: session name, event id, arrival time on that session's link clock, frame). `Driver::take_events`
 and the session core's `Core::take_events` hand it out. Every report of these runs carries it as `events`, and so does
-their driver error (machine results schema 0.1.20, MCP results schema 0.1.17); other runs carry no such member. The
+their driver error (machine results schema 0.1.21, MCP results schema 0.1.17); other runs carry no such member. The
 list is information only.
 
 ## Serial rate search and rate change

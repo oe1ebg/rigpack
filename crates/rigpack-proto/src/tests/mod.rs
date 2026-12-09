@@ -5,6 +5,7 @@ mod bit_fields;
 mod ble_settings;
 mod clone;
 mod compat;
+mod credential;
 mod device_info;
 mod diagnostic_read;
 mod events;

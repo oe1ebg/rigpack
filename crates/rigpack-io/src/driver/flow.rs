@@ -31,6 +31,7 @@ use super::served::{ServedCheck, Serving};
 use super::step::{
     unexpected, BoxFlow, Event, Flow, GatedControl, Poll, Progress, Step, StoreFailure,
 };
+use super::unlock::{session_gate, session_unlock, SessionUnlock};
 use super::{
     DriverOptions, DryRunPlan, PackFns, PlannedSecretView, RateFound, ReadImage, Report,
     SecretGuardRecord, SessionEnd, SessionPath, StoredPayload, Unchanged, Written,
@@ -308,6 +309,26 @@ pub(super) fn exchange<'a>(
     probe: bool,
     served: Option<ServedCheck>,
 ) -> BoxFlow<'a, SessionEnd> {
+    unlocked_exchange(
+        pack, name, path, digest, identity, machine, gate, probe, served, None,
+    )
+}
+
+/// [`exchange`] of a session that starts with `unlock` (schema 0.3.33, [`super::unlock`]): `gate` is then the marked
+/// gate of the session's path.
+#[allow(clippy::too_many_arguments)]
+fn unlocked_exchange<'a>(
+    pack: PackFns,
+    name: &'static str,
+    path: GatePath,
+    digest: String,
+    identity: Identity,
+    machine: Held<'a>,
+    gate: GateFn,
+    probe: bool,
+    served: Option<ServedCheck>,
+    unlock: Option<SessionUnlock>,
+) -> BoxFlow<'a, SessionEnd> {
     and(declared_rates(pack.protocol), move |rates| {
         Box::new(Exchange::new(Setup {
             pack,
@@ -320,12 +341,15 @@ pub(super) fn exchange<'a>(
             rates,
             probe,
             served,
+            unlock,
         })) as BoxFlow<'a, SessionEnd>
     })
 }
 
 /// A session on the gate of its path ([`super::pack_gate`]); the write path has the saved backup's digest. With
-/// `serving` on, a request-driven write of the identity checks its frames before the gate ([`super::served`]).
+/// `serving` on, a request-driven write of the identity checks its frames before the gate ([`super::served`]). In a
+/// run with a secret, a session of an identity and path that an unlock entry covers runs behind the marked gate and
+/// unlocks first ([`super::unlock`]).
 pub(super) fn session_on<'a>(
     pack: PackFns,
     name: &'static str,
@@ -338,12 +362,18 @@ pub(super) fn session_on<'a>(
         None => (GatePath::Read, String::new()),
         Some(digest) => (GatePath::Write, digest),
     };
-    let built = (pack.gate)(path, &identity, &[])
-        .map_err(DriverError::Pack)
-        .and_then(|gate| ServedCheck::of(&pack, &identity, serving).map(|check| (gate, check)));
-    and(built, move |(gate, check)| {
-        exchange(
-            pack, name, path, digest, identity, machine, gate, false, check,
+    let built = session_unlock(&pack, &identity, path)
+        .and_then(|unlock| {
+            let plain = || (pack.gate)(path, &identity, &[]);
+            session_gate(&pack, path, &identity, None, &[], unlock.as_ref(), plain)
+                .map(|gate| (gate, unlock))
+        })
+        .and_then(|(gate, unlock)| {
+            ServedCheck::of(&pack, &identity, serving).map(|check| (gate, check, unlock))
+        });
+    and(built, move |(gate, check, unlock)| {
+        unlocked_exchange(
+            pack, name, path, digest, identity, machine, gate, false, check, unlock,
         )
     })
 }
@@ -404,11 +434,25 @@ fn opt_in_session<'a>(
     name: &'static str,
 ) -> BoxFlow<'a, SessionEnd> {
     let built = factory(&identity)
-        .and_then(|m| (pack.opt_in_gate)(&identity, opt_in).map(|g| (m, g)))
-        .map_err(DriverError::Pack);
-    and(built, move |(machine, gate)| {
+        .map_err(DriverError::Pack)
+        .and_then(|m| session_unlock(&pack, &identity, GatePath::Read).map(|u| (m, u)))
+        .and_then(|(m, unlock)| {
+            let plain = || (pack.opt_in_gate)(&identity, opt_in);
+            let path = GatePath::Read;
+            session_gate(
+                &pack,
+                path,
+                &identity,
+                Some(opt_in),
+                &[],
+                unlock.as_ref(),
+                plain,
+            )
+            .map(|g| (m, g, unlock))
+        });
+    and(built, move |(machine, gate, unlock)| {
         let machine = Held::Owned(machine);
-        exchange(
+        unlocked_exchange(
             pack,
             name,
             GatePath::Read,
@@ -418,6 +462,7 @@ fn opt_in_session<'a>(
             gate,
             false,
             None,
+            unlock,
         )
     })
 }

@@ -1305,7 +1305,7 @@ def test_the_ble_run_scenarios_list_their_events_and_are_in_the_manifest(files):
 
 def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    assert doc['schema_version'] == '0.3.30'
+    assert doc['schema_version'] == '0.3.33'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'
 
 

@@ -1845,3 +1845,30 @@ Secret slots are not part of the `uint` slots that write and restore fill: a sec
 value is refused as unknown, and the refusal never repeats the value. `Protocol::unlock()` lists the entries and gives
 the entry for an identity and a path, without any secret value. The field of a secret slot is a plain field of 1, 2 or 4
 bytes (a field with a bit range is refused for an operator value).
+
+### Credential frames (schema 0.3.33, capability P58, ADR 0040 WP-A2)
+
+The optional top-level **`credential_allowlist`** is the gate's third frame class next to `read_allowlist` and `write_set`.
+A document below 0.3.33 that has it is refused, and the message names `credential_allowlist` and `0.3.33`. An entry has
+`id`, `unlock` (the key of a declared unlock entry), `frame` (`unlock` or `relock`), a structured `match`, `evidence`,
+`source` and an optional `doc`. It has no opt-in, targets, request framing or refinement. The loader refuses, naming the
+entry id: an `unlock` key that names no unlock entry; a `relock` frame of an entry without a re-lock; a match that is
+not structured or whose layout is not that entry's unlock (or re-lock) layout; a `where` predicate on the secret slot's
+field; and an id that another gate section already uses. A `read_allowlist` or `write_set` entry on an unlock or re-lock
+layout stays refused.
+
+- A credential entry admits a frame only in a gate that the driver built after the caller supplied a secret for the run,
+  only on a path of its unlock entry, and only for a frame that matches its layout, framing and checksum. Without the
+  secret, every credential frame gets the default refusal (not admitted on the path). A deny entry still wins unless it
+  lists the credential entry in `except`.
+- The pack supplies the unlock frame **without the secret** ([`DriverPack::unlock_frame`]), the re-lock frame
+  ([`DriverPack::relock_frame`]) and the checks of their answers ([`DriverPack::accepts_unlock_answer`],
+  [`DriverPack::accepts_relock_answer`]). All four default to nothing. The kit fills the secret into the declared field
+  with the declared encoding and pad and recomputes the declared checksum ([`UnlockEntry::fill_secret`]); pack code never
+  receives the secret.
+- The secret is a kit value ([`SecretValue`]): a fixed Debug placeholder, no Display, no serialisation. A frame that sets
+  or changes a radio's secret matches no rule of any pack: toypacket declares a made-up layout for it (`tp_setsecret`) and
+  no entry names it.
+
+Toypacket declares the made-up locked radio (model TP1A, firmware LK-1.0, phrase of two to four ASCII characters padded
+with spaces) and its two credential entries; no earlier image or scenario carries that firmware.

@@ -221,6 +221,7 @@ fn run_on(
         rates: Vec::new(),
         probe: false,
         served,
+        unlock: None,
     });
     let mut core = Core::new(Box::new(exchange));
     let mut sent = Vec::new();
@@ -638,6 +639,7 @@ fn a_disconnect_ends_the_write_and_a_served_answer_is_never_sent() {
         rates: Vec::new(),
         probe: false,
         served: None,
+        unlock: None,
     });
     let mut core = Core::new(Box::new(exchange));
     let mut output = core.start();
@@ -668,6 +670,7 @@ fn a_disconnect_ends_the_write_and_a_served_answer_is_never_sent() {
         rates: Vec::new(),
         probe: false,
         served: None,
+        unlock: None,
     });
     let mut core = Core::new(Box::new(exchange));
     let mut output = core.start();

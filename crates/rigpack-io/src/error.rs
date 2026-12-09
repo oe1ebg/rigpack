@@ -540,6 +540,50 @@ pub enum DriverError {
         /// What is wrong, naming the slot, its type and its range.
         message: String,
     },
+    /// A run needs the secret of an unlock entry and none was supplied (schema 0.3.33, ADR 0040 WP-A2). Nothing was
+    /// opened, also in a dry run. The text names the slot and the declared range, never a value or a length.
+    #[error("secret-missing: the secret {slot:?} is required for this radio ({min} to {max} bytes, {encoding})")]
+    SecretMissing {
+        /// The key of the secret slot.
+        slot: String,
+        /// The declared smallest length in encoded bytes.
+        min: u64,
+        /// The declared largest length in encoded bytes.
+        max: u64,
+        /// The declared encoding.
+        encoding: &'static str,
+    },
+    /// The supplied secret has the wrong encoding or a length outside the declared range (schema 0.3.33). Nothing was
+    /// opened. The text names the slot and the declared range, never a value or a length.
+    #[error("secret-invalid: the secret {slot:?} does not fit the slot ({min} to {max} bytes, {encoding})")]
+    SecretInvalid {
+        /// The key of the secret slot.
+        slot: String,
+        /// The declared smallest length in encoded bytes.
+        min: u64,
+        /// The declared largest length in encoded bytes.
+        max: u64,
+        /// The declared encoding.
+        encoding: &'static str,
+    },
+    /// The radio did not accept the unlock frame of a session (schema 0.3.33): the check refused the answer, no
+    /// answer came in time or the link dropped. Exactly one unlock frame was sent; it is never retried.
+    #[error("unlock-refused: the radio did not accept the unlock in the {session} session at the step {step}")]
+    UnlockRefused {
+        /// The driver's name of the session.
+        session: String,
+        /// The declared unlock step.
+        step: String,
+    },
+    /// The radio did not accept the re-lock frame of a session (schema 0.3.33). The work of the session was done; the
+    /// radio may be left unlocked. The re-lock is never retried.
+    #[error("relock-failed: the radio did not accept the re-lock in the {session} session at the step {step}; the work of the session was done and the radio may be left unlocked")]
+    RelockFailed {
+        /// The driver's name of the session.
+        session: String,
+        /// The declared re-lock step.
+        step: String,
+    },
     /// A diagnostic region, a record id or a sub-selector that the pack does not declare, or a pack without that read
     /// (schema 0.3.20, P40 and P46). Nothing was opened.
     #[error("read-not-declared: {0}")]
@@ -753,6 +797,10 @@ impl DriverError {
             DriverError::RestoreNotDeclared(_) => "restore-not-declared",
             DriverError::ReadNotDeclared(_) => "read-not-declared",
             DriverError::OperatorValue { code, .. } => code,
+            DriverError::SecretMissing { .. } => "secret-missing",
+            DriverError::SecretInvalid { .. } => "secret-invalid",
+            DriverError::UnlockRefused { .. } => "unlock-refused",
+            DriverError::RelockFailed { .. } => "relock-failed",
             DriverError::FileChangeRefused { .. } => "file-change-refused",
             DriverError::ExportDirMissing { .. } => "export-dir-missing",
             DriverError::ExportExistsDifferent { .. } => "export-exists-different",

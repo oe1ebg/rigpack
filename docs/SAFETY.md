@@ -674,3 +674,26 @@ filling inside an admitted frame, never a permission:
 ## Live sessions
 
 Log every session against a real radio here: date, radio, what was sent, outcome. rigpack itself has no live session yet.
+
+## Credential frames and the per-run secret (schema 0.3.33, capability P58, ADR 0040 WP-A2)
+
+- A credential frame is a new gate frame class. A `credential_allowlist` entry admits only the unlock or the re-lock frame
+  of a declared unlock entry. It admits only in a gate that the run built after the caller supplied a secret, only on a
+  path of that unlock entry, and only for a frame that matches its layout, framing and checksum. Without the secret the
+  default refusal applies and no new refusal kind exists. Deny wins unless the entry is in the deny entry's `except`
+  list. The ordinary entries, the opt-ins and the session decide exactly as before.
+- The only way to a gate that admits credential frames is the driver's per-run secret input. No public function takes
+  rules, entries or a marker from a caller, a binding, a configuration or an MCP client, and no shell builds such a gate.
+- The secret is a kit value. Its Debug output is a fixed placeholder, it has no Display and no serialisation, its bytes are
+  overwritten when it is dropped, and it is never part of a report, an error, a finding, a backup, a stored plan or a
+  gate. The pack builds the unlock frame without it; the kit fills the declared field and recomputes the checksum.
+- A run needs the secret before anything opens: a required slot of an unlock entry that applies to the identity and no
+  secret ends it with `secret-missing`; a wrong encoding or a length outside the range ends it with `secret-invalid`. Both
+  name the slot and the declared range, never the value or its length. A secret for an identity with no applicable unlock
+  entry is dropped at once.
+- Every session on a declared path starts with one unlock exchange before the first frame of the pack's machine. A refused,
+  missing or late answer, or a dropped link, ends the run with `unlock-refused` (exit 4); the unlock is never retried,
+  repeated or resent after a reconnect, and nothing else of that session reaches the transport. An entry with a re-lock
+  sends one re-lock frame before the leave frame, after success, failure or interrupt (not after a disconnect); a refused
+  re-lock ends the run with `relock-failed` (exit 1): the work of the session was done and the radio may be left unlocked.
+- A frame that sets or changes a radio's secret matches no rule and is refused with and without the secret.

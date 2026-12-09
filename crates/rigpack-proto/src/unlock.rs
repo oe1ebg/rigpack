@@ -13,16 +13,21 @@
 //! * No secret value is ever held here. This module is sans-IO.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::credential::SecretValue;
 use crate::driver_pack::Identity;
 use crate::error::{ProtoError, Result};
-use crate::operator_value::{chain, split, Layouts};
+use crate::operator_value::{chain, fill_with, split, Layouts};
 
 /// The schema version that introduced `secret` slots and `unlock`.
 const SINCE: (u64, u64, u64) = (0, 3, 31);
+
+/// The schema version that introduced `credential_allowlist` (ADR 0040 WP-A2).
+const CREDENTIAL_SINCE: (u64, u64, u64) = (0, 3, 33);
 
 fn slot_err(key: &str, message: String) -> ProtoError {
     ProtoError::Spec {
@@ -91,6 +96,42 @@ pub struct SecretSlot {
     pub doc: String,
 }
 
+impl SecretSlot {
+    /// Whether `secret` fits the slot: the declared encoding and a length inside the declared range.
+    pub fn accepts(&self, secret: &SecretValue) -> bool {
+        let n = secret.len() as u64;
+        let encoded = match self.encoding {
+            SecretEncoding::Ascii => secret.is_ascii(),
+            SecretEncoding::Utf8 => secret.is_utf8(),
+        };
+        encoded && (self.min..=self.max).contains(&n)
+    }
+
+    /// The name of the slot's encoding, as the dictionary spells it.
+    pub fn encoding_name(&self) -> &'static str {
+        match self.encoding {
+            SecretEncoding::Ascii => "ascii",
+            SecretEncoding::Utf8 => "utf-8",
+        }
+    }
+}
+
+/// How the kit fills the secret into the unlock frame: the layouts and the chain to the target field. It carries no
+/// secret value.
+#[derive(Debug, Clone)]
+struct Fill {
+    layouts: Arc<Layouts>,
+    chain: Vec<String>,
+}
+
+impl PartialEq for Fill {
+    fn eq(&self, other: &Fill) -> bool {
+        self.chain == other.chain
+    }
+}
+
+impl Eq for Fill {}
+
 /// A step and the frame layout it sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnlockStep {
@@ -117,9 +158,37 @@ pub struct UnlockEntry {
     pub doc: String,
     models: Vec<String>,
     firmware: Vec<String>,
+    fill: Fill,
 }
 
 impl UnlockEntry {
+    /// `frame` (the unlock frame of the entry's layout, built by the pack without the secret) with the encoded
+    /// `secret` in the declared field, padded to the field width with the declared pad byte (zero when none is
+    /// declared), and the declared checksum recomputed. `None` when the secret does not fit the slot, the frame does
+    /// not follow the layouts, or the field is narrower than the secret.
+    pub fn fill_secret(&self, frame: &[u8], secret: &SecretValue) -> Option<Vec<u8>> {
+        if !self.secret.accepts(secret) {
+            return None;
+        }
+        let pad = self.secret.pad.unwrap_or(0);
+        fill_with(
+            &self.fill.layouts,
+            &self.fill.chain,
+            &self.secret.field,
+            frame,
+            &|f, bytes| {
+                let _ = f;
+                let value = secret.bytes();
+                if value.len() > bytes.len() {
+                    return None;
+                }
+                bytes.fill(pad);
+                bytes[..value.len()].copy_from_slice(value);
+                Some(())
+            },
+        )
+    }
+
     /// The models the entry applies to.
     pub fn models(&self) -> &[String] {
         &self.models
@@ -136,10 +205,49 @@ impl UnlockEntry {
     }
 }
 
+/// Which frame of an unlock entry a credential entry admits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialFrame {
+    /// The unlock frame.
+    Unlock,
+    /// The re-lock frame.
+    Relock,
+}
+
+/// One entry of the `credential_allowlist` (schema 0.3.33): it admits only the unlock or the re-lock frame of one
+/// declared unlock entry, and only in a gate that was built after a secret was supplied. The loader has checked that
+/// its match is a structured match of exactly that frame layout with no predicate on the secret field.
+#[derive(Debug, Clone)]
+pub struct CredentialEntry {
+    /// The stable id of the entry.
+    pub id: String,
+    /// The key of the unlock entry.
+    pub unlock: String,
+    /// The frame of that entry the entry admits.
+    pub frame: CredentialFrame,
+    /// The frame layout of the match.
+    pub layout: String,
+    paths: Vec<UnlockPath>,
+    match_spec: Value,
+}
+
+impl CredentialEntry {
+    /// The paths of the unlock entry: the only paths on which this entry admits a frame.
+    pub fn paths(&self) -> &[UnlockPath] {
+        &self.paths
+    }
+
+    /// The structured `match` object of the dictionary, for the gate's matcher builder. It holds no secret.
+    pub fn match_spec(&self) -> &Value {
+        &self.match_spec
+    }
+}
+
 /// The unlock declarations of a whole protocol.
 #[derive(Debug, Clone, Default)]
 pub struct UnlockSet {
     items: Vec<UnlockEntry>,
+    credentials: Vec<CredentialEntry>,
 }
 
 impl UnlockSet {
@@ -151,6 +259,16 @@ impl UnlockSet {
     /// The entries in declaration order.
     pub fn entries(&self) -> &[UnlockEntry] {
         &self.items
+    }
+
+    /// The credential entries in declaration order (schema 0.3.33).
+    pub fn credentials(&self) -> &[CredentialEntry] {
+        &self.credentials
+    }
+
+    /// The unlock entry of a key.
+    pub fn entry(&self, key: &str) -> Option<&UnlockEntry> {
+        self.items.iter().find(|e| e.key == key)
     }
 
     /// The entry that applies to an identity on a path, or `None` when the identity or the path is out of scope.
@@ -209,8 +327,19 @@ struct EntryDecl {
     doc: String,
 }
 
+#[derive(Deserialize)]
+struct CredentialDecl {
+    id: String,
+    unlock: String,
+    frame: String,
+    #[serde(rename = "match")]
+    matcher: Value,
+}
+
 #[derive(Deserialize, Default)]
 struct File {
+    #[serde(default)]
+    credential_allowlist: Vec<CredentialDecl>,
     #[serde(default)]
     operator_values: Vec<SlotDecl>,
     #[serde(default)]
@@ -295,8 +424,17 @@ fn check_slot(d: &SlotDecl, steps: &BTreeSet<&String>, layouts: &Layouts) -> Res
 pub(crate) fn load(v: &Value) -> Result<UnlockSet> {
     let f: File = serde_json::from_value(v.clone()).map_err(|e| slot_err("-", e.to_string()))?;
     let has_secret = f.operator_values.iter().any(|d| d.kind == "secret");
-    if !has_secret && f.unlock.is_empty() {
+    if !has_secret && f.unlock.is_empty() && f.credential_allowlist.is_empty() {
         return Ok(UnlockSet::default());
+    }
+    if !f.credential_allowlist.is_empty()
+        && crate::link::version_of(v).is_some_and(|x| x < CREDENTIAL_SINCE)
+    {
+        return Err(ProtoError::Spec {
+            step: "credential_allowlist".to_string(),
+            message: "the section credential_allowlist needs a schema_version of 0.3.33 or above"
+                .to_string(),
+        });
     }
     if crate::link::version_of(v).is_some_and(|x| x < SINCE) {
         return Err(
@@ -331,6 +469,8 @@ pub(crate) fn load(v: &Value) -> Result<UnlockSet> {
             slots.push(check_slot(d, &steps, &layouts)?);
         }
     }
+
+    let shared = Arc::new(layouts.clone());
 
     // The entries.
     let mut entry_keys = BTreeSet::new();
@@ -443,6 +583,10 @@ pub(crate) fn load(v: &Value) -> Result<UnlockSet> {
             doc: e.doc.clone(),
             models: e.models.clone(),
             firmware: e.firmware.clone(),
+            fill: Fill {
+                layouts: Arc::clone(&shared),
+                chain: chain(&layouts, &slot.layout, &slot.field).unwrap_or_default(),
+            },
         });
     }
 
@@ -477,5 +621,114 @@ pub(crate) fn load(v: &Value) -> Result<UnlockSet> {
             }
         }
     }
-    Ok(UnlockSet { items })
+    let credentials = load_credentials(v, &f.credential_allowlist, &items)?;
+    Ok(UnlockSet { items, credentials })
+}
+
+fn cred_err(id: &str, message: String) -> ProtoError {
+    ProtoError::Rules {
+        id: id.to_string(),
+        message,
+    }
+}
+
+/// Whether a `where` value holds a predicate on the field `reference` (a `field` member, or an address range that names
+/// it as its address or length), at any depth.
+fn names_field(v: &Value, reference: &str) -> bool {
+    let name = split(reference).1;
+    match v {
+        Value::Object(o) => {
+            o.get("field")
+                .and_then(Value::as_str)
+                .is_some_and(|f| f == reference || split(f).1 == name)
+                || o.get("address_range").is_some_and(|r| {
+                    [&r["address"], &r["length"]].iter().any(|x| {
+                        x.as_str()
+                            .is_some_and(|f| f == reference || split(f).1 == name)
+                    })
+                })
+                || o.values().any(|x| names_field(x, reference))
+        }
+        Value::Array(a) => a.iter().any(|x| names_field(x, reference)),
+        _ => false,
+    }
+}
+
+/// The checks of the `credential_allowlist` (schema 0.3.33, REQ-2): every refusal names the entry id.
+fn load_credentials(
+    v: &Value,
+    decls: &[CredentialDecl],
+    items: &[UnlockEntry],
+) -> Result<Vec<CredentialEntry>> {
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    for section in ["read_allowlist", "write_set", "deny"] {
+        for r in v[section].as_array().into_iter().flatten() {
+            if let Some(id) = r["id"].as_str() {
+                used.insert(id.to_string());
+            }
+        }
+    }
+    for section in ["requests", "deny"] {
+        for r in v["vendor_control"][section]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = r["id"].as_str() {
+                used.insert(id.to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for d in decls {
+        let bad = |m: String| cred_err(&d.id, m);
+        if !used.insert(d.id.clone()) {
+            return Err(bad("the id is already used in a gate section".to_string()));
+        }
+        let Some(entry) = items.iter().find(|e| e.key == d.unlock) else {
+            return Err(bad(format!(
+                "{:?} is not a declared unlock entry",
+                d.unlock
+            )));
+        };
+        let (frame, step) = match d.frame.as_str() {
+            "unlock" => (CredentialFrame::Unlock, Some(&entry.unlock)),
+            "relock" => (CredentialFrame::Relock, entry.relock.as_ref()),
+            other => return Err(bad(format!("the frame {other:?} is not unlock or relock"))),
+        };
+        let Some(step) = step else {
+            return Err(bad(format!(
+                "the unlock entry {:?} declares no re-lock",
+                entry.key
+            )));
+        };
+        if d.matcher["kind"].as_str() != Some("structured") {
+            return Err(bad(
+                "a credential entry needs a structured match of the layout of its frame"
+                    .to_string(),
+            ));
+        }
+        let layout = d.matcher["layout"].as_str().unwrap_or("");
+        if layout != step.layout {
+            return Err(bad(format!(
+                "the match layout {layout:?} is not the {} layout {:?} of the unlock entry {:?}",
+                d.frame, step.layout, entry.key
+            )));
+        }
+        if names_field(&d.matcher["where"], &entry.secret.field) {
+            return Err(bad(format!(
+                "a where predicate names the secret field {:?}",
+                entry.secret.field
+            )));
+        }
+        out.push(CredentialEntry {
+            id: d.id.clone(),
+            unlock: d.unlock.clone(),
+            frame,
+            layout: step.layout.clone(),
+            paths: entry.paths.clone(),
+            match_spec: d.matcher.clone(),
+        });
+    }
+    Ok(out)
 }

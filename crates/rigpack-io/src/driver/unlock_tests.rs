@@ -1,0 +1,402 @@
+//! Unit tier of the per-run secret, the unlock and the re-lock (schema 0.3.33, P58, ADR 0040 WP-A2) on the toypacket
+//! fake radio locked with its made-up phrase.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Who};
+use rigpack_pack_toypacket::proto::{LOCKED_FIRMWARE, LOCK_PHRASE};
+use rigpack_pack_toypacket::TpGate;
+use rigpack_proto::{DriverPack, Identity, SecretValue, UnlockPath};
+use serde_json::json;
+
+use super::{unlock, Report};
+use crate::error::DriverError;
+use crate::tests::bench::{Cut, PacketBench};
+use crate::{Driver, DriverOptions, Interrupt};
+
+/// The made-up secret that the locked toy radio takes (its phrase without the pad).
+const GOOD: &str = "ok";
+
+/// A made-up TP-1 image of `firmware` whose first channel is named `name`.
+fn image(firmware: &str, name: &str) -> Vec<u8> {
+    let doc = json!({
+        "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": firmware},
+        "directory": [
+            {"table": "channels", "flags": 0, "record_size": 16},
+            {"table": "zones", "flags": 0, "record_size": 20},
+            {"table": "settings", "flags": 0, "record_size": 12}],
+        "channels": [
+            {"freq_khz": 446006, "name": name, "mode": "NFM", "power": 2, "dwell_ms": 300},
+            {"freq_khz": 145500, "name": "Rel", "mode": "FM", "power": 1, "dwell_ms": 0},
+            {"freq_khz": 433500, "name": "Dor1", "mode": 7, "power": 3, "dwell_ms": 5000},
+            {"freq_khz": 118250, "name": "Air", "mode": "AM", "power": 0, "dwell_ms": 120}],
+        "zones": [
+            {"name": "Local", "members": 3, "first_channel": 0, "locked": false, "depth": 2},
+            {"name": "Far", "members": 1, "first_channel": 3, "locked": true, "depth": 8}],
+        "settings": {"pin": 7316, "volume": 11, "language": "de", "label": "Base"},
+    });
+    rigpack_pack_toypacket::image::encode(&rigpack_pack_toypacket::tp_codec(), &doc).unwrap()
+}
+
+fn locked_image() -> Vec<u8> {
+    image(LOCKED_FIRMWARE, "Home")
+}
+
+fn locked_identity() -> Identity {
+    TpGate::identity(&locked_image()).unwrap()
+}
+
+fn locked_radio() -> PacketBench {
+    PacketBench::new(PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE))
+}
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "rigpack-driver-unlock-unit-{}-{name}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn files(d: &Path) -> usize {
+    fs::read_dir(d).unwrap().count()
+}
+
+fn options(d: &Path, live: bool) -> DriverOptions {
+    DriverOptions {
+        live,
+        backup_dir: Some(d.to_path_buf()),
+        ..DriverOptions::default()
+    }
+}
+
+fn driver(d: &Path, live: bool, secret: Option<&str>) -> Driver<TpGate> {
+    let driver = Driver::<TpGate>::new(options(d, live));
+    match secret {
+        Some(s) => driver.with_secret(SecretValue::new(s)),
+        None => driver,
+    }
+}
+
+fn read(b: &PacketBench, name: &str, secret: Option<&str>) -> Result<(), DriverError> {
+    let d = dir(name);
+    let r =
+        driver(&d, false, secret).read_packets(&locked_identity(), &mut b.clone(), &mut b.clock());
+    fs::remove_dir_all(&d).unwrap();
+    r.map(drop)
+}
+
+/// The entries of the frames sent on line `line` (from 1).
+fn line(b: &PacketBench, line: usize) -> Vec<String> {
+    b.sent
+        .borrow()
+        .iter()
+        .filter(|(l, _)| *l == line)
+        .map(|(_, f)| f.entry.clone())
+        .collect()
+}
+
+fn count(b: &PacketBench, entry: &str) -> usize {
+    b.entries().iter().filter(|e| *e == entry).count()
+}
+
+#[test]
+fn a_read_of_the_locked_identity_unlocks_first_and_relocks_before_the_leave() {
+    let b = locked_radio();
+    read(&b, "read", Some(GOOD)).unwrap();
+    let sent = line(&b, 1);
+    assert_eq!(sent.first().map(String::as_str), Some("cr_unlock"));
+    let n = sent.len();
+    assert_eq!(sent[n - 2..], ["cr_relock", "rd_leave"]);
+    assert_eq!(count(&b, "cr_unlock"), 1);
+    assert_eq!(count(&b, "cr_relock"), 1);
+    assert_eq!(b.radio.borrow().unlock_frames(), 1);
+    assert_eq!(b.radio.borrow().relocks(), 1);
+    assert!(!b.radio.borrow().unlocked());
+    // every credential frame that reached the radio is a gated frame naming its credential entry
+    for f in b.frames().iter().filter(|f| f.entry.starts_with("cr_")) {
+        assert_eq!(f.path, rigpack_proto::GatePath::Read);
+    }
+}
+
+#[test]
+fn without_the_secret_a_read_and_a_write_of_the_locked_identity_end_before_anything_opens() {
+    let b = locked_radio();
+    let e = read(&b, "missing", None).unwrap_err();
+    assert_eq!(e.code(), "secret-missing");
+    let text = e.to_string();
+    assert!(
+        text.contains("tp_phrase") && text.contains("2 to 4"),
+        "{text}"
+    );
+    let d = dir("missing-write");
+    for live in [false, true] {
+        let e = driver(&d, live, None)
+            .write_packets(
+                image(LOCKED_FIRMWARE, "Away"),
+                &mut b.clone(),
+                &mut b.clock(),
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), "secret-missing");
+    }
+    fs::remove_dir_all(&d).unwrap();
+    assert_eq!(b.opens.get(), 0);
+}
+
+#[test]
+fn a_secret_that_does_not_fit_the_slot_ends_with_secret_invalid_and_never_shows_it() {
+    let b = locked_radio();
+    for bad in ["q", "qwxyz", "ö"] {
+        let e = read(&b, "invalid", Some(bad)).unwrap_err();
+        assert_eq!(e.code(), "secret-invalid");
+        let text = format!("{e} {e:?}");
+        assert!(!text.contains(bad), "{text}");
+        assert!(!text.contains(&format!("{} bytes", bad.len())), "{text}");
+    }
+    assert_eq!(b.opens.get(), 0);
+}
+
+#[test]
+fn a_refused_unlock_ends_the_read_after_exactly_one_unlock_frame() {
+    let b = locked_radio();
+    let e = read(&b, "refused", Some("no")).unwrap_err();
+    assert!(
+        matches!(&e, DriverError::UnlockRefused { session, step } if session == "read" && step == "tp_unlock_step"),
+        "{e:?}"
+    );
+    assert_eq!(e.code(), "unlock-refused");
+    assert!(!e.to_string().contains("no "), "{e}");
+    assert_eq!(b.entries(), ["cr_unlock"]);
+    assert_eq!(b.radio.borrow().unlock_frames(), 1);
+}
+
+#[test]
+fn a_link_cut_during_the_unlock_is_a_refused_unlock() {
+    for cut in [
+        Cut::Send { open: 1, send: 1 },
+        Cut::Recv { open: 1, send: 1 },
+    ] {
+        let b = locked_radio().cut(cut);
+        let e = read(&b, "cut", Some(GOOD)).unwrap_err();
+        assert_eq!(e.code(), "unlock-refused", "{e:?}");
+        assert!(count(&b, "cr_unlock") <= 1);
+        assert_eq!(b.opens.get(), 1);
+    }
+}
+
+#[test]
+fn a_refused_relock_ends_a_finished_read_with_relock_failed_after_its_leave() {
+    let b = PacketBench::new(
+        PacketRadio::new(locked_image(), Who::Normal)
+            .locked(LOCK_PHRASE)
+            .refusing_relock(),
+    );
+    let e = read(&b, "relock", Some(GOOD)).unwrap_err();
+    assert!(
+        matches!(&e, DriverError::RelockFailed { session, step } if session == "read" && step == "tp_relock_step"),
+        "{e:?}"
+    );
+    assert_eq!(e.code(), "relock-failed");
+    assert_eq!(count(&b, "cr_relock"), 1);
+    let sent = line(&b, 1);
+    assert_eq!(sent.last().map(String::as_str), Some("rd_leave"));
+}
+
+#[test]
+fn a_live_write_unlocks_and_relocks_every_session_on_a_listed_path() {
+    let b = locked_radio();
+    let d = dir("write");
+    let r = driver(&d, true, Some(GOOD))
+        .write_packets(
+            image(LOCKED_FIRMWARE, "Away"),
+            &mut b.clone(),
+            &mut b.clock(),
+        )
+        .unwrap();
+    assert!(matches!(r, Report::Written(_)), "{r:?}");
+    let opens = b.opens.get();
+    assert!(opens >= 3, "{opens}");
+    for l in 1..=opens {
+        let sent = line(&b, l);
+        assert_eq!(sent.first().map(String::as_str), Some("cr_unlock"), "{l}");
+        assert_eq!(sent.iter().filter(|e| *e == "cr_unlock").count(), 1, "{l}");
+        assert_eq!(sent.iter().filter(|e| *e == "cr_relock").count(), 1, "{l}");
+    }
+    assert!(b.write_frames() > 0);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_refused_unlock_in_the_backup_read_saves_nothing_and_opens_no_further_session() {
+    let b = locked_radio();
+    let d = dir("write-refused");
+    let e = driver(&d, true, Some("no"))
+        .write_packets(
+            image(LOCKED_FIRMWARE, "Away"),
+            &mut b.clone(),
+            &mut b.clock(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&e, DriverError::UnlockRefused { session, .. } if session == "backup"),
+        "{e:?}"
+    );
+    assert_eq!(files(&d), 0);
+    assert_eq!(b.opens.get(), 1);
+    assert_eq!(b.write_frames(), 0);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_dry_run_with_a_fitting_secret_opens_nothing() {
+    let b = locked_radio();
+    let d = dir("dry");
+    let r = driver(&d, false, Some(GOOD))
+        .write_packets(
+            image(LOCKED_FIRMWARE, "Away"),
+            &mut b.clone(),
+            &mut b.clock(),
+        )
+        .unwrap();
+    assert!(matches!(r, Report::DryRun(_)));
+    assert_eq!(b.opens.get(), 0);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_secret_for_an_identity_without_an_unlock_entry_is_dropped_and_changes_nothing() {
+    let plain = || PacketBench::holding(image("1.01", "Home"));
+    let identity = TpGate::identity(&image("1.01", "Home")).unwrap();
+    let (with, without) = (plain(), plain());
+    for (b, secret) in [(&with, Some(GOOD)), (&without, None)] {
+        let d = dir("plain");
+        driver(&d, false, secret)
+            .read_packets(&identity, &mut b.clone(), &mut b.clock())
+            .unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+    assert_eq!(with.frames(), without.frames());
+    assert_eq!(count(&with, "cr_unlock"), 0);
+}
+
+#[test]
+fn identify_of_the_locked_identity_sends_no_unlock_frame() {
+    let b = locked_radio();
+    let d = dir("identify");
+    let _ = driver(&d, false, Some(GOOD)).identify_packets(&mut b.clone(), &mut b.clock());
+    assert_eq!(count(&b, "cr_unlock"), 0);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// An interrupt raised at the `n`-th ask.
+struct After(usize);
+
+impl Interrupt for After {
+    fn interrupted(&mut self) -> bool {
+        self.0 = self.0.saturating_sub(1);
+        self.0 == 0
+    }
+}
+
+#[test]
+fn an_interrupted_read_relocks_before_its_leave() {
+    let b = locked_radio();
+    let d = dir("interrupt");
+    let e = driver(&d, false, Some(GOOD))
+        .read_packets_interruptible(
+            &locked_identity(),
+            &mut b.clone(),
+            &mut b.clock(),
+            &mut After(2),
+        )
+        .unwrap_err();
+    fs::remove_dir_all(&d).unwrap();
+    assert_eq!(e.code(), "interrupted", "{e:?}");
+    let sent = line(&b, 1);
+    assert_eq!(sent.first().map(String::as_str), Some("cr_unlock"));
+    let n = sent.len();
+    assert_eq!(sent[n - 2..], ["cr_relock", "rd_leave"]);
+    assert_eq!(b.radio.borrow().relocks(), 1);
+}
+
+#[test]
+fn the_debug_output_of_a_driver_and_of_its_errors_never_holds_the_secret() {
+    let d = dir("debug");
+    let held = driver(&d, false, Some("zq"));
+    let text = format!("{held:?}");
+    assert!(text.contains("<held>") && !text.contains("zq"), "{text}");
+    assert!(format!("{:?}", driver(&d, false, None)).contains("<none>"));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn admit_drops_a_secret_when_the_identity_is_unknown_or_out_of_scope() {
+    let pack = Driver::<TpGate>::fns();
+    let paths = [UnlockPath::Read, UnlockPath::Write];
+    let secret = || Some(SecretValue::new(GOOD));
+    assert!(unlock::admit(&pack, None, &paths, secret())
+        .unwrap()
+        .is_none());
+    let other = TpGate::identity(&image("1.01", "Home")).unwrap();
+    assert!(unlock::admit(&pack, Some(&other), &paths, secret())
+        .unwrap()
+        .is_none());
+    assert!(
+        unlock::admit(&pack, Some(&locked_identity()), &paths, secret())
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// Every `.rs`, `.ts`, `.js` and `.svelte` file under `dir`, with its text.
+fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if path.is_dir() && !["node_modules", "target", "dist"].contains(&name.as_str()) {
+            sources(&path, out);
+        } else if [".rs", ".ts", ".js", ".svelte"]
+            .iter()
+            .any(|x| name.ends_with(x))
+        {
+            out.push((path.clone(), fs::read_to_string(&path).unwrap_or_default()));
+        }
+    }
+}
+
+/// No shell, binding or MCP code builds a marked gate or hands a secret to the driver: the only caller of
+/// `Gate::new_with_secret` outside the gate is the driver's table of pack functions.
+#[test]
+fn no_shell_binding_or_mcp_code_builds_a_marked_gate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found = Vec::new();
+    for d in [
+        "crates/rigpack-cli",
+        "crates/rigpack-py",
+        "crates/rigpack-wasm",
+        "packages",
+    ] {
+        sources(&root.join(d), &mut found);
+    }
+    assert!(!found.is_empty());
+    for (path, text) in &found {
+        for word in ["new_with_secret", "with_secret", "SecretValue"] {
+            assert!(!text.contains(word), "{} names {word}", path.display());
+        }
+    }
+    let mut io = Vec::new();
+    sources(&root.join("crates/rigpack-io/src"), &mut io);
+    let builders: Vec<String> = io
+        .iter()
+        .filter(|(p, t)| t.contains("new_with_secret(") && !p.ends_with("unlock_tests.rs"))
+        .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(builders, ["mod.rs"]);
+}
