@@ -467,6 +467,8 @@ DRIVER_EXPECT = {
     'readback_outside_mask': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'readback_outside_range': ('readback-mismatch', ['backup', 'write', 'read-back']),
     'drift_refused': ('drift-detected', ['backup', 'drift-check']),
+    'verify_accepted': ('ok', ['backup', 'write', 'read-back', 'verification']),
+    'verify_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back', 'verification']),
     'preserve_merge': ('ok', ['backup', 'write', 'read-back']),
     'preserve_clone': ('ok', ['backup', 'write', 'read-back']),
     'preserve_readback_mismatch': ('readback-mismatch', ['backup', 'write', 'read-back']),
@@ -538,6 +540,9 @@ def test_the_driver_scenarios_are_numbered_sessions_with_their_expected_result(f
                 assert d['events'][0] == {'control': mf.DRIVER_LINE}
                 # a TC1E (schema 0.3.13) opens its sessions with the diagnostics request in the place of the ident
                 first = mf.DIAG_REQ if d['driver']['scenario'] == 'drift_refused' else mf.IDENT_REQ
+                # schema 0.3.29: the verification read opens with the diagnostics request
+                if d['driver']['session'] == 'verification':
+                    first = mf.DIAG_REQ
                 # P45: the backup read runs before the radio's model is known, under the image's model (a TC1E)
                 if d['driver']['scenario'] in ('compat_as_is', 'secret_refused', 'secret_allowed') \
                         and d['driver']['session'] == 'backup':
@@ -755,7 +760,33 @@ def test_the_driver_sessions_hold_the_radio_and_the_written_images(files):
 def test_the_manifest_lists_every_driver_transcript(files):
     manifest = json.loads(files['MANIFEST.json'])['files']
     listed = {p for p in manifest if p.startswith(DRIVER)}
-    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 79
+    assert listed == {p for p in files if p.startswith(DRIVER)} and len(listed) == 87
+
+
+def test_the_verification_scenarios_hold_the_scoped_difference_the_marker_decides(files):
+    """Schema 0.3.29: the same masked bit differs in a normal-pass record (accepted) and in a verification-pass record
+    (caught by the exact compare of the verification read)."""
+    docs = {p.split('/')[-2:][0] + '/' + p.split('/')[-1]: json.loads(d) for p, d in files.items()
+            if p.startswith(DRIVER + 'verify_')}
+    assert sorted(docs) == sorted('verify_%s/%02d-%s.json' % (n, i, s) for n in ('accepted', 'mismatch')
+                                  for i, s in enumerate(['backup', 'write', 'read-back', 'verification'], 1))
+    edit = files['toyclone/verify/inputs/image_d_edit.tcimg']
+    assert edit[4:8] == b'TC1D'
+    for name, at in (('accepted', mf.vf_at(mf.VF_NORMAL_RECORD, mf.VF_MASK_REL)),
+                     ('mismatch', mf.vf_at(mf.VF_VERIFIED_RECORD, mf.VF_MASK_REL))):
+        back = blocks_of(docs['verify_%s/03-read-back.json' % name]['events'])
+        assert back[at] == edit[at] ^ 0x05
+        # the verification read returns the same bytes of the replaced range and sends the diagnostics request first
+        ver = docs['verify_%s/04-verification.json' % name]['events']
+        assert ver[1] == {'send': mf.DIAG_REQ.hex()}
+        got = blocks_of(ver)
+        assert got[at] == back[at]
+        sends = [e['send'] for e in ver if 'send' in e]
+        assert all(x == mf.DIAG_REQ.hex() or x.startswith('52') for x in sends)
+    # the accepted scenario also has the rewritten tail; both lists name the scoped entries with relative offsets
+    tol = docs['verify_accepted/01-backup.json']['driver']['tolerance']
+    assert [(t['key'], t['offset'], t['count']) for t in tol] == [('tc_channel_flags', 6, 1), ('tc_channel_tail', 14, 2)]
+    assert docs['verify_mismatch/01-backup.json']['driver']['corrupt_at'] == mf.vf_at(mf.VF_VERIFIED_RECORD, mf.VF_MASK_REL)
 
 
 # ---------------------------------------------------------------- rate search and rate change (schema 0.3.2)

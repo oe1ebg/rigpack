@@ -25,6 +25,7 @@ mod preserve;
 mod purge;
 mod radio_clone;
 mod readback;
+mod readback_scope;
 mod record_read;
 mod timing;
 mod variant;

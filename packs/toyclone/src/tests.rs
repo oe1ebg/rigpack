@@ -584,7 +584,7 @@ mod protocol {
         use rigpack_proto::{Machine, PurgeDecl, ResetDecl};
         let p = protocol();
         let spec: Value = serde_json::from_str(include_str!("../spec/protocol.json")).unwrap();
-        assert_eq!(spec["schema_version"], "0.3.26");
+        assert_eq!(spec["schema_version"], "0.3.29");
         let want = PurgeDecl {
             after_open: true,
             after_rate_change: false,
@@ -2733,8 +2733,33 @@ mod readback {
         let s = e.secret_view().unwrap();
         assert_eq!((s.fill, s.opt_in.as_str()), (255, "tc_diagnostics"));
         assert_eq!(e.drift_check().unwrap().entry, "rd_diagnostics");
-        for other in ["TC1B", "TC1C", "TC1D"] {
+        for other in ["TC1B", "TC1C"] {
             assert!(TcGate::readback(&expected_identity(other).unwrap()).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_variant_model_declares_the_scope_the_verification_read_and_the_marker() {
+        // schema 0.3.29: scoped entries, one verification read and one marker, with the layout attached
+        let d = TcGate::readback(&expected_identity("TC1D").unwrap());
+        assert!(d.masks().is_empty() && d.rewritten().is_empty());
+        assert_eq!(d.scoped_masks().len(), 1);
+        assert_eq!(d.scoped_masks()[0].record, "tc.channel_a");
+        assert_eq!(d.scoped_rewritten().len(), 1);
+        let v = d.verification_read().unwrap();
+        assert_eq!(
+            (v.opt_in.as_str(), v.entries.as_slice()),
+            ("tc_diagnostics", ["rd_diagnostics".to_string()].as_slice())
+        );
+        assert_eq!(d.verification_size(), 1600);
+        assert_eq!(d.pass_markers().len(), 1);
+        assert!(TcGate::verification_machine(&expected_identity("TC1D").unwrap()).is_ok());
+        assert!(TcGate::verification_machine(&expected_identity("TC1A").unwrap()).is_err());
+        // every other model keeps the compare it had
+        for other in ["TC1A", "TC1B", "TC1C", "TC1E", "TC1F"] {
+            let r = TcGate::readback(&expected_identity(other).unwrap());
+            assert!(r.verification_read().is_none() && r.pass_markers().is_empty());
+            assert!(r.scoped_masks().is_empty() && r.scoped_rewritten().is_empty());
         }
     }
 

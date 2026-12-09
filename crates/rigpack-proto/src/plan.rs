@@ -505,6 +505,8 @@ impl Protocol {
         let mut p = Protocol::from_value(v)?;
         p.check_models(spec)?;
         p.compat.check_spec(spec)?;
+        p.readback
+            .check_spec(spec, p.plan.as_ref().map(|b| b.image_size))?;
         p.radio_owned = std::mem::take(&mut p.radio_owned).resolve(spec)?;
         Ok(p)
     }

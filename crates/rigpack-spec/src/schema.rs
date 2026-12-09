@@ -776,13 +776,14 @@ mod tests {
     fn the_rule_before_one_point_zero_needs_the_same_minor() {
         assert!(!compatible((0, 3, 0), (0, 4, 0)));
         assert!(compatible((0, 3, 27), (0, 3, 28)));
+        assert!(compatible((0, 3, 28), (0, 3, 29)));
         assert!(!compatible((0, 5, 0), (0, 4, 0)));
     }
 
     #[test]
-    fn the_protocol_schema_at_0_3_28_follows_every_0_3_x_and_names_itself_in_a_refusal() {
-        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.28");
-        for v in ["0.3.0", "0.3.26", "0.3.27", "0.3.28"] {
+    fn the_protocol_schema_at_0_3_29_follows_every_0_3_x_and_names_itself_in_a_refusal() {
+        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.29");
+        for v in ["0.3.0", "0.3.26", "0.3.27", "0.3.28", "0.3.29"] {
             check_schema_version(v, "protocol.schema.json", "protocol.json").unwrap();
         }
         for v in ["0.2.0", "0.4.0", "0.5.0"] {
@@ -791,7 +792,7 @@ mod tests {
                 .to_string();
             assert!(
                 e.contains(&format!(
-                    "schema_version {v} is not supported by protocol.schema.json 0.3.28"
+                    "schema_version {v} is not supported by protocol.schema.json 0.3.29"
                 )),
                 "{e}"
             );

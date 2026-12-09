@@ -936,6 +936,51 @@ def d_drift_check(radio, drift_at=None):
     return rec
 
 
+# the made-up record scope, verification read and verify-pass marker of the model TC1D (packs/toyclone/spec/protocol.json,
+# readback, schema 0.3.29), written down a second time here, on purpose: a mask and a rewritten range of the channel
+# record (offsets relative to the record), the verification read of the channel records, and the marker that puts the
+# channel records with tone code 7 on the verification pass
+VF_MODEL = 'TC1D'
+VF_AT, VF_RECORD, VF_SIZE = 98, 16, 1600            # the channel records of layout a
+VF_MASK_REL = 6                                      # tc_channel_flags: mask 0x0F, in every channel record
+VF_TAIL_REL, VF_TAIL_SIZE = 14, 2                    # tc_channel_tail: rewritten at commit, in every channel record
+VF_NORMAL_RECORD, VF_VERIFIED_RECORD = 1, 40         # tone code 5 (normal pass) and 7 (verification pass)
+VF_TAIL_RECORD = 2                                   # the record whose tail the radio rewrites
+VF_INPUT = 'toyclone/verify/inputs/image_d_edit.tcimg'
+
+
+def vf_at(record, rel):
+    return VF_AT + record * VF_RECORD + rel
+
+
+def vf_tolerance(mask, tail):
+    """The tolerance list of a written report of TC1D: the scoped mask, then the scoped rewritten range."""
+    return [{'kind': 'mask', 'key': 'tc_channel_flags', 'offset': VF_MASK_REL, 'size': 1, 'count': mask},
+            {'kind': 'commit-rewritten', 'key': 'tc_channel_tail', 'offset': VF_TAIL_REL, 'size': VF_TAIL_SIZE,
+             'count': tail}]
+
+
+def d_verification_read(radio):
+    """The verification read of a TC1D: the diagnostics request in the place of the ident request, then the blocks that
+    hold a declared range."""
+    rec = d_session()
+    rec.send(DIAG_REQ)
+    rec.recv(DIAG_ANS)
+    for a, n in p_blocks():
+        if a < VF_AT + VF_SIZE and VF_AT < a + n:
+            rec.send(p_read_req(a, n))
+            rec.recv(p_read_ans(a, radio[a:a + n]), PROTO_CHUNK)
+    return rec
+
+
+def verify_inputs(images):
+    """-> {'<name>': bytes} of the verification scenarios: the image of the TC1D write (image_a_edit with the model code
+    TC1D, the radio holds image_a_basic with it)."""
+    b = bytearray(image_bytes(images['image_a_edit']))
+    b[4:8] = b'TC1D'
+    return {'image_d_edit.tcimg': bytes(b)}
+
+
 def d_gone():
     rec = Recorder()
     rec.disconnect()
@@ -1135,6 +1180,32 @@ def driver_fixtures(images):
          'drift-detected', [('backup', 'read', d_privileged_read(e_basic)),
                             ('drift-check', 'read', d_drift_check(e_basic, RB_DRIFTED_AT))]),
     ]
+    # schema 0.3.29 (ADR 0039): the model TC1D declares a mask and a rewritten range of the channel record, the
+    # verification read of the channel records and the marker by the tone field. The radio holds image_a_basic and the
+    # image is image_a_edit, both with the model code TC1D; the verification read is the fourth session.
+    v_basic, v_edit = edited(basic, 4, b'TC1D'), edited(edit, 4, b'TC1D')
+    assert v_edit == verify_inputs(images)['image_d_edit.tcimg']
+    assert basic[vf_at(VF_NORMAL_RECORD, 7)] == 5 and basic[vf_at(VF_VERIFIED_RECORD, 7)] == 7
+    v_ok = [('backup', 'read', d_read(v_basic)), ('write', 'write', d_write(v_basic, v_edit))]
+    v_tolerated = edited(v_edit, vf_at(VF_NORMAL_RECORD, VF_MASK_REL), bytes([v_edit[vf_at(VF_NORMAL_RECORD, VF_MASK_REL)] ^ 0x05]))
+    v_tolerated = edited(v_tolerated, vf_at(VF_TAIL_RECORD, VF_TAIL_REL),
+                         bytes((v_edit[vf_at(VF_TAIL_RECORD, VF_TAIL_REL) + i] + 1) & 0xFF for i in range(VF_TAIL_SIZE)))
+    v_caught = edited(v_edit, vf_at(VF_VERIFIED_RECORD, VF_MASK_REL), bytes([v_edit[vf_at(VF_VERIFIED_RECORD, VF_MASK_REL)] ^ 0x05]))
+    scenarios += [
+        ('verify_accepted', 'A live write to a TC1D (schema 0.3.29): after the write a masked bit of the channel record '
+         '%d (normal pass) differs and the tail of the channel record %d was rewritten, both through scoped entries '
+         '(offsets relative to the record, applied in every channel record): tolerated and counted. The verification '
+         'read of the channel records follows the read-back; the channel record %d (tone code 7, verification pass) is '
+         'compared exactly and is equal.' % (VF_NORMAL_RECORD, VF_TAIL_RECORD, VF_VERIFIED_RECORD), VF_INPUT, 'ok',
+         v_ok + [('read-back', 'read', d_read(v_tolerated)),
+                 ('verification', 'read', d_verification_read(v_tolerated))]),
+        ('verify_mismatch', 'The same write as verify_accepted, but the radio holds a masked bit of the channel record '
+         '%d (tone code 7, verification pass) changed: the normal read-back would tolerate it through the scoped mask, '
+         'the verification read replaces the bytes of the record and compares them exactly, so the run ends with the '
+         'read-back difference at byte %d.' % (VF_VERIFIED_RECORD, vf_at(VF_VERIFIED_RECORD, VF_MASK_REL)), VF_INPUT,
+         'readback-mismatch',
+         v_ok + [('read-back', 'read', d_read(v_caught)), ('verification', 'read', d_verification_read(v_caught))]),
+    ]
     scenarios += [
         ('secret_refused', 'The image is for the made-up model TC1E, whose secret view (schema 0.3.13) declares %d bytes '
          'at %d, and the radio is a TC1A whose privileged backup holds other bytes there: the secret guard (ADR 0033 '
@@ -1221,6 +1292,10 @@ def driver_fixtures(images):
                 driver['corrupt_at'] = RB_MASK_AT
             if name == 'readback_outside_range':
                 driver['corrupt_at'] = RB_OUTSIDE_RANGE_AT
+            if name == 'verify_accepted':
+                driver['tolerance'] = vf_tolerance(1, 2)
+            if name == 'verify_mismatch':
+                driver['corrupt_at'] = vf_at(VF_VERIFIED_RECORD, VF_MASK_REL)
             if name == 'drift_refused':
                 driver['drift_at'] = RB_DRIFTED_AT
             if name.startswith('preserve_'):
@@ -2667,6 +2742,8 @@ def build_fixtures():
         put_json('toyclone/driver/' + rel, doc)
     for name, data in preserve_inputs(images).items():
         files['toyclone/preserve/inputs/' + name] = data
+    for name, data in verify_inputs(images).items():
+        files['toyclone/verify/inputs/' + name] = data
     for rel, doc in live_set_fixtures(images).items():
         put_json('toyclone/live_set/' + rel, doc)
     for rel, doc in restore_fixtures(images).items():

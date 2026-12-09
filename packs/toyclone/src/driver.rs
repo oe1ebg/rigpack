@@ -244,7 +244,22 @@ impl DriverPack for TcGate {
     }
 
     fn readback(identity: &Identity) -> Readback {
-        protocol().readback().for_model(&identity.model)
+        protocol().readback().for_model_in(
+            &identity.model,
+            toyclone_spec(),
+            regions_of_model(&identity.model),
+        )
+    }
+
+    fn verification_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        let decls = protocol().readback().for_model(&identity.model);
+        match decls.verification_read() {
+            Some(v) => crate::diag::verification(&v.ranges),
+            None => Err(ProtoError::Spec {
+                step: "readback".to_string(),
+                message: format!("the model {:?} has no verification read", identity.model),
+            }),
+        }
     }
 
     fn privileged_read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {

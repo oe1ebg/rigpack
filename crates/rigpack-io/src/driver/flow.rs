@@ -435,6 +435,39 @@ fn drift_check<'a>(pack: PackFns, identity: Identity, receive: Option<usize>) ->
         .then(move |end| done(failed(DRIFT_CHECK, end).and_then(|o| drift_of(&ranges, o))))
 }
 
+/// The verification read of a model that declares one (schema 0.3.29, ADR 0039), on a freshly opened link after the
+/// read-back: the pack's verification machine on a read-path session with the read's read-only opt-in, which must
+/// return exactly the bytes of the declared ranges. A failed, short or interrupted read is an error, never `None`.
+/// A model without a verification read opens nothing and sends nothing here (`None`).
+fn verification_read<'a>(
+    pack: PackFns,
+    identity: Identity,
+    receive: Option<usize>,
+) -> BoxFlow<'a, Option<Vec<u8>>> {
+    let decls = (pack.readback)(&identity);
+    let Some(opt_in) = decls.verification_read().map(|v| v.opt_in.clone()) else {
+        return done(Ok(None));
+    };
+    let size = decls.verification_size();
+    open(receive)
+        .then(move |()| {
+            opt_in_session(
+                pack,
+                pack.verification,
+                &opt_in,
+                identity,
+                readback::VERIFICATION,
+            )
+        })
+        .then(move |end| {
+            done(
+                failed(readback::VERIFICATION, end)
+                    .and_then(|o| readback::verification_of(size, o))
+                    .map(Some),
+            )
+        })
+}
+
 /// The write session of an approved image on the open link, with the saved backup's digest.
 fn write_session<'a>(
     pack: PackFns,
@@ -888,7 +921,7 @@ impl Live {
     ) -> BoxFlow<'a, Report> {
         let digest = saved.sha256().to_string();
         let operator_values = crate::operator::used(&values);
-        let (id, id2) = (identity.clone(), identity.clone());
+        let (id, id2, id3) = (identity.clone(), identity.clone(), identity.clone());
         // once the write session has ended, its write was sent: the reconnect, the read-back and the compare run to
         // their end without the interrupt (ADR 0033 WP14), and a raised handle is taken only after them
         let settled = uninterruptible(pack);
@@ -904,34 +937,41 @@ impl Live {
                 )
             })
             .then(move |attempts| {
-                full_read(settled, pack.read, id2, "read-back").then(move |read| {
-                    let compared = readback::compare(
-                        &expected,
-                        &read,
-                        (pack.regions)(&identity),
-                        &(pack.readback)(&identity),
-                    );
-                    and(compared, move |readback_tolerance| {
-                        let (backup, sidecar, sha256) = saved.into_parts();
-                        interrupt_point(ask, "read-back").then(move |()| {
-                            done(Ok(Report::Written(Written {
-                                identity,
-                                backup,
-                                sidecar,
-                                sha256,
-                                reconnect_attempts: attempts,
-                                blocks_written: blocks,
-                                readback_tolerance,
-                                generated,
-                                compatibility,
-                                preserve,
-                                secret_guard,
-                                stored_payload,
-                                operator_values,
-                            })))
+                full_read(settled, pack.read, id2, "read-back")
+                    .then(move |read| {
+                        // the verification read (ADR 0039) runs after every read-back of a model that declares
+                        // one; nothing switches it off
+                        verification_read(settled, id3, receive).then(move |v| done(Ok((read, v))))
+                    })
+                    .then(move |(read, verification)| {
+                        let compared = readback::compare(
+                            &expected,
+                            &read,
+                            verification.as_deref(),
+                            (pack.regions)(&identity),
+                            &(pack.readback)(&identity),
+                        );
+                        and(compared, move |readback_tolerance| {
+                            let (backup, sidecar, sha256) = saved.into_parts();
+                            interrupt_point(ask, "read-back").then(move |()| {
+                                done(Ok(Report::Written(Written {
+                                    identity,
+                                    backup,
+                                    sidecar,
+                                    sha256,
+                                    reconnect_attempts: attempts,
+                                    blocks_written: blocks,
+                                    readback_tolerance,
+                                    generated,
+                                    compatibility,
+                                    preserve,
+                                    secret_guard,
+                                    stored_payload,
+                                    operator_values,
+                                })))
+                            })
                         })
                     })
-                })
             })
     }
 }

@@ -24,7 +24,7 @@
 //! * [`request_write`]: the request-driven write, the slice helper and the machine shape (schema 0.3.15, P26).
 //! * [`restore`]: the restore declarations, the item order and the restart wait (schema 0.3.17, P31).
 //! * [`live_set`]: the live-set options, the temporary and the link items (schema 0.3.16, P30).
-//! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32).
+//! * [`readback`]: the read-back masks, commit-rewritten ranges, secret views and drift checks (schema 0.3.13, P32); [`readback_scope`]: the record-class scope, the verification read and the verify-pass marker (schema 0.3.29, ADR 0039).
 //! * [`variant`]: the variant set, the soft model mismatch of a write (schema 0.3.12, ADR 0027).
 //! * [`diagnostic_read`], [`prepared_read`], [`record_read`]: the diagnostic region read, the read sized by a prepare
 //!   answer and the record read by id (schema 0.3.20, P40, P41, P46).
@@ -86,6 +86,7 @@ pub mod preserve;
 pub mod purge;
 pub mod radio_clone;
 pub mod readback;
+pub mod readback_scope;
 pub mod record_read;
 pub mod request_write;
 pub mod restore;
@@ -150,6 +151,9 @@ pub use purge::{PurgeDecl, ResetDecl};
 pub use radio_clone::{RadioStarted, RadioStartedDecl, RadioStartedHooks};
 pub use readback::{
     DriftCheck, Mask, Readback, ReadbackSet, Rewritten, SecretView, Span, Tolerance, ToleranceKind,
+};
+pub use readback_scope::{
+    Pass, PassScope, ScopedMask, ScopedRewritten, VerificationRead, VerifyPass,
 };
 pub use record_read::{RecordDecl, RecordDef, RecordHooks, RecordRead};
 pub use request_write::{

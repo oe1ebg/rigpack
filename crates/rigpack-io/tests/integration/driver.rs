@@ -119,6 +119,8 @@ fn every_driver_transcript_validates_and_names_its_scenario() {
             "unverified_refused",
             "variant_confirmed",
             "variant_unconfirmed",
+            "verify_accepted",
+            "verify_mismatch",
             "volatile_difference"
         ]
     );
