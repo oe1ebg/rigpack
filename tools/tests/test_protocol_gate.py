@@ -688,3 +688,65 @@ def test_request_framing_is_checked_by_the_loader():
                for p in toy_after(undeclared))
     assert any(p.startswith('rd_padded: request_framing names tc_other, which is not a fixed_padded framing')
                for p in toy_after(wrong_kind))
+
+
+def toypacket_after(fn):
+    toy = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
+    fn(toy)
+    return pg.problems(toy)
+
+
+def credential(d, id_):
+    return next(e for e in d['credential_allowlist'] if e['id'] == id_)
+
+
+def test_the_credential_rules_of_the_toypacket_pass():
+    assert toypacket_after(lambda d: None) == []
+
+
+def test_the_credential_section_needs_its_schema_version():
+    def old(d):
+        d['schema_version'] = '0.3.32'
+
+    assert toypacket_after(old)[0] == ('credential_allowlist: the section credential_allowlist needs a schema_version '
+                                       'of 0.3.33 or above')
+
+
+def test_an_ordinary_rule_may_not_admit_a_credential_layout():
+    def on_unlock(d):
+        d['read_allowlist'].append({'id': 'zz_rule', 'match': {'kind': 'structured', 'layout': 'tp_unlock'}})
+
+    def on_relock(d):
+        d['write_set'].append({'id': 'zz_rule', 'match': {'kind': 'structured', 'layout': 'tp_relock'}})
+
+    def no_relock(d):
+        del d['unlock'][0]['relock']
+        del d['credential_allowlist'][1]
+        d['write_set'].append({'id': 'zz_rule', 'match': {'kind': 'structured', 'layout': 'tp_relock'}})
+
+    got = toypacket_after(on_unlock)[0]
+    assert got.startswith('zz_rule: the entry in read_allowlist matches the layout tp_unlock')
+    assert 'tp_unlock_rw' in got
+    assert toypacket_after(on_relock)[0].startswith('zz_rule: the entry in write_set matches the layout tp_relock')
+    assert not any('which the unlock entry' in p for p in toypacket_after(no_relock))
+
+
+@pytest.mark.parametrize('edit, needle', [
+    (lambda d: credential(d, 'cr_relock').update(id='cr_unlock'), 'cr_unlock: the id is already used'),
+    (lambda d: credential(d, 'cr_unlock').update(id=d['read_allowlist'][0]['id']), 'is already used in a gate section'),
+    (lambda d: credential(d, 'cr_unlock').update(unlock='nope'), 'cr_unlock: "nope" is not a declared unlock entry'),
+    (lambda d: credential(d, 'cr_unlock').update(frame='other'), 'cr_unlock: the frame "other" is not unlock or relock'),
+    (lambda d: (d['unlock'][0].pop('relock'), d['credential_allowlist'].pop(0)),
+     'cr_relock: the unlock entry "tp_unlock_rw" declares no re-lock'),
+    (lambda d: credential(d, 'cr_unlock')['match'].update(kind='literal'),
+     'cr_unlock: a credential entry needs a structured match'),
+    (lambda d: credential(d, 'cr_unlock')['match'].update(layout='tp_relock'),
+     'cr_unlock: the match layout "tp_relock" is not the unlock layout "tp_unlock"'),
+    (lambda d: credential(d, 'cr_unlock')['match'].pop('layout'),
+     'cr_unlock: the match layout "" is not the unlock layout "tp_unlock"'),
+    (lambda d: credential(d, 'cr_unlock')['match'].update(where=[{'field': 'phrase', 'equals': 1}]),
+     'cr_unlock: a where predicate names the secret field "phrase"'),
+])
+def test_each_credential_entry_refusal_names_the_entry(edit, needle):
+    got = toypacket_after(edit)
+    assert got and needle in got[0]
