@@ -358,10 +358,14 @@ impl<'a> Exchange<'a> {
                 if !accepted {
                     note_relock_failed(self.setup.name, &relock_step);
                 }
-                match self.after_relock.take() {
-                    Some(AfterRelock::Batch(actions, now)) => self.batch(actions, now),
-                    Some(AfterRelock::Leave(ending)) => self.leave(ending),
-                    None => Poll::Ready(Err(unexpected(None))),
+                // a re-lock always starts with what follows it; without one the session leaves with an error
+                let after = self
+                    .after_relock
+                    .take()
+                    .unwrap_or(AfterRelock::Leave(Ending::Error(unexpected(None))));
+                match after {
+                    AfterRelock::Batch(actions, now) => self.batch(actions, now),
+                    AfterRelock::Leave(ending) => self.leave(ending),
                 }
             }
         }
@@ -860,9 +864,9 @@ impl Flow<SessionEnd> for Exchange<'_> {
         }
         if let (Poll::Ready(_), Some(u)) = (&poll, self.setup.unlock.as_mut()) {
             collect(self.setup.name, u.unlock.take_events());
-            if let Some(r) = u.relock.as_mut() {
-                collect(self.setup.name, r.take_events());
-            }
+            u.relock
+                .iter_mut()
+                .for_each(|r| collect(self.setup.name, r.take_events()));
         }
         poll
     }

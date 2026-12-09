@@ -668,8 +668,8 @@ impl Rules {
     pub(crate) fn load(v: &Value) -> Result<Rules> {
         rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
             .map_err(|e| spec_err(e.to_string()))?;
-        let unlock = crate::unlock::load(v)?;
         let raw: Raw = serde_json::from_value(v.clone()).map_err(|e| spec_err(e.to_string()))?;
+        let unlock = crate::unlock::load(v)?;
         let mut l = Loader {
             problems: Vec::new(),
             layouts: BTreeMap::new(),

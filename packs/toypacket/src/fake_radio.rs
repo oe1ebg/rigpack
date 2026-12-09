@@ -311,6 +311,9 @@ impl FakeRadio {
             Some(SETSECRET_SYNC) => Some(Self::nak(cmd::SET_SECRET)),
             _ if !self.unlocked => {
                 let command = u16::from_be_bytes([*packet.get(3)?, *packet.get(4)?]);
+                if command == cmd::LEAVE {
+                    return None;
+                }
                 Some(Self::nak(command))
             }
             _ => None,

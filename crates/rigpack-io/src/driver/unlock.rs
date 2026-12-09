@@ -53,13 +53,17 @@ impl Drop for Outer {
     }
 }
 
-/// The unlock entry of the pack's protocol that applies to `identity` on one of `paths`, with the path.
-fn applicable(pack: &PackFns, identity: &Identity, paths: &[UnlockPath]) -> Option<UnlockEntry> {
+/// The pack's protocol and its unlock entry that applies to `identity` on one of `paths`.
+fn applicable(
+    pack: &PackFns,
+    identity: &Identity,
+    paths: &[UnlockPath],
+) -> Option<(Protocol, UnlockEntry)> {
     let protocol = protocol_of(pack.protocol).ok()?;
-    let set = protocol.unlock();
-    paths
+    let entry = paths
         .iter()
-        .find_map(|p| set.for_identity(identity, *p).cloned())
+        .find_map(|p| protocol.unlock().for_identity(identity, *p).cloned())?;
+    Some((protocol, entry))
 }
 
 /// The run's secret, checked before anything opens: `identity` is the run's known identity (none when it is not known
@@ -71,7 +75,7 @@ pub(crate) fn admit(
     paths: &[UnlockPath],
     secret: Option<SecretValue>,
 ) -> Result<Option<SecretValue>, DriverError> {
-    let Some(entry) = identity.and_then(|id| applicable(pack, id, paths)) else {
+    let Some((_, entry)) = identity.and_then(|id| applicable(pack, id, paths)) else {
         return Ok(None);
     };
     let slot = &entry.secret;
@@ -148,10 +152,10 @@ pub(crate) fn held(held: bool) -> &'static str {
 /// Note that the re-lock of `session` at `step` failed; the first one is reported.
 pub(crate) fn note_relock_failed(session: &str, step: &str) {
     RUN.with(|r| {
-        if let Some(run) = r.borrow_mut().as_mut() {
+        r.borrow_mut().iter_mut().for_each(|run| {
             run.relock_failed
                 .get_or_insert_with(|| (session.to_string(), step.to_string()));
-        }
+        })
     });
 }
 
@@ -185,10 +189,9 @@ pub(crate) fn session_unlock(
         GatePath::Read => UnlockPath::Read,
         GatePath::Write => UnlockPath::Write,
     };
-    let Some(entry) = applicable(pack, identity, &[upath]) else {
+    let Some((protocol, entry)) = applicable(pack, identity, &[upath]) else {
         return Ok(None);
     };
-    let protocol = protocol_of(pack.protocol).map_err(DriverError::Pack)?;
     let missing = |what: &str| {
         DriverError::Pack(rigpack_proto::ProtoError::Spec {
             step: format!("unlock {}", entry.key),
@@ -200,44 +203,52 @@ pub(crate) fn session_unlock(
     };
     let blank = (pack.unlock_frame)(identity, &entry).ok_or_else(|| missing("unlock"))?;
     let slot = &entry.secret;
-    let filled = entry
-        .fill_secret(&blank, &secret)
-        .ok_or_else(|| DriverError::SecretInvalid {
-            slot: slot.key.clone(),
-            min: slot.min,
-            max: slot.max,
-            encoding: slot.encoding_name(),
-        })?;
-    let unlock = Exchange1::new(
-        &protocol,
-        &entry.unlock.step,
-        filled,
-        entry.clone(),
-        pack.accepts_unlock,
-        true,
-    )?;
-    let relock = match &entry.relock {
-        None => None,
-        Some(step) => {
-            let frame = (pack.relock_frame)(identity, &entry).ok_or_else(|| missing("re-lock"))?;
-            let m = Exchange1::new(
-                &protocol,
-                &step.step,
-                frame,
-                entry.clone(),
-                pack.accepts_relock,
-                false,
-            )?;
-            Some(Box::new(m) as Box<dyn Machine>)
-        }
+    let invalid = DriverError::SecretInvalid {
+        slot: slot.key.clone(),
+        min: slot.min,
+        max: slot.max,
+        encoding: slot.encoding_name(),
     };
-    Ok(Some(SessionUnlock {
-        secret,
-        unlock: Box::new(unlock),
-        relock,
-        unlock_step: entry.unlock.step.clone(),
-        relock_step: entry.relock.map(|s| s.step).unwrap_or_default(),
-    }))
+    let filled = entry.fill_secret(&blank, &secret).ok_or(invalid)?;
+    let relock_frame = entry
+        .relock
+        .as_ref()
+        .map(|_| (pack.relock_frame)(identity, &entry).ok_or_else(|| missing("re-lock")))
+        .transpose()?;
+    // the declared steps exist in a loaded protocol (its unlock loader checks them), so they resolve
+    let relock_key = entry.relock.as_ref().map(|s| s.step.as_str());
+    protocol
+        .resolve(&entry.unlock.step)
+        .and_then(|u| {
+            relock_key
+                .map(|k| protocol.resolve(k))
+                .transpose()
+                .map(|r| (u, r))
+        })
+        .map_err(DriverError::Pack)
+        .map(|(unlock_step, relock_step)| {
+            let exchange =
+                |step: Resolved, frame: Vec<u8>, accepts: AnswerCheck, configure: bool| {
+                    Box::new(Exchange1 {
+                        core: Core::new(protocol.clone()),
+                        step,
+                        frame: Some(frame),
+                        entry: entry.clone(),
+                        accepts,
+                        configure,
+                    }) as Box<dyn Machine>
+                };
+            let relock = relock_step
+                .zip(relock_frame)
+                .map(|(step, frame)| exchange(step, frame, pack.accepts_relock, false));
+            Some(SessionUnlock {
+                secret,
+                unlock: exchange(unlock_step, filled, pack.accepts_unlock, true),
+                relock,
+                unlock_step: entry.unlock.step.clone(),
+                relock_step: relock_key.unwrap_or_default().to_string(),
+            })
+        })
 }
 
 /// The gate of a session: the marked gate when the session unlocks, else the gate `plain` builds.
@@ -270,27 +281,6 @@ struct Exchange1 {
     entry: UnlockEntry,
     accepts: AnswerCheck,
     configure: bool,
-}
-
-impl Exchange1 {
-    fn new(
-        protocol: &Protocol,
-        step: &str,
-        frame: Vec<u8>,
-        entry: UnlockEntry,
-        accepts: AnswerCheck,
-        configure: bool,
-    ) -> Result<Exchange1, DriverError> {
-        let step = protocol.resolve(step).map_err(DriverError::Pack)?;
-        Ok(Exchange1 {
-            core: Core::new(protocol.clone()),
-            step,
-            frame: Some(frame),
-            entry,
-            accepts,
-            configure,
-        })
-    }
 }
 
 impl Flow for Exchange1 {

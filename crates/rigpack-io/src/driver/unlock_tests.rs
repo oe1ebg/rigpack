@@ -4,10 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Who};
+use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Fault, Who};
 use rigpack_pack_toypacket::proto::{LOCKED_FIRMWARE, LOCK_PHRASE};
 use rigpack_pack_toypacket::TpGate;
-use rigpack_proto::{DriverPack, Identity, SecretValue, UnlockPath};
+use rigpack_proto::{DriverPack, GatePath, Identity, SecretValue, UnlockPath};
 use serde_json::json;
 
 use super::{unlock, Report};
@@ -350,6 +350,95 @@ fn admit_drops_a_secret_when_the_identity_is_unknown_or_out_of_scope() {
             .unwrap()
             .is_some()
     );
+}
+
+/// The locked radio with `fault`.
+fn faulty(fault: Fault) -> PacketBench {
+    PacketBench::new(
+        PacketRadio::new(locked_image(), Who::Normal)
+            .locked(LOCK_PHRASE)
+            .with_fault(fault),
+    )
+}
+
+#[test]
+fn a_session_that_fails_after_an_accepted_unlock_still_relocks_once() {
+    let b = faulty(Fault::Nak(1));
+    let e = read(&b, "failed", Some(GOOD)).unwrap_err();
+    assert!(
+        e.code() != "unlock-refused" && e.code() != "relock-failed",
+        "{e:?}"
+    );
+    let sent = line(&b, 1);
+    assert_eq!(sent.first().map(String::as_str), Some("cr_unlock"));
+    assert_eq!(count(&b, "cr_unlock"), 1);
+    assert_eq!(count(&b, "cr_relock"), 1);
+    let relock = sent.iter().position(|e| e == "cr_relock").unwrap();
+    assert!(sent[..relock].iter().all(|e| e != "rd_leave"), "{sent:?}");
+    assert_eq!(b.radio.borrow().relocks(), 1);
+}
+
+#[test]
+fn a_session_that_ends_by_disconnect_sends_no_relock() {
+    let b = faulty(Fault::Disconnect(2));
+    let e = read(&b, "gone", Some(GOOD)).unwrap_err();
+    assert!(e.code() != "relock-failed", "{e:?}");
+    assert_eq!(count(&b, "cr_unlock"), 1);
+    assert_eq!(count(&b, "cr_relock"), 0);
+}
+
+#[test]
+fn a_disconnect_during_the_relock_sends_it_once_and_no_leave_follows() {
+    let whole = locked_radio();
+    read(&whole, "whole", Some(GOOD)).unwrap();
+    // the re-lock is the second last packet of the read, before its leave
+    let relock = whole.radio.borrow().packets() - 2;
+    let b = faulty(Fault::Disconnect(relock));
+    let e = read(&b, "relock-gone", Some(GOOD)).unwrap_err();
+    assert!(e.code() != "unlock-refused", "{e:?}");
+    assert_eq!(count(&b, "cr_relock"), 1);
+    assert_eq!(count(&b, "rd_leave"), 0);
+}
+
+#[test]
+fn the_session_unlock_needs_the_packs_frames_and_a_frame_the_secret_fits() {
+    let identity = locked_identity();
+    let other = TpGate::identity(&image("1.01", "Home")).unwrap();
+    let base = Driver::<TpGate>::fns();
+    let no_unlock = super::PackFns {
+        unlock_frame: |_, _| None,
+        ..Driver::<TpGate>::fns()
+    };
+    let no_relock = super::PackFns {
+        relock_frame: |_, _| None,
+        ..Driver::<TpGate>::fns()
+    };
+    let unfit = super::PackFns {
+        unlock_frame: |_, _| Some(Vec::new()),
+        ..Driver::<TpGate>::fns()
+    };
+    // outside a run with a secret no session unlocks
+    assert!(unlock::session_unlock(&base, &identity, GatePath::Read)
+        .unwrap()
+        .is_none());
+    let codes = unlock::scoped(Some(SecretValue::new(GOOD)), || {
+        let some = unlock::session_unlock(&base, &identity, GatePath::Write)?;
+        assert!(some.is_some_and(|u| u.relock.is_some() && u.relock_step == "tp_relock_step"));
+        assert!(unlock::session_unlock(&base, &other, GatePath::Read)?.is_none());
+        let code =
+            |pack: &super::PackFns| match unlock::session_unlock(pack, &identity, GatePath::Read) {
+                Err(e) => (e.code(), e.to_string()),
+                Ok(_) => ("none", String::new()),
+            };
+        Ok([code(&no_unlock), code(&no_relock), code(&unfit)])
+    })
+    .unwrap();
+    assert!(codes[0].1.contains("no unlock frame"), "{codes:?}");
+    assert!(codes[1].1.contains("no re-lock frame"), "{codes:?}");
+    assert_eq!(codes[2].0, "secret-invalid", "{codes:?}");
+    assert!(codes.iter().all(|(_, t)| !t.contains(GOOD)), "{codes:?}");
+    // a re-lock noted outside a run changes nothing
+    unlock::note_relock_failed("read", "tp_relock_step");
 }
 
 /// Every `.rs`, `.ts`, `.js` and `.svelte` file under `dir`, with its text.
