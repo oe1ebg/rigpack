@@ -150,7 +150,8 @@
    "severity": "error",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": true,
@@ -168,7 +169,8 @@
    "severity": "error",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -186,7 +188,8 @@
    "severity": "error",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -204,7 +207,8 @@
    "severity": "warning",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -222,7 +226,8 @@
    "severity": "error",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -240,7 +245,8 @@
    "severity": "error",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -295,7 +301,8 @@
    "severity": "warning",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -313,7 +320,8 @@
    "severity": "warning",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,
@@ -401,7 +409,8 @@
    "severity": "error",
    "formats": [
     "tc_image",
-    "tc_container"
+    "tc_container",
+    "tc_zones"
    ],
    "input": "file",
    "fatal": false,

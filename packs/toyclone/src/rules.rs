@@ -12,9 +12,10 @@ use rigpack_codec::format::copy_mismatches;
 use rigpack_codec::format::walker::stored_index;
 use rigpack_spec::Region;
 
-use crate::formats::{container_sum, image_base, layout_of, CONTAINER, IMAGE};
+use crate::formats::{container_sum, image_base, layout_of, CONTAINER, IMAGE, ZONES};
 
 static BOTH: [&str; 2] = [IMAGE, CONTAINER];
+static ACCOUNTED: [&str; 3] = [IMAGE, CONTAINER, ZONES];
 
 /// The layout and the offset of the image part of the checked file.
 fn image_part(ctx: &Ctx) -> Option<(String, usize)> {
@@ -42,7 +43,7 @@ impl CheckRule for TcAccounting {
     }
 
     fn formats(&self) -> &'static [&'static str] {
-        &BOTH
+        &ACCOUNTED
     }
 
     fn run(&self, ctx: &Ctx) -> Vec<Finding> {

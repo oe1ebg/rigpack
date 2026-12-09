@@ -480,7 +480,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.15'
+    assert versions['fields.schema.json']['version'] == '0.1.16'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -774,7 +774,7 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
     assert problems_of(tree) == []
     clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert clone['schema_version'] == '0.1.15' and packet['schema_version'] == '0.1.13'
+    assert clone['schema_version'] == '0.1.16' and packet['schema_version'] == '0.1.13'
     assert clone['attributes'][0]['encoding'] == 'utf8'
     assert any('name_field' in r for r in packet['references'])
     schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
@@ -844,7 +844,7 @@ def test_the_dependency_rules_follow_the_fields_schema(tmp_path):
 
 def test_the_mask_declarations_follow_the_fields_schema(tmp_path):
     """Schema 0.1.13: toypacket's two masks (one per function) pass; an unknown property, a missing property and a
-    function outside the enum fail. toyclone is at 0.1.15 without masks."""
+    function outside the enum fail. toyclone is at 0.1.16 without masks."""
     def make_tree(dest):
         shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
         shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
@@ -982,3 +982,50 @@ def test_a_protocol_with_only_ble_validates_and_a_bad_ble_or_event_does_not(pack
             {'id': 'e', 'framing': 'packet_answer', 'offset': 0, 'bytes': '01', 'doc': 'x'}]))
         edit_packet(packet_tree, edit)
         assert any('does not follow protocol.schema.json' in x for x in problems_of(packet_tree))
+
+
+def test_the_value_select_declaration_follows_the_fields_schema(tmp_path):
+    """Schema 0.1.16: the toyclone dictionary uses value_select with an enum-only, an offset-only and an enum-plus-offset
+    case and passes, toypacket (which does not use it) passes unchanged; no cases, an empty case list, a case without a
+    value, a case with neither enum nor offset, a non-integer offset and an unknown property fail."""
+    def make_tree(dest):
+        shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
+        shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
+        for pack in ('toyclone', 'toypacket'):
+            shutil.copytree(ROOT / 'packs' / pack, dest / 'packs' / pack, ignore=shutil.ignore_patterns('target', 'tests'))
+        shutil.copytree(ROOT / 'conformance', dest / 'conformance')
+        return dest
+
+    tree = make_tree(tmp_path / 'ok')
+    assert problems_of(tree) == []
+    used = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
+    selected = [f for f in used['fields'] if 'value_select' in f]
+    assert selected and all(f['value_select']['selector'] == 'tc.zn_header.region' for f in selected)
+    cases = selected[0]['value_select']['cases']
+    assert [('enum' in c, 'offset' in c) for c in cases] == [(True, False), (False, True), (True, True)]
+    assert 'value_select' not in json.dumps(load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json'))
+    assert load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')['schema_version'] == '0.1.13'
+
+    def select(change):
+        def edit(doc):
+            f = next(f for f in doc['fields'] if f['key'] == 'tc.zn_zone.band')
+            change(f['value_select'])
+        return edit
+
+    def case(change):
+        return select(lambda vs: change(vs['cases'][0]))
+
+    bad = [
+        select(lambda vs: vs.pop('cases')),
+        select(lambda vs: vs.update(cases=[])),
+        select(lambda vs: vs.pop('selector')),
+        select(lambda vs: vs.update(extra=1)),
+        case(lambda c: c.pop('value')),
+        case(lambda c: c.pop('enum')),
+        case(lambda c: c.update(offset=1.5)),
+        case(lambda c: c.update(extra=1)),
+    ]
+    for n, edit in enumerate(bad):
+        edited = make_tree(tmp_path / ('t%d' % n))
+        edit_dictionary(edited, 'fields.json', edit)
+        assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), n

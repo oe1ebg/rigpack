@@ -2409,3 +2409,181 @@ fn a_wrong_in_use_declaration_is_refused_and_names_the_region() {
         assert!(e.contains("fields.schema.json"), "{e}");
     }
 }
+
+// ---------------------------------------------------------------------------------------------- value_select (0.1.16)
+
+/// The demo spec at `version`, with the enums `demo.sel_a` and `demo.sel_b`, `demo.head.count` selected by the mode
+/// nibble of the head, and `edit`.
+fn select_files(
+    version: &str,
+    vs: Value,
+    edit: impl FnOnce(&mut Value),
+) -> Vec<(&'static str, Value)> {
+    let version = version.to_owned();
+    let mut files = with(demo(), "fields.json", |f| {
+        f["schema_version"] = json!(version);
+        f["fields"][3]["value_select"] = vs;
+        edit(f);
+    });
+    files = with(files, "enums.json", |e| {
+        let list = e["enums"].as_array_mut().unwrap();
+        list.push(marks(
+            json!({"key": "demo.sel_a", "name": "A", "values": [{"value": 1, "name": "A1"}]}),
+        ));
+        list.push(marks(
+            json!({"key": "demo.sel_b", "name": "B", "values": [{"value": 5, "name": "B5"}]}),
+        ));
+    });
+    files
+}
+
+fn good_select() -> Value {
+    json!({"selector": "demo.head.mode", "cases": [
+        {"value": 0, "enum": "demo.sel_a"},
+        {"value": 1, "offset": 4},
+        {"value": 2, "enum": "demo.sel_b", "offset": -3, "name": "shifted"}]})
+}
+
+fn select_err(vs: Value, edit: impl FnOnce(&mut Value)) -> String {
+    err(build(select_files("0.1.16", vs, edit)))
+}
+
+#[test]
+fn a_value_select_with_three_kinds_of_case_loads() {
+    let s = build(select_files("0.1.16", good_select(), |_| {})).expect("loads");
+    let vs = s
+        .field("demo.head.count")
+        .unwrap()
+        .value_select
+        .clone()
+        .unwrap();
+    assert_eq!(vs.cases.len(), 3);
+    assert_eq!(vs.case(2).unwrap().offset, Some(-3));
+    assert!(vs.case(7).is_none());
+    // below 0.1.16 the property is refused and says what it needs
+    let e = err(build(select_files("0.1.15", good_select(), |_| {})));
+    assert!(e.contains("value_select") && e.contains("0.1.16"), "{e}");
+}
+
+#[test]
+fn a_value_select_with_a_fault_is_refused_with_the_field_named() {
+    let with_cases = |c: Value| json!({"selector": "demo.head.mode", "cases": c});
+    for (vs, needle) in [
+        (
+            json!({"selector": "demo.nope", "cases": [{"value": 0, "offset": 1}]}),
+            "unknown selector",
+        ),
+        (
+            json!({"selector": "demo.head.count", "cases": [{"value": 0, "offset": 1}]}),
+            "cycle",
+        ),
+        (
+            with_cases(json!([{"value": 0, "enum": "demo.nope"}])),
+            "unknown enum",
+        ),
+        (
+            with_cases(json!([{"value": 0, "offset": 1}, {"value": 0, "offset": 2}])),
+            "two cases",
+        ),
+    ] {
+        let e = select_err(vs, |_| {});
+        assert!(
+            e.contains("demo.head.count") && e.contains(needle),
+            "{needle}: {e}"
+        );
+    }
+    // a case with neither enum nor offset, with the schema check bypassed
+    let mut s = build(select_files("0.1.16", good_select(), |_| {})).unwrap();
+    let ix = s
+        .fields
+        .iter()
+        .position(|f| f.key == "demo.head.count")
+        .unwrap();
+    s.fields[ix].value_select.as_mut().unwrap().cases[1].offset = None;
+    let e = s.check_value_select(&s.fields[ix]).unwrap_err().to_string();
+    assert!(
+        e.contains("demo.head.count") && e.contains("neither enum nor offset"),
+        "{e}"
+    );
+    // enum together with value_select
+    let e = select_err(good_select(), |f| {
+        f["fields"][3]["enum"] = json!("demo.magic")
+    });
+    assert!(e.contains("demo.head.count") && e.contains("enum"), "{e}");
+    // the selected field is no integer
+    let e = select_err(good_select(), |f| {
+        f["fields"][3]["type"] = json!("bytes");
+    });
+    assert!(e.contains("demo.head.count"), "{e}");
+    // a selector with a count is no stored integer
+    let e = select_err(
+        json!({"selector": "demo.item.v", "cases": [{"value": 0, "offset": 1}]}),
+        |f| f["fields"][4]["count"] = json!(1),
+    );
+    assert!(e.contains("not a stored integer"), "{e}");
+}
+
+#[test]
+fn selector_chains_end_and_cycles_are_refused() {
+    // count (selected by mode) is the selector of rest? rest is a plain bits field, so build the chain on mode itself
+    let chain = |edit: fn(&mut Value)| {
+        build(select_files(
+            "0.1.16",
+            json!({"selector": "demo.head.rest", "cases": [{"value": 0, "offset": 1}]}),
+            edit,
+        ))
+    };
+    // count <- rest <- mode: acyclic
+    chain(|f| {
+        f["fields"][2]["value_select"] =
+            json!({"selector": "demo.head.mode", "cases": [{"value": 0, "offset": 2}]});
+    })
+    .expect("a chain of two selectors loads");
+    // count <- rest <- mode <- count: three-field cycle
+    let e = err(chain(|f| {
+        f["fields"][2]["value_select"] =
+            json!({"selector": "demo.head.mode", "cases": [{"value": 0, "offset": 2}]});
+        f["fields"][1]["value_select"] =
+            json!({"selector": "demo.head.count", "cases": [{"value": 0, "offset": 2}]});
+    }));
+    assert!(e.contains("cycle"), "{e}");
+    // count <- rest <- count: two-field cycle
+    let e = err(chain(|f| {
+        f["fields"][2]["value_select"] =
+            json!({"selector": "demo.head.count", "cases": [{"value": 0, "offset": 2}]});
+    }));
+    assert!(e.contains("cycle"), "{e}");
+}
+
+#[test]
+fn a_selector_in_another_record_must_be_placed_once() {
+    // the item record sits in the body of layout image, six times; its field v is selected by the head's mode
+    let placed = |edit: fn(&mut Value)| {
+        build(select_files("0.1.16", Value::Null, |f| {
+            f["fields"][3]
+                .as_object_mut()
+                .unwrap()
+                .remove("value_select");
+            f["regions"][1]["kind"] = json!("decoded");
+            f["regions"][1]["record"] = json!("demo.item");
+            f["regions"][1]["count"] = json!(6);
+            f["fields"][4]["value_select"] =
+                json!({"selector": "demo.head.mode", "cases": [{"value": 0, "offset": 1}]});
+            edit(f);
+        }))
+    };
+    placed(|_| {}).expect("a selector placed once loads");
+    // the head is placed twice in layout image
+    let e = err(placed(|f| {
+        let mut again = f["regions"][0].clone();
+        again["key"] = json!("demo_image.head2");
+        f["regions"].as_array_mut().unwrap().push(again);
+    }));
+    assert!(
+        e.contains("demo.item.v") && e.contains("exactly once"),
+        "{e}"
+    );
+    // the head carries a count
+    let e = err(placed(|f| f["regions"][0]["count"] = json!(1)));
+    assert!(e.contains("exactly once"), "{e}");
+}

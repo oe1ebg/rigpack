@@ -258,6 +258,30 @@ fn number_schema(ctx: &SchemaCtx, f: &Field) -> Result<Value> {
             }
         }
     }
+    // value_select: the names of every case's enum, and the stored range shifted by every case's offset
+    let (mut shift_lo, mut shift_hi) = (0i128, 0i128);
+    if let Some(vs) = &f.value_select {
+        let mut names: Vec<Value> = Vec::new();
+        for (i, c) in vs.cases.iter().enumerate() {
+            let off = i128::from(c.offset.unwrap_or(0));
+            (shift_lo, shift_hi) = if i == 0 {
+                (off, off)
+            } else {
+                (shift_lo.min(off), shift_hi.max(off))
+            };
+            if let Some(e) = c.enum_key.as_deref().and_then(|k| ctx.spec.enumeration(k)) {
+                for v in &e.values {
+                    let n = json!(v.name);
+                    if !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+            }
+        }
+        if !names.is_empty() {
+            alts.push(json!({ "enum": names }));
+        }
+    }
     let range_bound = |k: &str| {
         f.range
             .as_ref()
@@ -274,7 +298,7 @@ fn number_schema(ctx: &SchemaCtx, f: &Field) -> Result<Value> {
     } else {
         num.insert("type".into(), "integer".into());
         let (a, b) = (lo * scale + bias, hi * scale + bias);
-        let (a, b) = (a.min(b), a.max(b));
+        let (a, b) = (a.min(b) + shift_lo, a.max(b) + shift_hi);
         match range_bound("min") {
             Some(m) => num.insert("minimum".into(), json!(m)),
             None => num.insert(

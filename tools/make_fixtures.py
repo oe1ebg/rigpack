@@ -39,6 +39,11 @@ The layout of the files (the same facts as packs/toyclone/spec/, written down a 
       trailer (2): u16le pin (a secret).
       The slot numbers of the links are stored plus 1. Model TC1A regenerates the links (the next and previous live
       slot in slot order, wrapping; 0 for a slot that is not live; the own number of every slot); TC1B keeps them.
+    zones file (.tcz, 26 bytes): header (11): TCZN, model code, u8 region code, u16le pin (a secret); three zones (5 each): u8 band, four u8
+      levels. The region code chooses how band and levels are coded (fields schema 0.1.16, value_select): region 0 the
+      stored value is an index of the names low, mid, top; region 1 the document shows the stored value plus 100;
+      region 2 the document shows the stored value plus 100 as one of the names alpha, beta, gamma (the number when
+      the table lacks it). A region code other than 0, 1 and 2 has no coding.
 """
 import argparse
 import binascii
@@ -326,6 +331,36 @@ def expected_for_linked(model, gain, step, note, slots, data, stored=None):
     if stored:
         lossless['stored_derived'] = stored
     return data, doc, lossless, secrets_doc(doc, {'trailer.pin': LINKED_PIN})
+
+
+ZONE_NAMES_LOW = {0: 'low', 1: 'mid', 2: 'top'}
+ZONE_NAMES_HIGH = {100: 'alpha', 101: 'beta', 102: 'gamma'}
+ZONES_BASE, ZONE_SIZE = 11, 5
+ZONES_PIN = 4321
+
+
+def zones_bytes(model, region, zones):
+    """A zones file: `zones` is a list of (band, [four levels]) stored values."""
+    body = b''.join(bytes([band] + list(levels)) for band, levels in zones)
+    return b'TCZN' + model.encode('ascii') + bytes([region]) + struct.pack('<H', ZONES_PIN) + body
+
+
+def zone_value(region, stored):
+    """The document value of a stored band or level under a region code (made up, written down here again)."""
+    if region == 0:
+        return ZONE_NAMES_LOW.get(stored, stored)
+    if region == 1:
+        return stored + 100
+    return ZONE_NAMES_HIGH.get(stored + 100, stored + 100)
+
+
+def expected_for_zones(model, region, zones, data):
+    doc = {'radio': RADIO, 'pack': PACK, 'layout': 'main',
+           'source': {'format': 'tc_zones', 'file': {'size': len(data), 'sha256': sha(data)}},
+           'header': {'magic': 'TCZN', 'model': model, 'region_code': region, 'pin': {'redacted': True}},
+           'zones': [{'band': zone_value(region, band), 'levels': [zone_value(region, v) for v in levels], 'index': i}
+                     for i, (band, levels) in enumerate(zones)]}
+    return data, doc, dict(doc), secrets_doc(doc, {'header.pin': ZONES_PIN})
 
 
 def lk_finding(rule, offset, region, message):
@@ -2630,6 +2665,21 @@ def build_fixtures():
                 findings_doc('image_c_reversed', 'tc_image', 'image_c_reversed', 'none',
                              [finding('unknown-model', 'model_unknown', 4, 'tc_image', 'model code not listed')]))
 
+    # the zones files (schema 0.1.16): the region code of the header chooses the coding of band and levels
+    ZONES_FIXTURES = {
+        'zones_names': (0, [(0, [0, 1, 2, 0]), (1, [1, 1, 2, 2]), (2, [2, 1, 0, 0])]),
+        'zones_offset': (1, [(0, [0, 1, 2, 3]), (5, [10, 20, 30, 40]), (200, [250, 251, 252, 255])]),
+        'zones_names_offset': (2, [(0, [0, 1, 2, 0]), (1, [1, 1, 2, 2]), (2, [2, 1, 0, 0])]),
+        # a raw-fallback value: stored 7, 255 and 3 plus 100 are not in the table (declared as raw values), so the document
+        # shows the numbers
+        'zones_raw': (2, [(0, [0, 1, 2, 0]), (7, [1, 1, 2, 3]), (255, [2, 1, 0, 0])]),
+    }
+    for name, (region, zones) in ZONES_FIXTURES.items():
+        data = zones_bytes('TC1A', region, zones)
+        data, plain, lossless, sec = expected_for_zones('TC1A', region, zones, data)
+        put_fixture(name, '.tcz', data, plain, lossless, sec, detect_doc(data, 'tc_zones', 'main', 'TC1A'),
+                    findings_doc(name, 'tc_zones', name, 'none', []))
+
     # ---- check mutants
     def mutant(case, ext, fmt, base, data, mutation, found):
         files['toyclone/check/' + case + ext] = data
@@ -2674,6 +2724,12 @@ def build_fixtures():
     mutant('linked_copy_differs', '.tcl', 'tc_linked', 'linked_g', edit(lk, 38, b'#'),
            'the third byte of the block head is changed',
            [lk_finding('tc_linked_copy', 38, 'tc_linked.block_head', 'differs from its authoritative side')])
+    zn = zones_bytes('TC1A', *ZONES_FIXTURES['zones_names'])
+    mutant('zones_undeclared_selector', '.tcz', 'tc_zones', 'zones_names', edit(zn, 8, bytes([9])),
+           'the region code is 9, which no case of the band and levels names',
+           [finding('value', 'field_enum', ZONES_BASE + i * ZONE_SIZE + off, 'tc_zones.body',
+                    '%s: the selector tc.zn_header.region holds 9, which no case of its value_select names' % key)
+            for i in range(3) for off, key in ((0, 'tc.zn_zone.band'), (1, 'tc.zn_zone.levels'))])
     mutant('linked_stale_links', '.tcl', 'tc_linked', 'linked_g', edit(lk, 58, b'\x55'),
            'the previous link of the third slot is changed',
            [lk_finding('tc_links', 58, 'tc_linked.slots', 'differs from the regenerated value')])

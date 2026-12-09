@@ -13,6 +13,8 @@
 //! * `driver`: the pack as a [`rigpack_proto::DriverPack`] for the driver of `rigpack-io` (identity, machine
 //!   factories, gate session, regions).
 //! * `fake_radio`: a stateful, sans-IO fake TC-1 for the driver's tests, with error injection.
+//! * `tc_zones` (`.tcz`): a header with a region code and three zones whose values are coded by that code
+//!   (`value_select`, fields schema 0.1.16).
 //! * `tc_container` (`.tcx`): a header (magic `TOYC`, container version, model code, tool version), a 192-byte
 //!   blob, the embedded image and a u16 sum.
 
@@ -35,8 +37,8 @@ mod rules;
 pub use digits::TcDigits;
 pub use formats::{
     banner_image_base, container_sum, image_base, layout_of, resolve_layout, TcBanner,
-    TcBannerRule, TcContainer, TcImage, TcLinked, TcLinkedCopy, TcLinks, BANNER, CONTAINER,
-    CONTAINER_STATE_AT, IMAGE, LINKED, STATE_RADIO_READ,
+    TcBannerRule, TcContainer, TcImage, TcLinked, TcLinkedCopy, TcLinks, TcZones, BANNER,
+    CONTAINER, CONTAINER_STATE_AT, IMAGE, LINKED, STATE_RADIO_READ, ZONES,
 };
 pub use notes_file::{TcNotes, NOTES, NOTES_ATTRIBUTE};
 pub use rules::{TcAccounting, TcBitmap, TcChecksum, TcCopy, TcLoadLength};
@@ -68,7 +70,14 @@ pub fn toyclone_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 1] = [&TcDigits];
-static FORMATS: [&dyn Format; 5] = [&TcImage, &TcContainer, &TcBanner, &TcLinked, &TcNotes];
+static FORMATS: [&dyn Format; 6] = [
+    &TcImage,
+    &TcContainer,
+    &TcBanner,
+    &TcLinked,
+    &TcNotes,
+    &TcZones,
+];
 static RULES: [&dyn CheckRule; 8] = [
     &TcAccounting,
     &TcCopy,

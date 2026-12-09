@@ -1343,6 +1343,45 @@ offset, width or slot rule of its own.
    "in_use": {"bitmap": "demo.bitmaps.used", "evidence": "E", "source": ["capture"]}}
   ```
 
+- **`value_select`** (schema 0.1.16, an integer or `bits` field, not together with `enum`). The coding of the value is
+  chosen by the stored integer of another field, the `selector`. `cases` lists, per selector value (`value`), an `enum`
+  key of `enums.json`, an integer `offset`, or both (at least one; `name` is a label). A decode adds the case's offset to
+  the stored value (0 without one) and then looks the sum up in the case's enum: the enum name when the enum has the
+  value, otherwise the number, as for any enum field (a value in the enum's `raw_values` is declared). An encode
+  runs the other way: a name becomes the code of the case's enum, a number is taken as it is, then the offset is
+  subtracted and the result stored. A counted field decodes and encodes each element through the same case. The
+  selector is a stored integer (an integer or `bits` type, no count, not secret) of the same record, or of a record
+  that the format places exactly once in a region without a count in every layout that places the selected field's
+  record; the selector may itself be selector-coded, but the chain must end (no cycle, a field is not its own selector).
+  The loader refuses, naming the field: an unknown selector, a cycle, a selector that is not a stored integer or is
+  placed more than once, a case with neither `enum` nor `offset`, an unknown case enum, two cases with the same value,
+  a selected field that is not an integer or `bits` field or has `enum` too, and a dictionary below schema 0.1.16
+  that uses the property.
+  A selector value without a case is a decode error (the parse error carries the file offset of the selected field and
+  its region and names the selector and its value) and an encode error. An encode also refuses a name that the case's
+  enum lacks, a name for an offset-only case, and a value that leaves the stored range after the offset (the error names
+  the field, the selector value and the offset). The encode takes the selector value that the same build writes from
+  the document, so a document may change the selector and the selected field together. Byte accounting checks the
+  stored value plus the offset against the enum of the selected case with the `field_enum` rule (an offset-only case has
+  no enum check; a selector value without a case is a `field_enum` finding at the selected field). The generated
+  document schema accepts the names of every case's enum and an integer that covers the stored range shifted by every
+  case's offset. A pack that decodes or encodes whole files hands the selectors of another record to the codec once per
+  file: `Codec::read_selectors` (from the bytes) before a decode and `Codec::doc_selectors` (from the document) before an
+  encode, then `Codec::with_selectors`; a selector in the same record needs nothing.
+
+  ```json
+  {"key": "demo.zone.band", "record": "demo.zone", "offset": 0, "size": 1, "type": "u8", "kind": "decoded",
+   "doc_key": "band", "evidence": "E", "source": ["capture"],
+   "value_select": {"selector": "demo.header.region", "cases": [
+     {"value": 0, "enum": "demo.band_low"},
+     {"value": 1, "offset": 100},
+     {"value": 2, "enum": "demo.band_high", "offset": 100}]}}
+  ```
+
+  With `demo.header.region` 0 the stored 1 is the name of 1 in `demo.band_low`; with 1 it is the number 101; with 2 it
+  is the name of 101 in `demo.band_high` (the number 101 when that enum lacks it). The toyclone pack's `tc_zones`
+  format is the working example.
+
 **The two forms of a document.** A plain document shows the values of the authoritative sides and leaves out every
 derived value (the first characters, and the links of a model that regenerates). A lossless document keeps what was read:
 when a non-authoritative copy, a first-characters field or a link of a regenerating model differs from what a build

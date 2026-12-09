@@ -144,6 +144,56 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tc.zn_band_low",
+   "name": "Zone band (low coding)",
+   "values": [
+    {
+     "value": 0,
+     "name": "low"
+    },
+    {
+     "value": 1,
+     "name": "mid"
+    },
+    {
+     "value": 2,
+     "name": "top"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tc.zn_band_high",
+   "name": "Zone band (high coding)",
+   "values": [
+    {
+     "value": 100,
+     "name": "alpha"
+    },
+    {
+     "value": 101,
+     "name": "beta"
+    },
+    {
+     "value": 102,
+     "name": "gamma"
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ],
+   "raw_values": [
+    103,
+    107,
+    355
+   ],
+   "doc": "The values above 100 (the stored value plus the offset 100 of the case); 103, 107 and 355 are seen without a name."
   }
  ]
 }

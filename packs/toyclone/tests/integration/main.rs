@@ -30,7 +30,7 @@ fn root() -> PathBuf {
 }
 
 /// The extensions of toyclone's byte files.
-const EXTS: &[&str] = &["tcimg", "tcx", "tcb", "tcl", "tcn"];
+const EXTS: &[&str] = &["tcimg", "tcx", "tcb", "tcl", "tcn", "tcz"];
 
 /// Every generic conformance check over `conformance/toyclone/`, through the shared runner.
 /// ADR 0033 WP6 (capability F38): the plain and the lossless export of every fixture validates against the generated
@@ -1010,4 +1010,61 @@ fn the_port_cases_replay_over_the_kit_of_both_packs() {
     ] {
         assert!(s.covers.contains_key(c), "{c}: {s:?}");
     }
+}
+
+/// Fields schema 0.1.16 (`value_select`): the region code of the zones file chooses how band and levels are coded.
+/// The same stored byte is a name, an offset-shifted number or an offset-shifted name by the code; a value outside the
+/// selected enum stays a number; the generated document schema lists the names of every case and the shifted range.
+#[test]
+fn the_zones_fixtures_decode_by_region_code_and_the_schema_lists_the_cases() {
+    let plain = |name: &str| {
+        let bytes = fs::read(root().join(format!("files/{name}.tcz"))).unwrap();
+        let parsed = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&parsed).unwrap(), bytes, "{name}");
+        export(&parsed, ExportMode::Plain)
+    };
+    let band = |doc: &Value, i: usize| doc["zones"][i]["band"].clone();
+    let d = plain("zones_names");
+    assert_eq!(d["header"]["region_code"], 0);
+    assert_eq!(
+        [band(&d, 0), band(&d, 1), band(&d, 2)],
+        [json!("low"), json!("mid"), json!("top")]
+    );
+    let d = plain("zones_offset");
+    assert_eq!(
+        [band(&d, 0), band(&d, 1), band(&d, 2)],
+        [json!(100), json!(105), json!(300)]
+    );
+    assert_eq!(d["zones"][2]["levels"], json!([350, 351, 352, 355]));
+    let d = plain("zones_names_offset");
+    assert_eq!(
+        [band(&d, 0), band(&d, 1), band(&d, 2)],
+        [json!("alpha"), json!("beta"), json!("gamma")]
+    );
+    // a value outside the selected enum is the number (stored plus the offset)
+    let d = plain("zones_raw");
+    assert_eq!(
+        [band(&d, 0), band(&d, 1), band(&d, 2)],
+        [json!("alpha"), json!(107), json!(355)]
+    );
+    assert_eq!(
+        d["zones"][1]["levels"],
+        json!(["beta", "beta", "gamma", 103])
+    );
+    // an undeclared region code is no case: the file does not parse
+    let bytes = fs::read(root().join("check/zones_undeclared_selector.tcz")).unwrap();
+    let e = KIT.parse(&bytes).unwrap_err();
+    assert!(e.to_string().contains("tc.zn_header.region"), "{e}");
+    // the schema of the layout
+    let schema = KIT
+        .document_schema(Some("toyclone"), "tc_zones", false, Some("main"))
+        .unwrap()
+        .to_string();
+    for name in ["low", "top", "alpha", "gamma"] {
+        assert!(schema.contains(&format!("\"{name}\"")), "{name}");
+    }
+    assert!(
+        schema.contains("\"maximum\":355") && schema.contains("\"minimum\":0"),
+        "{schema}"
+    );
 }

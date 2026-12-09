@@ -28,6 +28,11 @@ pub const CONTAINER: &str = "tc_container";
 pub const BANNER: &str = "tc_banner";
 /// Format key of the linked file (`.tcl`).
 pub const LINKED: &str = "tc_linked";
+/// Format key of the zones file (`.tcz`): a region code that chooses the coding of the values behind it.
+pub const ZONES: &str = "tc_zones";
+const ZONES_MAGIC: &[u8] = b"TCZN";
+/// Offset of the model code in the zones file.
+pub const ZONES_MODEL_AT: usize = 4;
 const LINKED_MAGIC: &[u8] = b"TCLK";
 /// Offset of the model code in the linked file.
 pub const LINKED_MODEL_AT: usize = 4;
@@ -86,6 +91,7 @@ pub fn layout_of(spec: &Spec, format: &str, bytes: &[u8]) -> Option<String> {
         IMAGE => (IMAGE_MAGIC, IMAGE_MODEL_AT),
         BANNER => (BANNER_MAGIC, BANNER_MODEL_AT),
         LINKED => (LINKED_MAGIC, LINKED_MODEL_AT),
+        ZONES => (ZONES_MAGIC, ZONES_MODEL_AT),
         crate::notes_file::NOTES => (b"TCNT".as_slice(), crate::notes_file::NOTES_MODEL_AT),
         _ => (CONTAINER_MAGIC, CONTAINER_MODEL_AT),
     };
@@ -611,5 +617,51 @@ impl CheckRule for TcLinks {
                 )
             })
             .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the zones file
+
+/// The zones file `tc_zones` (`.tcz`): a header with a region code, then three zones whose band and levels are coded
+/// by the region code (`value_select`: names, a plain offset, or names behind an offset).
+pub struct TcZones;
+
+impl TcZones {
+    fn encode(doc: &Value) -> Result<Vec<u8>> {
+        let codec = toyclone_codec();
+        let layout = layout_name(doc)?;
+        let mut buf = vec![0u8; layout_size(codec.spec, ZONES, layout)?];
+        encode_part(&codec, ZONES, layout, "", doc, &mut buf, 0)?;
+        encode_unknown(doc, &mut buf)?;
+        Ok(buf)
+    }
+}
+
+impl Format for TcZones {
+    fn key(&self) -> &'static str {
+        ZONES
+    }
+
+    fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
+        crate::image::document_schema(ctx, self.key(), layout)
+    }
+
+    fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+        detect_in(ZONES, ZONES_MAGIC, ZONES_MODEL_AT, bytes)
+    }
+
+    fn identify_loose(&self, bytes: &[u8]) -> bool {
+        bytes.starts_with(ZONES_MAGIC)
+    }
+
+    fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
+        let codec = toyclone_codec();
+        let mut part = Part::default();
+        decode_part(&codec, ZONES, &d.layout, "", bytes, 0, &mut part)?;
+        Ok(parsed_part(d, bytes, part))
+    }
+
+    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+        Self::encode(doc)
     }
 }

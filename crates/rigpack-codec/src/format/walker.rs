@@ -43,7 +43,9 @@ use base64::Engine as _;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use rigpack_spec::{mask_of, Error, Field, Region, Result, Scale, Spec, UnionDef};
+use rigpack_spec::{
+    mask_of, Error, Field, Region, Result, Scale, SelectCase, Spec, UnionDef, ValueSelect,
+};
 
 use crate::field_type::FieldTypes;
 
@@ -164,16 +166,50 @@ impl<'a> At<'a> {
     }
 }
 
+/// The stored integers of the selectors (`value_select`, schema 0.1.16) that lie in another record than the field they
+/// select for: key of the selector field -> its stored integer. A pack reads them from the file
+/// ([`Codec::read_selectors`]) or from the document ([`Codec::doc_selectors`]) once per file and hands them to the
+/// codec with [`Codec::with_selectors`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selectors(BTreeMap<String, i128>);
+
+impl Selectors {
+    /// The stored integer of the selector field `key`.
+    pub fn get(&self, key: &str) -> Option<i128> {
+        self.0.get(key).copied()
+    }
+
+    /// Set the stored integer of the selector field `key`.
+    pub fn insert(&mut self, key: &str, value: i128) {
+        self.0.insert(key.to_owned(), value);
+    }
+}
+
 /// The spec of a pack together with the field types the pack registers: what every walker function needs.
 #[derive(Debug, Clone, Copy)]
 pub struct Codec<'a> {
     pub spec: &'a Spec,
     pub types: FieldTypes<'a>,
+    /// The selectors of the file in hand that lie in another record than the field they select for (none: a field
+    /// whose selector lies in another record cannot be decoded or encoded).
+    pub selectors: Option<&'a Selectors>,
 }
 
 impl<'a> Codec<'a> {
     pub fn new(spec: &'a Spec, types: FieldTypes<'a>) -> Self {
-        Codec { spec, types }
+        Codec {
+            spec,
+            types,
+            selectors: None,
+        }
+    }
+
+    /// The same codec with the selectors of the file in hand.
+    pub fn with_selectors(self, selectors: &'a Selectors) -> Self {
+        Codec {
+            selectors: Some(selectors),
+            ..self
+        }
     }
 }
 
@@ -346,6 +382,16 @@ pub enum FieldValue {
     Value(Value),
     /// Hex of bytes that cannot be turned into a document value (BCD with a nibble above 9).
     Raw(String),
+}
+
+/// The case of a `value_select` that a selector value picked.
+#[derive(Debug, Clone, Copy)]
+struct Selected<'a> {
+    /// Key of the selector field.
+    key: &'a str,
+    /// Its stored integer.
+    value: i128,
+    case: &'a SelectCase,
 }
 
 /// A field whose bytes cannot be turned into a document value and are kept raw.
@@ -530,7 +576,18 @@ impl Codec<'_> {
     /// A stored number as document value: the enum name if the field has an enum and the table has the value, else
     /// the number times the field's `scale` plus its `bias`.
     fn number_doc(&self, f: &Field, raw: i128, at: At) -> Result<Value> {
-        if let Some(key) = &f.enum_key {
+        self.number_doc_with(f, f.enum_key.as_deref(), raw, at)
+    }
+
+    /// [`Codec::number_doc`] with the enum of a selected case in place of the field's own.
+    fn number_doc_with(
+        &self,
+        f: &Field,
+        enum_key: Option<&str>,
+        raw: i128,
+        at: At,
+    ) -> Result<Value> {
+        if let Some(key) = enum_key {
             if self.spec.enumeration(key).is_none() {
                 return Err(Error::Spec(format!("{}: unknown enum {key}", f.key)));
             }
@@ -541,7 +598,7 @@ impl Codec<'_> {
                 return Ok(Value::String(n.to_owned()));
             }
         }
-        if raw == 0 {
+        if raw == 0 && f.value_select.is_none() {
             if let Some(z) = &f.zero_value {
                 return Ok(Value::String(z.clone()));
             }
@@ -622,8 +679,15 @@ impl Codec<'_> {
         Ok(Value::String(text))
     }
 
-    /// Decode one element of a field from exactly its bytes `b`.
-    fn decode_one(&self, f: &Field, b: &[u8], at: At) -> Result<FieldValue> {
+    /// Decode one element of a field from exactly its bytes `b`, through the case that the selector of the field
+    /// picked (`case`).
+    fn decode_one_sel(
+        &self,
+        f: &Field,
+        b: &[u8],
+        at: At,
+        case: Option<&SelectCase>,
+    ) -> Result<FieldValue> {
         let ty = f.ty.as_str();
         match ty {
             "bcd_le" | "bcd_be" => Ok(match bcd_value(b, ty == "bcd_be") {
@@ -649,6 +713,9 @@ impl Codec<'_> {
                 })?;
                 Ok(FieldValue::Value(if ty == "flag" {
                     Value::Bool(raw != 0)
+                } else if let Some(c) = case {
+                    let shifted = raw + i128::from(c.offset.unwrap_or(0));
+                    self.number_doc_with(f, c.enum_key.as_deref(), shifted, at)?
                 } else {
                     self.number_doc(f, raw, at)?
                 }))
@@ -724,16 +791,21 @@ impl Codec<'_> {
             at.plus(f.offset)
                 .err(format!("{}: record ends before the field", f.key))
         })?;
+        let case = match &f.value_select {
+            Some(vs) => Some(self.selected_case(f, vs, rec, at)?),
+            None => None,
+        };
         match f.count {
             Some(n) if n >= 1 && f.ty != "bitmap" && f.ty != "bytes" => {
                 let each = f.size / n;
                 let live = self.live_count(f, rec, at)?.unwrap_or(n);
                 let mut items = Vec::with_capacity(live);
                 for i in 0..live {
-                    match self.decode_one(
+                    match self.decode_one_sel(
                         f,
                         &bytes[i * each..(i + 1) * each],
                         at.plus(f.offset + i * each),
+                        case,
                     )? {
                         FieldValue::Value(v) => items.push(v),
                         FieldValue::Raw(_) => return Ok(FieldValue::Raw(hex(bytes))),
@@ -741,8 +813,54 @@ impl Codec<'_> {
                 }
                 Ok(FieldValue::Value(Value::Array(items)))
             }
-            _ => self.decode_one(f, bytes, at.plus(f.offset)),
+            _ => self.decode_one_sel(f, bytes, at.plus(f.offset), case),
         }
+    }
+
+    /// The stored integer of the selector of `f`: read from the record bytes `rec` when the selector lies in the same
+    /// record, else taken from the selectors of the file.
+    fn selector_in(&self, f: &Field, vs: &ValueSelect, rec: &[u8], at: At) -> Result<i128> {
+        let sel = self
+            .spec
+            .field(&vs.selector)
+            .ok_or_else(|| Error::Spec(format!("{}: unknown selector {}", f.key, vs.selector)))?;
+        let here = at.plus(f.offset);
+        if sel.record == f.record {
+            return rec
+                .get(sel.offset..)
+                .map(|b| stored_int(sel, b))
+                .transpose()?
+                .flatten()
+                .ok_or_else(|| {
+                    here.err(format!(
+                        "{}: record ends before the selector {}",
+                        f.key, sel.key
+                    ))
+                });
+        }
+        self.selectors.and_then(|s| s.get(&sel.key)).ok_or_else(|| {
+            here.err(format!(
+                "{}: the selector {} lies in another record and the file's selectors are not known",
+                f.key, sel.key
+            ))
+        })
+    }
+
+    /// The case that the selector of the field `f` (stored integer from `rec` or the file's selectors) picks.
+    fn selected_case<'s>(
+        &self,
+        f: &Field,
+        vs: &'s ValueSelect,
+        rec: &[u8],
+        at: At,
+    ) -> Result<&'s SelectCase> {
+        let value = self.selector_in(f, vs, rec, at)?;
+        vs.case(value).ok_or_else(|| {
+            at.plus(f.offset).err(format!(
+                "{}: the selector {} holds {value}, which no case of its value_select names",
+                f.key, vs.selector
+            ))
+        })
     }
 
     /// The residual mask of the record `record` for `size` bytes: the static mask, cut or extended with 0xFF (bytes
@@ -1224,11 +1342,16 @@ fn apply_mask(label: &str, mask: &[u8], buf: &mut [u8], unknown: Option<&str>) -
     Ok(())
 }
 
-impl Codec<'_> {
+impl<'a> Codec<'a> {
     /// The stored integer of a document value (enum name, flag, scale, bias): the inverse of the number rule of the
     /// decoder.
     pub fn to_raw(&self, f: &Field, v: &Value) -> Result<i128> {
-        if let (Some(e), Value::String(name)) = (f.enum_key.as_deref(), v) {
+        self.raw_with_enum(f, f.enum_key.as_deref(), v)
+    }
+
+    /// [`Codec::to_raw`] with the enum of a selected case in place of the field's own.
+    fn raw_with_enum(&self, f: &Field, enum_key: Option<&str>, v: &Value) -> Result<i128> {
+        if let (Some(e), Value::String(name)) = (enum_key, v) {
             return self
                 .spec
                 .enum_code(e, name)
@@ -1333,6 +1456,7 @@ impl Codec<'_> {
         buf: &mut [u8],
         off: usize,
         size: usize,
+        sel: Option<Selected>,
     ) -> Result<()> {
         let put = |buf: &mut [u8], bytes: &[u8]| -> Result<()> {
             buf.get_mut(off..off + bytes.len())
@@ -1363,6 +1487,19 @@ impl Codec<'_> {
                 "{}: a {ty} field is encoded by encode_fields",
                 f.key
             ))),
+            _ if sel.is_some() && (ty == "bits" || int_shape(ty).is_some()) => {
+                let sel = sel.expect("checked");
+                let raw = self.selected_raw(f, v, sel)?;
+                put_stored_at(f, buf, off, raw).map_err(|e| match e {
+                    Error::Document(m) => Error::Document(format!(
+                        "{m} (selector {} is {}, offset {})",
+                        sel.key,
+                        sel.value,
+                        sel.case.offset.unwrap_or(0)
+                    )),
+                    e => e,
+                })
+            }
             _ if ty == "flag" || ty == "bits" || int_shape(ty).is_some() => self
                 .to_raw(f, v)
                 .and_then(|raw| put_stored_at(f, buf, off, raw))
@@ -1384,7 +1521,21 @@ impl Codec<'_> {
     /// Encode the value `v` of field `f` into the record that starts at `base` of `buf`: the inverse of
     /// [`Codec::decode_field`] (a counted field takes a list of exactly `count` elements).
     pub fn encode_field(&self, f: &Field, v: &Value, buf: &mut [u8], base: usize) -> Result<()> {
-        let r = self.encode_field_inner(f, v, buf, base);
+        self.encode_field_sel(f, v, buf, base, None)
+    }
+
+    /// [`Codec::encode_field`] for a field that may have a `value_select`: `selector` is the stored integer of its
+    /// selector as the build writes it from the document; without it the stored bytes of the selector in `buf` (the
+    /// same record) or the file's selectors (another record) say.
+    fn encode_field_sel(
+        &self,
+        f: &Field,
+        v: &Value,
+        buf: &mut [u8],
+        base: usize,
+        selector: Option<i128>,
+    ) -> Result<()> {
+        let r = self.encode_field_inner(f, v, buf, base, selector);
         if f.secret && r.is_err() {
             // a secret never appears in an error (SPEC R20)
             return Err(Error::Document(format!(
@@ -1395,8 +1546,19 @@ impl Codec<'_> {
         r
     }
 
-    fn encode_field_inner(&self, f: &Field, v: &Value, buf: &mut [u8], base: usize) -> Result<()> {
+    fn encode_field_inner(
+        &self,
+        f: &Field,
+        v: &Value,
+        buf: &mut [u8],
+        base: usize,
+        selector: Option<i128>,
+    ) -> Result<()> {
         let off = base + f.offset;
+        let sel = match &f.value_select {
+            Some(vs) => Some(self.selected(f, vs, buf, base, selector)?),
+            None => None,
+        };
         match f.count {
             Some(n) if n >= 1 && f.ty != "bitmap" && f.ty != "bytes" => {
                 let live = f.count_from.is_some();
@@ -1412,11 +1574,11 @@ impl Codec<'_> {
                     })?;
                 let each = f.size / n;
                 for (i, x) in list.iter().enumerate() {
-                    self.encode_one(f, x, buf, off + i * each, each)?;
+                    self.encode_one(f, x, buf, off + i * each, each, sel)?;
                 }
                 self.write_live_count(f, list.len(), buf, base)
             }
-            _ => self.encode_one(f, v, buf, off, f.size),
+            _ => self.encode_one(f, v, buf, off, f.size, sel),
         }
     }
 
@@ -1465,6 +1627,282 @@ impl Codec<'_> {
             tail.copy_from_slice(&b);
         }
         Ok(())
+    }
+
+    /// The records that the regions of `format` in `layout` place, and the records those hold as elements or union
+    /// cases.
+    fn placed_records(&self, format: &'a str, layout: &'a str) -> Vec<&'a str> {
+        let mut out: Vec<&str> = Vec::new();
+        let mut todo: Vec<&str> = self
+            .spec
+            .regions_of(format, layout)
+            .filter_map(|r| r.record.as_deref())
+            .collect();
+        while let Some(rec) = todo.pop() {
+            if out.contains(&rec) {
+                continue;
+            }
+            out.push(rec);
+            for f in self.spec.record_fields(rec) {
+                todo.extend(f.element.as_deref());
+                todo.extend(
+                    f.union
+                        .iter()
+                        .flat_map(|u| u.cases.iter().map(|c| c.record.as_str())),
+                );
+            }
+        }
+        out
+    }
+
+    /// The selector fields (`value_select`, schema 0.1.16) that lie in another record than the field they select
+    /// for, for the fields of the records of `format` in `layout`, chains of selectors included.
+    pub fn cross_selectors(&self, format: &'a str, layout: &'a str) -> Vec<&'a Field> {
+        let mut out: Vec<&Field> = Vec::new();
+        let mut todo: Vec<&Field> = self
+            .placed_records(format, layout)
+            .into_iter()
+            .flat_map(|r| self.spec.record_fields(r))
+            .collect();
+        while let Some(f) = todo.pop() {
+            let Some(sel) = f
+                .value_select
+                .as_ref()
+                .and_then(|vs| self.spec.field(&vs.selector))
+            else {
+                continue;
+            };
+            if sel.record != f.record && !out.iter().any(|o| o.key == sel.key) {
+                out.push(sel);
+                todo.push(sel);
+            }
+        }
+        out
+    }
+
+    /// The one region of `format` in `layout` that places the record `record` without a count.
+    fn selector_region(
+        &self,
+        format: &'a str,
+        layout: &'a str,
+        record: &str,
+    ) -> Result<&'a Region> {
+        self.spec
+            .regions_of(format, layout)
+            .find(|r| r.record.as_deref() == Some(record) && r.count.is_none())
+            .ok_or_else(|| {
+                Error::Spec(format!(
+                    "no region of {format} in layout {layout} places the record {record} once"
+                ))
+            })
+    }
+
+    /// The selectors that the fields of the records of `format` in `layout` need from other records, read from the
+    /// part of a file at `base` of `bytes` (the stored integers). Hand them to the codec with
+    /// [`Codec::with_selectors`] before decoding.
+    pub fn read_selectors(
+        &self,
+        format: &str,
+        layout: &str,
+        bytes: &[u8],
+        base: usize,
+    ) -> Result<Selectors> {
+        let mut out = Selectors::default();
+        for s in self.cross_selectors(format, layout) {
+            let r = self.selector_region(format, layout, &s.record)?;
+            let at = base + r.offset;
+            let value = bytes
+                .get(at..)
+                .map(|b| stored_int(s, b.get(s.offset..).unwrap_or_default()))
+                .transpose()?
+                .flatten()
+                .ok_or_else(|| {
+                    Error::parse(
+                        at + s.offset,
+                        &r.key,
+                        format!("{}: the data ends before the selector", s.key),
+                    )
+                })?;
+            out.insert(&s.key, value);
+        }
+        Ok(out)
+    }
+
+    /// The selectors that the fields of the records of `format` in `layout` need from other records, as a build
+    /// writes them from the document: `entry_of` gives the document entry of the record that a region places.
+    pub fn doc_selectors<'d>(
+        &self,
+        format: &str,
+        layout: &str,
+        entry_of: &dyn Fn(&Region) -> Option<&'d Value>,
+    ) -> Result<Selectors> {
+        let mut out = Selectors::default();
+        for s in self.cross_selectors(format, layout) {
+            let v = self.doc_selector(s, format, layout, entry_of, 0)?;
+            out.insert(&s.key, v);
+        }
+        Ok(out)
+    }
+
+    fn doc_selector<'d>(
+        &self,
+        s: &Field,
+        format: &str,
+        layout: &str,
+        entry_of: &dyn Fn(&Region) -> Option<&'d Value>,
+        depth: usize,
+    ) -> Result<i128> {
+        let r = self.selector_region(format, layout, &s.record)?;
+        let entry = entry_of(r).ok_or_else(|| {
+            Error::Document(format!(
+                "the document has no entry for the region {}",
+                r.key
+            ))
+        })?;
+        let cross = |t: &Field| -> Result<i128> {
+            if depth > 16 {
+                return Err(Error::Spec(format!("{}: the selectors do not end", s.key)));
+            }
+            self.doc_selector(t, format, layout, entry_of, depth + 1)
+        };
+        self.doc_stored(s, entry, &cross, 0)
+    }
+
+    /// The case that the selector value of `f` picks, with the value; `selector` is the value that the build writes,
+    /// else it is read from `buf` (the record at `base`) or from the file's selectors.
+    fn selected<'s>(
+        &self,
+        f: &Field,
+        vs: &'s ValueSelect,
+        buf: &[u8],
+        base: usize,
+        selector: Option<i128>,
+    ) -> Result<Selected<'s>> {
+        let sel = self
+            .spec
+            .field(&vs.selector)
+            .ok_or_else(|| Error::Spec(format!("{}: unknown selector {}", f.key, vs.selector)))?;
+        let value = match selector {
+            Some(v) => v,
+            None if sel.record == f.record => buf
+                .get(base + sel.offset..)
+                .map(|b| stored_int(sel, b))
+                .transpose()?
+                .flatten()
+                .ok_or_else(|| short(sel, base + sel.offset))?,
+            None => self
+                .selectors
+                .and_then(|s| s.get(&sel.key))
+                .ok_or_else(|| {
+                    Error::Document(format!(
+                        "{}: the selector {} lies in another record and the file's selectors are not known",
+                        f.key, sel.key
+                    ))
+                })?,
+        };
+        let case = vs.case(value).ok_or_else(|| {
+            Error::Document(format!(
+                "{}: the selector {} is {value}, which no case of its value_select names",
+                f.key, sel.key
+            ))
+        })?;
+        Ok(Selected {
+            key: &vs.selector,
+            value,
+            case,
+        })
+    }
+
+    /// The stored integer of the document value `v` of `f` in the case `sel` picked: the case's enum turns a name into
+    /// its code, a number is taken as is, then the case's offset is subtracted.
+    fn selected_raw(&self, f: &Field, v: &Value, sel: Selected) -> Result<i128> {
+        let at =
+            |m: String| Error::Document(format!("{m} (selector {} is {})", sel.key, sel.value));
+        if sel.case.enum_key.is_none() && v.is_string() {
+            return Err(at(format!(
+                "{}: {v} is a name, the case of the selector value has no enum",
+                f.key
+            )));
+        }
+        let code = self
+            .raw_with_enum(f, sel.case.enum_key.as_deref(), v)
+            .map_err(|e| match e {
+                Error::Document(m) => at(m),
+                e => e,
+            })?;
+        Ok(code - i128::from(sel.case.offset.unwrap_or(0)))
+    }
+
+    /// The stored integer that a build writes for the selector field `s` from its document value in `entry`, chains
+    /// of selectors included. `cross` gives the stored integer of a selector in another record.
+    fn doc_stored(
+        &self,
+        s: &Field,
+        entry: &Value,
+        cross: &dyn Fn(&Field) -> Result<i128>,
+        depth: usize,
+    ) -> Result<i128> {
+        let key = s.doc_key.as_deref().ok_or_else(|| {
+            Error::Document(format!("{}: the selector has no document key", s.key))
+        })?;
+        let v = get_path(entry, key)
+            .ok_or_else(|| Error::Document(format!("the document has no key {key}")))?;
+        let Some(vs) = &s.value_select else {
+            return self.to_raw(s, v);
+        };
+        if depth > 16 {
+            return Err(Error::Spec(format!("{}: the selectors do not end", s.key)));
+        }
+        let t = self
+            .spec
+            .field(&vs.selector)
+            .ok_or_else(|| Error::Spec(format!("{}: unknown selector {}", s.key, vs.selector)))?;
+        let value = if t.record == s.record {
+            self.doc_stored(t, entry, cross, depth + 1)?
+        } else {
+            cross(t)?
+        };
+        let case = vs.case(value).ok_or_else(|| {
+            Error::Document(format!(
+                "{}: the selector {} is {value}, which no case of its value_select names",
+                s.key, t.key
+            ))
+        })?;
+        self.selected_raw(
+            s,
+            v,
+            Selected {
+                key: &vs.selector,
+                value,
+                case,
+            },
+        )
+    }
+
+    /// The stored integer of the selector of `f` as the build writes it from `doc` (the document of the record):
+    /// `None` when the document does not hold the selector (the stored bytes say then).
+    fn selector_from_doc(&self, f: &Field, vs: &ValueSelect, doc: &Value) -> Result<Option<i128>> {
+        let Some(sel) = self.spec.field(&vs.selector) else {
+            return Ok(None);
+        };
+        let held = sel.record == f.record
+            && sel.doc_part.is_none()
+            && sel
+                .doc_key
+                .as_deref()
+                .is_some_and(|k| get_path(doc, k).is_some());
+        if !held {
+            return Ok(None);
+        }
+        let cross = |t: &Field| -> Result<i128> {
+            self.selectors.and_then(|s| s.get(&t.key)).ok_or_else(|| {
+                Error::Document(format!(
+                    "{}: the selector {} lies in another record and the file's selectors are not known",
+                    f.key, t.key
+                ))
+            })
+        };
+        self.doc_stored(sel, doc, &cross, 0).map(Some)
     }
 
     fn encode_union(
@@ -1615,7 +2053,11 @@ impl Codec<'_> {
                 match get_path(doc, k) {
                     None => missing_key(f, k, opts)?,
                     Some(v) => {
-                        self.encode_field(f, v, buf, base)?;
+                        let selector = match &f.value_select {
+                            Some(vs) => self.selector_from_doc(f, vs, doc)?,
+                            None => None,
+                        };
+                        self.encode_field_sel(f, v, buf, base, selector)?;
                         if let (Some(_), Some(a)) = (&f.count_from, v.as_array()) {
                             self.encode_tail(f, doc, k, a.len(), buf, base)?;
                         }
@@ -1967,3 +2409,7 @@ mod tests;
 #[cfg(test)]
 #[path = "walker_ext_tests.rs"]
 mod ext_tests;
+
+#[cfg(test)]
+#[path = "select_tests.rs"]
+mod select_tests;

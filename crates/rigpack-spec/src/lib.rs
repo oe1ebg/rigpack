@@ -23,8 +23,8 @@ pub use spec::{
     mask_of, CheckCode, CheckRule, ChecksumDef, ConversionFilter, ConversionMap, ConversionParam,
     ConversionRefuse, ConversionRule, ConversionSource, CopyTransform, Enum, EnumValue, Field,
     FormatDef, InUse, Layout, Links, ModelInfo, ModelStatus, Record, RecordOrder, Region, Ring,
-    Scale, Spec, TextCopy, UndecodedRange, UnionCase, UnionDef, VersionInfo, Volatile,
-    VolatileRange,
+    Scale, SelectCase, Spec, TextCopy, UndecodedRange, UnionCase, UnionDef, ValueSelect,
+    VersionInfo, Volatile, VolatileRange,
 };
 
 pub use attributes::AttributeDef;
