@@ -163,3 +163,221 @@ fn the_event_loader_reports_a_malformed_section() {
     let e = load(|v| v["events"] = json!("x")).unwrap_err();
     assert!(e.contains("events"), "{e}");
 }
+
+// ------------------------------------------------------------------------------------ event body (schema 0.3.32)
+
+mod body {
+    use rigpack_pack_toyclone::toyclone_spec;
+    use rigpack_spec::{Field, Record};
+    use serde_json::{json, Value};
+
+    use crate::events::{resolve_body, BodyBitOrder, EventBody};
+    use crate::testkit::demo_json;
+    use crate::Protocol;
+
+    fn doc(order: &str) -> Value {
+        let mut v = demo_json();
+        v["schema_version"] = json!("0.3.32");
+        v["events"] = json!([
+            {"id": "plain", "framing": "line", "offset": 0, "bytes": "21", "doc": "A made-up line."},
+            {"id": "state", "framing": "line", "offset": 1, "bytes": "4e54", "doc": "A made-up state.",
+             "body": {"record": "tc.channel_a", "offset": 3, "bit_order": order}}
+        ]);
+        v
+    }
+
+    fn refused(edit: impl FnOnce(&mut Value), needle: &str) {
+        let mut v = doc("lsb0");
+        edit(&mut v);
+        let e = Protocol::from_value_in(&v, toyclone_spec())
+            .err()
+            .map(|e| e.to_string())
+            .or_else(|| Protocol::from_value(&v).err().map(|e| e.to_string()))
+            .expect("refused");
+        assert!(e.contains("state"), "names the event: {e}");
+        assert!(e.contains(needle), "{needle:?} in {e}");
+    }
+
+    #[test]
+    fn a_body_loads_and_reads_back_as_declared() {
+        let p = Protocol::from_value(&doc("msb0")).unwrap();
+        let b = p.events()[1].body.as_ref().unwrap();
+        assert_eq!(
+            (b.record.as_str(), b.offset, b.bit_order),
+            ("tc.channel_a", 3, BodyBitOrder::Msb0)
+        );
+        assert!(p.events()[0].body.is_none());
+    }
+
+    #[test]
+    fn a_body_in_a_document_below_0_3_32_is_refused_naming_the_event_and_the_version() {
+        let mut v = doc("lsb0");
+        v["schema_version"] = json!("0.3.31");
+        let e = Protocol::from_value(&v).unwrap_err().to_string();
+        assert!(e.contains("state") && e.contains("0.3.32"), "{e}");
+        // without a body the same document loads
+        v["events"][1].as_object_mut().unwrap().remove("body");
+        assert!(Protocol::from_value(&v).is_ok());
+    }
+
+    #[test]
+    fn a_malformed_body_does_not_follow_the_schema() {
+        for edit in [
+            |v: &mut Value| {
+                v["events"][1]["body"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("offset");
+            },
+            |v: &mut Value| v["events"][1]["body"]["offset"] = json!(-1),
+            |v: &mut Value| v["events"][1]["body"]["bit_order"] = json!("big"),
+            |v: &mut Value| v["events"][1]["body"]["extra"] = json!(1),
+        ] {
+            let mut v = doc("lsb0");
+            edit(&mut v);
+            assert!(Protocol::from_value(&v).is_err());
+        }
+    }
+
+    #[test]
+    fn the_body_resolves_against_the_pack_spec_and_numbers_the_bits_in_both_orders() {
+        let lsb = Protocol::from_value_in(&doc("lsb0"), toyclone_spec()).unwrap();
+        let msb = Protocol::from_value_in(&doc("msb0"), toyclone_spec()).unwrap();
+        let fields = |p: &Protocol| p.events()[1].body.clone().unwrap().fields;
+        let (l, m) = (fields(&lsb), fields(&msb));
+        assert_eq!(l.len(), 5);
+        let keys: Vec<&str> = l.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "tc.channel_a.mode",
+                "tc.channel_a.high_power",
+                "tc.channel_a.scramble",
+                "tc.channel_a.busy_lock",
+                "tc.channel_a.tone_mode"
+            ]
+        );
+        // offset 6 holds every mask: the mask 0x07 is bits 48..50 lsb0 and 53..55 msb0
+        assert_eq!(l[0].bits, [48, 49, 50]);
+        assert_eq!(m[0].bits, [53, 54, 55]);
+        assert_eq!((l[1].ty.as_str(), l[1].bits.clone()), ("flag", vec![51]));
+        assert_eq!(m[1].bits, [52]);
+        assert_eq!(l[4].bits, [54, 55]);
+        assert_eq!(m[4].bits, [48, 49]);
+        // a protocol without bodies exposes none
+        let plain = Protocol::from_value_in(&demo_json(), toyclone_spec()).unwrap();
+        assert!(plain.events().is_empty());
+    }
+
+    fn record(variable: bool) -> Record {
+        serde_json::from_value(
+            json!({"key": "demo.rec", "name": "n", "size": 32, "variable": variable}),
+        )
+        .unwrap()
+    }
+
+    fn field(key: &str, ty: &str, offset: usize, mask: Option<&str>) -> Field {
+        serde_json::from_value(
+            json!({"key": key, "record": "demo.rec", "offset": offset, "size": 1,
+            "mask": mask, "type": ty, "kind": "decoded"}),
+        )
+        .unwrap()
+    }
+
+    fn body(order: BodyBitOrder) -> EventBody {
+        EventBody {
+            record: "demo.rec".to_string(),
+            offset: 0,
+            bit_order: order,
+            fields: Vec::new(),
+        }
+    }
+
+    fn resolved(
+        order: BodyBitOrder,
+        rec: Option<&Record>,
+        fields: &[Field],
+    ) -> crate::Result<Vec<crate::BodyField>> {
+        let refs: Vec<&Field> = fields.iter().collect();
+        resolve_body("ev", &body(order), rec, &refs)
+    }
+
+    #[test]
+    fn the_status_bit_numbers_follow_the_declared_order() {
+        let fields = [
+            field("demo.rec.on", "flag", 20, Some("0x02")),
+            field("demo.rec.mode", "bits", 0, Some("0x0c")),
+            field("demo.rec.name", "ascii", 4, None),
+        ];
+        let rec = record(false);
+        let l = resolved(BodyBitOrder::Lsb0, Some(&rec), &fields).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].bits, [161]);
+        assert_eq!(l[1].bits, [2, 3]);
+        let m = resolved(BodyBitOrder::Msb0, Some(&rec), &fields).unwrap();
+        assert_eq!(m[0].bits, [166]);
+        assert_eq!(m[1].bits, [4, 5]);
+    }
+
+    fn refusal(rec: Option<&Record>, fields: &[Field], needle: &str) {
+        let e = resolved(BodyBitOrder::Lsb0, rec, fields)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("ev") && e.contains(needle), "{needle:?} in {e}");
+    }
+
+    #[test]
+    fn every_refusal_of_the_body_names_the_event_and_the_reason() {
+        let fixed = record(false);
+        let ok = field("demo.rec.on", "flag", 0, Some("0x01"));
+        refusal(None, &[], "not a record of the pack");
+        refusal(
+            Some(&record(true)),
+            std::slice::from_ref(&ok),
+            "variable record",
+        );
+        refusal(
+            Some(&fixed),
+            &[field("demo.rec.n", "ascii", 0, None)],
+            "no bits or flag field",
+        );
+        refusal(
+            Some(&fixed),
+            &[ok, field("demo.rec.two", "flag", 1, Some("0x03"))],
+            "demo.rec.two",
+        );
+        refusal(
+            Some(&fixed),
+            &[field("demo.rec.nomask", "bits", 1, None)],
+            "demo.rec.nomask",
+        );
+        refusal(
+            Some(&fixed),
+            &[field("demo.rec.zero", "bits", 1, Some("0x00"))],
+            "demo.rec.zero",
+        );
+        // a bits field may have several mask bits
+        assert!(resolved(
+            BodyBitOrder::Lsb0,
+            Some(&fixed),
+            &[field("demo.rec.many", "bits", 1, Some("0x03"))]
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn the_spec_loader_refuses_an_unknown_record_naming_the_event() {
+        refused(
+            |v| v["events"][1]["body"]["record"] = json!("tc.nope"),
+            "not a record of the pack",
+        );
+    }
+
+    #[test]
+    fn the_spec_loader_refuses_a_record_without_a_bits_or_flag_field_naming_the_event() {
+        refused(
+            |v| v["events"][1]["body"]["record"] = json!("tc.bitmaps"),
+            "no bits or flag field",
+        );
+    }
+}
