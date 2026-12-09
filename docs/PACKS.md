@@ -1809,3 +1809,39 @@ A pack implements `DriverPack::operator_slots(identity)` (`protocol().operator_v
 with the step `write_stamp`, which sends the stamp frame admitted by the rule `wr_stamp`. Its fake radio records the unit
 number it received (`FakeRadio::stamp`). The scenarios are `conformance/toypacket/driver/operator_value_write`,
 `operator_value_missing` and `operator_value_out_of_range`.
+
+### Secret slot and unlock declaration (schema 0.3.31, capability P57, ADR 0040 WP-A1)
+
+Two optional, additive declarations. A document below 0.3.31 that uses either is refused, and the message names the
+section or the slot and `0.3.31`. Every existing dictionary validates unchanged. This is a declaration and its loader
+checks only: gate admission of the unlock frames, the driver steps, the redaction of the secret and the shell option come
+in later packages. The kit holds no secret value.
+
+- **An operator value of the type `secret`** has `key`, `models`, optional `firmware`, `step`, `layout`, `field`, `type`
+  `"secret"`, `min` and `max` (the inclusive length of the secret in encoded bytes, `min` at least 1), `required`, a
+  required `encoding` (`ascii` or `utf-8`), an optional `pad` (0 to 255, the byte that fills the rest of the field),
+  `doc`, `evidence` and `source`. It has no `rule` and no `default`, because a default stored in a pack would be a stored
+  secret. A `uint` slot keeps its shape: `rule` is required, `encoding` and `pad` are not allowed.
+- **`unlock`** is an optional top-level list. An entry has `key`, `models`, optional `firmware`, `paths` (`read`,
+  `write` or both), `secret` (the key of a secret slot), `unlock` (`step` and `layout` that carry the secret), an
+  optional `relock` (`step` and `layout` of the leave step that locks the radio again), `doc`, `evidence` and `source`.
+
+The loader refuses, naming the slot key or the entry key and the reason:
+
+- a secret slot whose key is listed twice among all operator values, whose `step` is not a step, whose `layout` is not
+  a binary frame layout, whose `field` is not a field of the layout or of its payload layouts, with `min` above `max`,
+  with `max` above the field's width in bytes, with a checksum along the chain that cannot be recomputed (only `sum8`
+  can), or that no unlock entry names, or that two entries name;
+- an unlock entry whose key is listed twice, whose `secret` is not a declared secret slot (a `uint` slot is refused),
+  whose unlock or relock step is not a step or whose layout is not a frame layout, whose relock step is the unlock
+  step, whose `unlock` step and layout differ from the slot's, whose model is not a model of the slot, whose firmware is
+  outside the slot's firmware list (an entry without firmware under a slot with a list is refused too), or that
+  shares a model and a path with another entry whose firmware scope overlaps;
+- a `read_allowlist` or `write_set` entry whose match layout is an unlock or relock layout of any entry, naming the rule
+  id and the entry key. A `deny` entry on such a layout is allowed. The gate is unchanged: with no rule that admits
+  them, it refuses an unlock or relock frame by default.
+
+Secret slots are not part of the `uint` slots that write and restore fill: a secret key given as an ordinary operator
+value is refused as unknown, and the refusal never repeats the value. `Protocol::unlock()` lists the entries and gives
+the entry for an identity and a path, without any secret value. The field of a secret slot is a plain field of 1, 2 or 4
+bytes (a field with a bit range is refused for an operator value).

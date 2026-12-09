@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.30' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.31' in x
                for x in problems_of(tree))
 
 
@@ -909,16 +909,16 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_0_3_30_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_0_3_31_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.3.30'
+    assert schema['x-schema-version'] == '0.3.31'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '0.3.30'
+    assert row['version'] == '0.3.31'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30'])
+@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30', '0.3.31'])
 def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
@@ -927,7 +927,7 @@ def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
 @pytest.mark.parametrize('declared', ['0.2.0', '0.4.0', '0.5.0'])
 def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 0.3.30' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 0.3.31' % declared in x
                for x in problems_of(tree))
 
 
@@ -1029,3 +1029,68 @@ def test_the_value_select_declaration_follows_the_fields_schema(tmp_path):
         edited = make_tree(tmp_path / ('t%d' % n))
         edit_dictionary(edited, 'fields.json', edit)
         assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), n
+
+
+# ------------------------------------------------------------------ the secret slot and the unlock list (0.3.31)
+
+def _def_errors(definition, document):
+    from jsonschema import Draft202012Validator
+    schemas = {p.name: load(p) for p in (ROOT / 'spec' / 'schema').glob('*.schema.json')}
+    registry = sc.make_registry(schemas)
+    ref = {'$ref': schemas['protocol.schema.json']['$id'] + '#/$defs/' + definition}
+    return list(Draft202012Validator(ref, registry=registry).iter_errors(document))
+
+
+SECRET_SLOT = {'key': 'k', 'models': ['M1'], 'step': 's', 'layout': 'l', 'field': 'f', 'type': 'secret',
+               'min': 1, 'max': 4, 'required': True, 'encoding': 'ascii', 'pad': 0, 'evidence': '?',
+               'source': ['capture']}
+UINT_SLOT = {'key': 'k', 'models': ['M1'], 'step': 's', 'rule': 'r', 'layout': 'l', 'field': 'f', 'type': 'uint',
+             'min': 1, 'max': 4, 'required': True, 'evidence': '?', 'source': ['capture']}
+UNLOCK_ENTRY = {'key': 'u', 'models': ['M1'], 'paths': ['read', 'write'], 'secret': 'k',
+                'unlock': {'step': 's', 'layout': 'l'}, 'relock': {'step': 't', 'layout': 'm'},
+                'evidence': '?', 'source': ['capture']}
+
+
+def _without(d, *keys):
+    return {k: v for k, v in d.items() if k not in keys}
+
+
+def test_a_secret_slot_and_a_uint_slot_validate():
+    assert _def_errors('operator_value', SECRET_SLOT) == []
+    assert _def_errors('operator_value', _without(SECRET_SLOT, 'pad')) == []
+    assert _def_errors('operator_value', UINT_SLOT) == []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.update(rule='r'), lambda d: d.update(default=1), lambda d: d.pop('encoding'),
+    lambda d: d.update(encoding='latin-1'), lambda d: d.update(min=0), lambda d: d.update(pad=256),
+])
+def test_a_secret_slot_with_a_wrong_shape_does_not_validate(change):
+    slot = copy.deepcopy(SECRET_SLOT)
+    change(slot)
+    assert _def_errors('operator_value', slot) != []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.pop('rule'), lambda d: d.update(encoding='ascii'), lambda d: d.update(pad=0),
+])
+def test_a_uint_slot_with_a_wrong_shape_does_not_validate(change):
+    slot = copy.deepcopy(UINT_SLOT)
+    change(slot)
+    assert _def_errors('operator_value', slot) != []
+
+
+def test_an_unlock_entry_validates_with_and_without_relock():
+    assert _def_errors('unlock_entry', UNLOCK_ENTRY) == []
+    assert _def_errors('unlock_entry', _without(UNLOCK_ENTRY, 'relock')) == []
+    assert _def_errors('unlock', [UNLOCK_ENTRY]) == []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.update(paths=[]), lambda d: d.update(paths=['erase']), lambda d: d.update(paths=['read', 'read']),
+    lambda d: d.pop('secret'), lambda d: d.pop('unlock'), lambda d: d.update(extra=1),
+])
+def test_an_unlock_entry_with_a_wrong_shape_does_not_validate(change):
+    entry = copy.deepcopy(UNLOCK_ENTRY)
+    change(entry)
+    assert _def_errors('unlock_entry', entry) != []
