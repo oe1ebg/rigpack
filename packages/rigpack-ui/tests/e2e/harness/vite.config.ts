@@ -6,7 +6,7 @@ import { defineConfig } from 'vite';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // The Vite server of the end-to-end test: it serves the harness page from source (no app build). rigpack-js is the workspace
-// package (built by `pnpm -r build`), so the server may read the repository root. The port is fixed (playwright.config.ts).
+// package (built by `pnpm -r build`), so the server may read the repository root. The port comes from --port (playwright.config.ts).
 export default defineConfig({
   root: here,
   plugins: [svelte()],
@@ -15,7 +15,6 @@ export default defineConfig({
   build: { target: 'esnext' },
   server: {
     host: '127.0.0.1',
-    port: 5199,
     strictPort: true,
     fs: { allow: [path.resolve(here, '../../../../..')] },
   },
