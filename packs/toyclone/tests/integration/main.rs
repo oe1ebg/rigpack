@@ -682,6 +682,18 @@ mod fake_radio {
                 .rewrite_at_commit(1698, 2),
             "readback_outside_mask" => basic.flip_at_commit(120, 0x10),
             "readback_outside_range" => basic.flip_at_commit(1704, 0x01),
+            // schema 0.3.29: the made-up TC1D answers the diagnostics request of its verification read; at commit it
+            // changes a masked bit of the channel record 1 (normal pass) and rewrites the tail of the channel record 2
+            "verify_accepted" => basic
+                .with_model("TC1D")
+                .answering_diagnostics()
+                .flip_at_commit(120, 0x05)
+                .rewrite_at_commit(144, 2),
+            // the same, but the changed masked bit is in the channel record 40 (verification pass)
+            "verify_mismatch" => basic
+                .with_model("TC1D")
+                .answering_diagnostics()
+                .flip_at_commit(744, 0x05),
             // the made-up TC1E: its declared drift check finds byte 66 changed across the command
             "drift_refused" => basic.with_model("TC1E").drift_on_diagnostics(66, 0x01),
             // P44: the radio holds the build number 1337 and its own owned parts; the user's image is the file
@@ -803,7 +815,7 @@ mod fake_radio {
                 all.entry(s.to_string()).or_default().push(f.to_string());
             }
         }
-        assert_eq!(all.len(), 33);
+        assert_eq!(all.len(), 35);
         for (scenario, mut files) in all {
             files.sort();
             let mut radio = radio(&scenario);

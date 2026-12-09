@@ -170,3 +170,97 @@ impl Flow for Drift {
 pub fn drift(ranges: &[Span]) -> Result<Box<dyn Machine>, ProtoError> {
     Drift::new(ranges).map(|m| Box::new(m) as _)
 }
+
+/// The verification-read machine of a `TC1D` (schema 0.3.29): it sends the diagnostics request (the read-only opt-in
+/// `tc_diagnostics`, the entry `rd_diagnostics`) in the place of the ident request, then reads the blocks that hold a
+/// declared range, with `rd_block` frames only. It ends with the bytes of the declared ranges, in range order
+/// ([`gather`] order).
+pub struct Verify {
+    core: Core,
+    ident: Resolved,
+    read: Resolved,
+    blocks: Vec<Block>,
+    ranges: Vec<Span>,
+    image: Vec<u8>,
+    next: Option<usize>,
+}
+
+impl Verify {
+    /// The verification machine over the ranges of the made-up verification read of `TC1D`.
+    pub fn new(ranges: &[Span]) -> Result<Verify, ProtoError> {
+        let plan = protocol().block_plan()?;
+        let blocks = plan
+            .read
+            .iter()
+            .copied()
+            .filter(|b| {
+                let (a, n) = (b.address as usize, b.length);
+                ranges
+                    .iter()
+                    .any(|s| s.offset < a + n && a < s.offset + s.size)
+            })
+            .collect();
+        Ok(Verify {
+            core: Core::new(protocol().clone()),
+            ident: protocol().resolve("ident")?,
+            read: protocol().resolve("read_block")?,
+            blocks,
+            ranges: ranges.to_vec(),
+            image: vec![0; plan.image_size],
+            next: None,
+        })
+    }
+
+    fn request(&mut self, i: usize, now: Millis, out: &mut Vec<Action>) {
+        let b = self.blocks[i];
+        let f = DiagHooks.read_request(&b);
+        self.core
+            .send(out, now, &self.read, f, (Some(b.address), None));
+    }
+}
+
+impl Flow for Verify {
+    fn core(&mut self) -> &mut Core {
+        &mut self.core
+    }
+
+    fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
+        self.core.configure(out);
+        let f = DiagHooks.ident_request();
+        self.core.send(out, now, &self.ident, f, (None, None));
+    }
+
+    fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
+        let Some(i) = self.next else {
+            if let Err(e) = DiagHooks.check_ident(&frame) {
+                self.core.fail(out, Reason::from(e));
+            } else if self.blocks.is_empty() {
+                self.core.fail(out, Reason::UnexpectedAnswer);
+            } else {
+                self.next = Some(0);
+                self.request(0, now, out);
+            }
+            return;
+        };
+        let b = self.blocks[i];
+        match DiagHooks.read_answer(&b, &frame) {
+            Err(e) => self.core.fail(out, Reason::from(e)),
+            Ok(data) => {
+                let a = b.address as usize;
+                self.image[a..a + data.len()].copy_from_slice(&data);
+                if i + 1 < self.blocks.len() {
+                    self.next = Some(i + 1);
+                    self.request(i + 1, now, out);
+                } else {
+                    let bytes = gather(&self.image, &self.ranges);
+                    self.core.finish(out, Outcome::Image(bytes));
+                }
+            }
+        }
+    }
+}
+
+/// The verification-read machine of the declared verification read of `TC1D`, boxed.
+pub fn verification(ranges: &[Span]) -> Result<Box<dyn Machine>, ProtoError> {
+    Verify::new(ranges).map(|m| Box::new(m) as _)
+}

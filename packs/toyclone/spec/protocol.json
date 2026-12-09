@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.26",
+ "schema_version": "0.3.29",
  "spec_version": "1.0.0",
  "transport": {
   "rate": 19200,
@@ -1042,7 +1042,8 @@
    },
    "targets": [
     "TC1A",
-    "TC1F"
+    "TC1F",
+    "TC1D"
    ],
    "evidence": "?",
    "source": [
@@ -1141,7 +1142,8 @@
     "TC1A",
     "TC1B",
     "TC1C",
-    "TC1F"
+    "TC1F",
+    "TC1D"
    ]
   },
   {
@@ -1722,6 +1724,22 @@
     "source": [
      "capture"
     ]
+   },
+   {
+    "key": "tc_channel_flags",
+    "models": [
+     "TC1D"
+    ],
+    "record": "tc.channel_a",
+    "offset": 6,
+    "mask": [
+     15
+    ],
+    "doc": "Made up. The low nibble of the mode and flag byte of every channel record may differ after a write: the toy radio flips bits there at commit. The offset counts from the start of the record and applies in every channel record and nowhere else.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
    }
   ],
   "rewritten": [
@@ -1746,6 +1764,20 @@
     "offset": 1702,
     "size": 2,
     "doc": "Made up. A declared range that the toy radio does not rewrite: it is listed with count 0.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   {
+    "key": "tc_channel_tail",
+    "models": [
+     "TC1D"
+    ],
+    "record": "tc.channel_a",
+    "offset": 14,
+    "size": 2,
+    "doc": "Made up. The toy radio rewrites the last two name bytes of a channel record when it commits a write, in every channel record.",
     "evidence": "?",
     "source": [
      "capture"
@@ -1795,6 +1827,48 @@
     "source": [
      "capture"
     ]
+   }
+  ],
+  "verification_reads": [
+   {
+    "key": "tc_verify_channels",
+    "models": [
+     "TC1D"
+    ],
+    "opt_in": "tc_diagnostics",
+    "entries": [
+     "rd_diagnostics"
+    ],
+    "ranges": [
+     {
+      "offset": 98,
+      "size": 1600
+     }
+    ],
+    "doc": "Made up. After the normal read-back a TC1D is asked for diagnostics (the read-only opt-in) and its channel records are read again; those bytes replace the channel records of the read-back and are compared exactly.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "pass_markers": [
+   {
+    "key": "tc_verify_tone",
+    "models": [
+     "TC1D"
+    ],
+    "record": "tc.channel_a",
+    "field": "tc.channel_a.tone",
+    "values": [
+     7
+    ],
+    "doc": "Made up. A channel record whose tone code is 7 takes the verification pass: its bytes come from the verification read and are compared exactly. Every other channel record takes the normal pass.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ],
+    "pass": "verification"
    }
   ]
  },

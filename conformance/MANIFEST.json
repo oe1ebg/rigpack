@@ -681,6 +681,38 @@
    "sha256": "3ea6834499552e39dff5d9040aa93a8cf1a14c7457e64e19861dbdb67055dafd",
    "size": 5297
   },
+  "toyclone/driver/verify_accepted/01-backup.json": {
+   "sha256": "d93bbb81ac84aaedec93f4b2a07d4a79ed6f8c2995b67203e22c04579c1d0f23",
+   "size": 5763
+  },
+  "toyclone/driver/verify_accepted/02-write.json": {
+   "sha256": "09dde4431c2b23d70663adfaa9d6f4808d48ca5db6b167c091c62ae5877733e9",
+   "size": 6448
+  },
+  "toyclone/driver/verify_accepted/03-read-back.json": {
+   "sha256": "4c50cab789b947ce17099bce2a0e10845e3e71a5a0dfbe89b37870cc5fb592c8",
+   "size": 5769
+  },
+  "toyclone/driver/verify_accepted/04-verification.json": {
+   "sha256": "bca97344814fb02432cace885b2ea73a4c79753ddd6a4b0e57e46a286ada4e2a",
+   "size": 5783
+  },
+  "toyclone/driver/verify_mismatch/01-backup.json": {
+   "sha256": "3e8342fd975eda5c0c08fdcb0497f023bca93192fa6bbbb15c7c93093aee028e",
+   "size": 5424
+  },
+  "toyclone/driver/verify_mismatch/02-write.json": {
+   "sha256": "f4525aca294fb574cc8b1c24623c2cef9fb27671f5cbb115aa66acab76f14cc3",
+   "size": 6109
+  },
+  "toyclone/driver/verify_mismatch/03-read-back.json": {
+   "sha256": "530ffb1277e4d73163b1206ebb1b1a6b921360f253d22ab9138c3bea7b6dba87",
+   "size": 5430
+  },
+  "toyclone/driver/verify_mismatch/04-verification.json": {
+   "sha256": "bb9e0d898eddcc001b7e94cc03152dc3715c040962ac426c08d9a95bf10edeb4",
+   "size": 5444
+  },
   "toyclone/driver/volatile_difference/01-backup.json": {
    "sha256": "adce355a7851da6cd4abde4c1b743a2359565325c2d69feac883b7689a7bd604",
    "size": 5146
@@ -1562,7 +1594,7 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "d9d08dc3a7b36ec68b9739594086b1bb544913eebee0ec8405b0f703a7011483",
+   "sha256": "ac28b69d94c45c25e44010cd2b0fec79ec8465e0b98a9ee520145533cf8291c7",
    "size": 1871
   },
   "toyclone/normalisation/step_above.json": {
@@ -2107,6 +2139,10 @@
   },
   "toyclone/ui_e2e/channel_and_setting.tcimg": {
    "sha256": "51c5818274f0db58fd77214bfc8b15d7c6d5b462070699b97b68a9d80a1bb10e",
+   "size": 1734
+  },
+  "toyclone/verify/inputs/image_d_edit.tcimg": {
+   "sha256": "14932e8dad9bcb6b01ee53462efbd0ee737e89ed26264b44462e48560a9d6d74",
    "size": 1734
   },
   "toypacket/api_edits/delete_refused.json": {
@@ -3518,7 +3554,7 @@
    "size": 1540
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "eb3a8b3c431527b9ae62c6f068ee87c9b71cfdc5a1fb3076cd7b1afc62ee7fb3",
+   "sha256": "b75e83a0260d164380be11cce43044a3e7b3b738d5fc64dd515233942d7e5912",
    "size": 1874
   },
   "toypacket/operator_value/radio_id_edit.tpimg": {

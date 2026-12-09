@@ -7,7 +7,7 @@
 //! backup in every range of the identity's secret view.
 
 use rigpack_codec::volatile_spans;
-use rigpack_proto::{Readback, Tolerance};
+use rigpack_proto::{Outcome, ProtoError, Readback, Tolerance};
 use rigpack_spec::Region;
 
 use super::SecretDiff;
@@ -16,9 +16,14 @@ use crate::error::DriverError;
 /// The tolerance list of a read-back that only differs where the declarations allow it: every declared mask and
 /// rewritten range of `decls` with its count. The first other differing byte outside the volatile ranges of
 /// `regions` is an error that names its offset, its region, the expected and the read byte.
+///
+/// `verification` holds the bytes of the model's verification read (schema 0.3.29, ADR 0039), `None` without one.
+/// Inside its replaced ranges a byte is compared exactly ([`rigpack_proto::readback::compare_verified`]); a model that
+/// declares a verification read and gets no bytes fails at its first replaced byte.
 pub(crate) fn compare(
     expected: &[u8],
     read: &[u8],
+    verification: Option<&[u8]>,
     regions: &[Region],
     decls: &Readback,
 ) -> Result<Vec<Tolerance>, DriverError> {
@@ -28,8 +33,8 @@ pub(crate) fn compare(
             .iter()
             .any(|s| (s.offset..s.offset + s.size).contains(&i))
     };
-    rigpack_proto::readback::compare(expected, read, volatile, decls).map_err(|d| {
-        DriverError::ReadbackMismatch {
+    rigpack_proto::readback::compare_verified(expected, read, verification, volatile, decls)
+        .map_err(|d| DriverError::ReadbackMismatch {
             offset: d.offset,
             region: regions
                 .iter()
@@ -38,8 +43,25 @@ pub(crate) fn compare(
                 .unwrap_or_default(),
             expected: d.expected,
             read: d.read,
-        }
-    })
+        })
+}
+
+/// The name of the verification-read session (schema 0.3.29, ADR 0039).
+pub(crate) const VERIFICATION: &str = "verification";
+
+/// The bytes of a verification read's outcome: an image of exactly `size` bytes (the declared ranges, in range
+/// order). Any other outcome, a short or a long image included, is a failed read-back (a `pack` error naming the
+/// session), never a success.
+pub(crate) fn verification_of(size: usize, outcome: Outcome) -> Result<Vec<u8>, DriverError> {
+    match outcome {
+        Outcome::Image(bytes) if bytes.len() == size => Ok(bytes),
+        _ => Err(DriverError::Pack(ProtoError::Spec {
+            step: VERIFICATION.to_string(),
+            message: format!(
+                "a verification read ends with an image of {size} bytes (its declared ranges)"
+            ),
+        })),
+    }
 }
 
 /// The secret views of `decls` whose bytes in `image` (the image to be written) differ from `backup` (the privileged

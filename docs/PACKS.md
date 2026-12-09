@@ -990,6 +990,36 @@ For a model with a secret view the read, the backup and the read-back run the pa
 
 toyclone declares, with made-up values marked `[?]`: for `TC1A` the mask `tc_status_bits` (offset 120, bytes `0x0F 0x80`) and the rewritten ranges `tc_commit_stamp` (1698, 4) and `tc_commit_spare` (1702, 2, which the toy radio never rewrites); for the model `TC1E` (layout a, read only) the secret view `tc_secret_keys` (300, 4 bytes, fill `0xFF`, opt-in `tc_diagnostics`, entry `rd_diagnostics`) and the drift check `tc_drift_probe` (64, 8 bytes, the same opt-in and entry). toypacket declares the mask `tp_status_bits` (100) and the rewritten ranges `tp_commit_stamp` (120, 4) and `tp_commit_spare` (124, 2) for its three models. The fake radios rewrite and flip the declared bytes at commit (`flip_at_commit`, `rewrite_at_commit`), and the toyclone fake drifts across the second diagnostics request of a line (`drift_on_diagnostics`). The driver scenarios `readback_tolerated`, `readback_outside_mask`, `readback_outside_range` and `drift_refused` (toyclone) and `readback_tolerated` and `readback_outside_range` (toypacket) record the expected result and, for the tolerated one, the tolerance counts in the `driver` block.
 
+### Record scope, verification read and verify pass (schema 0.3.29, ADR 0039)
+
+Three further optional parts of the `readback` object. They only keep the compare as strict or make it stricter (see
+`docs/SAFETY.md`); a dictionary below 0.3.29 that uses one is refused.
+
+- `masks` and `rewritten` entries may carry `record`, the key of a record in the pack's fields dictionary. Then `offset`
+  counts from the start of the record and the entry applies in every instance of that record in the image and nowhere
+  else. The loader refuses an unknown record, an entry that does not fit inside the record, and scoped entries that
+  overlap within one instance. In the write report a scoped entry is one entry with its offset relative to the record.
+- `verification_reads`: `opt_in` (read path only), `entries` (`read_allowlist` ids, never a `write_set` id) and `ranges`
+  (image ranges, no size 0, no overlap, inside the image) that the read replaces. At most one per model. The pack's
+  `DriverPack::verification_machine` is the read-path step; it ends with the bytes of the ranges in order. The driver
+  compares the replaced ranges exactly: no mask, rewritten or volatile tolerance applies there.
+- `pass_markers`: a `pass` (`normal` or `verification`) with either `records` (a list of record classes) or `record`,
+  `field` and `values` (an unmasked `u8`, `u16le`, `u16be`, `u32le` or `u32be` field of the record; an instance whose
+  field holds one of the values in the approved image takes the pass, every other instance is normal). A record of the
+  verification pass must lie inside the replaced ranges, and the model needs a verification read. An unmarked record takes
+  the normal pass. Each byte is compared once.
+
+`Readback::with_layout` (called by the pack's `DriverPack::readback` through `ReadbackSet::for_model_in`) attaches the
+instances of each named record from the identity's regions; `ReadbackSet::check_spec` is the loader's check against the
+layout and runs in `Protocol::from_spec`.
+
+toyclone declares, for the made-up model `TC1D` (layout a, `[?]`): the scoped mask `tc_channel_flags` (record
+`tc.channel_a`, relative offset 6, mask `0x0F`), the scoped range `tc_channel_tail` (relative offset 14, size 2), the
+verification read `tc_verify_channels` (the channel records, 98 and 1600 bytes, opt-in `tc_diagnostics`, entry
+`rd_diagnostics`) and the verify pass `tc_verify_tone` (the channel records whose tone code is 7 take the verification
+pass). The driver scenarios `verify_accepted` and `verify_mismatch` record the clean write and the mismatch that the
+verification read catches.
+
 ### Request-driven write (schema 0.3.15, capability P26, ADR 0026 option 2)
 
 In a request-driven write the radio asks for an address and a count, and the host answers with that slice of the approved image, in the radio's order and size. A protocol dictionary may declare one optional `request_write` array, checked once by the Rust loader of `rigpack-proto`. Every entry has a `key`; the `models` and the `firmware` strings it applies to (an identity matches when both are listed); the write `sequence` and the `request_step` of that sequence (its framing and timeout apply to the radio's requests); the `request` (the frame layout of the radio's request with its `address` and `count` fields) and the `data` (the frame layout of the host's data frame with its `address` and `count` fields); the `payload_offset` where the image bytes start, counted from the start of the layout that holds the address and count fields; and `zero_count` (`end`: a request for zero bytes ends the data phase, or `refuse`). A field is `name`, or `layout.name` when the name is not unique along the payload layouts. The loader refuses, naming the entry: a repeated key, an empty scope, a model that no `write_set` entry targets, an unknown sequence, a request step that is not a step of the sequence, an unknown or non-binary layout, an address or count field that does not exist or that lies in two layouts, a payload offset inside the address and count fields, and a schema version below 0.3.15. The declarations are compile-time pack data; nothing at run time adds, widens or switches off one.

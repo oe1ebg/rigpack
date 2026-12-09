@@ -390,6 +390,20 @@ pub trait DriverPack: GatePack {
         })
     }
 
+    /// The machine of the verification read of a model with one (schema 0.3.29, ADR 0039): a read-path session that sends
+    /// only frames of the pack's `read_allowlist` that the read-path gate admits with the verification read's read-only
+    /// opt-in enabled, never a `write_set` entry. The driver runs it after the normal read-back. It ends with
+    /// `Done(Outcome::Image(bytes))`, where `bytes` are the declared ranges ([`crate::readback::gather`] order). The
+    /// driver replaces those ranges of the read-back with them and compares them exactly
+    /// ([`crate::readback::compare_verified`]). A failed, short or interrupted run ends the write as a failed read-back.
+    /// The default is a pack error.
+    fn verification_machine(_identity: &Identity) -> Result<Box<dyn Machine>> {
+        Err(ProtoError::Spec {
+            step: "readback".to_string(),
+            message: "the pack has no verification read".to_string(),
+        })
+    }
+
     /// The gate session (opt-ins, target, bounds) of a run for this identity. It only narrows the gate. A pack with
     /// protocol generations derives the target of a generation from the identity here: the entries of one generation
     /// carry targets that only that generation's sessions use. This is the only way a generation reaches the gate.

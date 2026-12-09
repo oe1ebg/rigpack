@@ -66,7 +66,7 @@
 //!    write-path gate.
 //! 9. The driver reconnects through the [`Opener`] (or the [`PacketOpener`]), a bounded number of attempts spaced
 //!    on the injected [`Clock`] (`reconnect-exhausted`, naming the error of the last failed open). This is the only
-//!    reopen of a run.
+//!    reconnect of a run (the verification read of step 10 opens the link once more, without retries).
 //! 10. A fresh read-path session reads the whole image back, after a partial write too; it is compared with the
 //!     whole approved image, leaving out the
 //!     volatile ranges of the layout's regions. A differing byte is then tolerated only inside a commit-rewritten
@@ -75,6 +75,14 @@
 //!     entry and [`Written::readback_tolerance`] lists every entry with its count, zero included. Any other
 //!     difference ends the run (`readback-mismatch` names the offset, the region, the expected and the read byte).
 //!     A secret range is compared, never tolerated.
+//!     When the pack declares a verification read for the model (schema 0.3.29, ADR 0039), one more read-path
+//!     session named `verification` runs on a freshly opened link right after the read-back, before the compare:
+//!     the pack's [`DriverPack::verification_machine`] sends only read-path frames behind the read-path gate with
+//!     the read's read-only opt-in enabled, and must return exactly the bytes of the declared ranges. Those bytes
+//!     replace the declared ranges (of the records that a verify-pass marker sends to the verification pass) and
+//!     are compared exactly: no volatile range, rewritten range or mask tolerates a byte there. A failed, short or
+//!     interrupted verification read ends the run as a failed read-back, never as a success; nothing switches it
+//!     off. A model without a verification read opens no further session.
 //!
 //! # Secret views and drift checks (P32)
 //!
@@ -271,6 +279,8 @@ mod step_tests;
 mod tests;
 #[cfg(test)]
 mod timing_tests;
+#[cfg(test)]
+mod verification_tests;
 
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -691,6 +701,9 @@ pub(crate) struct PackFns {
     pub(crate) privileged_read: fn(&Identity) -> MachineResult,
     /// The drift-check machine of a model with a drift check ([`DriverPack::drift_machine`]).
     pub(crate) drift: fn(&Identity) -> MachineResult,
+    /// The verification-read machine of a model with a verification read ([`DriverPack::verification_machine`],
+    /// schema 0.3.29, ADR 0039).
+    pub(crate) verification: fn(&Identity) -> MachineResult,
     /// The read-path gate of the pack's session for an identity with one more read-only opt-in enabled: the gate of
     /// the privileged read and of the drift check. It is never a write-path gate.
     pub(crate) opt_in_gate: fn(&Identity, &str) -> Result<GateFn, ProtoError>,
@@ -883,6 +896,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             generated: P::generated,
             privileged_read: P::privileged_read_machine,
             drift: P::drift_machine,
+            verification: P::verification_machine,
             opt_in_gate: opt_in_gate_of::<P>,
             request_write: P::request_write,
             live_set_options: P::live_set_options,
