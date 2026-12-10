@@ -50,5 +50,9 @@ wasm-bindgen = "=0.2.129"
 js-sys = "=0.3.106"
 serde-wasm-bindgen = "0.6.5"
 
+# the no-echo terminal reader of rigpack-cli for `--secret-prompt` (ADR 0040 WP-A4): no unsafe code of our own. Apache-2.0
+[workspace.dependencies.rpassword]
+version = "7.4.0"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"

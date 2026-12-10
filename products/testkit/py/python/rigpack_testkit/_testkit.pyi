@@ -166,6 +166,10 @@ def read(
     force: bool = False,
     # `mode` is "plan" (the default), "radio-started", "grown" or "prepared"; another text is a RequestError.
     mode: Optional[str] = None,
+    # the secret of this run only, or the name of the variable that holds it (not both; a str, else RequestError). It is
+    # never put into the command line and never into a result, an error or an event.
+    secret: Optional[str] = None,
+    secret_env: Optional[str] = None,
 ) -> Dict[str, Any]: ...
 # `identify`, `read`, `write` and `restore` can be interrupted with Ctrl-C: at each progress point the call checks for a
 # pending KeyboardInterrupt, and then raises a driver-kind error with code "interrupted" (or "live-interrupted" in the
@@ -238,4 +242,6 @@ def write(
     clone: bool = False,
     allow_secret_change: bool = False,
     operator_values: Optional[Mapping[str, Union[int, str]]] = None,
+    secret: Optional[str] = None,
+    secret_env: Optional[str] = None,
 ) -> Dict[str, Any]: ...

@@ -56,6 +56,7 @@ mod opt {
     pub const ENTRY: &str = "--entry";
     pub const OUT_DIR: &str = "--out-dir";
     pub const INCLUDE_PRIVATE: &str = "--include-private";
+    pub const SECRET_ENV: &str = "--secret-env";
 }
 
 thread_local! {
@@ -145,7 +146,7 @@ fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
     let err = match ran.code {
         // exit 2 is a refused request, except the driver's `generated-source-missing` (a host value the caller
         // did not supply or that does not fit) and its `operator-value-*` refusals (a missing, invalid or unknown
-        // operator value): those are driver errors with their code and exit code 2
+        // operator value) and its `secret-missing` and `secret-invalid` refusals (the run's secret, ADR 0040 WP-A4): those are driver errors with their code and exit code 2
         USAGE
             if !matches!(
                 code.as_deref(),
@@ -154,6 +155,8 @@ fn failure(py: Python<'_>, ran: &Ran) -> PyErr {
                         | "operator-value-missing"
                         | "operator-value-invalid"
                         | "operator-value-unknown"
+                        | "secret-missing"
+                        | "secret-invalid"
                 )
             ) =>
         {
@@ -222,6 +225,60 @@ pub struct ReadArgs<'a> {
     /// How the read runs: `plan` (the default), `radio-started`, `grown` or `prepared`. The CLI refuses another text as a usage
     /// error, which this binding raises as its request error.
     pub mode: Option<&'a str>,
+    /// The secret of this run only (ADR 0040 WP-A4), handed over in process, never through the arguments.
+    pub secret: Option<&'a str>,
+    /// The name of the variable that holds the secret of this run (`--secret-env NAME`).
+    pub secret_env: Option<&'a str>,
+}
+
+/// The `secret` and `secret_env` arguments of Python as text: each a `str` or none, and not both. Anything else is the
+/// binding's request error before anything runs; the message never carries a given value.
+pub fn secret_pair<'a>(
+    py: Python<'_>,
+    secret: Option<&'a Bound<'_, PyAny>>,
+    secret_env: Option<&'a Bound<'_, PyAny>>,
+) -> PyResult<(Option<String>, Option<String>)> {
+    use pyo3::types::PyString;
+    let text = |v: Option<&Bound<'_, PyAny>>, name: &str| -> PyResult<Option<String>> {
+        match v {
+            None => Ok(None),
+            Some(v) if v.is_none() => Ok(None),
+            Some(v) => match v.cast::<PyString>() {
+                Ok(s) => s.extract::<String>().map(Some),
+                Err(_) => Err(request(py, format!("{name} must be a str"))),
+            },
+        }
+    };
+    let (secret, env) = (text(secret, "secret")?, text(secret_env, "secret_env")?);
+    if secret.is_some() && env.is_some() {
+        return Err(request(
+            py,
+            "give secret or secret_env, not both".to_owned(),
+        ));
+    }
+    Ok((secret, env))
+}
+
+/// Put the secret source of a run into the run: the secret into `io` (never into the arguments), the variable name as
+/// `--secret-env NAME`.
+fn secret_source(
+    py: Python<'_>,
+    io: &mut RadioIo,
+    tail: &mut Vec<String>,
+    secret: Option<&str>,
+    secret_env: Option<&str>,
+) -> PyResult<()> {
+    if secret.is_some() && secret_env.is_some() {
+        return Err(request(
+            py,
+            "give secret or secret_env, not both".to_owned(),
+        ));
+    }
+    io.secrets.preset = secret.map(str::to_owned);
+    if let Some(name) = secret_env {
+        tail.push(format!("{}={name}", opt::SECRET_ENV));
+    }
+    Ok(())
 }
 
 fn text<'a>(py: Python<'_>, p: &'a std::path::Path, what: &str) -> PyResult<&'a str> {
@@ -262,6 +319,7 @@ pub fn read_with<'py>(
     if let Some(m) = a.mode {
         tail.push(format!("{}={m}", opt::MODE));
     }
+    secret_source(py, io, &mut tail, a.secret, a.secret_env)?;
     ctrl_c(io);
     let ran = execute(py, tail, io)?;
     if ran.code != 0 {
@@ -426,6 +484,10 @@ pub struct WriteArgs<'a> {
     /// The operator values of this write (`--operator-value KEY=VALUE`, P52), key to decimal text. Nothing is
     /// remembered for a later call.
     pub operator_values: Vec<(String, String)>,
+    /// The secret of this run only (ADR 0040 WP-A4), handed over in process, never through the arguments.
+    pub secret: Option<&'a str>,
+    /// The name of the variable that holds the secret of this run (`--secret-env NAME`).
+    pub secret_env: Option<&'a str>,
 }
 
 /// The operator values of a Python dict: key (str) to a non-negative int or a decimal str, as decimal text in key
@@ -509,6 +571,7 @@ pub fn write_with<'py>(
     for (k, v) in &a.operator_values {
         tail.push(format!("{}={k}={v}", opt::OPERATOR_VALUE));
     }
+    secret_source(py, io, &mut tail, a.secret, a.secret_env)?;
     // the image comes last, after a `--`: a path that starts with a dash is still a path
     tail.push("--".into());
     tail.push(text(py, a.path, "path")?.into());
@@ -670,7 +733,7 @@ pub fn ports(py: Python<'_>, include_all: bool) -> PyResult<Bound<'_, PyAny>> {
 /// Read the radio `radio` (model `model`) into the file `out`; its backup goes to `backup_dir` or the product's
 /// default folder.
 #[pyfunction]
-#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, secret=None, secret_env=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn read<'py>(
     py: Python<'py>,
@@ -681,9 +744,14 @@ pub fn read<'py>(
     backup_dir: Option<PathBuf>,
     force: bool,
     mode: Option<&str>,
+    secret: Option<&Bound<'py, PyAny>>,
+    secret_env: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
+        let (secret, secret_env) = secret_pair(py, secret, secret_env)?;
         let args = ReadArgs {
+            secret: secret.as_deref(),
+            secret_env: secret_env.as_deref(),
             radio,
             model,
             port,
@@ -813,7 +881,7 @@ pub fn device_info<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, secret=None, secret_env=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
@@ -830,9 +898,14 @@ pub fn write<'py>(
     clone: bool,
     allow_secret_change: bool,
     operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
+    secret: Option<&Bound<'py, PyAny>>,
+    secret_env: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
+        let (secret, secret_env) = secret_pair(py, secret, secret_env)?;
         let args = WriteArgs {
+            secret: secret.as_deref(),
+            secret_env: secret_env.as_deref(),
             operator_values: operator_pairs(operator_values)?,
             path: &path,
             radio,

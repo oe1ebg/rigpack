@@ -61,6 +61,14 @@ export interface ReadOptions {
   model: string;
   /** How the read runs: `plan` (the default), `radio-started`, `grown` or `prepared`. Another text is a request error. */
   mode?: 'plan' | 'radio-started' | 'grown' | 'prepared';
+  /**
+   * The secret of this run only (ADR 0040 WP-A4), a string: for a product whose unlock entry covers the radio. It is
+   * checked by the core before anything opens (`secret-missing` without it where the slot is required, `secret-invalid`
+   * for the wrong length or encoding), used only to fill the declared unlock field, and dropped when the run ends. It is
+   * never part of a result, an event or an error, and nothing is remembered for a later run. A value that is not a
+   * string is a `request` error before any session is created. It widens no gate.
+   */
+  secret?: string;
   transport: Transport;
   backup?: BackupOption;
   /** Told of the plain progress of the read; it changes nothing that is sent. */
@@ -83,6 +91,15 @@ export interface WriteOptions {
   transport: Transport;
   /** A live write needs exactly the boolean `true`. Anything else is a dry run. */
   live?: boolean;
+  /**
+   * The secret of this run only (ADR 0040 WP-A4), a string: for a product whose unlock entry covers the radio. It is
+   * checked by the core before anything opens (`secret-missing` without it where the slot is required, `secret-invalid`
+   * for the wrong length or encoding), used only to fill the declared unlock field, and dropped when the run ends. It is
+   * never part of a result, an event or an error, and nothing is remembered for a later run. A value that is not a
+   * string is a `request` error before any session is created. It widens no gate.
+   */
+  secret?: string;
+
   /** Where the full backup goes (same rules as [[ReadOptions]]); a live write is refused without a usable target. */
   backup?: BackupOption;
   /** Write every write block of the plan (the core's `all_blocks`); exactly `true` counts. */
@@ -155,8 +172,8 @@ const isNode =
 export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
-  read(radio: string, model: string, backupDir?: string, mode?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string>; hostName?: string; adapterAddress?: string }): SessionLike;
+  read(radio: string, model: string, backupDir?: string, mode?: string, secret?: string): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string>; hostName?: string; adapterAddress?: string; secret?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -193,6 +210,13 @@ function backupOf(
     // an unresolvable default folder is a folder that is not usable: the core ends with backup-dir-missing
     return { dir: '', target: refusedTarget };
   }
+}
+
+/** The per-run secret of a read or write: a string, or none. Any other value is a request error before a session exists. */
+function secretOf(secret: unknown): string | undefined {
+  if (secret === undefined) return undefined;
+  if (typeof secret !== 'string') throw new RigpackError('request', 'secret must be a string');
+  return secret;
 }
 
 /** The radio API over one module. */
@@ -243,8 +267,15 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       const backup = backupOf(m, options.backup, node);
       const model = typeof options.model === 'string' ? options.model : '';
       const dir = backup.dir === '' ? undefined : backup.dir;
-      // a call without a mode is the call of before: the module sees no fourth argument
-      const session = guard(() => (options.mode === undefined ? m.read(radio.id, model, dir) : m.read(radio.id, model, dir, options.mode)));
+      const secret = secretOf(options.secret);
+      // a call without a mode or a secret is the call of before: the module sees no further argument
+      const session = guard(() =>
+        secret !== undefined
+          ? m.read(radio.id, model, dir, options.mode, secret)
+          : options.mode === undefined
+            ? m.read(radio.id, model, dir)
+            : m.read(radio.id, model, dir, options.mode),
+      );
       const end = await pump(session, options.transport, {
         link: radio.link,
         backup: backup.target,
@@ -266,6 +297,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       const backup = backupOf(m, options.backup, node, live);
       const allBlocks = options.allBlocks === true;
       const confirmVariant = options.confirmVariant === true;
+      const secret = secretOf(options.secret);
       const session = guard(() =>
         m.write(radio.id, image, {
           live,
@@ -280,6 +312,8 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           // the host values are values only; the core refuses one that does not fit
           ...(typeof options.hostName === 'string' ? { hostName: options.hostName } : {}),
           ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),
+          // the secret of this run only: handed to the core, never kept here
+          ...(secret !== undefined ? { secret } : {}),
         }),
       );
       const end = await pump(session, options.transport, {

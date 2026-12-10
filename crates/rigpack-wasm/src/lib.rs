@@ -494,15 +494,38 @@ pub fn read(
     model: &str,
     backup_dir: Option<String>,
     mode: Option<String>,
+    secret: JsValue,
 ) -> Result<Session, JsValue> {
+    let secret = secret_value(&secret)?;
+    let session = run(radio::RadioSession::read_mode(
+        radio,
+        model,
+        backup_dir.as_deref(),
+        mode.as_deref(),
+    ))?;
     Ok(Session {
-        inner: run(radio::RadioSession::read_mode(
-            radio,
-            model,
-            backup_dir.as_deref(),
-            mode.as_deref(),
-        ))?,
+        inner: with_secret(session, secret),
     })
+}
+
+/// The per-run secret of a read or a write (ADR 0040 WP-A4): `undefined` or `null` is none, a string is the secret, any
+/// other value is a request error before any session starts. The message never carries the value.
+fn secret_value(value: &JsValue) -> Result<Option<String>, JsValue> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_string()
+        .map(Some)
+        .ok_or_else(|| thrown(BindError::request("secret: expected a string")))
+}
+
+/// The session with the run's secret, when one was given. The secret goes to the session core and nowhere else.
+fn with_secret(session: radio::RadioSession, secret: Option<String>) -> radio::RadioSession {
+    match secret {
+        Some(s) => session.with_secret(&s),
+        None => session,
+    }
 }
 
 /// The write options `{live, backupDir, allBlocks}` of a JavaScript object: `live` and `allBlocks` are true only for the
@@ -655,20 +678,28 @@ fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
     let (live, backup_dir, all_blocks, confirm_variant, allow_unverified, hosts) =
         write_options(&options);
+    let secret = if options.is_object() {
+        secret_value(
+            &Reflect::get(&options, &JsValue::from_str("secret")).unwrap_or(JsValue::UNDEFINED),
+        )?
+    } else {
+        None
+    };
+    let session = run(radio::RadioSession::write_sourced(
+        radio,
+        image.to_vec(),
+        live,
+        backup_dir.as_deref(),
+        all_blocks,
+        confirm_variant,
+        allow_unverified,
+        clone_option(&options),
+        allow_secret_change_option(&options),
+        operator_values_option(&options),
+        Some(sources(live, hosts)),
+    ))?;
     Ok(Session {
-        inner: run(radio::RadioSession::write_sourced(
-            radio,
-            image.to_vec(),
-            live,
-            backup_dir.as_deref(),
-            all_blocks,
-            confirm_variant,
-            allow_unverified,
-            clone_option(&options),
-            allow_secret_change_option(&options),
-            operator_values_option(&options),
-            Some(sources(live, hosts)),
-        ))?,
+        inner: with_secret(session, secret),
     })
 }
 

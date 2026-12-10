@@ -60,9 +60,14 @@ and `model` (with `params`).
 ## Radios: identify, read and write
 
 `radios()` lists the radios the product registered at compile time, each with its link (a serial line or USB). 
-`identify({ radio, transport, signal? })` asks the radio who it is; `read({ radio, model, transport, backup, onProgress?, signal? })` reads its
+`identify({ radio, transport, signal? })` asks the radio who it is; `read({ radio, model, secret?, transport, backup, onProgress?, signal? })` reads its
 image and returns the read result with an `image` (`Uint8Array`). Both run the one session core of rigpack-io through an
 async pump that holds no rule; there is no live get or set and no capture.
+
+`read` and `write` take an optional `secret` (a string; ADR 0040 WP-A4): the secret of this run only, for a product whose unlock entry covers the radio. The
+core checks it before anything opens (`secret-missing` without it where the slot is required, `secret-invalid` for the wrong length or encoding), uses it only to
+fill the declared unlock field and drops it at the run's end. It is never part of a result, an event or an error, nothing is remembered for a later run, and it
+widens no gate. A value that is not a string throws a `request` error before any session is created. `identify` takes none.
 
 `identify`, `read` and `write` take an optional `signal` (an `AbortSignal`). While it is aborted the pump answers each progress
 step of the core with `interrupted`, and the core ends the run with the driver error `interrupted` (exit code 1) after sending
@@ -70,7 +75,7 @@ the radio's declared leave frame once; an identify returns no identity. A write 
 read-back; once the last write frame has gone out, the read-back runs to its end and a still aborted signal then ends the run
 with `interrupted`. The pump sends nothing of its own.
 
-`write({ radio, image, transport, live, backup, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange, operatorValues, onProgress?, signal? })` writes an image (a `Uint8Array`, the core's input
+`write({ radio, image, transport, live, backup, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange, operatorValues, secret?, onProgress?, signal? })` writes an image (a `Uint8Array`, the core's input
 file; no function takes bytes to send). It is a dry run unless `live === true` (any other value, `1` or `'true'` included, is a
 dry run). The core's order of rules decides everything: pack id, image checks, dry run, backup folder, a full backup read and
 stored before any write frame, identity, size and firmware, the image policy, the gated write, then the read-back. A live write

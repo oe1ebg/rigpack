@@ -153,6 +153,11 @@ impl Rig {
             }),
             sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
             interrupt: None,
+            // no stdin and no terminal; only a variable that a run names is read
+            secrets: rigpack_cli::SecretIo {
+                env: rigpack_cli::SecretIo::system().env,
+                ..rigpack_cli::SecretIo::none()
+            },
         }
     }
 
@@ -247,7 +252,7 @@ fn ports(
 
 /// `read` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
+#[pyo3(signature = (radio, model, *, port=None, out=None, backup_dir=None, force=false, mode=None, secret=None, secret_env=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
 #[allow(clippy::too_many_arguments)]
 fn read<'py>(
     py: Python<'py>,
@@ -258,14 +263,19 @@ fn read<'py>(
     backup_dir: Option<PathBuf>,
     force: bool,
     mode: Option<&str>,
+    secret: Option<&Bound<'py, PyAny>>,
+    secret_env: Option<&Bound<'py, PyAny>>,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
     interrupt_ask: Option<usize>,
     gatt: Option<Vec<PathBuf>>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let (secret, secret_env) = rigpack_py::radio::secret_pair(py, secret, secret_env)?;
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = ReadArgs {
+        secret: secret.as_deref(),
+        secret_env: secret_env.as_deref(),
         radio,
         model,
         port,
@@ -409,7 +419,7 @@ fn device_info<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, secret=None, secret_env=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -426,14 +436,19 @@ fn write<'py>(
     clone: bool,
     allow_secret_change: bool,
     operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
+    secret: Option<&Bound<'py, PyAny>>,
+    secret_env: Option<&Bound<'py, PyAny>>,
     stream: Option<Vec<PathBuf>>,
     packet: Option<Vec<PathBuf>>,
     data_base: Option<PathBuf>,
     interrupt_ask: Option<usize>,
     gatt: Option<Vec<PathBuf>>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let (secret, secret_env) = rigpack_py::radio::secret_pair(py, secret, secret_env)?;
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
     let args = WriteArgs {
+        secret: secret.as_deref(),
+        secret_env: secret_env.as_deref(),
         operator_values: rigpack_py::radio::operator_pairs(operator_values)?,
         path: &path,
         radio,

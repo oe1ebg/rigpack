@@ -204,7 +204,7 @@ missing or late answer or a dropped link ends the run with `unlock-refused`, wit
 retry. An entry with a re-lock sends one re-lock frame at the end of the session's data work, after success, failure or
 interrupt but not after a disconnect, and before the leave frame; a refused re-lock ends the run with `relock-failed`. The
 machine core and the session core never repeat a credential frame in a block-read retry or after a reconnect. Identify
-runs without an unlock. The reasons and limits are in `docs/SAFETY.md`; the made-up locked toy radio is in
+runs without an unlock. The shells hand the secret over per run (P63, ADR 0040 WP-A4): the CLI `read` and `write` take it from the one source the run names (`--secret-prompt`, `--secret-stdin`, `--secret-env NAME`; no value option, no default variable, no file), Python takes `secret` or `secret_env`, the wasm/JS `read` and `write` take the option `secret` and give it to the session core (`Core::with_secret`), and the MCP server takes none and refuses a read, write or restore whose identity has a required unlock slot before any port opens (`rigpack-cli` `secret.rs`, `mcp.rs`). The reasons and limits are in `docs/SAFETY.md`; the made-up locked toy radio is in
 `conformance/toypacket/unlock/`.
 
 ## The driver and the session loop

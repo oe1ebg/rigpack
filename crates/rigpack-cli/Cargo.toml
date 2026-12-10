@@ -25,6 +25,7 @@ rmcp.workspace = true
 # the `signal` feature turns Ctrl-C into the interrupt handle of identify, read, write and restore (ADR 0033 WP14)
 tokio = { workspace = true, features = ["signal"] }
 getrandom.workspace = true
+rpassword.workspace = true
 
 [dev-dependencies]
 # the integration tier: the shared conformance helpers and the two synthetic packs in one kit (dev-only)

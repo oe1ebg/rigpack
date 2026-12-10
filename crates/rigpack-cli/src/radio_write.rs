@@ -32,6 +32,12 @@ fn write_run(
     let file = v.one("file").unwrap_or_default();
     let image = read(call, file).ok_or(FAILED)?;
     let entry = pick(call, radios, v.one("radio"), Some(&image))?;
+    // the run's secret from the one source the caller named, before anything is opened or written
+    let hint = entry
+        .image_identity(&image)
+        .and_then(|i| entry.unlock_slot(&i, true))
+        .map(|(k, _)| k);
+    let secret = crate::secret::take(call, io, hint.as_deref())?;
     // the operator values of this run (schema 0.3.27, P52): only the explicit option, checked before anything is opened
     let operator_values = operator_values(call, v.many("operator-value"))?;
     let (live, dir) = (v.flag("live"), v.one("backup-dir"));
@@ -104,6 +110,7 @@ fn write_run(
     let result = opened.write(
         entry,
         options,
+        secret,
         v.flag("confirm-variant"),
         image,
         &mut *io.clock,

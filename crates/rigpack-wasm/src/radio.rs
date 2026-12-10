@@ -625,6 +625,19 @@ impl RadioSession {
         })
     }
 
+    /// This session with `secret` as the secret of its run only (ADR 0040 WP-A4): handed to the session core, which
+    /// checks it before anything opens, holds it for this run and drops it at the run's end. An identify takes none
+    /// (the secret is dropped). The secret is never part of a step, an event, an end or an error.
+    pub fn with_secret(mut self, secret: &str) -> RadioSession {
+        let secret = rigpack_proto::SecretValue::new(secret);
+        self.run = self.run.take().map(|run| match run {
+            Run::Read(core) => Run::Read(core.with_secret(secret)),
+            Run::Write(core) => Run::Write(core.with_secret(secret)),
+            other => other,
+        });
+        self
+    }
+
     /// The first step (or the end).
     pub fn start(&mut self) -> Out {
         self.advance(None)

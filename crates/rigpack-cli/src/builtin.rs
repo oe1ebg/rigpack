@@ -314,6 +314,19 @@ static READ: CommandSpec = CommandSpec {
     name: "read",
     help: "Read the radio into a file",
     args: &[
+        ArgSpec::flag(
+            "secret-prompt",
+            "Take this run's secret from one line typed at the terminal, not shown (needs a terminal). One secret source per run: --secret-prompt, --secret-stdin or --secret-env; there is no value option, no default variable and no file",
+        ),
+        ArgSpec::flag(
+            "secret-stdin",
+            "Take this run's secret from standard input up to its end (one trailing line end is removed)",
+        ),
+        ArgSpec::option(
+            "secret-env",
+            ValueType::Text,
+            "Take this run's secret from the environment variable NAME (only that variable is read)",
+        ),
         ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
         ArgSpec::option("radio", ValueType::Text, "The radio id of the product").required(),
         ArgSpec::option(
@@ -458,6 +471,19 @@ static WRITE: CommandSpec = CommandSpec {
     name: "write",
     help: "Write a file to the radio (a dry run unless --live)",
     args: &[
+        ArgSpec::flag(
+            "secret-prompt",
+            "Take this run's secret from one line typed at the terminal, not shown (needs a terminal). One secret source per run: --secret-prompt, --secret-stdin or --secret-env; there is no value option, no default variable and no file",
+        ),
+        ArgSpec::flag(
+            "secret-stdin",
+            "Take this run's secret from standard input up to its end (one trailing line end is removed)",
+        ),
+        ArgSpec::option(
+            "secret-env",
+            ValueType::Text,
+            "Take this run's secret from the environment variable NAME (only that variable is read)",
+        ),
         ArgSpec::positional("file", FILE, "The image to write"),
         ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
         ArgSpec::option("radio", ValueType::Text, "The radio id of the product"),
@@ -694,6 +720,10 @@ pub(crate) fn run(
 ) -> u8 {
     if let Some(msg) = refuse(product) {
         line(err, &format!("{}: {msg}", product.name));
+        return NOT_IMPLEMENTED;
+    }
+    if let Some(text) = crate::secret::value_option(args) {
+        line(err, text);
         return NOT_IMPLEMENTED;
     }
     let matches = match parser(product).try_get_matches_from(args) {

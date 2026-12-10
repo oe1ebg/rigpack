@@ -10,6 +10,8 @@
 //!   per-run marker (`Gate::new_with_secret`) and starts with one unlock exchange; with a declared re-lock it ends with
 //!   one re-lock exchange before its leave ([`super::exchange`]). Identify, probes, live get and set, side reads, files
 //!   and the restore run outside the scope and never unlock.
+//! * A session core's read and write entries make the same check when the core starts ([`Admission`], ADR 0040 WP-A4)
+//!   and enter the same run state at each of its resumes ([`Scoped`]), so a pumped core unlocks as the driver does.
 //! * The pack builds the unlock frame without the secret; the kit fills the declared field
 //!   ([`rigpack_proto::UnlockEntry::fill_secret`]). The pack's compiled-in checks judge the answers.
 //! * A refused, missing or late re-lock answer is noted for the run and the session goes on to its leave. No later
@@ -120,6 +122,40 @@ pub(crate) fn admit(
     }
 }
 
+/// The run state of one admitted secret, carried between the calls that make up the run: the native driver enters it
+/// once around the whole run ([`scoped`]), a session core ([`super::step::Core`]) at each of its resumes. It holds the
+/// secret, the failed re-locks and whether the write session opened; dropping it drops the secret.
+pub(crate) struct Scoped(Option<Run>);
+
+impl Scoped {
+    /// The run state of `secret`, before anything of the run happened.
+    pub(crate) fn new(secret: SecretValue) -> Scoped {
+        Scoped(Some(Run {
+            secret: Rc::new(secret),
+            relock_failed: Vec::new(),
+            wrote: false,
+        }))
+    }
+
+    /// Run `run` with this run in force on this thread, then take the run state back. The run that was in force before
+    /// is put back unchanged, also by a panic.
+    pub(crate) fn within<R>(&mut self, run: impl FnOnce() -> R) -> R {
+        let _outer = Outer(RUN.with(|r| r.replace(self.0.take())));
+        let result = run();
+        self.0 = RUN.with(|r| r.borrow_mut().take());
+        result
+    }
+
+    /// The run's end, and the secret dropped: a run that succeeds after a failed re-lock ends with `relock-failed`.
+    pub(crate) fn finish<R>(mut self, result: Result<R, DriverError>) -> Result<R, DriverError> {
+        let failed = self.0.take().and_then(|run| run.relock_error());
+        match (result, failed) {
+            (Ok(_), Some(e)) => Err(e),
+            (result, _) => result,
+        }
+    }
+}
+
 /// Run `run` with `secret` as the run's secret, then drop it. A run that succeeds after a failed re-lock ends with
 /// `relock-failed`. Without a secret `run` runs unchanged.
 pub(crate) fn scoped<R>(
@@ -129,18 +165,9 @@ pub(crate) fn scoped<R>(
     let Some(secret) = secret else {
         return run();
     };
-    let fresh = Run {
-        secret: Rc::new(secret),
-        relock_failed: Vec::new(),
-        wrote: false,
-    };
-    let _outer = Outer(RUN.with(|r| r.replace(Some(fresh))));
-    let result = run();
-    let failed = RUN.with(|r| r.borrow_mut().take().and_then(|run| run.relock_error()));
-    match (result, failed) {
-        (Ok(_), Some(e)) => Err(e),
-        (result, _) => result,
-    }
+    let mut scope = Scoped::new(secret);
+    let result = scope.within(run);
+    scope.finish(result)
 }
 
 /// A read run of `identity` with the caller's `secret`: [`admit`] on the read path, then `run` [`scoped`].
@@ -164,6 +191,39 @@ pub(crate) fn write_run<R>(
     let identity = (pack.identity)(&image);
     let paths = [UnlockPath::Read, UnlockPath::Write];
     admit(pack, identity.as_ref(), &paths, secret).and_then(|s| scoped(s, || run(image)))
+}
+
+/// The secret check of a session core's read or write entry ([`super::step::Core::with_secret`]): the check of
+/// [`read_run`] or [`write_run`], made when the core starts, before its first step.
+pub(crate) struct Admission {
+    pack: PackFns,
+    identity: Option<Identity>,
+    paths: &'static [UnlockPath],
+}
+
+impl Admission {
+    /// The check of a read of `identity`: on the read path, as [`read_run`].
+    pub(crate) fn read(pack: &PackFns, identity: &Identity) -> Admission {
+        Admission {
+            pack: *pack,
+            identity: Some(identity.clone()),
+            paths: &[UnlockPath::Read],
+        }
+    }
+
+    /// The check of a write of `image`: the image's identity on both paths, as [`write_run`].
+    pub(crate) fn write(pack: &PackFns, image: &[u8]) -> Admission {
+        Admission {
+            pack: *pack,
+            identity: (pack.identity)(image),
+            paths: &[UnlockPath::Read, UnlockPath::Write],
+        }
+    }
+
+    /// [`admit`] `secret`: the run state of an admitted secret, none when the run goes on without one.
+    pub(crate) fn admit(self, secret: Option<SecretValue>) -> Result<Option<Scoped>, DriverError> {
+        admit(&self.pack, self.identity.as_ref(), self.paths, secret).map(|s| s.map(Scoped::new))
+    }
 }
 
 /// What the `Debug` output of a driver shows of its secret: whether one is held, never a byte or a length.
