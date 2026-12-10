@@ -867,17 +867,18 @@ impl<P: DriverPack + 'static> Driver<P> {
         }
     }
 
-    /// The unsolicited events (ADR 0037) of the last identify, read, write or restore run of this driver (every
-    /// variant: stream, packet, interruptible, read mode), on success and on error: those of every session of the run
-    /// up to its end, in arrival order, each with the name of its session. Empty when none arrived or no session ran.
+    /// The unsolicited events (ADR 0037) of the last identify, read, write, restore, diagnostic or record run of this
+    /// driver (every variant: stream, packet, interruptible, read mode), with the run's subscription warnings (ADR 0040
+    /// WP-E2) in the same list, on success and on error: those of every session of the run up to its end, in arrival
+    /// order, each with the name of its session. Empty when none arrived or no session ran.
     /// Each such run clears the list at its start; no other run changes it. Information only: no gate, verdict, result
     /// or error code of the run depends on them.
     pub fn take_events(&self) -> Vec<crate::RadioEvent> {
         self.events.take()
     }
 
-    /// Run `run` as an identify, read, write or restore run: its events replace those of the last one. They are also
-    /// handed to a collecting scope in force (an entry that runs through another entry).
+    /// Run `run` as an identify, read, write, restore, diagnostic or record run: its events replace those of the last
+    /// one. They are also handed to a collecting scope in force (an entry that runs through another entry).
     fn collected<R>(&self, run: impl FnOnce() -> R) -> R {
         self.events.take();
         let (result, events) = step::collecting(run);
@@ -1316,15 +1317,17 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::DiagnosticBlob, DriverError> {
-        let streams = &mut Streams(opener);
-        side_read::read_diagnostic(
-            &Self::fns(),
-            &self.options,
-            identity,
-            region,
-            streams,
-            clock,
-        )
+        self.collected(|| {
+            let streams = &mut Streams(opener);
+            side_read::read_diagnostic(
+                &Self::fns(),
+                &self.options,
+                identity,
+                region,
+                streams,
+                clock,
+            )
+        })
     }
 
     /// [`Driver::read_diagnostic`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's
@@ -1336,8 +1339,17 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::DiagnosticBlob, DriverError> {
-        let options = &self.options;
-        side_read::read_diagnostic_packets(&Self::fns(), options, identity, region, opener, clock)
+        self.collected(|| {
+            let options = &self.options;
+            side_read::read_diagnostic_packets(
+                &Self::fns(),
+                options,
+                identity,
+                region,
+                opener,
+                clock,
+            )
+        })
     }
 
     /// Read the record `id` with the sub-selector `sub` of a radio of `identity` over stream transports (schema
@@ -1353,7 +1365,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::RecordBytes, DriverError> {
-        side_read::read_record(&Self::fns(), identity, id, sub, &mut Streams(opener), clock)
+        self.collected(|| {
+            side_read::read_record(&Self::fns(), identity, id, sub, &mut Streams(opener), clock)
+        })
     }
 
     /// [`Driver::read_record`] over packet transports.
@@ -1365,7 +1379,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::RecordBytes, DriverError> {
-        side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
+        self.collected(|| {
+            side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
+        })
     }
 
     /// Run the file request `request` on a radio of `identity` over stream transports (schema 0.3.23, P42; [`files`]):

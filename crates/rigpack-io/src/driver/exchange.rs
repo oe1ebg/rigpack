@@ -58,7 +58,10 @@
 //!   gate, not sent, refused by the radio or not answered only adds a [`SubscriptionWarning`] to the run's side list
 //!   ([`super::step::forward`]); the session goes on, and its outcome, its error and the leave outcome stay as they
 //!   are. The machine's batch that waited for the subscribe or cancel frames goes on with its waits moved by the time
-//!   they took on the link's clock, so their waits never use up the machine's. Every other session sends none of them.
+//!   they took on the link's clock, so their waits never use up the machine's. The answer is the bytes the pack
+//!   accepts: the bytes heard with it before or after it (an event frame, say) are not part of it and stay on the line,
+//!   to reach the machine with its next receive (or a drain), as if the core had not read them; the events among them
+//!   are collected as before (ADR 0037). Every other session sends none of them.
 
 use std::collections::VecDeque;
 
@@ -273,6 +276,11 @@ pub(crate) struct Exchange<'a> {
     resume: Option<Resume>,
     /// The link's clock as last seen while they were sent and answered.
     side_clock: Millis,
+    /// The bytes heard while a subscribe or cancel answer was awaited that are not that answer (an event frame, say):
+    /// they stay on the line and reach the machine with its next receive, as if the core had not read them.
+    line: Vec<u8>,
+    /// The link's clock at the last confirmed send of a machine's frame.
+    sent_at: Millis,
 }
 
 impl<'a> Exchange<'a> {
@@ -307,6 +315,8 @@ impl<'a> Exchange<'a> {
             sides: VecDeque::new(),
             resume: None,
             side_clock: 0,
+            line: Vec::new(),
+            sent_at: 0,
         }
     }
 
@@ -347,6 +357,9 @@ impl<'a> Exchange<'a> {
                 Poll::Emit(Step::Sleep(ms))
             }
             Some(Chore::Drain(window)) => {
+                // bytes held on the line are drained with the rest
+                let held = std::mem::take(&mut self.line);
+                self.keep(held);
                 self.state = State::DrainClock(window);
                 Poll::Emit(Step::Clock)
             }
@@ -610,10 +623,25 @@ impl<'a> Exchange<'a> {
                 }
             }
         }
+        if !self.line.is_empty() {
+            // what the core heard on the line while it awaited a subscribe or cancel answer comes first
+            let bytes = std::mem::take(&mut self.line);
+            let now = self.sent_at.max(self.side_clock);
+            return self.received(bytes, now);
+        }
         self.state = State::Receiving;
         Poll::Emit(Step::Receive {
             deadline: self.deadline,
         })
+    }
+
+    /// Bytes for the machine: heard by the served check, fed, and the machine's answer taken as its next batch.
+    fn received(&mut self, bytes: Vec<u8>, now: Millis) -> Poll<SessionEnd> {
+        if let Some(check) = self.setup.served.as_mut() {
+            check.hear(&bytes);
+        }
+        let actions = self.setup.machine.get().feed(&bytes, now);
+        self.batch(actions, now)
     }
 
     /// The subscribe or cancel frames due before this batch of the machine: the subscribe frames once the mode was
@@ -739,13 +767,12 @@ impl<'a> Exchange<'a> {
                 Some(Event::Received { bytes, now }),
             ) => {
                 self.side_clock = self.side_clock.max(now);
+                let from = heard.len();
                 heard.extend(bytes);
-                if self
-                    .setup
-                    .machine
-                    .get()
-                    .accepts_subscription_answer(&side.frame.step, &heard)
-                {
+                if let Some((start, end)) = self.answer_span(&side.frame.step, &heard, from) {
+                    // the answer is taken; whatever else arrived stays on the line for the machine
+                    self.line.extend_from_slice(&heard[..start]);
+                    self.line.extend_from_slice(&heard[end..]);
                     return self.side_next();
                 }
                 if now >= deadline {
@@ -783,6 +810,20 @@ impl<'a> Exchange<'a> {
                 Poll::Ready(Err(unexpected(event)))
             }
         }
+    }
+
+    /// Where in `heard` the pack's accepted answer to a subscribe or cancel frame of `step` lies, looking only at
+    /// answers that end after `from` (the earlier ends were looked at with the earlier bytes): the first end at which
+    /// some window of the bytes is accepted, and the latest start of such a window. So an event frame, or any other
+    /// frame, that arrived before or after the answer is not taken as part of it.
+    fn answer_span(&mut self, step: &str, heard: &[u8], from: usize) -> Option<(usize, usize)> {
+        let machine = self.setup.machine.get();
+        (from + 1..=heard.len()).find_map(|end| {
+            (0..end)
+                .rev()
+                .find(|&start| machine.accepts_subscription_answer(step, &heard[start..end]))
+                .map(|start| (start, end))
+        })
     }
 
     /// After a subscribe or cancel frame failed on the link: a disconnect while subscribing ends the session; anything
@@ -1036,6 +1077,7 @@ impl Exchange<'_> {
                 Poll::Ready(Err(DriverError::Io(error)))
             }
             (State::Sending, Some(Event::Sent { now })) => {
+                self.sent_at = now;
                 self.purge_due = self.purge.is_some_and(|p| p.before_send);
                 self.frames += 1;
                 self.next_send = now.saturating_add(self.spacing);
@@ -1051,13 +1093,7 @@ impl Exchange<'_> {
             }
             (State::Applying, Some(Event::Applied))
             | (State::Noting, Some(Event::Noted | Event::Interrupted)) => self.perform(),
-            (State::Receiving, Some(Event::Received { bytes, now })) => {
-                if let Some(check) = self.setup.served.as_mut() {
-                    check.hear(&bytes);
-                }
-                let actions = self.setup.machine.get().feed(&bytes, now);
-                self.batch(actions, now)
-            }
+            (State::Receiving, Some(Event::Received { bytes, now })) => self.received(bytes, now),
             (State::Receiving, Some(Event::Failed(IoError::Timeout))) => {
                 self.state = State::Ticking;
                 Poll::Emit(Step::Clock)

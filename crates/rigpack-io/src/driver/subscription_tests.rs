@@ -843,6 +843,75 @@ fn events_change_nothing_but_the_events_list() {
     assert!(loud_events[0].warning.is_none());
 }
 
+/// A made-up event frame of toypacket's declared events: the packet envelope with the command word and a level byte.
+fn event_frame(word: [u8; 2], level: u8) -> Vec<u8> {
+    rigpack_pack_toypacket::proto::packet(&[word[0], word[1], level])
+}
+
+const ALERT: [u8; 2] = [0x7f, 0x01];
+const NOTE: [u8; 2] = [0x7f, 0x02];
+
+#[test]
+fn event_frames_around_a_subscribe_or_cancel_answer_reach_the_events_list_and_change_nothing_else()
+{
+    let quiet = Bench::holding();
+    let (q, quiet_events) = read(&quiet, "mixed-quiet");
+    // an event before the answer, the answer, an event after it: on a subscribe and on a cancel frame
+    let around = |before: Vec<u8>, after: Vec<u8>| [before, ACK.to_vec(), after].concat();
+    let mixed = Bench::holding()
+        .reply(
+            SUB_ALERT,
+            Some(&around(event_frame(ALERT, 1), event_frame(NOTE, 2))),
+        )
+        .reply(UNSUB_NOTE, Some(&around(event_frame(ALERT, 3), Vec::new())))
+        .reply(UNSUB_ALERT, Some(&around(Vec::new(), event_frame(NOTE, 4))));
+    let (m, mixed_events) = read(&mixed, "mixed");
+    assert_eq!(q.unwrap().image, m.unwrap().image);
+    // the same frames sent, no warning
+    assert_eq!(quiet.frames(), mixed.frames());
+    assert!(quiet_events.is_empty());
+    assert!(warnings(&mixed_events).is_empty());
+    // every event frame in arrival order, with its session's name
+    let got: Vec<(&str, &str, &[u8])> = mixed_events
+        .iter()
+        .map(|e| (e.session.as_str(), e.id.as_str(), e.frame.as_slice()))
+        .collect();
+    let (a1, n2, a3, n4) = (
+        event_frame(ALERT, 1),
+        event_frame(NOTE, 2),
+        event_frame(ALERT, 3),
+        event_frame(NOTE, 4),
+    );
+    assert_eq!(
+        got,
+        [
+            ("read", "link_alert", a1.as_slice()),
+            ("read", "level_note", n2.as_slice()),
+            // the cancel frames go out in declaration order: the alert's first
+            ("read", "level_note", n4.as_slice()),
+            ("read", "link_alert", a3.as_slice()),
+        ]
+    );
+}
+
+#[test]
+fn an_event_frame_without_an_answer_leaves_the_outcome_of_the_frame_as_it_was() {
+    // the wait ends without an accepted answer: the bytes heard are taken as the radio's refusal, as before
+    let b = Bench::holding().reply(SUB_ALERT, Some(&event_frame(ALERT, 1)));
+    let (r, events) = read(&b, "event-only");
+    r.unwrap();
+    subscribed_shape(&b);
+    assert_eq!(
+        warnings(&events),
+        [warning(
+            "read",
+            "link_alert",
+            SubscriptionFrameKind::Subscribe,
+            SubscriptionOutcome::Refused
+        )]
+    );
+}
+
 #[test]
 fn every_read_mode_and_transport_entry_subscribes() {
     let dir = folder("modes");
@@ -920,6 +989,39 @@ fn the_side_reads_run_on_a_subscribing_session() {
         let sent = bench.sent.borrow();
         assert!(sent.iter().all(|(p, _, _)| *p == GatePath::Read));
     }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_side_read_hands_its_subscription_warnings_to_the_driver_and_keeps_its_result() {
+    let dir = folder("side-warn");
+    let driver = Driver::<TpSubs>::new(options(&dir));
+    let radio = || {
+        Bench::new(PacketRadio::new(tp_image(), Who::Normal).with_open_records())
+            .reply(UNSUB_NOTE, None)
+    };
+    let (b, c) = (radio(), radio());
+    ENTERED.set(true);
+    let diagnostic = driver.read_diagnostic_packets(&tp_id(), 1, &mut b.clone(), &mut b.clock());
+    let diagnostic_events = driver.take_events();
+    let record = driver.read_record_packets(&tp_id(), 1, 0, &mut c.clone(), &mut c.clock());
+    let record_events = driver.take_events();
+    ENTERED.set(false);
+    diagnostic.unwrap();
+    record.unwrap();
+    for (session, events) in [("diagnostic", diagnostic_events), ("record", record_events)] {
+        assert_eq!(
+            warnings(&events),
+            [warning(
+                session,
+                "level_note",
+                SubscriptionFrameKind::Cancel,
+                SubscriptionOutcome::Unanswered
+            )]
+        );
+    }
+    // each such run replaces the list of the last one
+    assert!(driver.take_events().is_empty());
     fs::remove_dir_all(&dir).unwrap();
 }
 
