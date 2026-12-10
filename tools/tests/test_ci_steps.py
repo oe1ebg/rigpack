@@ -26,7 +26,7 @@ TOOLCHAIN = "rustup toolchain install --no-self-update"
 LATER = ["tool tests", "spec", "fixtures", "rust", "dependency policy (cargo-deny, deny.toml)", "python", "javascript"]
 TEXT_CHECKS = ["deny list", "no radio data", "tracked paths", "action pins", "ADR index", "spec"]
 TEXT_SCRIPTS = ["check_deny_list", "check_no_radio_data", "check_tracked_paths", "check_action_pins",
-                "check_adr_index", "spec_check"]
+                "check_adr_index", "spec_check", "check_schema_freeze"]
 
 STUB = """#!{bash}
 name=${0##*/}
@@ -49,7 +49,7 @@ class Repo:
             (self.root / folder).mkdir(parents=True)
         self.stubs.mkdir()
         shutil.copy(ROOT / "tools" / "ci.sh", self.root / "tools" / "ci.sh")
-        for name in ("tools/spec_check.py", "tools/make_fixtures.py", "packs/p/spec/fields.json",
+        for name in ("tools/spec_check.py", "tools/check_schema_freeze.py", "tools/make_fixtures.py", "packs/p/spec/fields.json",
                      "conformance/MANIFEST.json", "Cargo.toml", "rust-toolchain.toml", "deny.toml",
                      "pnpm-workspace.yaml"):
             (self.root / name).write_text("\n", encoding="utf-8")
@@ -361,3 +361,19 @@ def test_the_guide_and_the_decision_log_describe_the_runbook():
         assert word in section, word
     notes = (ROOT / "SPEC.notes.md").read_text(encoding="utf-8").splitlines()
     assert sum(1 for line in notes if SWITCH in line and "#293" in line) == 1
+
+
+def test_the_freeze_check_runs_after_the_spec_check_in_the_spec_step(repo):
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    spec = next(i for i, c in enumerate(calls) if c.endswith("tools/spec_check.py"))
+    # the steps run in parallel, so other steps' calls may sit in between
+    freeze = [i for i, c in enumerate(calls) if c.endswith("tools/check_schema_freeze.py")]
+    assert len(freeze) == 1 and freeze[0] > spec
+
+
+def test_a_failing_freeze_check_fails_the_spec_step_and_the_run(repo):
+    repo.hook('case "$line" in *check_schema_freeze*) exit 5 ;; esac\n')
+    done, _ = repo.run()
+    assert done.returncode == 5
+    assert summary(done.stdout)["spec"] == "failed"
