@@ -896,11 +896,15 @@ fn event_frames_around_a_subscribe_or_cancel_answer_reach_the_events_list_and_ch
 
 #[test]
 fn an_event_frame_without_an_answer_leaves_the_outcome_of_the_frame_as_it_was() {
-    // the wait ends without an accepted answer: the bytes heard are taken as the radio's refusal, as before
+    // the wait ends without an accepted answer: the bytes heard are taken as the radio's refusal, as before; they
+    // never reach the machine (they are kept with the session's discarded bytes), so the read is unchanged
+    let quiet = Bench::holding();
+    let (q, _) = read(&quiet, "event-only-quiet");
     let b = Bench::holding().reply(SUB_ALERT, Some(&event_frame(ALERT, 1)));
     let (r, events) = read(&b, "event-only");
-    r.unwrap();
+    assert_eq!(q.unwrap().image, r.unwrap().image);
     subscribed_shape(&b);
+    assert_eq!(quiet.frames(), b.frames());
     assert_eq!(
         warnings(&events),
         [warning(
@@ -1383,6 +1387,69 @@ fn a_machine_done_while_entered_gets_its_cancel_frames_before_the_end() {
         [SUB_ALERT, SUB_NOTE, 0, UNSUB_ALERT, UNSUB_NOTE]
     );
     assert!(warnings(&events).is_empty());
+}
+
+#[test]
+fn bytes_of_a_wait_without_an_accepted_answer_are_kept_and_never_fed() {
+    // the alert's subscribe frame is refused; the note's is answered
+    let mut steps = Steps {
+        receives: vec![
+            got(&REFUSE),
+            Event::Received {
+                bytes: Vec::new(),
+                now: WAIT + 10,
+            },
+            got(&ACK),
+            got(b"x"),
+            got(&ACK),
+            got(&ACK),
+        ]
+        .into(),
+        ..Steps::default()
+    };
+    let (end, events) = session(
+        script(vec![Action::Done(Outcome::Completed)]),
+        &mut steps,
+        true,
+    );
+    let end = end.unwrap();
+    assert_eq!(end.outcome, Ok(Outcome::Completed));
+    assert_eq!(end.discarded, [REFUSE.to_vec()]);
+    assert_eq!(warnings(&events).len(), 1);
+}
+
+#[test]
+fn bytes_held_with_a_cancel_answer_at_the_end_of_a_session_are_kept_not_dropped() {
+    // done while entered: the cancel answers carry trailing bytes that no machine takes any more
+    let mut steps = acked(vec![
+        got(&[ACK.as_slice(), b"e1"].concat()),
+        got(&[ACK.as_slice(), b"e2"].concat()),
+    ]);
+    let (end, events) = session(
+        script(vec![Action::Done(Outcome::Completed)]),
+        &mut steps,
+        true,
+    );
+    let end = end.unwrap();
+    assert_eq!(end.outcome, Ok(Outcome::Completed));
+    // held together on the line, kept as one piece at the end
+    assert_eq!(end.discarded, [b"e1e2".to_vec()]);
+    assert!(warnings(&events).is_empty());
+    // a failure while entered: the cancel frames, then the leave; the held bytes are kept the same way
+    let mut steps = acked(vec![
+        got(&[ACK.as_slice(), b"f1"].concat()),
+        got(&ACK),
+        got(b"ok"),
+    ]);
+    let (end, _) = session(script(vec![Action::Failed(nak())]), &mut steps, true);
+    let end = end.unwrap();
+    assert_eq!(end.outcome, Err(nak()));
+    assert_eq!(end.leave, Some(LeaveOutcome::Answered));
+    assert_eq!(end.discarded, [b"f1".to_vec()]);
+    assert_eq!(
+        one_byte(&steps.sent),
+        [SUB_ALERT, SUB_NOTE, 0, UNSUB_ALERT, UNSUB_NOTE, 0]
+    );
 }
 
 #[test]

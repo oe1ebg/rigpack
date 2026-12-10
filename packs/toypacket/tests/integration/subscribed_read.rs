@@ -71,6 +71,9 @@ impl Machine for Subscribed {
     fn leave_frame(&self) -> Option<LeaveFrame> {
         self.0.leave_frame()
     }
+    fn take_events(&mut self) -> Vec<rigpack_proto::Event> {
+        self.0.take_events()
+    }
     fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
         self.0.accepts_leave_answer(bytes)
     }
@@ -117,6 +120,27 @@ impl DriverPack for TpSubs {
     }
     fn identify_machine() -> Built {
         wrap(TpGate::identify_machine())
+    }
+    fn operator_slots(identity: &Identity) -> Vec<rigpack_proto::operator_value::OperatorSlot> {
+        TpGate::operator_slots(identity)
+    }
+    fn live_set_options(identity: &Identity) -> rigpack_proto::LiveSetOptions {
+        TpGate::live_set_options(identity)
+    }
+    fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+        TpGate::restore(identity)
+    }
+    fn live_get_machine(identity: &Identity, keys: &[&str]) -> Built {
+        wrap(TpGate::live_get_machine(identity, keys))
+    }
+    fn live_set_machine(identity: &Identity, pairs: &[(&str, Value)]) -> Built {
+        wrap(TpGate::live_set_machine(identity, pairs))
+    }
+    fn live_set_frames(
+        identity: &Identity,
+        pairs: &[(&str, Value)],
+    ) -> Result<Vec<Vec<u8>>, ProtoError> {
+        TpGate::live_set_frames(identity, pairs)
     }
     fn session(identity: &Identity) -> Session<'_> {
         TpGate::session(identity)
@@ -401,4 +425,68 @@ fn a_failed_read_cancels_before_the_leave_and_keeps_its_code_and_exit() {
     let v: Value = run_error_json(&e, &events);
     assert_eq!(v["subscription_warnings"][0]["frame"], "cancel");
     assert_eq!(v["subscription_warnings"][0]["event"], "link_alert");
+}
+
+/// A made-up event frame of the fixture's declared events: the packet envelope, the command word and a level byte.
+fn event_frame(word: [u8; 2], level: u8) -> Vec<u8> {
+    rigpack_pack_toypacket::proto::packet(&[word[0], word[1], level])
+}
+
+const ALERT: [u8; 2] = [0x7f, 0x01];
+const NOTE: [u8; 2] = [0x7f, 0x02];
+
+#[test]
+fn event_frames_mixed_into_the_answers_are_collected_in_order_and_change_nothing_else() {
+    let quiet = Bench::new(None);
+    let (q, quiet_events) = read_on::<TpSubs>(&quiet, "mixed-quiet");
+    let around = |before: Vec<u8>, after: Vec<u8>| [before, ACK.to_vec(), after].concat();
+    let mixed = Bench::new(None)
+        .reply(
+            SUB_ALERT,
+            Some(&around(event_frame(ALERT, 1), event_frame(NOTE, 2))),
+        )
+        .reply(UNSUB_NOTE, Some(&around(event_frame(ALERT, 3), Vec::new())))
+        .reply(UNSUB_ALERT, Some(&around(Vec::new(), event_frame(NOTE, 4))));
+    let (m, events) = read_on::<TpSubs>(&mixed, "mixed");
+    let (q, m) = (q.unwrap(), m.unwrap());
+    // the outcome and the frames are those of the quiet read, and there is no warning
+    assert_eq!((q.image, q.sha256), (m.image, m.sha256));
+    assert_eq!(quiet.sent.borrow().clone(), mixed.sent.borrow().clone());
+    subscribed_shape(&mixed);
+    assert!(quiet_events.is_empty());
+    assert!(names(&events).is_empty());
+    let got: Vec<(String, Vec<u8>)> = events
+        .iter()
+        .map(|e| (e.id.clone(), e.frame.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("link_alert".to_string(), event_frame(ALERT, 1)),
+            ("level_note".to_string(), event_frame(NOTE, 2)),
+            ("level_note".to_string(), event_frame(NOTE, 4)),
+            ("link_alert".to_string(), event_frame(ALERT, 3)),
+        ]
+    );
+}
+
+#[test]
+fn a_restore_sends_no_subscribe_or_cancel_frame() {
+    let (o, dir) = options("restore");
+    let b = Bench::new(None);
+    let d = Driver::<TpSubs>::new(o);
+    let items = [("gain", json!(12)), ("tone", json!(5))];
+    let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let result = d.restore_packets(
+        &tp_image(),
+        &items,
+        &mut b.clone(),
+        &mut b.clone(),
+        &mut never,
+    );
+    // whatever the run ends in, no made-up one-byte frame was sent
+    assert!(b.shape().iter().all(|&x| x == 0), "{:?}", b.shape());
+    assert!(!b.shape().is_empty(), "{result:?}");
+    assert!(names(&d.take_events()).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }

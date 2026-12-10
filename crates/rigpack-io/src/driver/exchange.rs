@@ -277,7 +277,8 @@ pub(crate) struct Exchange<'a> {
     /// The link's clock as last seen while they were sent and answered.
     side_clock: Millis,
     /// The bytes heard while a subscribe or cancel answer was awaited that are not that answer (an event frame, say):
-    /// they stay on the line and reach the machine with its next receive, as if the core had not read them.
+    /// they stay on the line and reach the machine with its next receive, as if the core had not read them. Bytes
+    /// still held when the session ends are kept with the discarded bytes.
     line: Vec<u8>,
     /// The link's clock at the last confirmed send of a machine's frame.
     sent_at: Millis,
@@ -777,6 +778,7 @@ impl<'a> Exchange<'a> {
                 }
                 if now >= deadline {
                     self.warn(&side, refused_or_unanswered(&heard));
+                    self.keep_unanswered(heard);
                     return self.side_next();
                 }
                 self.state = State::SideReceiving {
@@ -803,6 +805,7 @@ impl<'a> Exchange<'a> {
                     _ => SubscriptionOutcome::Unanswered,
                 };
                 self.warn(&side, outcome);
+                self.keep_unanswered(heard);
                 self.side_failed(error)
             }
             (_, event) => {
@@ -810,6 +813,14 @@ impl<'a> Exchange<'a> {
                 Poll::Ready(Err(unexpected(event)))
             }
         }
+    }
+
+    /// The bytes of a subscribe or cancel wait that ended without an accepted answer: they are the radio's refusal as
+    /// far as the core can tell, so they never reach the machine (a refusal changes nothing but the warning). They are
+    /// not dropped either: they are kept with the discarded bytes. Bytes held on the line from an earlier answer stay
+    /// there for the machine.
+    fn keep_unanswered(&mut self, heard: Vec<u8>) {
+        self.keep(heard);
     }
 
     /// Where in `heard` the pack's accepted answer to a subscribe or cancel frame of `step` lies, looking only at
@@ -922,6 +933,10 @@ impl<'a> Exchange<'a> {
         outcome: Result<Outcome, Failure>,
         leave: Option<LeaveOutcome>,
     ) -> Poll<SessionEnd> {
+        // bytes still held on the line when the session ends (heard with a cancel answer before a leave, or after the
+        // machine's last batch) reach no machine any more: they are kept with the discarded bytes, never dropped
+        let held = std::mem::take(&mut self.line);
+        self.keep(held);
         Poll::Ready(Ok(SessionEnd {
             outcome,
             frames: self.frames,
