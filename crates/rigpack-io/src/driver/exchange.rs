@@ -62,6 +62,21 @@
 //!   accepts: the bytes heard with it before or after it (an event frame, say) are not part of it and stay on the line,
 //!   to reach the machine with its next receive (or a drain), as if the core had not read them; the events among them
 //!   are collected as before (ADR 0037). Every other session sends none of them.
+//! * The unlock and the re-lock (schema 0.3.33, P60, ADR 0040 WP-A2): a session that [`super::unlock`] unlocks runs
+//!   behind the marked gate of its path and starts with one unlock exchange before the machine starts: one frame, its
+//!   answer with the framing and timeout of the declared step, judged by the pack's check. A refused, missing or late
+//!   answer, or a disconnect during it, ends the session with `unlock-refused`, which names the session and the step;
+//!   the machine never starts, so nothing else of the session is sent. With a declared re-lock, the session sends one
+//!   re-lock frame after its data work and before any leave frame: before the machine's own leave frame, before the
+//!   machine's end (success or failure), and before the leave frame of an error or an interrupt; never after a
+//!   disconnect. A failed re-lock is noted for the run ([`super::unlock::note_relock_failed`]) and the session goes on
+//!   to its leave; the run then opens no later session that leads to a write ([`super::unlock`]).
+//!   Neither frame is repeated, retried or sent again after a reconnect; neither passes the served check
+//!   of a request-driven write.
+//! * The nesting (schema 0.3.33, P60): a session that both unlocks and subscribes sends, in this order, the unlock,
+//!   the subscribe frames, the machine's data work, the cancel frames, the re-lock and the leave frame. The unlock and
+//!   re-lock exchanges never send a subscribe or cancel frame. A disconnect while the cancel frames are sent clears the
+//!   re-lock: none is sent after a disconnect.
 
 use std::collections::VecDeque;
 
@@ -74,6 +89,7 @@ use rigpack_proto::{
 use super::rules::{check_digest, gate_requests};
 use super::served::{outside, CheckedFrame, ServedCheck};
 use super::step::{collect, forward, unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
+use super::unlock::{note_relock_failed, SessionUnlock};
 use super::{PackFns, SessionEnd};
 use crate::error::{
     DriverError, IoError, LeaveOutcome, RadioEvent, SubscriptionFrameKind, SubscriptionOutcome,
@@ -204,6 +220,8 @@ enum State {
         deadline: Millis,
         heard: Vec<u8>,
     },
+    /// The link's clock, to start the re-lock exchange before the leave of an ending.
+    Relock,
     /// The confirmation of the send of a subscribe or cancel frame.
     SideSending(Side),
     /// What arrived after a subscribe or cancel frame by the deadline, with the bytes heard so far.
@@ -232,6 +250,27 @@ pub(crate) struct Setup<'a> {
     /// The session subscribes after the mode was entered and cancels before leave (ADR 0040 WP-E2): only the own
     /// read-path session of a read run.
     pub(crate) subscribe: bool,
+    /// The unlock and re-lock exchanges of a session that unlocks (schema 0.3.33); none in every other session.
+    pub(crate) unlock: Option<SessionUnlock>,
+}
+
+/// Where the credential exchanges of a session stand (schema 0.3.33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cred {
+    /// The session does not unlock, or its re-lock is done.
+    Off,
+    /// The unlock exchange runs; the machine has not started.
+    Unlocking,
+    /// The unlock was accepted; a declared re-lock is due before any leave frame.
+    Open,
+    /// The re-lock exchange runs.
+    Relocking,
+}
+
+/// What follows the re-lock exchange: the machine's held batch, or the leave of the session's ending.
+enum AfterRelock {
+    Batch(Vec<Action>, Millis),
+    Leave(Ending),
 }
 
 /// One session.
@@ -266,6 +305,10 @@ pub(crate) struct Exchange<'a> {
     /// The pending progress is the last one of the write after the backup (its `done` reached its `total`): every
     /// write frame of its count has been sent and answered, so the interrupt is not taken there (ADR 0033 WP14).
     after_write: bool,
+    /// The credential exchanges (schema 0.3.33).
+    cred: Cred,
+    /// What the re-lock exchange holds back.
+    after_relock: Option<AfterRelock>,
     /// The subscribe frames were taken up (once, when the mode was first seen entered).
     subscribed: bool,
     /// The cancel frames due, one for every subscribe frame that was sent, in order.
@@ -282,12 +325,18 @@ pub(crate) struct Exchange<'a> {
     line: Vec<u8>,
     /// The link's clock at the last confirmed send of a machine's frame.
     sent_at: Millis,
+    /// The machine's mode was entered when the session's leave began: its leave frame follows the re-lock.
+    leave_entered: bool,
 }
 
 impl<'a> Exchange<'a> {
     pub(crate) fn new(mut setup: Setup<'a>) -> Exchange<'a> {
         let purge = setup.machine.get().purge();
         let purge_due = purge.is_some_and(|p| p.after_open || p.before_send);
+        let cred = match setup.unlock {
+            Some(_) => Cred::Unlocking,
+            None => Cred::Off,
+        };
         Exchange {
             setup,
             narrowed: Vec::new(),
@@ -311,6 +360,8 @@ impl<'a> Exchange<'a> {
             broken: false,
             saved: false,
             after_write: false,
+            cred,
+            after_relock: None,
             subscribed: false,
             cancels: Vec::new(),
             sides: VecDeque::new(),
@@ -318,6 +369,88 @@ impl<'a> Exchange<'a> {
             side_clock: 0,
             line: Vec::new(),
             sent_at: 0,
+            leave_entered: false,
+        }
+    }
+
+    /// The machine that runs now: the unlock or re-lock exchange while it runs, else the session's machine.
+    fn active(&mut self) -> &mut dyn Machine {
+        match (self.cred, self.setup.unlock.as_mut()) {
+            (Cred::Unlocking, Some(u)) => &mut *u.unlock,
+            (
+                Cred::Relocking,
+                Some(SessionUnlock {
+                    relock: Some(r), ..
+                }),
+            ) => &mut **r,
+            _ => self.setup.machine.get(),
+        }
+    }
+
+    /// Whether a declared re-lock is due now (the unlock was accepted and no re-lock ran yet).
+    fn relock_due(&self) -> bool {
+        self.cred == Cred::Open
+            && self
+                .setup
+                .unlock
+                .as_ref()
+                .is_some_and(|u| u.relock.is_some())
+    }
+
+    /// Whether `actions` of the session's machine end its data work: its own leave frame or its end. A failure is
+    /// not taken here: it reaches [`Exchange::leave`], which sends the cancel frames before the re-lock.
+    fn ends_data_work(&mut self, actions: &[Action]) -> bool {
+        let leave = self.setup.machine.get().leave_frame().map(|l| l.frame);
+        actions.iter().any(|a| match a {
+            Action::Done(_) => true,
+            Action::Send(frame) => leave.as_ref() == Some(frame),
+            _ => false,
+        })
+    }
+
+    /// Start the re-lock exchange at `now`; `after` goes on once it has ended.
+    fn relock(&mut self, after: AfterRelock, now: Millis) -> Poll<SessionEnd> {
+        self.cred = Cred::Relocking;
+        self.after_relock = Some(after);
+        let actions = self.active().start(now);
+        self.batch(actions, now)
+    }
+
+    /// The end of a credential exchange: an accepted unlock starts the machine, a refused one ends the session with
+    /// `unlock-refused`; after the re-lock (a failed one is noted for the run) the held batch or leave goes on.
+    fn credential_end(&mut self, accepted: bool) -> Poll<SessionEnd> {
+        let unlock = self.setup.unlock.as_ref();
+        let (unlock_step, relock_step) = unlock
+            .map(|u| (u.unlock_step.clone(), u.relock_step.clone()))
+            .unwrap_or_default();
+        match (self.cred, accepted) {
+            (Cred::Unlocking, true) => {
+                self.cred = Cred::Open;
+                self.state = State::Start;
+                Poll::Emit(Step::Clock)
+            }
+            (Cred::Unlocking, false) => {
+                self.cred = Cred::Off;
+                Poll::Ready(Err(DriverError::UnlockRefused {
+                    session: self.setup.name.to_string(),
+                    step: unlock_step,
+                }))
+            }
+            _ => {
+                self.cred = Cred::Off;
+                if !accepted {
+                    note_relock_failed(self.setup.name, &relock_step);
+                }
+                // a re-lock always starts with what follows it; without one the session leaves with an error
+                let after = self
+                    .after_relock
+                    .take()
+                    .unwrap_or(AfterRelock::Leave(Ending::Error(unexpected(None))));
+                match after {
+                    AfterRelock::Batch(actions, now) => self.batch(actions, now),
+                    AfterRelock::Leave(ending) => self.relock_then_leave(ending),
+                }
+            }
         }
     }
 
@@ -420,16 +553,20 @@ impl<'a> Exchange<'a> {
         if self.setup.probe && actions.iter().any(|a| matches!(a, Action::Configure(_))) {
             return Poll::Ready(Err(DriverError::ProbeConfigure));
         }
+        if self.relock_due() && self.ends_data_work(&actions) {
+            return self.relock(AfterRelock::Batch(actions, now), now);
+        }
         if actions
             .iter()
             .any(|a| matches!(a, Action::Send(_) | Action::Serve(_)))
         {
-            let machine = self.setup.machine.get();
-            self.paused_until = match machine.pause_before_send() {
+            let machine = self.active();
+            let (pause, repeat) = (machine.pause_before_send(), machine.take_repeat());
+            self.paused_until = match pause {
                 0 => 0,
                 pause => now.saturating_add(pause),
             };
-            self.repeat = machine.take_repeat();
+            self.repeat = repeat;
         }
         self.queue = actions.into();
         self.gate_next()
@@ -448,7 +585,10 @@ impl<'a> Exchange<'a> {
         let path = self.setup.path;
         while let Some(action) = self.queue.pop_front() {
             self.check_rate(&action)?;
-            let action = self.check_served(action)?;
+            let action = match self.cred {
+                Cred::Unlocking | Cred::Relocking => action,
+                Cred::Off | Cred::Open => self.check_served(action)?,
+            };
             if let Action::Configure(settings) = action {
                 let control = Control::Line(settings.clone());
                 self.state = State::Mapping(settings);
@@ -533,9 +673,17 @@ impl<'a> Exchange<'a> {
             Some(limit) if value <= limit => {
                 self.narrowed.retain(|(name, _)| *name != bound);
                 self.narrowed.push((bound, value));
-                self.setup.gate =
-                    (pack.gate)(GatePath::Write, &self.setup.identity, &self.narrowed)
-                        .map_err(DriverError::Pack)?;
+                let identity = &self.setup.identity;
+                self.setup.gate = super::unlock::session_gate(
+                    &pack,
+                    GatePath::Write,
+                    identity,
+                    None,
+                    &self.narrowed,
+                    false,
+                    self.setup.unlock.as_ref(),
+                    || (pack.gate)(GatePath::Write, identity, &self.narrowed),
+                )?;
                 Ok(())
             }
             limit => Err(DriverError::AnnouncedBound {
@@ -641,7 +789,7 @@ impl<'a> Exchange<'a> {
         if let Some(check) = self.setup.served.as_mut() {
             check.hear(&bytes);
         }
-        let actions = self.setup.machine.get().feed(&bytes, now);
+        let actions = self.active().feed(&bytes, now);
         self.batch(actions, now)
     }
 
@@ -649,7 +797,8 @@ impl<'a> Exchange<'a> {
     /// first seen entered; the cancel frames once the machine is leaving or has left its mode by its own frame, or is
     /// done while it is entered. None otherwise.
     fn sides_before(&mut self, actions: &[Action]) -> Option<VecDeque<Side>> {
-        if !self.setup.subscribe {
+        // the unlock and re-lock exchanges never send a subscribe or cancel frame
+        if !self.setup.subscribe || matches!(self.cred, Cred::Unlocking | Cred::Relocking) {
             return None;
         }
         let machine = self.setup.machine.get();
@@ -709,7 +858,7 @@ impl<'a> Exchange<'a> {
                     .collect();
                 self.batch(actions, then.saturating_add(spent))
             }
-            Resume::Leave(ending) => self.leave_send(ending),
+            Resume::Leave(ending) => self.relock_then_leave(ending),
         }
     }
 
@@ -837,8 +986,9 @@ impl<'a> Exchange<'a> {
         })
     }
 
-    /// After a subscribe or cancel frame failed on the link: a disconnect while subscribing ends the session; anything
-    /// else goes on with the next frame.
+    /// After a subscribe or cancel frame failed on the link: a disconnect while subscribing ends the session; a
+    /// disconnect while cancelling clears a due re-lock (none is sent after a disconnect); anything else goes on with
+    /// the next frame.
     fn side_failed(&mut self, error: IoError) -> Poll<SessionEnd> {
         match (error, self.cancelling()) {
             (IoError::Disconnected, false) => {
@@ -846,35 +996,60 @@ impl<'a> Exchange<'a> {
                 self.sides.clear();
                 Poll::Ready(Err(self.disconnected()))
             }
+            (IoError::Disconnected, true) => {
+                if self.cred == Cred::Open {
+                    self.cred = Cred::Off;
+                }
+                self.side_next()
+            }
             _ => self.side_next(),
         }
     }
 
     fn end(&mut self, outcome: Result<Outcome, Failure>) -> Poll<SessionEnd> {
+        if matches!(self.cred, Cred::Unlocking | Cred::Relocking) {
+            return self.credential_end(outcome.is_ok());
+        }
         match outcome {
             Ok(outcome) => self.session_end(Ok(outcome), None),
             Err(failure) => self.leave(Ending::Failure(failure)),
         }
     }
 
-    /// The session ends by `ending`: when the machine's mode is entered, its leave frame goes through the gate of the
-    /// session's path and is sent once; otherwise the session ends here.
-    /// A subscribing session first sends its cancel frames ([`Exchange::side_next`]).
+    /// The session ends by `ending`. Nothing else of the batch is emitted. When the machine's mode is entered, a
+    /// subscribing session first sends its cancel frames ([`Exchange::side_next`]); then a due re-lock runs
+    /// ([`Exchange::relock_then_leave`]); then the machine's leave frame goes through the gate of the session's path and
+    /// is sent once. When the mode is not entered, only a due re-lock runs and the session ends.
     fn leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
         let machine = self.setup.machine.get();
         let mode = self.mode_before.take().unwrap_or_else(|| machine.mode());
-        if mode != Mode::Entered {
-            return self.close(ending, None);
-        }
-        // nothing else of the batch is emitted
+        self.leave_entered = mode == Mode::Entered;
         self.queue.clear();
         self.ready.clear();
         self.vendor.clear();
         self.chores.clear();
         self.repeat = None;
+        if !self.leave_entered {
+            return self.relock_then_leave(ending);
+        }
         self.sides = std::mem::take(&mut self.cancels).into();
         self.resume = Some(Resume::Leave(ending));
         self.side_next()
+    }
+
+    /// After the cancel frames of a leave: the due re-lock (it starts on the link's clock and comes back here), then
+    /// the leave frame when the mode was entered, else the end of the session.
+    fn relock_then_leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
+        if self.relock_due() {
+            self.cred = Cred::Relocking;
+            self.after_relock = Some(AfterRelock::Leave(ending));
+            self.state = State::Relock;
+            return Poll::Emit(Step::Clock);
+        }
+        match self.leave_entered {
+            true => self.leave_send(ending),
+            false => self.close(ending, None),
+        }
     }
 
     /// The machine's declared leave frame through the gate of the session's path, sent once; without one the session
@@ -958,6 +1133,24 @@ impl<'a> Exchange<'a> {
     /// for its failure; a `Send` in its answer is never gated or emitted.
     fn disconnected(&mut self) -> DriverError {
         let name = self.setup.name;
+        // no re-lock after a disconnect; a cut unlock is a refused one, a cut re-lock a failed one
+        let cred = std::mem::replace(&mut self.cred, Cred::Off);
+        let steps = self
+            .setup
+            .unlock
+            .as_ref()
+            .map(|u| (u.unlock_step.clone(), u.relock_step.clone()))
+            .unwrap_or_default();
+        match cred {
+            Cred::Unlocking => {
+                return DriverError::UnlockRefused {
+                    session: name.to_string(),
+                    step: steps.0,
+                }
+            }
+            Cred::Relocking => note_relock_failed(name, &steps.1),
+            Cred::Off | Cred::Open => {}
+        }
         self.mode_before = Some(self.setup.machine.get().mode());
         let answer = self.setup.machine.get().disconnected();
         let frames = answer
@@ -1020,6 +1213,12 @@ impl Flow<SessionEnd> for Exchange<'_> {
         if let (Poll::Ready(_), Held::Owned(machine)) = (&poll, &mut self.setup.machine) {
             collect(self.setup.name, machine.take_events());
         }
+        if let (Poll::Ready(_), Some(u)) = (&poll, self.setup.unlock.as_mut()) {
+            collect(self.setup.name, u.unlock.take_events());
+            u.relock
+                .iter_mut()
+                .for_each(|r| collect(self.setup.name, r.take_events()));
+        }
         poll
     }
 }
@@ -1081,8 +1280,8 @@ impl Exchange<'_> {
     fn advance(&mut self, state: State, event: Option<Event>) -> Poll<SessionEnd> {
         match (state, event) {
             (State::Start, None) => self.begin(),
-            (State::Start, Some(Event::Tick { now })) => {
-                let actions = self.setup.machine.get().start(now);
+            (State::Start | State::Relock, Some(Event::Tick { now })) => {
+                let actions = self.active().start(now);
                 self.batch(actions, now)
             }
             (State::Mapping(settings), Some(Event::Requests(requests))) => {
@@ -1114,7 +1313,7 @@ impl Exchange<'_> {
                 Poll::Emit(Step::Clock)
             }
             (State::Ticking, Some(Event::Tick { now })) => {
-                let actions = self.setup.machine.get().tick(now);
+                let actions = self.active().tick(now);
                 self.batch(actions, now)
             }
             (State::ChoreMapping(control), Some(Event::Requests(requests))) => {

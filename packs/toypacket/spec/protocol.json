@@ -1,5 +1,5 @@
 {
- "schema_version": "0.3.30",
+ "schema_version": "0.3.33",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -411,6 +411,24 @@
   },
   {
    "key": "clock_set",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_unlock_step",
+   "framing": "packet_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_relock_step",
    "framing": "packet_answer",
    "timeout_ms": 500,
    "evidence": "?",
@@ -1020,6 +1038,97 @@
     }
    ],
    "doc": "Inner announce message: command code, selector, mode, transfer length and image length (12 bytes).",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_unlock",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "phrase",
+     "offset": 1,
+     "width": 4
+    }
+   ],
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "doc": "Made up. The unlock frame of the locked toy radio: a sync byte, the secret phrase (four bytes, padded) and a sum8 checksum.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_relock",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    }
+   ],
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "doc": "Made up. The frame that locks the locked toy radio again: a sync byte and a sum8 checksum.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_setsecret",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "old_length",
+     "offset": 1,
+     "width": 1
+    },
+    {
+     "name": "old_text",
+     "offset": 2,
+     "width": 4
+    },
+    {
+     "name": "new_length",
+     "offset": 6,
+     "width": 1
+    },
+    {
+     "name": "new_text",
+     "offset": 7,
+     "width": 4
+    }
+   ],
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "doc": "Made up. A frame that would set or change the secret of the toy radio: two length-prefixed text fields. No rule of this protocol names this layout: the gate refuses it.",
    "evidence": "?",
    "source": [
     "capture"
@@ -2429,7 +2538,113 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_phrase",
+   "models": [
+    "TP1A"
+   ],
+   "firmware": [
+    "LK-1.0"
+   ],
+   "step": "tp_unlock_step",
+   "layout": "tp_unlock",
+   "field": "phrase",
+   "type": "secret",
+   "min": 2,
+   "max": 4,
+   "required": true,
+   "encoding": "ascii",
+   "pad": 32,
+   "doc": "Made up. The phrase that unlocks the locked toy radio (the made-up firmware LK-1.0): two to four ASCII characters, padded with spaces.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
   }
+ ],
+ "unlock": [
+ {
+  "key": "tp_unlock_rw",
+  "models": [
+   "TP1A"
+  ],
+  "firmware": [
+   "LK-1.0"
+  ],
+  "paths": [
+   "read",
+   "write"
+  ],
+  "secret": "tp_phrase",
+  "unlock": {
+   "step": "tp_unlock_step",
+   "layout": "tp_unlock"
+  },
+  "relock": {
+   "step": "tp_relock_step",
+   "layout": "tp_relock"
+  },
+  "doc": "Made up. The locked toy radio takes one unlock frame at the start of each session and one re-lock frame before the leave.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ }
+ ],
+ "credential_allowlist": [
+ {
+  "id": "cr_unlock",
+  "unlock": "tp_unlock_rw",
+  "frame": "unlock",
+  "match": {
+   "kind": "structured",
+   "layout": "tp_unlock",
+   "where": [
+    {
+     "field": "sync",
+     "equals": 177
+    },
+    {
+     "frame_length": [
+      6,
+      6
+     ]
+    }
+   ]
+  },
+  "doc": "Made up. The unlock frame of the locked toy radio.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ },
+ {
+  "id": "cr_relock",
+  "unlock": "tp_unlock_rw",
+  "frame": "relock",
+  "match": {
+   "kind": "structured",
+   "layout": "tp_relock",
+   "where": [
+    {
+     "field": "sync",
+     "equals": 178
+    },
+    {
+     "frame_length": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  "doc": "Made up. The re-lock frame of the locked toy radio.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ }
  ],
  "ble": {
   "service": "7a1b0000-0000-4000-8000-00000000a001",

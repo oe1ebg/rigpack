@@ -189,6 +189,31 @@
 //! Every `Configure` must set a rate the pack declares (its `transport` rate, its `rate_search` candidates, its
 //! `rate_change` rate); another ends the session before anything of its batch is sent or applied (`configure-rate`).
 //!
+//! # The per-run secret, the unlock and the re-lock (schema 0.3.33, P60, ADR 0040 WP-A2)
+//!
+//! [`Driver::with_secret`] hands the driver the secret of the next read or write run: one explicit per-run input, not
+//! an option. [`DriverOptions`] and the gate session are unchanged. The read and write entries (stream, packet, GATT,
+//! interruptible, every read mode) take it at their start and drop it when the run ends; no other entry uses it (an
+//! identify, a restore, a live get or set, a side read or a file session never unlocks). Before anything opens, also in
+//! a dry run, the secret is checked against the unlock entry that applies to the run's known identity (the given
+//! identity of a read, the image's of a write) on a path of the run ([`unlock`]): a required slot with no secret is
+//! `secret-missing`, a secret of the wrong encoding or length `secret-invalid`; both name the slot and the declared
+//! range and never the value or its length. A secret for an identity that no unlock entry covers is dropped at once.
+//!
+//! Every session of the run on a path that the entry lists (a read; a write's backup, drift check, write, read-back
+//! and verification read) runs behind the gate of its path built with the per-run marker
+//! ([`rigpack_proto::Gate::new_with_secret`]) and starts with one unlock exchange before the first frame of the pack's
+//! machine; with a declared re-lock it sends one re-lock frame after its data work and before any leave frame
+//! ([`exchange`]). A refused, missing or late unlock answer, or a disconnect during it, ends the run with
+//! `unlock-refused` (nothing else of that session is sent; a write's refused backup read saves nothing and opens no
+//! further session). After a failed re-lock the session still leaves; no later session that leads to a write opens (a
+//! failed re-lock in a read, a write's backup read or drift check ends the run with `relock-failed` before the next
+//! session, and nothing is written). Once the write session has opened, its write is kept, read back and verified, and
+//! a run that would succeed then ends with `relock-failed`. It names the first session and step whose re-lock failed and
+//! lists every such session in order. Its text says that the write was done and verified and is kept (the write session
+//! opened) or that nothing further was written, and in both cases that the radio may be left unlocked. The pack builds the unlock frame without the secret ([`DriverPack::unlock_frame`]); the kit fills the
+//! declared field. The secret never reaches a report, an error, a backup, a stored plan or a gate.
+//!
 //! # The minimum firmware
 //!
 //! When the pack declares a minimum firmware ([`DriverPack::minimum_firmware`], schema 0.3.11), a known firmware below
@@ -281,6 +306,9 @@ mod subscription_tests;
 mod tests;
 #[cfg(test)]
 mod timing_tests;
+mod unlock;
+#[cfg(test)]
+mod unlock_tests;
 #[cfg(test)]
 mod verification_tests;
 
@@ -607,7 +635,24 @@ pub struct Driver<P: DriverPack + 'static> {
     variant_confirmed: bool,
     /// The unsolicited events of the last identify, read, write or restore run ([`Driver::take_events`]).
     events: std::cell::Cell<Vec<crate::RadioEvent>>,
+    /// The secret of the next read or write run ([`Driver::with_secret`]); that run takes it and drops it at its end.
+    secret: std::cell::Cell<Option<rigpack_proto::SecretValue>>,
     pack: PhantomData<fn() -> P>,
+}
+
+impl<P: DriverPack + 'static> std::fmt::Debug for Driver<P> {
+    /// The options, the variant confirmation and whether a secret is held; never the secret.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secret = self.secret.take();
+        let held = secret.is_some();
+        self.secret.set(secret);
+        f.debug_struct("Driver")
+            .field("pack", &P::ID)
+            .field("options", &self.options)
+            .field("variant_confirmed", &self.variant_confirmed)
+            .field("secret", &unlock::held(held))
+            .finish()
+    }
 }
 
 /// The gate of a path for an identity, with the bounds a write session narrowed.
@@ -730,6 +775,17 @@ pub(crate) struct PackFns {
     /// Whether the run takes the caller's interrupt at the progress points of its sessions (ADR 0033 WP14): only the
     /// interruptible identify, read, write and restore entries set it. It is never a permission and widens no gate.
     pub(crate) interruptible: bool,
+    /// The unlock frame of an unlock entry for an identity, without the secret ([`DriverPack::unlock_frame`]).
+    pub(crate) unlock_frame: fn(&Identity, &rigpack_proto::UnlockEntry) -> Option<Vec<u8>>,
+    /// The re-lock frame of an unlock entry for an identity ([`DriverPack::relock_frame`]).
+    pub(crate) relock_frame: fn(&Identity, &rigpack_proto::UnlockEntry) -> Option<Vec<u8>>,
+    /// The pack's check of an unlock answer ([`DriverPack::accepts_unlock_answer`]).
+    pub(crate) accepts_unlock: fn(&rigpack_proto::UnlockEntry, &[u8]) -> bool,
+    /// The pack's check of a re-lock answer ([`DriverPack::accepts_relock_answer`]).
+    pub(crate) accepts_relock: fn(&rigpack_proto::UnlockEntry, &[u8]) -> bool,
+    /// The gate of a path for an identity built with the per-run secret marker (schema 0.3.33): the pack's session
+    /// with an optional read-only opt-in and the narrowed bounds, as the other gates of this table.
+    pub(crate) marked_gate: MarkedGateOf,
     /// Whether the read sessions of the run subscribe to the protocol's declared events after the mode was entered and
     /// cancel before leave (ADR 0040 WP-E2). Only the core's read entries set it, for their own read session: an image
     /// read in any transport, the diagnostic and the record read. Identify, its probe, the write path and the backup
@@ -737,6 +793,17 @@ pub(crate) struct PackFns {
     /// of any other frame.
     pub(crate) subscribing: bool,
 }
+
+/// The marked gate of a path for an identity, with one more read-only opt-in, the narrowed bounds and whether the
+/// session subscribes ([`marked_gate_of`]).
+pub(crate) type MarkedGateOf = fn(
+    GatePath,
+    &Identity,
+    Option<&str>,
+    &[(&'static str, u64)],
+    bool,
+    &rigpack_proto::SecretValue,
+) -> Result<GateFn, ProtoError>;
 
 /// The read-path gate of the pack type with the empty session.
 fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
@@ -760,6 +827,41 @@ fn opt_in_gate_of<P: DriverPack + 'static>(
         },
     )
     .map(|g| Box::new(g) as GateFn)
+}
+
+/// The gate of `path` for the pack type `P` and a run for `identity` with the per-run secret marker (schema 0.3.33):
+/// [`Gate::new_with_secret`] with the pack's session, `opt_in` enabled besides its opt-ins, and its bounds lowered by
+/// `narrowed`. The driver builds it only for a session that unlocks ([`unlock`]). With `subscribing` on, a read-path
+/// gate also enables the protocol's subscription opt-in when the protocol declares subscriptions, as
+/// [`subscription_gate_of`] does (ADR 0040 WP-E2); a write-path gate never does.
+fn marked_gate_of<P: DriverPack + 'static>(
+    path: GatePath,
+    identity: &Identity,
+    opt_in: Option<&str>,
+    narrowed: &[(&'static str, u64)],
+    subscribing: bool,
+    secret: &rigpack_proto::SecretValue,
+) -> Result<GateFn, ProtoError> {
+    let session = P::session(identity);
+    let bounds = rules::narrow_bounds(session.bounds, narrowed);
+    // a protocol that does not load has no gate either: `Gate::new_with_secret` refuses the same text
+    let protocol = (subscribing && path == GatePath::Read)
+        .then(|| rules::protocol_of(P::PROTOCOL).ok())
+        .flatten();
+    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
+    let opt_ins: Vec<&str> = session
+        .opt_ins
+        .iter()
+        .copied()
+        .chain(opt_in)
+        .chain(subscription)
+        .collect();
+    let session = Session {
+        opt_ins: &opt_ins,
+        bounds: &bounds,
+        ..session
+    };
+    Gate::<P>::new_with_secret(path, &session, secret).map(|g| Box::new(g) as GateFn)
 }
 
 /// The read-path gate of the pack type for a subscribing read session of `identity` ([`PackFns::subscription_gate`]):
@@ -863,10 +965,24 @@ impl<P: DriverPack + 'static> Driver<P> {
             options,
             variant_confirmed: false,
             events: std::cell::Cell::new(Vec::new()),
+            secret: std::cell::Cell::new(None),
             pack: PhantomData,
         }
     }
 
+    /// This driver with `secret` as the secret of its next read or write run (schema 0.3.33, P60, ADR 0040 WP-A2). That
+    /// run takes it at its start and drops it when it ends; a later run has none unless it is given again. It is
+    /// checked before anything opens against the unlock entry of the run's identity (`secret-missing`,
+    /// `secret-invalid`), dropped at once when no entry applies, and otherwise used only to fill the unlock frame and to
+    /// build the marked gate of each session that unlocks. It never reaches a report, an error or a stored file.
+    pub fn with_secret(self, secret: rigpack_proto::SecretValue) -> Driver<P> {
+        self.secret.set(Some(secret));
+        self
+    }
+
+    /// The unsolicited events (ADR 0037) of the last identify, read, write or restore run of this driver (every
+    /// variant: stream, packet, interruptible, read mode), on success and on error: those of every session of the run
+    /// up to its end, in arrival order, each with the name of its session. Empty when none arrived or no session ran.
     /// The unsolicited events (ADR 0037) of the last identify, read, write, restore, diagnostic or record run of this
     /// driver (every variant: stream, packet, interruptible, read mode), with the run's subscription warnings (ADR 0040
     /// WP-E2) in the same list, on success and on error: those of every session of the run up to its end, in arrival
@@ -948,6 +1064,11 @@ impl<P: DriverPack + 'static> Driver<P> {
             backup_state: P::backup_state,
             model_access: P::model_access,
             interruptible: false,
+            unlock_frame: P::unlock_frame,
+            relock_frame: P::relock_frame,
+            accepts_unlock: P::accepts_unlock_answer,
+            accepts_relock: P::accepts_relock_answer,
+            marked_gate: marked_gate_of::<P>,
             subscribing: false,
         }
     }
@@ -1041,14 +1162,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
         self.collected(|| {
-            run_variant(
-                &Self::fns(),
-                &self.options,
-                self.variant_confirmed,
-                image,
-                &mut Streams(opener),
-                clock,
-            )
+            unlock::write_run(&Self::fns(), image, self.secret.take(), |image| {
+                run_variant(
+                    &Self::fns(),
+                    &self.options,
+                    self.variant_confirmed,
+                    image,
+                    &mut Streams(opener),
+                    clock,
+                )
+            })
         })
     }
 
@@ -1063,14 +1186,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
         self.collected(|| {
-            run_packets_variant(
-                &Self::fns(),
-                &self.options,
-                self.variant_confirmed,
-                image,
-                opener,
-                clock,
-            )
+            unlock::write_run(&Self::fns(), image, self.secret.take(), |image| {
+                run_packets_variant(
+                    &Self::fns(),
+                    &self.options,
+                    self.variant_confirmed,
+                    image,
+                    opener,
+                    clock,
+                )
+            })
         })
     }
 
@@ -1093,7 +1218,11 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn crate::ble::GattOpener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        self.collected(|| gatt::read(&Self::fns(), &self.options, identity, opener, clock))
+        self.collected(|| {
+            unlock::read_run(&Self::fns(), identity, self.secret.take(), || {
+                gatt::read(&Self::fns(), &self.options, identity, opener, clock)
+            })
+        })
     }
 
     /// [`Driver::write`] over Bluetooth GATT links, with the same rules and the same session core as
@@ -1106,14 +1235,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<Report, DriverError> {
         self.collected(|| {
-            gatt::write(
-                &Self::fns(),
-                &self.options,
-                self.variant_confirmed,
-                image,
-                opener,
-                clock,
-            )
+            unlock::write_run(&Self::fns(), image, self.secret.take(), |image| {
+                gatt::write(
+                    &Self::fns(),
+                    &self.options,
+                    self.variant_confirmed,
+                    image,
+                    opener,
+                    clock,
+                )
+            })
         })
     }
 
@@ -1143,14 +1274,16 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         self.collected(|| {
-            let core = Core::new(flow::read(
-                Self::fns(),
-                self.options.clone(),
-                identity.clone(),
-                None,
-                mode,
-            ));
-            pump(core, &mut StreamLines(&mut Streams(opener)), clock)
+            unlock::read_run(&Self::fns(), identity, self.secret.take(), || {
+                let core = Core::new(flow::read(
+                    Self::fns(),
+                    self.options.clone(),
+                    identity.clone(),
+                    None,
+                    mode,
+                ));
+                pump(core, &mut StreamLines(&mut Streams(opener)), clock)
+            })
         })
     }
 
@@ -1162,7 +1295,11 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
-        self.collected(|| read_packets(&Self::fns(), &self.options, identity, opener, clock))
+        self.collected(|| {
+            unlock::read_run(&Self::fns(), identity, self.secret.take(), || {
+                read_packets(&Self::fns(), &self.options, identity, opener, clock)
+            })
+        })
     }
 
     /// [`Driver::read_with`] over packet transports.
@@ -1174,7 +1311,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         clock: &mut dyn Clock,
     ) -> Result<ReadImage, DriverError> {
         self.collected(|| {
-            read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
+            unlock::read_run(&Self::fns(), identity, self.secret.take(), || {
+                read_packets_in(&Self::fns(), &self.options, identity, mode, opener, clock)
+            })
         })
     }
 
@@ -1194,19 +1333,21 @@ impl<P: DriverPack + 'static> Driver<P> {
         interrupt: &mut dyn Interrupt,
     ) -> Result<Report, DriverError> {
         self.collected(|| {
-            let core = Core::new(flow::write_variant(
-                Self::interruptible_fns(),
-                self.options.clone(),
-                self.variant_confirmed,
-                image,
-                None,
-            ));
-            pump_interruptible(
-                core,
-                &mut StreamLines(&mut Streams(opener)),
-                clock,
-                interrupt,
-            )
+            unlock::write_run(&Self::fns(), image, self.secret.take(), |image| {
+                let core = Core::new(flow::write_variant(
+                    Self::interruptible_fns(),
+                    self.options.clone(),
+                    self.variant_confirmed,
+                    image,
+                    None,
+                ));
+                pump_interruptible(
+                    core,
+                    &mut StreamLines(&mut Streams(opener)),
+                    clock,
+                    interrupt,
+                )
+            })
         })
     }
 
@@ -1219,13 +1360,15 @@ impl<P: DriverPack + 'static> Driver<P> {
         interrupt: &mut dyn Interrupt,
     ) -> Result<Report, DriverError> {
         self.collected(|| {
-            let core = Core::new(flow::write_packets_variant(
-                Self::interruptible_fns(),
-                self.options.clone(),
-                self.variant_confirmed,
-                image,
-            ));
-            pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+            unlock::write_run(&Self::fns(), image, self.secret.take(), |image| {
+                let core = Core::new(flow::write_packets_variant(
+                    Self::interruptible_fns(),
+                    self.options.clone(),
+                    self.variant_confirmed,
+                    image,
+                ));
+                pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+            })
         })
     }
 
@@ -1256,19 +1399,21 @@ impl<P: DriverPack + 'static> Driver<P> {
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
         self.collected(|| {
-            let core = Core::new(flow::read(
-                Self::interruptible_fns(),
-                self.options.clone(),
-                identity.clone(),
-                None,
-                mode,
-            ));
-            pump_interruptible(
-                core,
-                &mut StreamLines(&mut Streams(opener)),
-                clock,
-                interrupt,
-            )
+            unlock::read_run(&Self::fns(), identity, self.secret.take(), || {
+                let core = Core::new(flow::read(
+                    Self::interruptible_fns(),
+                    self.options.clone(),
+                    identity.clone(),
+                    None,
+                    mode,
+                ));
+                pump_interruptible(
+                    core,
+                    &mut StreamLines(&mut Streams(opener)),
+                    clock,
+                    interrupt,
+                )
+            })
         })
     }
 
@@ -1295,13 +1440,15 @@ impl<P: DriverPack + 'static> Driver<P> {
         interrupt: &mut dyn Interrupt,
     ) -> Result<ReadImage, DriverError> {
         self.collected(|| {
-            let core = Core::new(flow::read_packets(
-                Self::interruptible_fns(),
-                self.options.clone(),
-                identity.clone(),
-                mode,
-            ));
-            pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+            unlock::read_run(&Self::fns(), identity, self.secret.take(), || {
+                let core = Core::new(flow::read_packets(
+                    Self::interruptible_fns(),
+                    self.options.clone(),
+                    identity.clone(),
+                    mode,
+                ));
+                pump_interruptible(core, &mut PacketLines(opener), clock, interrupt)
+            })
         })
     }
 

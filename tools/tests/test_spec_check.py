@@ -57,7 +57,7 @@ def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.30' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '0.3.33' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -383,7 +383,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.32' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.33' in x
                for x in problems_of(tree))
 
 
@@ -584,7 +584,7 @@ def test_toyclone_without_the_0_3_6_members_still_passes(tree):
 
 def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
     doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.30'
+    assert doc['schema_version'] == '0.3.33'
     assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
     assert problems_of(packet_tree) == []
 
@@ -909,16 +909,16 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_0_3_32_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_0_3_33_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.3.32'
+    assert schema['x-schema-version'] == '0.3.33'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '0.3.32'
+    assert row['version'] == '0.3.33'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30', '0.3.31', '0.3.32'])
+@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30', '0.3.31', '0.3.33'])
 def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
@@ -927,7 +927,7 @@ def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
 @pytest.mark.parametrize('declared', ['0.2.0', '0.4.0', '0.5.0'])
 def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 0.3.32' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 0.3.33' % declared in x
                for x in problems_of(tree))
 
 
@@ -1152,7 +1152,7 @@ def test_the_descriptions_of_the_body_and_the_subscriptions_name_the_schema_and_
         assert '0.3.32' in text and 'ADR 0040' in text and 'Information only' in text, name
 
 
-# ------------------------------------------------------------------ decoded event bodies in the results (0.1.23)
+# ------------------------------------------------------------------ decoded event bodies in the results (0.1.24)
 
 def _result_errors(definition, document):
     from jsonschema import Draft202012Validator
@@ -1166,7 +1166,7 @@ RESULT_EVENT = {'session': 'read', 'id': 'e', 'at_ms': 1, 'hex': '0102'}
 
 
 def test_an_event_result_with_and_without_decoded_fields_validates():
-    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '0.1.23'
+    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '0.1.24'
     assert _result_errors('event', RESULT_EVENT) == []
     decoded = [{'field': 'a.on', 'bits': [3], 'value': True}, {'field': 'a.mode', 'bits': [0, 1], 'value': 2}]
     assert _result_errors('event', dict(RESULT_EVENT, decoded=decoded)) == []

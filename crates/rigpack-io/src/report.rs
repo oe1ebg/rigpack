@@ -324,7 +324,7 @@ pub fn events_json(events: &[RadioEvent]) -> Value {
     events_json_with(events, &[])
 }
 
-/// The decoded body of an event (schema 0.1.23, ADR 0040), information only: the entries of
+/// The decoded body of an event (schema 0.1.24, ADR 0040), information only: the entries of
 /// [`rigpack_proto::decode_body`] against the definition of the event's id; none when the id has no definition with a
 /// body or the frame is too short.
 fn decoded_of(e: &RadioEvent, defs: &[EventDef]) -> Option<Vec<rigpack_proto::DecodedField>> {
@@ -339,7 +339,7 @@ fn decoded_value_json(v: rigpack_proto::DecodedValue) -> Value {
     }
 }
 
-/// [`events_json`] with the decoded bodies of the events whose id has a definition in `defs` (schema 0.1.23). With an
+/// [`events_json`] with the decoded bodies of the events whose id has a definition in `defs` (schema 0.1.24). With an
 /// empty `defs` the output is the one of [`events_json`].
 pub fn events_json_with(events: &[RadioEvent], defs: &[EventDef]) -> Value {
     Value::Array(
@@ -879,7 +879,9 @@ pub fn exit_of_code(code: &str) -> u8 {
         "generated-source-missing"
         | "operator-value-missing"
         | "operator-value-invalid"
-        | "operator-value-unknown" => 2,
+        | "operator-value-unknown"
+        | "secret-missing"
+        | "secret-invalid" => 2,
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
@@ -903,6 +905,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "backup-not-radio-read"
         | "restore-not-declared"
         | "file-change-refused"
+        | "unlock-refused"
         | "image-size-plan" => 4,
         _ => 1,
     }
@@ -939,6 +942,7 @@ mod exit_tests {
             "live-link-not-opted-in",
             "backup-not-radio-read",
             "restore-not-declared",
+            "unlock-refused",
             "image-size-plan",
         ] {
             assert_eq!(exit_of_code(c), 4, "{c}");
@@ -948,9 +952,12 @@ mod exit_tests {
             "operator-value-missing",
             "operator-value-invalid",
             "operator-value-unknown",
+            "secret-missing",
+            "secret-invalid",
         ] {
             assert_eq!(exit_of_code(c), 2, "{c}");
         }
+        assert_eq!(exit_of_code("relock-failed"), 1);
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
         assert_eq!(exit_of_code("live-interrupted"), 1);
         assert_eq!(exit_of_code("interrupted"), 1);

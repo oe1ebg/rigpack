@@ -898,3 +898,13 @@ def test_the_safety_document_describes_the_event_subscriptions():
                  'A failed frame is a warning', 'subscription_warnings', 'Events stay information only'):
         assert text in safety, text
     assert any(line.startswith('| P59 |') for line in read('docs/CAPABILITIES.md').splitlines())
+
+
+def test_the_safety_document_nests_the_credential_frames_with_the_subscriptions():
+    safety = norm(read('docs/SAFETY.md'))
+    for text in ('Credential frames and the per-run secret', 'unlock, subscribe, data, cancel, re-lock, leave',
+                 'unlock-refused', 'relock-failed', 'the radio may be left unlocked'):
+        assert text in safety, text
+    caps = read('docs/CAPABILITIES.md').splitlines()
+    rows = [line.split('|')[1].strip() for line in caps if line.startswith('| P')]
+    assert 'P60' in rows and rows.index('P60') == rows.index('P59') + 1

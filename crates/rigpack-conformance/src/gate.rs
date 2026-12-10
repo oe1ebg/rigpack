@@ -18,8 +18,8 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use rigpack_proto::{
-    Explanation, Gate, GatePack, GatePath, GatedFrame, GatedVendorRequest, Refusal, Session,
-    VendorRequest,
+    Explanation, Gate, GatePack, GatePath, GatedFrame, GatedVendorRequest, Refusal, SecretValue,
+    Session, VendorRequest,
 };
 
 use crate::files::json_file;
@@ -69,15 +69,18 @@ fn gate<G: GatePack>(config: &Value) -> Gate<G> {
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_u64().unwrap()))
         .collect();
-    Gate::new(
-        path,
-        &Session {
-            opt_ins: &opt_ins,
-            target: config["target"].as_str(),
-            bounds: &bounds,
-        },
-    )
-    .unwrap_or_else(|e| panic!("{}: {e}", config["name"]))
+    let session = Session {
+        opt_ins: &opt_ins,
+        target: config["target"].as_str(),
+        bounds: &bounds,
+    };
+    // `secret_marker`: the per-run marker of a corpus configuration (no secret is in a corpus; the gate never reads one)
+    let built = if config["secret_marker"] == true {
+        Gate::new_with_secret(path, &session, &SecretValue::new("ab"))
+    } else {
+        Gate::new(path, &session)
+    };
+    built.unwrap_or_else(|e| panic!("{}: {e}", config["name"]))
 }
 
 /// A Rust decision in the corpus's form.

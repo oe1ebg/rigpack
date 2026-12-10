@@ -1594,7 +1594,7 @@
    "size": 1373
   },
   "toyclone/lookup/spec_version.json": {
-   "sha256": "acff0e194841b30a880fc75c5bff6072a0444596ec2ebb400948a9feadf1f1cd",
+   "sha256": "234e99b3fc5bd2cff864e97f1d9a6d54d92668ce9e08a14db58480df0c5e7f89",
    "size": 1871
   },
   "toyclone/mirror/get.json": {
@@ -3322,8 +3322,8 @@
    "size": 971
   },
   "toypacket/gate/corpus.json": {
-   "sha256": "3fe8aceae447a91486a81523825c4a1345eafeb38e3ff83d527d7531b24a77d7",
-   "size": 407658
+   "sha256": "93e155b5b4cb427ee9a4f6b3c8e1f2a74df31ae081a17600635f8948f8d5df7a",
+   "size": 550588
   },
   "toypacket/identify/interrupted/01-identify.json": {
    "sha256": "14c400541614da51832351ea61a653251f7228edd0a95d8185b61b1069e35c76",
@@ -3542,8 +3542,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "7972cf3d8136db5772dc4bd36380b4cb5a6eaf3ae79db8e0ab06c5df03fe67f1",
-   "size": 24169
+   "sha256": "9996c252b3e90936069b24477becd655009f2f451d04d5e4bc9260f2f3911527",
+   "size": 25792
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "89491761b537cce45e79635f1d33e58fe7bf1e65dee43c5f9567e3b059340154",
@@ -3558,7 +3558,7 @@
    "size": 1540
   },
   "toypacket/lookup/spec_version.json": {
-   "sha256": "f3ef8e9567479d21e18276c3850f7a5b9f4ee82436ad36d075a5ab78706bc35b",
+   "sha256": "9d94f60c5033da85cbc5ad409dd40ccf3fe34e35cba1679cca86e92e7395f604",
    "size": 1874
   },
   "toypacket/operator_value/radio_id_edit.tpimg": {
@@ -4016,6 +4016,26 @@
   "toypacket/ui_e2e/dependency_rules.tpimg": {
    "sha256": "ad0c78397aa8430a0467a040aeacc30d55223ee7aa392ea6b65c9fc36827d629",
    "size": 172
+  },
+  "toypacket/unlock/radio_locked.tpimg": {
+   "sha256": "76794ead29e683eae0aa898ad892b811bd54e60d2be3eed501394740a455a5a5",
+   "size": 172
+  },
+  "toypacket/unlock/relock_refused/01-read.json": {
+   "sha256": "23b54f8d28047c3ceee7c588ce0051a63824b33221b527606aabb51490c6e076",
+   "size": 1766
+  },
+  "toypacket/unlock/unlock_accepted/01-read.json": {
+   "sha256": "497b688e9396f792db6e0f4f148bb1e6eafb2890c96ff36afc6d72706562f4e5",
+   "size": 1726
+  },
+  "toypacket/unlock/unlock_refused/01-read.json": {
+   "sha256": "01e047eec164adda45669336e045f4bcc0646efa312fa9ac92c526d4a01c9bc4",
+   "size": 638
+  },
+  "toypacket/unlock/unlock_silent/01-read.json": {
+   "sha256": "cd436926e5d90ea4774a073b24d0f3954af8b1d888abf4510e784f8377c7f1f6",
+   "size": 604
   }
  },
  "generator": "tools/make_fixtures.py"

@@ -97,6 +97,19 @@ pub const PADDED_MODEL: &str = "TP1A";
 /// The made-up firmware of that identity.
 pub const PADDED_FIRMWARE: &str = "PD-1.0";
 
+/// The made-up firmware of the locked toy radio (schema 0.3.33, P58): a radio of this identity takes an unlock frame
+/// at the start of each session and a re-lock frame before the leave. No image or scenario of an earlier package
+/// carries it.
+pub const LOCKED_FIRMWARE: &str = "LK-1.0";
+/// The made-up phrase of the locked toy radio, as the radio holds it: the supplied secret padded with spaces.
+pub const LOCK_PHRASE: &[u8; 4] = b"ok  ";
+/// The sync byte of the unlock frame.
+pub const UNLOCK_SYNC: u8 = 0xB1;
+/// The sync byte of the re-lock frame.
+pub const RELOCK_SYNC: u8 = 0xB2;
+/// The sync byte of the made-up set-secret frame, which no rule admits.
+pub const SETSECRET_SYNC: u8 = 0xB3;
+
 /// The made-up model that has live items.
 pub const LIVE_MODEL: &str = "TP1A";
 /// The made-up live items and the largest value of each; their commands are the `items` of `protocol.json`.
@@ -148,6 +161,13 @@ pub mod cmd {
     pub const FILE_READ: u16 = 0x5505;
     /// Close the file session.
     pub const FILE_CLOSE: u16 = 0x5506;
+    /// Made up: unlock the locked toy radio (schema 0.3.33). Only the answer carries this code; the frame is a
+    /// [`crate::proto::UNLOCK_SYNC`] frame.
+    pub const UNLOCK: u16 = 0x5701;
+    /// Made up: lock the locked toy radio again.
+    pub const RELOCK: u16 = 0x5702;
+    /// Made up: set or change the secret. No rule admits it and no machine sends it.
+    pub const SET_SECRET: u16 = 0x5703;
     /// Made up: delete a file. The pack declares no step for it and no rule admits it: no machine ever sends it.
     pub const FILE_DELETE: u16 = 0x5507;
 }
@@ -208,6 +228,47 @@ pub fn announce_message(transfer_length: u32, image_length: u32) -> Vec<u8> {
     p.extend_from_slice(&transfer_length.to_be_bytes());
     p.extend_from_slice(&image_length.to_be_bytes());
     packet(&p)
+}
+
+/// The unlock frame of the locked toy radio **without the secret**: the phrase field holds zero bytes. The kit fills the
+/// declared field with the supplied secret and recomputes the checksum.
+pub fn unlock_request() -> Vec<u8> {
+    let mut f = vec![UNLOCK_SYNC, 0, 0, 0, 0];
+    f.push(checksum(&f));
+    f
+}
+
+/// The re-lock frame of the locked toy radio.
+pub fn relock_request() -> Vec<u8> {
+    let mut f = vec![RELOCK_SYNC];
+    f.push(checksum(&f));
+    f
+}
+
+/// The made-up set-secret frame: two length-prefixed text fields of four bytes (the old and the new text). Nothing
+/// sends it; tests use it to show that the gate refuses it.
+pub fn setsecret_request(old: &str, new: &str) -> Vec<u8> {
+    let field = |t: &str| {
+        let mut b = t.as_bytes().to_vec();
+        b.resize(4, b' ');
+        b
+    };
+    let mut f = vec![SETSECRET_SYNC, old.len().min(4) as u8];
+    f.extend(field(old));
+    f.push(new.len().min(4) as u8);
+    f.extend(field(new));
+    f.push(checksum(&f));
+    f
+}
+
+/// Whether `answer` accepts an unlock: a good answer to the unlock command.
+pub fn accepts_unlock(answer: &[u8]) -> bool {
+    check_answer(cmd::UNLOCK, answer).is_ok()
+}
+
+/// Whether `answer` accepts a re-lock: a good answer to the re-lock command.
+pub fn accepts_relock(answer: &[u8]) -> bool {
+    check_answer(cmd::RELOCK, answer).is_ok()
 }
 
 /// The answer packet of a radio: the request's command with the top bit set, the selector, the status and the body.

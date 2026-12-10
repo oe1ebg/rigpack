@@ -41,15 +41,16 @@ use std::sync::OnceLock;
 
 use rigpack_proto::{
     ApprovedImage, DriverPack, GeneratedValues, Identity, Machine, OperatorSlot, OperatorValues,
-    ProtoError, Readback, RequestWrite, Restore, Session,
+    ProtoError, Readback, RequestWrite, Restore, Session, UnlockEntry,
 };
 use rigpack_spec::{ModelStatus, Region};
 
 use crate::gate::TpGate;
 use crate::proto::{
-    cmd, diagnostic_read, files_export, files_list, identify, live_get, live_set, live_set_frames,
-    protocol, read_image, read_sized, record_read, write_image, write_padded, write_requested,
-    write_stamped, writes_padded, IMAGE_LENGTH, LIVE_MODEL, SELECTOR, SYNC, TRANSFER_LENGTH,
+    accepts_relock, accepts_unlock, cmd, diagnostic_read, files_export, files_list, identify,
+    live_get, live_set, live_set_frames, protocol, read_image, read_sized, record_read,
+    relock_request, unlock_request, write_image, write_padded, write_requested, write_stamped,
+    writes_padded, IMAGE_LENGTH, LIVE_MODEL, LOCKED_FIRMWARE, SELECTOR, SYNC, TRANSFER_LENGTH,
 };
 use crate::{tp_spec, IMAGE, IMAGE_MAGIC};
 
@@ -181,6 +182,11 @@ fn regions() -> &'static [Region] {
         v.sort_by_key(|r| r.offset);
         v
     })
+}
+
+/// Whether the identity is the made-up locked radio (the model TP1A with the firmware [`LOCKED_FIRMWARE`]).
+fn locked(identity: &Identity) -> bool {
+    identity.model == LIVE_MODEL && identity.firmware == LOCKED_FIRMWARE
 }
 
 /// Only the made-up model [`LIVE_MODEL`] has live items.
@@ -346,5 +352,21 @@ impl DriverPack for TpGate {
 
     fn restore(identity: &Identity) -> Option<Restore> {
         protocol().restore().for_model(&identity.model)
+    }
+
+    fn unlock_frame(identity: &Identity, _entry: &UnlockEntry) -> Option<Vec<u8>> {
+        locked(identity).then(unlock_request)
+    }
+
+    fn relock_frame(identity: &Identity, _entry: &UnlockEntry) -> Option<Vec<u8>> {
+        locked(identity).then(relock_request)
+    }
+
+    fn accepts_unlock_answer(_entry: &UnlockEntry, answer: &[u8]) -> bool {
+        accepts_unlock(answer)
+    }
+
+    fn accepts_relock_answer(_entry: &UnlockEntry, answer: &[u8]) -> bool {
+        accepts_relock(answer)
     }
 }

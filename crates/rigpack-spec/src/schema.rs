@@ -616,10 +616,10 @@ mod tests {
     }
 
     #[test]
-    fn an_event_may_carry_decoded_fields_in_schema_0_1_23() {
+    fn an_event_may_carry_decoded_fields_in_schema_0_1_24() {
         assert_eq!(
             schema_version("machine_results.schema.json").unwrap(),
-            "0.1.23"
+            "0.1.24"
         );
         let check = |v: Value| validate_def("machine_results.schema.json", "event", &v, "event");
         let plain = json!({"session": "read", "id": "e", "at_ms": 1, "hex": "0102"});
@@ -831,10 +831,10 @@ mod tests {
     }
 
     #[test]
-    fn the_protocol_schema_at_0_3_32_follows_every_0_3_x_and_names_itself_in_a_refusal() {
-        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.32");
+    fn the_protocol_schema_at_0_3_33_follows_every_0_3_x_and_names_itself_in_a_refusal() {
+        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.33");
         for v in [
-            "0.3.0", "0.3.26", "0.3.27", "0.3.28", "0.3.29", "0.3.30", "0.3.31", "0.3.32",
+            "0.3.0", "0.3.26", "0.3.27", "0.3.28", "0.3.29", "0.3.30", "0.3.31", "0.3.33",
         ] {
             check_schema_version(v, "protocol.schema.json", "protocol.json").unwrap();
         }
@@ -844,7 +844,7 @@ mod tests {
                 .to_string();
             assert!(
                 e.contains(&format!(
-                    "schema_version {v} is not supported by protocol.schema.json 0.3.32"
+                    "schema_version {v} is not supported by protocol.schema.json 0.3.33"
                 )),
                 "{e}"
             );

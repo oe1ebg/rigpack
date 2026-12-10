@@ -1,0 +1,31 @@
+{
+ "description": "The locked radio does not answer the unlock: the run ends after the step timeout with no second unlock frame. Session 1: read.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "unlock-refused",
+  "identity": {
+   "firmware": "LK-1.0",
+   "model": "TP1A",
+   "size": 172
+  },
+  "image": "toypacket/unlock/radio_locked.tpimg",
+  "path": "read",
+  "run": "read",
+  "scenario": "unlock_silent",
+  "secret": "ok",
+  "session": "read",
+  "unlock": {
+   "relock": 0,
+   "sent": 1
+  }
+ },
+ "events": [
+  {
+   "send": "b16f6b2020cb"
+  },
+  {
+   "tick": 501
+  }
+ ],
+ "schema_version": "0.1.0"
+}

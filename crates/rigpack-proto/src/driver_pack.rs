@@ -48,6 +48,11 @@
 //! [`DriverPack::restore`], and tells the driver the embedded image and the state marker of a backup file through
 //! [`DriverPack::backup_state`]; both default to none.
 //!
+//! A pack whose protocol declares unlock entries (schema 0.3.33, [`crate::unlock`]) supplies the unlock and re-lock
+//! frames without the secret and the checks of their answers ([`DriverPack::unlock_frame`],
+//! [`DriverPack::relock_frame`], [`DriverPack::accepts_unlock_answer`], [`DriverPack::accepts_relock_answer`]); all
+//! four default to nothing. The pack never receives the secret.
+//!
 //! Every pack supplies the status and the allowances of its models through [`DriverPack::model_access`] (schema 0.3.24,
 //! P43); it has no default.
 //!
@@ -170,6 +175,31 @@ pub trait DriverPack: GatePack {
     /// across runs. It defaults to none.
     fn operator_slots(_identity: &Identity) -> Vec<crate::operator_value::OperatorSlot> {
         Vec::new()
+    }
+
+    /// The unlock frame of an unlock entry (schema 0.3.33, P58, ADR 0040 WP-A2) for `identity`, **without the secret**:
+    /// a complete frame of the entry's unlock layout whose secret field holds any placeholder bytes. The kit fills the
+    /// secret into the declared field and recomputes the declared checksum ([`crate::UnlockEntry::fill_secret`]);
+    /// pack code never receives the secret. The default supplies none.
+    fn unlock_frame(_identity: &Identity, _entry: &crate::unlock::UnlockEntry) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The re-lock frame of an unlock entry that declares one (schema 0.3.33), complete and without any secret. The
+    /// default supplies none.
+    fn relock_frame(_identity: &Identity, _entry: &crate::unlock::UnlockEntry) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Whether `answer` accepts the unlock of `entry` (schema 0.3.33): the pack's compiled-in check. The default
+    /// accepts nothing.
+    fn accepts_unlock_answer(_entry: &crate::unlock::UnlockEntry, _answer: &[u8]) -> bool {
+        false
+    }
+
+    /// Whether `answer` accepts the re-lock of `entry` (schema 0.3.33). The default accepts nothing.
+    fn accepts_relock_answer(_entry: &crate::unlock::UnlockEntry, _answer: &[u8]) -> bool {
+        false
     }
 
     /// The image of a convert outcome (schema 0.3.25, P45): runs exactly the conversion rule `conversion` with the

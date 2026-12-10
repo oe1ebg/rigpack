@@ -1,4 +1,4 @@
-//! Decoded event bodies in the CLI output (ADR 0040 WP-E3, P60): a pack type that extends toypacket with a body on one
+//! Decoded event bodies in the CLI output (ADR 0040 WP-E3, P61): a pack type that extends toypacket with a body on one
 //! event, a made-up packet link that puts a longer made-up event frame in front of the first answer, and the pack's
 //! own fake radio. The definitions come from the entry's pack type, never from the command line.
 
@@ -41,7 +41,7 @@ fn dead_io(ports: Result<Vec<Value>, String>) -> crate::RadioIo {
 fn declared() -> Vec<EventDef> {
     let spec = rigpack_pack_toypacket::tp_spec();
     let mut v = spec.dictionary("protocol.json").unwrap().clone();
-    v["schema_version"] = json!("0.3.32");
+    v["schema_version"] = json!("0.3.33");
     let alert = v["events"]
         .as_array_mut()
         .unwrap()

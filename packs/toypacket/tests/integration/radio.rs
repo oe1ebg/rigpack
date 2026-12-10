@@ -744,6 +744,8 @@ fn the_gate_corpus_replays_against_the_toypacket_gate() {
         "wr_announce",
         "wr_block",
         "wr_clock",
+        "cr_unlock",
+        "cr_relock",
     ] {
         assert!(
             n.admitting_entries.contains(e),

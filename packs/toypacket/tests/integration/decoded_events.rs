@@ -1,4 +1,4 @@
-//! Decoded event bodies in the reports of a read through the public driver (ADR 0040 WP-E3, P60; SPEC R16): the read
+//! Decoded event bodies in the reports of a read through the public driver (ADR 0040 WP-E3, P61; SPEC R16): the read
 //! runs with the pack's own protocol and its declared event, a made-up packet link that puts a longer made-up event
 //! frame in front of the first answer, and the pack's own fake radio. The body is declared in the test, on a toypacket
 //! record with flag fields, and only reaches the report layer: the shipped spec and the conformance files stay as they
@@ -25,7 +25,7 @@ use rigpack_spec::schema::validate_def;
 /// The pack's events with a made-up body on `link_alert`: the bytes after the command word are a `tp.list` record.
 fn declared() -> Vec<EventDef> {
     let mut v = tp_spec().dictionary("protocol.json").unwrap().clone();
-    v["schema_version"] = json!("0.3.32");
+    v["schema_version"] = json!("0.3.33");
     let alert = v["events"]
         .as_array_mut()
         .unwrap()

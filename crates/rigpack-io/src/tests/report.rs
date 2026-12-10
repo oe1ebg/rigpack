@@ -533,6 +533,28 @@ fn every_variant() -> Vec<DriverError> {
             key: "tc.other".into(),
             message: "no such operator value".into(),
         },
+        DriverError::SecretMissing {
+            slot: "tc.phrase".into(),
+            min: 2,
+            max: 4,
+            encoding: "ascii",
+        },
+        DriverError::SecretInvalid {
+            slot: "tc.phrase".into(),
+            min: 2,
+            max: 4,
+            encoding: "ascii",
+        },
+        DriverError::UnlockRefused {
+            session: "read".into(),
+            step: "tc_unlock".into(),
+        },
+        DriverError::RelockFailed {
+            session: "write".into(),
+            step: "tc_relock".into(),
+            sessions: vec!["write".into()],
+            written: true,
+        },
         DriverError::FileChangeRefused {
             action: "delete".into(),
         },
@@ -618,6 +640,10 @@ fn every_variant_is_listed() {
             | DriverError::RestoreNotDeclared(_)
             | DriverError::ReadNotDeclared(_)
             | DriverError::OperatorValue { .. }
+            | DriverError::SecretMissing { .. }
+            | DriverError::SecretInvalid { .. }
+            | DriverError::UnlockRefused { .. }
+            | DriverError::RelockFailed { .. }
             | DriverError::FileChangeRefused { .. }
             | DriverError::ExportDirMissing { .. }
             | DriverError::ExportExistsDifferent { .. }
@@ -1195,6 +1221,34 @@ fn events_have_four_members_and_reports_require_them() {
     assert_eq!(with["message"], plain["message"]);
     assert_eq!(with["events"].as_array().unwrap().len(), 1);
     assert!(ok("driver_error", &with));
+}
+
+#[test]
+fn relock_failed_says_whether_the_write_was_done_and_lists_every_failed_session() {
+    let after_write = DriverError::RelockFailed {
+        session: "write".into(),
+        step: "tc_relock".into(),
+        sessions: vec!["write".into(), "verify".into()],
+        written: true,
+    }
+    .to_string();
+    assert!(
+        after_write.contains("write, verify sessions"),
+        "{after_write}"
+    );
+    assert!(
+        after_write.contains("the write was done and verified and is kept"),
+        "{after_write}"
+    );
+    let before = DriverError::RelockFailed {
+        session: "backup".into(),
+        step: "tc_relock".into(),
+        sessions: vec!["backup".into()],
+        written: false,
+    }
+    .to_string();
+    assert!(before.contains("the backup session"), "{before}");
+    assert!(before.contains("nothing further was written"), "{before}");
 }
 
 #[test]

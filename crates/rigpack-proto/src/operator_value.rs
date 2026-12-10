@@ -162,54 +162,86 @@ impl OperatorSlot {
     /// width and byte order, and the declared checksum of every layout of the chain recomputed. `None` when the frame
     /// does not follow the layouts or the value does not fit the field.
     pub fn fill(&self, frame: &[u8], value: u64) -> Option<Vec<u8>> {
-        let mut out = frame.to_vec();
-        self.fill_at(0, out.len(), 0, &mut out, value)?;
-        Some(out)
+        fill_with(
+            &self.layouts,
+            &self.chain,
+            &self.field,
+            frame,
+            &|f, bytes| {
+                if f.width < 8 && value >> (8 * f.width) != 0 {
+                    return None;
+                }
+                for (i, b) in bytes.iter_mut().enumerate() {
+                    let shift = if f.byte_order.as_deref() == Some("le") {
+                        i
+                    } else {
+                        f.width - 1 - i
+                    };
+                    *b = (value >> (8 * shift)) as u8;
+                }
+                Some(())
+            },
+        )
     }
+}
 
-    fn fill_at(
-        &self,
-        depth: usize,
-        end: usize,
-        start: usize,
-        out: &mut [u8],
-        value: u64,
-    ) -> Option<()> {
-        let l = self.layouts.get(self.chain.get(depth)?)?;
-        let n = end - start;
-        if depth + 1 == self.chain.len() {
-            let (_, name) = split(&self.field);
-            let f = l.fields.iter().find(|f| f.name == name)?;
-            let bytes = out.get_mut(start + f.offset..start + f.offset + f.width)?;
-            if f.width < 8 && value >> (8 * f.width) != 0 {
-                return None;
-            }
-            for (i, b) in bytes.iter_mut().enumerate() {
-                let shift = if f.byte_order.as_deref() == Some("le") {
-                    i
-                } else {
-                    f.width - 1 - i
-                };
-                *b = (value >> (8 * shift)) as u8;
-            }
-        } else {
-            let p = l.payload.as_ref()?;
-            let (s, e) = span(p.start, p.end, n)?;
-            self.fill_at(depth + 1, start + e, start + s, out, value)?;
-        }
-        if let Some(c) = &l.checksum {
-            let (s, e) = span(c.start, c.end, n)?;
-            let a = at(c.at, n);
-            if c.kind != "sum8" || a < 0 || a >= n as i64 {
-                return None;
-            }
-            let sum = out[start + s..start + e]
-                .iter()
-                .fold(0u8, |x, &y| x.wrapping_add(y));
-            out[start + a as usize] = sum;
-        }
-        Some(())
+/// `frame` with the field `field` of the layout chain `chain` written by `write` (given the field and its bytes), and
+/// the declared sum8 checksum of every layout of the chain recomputed. `None` when the frame does not follow the layouts
+/// or `write` refuses.
+pub(crate) fn fill_with(
+    layouts: &Layouts,
+    chain: &[String],
+    field: &str,
+    frame: &[u8],
+    write: &dyn Fn(&FieldDef, &mut [u8]) -> Option<()>,
+) -> Option<Vec<u8>> {
+    let mut out = frame.to_vec();
+    let n = out.len();
+    fill_at(layouts, chain, field, 0, (0, n), &mut out, write)?;
+    Some(out)
+}
+
+fn fill_at(
+    layouts: &Layouts,
+    chain: &[String],
+    field: &str,
+    depth: usize,
+    (start, end): (usize, usize),
+    out: &mut [u8],
+    write: &dyn Fn(&FieldDef, &mut [u8]) -> Option<()>,
+) -> Option<()> {
+    let l = layouts.get(chain.get(depth)?)?;
+    let n = end - start;
+    if depth + 1 == chain.len() {
+        let (_, name) = split(field);
+        let f = l.fields.iter().find(|f| f.name == name)?;
+        let bytes = out.get_mut(start + f.offset..start + f.offset + f.width)?;
+        write(f, bytes)?;
+    } else {
+        let p = l.payload.as_ref()?;
+        let (s, e) = span(p.start, p.end, n)?;
+        fill_at(
+            layouts,
+            chain,
+            field,
+            depth + 1,
+            (start + s, start + e),
+            out,
+            write,
+        )?;
     }
+    if let Some(c) = &l.checksum {
+        let (s, e) = span(c.start, c.end, n)?;
+        let a = at(c.at, n);
+        if c.kind != "sum8" || a < 0 || a >= n as i64 {
+            return None;
+        }
+        let sum = out[start + s..start + e]
+            .iter()
+            .fold(0u8, |x, &y| x.wrapping_add(y));
+        out[start + a as usize] = sum;
+    }
+    Some(())
 }
 
 /// The operator value slots of a whole protocol.

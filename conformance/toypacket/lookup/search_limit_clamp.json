@@ -326,6 +326,18 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. The unlock frame of the locked toy radio.",
+     "key": "",
+     "section": "credential_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The re-lock frame of the locked toy radio.",
+     "key": "",
+     "section": "credential_allowlist"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Every enter frame is refused unless the programming-mode entry admits it: the maintenance mode never.",
      "key": "dn_enter_other",
      "section": "deny"
@@ -392,6 +404,24 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. The unlock frame of the locked toy radio: a sync byte, the secret phrase (four bytes, padded) and a sum8 checksum.",
+     "key": "tp_unlock",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The frame that locks the locked toy radio again: a sync byte and a sum8 checksum.",
+     "key": "tp_relock",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. A frame that would set or change the secret of the toy radio: two length-prefixed text fields. No rule of this protocol names this layout: the gate refuses it.",
+     "key": "tp_setsecret",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Every answer is one packet envelope: sync byte, payload length, payload, checksum. The frame is the payload length plus 4 bytes.",
      "key": "packet_answer",
      "section": "framings"
@@ -448,6 +478,12 @@
      "dictionary": "toypacket/protocol",
      "doc": "Made up. The unit number the operator supplies for one write; the machine of TP1A with the made-up firmware ID-1.0 sends it in the stamp frame.",
      "key": "tp_unit_id",
+     "section": "operator_values"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The phrase that unlocks the locked toy radio (the made-up firmware LK-1.0): two to four ASCII characters, padded with spaces.",
+     "key": "tp_phrase",
      "section": "operator_values"
     },
     {
@@ -650,6 +686,12 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. The locked toy radio takes one unlock frame at the start of each session and one re-lock frame before the leave.",
+     "key": "tp_unlock_rw",
+     "section": "unlock"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Announce a transfer: the compressed stream length and the image length.",
      "key": "wr_announce",
      "section": "write_set"
@@ -685,8 +727,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 111,
-   "total": 111
+   "shown": 118,
+   "total": 118
   }
  },
  "name": "search_limit_clamp",
