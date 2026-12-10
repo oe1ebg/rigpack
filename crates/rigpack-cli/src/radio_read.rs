@@ -11,7 +11,9 @@ use rigpack_io::report::{diagnostic_json, record_json};
 use rigpack_io::DriverOptions;
 
 use crate::backup_dir;
-use crate::radio::{driver_failed, openers, pick, resolve_port, RadioIo, Watch};
+use crate::radio::{
+    driver_failed, openers, pick, resolve_port, run_failed, warn_lines, RadioIo, Watch,
+};
 use crate::util::line;
 use crate::{Call, RadioEntry, NOT_IMPLEMENTED, REFUSED};
 
@@ -82,12 +84,21 @@ fn diagnostic_run(
         backup_dir: Some(dir),
         ..DriverOptions::default()
     };
-    let result = opened.read_diagnostic(entry, options, &expected, region, &mut *io.clock);
+    let mut events = Vec::new();
+    let result = opened.read_diagnostic(
+        entry,
+        options,
+        &expected,
+        region,
+        &mut *io.clock,
+        &mut events,
+    );
     watch.finish(call.err);
     let blob = match result {
         Ok(b) => b,
-        Err(e) => return Ok(driver_failed(call, &e)),
+        Err(e) => return Ok(run_failed(call, &e, &events)),
     };
+    warn_lines(call, &events);
     if call.json {
         line(call.out, &diagnostic_json(&blob).to_string());
     } else {
@@ -139,12 +150,14 @@ fn record_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Resul
     let port = resolve_port(call, io, entry, NOT_IMPLEMENTED)?;
     let watch = Watch::new(io, None, None);
     let mut opened = openers(call, io, entry, port.as_deref(), &watch, false)?;
-    let result = opened.read_record(entry, &expected, id, sub, &mut *io.clock);
+    let mut events = Vec::new();
+    let result = opened.read_record(entry, &expected, id, sub, &mut *io.clock, &mut events);
     watch.finish(call.err);
     let record = match result {
         Ok(r) => r,
-        Err(e) => return Ok(driver_failed(call, &e)),
+        Err(e) => return Ok(run_failed(call, &e, &events)),
     };
+    warn_lines(call, &events);
     if call.json {
         line(call.out, &record_json(&record).to_string());
     } else {

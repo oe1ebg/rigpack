@@ -72,6 +72,7 @@ pub use driver::{
 };
 pub use error::{
     DriverError, IoError, LeaveOutcome, RadioEvent, RestoreError, RestoreStep, Result,
+    SubscriptionFrameKind, SubscriptionOutcome, SubscriptionWarning,
 };
 pub use fake::{
     Delivery, FakeOpener, FakePacketOpener, Injection, InjectionKind, PacketFake, SentFrame,

@@ -662,6 +662,7 @@ fn a_failed_end_carries_the_events_of_the_run() {
         id: "noted".to_string(),
         at_ms: 5,
         frame: vec![0x01, 0xAB],
+        warning: None,
     };
     let one = end_error(&error, std::slice::from_ref(&event));
     assert_eq!(

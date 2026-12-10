@@ -266,6 +266,38 @@ pub(super) fn uninterruptible(pack: PackFns) -> PackFns {
     }
 }
 
+/// `pack` for the own read session of a read run (an image read in any transport, a diagnostic or record read): it
+/// subscribes after the mode was entered and cancels before leave (ADR 0040 WP-E2). No other session gets it.
+pub(super) fn subscribing(pack: PackFns) -> PackFns {
+    PackFns {
+        subscribing: true,
+        ..pack
+    }
+}
+
+/// Whether the read sessions of `pack` take the subscription gate: the table is [`subscribing`] and the protocol
+/// declares subscriptions (with their opt-in). Every other session, and every pack without subscriptions, keeps the
+/// gate it had.
+fn subscribes(pack: &PackFns) -> bool {
+    pack.subscribing
+        && protocol_of(pack.protocol).is_ok_and(|p| p.subscriptions().opt_in().is_some())
+}
+
+/// The read-path gate of a session of `pack` for `identity`, with the read-only opt-in `extra` when given: for the read
+/// session of a read run of a protocol with subscriptions the gate with the subscription opt-in as well
+/// ([`PackFns::subscription_gate`]); otherwise [`PackFns::opt_in_gate`] or [`PackFns::gate`], as before.
+pub(super) fn read_gate(
+    pack: &PackFns,
+    identity: &Identity,
+    extra: Option<&str>,
+) -> Result<GateFn, ProtoError> {
+    match (subscribes(pack), extra) {
+        (true, extra) => (pack.subscription_gate)(identity, extra),
+        (false, Some(opt_in)) => (pack.opt_in_gate)(identity, opt_in),
+        (false, None) => (pack.gate)(GatePath::Read, identity, &[]),
+    }
+}
+
 /// An interrupt point of an interruptible run between its sessions (ADR 0033 WP14): with `asked` set, a progress step
 /// of `session` that the native pump answers with [`Event::Interrupted`] while the caller's handle is raised, which
 /// ends the run with `interrupted`. Without `asked` nothing is emitted.
@@ -295,7 +327,9 @@ pub(super) fn nobody() -> Identity {
     }
 }
 
-/// A session behind `gate`, with the declared rates of the pack.
+/// A session behind `gate`, with the declared rates of the pack. A read-path session of a run whose pack table is
+/// [`subscribing`] subscribes after the mode was entered and cancels before leave ([`super::exchange`]); no other
+/// session does.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exchange<'a>(
     pack: PackFns,
@@ -320,6 +354,7 @@ pub(super) fn exchange<'a>(
             rates,
             probe,
             served,
+            subscribe: pack.subscribing & (path == GatePath::Read) & !probe,
         })) as BoxFlow<'a, SessionEnd>
     })
 }
@@ -338,7 +373,11 @@ pub(super) fn session_on<'a>(
         None => (GatePath::Read, String::new()),
         Some(digest) => (GatePath::Write, digest),
     };
-    let built = (pack.gate)(path, &identity, &[])
+    let gate = match path {
+        GatePath::Read => read_gate(&pack, &identity, None),
+        GatePath::Write => (pack.gate)(path, &identity, &[]),
+    };
+    let built = gate
         .map_err(DriverError::Pack)
         .and_then(|gate| ServedCheck::of(&pack, &identity, serving).map(|check| (gate, check)));
     and(built, move |(gate, check)| {
@@ -404,7 +443,7 @@ fn opt_in_session<'a>(
     name: &'static str,
 ) -> BoxFlow<'a, SessionEnd> {
     let built = factory(&identity)
-        .and_then(|m| (pack.opt_in_gate)(&identity, opt_in).map(|g| (m, g)))
+        .and_then(|m| read_gate(&pack, &identity, Some(opt_in)).map(|g| (m, g)))
         .map_err(DriverError::Pack);
     and(built, move |(machine, gate)| {
         let machine = Held::Owned(machine);
@@ -1011,9 +1050,11 @@ pub(crate) fn read<'a>(
             open(receive)
                 .then(move |()| {
                     let factory = rule.factory(&pack);
+                    // the read session of a read run, and only it, subscribes (ADR 0040 WP-E2)
+                    let reading = subscribing(pack);
                     match rule {
-                        ReadRule::Plan => full_read(pack, factory, id, "read"),
-                        _ => machine_session(pack, factory, id, "read"),
+                        ReadRule::Plan => full_read(reading, factory, id, "read"),
+                        _ => machine_session(reading, factory, id, "read"),
                     }
                 })
                 .then(move |image| {

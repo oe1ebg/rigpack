@@ -28,7 +28,7 @@ use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::Identity;
 
 use super::exchange::Held;
-use super::flow::{and, backup_dir, done, failed, open, session_on, store, FlowExt};
+use super::flow::{and, backup_dir, done, failed, open, session_on, store, subscribing, FlowExt};
 use super::link::LinkOpener;
 use super::rules::{
     check_id, check_minimum, check_record, check_region, diagnostic_files, image_of, packet_size,
@@ -62,8 +62,9 @@ fn session_bytes<'a>(
 ) -> BoxFlow<'a, Vec<u8>> {
     open(receive)
         .then(move |()| {
+            // the read session of a side read subscribes (ADR 0040 WP-E2)
             session_on(
-                pack,
+                subscribing(pack),
                 name,
                 None,
                 identity,

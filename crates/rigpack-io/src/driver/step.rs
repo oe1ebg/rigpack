@@ -272,6 +272,7 @@ pub(crate) fn collect(session: &'static str, events: Vec<rigpack_proto::Event>) 
                 id: e.id,
                 at_ms: e.at,
                 frame: e.frame,
+                warning: None,
             })
             .collect(),
     );

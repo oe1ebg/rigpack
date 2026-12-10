@@ -1,4 +1,5 @@
-//! Event subscriptions (schema 0.3.32, P58): the loader's refusals, the read-back and the default refusal by the gate.
+//! Event subscriptions (schema 0.3.32, P58; the read-only opt-in P59): the loader's refusals, the read-back and the
+//! decisions of the gate.
 
 use serde_json::{json, Value};
 
@@ -29,6 +30,17 @@ fn base() -> Value {
     v["events"] = json!([
         {"id": "alert", "framing": "line", "offset": 0, "bytes": "21", "doc": "A made-up alert."},
         {"id": "noted", "framing": "line", "offset": 1, "bytes": "4e54", "doc": "A made-up note."}
+    ]);
+    v["opt_ins"].as_array_mut().unwrap().push(json!(
+        {"id": "subs", "description": "Made up.", "paths": ["read"], "evidence": "?", "source": ["capture"]}));
+    let entry = |id: &str, layout: &str, byte: u8| {
+        json!({"id": id, "match": {"kind": "structured", "layout": layout,
+                                   "where": [{"field": "sync", "equals": byte}]},
+               "opt_in": "subs", "evidence": "?", "source": ["capture"]})
+    };
+    v["read_allowlist"].as_array_mut().unwrap().extend([
+        entry("r_sub", "sub_on", 0x55),
+        entry("r_unsub", "sub_off", 0x66),
     ]);
     v["subscriptions"] = json!([
         {"event": "alert",
@@ -154,27 +166,130 @@ fn a_layout_that_an_unlock_entry_uses_is_refused() {
     }
 }
 
-fn rule_refused(section: &str, layout: &str) {
+fn rule_refused(edit: impl FnOnce(&mut Value), id: &str, needle: &str) {
     let mut v = base();
-    v[section].as_array_mut().unwrap().push(
-        json!({"id": "bad_rule", "match": {"kind": "structured", "layout": layout, "where": []},
-               "evidence": "?", "source": ["capture"]}),
-    );
+    edit(&mut v);
     match load(&v) {
-        Err(ProtoError::Rules { id, message }) => {
-            assert_eq!(id, "bad_rule");
-            assert!(message.contains("alert"), "{message}");
+        Err(ProtoError::Rules { id: got, message }) => {
+            assert_eq!(got, id);
+            assert!(message.contains(needle), "{message} lacks {needle}");
         }
         other => panic!("not refused: {other:?}"),
     }
 }
 
+fn entry_of(v: &mut Value, id: &str) -> usize {
+    v["read_allowlist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|e| e["id"] == id)
+        .unwrap()
+}
+
 #[test]
-fn an_ordinary_rule_on_a_subscribe_or_cancel_layout_is_refused() {
-    rule_refused("read_allowlist", "sub_on");
-    rule_refused("read_allowlist", "sub_off");
-    rule_refused("write_set", "sub_on");
-    rule_refused("write_set", "sub_off");
+fn the_opt_in_loads_and_is_reported() {
+    let p = Protocol::from_value(&base()).unwrap();
+    assert_eq!(p.subscriptions().opt_in(), Some("subs"));
+    let p = Protocol::from_value(&demo_json()).unwrap();
+    assert_eq!(p.subscriptions().opt_in(), None);
+}
+
+#[test]
+fn a_write_entry_on_a_subscribe_or_cancel_layout_is_refused() {
+    for layout in ["sub_on", "sub_off"] {
+        rule_refused(
+            |v| {
+                v["write_set"].as_array_mut().unwrap().push(
+                    json!({"id": "bad_rule", "match": {"kind": "structured", "layout": layout, "where": []},
+                           "evidence": "?", "source": ["capture"]}),
+                )
+            },
+            "bad_rule",
+            "alert",
+        );
+    }
+}
+
+#[test]
+fn a_read_entry_without_the_opt_in_is_refused() {
+    rule_refused(
+        |v| {
+            let n = entry_of(v, "r_sub");
+            v["read_allowlist"][n]
+                .as_object_mut()
+                .unwrap()
+                .remove("opt_in");
+        },
+        "r_sub",
+        "alert",
+    );
+}
+
+#[test]
+fn an_opt_in_that_reaches_the_write_path_is_refused() {
+    rule_refused(
+        |v| {
+            for e in v["read_allowlist"].as_array_mut().unwrap() {
+                if e["id"] == "r_sub" || e["id"] == "r_unsub" {
+                    e["opt_in"] = json!("expert");
+                }
+            }
+        },
+        "r_sub",
+        "read path only",
+    );
+}
+
+#[test]
+fn an_opt_in_that_guards_another_entry_is_refused() {
+    rule_refused(
+        |v| {
+            let n = entry_of(v, "r_diag");
+            v["read_allowlist"][n]["opt_in"] = json!("subs");
+        },
+        "r_diag",
+        "guards nothing else",
+    );
+    rule_refused(
+        |v| {
+            v["vendor_control"] = json!({"requests": [
+                {"id": "vc_one", "opt_in": "subs", "paths": ["read"],
+                 "request_type": {"lo": 0, "hi": 0}, "request": {"lo": 0, "hi": 0},
+                 "value": {"lo": 0, "hi": 0}, "index": {"lo": 0, "hi": 0},
+                 "length": {"lo": 0, "hi": 0}, "direction": "in",
+                 "evidence": "?", "source": ["capture"]}]});
+        },
+        "vc_one",
+        "guards nothing else",
+    );
+}
+
+#[test]
+fn different_opt_ins_on_the_entries_are_refused() {
+    rule_refused(
+        |v| {
+            v["opt_ins"].as_array_mut().unwrap().push(json!(
+                {"id": "subs2", "description": "Made up.", "paths": ["read"], "evidence": "?", "source": ["capture"]}));
+            let n = entry_of(v, "r_unsub");
+            v["read_allowlist"][n]["opt_in"] = json!("subs2");
+        },
+        "r_unsub",
+        "differs",
+    );
+}
+
+#[test]
+fn a_layout_without_a_read_entry_is_refused() {
+    for gone in ["r_sub", "r_unsub"] {
+        refused(
+            |v| {
+                let n = entry_of(v, gone);
+                v["read_allowlist"].as_array_mut().unwrap().remove(n);
+            },
+            "no read_allowlist entry",
+        );
+    }
 }
 
 #[test]
@@ -188,18 +303,58 @@ fn a_deny_entry_on_a_subscribe_layout_is_allowed() {
 }
 
 #[test]
-fn the_gate_refuses_a_frame_of_the_subscribe_and_cancel_layouts_by_default() {
+fn the_gate_decides_the_subscribe_and_cancel_frames_by_the_opt_in() {
     use crate::gate::rules::Rules;
-    use crate::gate::{Gate, GatePath, Session};
+    use crate::gate::{Gate, GatePath, Refusal, Session};
     use crate::testkit::DemoPack;
 
     let v = base();
     Protocol::from_value(&v).unwrap();
-    let session = Session::default();
-    for path in [GatePath::Read, GatePath::Write] {
-        let g =
-            Gate::<DemoPack>::with_rules(Rules::load(&v).unwrap(), &[], path, &session).unwrap();
-        assert!(g.check(&[0x55]).is_err());
-        assert!(g.check(&[0x66]).is_err());
+    let gate = |path, opt_ins: &[&str]| {
+        let session = Session {
+            opt_ins,
+            ..Session::default()
+        };
+        Gate::<DemoPack>::with_rules(Rules::load(&v).unwrap(), &[], path, &session).unwrap()
+    };
+    let (g_off, g_on) = (gate(GatePath::Read, &[]), gate(GatePath::Read, &["subs"]));
+    for (frame, entry) in [([0x55], "r_sub"), ([0x66], "r_unsub")] {
+        assert!(g_on.check(&frame).is_ok());
+        assert!(matches!(
+            g_off.check(&frame),
+            Err(Refusal::OptInDisabled { entry: e, opt_in }) if e == entry && opt_in == "subs"
+        ));
+        let w = gate(GatePath::Write, &["subs"]);
+        assert!(matches!(
+            w.check(&frame),
+            Err(Refusal::OptInDisabled { .. })
+        ));
     }
+    // Another frame decides the same with and without the opt-in.
+    assert_eq!(
+        g_off.check(b"ID\n").map(|_| ()).map_err(|e| e.to_string()),
+        g_on.check(b"ID\n").map(|_| ()).map_err(|e| e.to_string())
+    );
+}
+
+#[test]
+fn the_gate_refuses_a_subscribe_frame_that_a_deny_entry_matches() {
+    use crate::gate::rules::Rules;
+    use crate::gate::{Gate, GatePath, Refusal, Session};
+    use crate::testkit::DemoPack;
+
+    let mut v = base();
+    v["deny"].as_array_mut().unwrap().push(
+        json!({"id": "dn_sub", "match": {"kind": "structured", "layout": "sub_on", "where": [{"field": "sync", "equals": 0x55}]},
+               "evidence": "?", "source": ["capture"]}),
+    );
+    Protocol::from_value(&v).unwrap();
+    let session = Session {
+        opt_ins: &["subs"],
+        ..Session::default()
+    };
+    let g = Gate::<DemoPack>::with_rules(Rules::load(&v).unwrap(), &[], GatePath::Read, &session)
+        .unwrap();
+    assert!(matches!(g.check(&[0x55]), Err(Refusal::Denied { deny }) if deny == "dn_sub"));
+    assert!(g.check(&[0x66]).is_ok());
 }
