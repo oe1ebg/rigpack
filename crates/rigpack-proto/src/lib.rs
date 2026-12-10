@@ -119,7 +119,9 @@ pub use device_info::{
 pub use diagnostic_read::{DiagnosticDecl, DiagnosticHooks, DiagnosticRead, DiagnosticRegion};
 pub use driver_pack::{DriverPack, Identity, ReadMode};
 pub use error::{ProtoError, Result};
-pub use events::{BodyBitOrder, BodyField, Event, EventBody, EventDef};
+pub use events::{
+    decode_body, BodyBitOrder, BodyField, DecodedField, DecodedValue, Event, EventBody, EventDef,
+};
 pub use file_session::{ChunkAddress, FileDecl, FileEntry, FileHooks, FileName, FileSession};
 pub use fixed_padded::{Coverage, FixedPadded, FixedPaddedDef, PaddedChecksum, PaddedFrame};
 pub use framer::{

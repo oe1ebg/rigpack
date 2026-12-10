@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use rigpack_proto::{
-    CompatResult, GeneratedEntry, Identity, OwnedMerge, OwnedRange, PlannedCompat, PlannedPreserve,
-    PreserveRecord, Tolerance, WriteKind,
+    CompatResult, EventDef, GeneratedEntry, Identity, OwnedMerge, OwnedRange, PlannedCompat,
+    PlannedPreserve, PreserveRecord, Tolerance, WriteKind,
 };
 use serde_json::{json, Value};
 
@@ -321,17 +321,52 @@ fn unchanged(u: &Unchanged) -> Value {
 /// The JSON of unsolicited events (schema 0.1.20), in arrival order: session, id, time and the frame in hex. The
 /// subscription warnings that travel in the same list ([`RadioEvent::warning`]) are not events.
 pub fn events_json(events: &[RadioEvent]) -> Value {
+    events_json_with(events, &[])
+}
+
+/// The decoded body of an event (schema 0.1.24, ADR 0040), information only: the entries of
+/// [`rigpack_proto::decode_body`] against the definition of the event's id; none when the id has no definition with a
+/// body or the frame is too short.
+fn decoded_of(e: &RadioEvent, defs: &[EventDef]) -> Option<Vec<rigpack_proto::DecodedField>> {
+    let def = defs.iter().find(|d| d.id == e.id)?;
+    rigpack_proto::decode_body(def, &e.frame)
+}
+
+fn decoded_value_json(v: rigpack_proto::DecodedValue) -> Value {
+    match v {
+        rigpack_proto::DecodedValue::Flag(b) => json!(b),
+        rigpack_proto::DecodedValue::Bits(n) => json!(n),
+    }
+}
+
+/// [`events_json`] with the decoded bodies of the events whose id has a definition in `defs` (schema 0.1.24). With an
+/// empty `defs` the output is the one of [`events_json`].
+pub fn events_json_with(events: &[RadioEvent], defs: &[EventDef]) -> Value {
     Value::Array(
         events
             .iter()
             .filter(|e| e.warning.is_none())
             .map(|e| {
-                json!({
+                let mut v = json!({
                     "session": e.session,
                     "id": e.id,
                     "at_ms": e.at_ms,
                     "hex": hex_of(&e.frame),
-                })
+                });
+                if let (Some(list), Some(o)) = (decoded_of(e, defs), v.as_object_mut()) {
+                    let list: Vec<Value> = list
+                        .iter()
+                        .map(|f| {
+                            json!({
+                                "field": f.key,
+                                "bits": f.bits,
+                                "value": decoded_value_json(f.value),
+                            })
+                        })
+                        .collect();
+                    o.insert("decoded".to_string(), Value::Array(list));
+                }
+                v
             })
             .collect(),
     )
@@ -339,17 +374,34 @@ pub fn events_json(events: &[RadioEvent]) -> Value {
 
 /// One text line per event and then one per subscription warning, for the text outputs; none when nothing arrived.
 pub fn event_lines(events: &[RadioEvent]) -> Vec<String> {
+    event_lines_with(events, &[])
+}
+
+/// [`event_lines`] with `; decoded: key=value, ...` appended to the line of an event that decodes against `defs`.
+pub fn event_lines_with(events: &[RadioEvent], defs: &[EventDef]) -> Vec<String> {
     events
         .iter()
         .filter(|e| e.warning.is_none())
         .map(|e| {
-            format!(
+            let mut text = format!(
                 "event: session {} id {} at {} ms: {}",
                 e.session,
                 e.id,
                 e.at_ms,
                 hex_of(&e.frame)
-            )
+            );
+            if let Some(list) = decoded_of(e, defs) {
+                let pairs: Vec<String> = list
+                    .iter()
+                    .map(|f| match f.value {
+                        rigpack_proto::DecodedValue::Flag(b) => format!("{}={b}", f.key),
+                        rigpack_proto::DecodedValue::Bits(n) => format!("{}={n}", f.key),
+                    })
+                    .collect();
+                text.push_str("; decoded: ");
+                text.push_str(&pairs.join(", "));
+            }
+            text
         })
         .chain(warning_lines(events))
         .collect()
@@ -392,9 +444,9 @@ fn warning_lines(events: &[RadioEvent]) -> Vec<String> {
         .collect()
 }
 
-fn with_events(mut v: Value, events: &[RadioEvent]) -> Value {
+fn with_events(mut v: Value, events: &[RadioEvent], defs: &[EventDef]) -> Value {
     if let Some(o) = v.as_object_mut() {
-        o.insert("events".to_string(), events_json(events));
+        o.insert("events".to_string(), events_json_with(events, defs));
         if let Some(w) = subscription_warnings_json(events) {
             o.insert("subscription_warnings".to_string(), w);
         }
@@ -405,12 +457,22 @@ fn with_events(mut v: Value, events: &[RadioEvent]) -> Value {
 /// The JSON form of the error of an identify, read, write or restore run: [`error_json`] with the `events` collected
 /// before the failure (schema 0.1.20).
 pub fn run_error_json(e: &DriverError, events: &[RadioEvent]) -> Value {
-    with_events(error_json(e), events)
+    run_error_json_with(e, events, &[])
+}
+
+/// [`run_error_json`] with the decoded event bodies of `defs`.
+pub fn run_error_json_with(e: &DriverError, events: &[RadioEvent], defs: &[EventDef]) -> Value {
+    with_events(error_json(e), events, defs)
 }
 
 /// The JSON form of a write report (`report` of the schema) with the run's `events`.
 pub fn report_json(r: &Report, events: &[RadioEvent]) -> Value {
-    with_events(report_value(r), events)
+    report_json_with(r, events, &[])
+}
+
+/// [`report_json`] with the decoded event bodies of `defs`.
+pub fn report_json_with(r: &Report, events: &[RadioEvent], defs: &[EventDef]) -> Value {
+    with_events(report_value(r), events, defs)
 }
 
 fn report_value(r: &Report) -> Value {
@@ -423,6 +485,11 @@ fn report_value(r: &Report) -> Value {
 
 /// The JSON form of a read (`read` of the schema). The image is not in it.
 pub fn read_json(r: &ReadImage, events: &[RadioEvent]) -> Value {
+    read_json_with(r, events, &[])
+}
+
+/// [`read_json`] with the decoded event bodies of `defs`.
+pub fn read_json_with(r: &ReadImage, events: &[RadioEvent], defs: &[EventDef]) -> Value {
     let v = json!({
         "kind": "read",
         "identity": identity(&r.identity),
@@ -431,7 +498,7 @@ pub fn read_json(r: &ReadImage, events: &[RadioEvent]) -> Value {
         "sidecar": path(&r.sidecar),
         "sha256": r.sha256,
     });
-    with_events(v, events)
+    with_events(v, events, defs)
 }
 
 /// The result of a diagnostic region read (schema 0.3.20, P40): the blob saved in the backup folder as a diagnostic
@@ -557,11 +624,16 @@ pub fn record_json(r: &RecordBytes) -> Value {
 /// The JSON form of an identify result (`identify` of the schema). `firmware` is `""` and `size` is 0 where the pack
 /// could not tell them.
 pub fn identify_json(i: &Identity, events: &[RadioEvent]) -> Value {
+    identify_json_with(i, events, &[])
+}
+
+/// [`identify_json`] with the decoded event bodies of `defs`.
+pub fn identify_json_with(i: &Identity, events: &[RadioEvent], defs: &[EventDef]) -> Value {
     let v = json!({
         "kind": "identify",
         "identity": identity(i),
     });
-    with_events(v, events)
+    with_events(v, events, defs)
 }
 
 /// The JSON form of a live get (`live_get` of the schema).
@@ -751,11 +823,16 @@ pub enum RestoreReport {
 /// The JSON form of a restore result (`restore` of the schema): the three steps in order, each with its own result.
 /// `events` is the one list of the whole run; the write step's nested report has an empty one.
 pub fn restore_json(r: &RestoreReport, events: &[RadioEvent]) -> Value {
+    restore_json_with(r, events, &[])
+}
+
+/// [`restore_json`] with the decoded event bodies of `defs` in the top-level `events`.
+pub fn restore_json_with(r: &RestoreReport, events: &[RadioEvent], defs: &[EventDef]) -> Value {
     let v = match r {
         RestoreReport::DryRun(p) => json!({
             "kind": "restore-dry-run",
             "steps": [
-                {"step": "write", "plan": with_events(dry_run(&p.write), &[])},
+                {"step": "write", "plan": with_events(dry_run(&p.write), &[], &[])},
                 {"step": "restart", "limit_ms": p.limit_ms, "poll_ms": p.poll_ms},
                 {"step": "live-set", "plan": live_plan(&p.live_set), "temporary": p.temporary},
             ],
@@ -772,13 +849,22 @@ pub fn restore_json(r: &RestoreReport, events: &[RadioEvent]) -> Value {
             ],
         }),
     };
-    with_events(v, events)
+    with_events(v, events, defs)
 }
 
 /// The JSON form of the error of a restore run: the driver error's members, the run's `events` and, when a step ran,
 /// its name (`step`).
 pub fn restore_error_json(e: &RestoreError, events: &[RadioEvent]) -> Value {
-    let mut v = run_error_json(&e.error, events);
+    restore_error_json_with(e, events, &[])
+}
+
+/// [`restore_error_json`] with the decoded event bodies of `defs`.
+pub fn restore_error_json_with(
+    e: &RestoreError,
+    events: &[RadioEvent],
+    defs: &[EventDef],
+) -> Value {
+    let mut v = run_error_json_with(&e.error, events, defs);
     if let (Some(o), Some(step)) = (v.as_object_mut(), e.step) {
         o.insert("step".to_string(), json!(step.name()));
     }

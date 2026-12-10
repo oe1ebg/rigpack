@@ -20,7 +20,8 @@ use rigpack_io::capture::Tap;
 use rigpack_io::capture_import::ImportReport;
 use rigpack_io::device_info::{DeviceInfo, DeviceInfoError, PrivateMask};
 use rigpack_io::report::{
-    error_json, event_lines, identify_json, read_json, run_error_json, DiagnosticBlob, RecordBytes,
+    error_json, event_lines_with, identify_json_with, read_json_with, run_error_json_with,
+    DiagnosticBlob, RecordBytes,
 };
 use rigpack_io::transport::{Opener, PacketOpener, PacketTransport, StreamTransport};
 use rigpack_io::RadioEvent;
@@ -439,6 +440,7 @@ pub struct RadioEntry {
     describe: DescribeFn,
     import: ImportFn,
     hosts: fn(&Identity, &rigpack_proto::Snapshot) -> Vec<rigpack_proto::HostValue>,
+    event_defs: fn() -> Vec<rigpack_proto::EventDef>,
 }
 
 impl RadioEntry {
@@ -475,7 +477,14 @@ impl RadioEntry {
             describe: rigpack_io::explain::gate_verdicts::<P>,
             import: rigpack_io::capture_import::import_text::<P>,
             hosts: hosts_of::<P>,
+            event_defs: P::event_defs,
         }
+    }
+
+    /// The event definitions of the entry's pack type, for the decoded bodies of the outputs (ADR 0040, information
+    /// only). They come from the pack type, never from a caller.
+    pub(crate) fn event_defs(&self) -> Vec<rigpack_proto::EventDef> {
+        (self.event_defs)()
     }
 
     /// The id of the entry: the id of its pack type.
@@ -733,12 +742,17 @@ pub(crate) fn driver_failed(call: &mut Call, e: &DriverError) -> u8 {
 
 /// [`driver_failed`] for an identify, read or write run: the JSON carries the `events` collected before the failure,
 /// the text output one line per event after the message.
-pub(crate) fn run_failed(call: &mut Call, e: &DriverError, events: &[RadioEvent]) -> u8 {
+pub(crate) fn run_failed(
+    call: &mut Call,
+    e: &DriverError,
+    events: &[RadioEvent],
+    defs: &[rigpack_proto::EventDef],
+) -> u8 {
     if call.json {
-        line(call.out, &run_error_json(e, events).to_string());
+        line(call.out, &run_error_json_with(e, events, defs).to_string());
     } else {
         line(call.err, &e.to_string());
-        for l in event_lines(events) {
+        for l in event_lines_with(events, defs) {
             line(call.err, &l);
         }
     }
@@ -748,7 +762,7 @@ pub(crate) fn run_failed(call: &mut Call, e: &DriverError, events: &[RadioEvent]
 /// The subscription warnings of a side read that succeeded, one text line each on stderr. The result JSON of a
 /// diagnostic or record read has no member for them (schema 0.1.22), so stdout stays as the schema says.
 pub(crate) fn warn_lines(call: &mut Call, events: &[RadioEvent]) {
-    for l in event_lines(events) {
+    for l in event_lines_with(events, &[]) {
         if l.starts_with("warning: ") {
             line(call.err, &l);
         }
@@ -1426,10 +1440,13 @@ fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Res
     let saved = watch.finish(call.err);
     let identity = match result {
         Ok(i) => i,
-        Err(e) => return Ok(run_failed(call, &e, &events)),
+        Err(e) => return Ok(run_failed(call, &e, &events, &entry.event_defs())),
     };
     if call.json {
-        line(call.out, &identify_json(&identity, &events).to_string());
+        line(
+            call.out,
+            &identify_json_with(&identity, &events, &entry.event_defs()).to_string(),
+        );
     } else {
         let firmware = match identity.firmware.as_str() {
             "" => "unknown".to_string(),
@@ -1446,7 +1463,7 @@ fn identify_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Res
                 entry.id, identity.model
             ),
         );
-        for l in event_lines(&events) {
+        for l in event_lines_with(&events, &entry.event_defs()) {
             line(call.out, &l);
         }
     }
@@ -1549,14 +1566,17 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
     let saved = watch.finish(call.err);
     let image = match result {
         Ok(i) => i,
-        Err(e) => return Ok(run_failed(call, &e, &events)),
+        Err(e) => return Ok(run_failed(call, &e, &events, &entry.event_defs())),
     };
     if let Err(e) = std::fs::write(out_path, &image.image) {
         line(call.err, &format!("{out_path}: {e}"));
         return Ok(FAILED);
     }
     if call.json {
-        line(call.out, &read_json(&image, &events).to_string());
+        line(
+            call.out,
+            &read_json_with(&image, &events, &entry.event_defs()).to_string(),
+        );
     } else {
         line(
             call.out,
@@ -1568,7 +1588,7 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
                 image.backup.display()
             ),
         );
-        for l in event_lines(&events) {
+        for l in event_lines_with(&events, &entry.event_defs()) {
             line(call.out, &l);
         }
     }
@@ -1582,7 +1602,20 @@ impl RadioEntry {
         self.protocol = protocol;
         self
     }
+
+    /// An entry of the same pack type whose event definitions are `defs` (a pack type that declares an event body).
+    pub(crate) fn with_event_defs(
+        mut self,
+        defs: fn() -> Vec<rigpack_proto::EventDef>,
+    ) -> RadioEntry {
+        self.event_defs = defs;
+        self
+    }
 }
+
+#[cfg(test)]
+#[path = "radio_events_tests.rs"]
+mod radio_events_tests;
 
 #[cfg(test)]
 mod describe_tests {

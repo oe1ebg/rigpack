@@ -633,8 +633,13 @@ entry still wins. Turning the opt-in on changes no decision for any other frame.
   fails to send or that the gate refuses adds an entry to `subscription_warnings` of the read report or the driver error
   (machine results schema 0.1.22; no frame bytes, present only when not empty). The run keeps its result and its code,
   and goes on with the next frame; the cancel frame of a subscription whose subscribe failed is still sent.
-- **Events stay information only** (ADR 0037). Event frames are collected as before; no gate decision, verdict, write
-  precondition, compare, error code or exit code depends on them. Nothing here decodes an event body or skips a step.
+- **Events stay information only** (ADR 0037, ADR 0040). Event frames are collected as before; no gate decision, verdict, write
+  precondition, compare, error code or exit code depends on them. The body of an event that declares one (schema 0.3.32)
+  is decoded only when a report or an output is built (machine results schema 0.1.24, P61): the protocol crate has a pure
+  function of the definition and the frame, the pack hands out its definitions through `DriverPack::event_defs`, and
+  only the report layer of `rigpack-io`, the CLI and the wasm end values call it. The driver, the gate, the write policy,
+  the machines and the session core never read a decoded value or the definitions (a source scan test pins this), and no
+  option, argument or binding call supplies definitions. Nothing here skips a step.
 
 ## Bluetooth slices (schema 0.3.28, capability P53, ADR 0037)
 

@@ -485,6 +485,13 @@ pub trait DriverPack: GatePack {
         })
     }
 
+    /// The pack's event definitions, resolved against its field dictionary, for the report layer to decode event
+    /// bodies (ADR 0040, information only). Nothing in the driver, gate or machines reads them. The default is empty:
+    /// no event is decoded.
+    fn event_defs() -> Vec<crate::EventDef> {
+        Vec::new()
+    }
+
     /// The identify machine of the pack (ADR 0023): it asks the radio who it is and ends with
     /// `Done(Outcome::Identity(..))`. The driver runs it behind the read-path gate of the empty session (no opt-in, no
     /// target, no bounds), so it sends only frames of the pack's `read_allowlist` that this session admits, emits no
