@@ -363,7 +363,7 @@ fn paths_split_expand_and_put() {
 /// The mini kit whose `copy` rule scales `rows[].freq` by the caller parameter `factor` (1 to 100).
 fn param_kit() -> crate::pack::Kit {
     kit_edit(|f| {
-        f["schema_version"] = json!("0.1.1");
+        f["schema_version"] = json!("1.0.0");
         let i = rule_of(f, "copy");
         f["rules"][i]["fields"][4]["multiply_param"] = json!("factor");
         f["rules"][i]["params"] =
@@ -483,7 +483,7 @@ fn rules_without_params_convert_exactly_as_before() {
 fn a_rule_runs_by_its_key_and_a_wrong_key_or_pair_is_refused() {
     // two rules between the same two formats: the key picks one, selecting by formats alone takes the first
     let kit = kit_edit(|f| {
-        f["schema_version"] = json!("0.1.1");
+        f["schema_version"] = json!("1.0.0");
         let i = rule_of(f, "copy");
         let mut second = f["rules"][i].clone();
         second["key"] = json!("copy_scaled");

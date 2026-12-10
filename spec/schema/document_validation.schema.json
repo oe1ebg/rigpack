@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/document_validation.schema.json",
   "title": "The result of validating a document against the generated schema of its format",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "What `validate_document` (binding API), `validate` (CLI) and `file_validate` (MCP) return (ADR 0033 WP6, capability F38): whether the document follows the generated JSON Schema of its pack and format, and each violation with the RFC 6901 JSON Pointer of the place (the empty string is the root), the schema keyword that failed and a message. A message names only the path, the keyword and facts of the schema (the expected type, the allowed range or names); it never repeats a value of the document, so a secret cannot leak through it (SPEC R20). The violations are sorted by path and keyword and capped at 200; `truncated` says that there were more.",
   "type": "object",
   "additionalProperties": false,

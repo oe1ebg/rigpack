@@ -70,7 +70,7 @@ pub fn masked_spec() -> &'static Spec {
             marks(v)
         };
         let fields = json!({
-            "schema_version": "0.1.13", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "formats": [marks(json!({"key": "m_file", "name": "Masked", "radio": "M",
                 "layouts": [{"name": "main", "size": 17, "models": ["M1"]}]}))],
             "regions": [marks(json!({"key": "m_file.body", "format": "m_file", "layouts": ["main"], "offset": 0,
@@ -87,7 +87,7 @@ pub fn masked_spec() -> &'static Spec {
                 {"field": "m.rec.pass", "seed": "m.rec.pseed", "function": "xor_repeat"},
             ],
         });
-        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["M"]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["M"]});
         let leak = |v: Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
         let files: &'static [(&'static str, &'static str)] = Box::leak(
             vec![("fields.json", leak(fields)), ("version.json", leak(version))].into_boxed_slice(),
@@ -617,7 +617,7 @@ pub mod mini {
     /// The dictionaries of the mini pack as JSON values.
     pub fn files() -> Vec<(&'static str, Value)> {
         let fields = json!({
-            "schema_version": "0.1.4", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "formats": [m(json!({"key": "mini_image", "name": "Mini image", "radio": "MN-1", "build_from_defaults": true,
                 "layouts": [{"name": "main", "size": 30, "models": ["M1", "M2"]}],
                 "detect": m(json!({"rules": [
@@ -646,9 +646,9 @@ pub mod mini {
                 field("mini.row.tag", "mini.row", 3, 1, "ascii", "tag", json!({"default": "."})),
             ],
         });
-        let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [m(json!({
+        let enums = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "enums": [m(json!({
             "key": "mini.mode", "name": "Mode", "values": [{"value": 0, "name": "a"}, {"value": 1, "name": "b"}, {"value": 2, "name": "c"}]}))]});
-        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["MN-1"],
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["MN-1"],
             "models": [{"code": "M1", "verified": true}, {"code": "M2", "verified": true}]});
         let map =
             |from: &str, to: &str, path: &str| json!({"from": from, "to": to, "to_path": path});
@@ -668,7 +668,7 @@ pub mod mini {
         let rules = vec![rule("copy", "mini"), rule("from_mini2", "mini2")];
         fields_rule.clear();
         let conversion =
-            json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "rules": rules});
+            json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "rules": rules});
         vec![
             ("fields.json", fields),
             ("enums.json", enums),

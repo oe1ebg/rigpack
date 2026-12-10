@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/document.schema.json",
   "title": "Radio document, base",
-  "x-schema-version": "0.1.1",
+  "x-schema-version": "1.0.0",
   "description": "The radio-centred document every rigpack library exports and imports (SPEC R5): a JSON value. This schema is the radio-neutral base. A pack extends it with its own sections (memories, settings, vendor sections) in a schema of its own that lists this one in allOf. A section the source does not carry is absent, never empty. Program-only data lives under vendor.<program>; deleting vendor leaves a complete radio description.",
   "type": "object",
   "required": [

@@ -50,14 +50,14 @@ def test_the_repository_passes():
     assert '2 packs' in notes[0]
 
 
-def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports_0_3_5(tmp_path):
+def test_the_toypacket_dictionaries_pass_and_declare_the_usb_protocol_with_ports(tmp_path):
     shutil.copytree(ROOT / 'spec' / 'schema', tmp_path / 'spec' / 'schema')
     shutil.copytree(ROOT / 'spec' / 'dictionary', tmp_path / 'spec' / 'dictionary')
     shutil.copytree(ROOT / 'packs' / 'toypacket', tmp_path / 'packs' / 'toypacket',
                     ignore=shutil.ignore_patterns('target', 'tests'))
     assert problems_of(tmp_path) == []
     proto = load(tmp_path / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert proto['schema_version'] == '0.3.33' and 'usb' in proto and 'transport' not in proto
+    assert proto['schema_version'] == '1.0.0' and 'usb' in proto and 'transport' not in proto
     assert [r['class'] for r in proto['ports']] == ['excluded']
 
 
@@ -81,15 +81,15 @@ def test_a_schema_change_without_a_version_bump_fails(tree):
 def test_a_version_bump_that_is_not_recorded_fails(tree):
     p = tree / 'spec' / 'schema' / 'enums.schema.json'
     doc = load(p)
-    doc['x-schema-version'] = '0.1.9'
+    doc['x-schema-version'] = '1.0.1'
     doc['description'] = 'changed'
     save(p, doc)
     problems = problems_of(tree)
-    assert any('enums.schema.json: x-schema-version is 0.1.9, versions.json says' in x for x in problems), problems
+    assert any('enums.schema.json: x-schema-version is 1.0.1, versions.json says' in x for x in problems), problems
     # the version is recorded in versions.json, but the sha256 is the old one
     table_path = tree / 'spec' / 'schema' / 'versions.json'
     table = load(table_path)
-    table['schemas']['enums.schema.json']['version'] = '0.1.9'
+    table['schemas']['enums.schema.json']['version'] = '1.0.1'
     save(table_path, table)
     assert any('enums.schema.json: the schema changed without a version bump' in x for x in problems_of(tree))
     # a correct bump passes (and the dictionaries still follow the same minor)
@@ -155,7 +155,12 @@ def test_the_schema_version_of_a_dictionary_must_follow_the_kits(tree):
     edit_dictionary(tree, 'version.json', lambda d: d.update(schema_version='0.2.0'))
     assert any('version.json: schema_version 0.2.0 is not supported by version.schema.json' in x for x in problems_of(tree))
     edit_dictionary(tree, 'version.json', lambda d: d.update(schema_version='0.1.7'))
-    assert problems_of(tree) == []  # a patch version of the same minor is fine before 1.0
+    assert any('version.json: schema_version 0.1.7 is not supported by version.schema.json 1.0.0' in x
+               for x in problems_of(tree))  # a 0.x dictionary is refused by the 1.0.0 kit
+    edit_dictionary(tree, 'version.json', lambda d: d.update(schema_version='1.0.7'))
+    assert problems_of(tree) == []  # a patch version of the same minor is fine
+    edit_dictionary(tree, 'version.json', lambda d: d.update(schema_version='1.1.0'))
+    assert any('schema_version 1.1.0 is not supported' in x for x in problems_of(tree))
     assert sc.compatible((1, 0, 0), (1, 2, 5)) and not sc.compatible((1, 3, 0), (1, 2, 5))
     assert not sc.compatible((2, 0, 0), (1, 2, 5)) and not sc.compatible((1, 1, 0), (0, 1, 0))
 
@@ -296,7 +301,7 @@ def with_usb(tree, edit=lambda u: None):
 
 def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_ports_and_a_purge_sequence(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.30'
+    assert doc['schema_version'] == '1.0.0'
     purged = [q for q in doc['sequences'] if 'purge' in q]
     assert [q['key'] for q in purged] == ['clone_read_purge']
     assert purged[0]['purge']['after_open'] is True and purged[0]['purge']['window_ms'] == 20
@@ -309,9 +314,8 @@ def test_toyclone_declares_0_3_9_with_a_usb_object_a_vendor_table_partial_write_
 
 # ------------------------------------------------------------------------ vendor control table (0.3.3)
 
-def test_a_0_3_2_dictionary_still_passes(tree):
-    edit_dictionary(tree, 'protocol.json', lambda d: (d.update(schema_version='0.3.2'), d.pop('vendor_control'),
-                                                      d['usb'].pop('in_header_bytes')))
+def test_a_dictionary_without_the_vendor_control_table_still_passes(tree):
+    edit_dictionary(tree, 'protocol.json', lambda d: (d.pop('vendor_control'), d['usb'].pop('in_header_bytes')))
     assert problems_of(tree) == []
 
 
@@ -383,7 +387,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 0.3.33' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.0.0' in x
                for x in problems_of(tree))
 
 
@@ -409,11 +413,11 @@ def test_a_packet_sequence_is_a_valid_kind_and_an_unknown_kind_is_not(tree):
 
 # ------------------------------------------------------------------------ rate search and rate change (0.3.2)
 
-def test_the_0_3_0_and_0_3_1_dictionaries_still_pass(tree):
-    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.3.0'))
-    assert problems_of(tree) == []
-    edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.3.1'))
-    assert problems_of(tree) == []
+def test_the_0_3_0_and_0_3_1_dictionaries_are_refused_by_the_1_0_0_kit(tree):
+    for declared in ('0.3.0', '0.3.1'):
+        edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
+        assert any('schema_version %s is not supported by protocol.schema.json 1.0.0' % declared in x
+                   for x in problems_of(tree))
 
 
 def rate_problems(tree, fn):
@@ -459,9 +463,15 @@ def test_a_patch_bump_with_a_matching_row_passes(tree):
     assert problems_of(tree) == []
 
 
-def test_a_minor_bump_fails_every_dictionary_at_the_old_minor(tree):
+def test_a_minor_bump_after_one_point_zero_keeps_the_dictionaries_at_the_old_minor(tree):
     kit = sc.semver(load(tree / 'spec' / 'schema' / 'enums.schema.json')['x-schema-version'])
     bump(tree, 'enums.schema.json', '%d.%d.0' % (kit[0], kit[1] + 1))
+    assert problems_of(tree) == []
+
+
+def test_a_major_bump_fails_every_dictionary_at_the_old_major(tree):
+    kit = sc.semver(load(tree / 'spec' / 'schema' / 'enums.schema.json')['x-schema-version'])
+    bump(tree, 'enums.schema.json', '%d.0.0' % (kit[0] + 1))
     found = problems_of(tree)
     assert found and all('is not supported by' in x for x in found), found
     assert any('enums.json' in x for x in found)
@@ -479,8 +489,8 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
-    assert versions['conversion.schema.json']['version'] == '0.1.1'
-    assert versions['fields.schema.json']['version'] == '0.1.16'
+    assert versions['conversion.schema.json']['version'] == '1.0.0'
+    assert versions['fields.schema.json']['version'] == '1.0.0'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -504,9 +514,8 @@ def test_a_fill_that_is_not_0xnn_does_not_follow_the_schema(tree, fill):
     assert any('fields.schema.json' in p for p in problems_of(tree))
 
 
-def test_a_dictionary_that_still_declares_0_1_3_and_uses_no_new_key_passes(tree):
+def test_a_dictionary_that_uses_no_optional_key_passes(tree):
     def old(d):
-        d['schema_version'] = '0.1.3'
         for f in d['fields']:
             f.pop('default', None)
             f.pop('default_param', None)
@@ -577,14 +586,14 @@ def edit_packet(tree, fn):
 
 def test_toyclone_without_the_0_3_6_members_still_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.30' and 'read_growth' not in doc['block_plan']
+    assert doc['schema_version'] == '1.0.0' and 'read_growth' not in doc['block_plan']
     assert all('padding' not in f for f in doc['framings'])
     assert problems_of(tree) == []
 
 
 def test_toypacket_declares_padding_and_read_growth_at_0_3_6(packet_tree):
     doc = load(packet_tree / 'packs' / 'toypacket' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.33'
+    assert doc['schema_version'] == '1.0.0'
     assert any('padding' in f for f in doc['framings']) and 'read_growth' in doc['block_plan']
     assert problems_of(packet_tree) == []
 
@@ -636,8 +645,8 @@ def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_
 
 def test_the_capture_import_schema_is_versioned_and_its_usb_fixtures_are_validated(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
-    assert versions['capture_import.schema.json']['version'] == '0.1.0'
-    assert versions['cli_results.schema.json']['version'] == '0.1.8'
+    assert versions['capture_import.schema.json']['version'] == '1.0.0'
+    assert versions['cli_results.schema.json']['version'] == '1.0.0'
     assert problems_of(tree) == []
     p = tree / 'spec' / 'schema' / 'capture_import.schema.json'
     schema = load(p)
@@ -689,7 +698,7 @@ def test_toyclone_declares_generations_a_minimum_and_a_variant_query_and_the_sch
 
 def test_toyclone_declares_the_live_set_options_of_one_model_at_0_3_17(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.30'
+    assert doc['schema_version'] == '1.0.0'
     assert [(e['models'], [t['item'] for t in e['temporary']], [(l['item'], l['opt_in']) for l in e['link']])
             for e in doc['live_set']] == [(['TC1C', 'TC1F'], ['squelch'], [('backlight', True)])]
     assert problems_of(tree) == []
@@ -774,7 +783,7 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
     assert problems_of(tree) == []
     clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert clone['schema_version'] == '0.1.16' and packet['schema_version'] == '0.1.13'
+    assert clone['schema_version'] == '1.0.0' and packet['schema_version'] == '1.0.0'
     assert clone['attributes'][0]['encoding'] == 'utf8'
     assert any('name_field' in r for r in packet['references'])
     schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
@@ -856,7 +865,7 @@ def test_the_mask_declarations_follow_the_fields_schema(tmp_path):
     tree = make_tree(tmp_path / 'ok')
     assert problems_of(tree) == []
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert packet['schema_version'] == '0.1.13'
+    assert packet['schema_version'] == '1.0.0'
     assert {m['function'] for m in packet['masks']} == {'xor_repeat', 'xor_lcg32'}
     assert 'masks' not in load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
 
@@ -909,31 +918,31 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_0_3_33_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_1_0_0_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '0.3.33'
+    assert schema['x-schema-version'] == '1.0.0'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '0.3.33'
+    assert row['version'] == '1.0.0'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['0.3.0', '0.3.26', '0.3.27', '0.3.28', '0.3.29', '0.3.30', '0.3.31', '0.3.33'])
+@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3'])
 def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
 
 
-@pytest.mark.parametrize('declared', ['0.2.0', '0.4.0', '0.5.0'])
+@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.1.0', '2.0.0'])
 def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 0.3.33' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 1.0.0' % declared in x
                for x in problems_of(tree))
 
 
-def test_the_toyclone_protocol_is_at_0_3_30_and_passes(tree):
+def test_the_toyclone_protocol_is_at_1_0_0_and_passes(tree):
     doc = load(tree / 'packs' / 'toyclone' / 'spec' / 'protocol.json')
-    assert doc['schema_version'] == '0.3.30'
+    assert doc['schema_version'] == '1.0.0'
     assert problems_of(tree) == []
 
 
@@ -945,12 +954,12 @@ def test_the_rule_after_and_before_one_point_zero():
         assert sc.compatible(declared, kit) is False
 
 
-def test_a_minor_bump_of_a_schema_still_fails_the_documents_at_the_old_minor(tree):
+def test_a_major_bump_of_a_schema_fails_the_documents_at_the_old_major(tree):
     for name in ('version.schema.json',):
         p = tree / 'spec' / 'schema' / name
         schema = load(p)
         major, minor, patch = schema['x-schema-version'].split('.')
-        schema['x-schema-version'] = '%s.%d.0' % (major, int(minor) + 1)
+        schema['x-schema-version'] = '%d.0.0' % (int(major) + 1)
         save(p, schema)
     table = load(tree / 'spec' / 'schema' / 'versions.json')
     import hashlib
@@ -1004,7 +1013,7 @@ def test_the_value_select_declaration_follows_the_fields_schema(tmp_path):
     cases = selected[0]['value_select']['cases']
     assert [('enum' in c, 'offset' in c) for c in cases] == [(True, False), (False, True), (True, True)]
     assert 'value_select' not in json.dumps(load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json'))
-    assert load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')['schema_version'] == '0.1.13'
+    assert load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')['schema_version'] == '1.0.0'
 
     def select(change):
         def edit(doc):
@@ -1166,7 +1175,7 @@ RESULT_EVENT = {'session': 'read', 'id': 'e', 'at_ms': 1, 'hex': '0102'}
 
 
 def test_an_event_result_with_and_without_decoded_fields_validates():
-    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '0.1.24'
+    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '1.0.0'
     assert _result_errors('event', RESULT_EVENT) == []
     decoded = [{'field': 'a.on', 'bits': [3], 'value': True}, {'field': 'a.mode', 'bits': [0, 1], 'value': 2}]
     assert _result_errors('event', dict(RESULT_EVENT, decoded=decoded)) == []

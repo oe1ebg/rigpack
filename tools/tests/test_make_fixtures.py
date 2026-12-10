@@ -572,7 +572,7 @@ def test_the_variant_scenarios_record_the_declared_variant_model_and_the_confirm
 def test_every_driver_transcript_follows_the_transcript_schema(files):
     import jsonschema
     schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
-    assert schema['x-schema-version'] == '0.1.5'
+    assert schema['x-schema-version'] == '1.0.0'
     docs = driver_docs(files)
     for sessions in docs.values():
         for _, d in sessions:
@@ -584,7 +584,7 @@ def test_the_purge_scenario_follows_the_transcript_schema_and_holds_the_stray_by
     schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
     doc = json.loads(files['toyclone/purge/stray_bytes.json'])
     jsonschema.validate(doc, schema)
-    assert doc['schema_version'] == '0.1.1'
+    assert doc['schema_version'] == '1.0.0'
     events = doc['events']
     stray = mf.PURGE_STRAY.hex()
     first_send = next(i for i, e in enumerate(events) if 'send' in e)
@@ -911,7 +911,7 @@ def test_every_edit_case_has_its_expected_file_and_follows_the_schema(files):
     covered = set()
     for p in cases:
         case = json.loads(files[p])
-        assert case['base'] and case['edits'] and case['schema_version'] == '0.1.0'
+        assert case['base'] and case['edits'] and case['schema_version'] == '1.0.0'
         assert set(case) == {'name', 'description', 'base', 'edits', 'outcome', 'covers', 'schema_version'}
         assert 'toyclone/' + case['base'] in files
         covered.update(case['covers'])
@@ -1132,7 +1132,7 @@ def test_the_full_read_expectations_pair_every_request_and_rebuild_the_image(fil
 def test_the_usb_capture_keeps_controls_apart_and_splits_answers_and_requests(files):
     doc = json.loads(files[CAP + 'full_read.usb.json'])
     recs = doc['records']
-    assert doc['format'] == 'usb_monitor' and doc['schema_version'] == '0.1.0'
+    assert doc['format'] == 'usb_monitor' and doc['schema_version'] == '1.0.0'
     assert [r['time'] for r in recs] == sorted(r['time'] for r in recs)
     assert sum(r['kind'] == 'control' for r in recs) == 3 and all('setup' in r for r in recs if r['kind'] == 'control')
     bulk_in = [r for r in recs if r['kind'] == 'bulk' and r['direction'] == 'in']

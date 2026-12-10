@@ -67,7 +67,7 @@ fn run(
 fn the_new_driver_transcript_follows_the_transcript_schema() {
     let doc = scenario();
     rigpack_spec::schema::validate("transcript.schema.json", &doc, "stray_bytes").unwrap();
-    assert_eq!(doc["schema_version"], "0.1.1");
+    assert_eq!(doc["schema_version"], "1.0.0");
     let t = Transcript::from_json(&doc).unwrap();
     assert!(t.events.contains(&Event::Control(Control::Purge)));
 }

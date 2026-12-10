@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/transcript.schema.json",
   "title": "A transport transcript",
-  "x-schema-version": "0.1.5",
+  "x-schema-version": "1.0.0",
   "description": "What a transport saw, event by event (SPEC R10): frames sent, bytes or packets received at a time on the transport's clock, time passing, a disconnect and typed control settings. A fake transport replays it; a recorder writes it; a debug capture parses back into it. Other top-level keys are allowed, so a recorded protocol sequence with its outcome is a valid transcript.",
   "type": "object",
   "required": [

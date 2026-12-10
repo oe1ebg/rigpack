@@ -55,7 +55,7 @@ PACK = 'toypacket'
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import protocol_gate  # noqa: E402  (the reference twin decides the gate corpus)
-SCHEMA_VERSION = '0.1.0'
+SCHEMA_VERSION = '1.0.0'
 KEY = bytes.fromhex('5ac3179e2d')
 HEAD = 32
 ENTRY = 8
@@ -673,7 +673,7 @@ def api_edit_cases(images):
             d['outcome'] = {'kind': 'bytes', 'file': '%s.tpimg' % name}
             if effects is not None:
                 d['outcome']['effects'] = effects
-                d['schema_version'] = '0.1.1'
+                d['schema_version'] = '1.0.0'
         else:
             d['outcome'] = {'kind': 'refused', 'findings': findings}
         out['toypacket/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
@@ -800,7 +800,7 @@ def ui_e2e_cases(images):
             'dependencies': {'disabled_before': ['volume'], 'disabled_after': [],
                              'effects_shown': [{'target': 'volume', 'action': 'set', 'cause': 'language'}]},
             'outcome': {'image': '%s.tpimg' % name, 'document': '%s.lossless.json' % name},
-            'covers': ['setting-enum', 'setting-range', 'dependency-effects'], 'schema_version': '0.1.1'}
+            'covers': ['setting-enum', 'setting-range', 'dependency-effects'], 'schema_version': '1.0.0'}
     out['toypacket/ui_e2e/%s.json' % name] = (json.dumps(case, indent=1, sort_keys=True, ensure_ascii=False)
                                               + '\n').encode('utf-8')
     out['toypacket/ui_e2e/%s.tpimg' % name] = data
@@ -995,7 +995,7 @@ def build_fixtures():
 
 # ---------------------------------------------------------------------------------------------- schema cases
 
-SCHEMA_CASE_VERSION = '0.1.0'
+SCHEMA_CASE_VERSION = '1.0.0'
 
 # Per pack: the fixture export each mutation starts from, the places it changes and the (path, keyword) it must give.
 # The expectations follow from the mutation and the JSON Schema keywords alone (ADR 0033 WP6), not from the code under test.
@@ -1109,7 +1109,7 @@ STEP_TIMEOUT = {'enter': 500, 'ident': 500, 'read_block': 800, 'read_entry': 800
 PAD_IDLE_MS, PAD_MAX = 20, 16
 SIZE_AT = 18            # the total-size field of the image header: 4 bytes, little endian
 SIZE_MIN, SIZE_MAX = 64, 172
-PROTO_SCHEMA_VERSION = '0.1.0'
+PROTO_SCHEMA_VERSION = '1.0.0'
 
 
 def fixed_padded_framing():
@@ -3289,7 +3289,7 @@ def lookup_cases(pack, frames, step_key):
     def case(name, text, covers, fn, args, options, result=None, error=None):
         d = {'name': name, 'description': text, 'pack': pack, 'call': {'fn': fn, 'args': args, 'options': options},
              'expect': {'kind': 'error', 'error': error} if error else {'kind': 'result', 'result': result},
-             'covers': covers, 'schema_version': '0.1.0'}
+             'covers': covers, 'schema_version': '1.0.0'}
         out['%s/lookup/%s.json' % (pack, name)] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
                                                    + '\n').encode('utf-8')
 
@@ -3406,7 +3406,7 @@ def port_cases(pack):
     def case(name, text, covers, fn, arg, result=None, error=None):
         d = {'name': name, 'description': text, 'kit': kit, 'call': {'fn': fn, 'args': [arg]},
              'expect': {'kind': 'error', 'error': error} if error else {'kind': 'result', 'result': result},
-             'covers': covers, 'schema_version': '0.1.0'}
+             'covers': covers, 'schema_version': '1.0.0'}
         out['%s/ports/%s.json' % (pack, name)] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
                                                   + '\n').encode('utf-8')
 

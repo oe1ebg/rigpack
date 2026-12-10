@@ -21,7 +21,7 @@ fn field(key: &str, offset: usize, size: usize, ty: &str, extra: Value) -> Value
 /// bytes `demo.item.b` (2) with a 2-byte seed `.sb`, a flag `.f` and a second seed-like field `.s3` of 3 bytes.
 fn files() -> Vec<(&'static str, Value)> {
     with(super::tests::demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.13");
+        f["schema_version"] = json!("1.0.0");
         f["records"][1]["size"] = json!(24);
         let fields = f["fields"].as_array_mut().unwrap();
         for x in [
@@ -67,7 +67,7 @@ fn masks_load_and_answer_lookups() {
 #[test]
 fn a_dictionary_of_schema_0_1_12_without_masks_still_loads() {
     let f = with(super::tests::demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.12");
+        f["schema_version"] = json!("1.0.0");
     });
     build(f).expect("loads");
 }

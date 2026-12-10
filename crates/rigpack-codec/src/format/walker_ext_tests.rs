@@ -12,7 +12,7 @@ fn marks(mut v: Value) -> Value {
 
 fn spec() -> &'static Spec {
     let fields = json!({
-        "schema_version": "0.1.0", "spec_version": "1.0.0",
+        "schema_version": "1.0.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "x_file", "name": "X", "radio": "X", "layouts": [{"name": "l", "size": 24}]}))],
         "regions": [
             marks(json!({"key": "x_file.a", "format": "x_file", "layouts": ["l"], "offset": 0, "size": 10, "kind": "decoded", "name": "A", "record": "x.a"})),
@@ -36,7 +36,7 @@ fn spec() -> &'static Spec {
             marks(json!({"key": "x.el.v", "record": "x.el", "offset": 0, "size": 2, "type": "u16le", "kind": "decoded", "doc_key": "v"})),
         ],
     });
-    let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["X"]});
+    let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["X"]});
     let files: Vec<(&'static str, &'static str)> = vec![
         (
             "fields.json",

@@ -12,7 +12,7 @@ const REC: &str = "mini.header";
 
 fn spec() -> &'static Spec {
     let mut files = mini::files();
-    files[0].1["schema_version"] = json!("0.1.12");
+    files[0].1["schema_version"] = json!("1.0.0");
     files[0].1["dependencies"] = json!([
         {"key": "mini.r_level", "record": REC, "field": "mini.header.level",
          "condition": {"field": "mini.header.mode", "op": "eq", "value": "a"},

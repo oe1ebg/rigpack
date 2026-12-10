@@ -136,5 +136,5 @@
   "minimum": "0.90",
   "scenario": "write_below_minimum"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

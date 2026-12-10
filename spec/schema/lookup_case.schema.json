@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/lookup_case.schema.json",
   "title": "conformance/<pack>/lookup/<case>.json: one lookup case",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "One call of the lookup functions of the binding API (dict_lookup, dict_search, spec_version, command_describe; ADR 0031) over the kit of the pack (or a larger kit, see `pack`), and its expected result or error kind. `args` are the positional arguments, `options` the optional ones (`limit`, `pack`). The expected results are made by the generator from its own twin of the lookup rules, over the pack's dictionary files, and the verdicts of a frame from the reference gate twin, never by the code under test. Every shell (the Rust core, Python, JavaScript) must give exactly this outcome.",
   "type": "object",
   "additionalProperties": false,

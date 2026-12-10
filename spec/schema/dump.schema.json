@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/dump.schema.json",
   "title": "The JSON forms of dump and regions",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "The result of `dump` and `regions` (SPEC R5). `region_dump` is the hex form of one region, `region_info` one row of the region list, `region_decoded` the decoded form: an object or a list whose keys are the fields of the pack's own dictionaries.",
   "anyOf": [
     {

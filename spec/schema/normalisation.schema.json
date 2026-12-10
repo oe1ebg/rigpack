@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/normalisation.schema.json",
   "title": "spec/normalisation.json: conversion and normalisation rules of a pack",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "Rules a pack's code applies to bring a document value to what a program or a radio accepts (the nearest value, a clamp, a name filter, a derivation). The kit fixes only the table: each rule has a key, a kind (the pack's own word) and its data in `params`. Code implements the rules from the data.",
   "type": "object",
   "additionalProperties": false,

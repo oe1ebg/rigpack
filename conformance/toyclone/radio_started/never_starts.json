@@ -21,5 +21,5 @@
   "scenario": "never_starts",
   "sequence": "clone_read_radio_started"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

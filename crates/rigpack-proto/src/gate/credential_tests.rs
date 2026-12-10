@@ -49,11 +49,11 @@ fn with_src(mut v: Value) -> Value {
     v
 }
 
-/// The demo dictionary at 0.3.33 with a secret slot, an unlock entry for `paths` with a re-lock, its two credential
+/// The demo dictionary at 1.0.0 with a secret slot, an unlock entry for `paths` with a re-lock, its two credential
 /// entries and the made-up set-secret layout that no rule names.
 fn locked(paths: &[&str]) -> Value {
     let mut v = demo_json();
-    v["schema_version"] = json!("0.3.33");
+    v["schema_version"] = json!("1.0.0");
     let steps = v["steps"].as_array_mut().unwrap();
     for key in ["unlock_step", "relock_step"] {
         steps.push(with_src(

@@ -106,12 +106,12 @@ fn usb_bulk(events: &[(Side, Vec<u8>)]) -> String {
                    "endpoint": 2, "data": hex(bytes)})
         })
         .collect();
-    json!({"schema_version": "0.1.0", "format": "usb_monitor", "records": records}).to_string()
+    json!({"schema_version": "1.0.0", "format": "usb_monitor", "records": records}).to_string()
 }
 
 #[test]
 fn a_usb_capture_keeps_controls_apart_and_drops_zero_length_records() {
-    let doc = json!({"schema_version": "0.1.0", "format": "usb_monitor", "records": [
+    let doc = json!({"schema_version": "1.0.0", "format": "usb_monitor", "records": [
         {"time": 1, "kind": "control", "direction": "out", "endpoint": 0, "data": "",
          "setup": {"request_type": 64, "request": 1, "value": 3, "index": 0, "length": 0}},
         {"time": 2, "kind": "bulk", "direction": "out", "endpoint": 2, "data": "0102"},
@@ -136,19 +136,19 @@ fn a_usb_capture_keeps_controls_apart_and_drops_zero_length_records() {
 
 #[test]
 fn an_invalid_usb_capture_is_refused_naming_the_record() {
-    let no_records = json!({"schema_version": "0.1.0", "format": "usb_monitor"}).to_string();
+    let no_records = json!({"schema_version": "1.0.0", "format": "usb_monitor"}).to_string();
     assert!(parse_foreign(&no_records)
         .unwrap_err()
         .to_string()
         .contains("records"));
-    let no_setup = json!({"schema_version": "0.1.0", "format": "usb_monitor", "records": [
+    let no_setup = json!({"schema_version": "1.0.0", "format": "usb_monitor", "records": [
         {"time": 1, "kind": "bulk", "direction": "out", "endpoint": 2, "data": "01"},
         {"time": 2, "kind": "control", "direction": "out", "endpoint": 0, "data": ""}
     ]})
     .to_string();
     let e = parse_foreign(&no_setup).unwrap_err().to_string();
     assert!(e.contains("record 1") && e.contains("setup"), "{e}");
-    let bad_hex = json!({"schema_version": "0.1.0", "format": "usb_monitor", "records": [
+    let bad_hex = json!({"schema_version": "1.0.0", "format": "usb_monitor", "records": [
         {"time": 1, "kind": "bulk", "direction": "out", "endpoint": 2, "data": "0g"}
     ]})
     .to_string();
@@ -477,7 +477,7 @@ fn control_requests_do_not_become_chunks_in_the_report() {
         );
     }
     let text =
-        json!({"schema_version": "0.1.0", "format": "usb_monitor", "records": records}).to_string();
+        json!({"schema_version": "1.0.0", "format": "usb_monitor", "records": records}).to_string();
     let r = import_text::<TcGate>(&text, &identity()).unwrap();
     assert_eq!(r.controls.len(), 1);
     assert_eq!(r.dropped_zero_length, session(100).len());

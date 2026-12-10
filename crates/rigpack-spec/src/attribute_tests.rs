@@ -10,7 +10,7 @@ use crate::Spec;
 /// attribute.
 fn files() -> Vec<(&'static str, Value)> {
     with(super::tests::demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.11");
+        f["schema_version"] = json!("1.0.0");
         f["formats"][0]["layouts"]
             .as_array_mut()
             .unwrap()
@@ -196,7 +196,7 @@ fn an_unknown_attribute_property_fails_the_schema() {
 /// The demo spec with a text field on the item record, a table of it and a reference by name.
 fn named() -> Vec<(&'static str, Value)> {
     with(super::tests::demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.11");
+        f["schema_version"] = json!("1.0.0");
         f["records"][1]["size"] = json!(10);
         f["fields"].as_array_mut().unwrap().push(marks(json!({
             "key": "demo.item.name", "record": "demo.item", "offset": 2, "size": 8,

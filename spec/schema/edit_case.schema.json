@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/edit_case.schema.json",
   "title": "conformance/<pack>/edits/<case>.json: one table edit case",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "A fixture of the pack, a list of table edits (add, delete, move) and the outcome: the expected bytes of the edited file (a file next to this one) or the findings of a refusal. `Kit::edit` must give exactly this outcome. The expected bytes are made by the generator from its own copy of the made-up facts, never by the code under test.",
   "type": "object",
   "additionalProperties": false,

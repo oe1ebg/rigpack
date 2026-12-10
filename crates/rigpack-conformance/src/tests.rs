@@ -155,7 +155,7 @@ fn edit_scratch(tag: &str, corrupt: bool) -> std::path::PathBuf {
     }
     fs::write(root.join("edits/zed.tcimg"), expected).unwrap();
     let case = json!({"name": "zed", "description": "d", "base": "files/base.tcimg", "edits": edits,
-        "outcome": {"kind": "bytes", "file": "zed.tcimg"}, "covers": ["add"], "schema_version": "0.1.0"});
+        "outcome": {"kind": "bytes", "file": "zed.tcimg"}, "covers": ["add"], "schema_version": "1.0.0"});
     fs::write(root.join("edits/zed.json"), case.to_string()).unwrap();
     root
 }
@@ -210,7 +210,7 @@ fn api_scratch(tag: &str, corrupt: bool, refused: bool) -> std::path::PathBuf {
         let case = json!({"name": "c", "description": "d", "base": "files/base.tcimg", "call": bad,
             "outcome": {"kind": "refused", "findings": [{"code": f.code, "severity": "error",
                 "offset": f.offset.unwrap() + usize::from(corrupt), "region": f.region}]},
-            "covers": ["dangling-reference"], "schema_version": "0.1.0"});
+            "covers": ["dangling-reference"], "schema_version": "1.0.0"});
         fs::write(root.join("api_edits/c.json"), case.to_string()).unwrap();
         return root;
     } else {
@@ -223,7 +223,7 @@ fn api_scratch(tag: &str, corrupt: bool, refused: bool) -> std::path::PathBuf {
         json!({"kind": "bytes", "file": "c.tcimg"})
     };
     let case = json!({"name": "c", "description": "d", "base": "files/base.tcimg", "call": call,
-        "outcome": outcome, "covers": ["setting-range"], "schema_version": "0.1.0"});
+        "outcome": outcome, "covers": ["setting-range"], "schema_version": "1.0.0"});
     fs::write(root.join("api_edits/c.json"), case.to_string()).unwrap();
     root
 }
@@ -248,7 +248,7 @@ fn api_scratch_with_effects(tag: &str, effects: serde_json::Value) -> std::path:
     let mut case: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     case["outcome"]["effects"] = effects;
-    case["schema_version"] = json!("0.1.1");
+    case["schema_version"] = json!("1.0.0");
     fs::write(&path, case.to_string()).unwrap();
     root
 }
@@ -545,7 +545,7 @@ fn the_lookup_runner_replays_a_case_and_names_a_failing_one() {
         serde_json::json!({
             "name": "c", "description": "d", "pack": "toyclone",
             "call": {"fn": "dict_lookup", "args": ["no-such-key"], "options": {"pack": "toyclone"}},
-            "expect": expected, "covers": ["lookup-miss"], "schema_version": "0.1.0"})
+            "expect": expected, "covers": ["lookup-miss"], "schema_version": "1.0.0"})
     };
     let none = |_: &str, _: &[u8]| None;
     let kit = toy_kit();
@@ -583,7 +583,7 @@ fn the_ports_runner_replays_a_case_and_names_a_failing_one() {
         serde_json::json!({
             "name": "c", "description": "d", "kit": ["toyclone"],
             "call": {"fn": function, "args": [arg]},
-            "expect": expected, "covers": ["unclassified"], "schema_version": "0.1.0"})
+            "expect": expected, "covers": ["unclassified"], "schema_version": "1.0.0"})
     };
     let put = |c: serde_json::Value| fs::write(root.join("ports/c.json"), c.to_string()).unwrap();
     put(case(

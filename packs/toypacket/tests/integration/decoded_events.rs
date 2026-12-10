@@ -25,7 +25,7 @@ use rigpack_spec::schema::validate_def;
 /// The pack's events with a made-up body on `link_alert`: the bytes after the command word are a `tp.list` record.
 fn declared() -> Vec<EventDef> {
     let mut v = tp_spec().dictionary("protocol.json").unwrap().clone();
-    v["schema_version"] = json!("0.3.33");
+    v["schema_version"] = json!("1.0.0");
     let alert = v["events"]
         .as_array_mut()
         .unwrap()

@@ -191,7 +191,7 @@ fn a_probe_configure_ends_the_search_before_its_batch() {
 #[test]
 fn a_disconnect_during_a_probe_ends_the_search() {
     let gone = Transcript::from_json(&json!({
-        "schema_version": "0.1.0",
+        "schema_version": "1.0.0",
         "events": [{"send": "54433f0d0a"}, {"disconnect": true}]
     }))
     .unwrap();

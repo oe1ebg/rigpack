@@ -14,5 +14,5 @@
  "format": "tp_sealed",
  "input": "file",
  "mutation": "the stored 8-bit sum is one too high",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

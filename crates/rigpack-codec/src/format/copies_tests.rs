@@ -48,7 +48,7 @@ fn spec() -> &'static Spec {
             f
         };
         let fields = json!({
-            "schema_version": "0.1.10", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "formats": [marks(json!({"key": FORMAT, "name": "CP", "radio": "Demo",
                 "layouts": [{"name": LAYOUT, "size": SIZE, "models": ["M1", "M2"]}]}))],
             "regions": [
@@ -80,7 +80,7 @@ fn spec() -> &'static Spec {
                     {"of": "cp.s.label", "kind": "first_chars", "chars": 1}})),
             ],
         });
-        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
         let files: Vec<(&'static str, &'static str)> = vec![
             ("fields.json", Box::leak(fields.to_string().into_boxed_str())),
             ("version.json", Box::leak(version.to_string().into_boxed_str())),
@@ -330,7 +330,7 @@ fn nested() -> &'static Spec {
             r
         };
         let fields = json!({
-            "schema_version": "0.1.14", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "formats": [
                 marks(json!({"key": "inn", "name": "Inner", "radio": "Demo",
                     "layouts": [{"name": "l", "size": 8}]})),
@@ -346,7 +346,7 @@ fn nested() -> &'static Spec {
             ],
             "records": [], "fields": [],
         });
-        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
         let files: Vec<(&'static str, &'static str)> = vec![
             ("fields.json", Box::leak(fields.to_string().into_boxed_str())),
             ("version.json", Box::leak(version.to_string().into_boxed_str())),

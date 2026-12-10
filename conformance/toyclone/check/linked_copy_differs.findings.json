@@ -14,5 +14,5 @@
  "format": "tc_linked",
  "input": "file",
  "mutation": "the third byte of the block head is changed",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

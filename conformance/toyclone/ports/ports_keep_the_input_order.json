@@ -60,5 +60,5 @@
   "toypacket"
  ],
  "name": "ports_keep_the_input_order",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

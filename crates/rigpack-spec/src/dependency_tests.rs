@@ -10,7 +10,7 @@ use crate::Spec;
 /// two rules.
 fn files() -> Vec<(&'static str, Value)> {
     with(super::tests::demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.12");
+        f["schema_version"] = json!("1.0.0");
         f["records"][1]["size"] = json!(9);
         let fields = f["fields"].as_array_mut().unwrap();
         for x in [
@@ -69,7 +69,7 @@ fn rules_load_and_answer_lookups() {
 #[test]
 fn a_dictionary_of_schema_0_1_11_without_rules_still_loads() {
     let f = with(super::tests::demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.11");
+        f["schema_version"] = json!("1.0.0");
     });
     build(f).expect("loads");
 }

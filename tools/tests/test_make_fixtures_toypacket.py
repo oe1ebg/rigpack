@@ -507,7 +507,7 @@ def test_the_lookup_cases_cover_every_function_and_follow_their_schema(files):
     assert {'lookup-hit', 'lookup-miss', 'search-words', 'limit-clamp', 'pack-filter', 'unknown-pack', 'spec-version',
             'describe-key', 'describe-admitted', 'describe-denied', 'describe-opt-in', 'describe-not-admitted',
             'unknown-key'} <= covers
-    assert all(c['pack'] == 'toypacket' and c['schema_version'] == '0.1.0' for c in cases)
+    assert all(c['pack'] == 'toypacket' and c['schema_version'] == '1.0.0' for c in cases)
 
 
 def test_the_lookup_twin_follows_the_rules_of_the_lookup_module():
@@ -1363,9 +1363,9 @@ def test_the_ble_run_scenarios_list_their_events_and_are_in_the_manifest(files):
     assert not fixtures['write_events/02-write-gatt.json']['driver']['events']
 
 
-def test_the_toypacket_protocol_declares_schema_0_4_0_with_a_ble_link():
+def test_the_toypacket_protocol_declares_schema_1_0_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    assert doc['schema_version'] == '0.3.33'
+    assert doc['schema_version'] == '1.0.0'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'
 
 

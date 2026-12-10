@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/capture_import.schema.json",
   "title": "A foreign capture that `capture import` reads",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "The two foreign capture kinds that rigpack imports (SPEC R10, capability P37). (a) A USB monitor capture is this JSON object: a list of records, each one transfer on the bridge. Bulk records carry the data of the session; control records are bridge control requests and are kept apart from the data. (b) A wire log is plain text, one chunk per line: `<time in ms> <direction token> <hex bytes, optionally separated by single spaces>`. The tokens of the wire log are declared by `x-wire-log` below and are read from there by the importer; a line that is empty or starts with the comment prefix is skipped.",
   "x-wire-log": {
     "host_token": ">",

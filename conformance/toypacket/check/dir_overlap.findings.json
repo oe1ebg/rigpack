@@ -14,5 +14,5 @@
  "format": "tp_image",
  "input": "file",
  "mutation": "the settings table starts 4 bytes early, inside the zones",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

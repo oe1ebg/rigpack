@@ -36,7 +36,7 @@
    "send": "520100010054"
   }
  ],
- "schema_version": "0.1.1",
+ "schema_version": "1.0.0",
  "timing": {
   "edit": "toyclone/files/image_a_edit.tcimg",
   "image": "toyclone/files/image_a_basic.tcimg",

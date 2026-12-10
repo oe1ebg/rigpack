@@ -1,0 +1,150 @@
+{
+  "comment": "Frozen record of the kit schemas at 1.0.0 (ADR 0041). A schema change after 1.0 needs an owner approval line in approvals, in the approval_format below.",
+  "approval_format": {
+    "fields": [
+      "owner",
+      "date",
+      "schema",
+      "change"
+    ],
+    "owner": "who approved the change",
+    "date": "YYYY-MM-DD",
+    "schema": "a kit schema file name, for example pack.schema.json",
+    "change": "a short text that says what changes"
+  },
+  "schemas": {
+    "api_edit_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "65a0b5ca7212ac42097a2ecf24e00dead4d07ca044314c51e002d09b7ab3987a"
+    },
+    "binding_api.schema.json": {
+      "version": "1.0.0",
+      "sha256": "657ef5c62cd6cb9d9d3121e70abbf65e965df3b403046c159b4aab8be735aeb7"
+    },
+    "build_result.schema.json": {
+      "version": "1.0.0",
+      "sha256": "b15f8ddc476f6f94246f27c80fba255932811e2e30f45fd3f5fcc2a286885749"
+    },
+    "capture_import.schema.json": {
+      "version": "1.0.0",
+      "sha256": "93dc0190da6d759c2fbc741ac0fa72309a892f7ef56c9028c5268928340c8357"
+    },
+    "check.schema.json": {
+      "version": "1.0.0",
+      "sha256": "de63183b637a59880a32e7d81abab70b4fd78ec5dae81a8292c6e36c3fa31c46"
+    },
+    "check_report.schema.json": {
+      "version": "1.0.0",
+      "sha256": "7567bd98d9a939a3acfcde20cbd90e16bd35ec2bbf26b003bc01e988d8c9aa39"
+    },
+    "cli_results.schema.json": {
+      "version": "1.0.0",
+      "sha256": "32cc891221daf59989c434cebe0c731df56e07747855510fae93987dff55d2ac"
+    },
+    "common.schema.json": {
+      "version": "1.0.0",
+      "sha256": "200e42cea5f4b95c10d56d1314979841f8e77d55a955333ca9236509522d4f9b"
+    },
+    "conversion.schema.json": {
+      "version": "1.0.0",
+      "sha256": "1ad5d4a51de4ec8ba9727a7d301f57688d13e14c434d32b262610f7d75beac70"
+    },
+    "convert.schema.json": {
+      "version": "1.0.0",
+      "sha256": "ffaa5fa083c49b063639078a561d3d9797e72f68d9fc4ab31d90d5be32fda83f"
+    },
+    "detect.schema.json": {
+      "version": "1.0.0",
+      "sha256": "9b052e9d90fd1377927485a937243acf250034eaa7552f945b4932b8b9cd5118"
+    },
+    "diff.schema.json": {
+      "version": "1.0.0",
+      "sha256": "ef101d4f5c0cddb1b549e7721f196641f2ffa2d29c5d60d94fa3f6f1906fecce"
+    },
+    "document.schema.json": {
+      "version": "1.0.0",
+      "sha256": "6caab9e3352c79e567c2161158028768c93a451a7f3863d27f77808d7a927c75"
+    },
+    "document_validation.schema.json": {
+      "version": "1.0.0",
+      "sha256": "419fd9be888f9ceeac67ec72285586fbfe1942b3b3358f736cb944a9721d1bd6"
+    },
+    "dump.schema.json": {
+      "version": "1.0.0",
+      "sha256": "77bc67a9bb9f5534dd13c8a833d9424e4d08f6f0800537fb19afc1f933c02954"
+    },
+    "edit_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "cc33148774be48b1c8c5368149b51ecba09c1390c23f552d5ea052f918d4968f"
+    },
+    "enums.schema.json": {
+      "version": "1.0.0",
+      "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
+    },
+    "fields.schema.json": {
+      "version": "1.0.0",
+      "sha256": "304274043e386be2bc6a2162d6c136c975da6c17b19cea2639669e9e27ae72a4"
+    },
+    "findings.schema.json": {
+      "version": "1.0.0",
+      "sha256": "ada0f306ee767a48e0e64d816b118ec3f727218a987967dc6529f2f5583eb620"
+    },
+    "info.schema.json": {
+      "version": "1.0.0",
+      "sha256": "e2eee6f648369d6bf65f4f602dd2fbbd2bf7577573b5331c10cd54e16499f170"
+    },
+    "lookup_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "6801e5cb889221ad4483a82c19afd0c4f2ee866bdbb7e6b6669c6a0eda5c0e16"
+    },
+    "machine_results.schema.json": {
+      "version": "1.0.0",
+      "sha256": "9988b15bd16fff3c9cd660ea47bc73a5733fadd230ad50d4a45f0a95d0dcb816"
+    },
+    "mcp_results.schema.json": {
+      "version": "1.0.0",
+      "sha256": "95d5003a1c949863444367adee4dfe7ebde9020e961dbe7a84da91aa7a910d8c"
+    },
+    "normalisation.schema.json": {
+      "version": "1.0.0",
+      "sha256": "f19a676d8ca2cac50fdb3a55e1239418dbd6394f385fff33f831a6e293f521bf"
+    },
+    "normalisation_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "fa22f198024cb2dabcbff75ddb6729b88b8a51d539362d6d897e45d583caf9ee"
+    },
+    "pack.schema.json": {
+      "version": "1.0.0",
+      "sha256": "aed94b291fb05746741449172e58b5fa18396d75e5d717db853e2fa4e38a0e5a"
+    },
+    "port_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "e13b0ffcb5f9672a1a1fdf09fd424f4d915d47495eb96af5bfd9c9239f9c0919"
+    },
+    "protocol.schema.json": {
+      "version": "1.0.0",
+      "sha256": "845ccab6c29c0839b0d57643b0bc144f34baab89c34e2e8a25018cd51e602a0f"
+    },
+    "schema_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "73f5f594d46b43dc2005c34a39845975b5cb6f0dae48ec4755daed0acaf7ca11"
+    },
+    "transcript.schema.json": {
+      "version": "1.0.0",
+      "sha256": "d568e142ca20e6ce1f15dbd2d4a8e2ab60967e8520bae90739d33b9637d9bc0b"
+    },
+    "ui_e2e_case.schema.json": {
+      "version": "1.0.0",
+      "sha256": "80149ada9de1925a5189a90b80c8dd486e14bc3d61abeb8c8910d1c33577ae13"
+    },
+    "undecoded.schema.json": {
+      "version": "1.0.0",
+      "sha256": "d15cbee17fd53d49beab85dc83cd8dc7f14c291ef1318ece334732795a756426"
+    },
+    "version.schema.json": {
+      "version": "1.0.0",
+      "sha256": "26947d3f8f44ac15af8e694c9d7531073e519374fb2c77dcd227c9883fae4e40"
+    }
+  },
+  "approvals": []
+}

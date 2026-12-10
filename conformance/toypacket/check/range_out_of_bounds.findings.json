@@ -15,5 +15,5 @@
  "format": "tp_image",
  "input": "file",
  "mutation": "the volume is 99, above its range",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

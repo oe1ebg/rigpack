@@ -12,6 +12,6 @@
  },
  "notes": [],
  "rule": "writer_step",
- "schema_version": "0.1.0",
+ "schema_version": "1.0.0",
  "target": "TC Writer (made up)"
 }

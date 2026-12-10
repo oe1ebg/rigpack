@@ -14,5 +14,5 @@
  "format": "tc_banner",
  "input": "file",
  "mutation": "the first digit of the banner CRC text is changed",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

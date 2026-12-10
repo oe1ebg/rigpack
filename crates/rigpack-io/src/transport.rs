@@ -66,7 +66,7 @@
 //!
 //! let gate = Gate::<TcGate>::new(GatePath::Read, &Session::default()).unwrap();
 //! let frame = gate.check(b"TC?\r\n").unwrap();
-//! let script = r#"{"schema_version": "0.1.0", "events": [{"send": "54433f0d0a"}]}"#;
+//! let script = r#"{"schema_version": "1.0.0", "events": [{"send": "54433f0d0a"}]}"#;
 //! let mut fake = Transcript::from_json_str(script).unwrap().stream_fake();
 //! fake.send(frame).unwrap();
 //! assert_eq!(fake.unconsumed_sends(), 0);

@@ -1258,7 +1258,7 @@
  "lossless": false,
  "mutated": "mutated-text-1",
  "name": "wrong_type",
- "schema_version": "0.1.0",
+ "schema_version": "1.0.0",
  "violations": [
   {
    "keyword": "type",

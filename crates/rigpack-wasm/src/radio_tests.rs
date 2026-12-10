@@ -776,7 +776,7 @@ fn a_pack_that_declares_no_link_is_an_internal_error() {
 fn declared_events() -> Vec<rigpack_proto::EventDef> {
     let spec = rigpack_pack_toypacket::tp_spec();
     let mut v = spec.dictionary("protocol.json").unwrap().clone();
-    v["schema_version"] = json!("0.3.33");
+    v["schema_version"] = json!("1.0.0");
     let alert = v["events"]
         .as_array_mut()
         .unwrap()

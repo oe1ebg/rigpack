@@ -31,6 +31,6 @@ def test_an_identify_returns_the_events_that_arrived(tmp_path, quiet):
     frames = {e["hex"] for e in EVENTS}
     exchange = [e for e in EXCHANGE if not (quiet and e.get("recv") in frames)]
     path = tmp_path / "identify.json"
-    path.write_text(json.dumps({"schema_version": "0.1.0", "kind": "packet", "events": exchange}), encoding="utf-8")
+    path.write_text(json.dumps({"schema_version": "1.0.0", "kind": "packet", "events": exchange}), encoding="utf-8")
     result, _, _ = fake.identify("toypacket", gatt=[str(path)])
     assert result["events"] == ([] if quiet else EVENTS)

@@ -82,7 +82,7 @@ fn a_purge_event_loads_saves_and_round_trips_in_a_transcript() {
     let again = Transcript::from_json_str(&text).unwrap();
     assert_eq!(again, t);
     assert_eq!(again.to_json_string(), text);
-    let doc = json!({"schema_version": "0.1.1",
+    let doc = json!({"schema_version": "1.0.0",
         "events": [{"control": {"kind": "purge"}}]});
     let loaded = Transcript::from_json(&doc).unwrap();
     assert_eq!(loaded.events, [Event::Control(Control::Purge)]);

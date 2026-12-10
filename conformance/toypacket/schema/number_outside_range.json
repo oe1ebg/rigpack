@@ -98,7 +98,7 @@
  "lossless": false,
  "mutated": "987654",
  "name": "number_outside_range",
- "schema_version": "0.1.0",
+ "schema_version": "1.0.0",
  "violations": [
   {
    "keyword": "maximum",
