@@ -389,6 +389,26 @@ Every schema edit updates `x-schema-version` in the schema and the version and s
 else. The checks enforce the rule: the compatibility rule fails every dictionary that still declares the old minor, so a
 minor bump forces the dictionary edits, and JSON Schema validation fails a patch bump that breaks a dictionary.
 
+### The freeze check
+
+Since 1.0 the kit schemas are frozen (ADR 0041). `spec/schema/frozen.json` is the frozen record: the version and sha256 of
+every schema, the approval-line format and the `approvals` list. It is a protected path that only the owner changes.
+`tools/check_schema_freeze.py` (the spec step of `tools/ci.sh` runs it after the spec check) compares:
+
+- every schema file with its record entry: the sha256 of the file bytes and `x-schema-version`. A version bump never makes
+  a changed schema pass, because the record entry must change too; a schema without an entry and an entry without a
+  schema fail;
+- every approval line: exactly the fields `owner`, `date` (YYYY-MM-DD), `schema` (a kit schema file name) and `change`;
+- the record with the record at the git base. An entry that changed, was added or was removed since the base needs a new
+  approval line (not in the base record) whose `schema` is that entry's schema. One line covers one schema.
+
+So an approved schema change after 1.0 updates the schema, its version, the record entry and adds the approval line in the
+same commit. The base is the merge base of HEAD and `origin/main`, or the revision of `--base REF`. The check needs
+`origin/main` fetched, with the full history (not shallow); when the base cannot be resolved (no git, no `origin/main`, a
+shallow history) or has no record file, the check fails in every environment, locally too, and does not skip the approval
+part. Run it on its own with `uv run tools/check_schema_freeze.py` (`-q` prints problems only, `--root DIR` names another
+tree).
+
 ## First time
 
 ```sh

@@ -224,7 +224,9 @@ else skip_step "no tool tests yet"; fi
 step_spec() {
 # schemas and versions, the dictionaries of every pack (packs/*/spec), the conformance documents
 if [ "$SKIP_TEXT" = 1 ]; then skip_step "--skip-text-checks"
-elif [ -f tools/spec_check.py ] && ls packs/*/spec/fields.json >/dev/null 2>&1; then uv run --group dev tools/spec_check.py
+elif [ -f tools/spec_check.py ] && ls packs/*/spec/fields.json >/dev/null 2>&1; then
+  uv run --group dev tools/spec_check.py
+  uv run --group dev tools/check_schema_freeze.py
 else skip_step "no spec check or pack dictionaries yet"; fi
 }
 

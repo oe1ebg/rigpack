@@ -908,3 +908,12 @@ def test_the_safety_document_nests_the_credential_frames_with_the_subscriptions(
     caps = read('docs/CAPABILITIES.md').splitlines()
     rows = [line.split('|')[1].strip() for line in caps if line.startswith('| P')]
     assert 'P60' in rows and rows.index('P60') == rows.index('P59') + 1
+
+
+def test_the_development_guide_describes_the_freeze_check_and_the_log_ends_with_its_line():
+    text = norm(read('docs/DEVELOPMENT.md'))
+    for word in ('check_schema_freeze.py', 'spec/schema/frozen.json', 'approval line', '`owner`', '`date`', '`schema`',
+                 '`change`', '--base REF', 'origin/main', 'fails in every environment', 'protected path'):
+        assert word in text, word
+    notes = read('SPEC.notes.md').splitlines()
+    assert notes[-1].startswith('2026-12-10 ADR 0041 step 2, WP2 ')
