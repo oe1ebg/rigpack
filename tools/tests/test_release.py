@@ -385,6 +385,52 @@ def test_the_real_changelog_has_its_header_and_bump_adds_the_newest_section_firs
         assert new.endswith(sep + older)
 
 
+def _section(*subjects):
+    """The CHANGELOG section of commits given newest first as (subject) or (subject, body); hashes are h0, h1, ..."""
+    commits = []
+    for i, s in enumerate(subjects):
+        subject, body = s if isinstance(s, tuple) else (s, '')
+        commits.append(('h%d' % i, subject, body))
+    return release.changelog_section('9.0.0', commits, '2030-01-01')
+
+
+def _lines(section):
+    return [x for x in section.split('\n') if x.startswith('- ')]
+
+
+def test_round_suffixes_collapse_into_one_line():
+    s = _section('feat(x): add y (round 3)', 'feat(x): add y (round 2)', 'feat(x): add y')
+    assert _lines(s) == ['- **x:** add y (h0)']
+    assert '(round' not in s
+    assert _lines(_section('tidy things (round 4)')) == ['- tidy things (h0)']
+    assert _lines(_section('feat: add y (round 2) more')) == ['- add y (round 2) more (h0)']
+
+
+def test_repeated_subjects_keep_the_newest_hash_and_position():
+    assert _lines(_section('fix(io): repair z', 'fix(io): repair z', 'fix(io): repair z')) == ['- **io:** repair z (h0)']
+    assert _lines(_section('fix: a (round 2)', 'fix: b', 'fix: a')) == ['- a (h0)', '- b (h1)']
+    assert _lines(_section('fix: b', 'fix: a', 'fix: b')) == ['- b (h0)', '- a (h1)']
+
+
+def test_other_differences_stay_separate_lines():
+    assert len(_lines(_section('feat(a): add y', 'feat(b): add y'))) == 2
+    s = _section('feat: add y', 'fix: add y')
+    assert s.index('### Features') < s.index('### Fixes') and len(_lines(s)) == 2
+    assert len(_lines(_section('feat: add y', 'feat: add y2'))) == 2
+
+
+def test_a_breaking_commit_makes_the_collapsed_line_breaking():
+    assert _lines(_section('feat(p)!: reshape (round 2)', 'feat(p): reshape')) == ['- **p:** BREAKING: reshape (h0)']
+    assert _lines(_section('feat(p): reshape (round 2)', 'feat(p): reshape')) == ['- **p:** reshape (h0)']
+    s = _section(('feat(p): reshape (round 2)', 'BREAKING CHANGE: x'), 'feat(p): reshape')
+    assert _lines(s) == ['- **p:** BREAKING: reshape (h0)']
+    assert _lines(_section('feat(p): reshape', 'feat(p)!: reshape')) == ['- **p:** BREAKING: reshape (h0)']
+
+
+def test_release_commits_are_still_skipped_when_collapsing():
+    assert 'No changes recorded.' in _section('chore(release): v0.0.1')
+
+
 def test_the_releasing_guide_names_the_flow():
     text = ' '.join((REAL / 'docs' / 'RELEASING.md').read_text(encoding='utf-8').split())
     for needle in ('git tag -s', '--draft', 'tools/release/', 'actions/upload-artifact', 'actions/setup-node',

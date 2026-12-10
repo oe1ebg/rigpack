@@ -44,7 +44,8 @@ GROUPS = [
 ]
 KNOWN = {k for k, _ in GROUPS}
 COMMIT = re.compile(r'^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?:\s*(?P<subject>.+)$')
-INTRO = '# Changelog\n\nGenerated from Conventional Commits by `release.py bump`; edit freely before committing.\n'
+ROUND_SUFFIX = re.compile(r' \(round \d+\)$')
+INTRO ='# Changelog\n\nGenerated from Conventional Commits by `release.py bump`; edit freely before committing.\n'
 
 
 class ReleaseError(Exception):
@@ -226,12 +227,23 @@ def classify(subject, body=''):
 
 def changelog_section(version, commits, date):
     groups = {k: [] for k, _ in GROUPS}
+    entries = {}
     for h, subject, body in commits:
         c = classify(subject, body)
         if c is None:
             continue
         group, scope, text, breaking = c
-        groups[group].append('- %s%s%s (%s)' % ('**%s:** ' % scope if scope else '', 'BREAKING: ' if breaking else '', text, h))
+        text = ROUND_SUFFIX.sub('', text)
+        key = (group, scope, text)
+        if key in entries:  # an older commit of a change already listed: the newest hash and position stay
+            entries[key][0] = entries[key][0] or breaking
+            continue
+        entries[key] = [breaking, None]
+        groups[group].append(entries[key])
+        entries[key][1] = (scope, text, h)
+    for key in groups:
+        groups[key] = ['- %s%s%s (%s)' % ('**%s:** ' % e[1][0] if e[1][0] else '', 'BREAKING: ' if e[0] else '', e[1][1], e[1][2])
+                       for e in groups[key]]
     lines = ['## v%s - %s' % (version, date), '']
     found = False
     for key, title in GROUPS:
