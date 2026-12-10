@@ -374,7 +374,7 @@ signature of a real radio. To add some, put a JSON file at `.local/signatures.js
 
 ## Schema versions
 
-`tools/spec_check.py` is the one check of schema versions (`spec/schema/versions.json`). Before 1.0 a schema edit bumps:
+`tools/spec_check.py` is the one check of schema versions (`spec/schema/versions.json`). The rules before 1.0: a schema edit bumps:
 
 - the patch (0.x.y to 0.x.y+1) for a change that keeps every existing dictionary valid: an added optional property, a
   loosened constraint, a doc or unused-property change;
@@ -388,6 +388,22 @@ dictionary below 0.3.28 that uses `ble` or `events` is refused. `crates/rigpack-
 Every schema edit updates `x-schema-version` in the schema and the version and sha256 row in `versions.json`, and nothing
 else. The checks enforce the rule: the compatibility rule fails every dictionary that still declares the old minor, so a
 minor bump forces the dictionary edits, and JSON Schema validation fails a patch bump that breaks a dictionary.
+
+### Change classes after 1.0
+
+Since 1.0 the kit schemas are frozen at major 1 (ADR 0041), and the semver rule of ADR 0005 stays. A schema change falls
+in one of four classes:
+
+| Class | Meaning | Bump | Effect under the compatibility rule |
+|---|---|---|---|
+| Editorial or no-op | a doc, description or unused-property change that no dictionary can see | patch | a patch is not compared; every dictionary stays valid |
+| Additive optional property | a new optional property | minor | a dictionary with a lower minor stays valid after the bump; one that uses the property needs the new minor |
+| New definition | a new definition (a new `$defs` entry) | minor | a dictionary with a lower minor stays valid after the bump |
+| Breaking | anything that can make a valid dictionary invalid | major | dictionaries of the old major become invalid |
+
+The owner approves every schema change after 1.0, whatever its class, editorial changes included. The approval is a new
+approval line in the frozen record, in the same commit as the schema change. A factory run never counts as approval. A
+breaking change also needs a new major version and a superseding or amending ADR.
 
 ### The freeze check
 

@@ -158,7 +158,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | K3 | Shell-layer seed and catch-up (R2), table edits (R21), bindings, CLI and MCP shells (R12 to R14), releases (R17) | test product builds wheel, npm package and CLI from the synthetic packs |
 | K4 | UI shell (R15) | end-to-end UI test passes |
 | S3 | jayt switchover of the shells | jayt suite green |
-| 1.0 | The Hytera product reads a radio through the kit; schemas frozen for 1.0 | tagged `v1.0.0` |
+| 1.0 | The Hytera product reads a radio through the kit; schemas frozen for 1.0 (ADR 0041: every kit schema in `spec/schema/` is frozen at major 1, with its version and sha256 digest in the frozen record `spec/schema/frozen.json`, which the freeze check enforces) | tagged `v1.0.0` |
 
 ## Build handoff
 
@@ -172,7 +172,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 - **These must come back to the owner:**
   - acceptance of every ADR;
   - any change to the safety invariants (R9, R10) or to the gate semantics;
-  - schema changes after 1.0;
+  - schema changes after 1.0 (ADR 0041): the owner approves every kit schema change, whatever its class, editorial changes included. The approval is an approval line in the frozen record, in the same commit as the schema change. A factory run never counts as that approval. A breaking change also needs a new major version and a superseding or amending ADR;
   - any real radio fact in the kit;
   - any change in the jayt or Hytera repositories;
   - every seed SHA;

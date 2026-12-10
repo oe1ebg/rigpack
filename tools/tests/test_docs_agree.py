@@ -916,4 +916,26 @@ def test_the_development_guide_describes_the_freeze_check_and_the_log_ends_with_
                  '`change`', '--base REF', 'origin/main', 'fails in every environment', 'protected path'):
         assert word in text, word
     notes = read('SPEC.notes.md').splitlines()
-    assert notes[-1].startswith('2026-12-10 ADR 0041 step 2, WP2 ')
+    assert notes[-1].startswith('2026-12-10 ADR 0041 step 2, WP3 ')
+    assert notes[-2].startswith('2026-12-10 ADR 0041 step 2, WP2 ')
+    assert 'ADR 0005' in notes[-1] and 'not edited' in notes[-1]
+
+
+def test_the_freeze_wording_is_in_spec_and_the_docs():
+    spec = read('SPEC.md')
+    row = next(line for line in spec.splitlines() if line.startswith('| 1.0 |'))
+    assert 'reads a radio through the kit' in row and row.endswith('| tagged `v1.0.0` |')
+    assert 'ADR 0041' in row and 'spec/schema/frozen.json' in row and 'frozen at major 1' in row
+    entry = next(line for line in spec.splitlines() if line.strip().startswith('- schema changes after 1.0'))
+    for word in ('ADR 0041', 'editorial changes included', 'approval line in the frozen record',
+                 'same commit', 'never counts', 'new major version', 'superseding or amending ADR'):
+        assert word in entry, word
+    dev = norm(read('docs/DEVELOPMENT.md'))
+    for word in ('Change classes after 1.0', 'ADR 0041', 'ADR 0005', 'Editorial or no-op', 'Additive optional property',
+                 'New definition', 'Breaking', 'a patch is not compared', 'rules before 1.0',
+                 'a superseding or amending ADR', 'A factory run never counts as approval'):
+        assert word in dev, word
+    arch = read('docs/ARCHITECTURE.md')
+    assert '## Schema versions and the 1.0 freeze' in arch and 'ADR 0041' in arch
+    assert 'spec/schema/frozen.json' in arch and 'DEVELOPMENT.md#schema-versions' in arch
+    assert '**Status:**' not in arch
