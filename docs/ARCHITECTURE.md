@@ -215,3 +215,12 @@ one `Identity`, over a `SessionLink` (`StreamLink`, `PacketLink`), with the gate
 creates. The driver is built with `Driver::<P>::new(options)` and names its backup files with `GatePack::ID`. Its
 entries all run on that loop: `write` and `write_packets` (backup, write, read-back), `read` and `read_packets` (read
 and save the image of a radio of an expected identity) and `search_rate` (ADR 0014, `docs/SAFETY.md`).
+
+## Schema versions and the 1.0 freeze
+
+Since 1.0 the kit schemas are frozen at major 1 (ADR 0041). The frozen record `spec/schema/frozen.json` holds the version
+and sha256 of every schema. A schema change after 1.0 is one of four classes, and the class sets the version bump (the
+semver rule of ADR 0005, which ADR 0041 keeps): editorial or no-op (patch), additive optional property (minor), new
+definition (minor) and breaking (major). The owner approves every schema change after 1.0, whatever its class, through an
+approval line in the frozen record, and the freeze check (`tools/check_schema_freeze.py`) enforces the record. The details
+are in [Schema versions](DEVELOPMENT.md#schema-versions) of the development guide.
