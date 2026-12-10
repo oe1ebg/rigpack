@@ -695,5 +695,6 @@ Log every session against a real radio here: date, radio, what was sent, outcome
   missing or late answer, or a dropped link, ends the run with `unlock-refused` (exit 4); the unlock is never retried,
   repeated or resent after a reconnect, and nothing else of that session reaches the transport. An entry with a re-lock
   sends one re-lock frame before the leave frame, after success, failure or interrupt (not after a disconnect); a refused
-  re-lock ends the run with `relock-failed` (exit 1): the work of the session was done and the radio may be left unlocked.
+  re-lock ends the run with `relock-failed` (exit 1). Either the write was done, verified and kept, or, when the re-lock
+  failed before any write session opened, nothing more was written. In both cases the radio may be left unlocked.
 - A frame that sets or changes a radio's secret matches no rule and is refused with and without the secret.
