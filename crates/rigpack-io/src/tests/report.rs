@@ -1314,3 +1314,273 @@ fn subscription_warnings_are_listed_only_when_there_are_some() {
         json!([{"session": "read", "event": "a", "frame": "x", "outcome": "refused"}]);
     assert!(!ok("read", &bad));
 }
+
+// ------------------------------------------------------------------------------ decoded event bodies (ADR 0040 WP-E3)
+
+mod decoded {
+    use rigpack_proto::{BodyBitOrder, BodyField, EventBody, EventDef, Identity};
+    use serde_json::{json, Value};
+
+    use super::{id, ok, restore_plan, ReadImage, Report, RestoreError, RestoreReport};
+    use crate::report::{
+        event_lines, event_lines_with, events_json, events_json_with, identify_json,
+        identify_json_with, read_json, read_json_with, report_json, report_json_with,
+        restore_error_json, restore_error_json_with, restore_json, restore_json_with,
+        run_error_json, run_error_json_with,
+    };
+    use crate::{DriverError, RadioEvent};
+
+    fn def(id: &str, with_body: bool) -> EventDef {
+        EventDef {
+            id: id.to_string(),
+            framing: "f".to_string(),
+            offset: 0,
+            bytes: vec![0xA5],
+            doc: String::new(),
+            body: with_body.then(|| EventBody {
+                record: "r".to_string(),
+                offset: 1,
+                bit_order: BodyBitOrder::Lsb0,
+                fields: vec![
+                    BodyField {
+                        key: "r.mode".to_string(),
+                        ty: "bits".to_string(),
+                        bits: vec![0, 1, 2],
+                    },
+                    BodyField {
+                        key: "r.on".to_string(),
+                        ty: "flag".to_string(),
+                        bits: vec![3],
+                    },
+                ],
+            }),
+        }
+    }
+
+    fn defs() -> Vec<EventDef> {
+        vec![def("plain", false), def("state", true)]
+    }
+
+    fn event(id: &str, frame: &[u8]) -> RadioEvent {
+        RadioEvent {
+            session: "read".to_string(),
+            id: id.to_string(),
+            at_ms: 7,
+            frame: frame.to_vec(),
+            warning: None,
+        }
+    }
+
+    /// `state` decodes (mode 5, on), `short` has a body but too short a frame, `plain` has no body, `other` no entry.
+    fn list() -> Vec<RadioEvent> {
+        vec![
+            event("state", &[0xA5, 0x0D]),
+            event("state", &[0xA5]),
+            event("plain", &[0xA5, 0x0D]),
+            event("other", &[0x01, 0x02]),
+        ]
+    }
+
+    fn decoded_of(v: &Value) -> Vec<Option<Value>> {
+        v["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e.get("decoded").cloned())
+            .collect()
+    }
+
+    fn want() -> Vec<Option<Value>> {
+        vec![
+            Some(json!([
+                {"field": "r.mode", "bits": [0, 1, 2], "value": 5},
+                {"field": "r.on", "bits": [3], "value": true}
+            ])),
+            None,
+            None,
+            None,
+        ]
+    }
+
+    fn image() -> ReadImage {
+        ReadImage {
+            identity: id(),
+            image: vec![0; 4],
+            backup: "b".into(),
+            sidecar: "s".into(),
+            sha256: "0".repeat(64),
+        }
+    }
+
+    #[test]
+    fn an_empty_definition_list_changes_nothing_in_any_output() {
+        let events = list();
+        assert_eq!(events_json_with(&events, &[]), events_json(&events));
+        assert_eq!(event_lines_with(&events, &[]), event_lines(&events));
+        let identity: Identity = id();
+        assert_eq!(
+            identify_json_with(&identity, &events, &[]),
+            identify_json(&identity, &events)
+        );
+        assert_eq!(
+            read_json_with(&image(), &events, &[]),
+            read_json(&image(), &events)
+        );
+        let error = DriverError::Interrupted;
+        assert_eq!(
+            run_error_json_with(&error, &events, &[]),
+            run_error_json(&error, &events)
+        );
+        let plan = Report::DryRun(restore_plan().write);
+        assert_eq!(
+            report_json_with(&plan, &events, &[]),
+            report_json(&plan, &events)
+        );
+        let restore = RestoreReport::DryRun(Box::new(restore_plan()));
+        assert_eq!(
+            restore_json_with(&restore, &events, &[]),
+            restore_json(&restore, &events)
+        );
+        let e = RestoreError {
+            step: None,
+            error: DriverError::Interrupted,
+        };
+        assert_eq!(
+            restore_error_json_with(&e, &events, &[]),
+            restore_error_json(&e, &events)
+        );
+        assert!(decoded_of(&read_json(&image(), &events))
+            .iter()
+            .all(Option::is_none));
+    }
+
+    #[test]
+    fn every_report_and_error_decodes_the_events_that_have_a_body_and_validates() {
+        let events = list();
+        let defs = defs();
+        let outputs = [
+            ("identify", identify_json_with(&id(), &events, &defs)),
+            ("read", read_json_with(&image(), &events, &defs)),
+            (
+                "report",
+                report_json_with(&Report::DryRun(restore_plan().write), &events, &defs),
+            ),
+            (
+                "restore_report",
+                restore_json_with(
+                    &RestoreReport::DryRun(Box::new(restore_plan())),
+                    &events,
+                    &defs,
+                ),
+            ),
+            (
+                "driver_error",
+                run_error_json_with(&DriverError::Interrupted, &events, &defs),
+            ),
+            (
+                "driver_error",
+                restore_error_json_with(
+                    &RestoreError {
+                        step: None,
+                        error: DriverError::Interrupted,
+                    },
+                    &events,
+                    &defs,
+                ),
+            ),
+        ];
+        for (def_name, v) in outputs {
+            assert_eq!(decoded_of(&v), want(), "{def_name}");
+            ok(def_name, &v);
+            // the other members and the other entries are as without definitions
+            let mut stripped = v.clone();
+            for e in stripped["events"].as_array_mut().unwrap() {
+                e.as_object_mut().unwrap().remove("decoded");
+            }
+            assert_eq!(stripped["events"], events_json(&events));
+        }
+    }
+
+    #[test]
+    fn the_text_line_of_a_decoded_event_appends_the_pairs_and_other_lines_stay() {
+        let events = list();
+        let plain = event_lines(&events);
+        let lines = event_lines_with(&events, &defs());
+        assert_eq!(lines.len(), plain.len());
+        assert_eq!(
+            lines[0],
+            format!("{}; decoded: r.mode=5, r.on=true", plain[0])
+        );
+        assert_eq!(lines[1..], plain[1..]);
+    }
+
+    #[test]
+    fn subscription_warnings_never_get_decoded_entries() {
+        use crate::{SubscriptionFrameKind, SubscriptionOutcome, SubscriptionWarning};
+        let mut events = list();
+        events.push(RadioEvent::warning(
+            "read",
+            "state",
+            SubscriptionWarning {
+                frame: SubscriptionFrameKind::Subscribe,
+                outcome: SubscriptionOutcome::Refused,
+            },
+        ));
+        let with = read_json_with(&image(), &events, &defs());
+        let without = read_json(&image(), &events);
+        assert_eq!(
+            with["subscription_warnings"],
+            without["subscription_warnings"]
+        );
+        assert!(!with["subscription_warnings"]
+            .to_string()
+            .contains("decoded"));
+        let lines = event_lines_with(&events, &defs());
+        assert_eq!(lines.last(), event_lines(&events).last());
+        ok("read", &with);
+    }
+
+    fn sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push((
+                    path.display().to_string(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+    }
+
+    /// Decoding is information only (ADR 0040): nothing that decides a run reads a decoded body or the pack's event
+    /// definitions.
+    #[test]
+    fn no_driver_gate_write_policy_machine_or_session_source_uses_the_decode() {
+        let io = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let proto = io.join("../../rigpack-proto/src");
+        let mut files = Vec::new();
+        sources(&io.join("driver"), &mut files);
+        sources(&proto.join("gate"), &mut files);
+        sources(&proto.join("write_policy"), &mut files);
+        for name in [
+            "machine.rs",
+            "plan.rs",
+            "subscriptions.rs",
+            "live_memory.rs",
+        ] {
+            let path = proto.join(name);
+            files.push((
+                path.display().to_string(),
+                std::fs::read_to_string(&path).unwrap(),
+            ));
+        }
+        assert!(files.len() > 10);
+        for (name, text) in files {
+            for needle in ["decode_body", "event_defs", "DecodedField", "DecodedValue"] {
+                assert!(!text.contains(needle), "{name} uses {needle}");
+            }
+        }
+    }
+}

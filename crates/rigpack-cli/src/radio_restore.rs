@@ -4,7 +4,7 @@
 //! of each session) is the driver's; this module parses, refuses what is missing before anything is opened and
 //! prints the result.
 
-use rigpack_io::report::{event_lines, restore_error_json, restore_json};
+use rigpack_io::report::{event_lines_with, restore_error_json_with, restore_json_with};
 use rigpack_io::{DriverOptions, RestoreReport};
 use serde_json::Value;
 
@@ -136,13 +136,16 @@ fn restore_run(
         Ok(r) => r,
         Err(e) => {
             if call.json {
-                line(call.out, &restore_error_json(&e, &events).to_string());
+                line(
+                    call.out,
+                    &restore_error_json_with(&e, &events, &entry.event_defs()).to_string(),
+                );
             } else {
                 match e.step {
                     Some(step) => line(call.err, &format!("step {}: {e}", step.name())),
                     None => line(call.err, &e.to_string()),
                 }
-                for l in event_lines(&events) {
+                for l in event_lines_with(&events, &entry.event_defs()) {
                     line(call.err, &l);
                 }
             }
@@ -150,10 +153,13 @@ fn restore_run(
         }
     };
     if call.json {
-        line(call.out, &restore_json(&report, &events).to_string());
+        line(
+            call.out,
+            &restore_json_with(&report, &events, &entry.event_defs()).to_string(),
+        );
     } else {
         print_report(call, &report);
-        for l in event_lines(&events) {
+        for l in event_lines_with(&events, &entry.event_defs()) {
             line(call.out, &l);
         }
     }
@@ -231,7 +237,7 @@ fn print_report(call: &mut Call, report: &RestoreReport) {
             // the per-item part is empty for a model without live-set options: count the values read before the set
             let set = match d.live_set.detail.items.len() {
                 0 => {
-                    let old = &restore_json(report, &[])["steps"][2]["result"]["old"];
+                    let old = &restore_json_with(report, &[], &[])["steps"][2]["result"]["old"];
                     old.as_array()
                         .map(Vec::len)
                         .or_else(|| old.as_object().map(serde_json::Map::len))

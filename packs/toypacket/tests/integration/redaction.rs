@@ -1,5 +1,5 @@
 //! The admitted unlock frame carries the byte ranges of the secret (SPEC G3, R9, R10; ADR 0040 WP-A3, capability row
-//! P61) on the made-up toypacket protocol: the pack's own declaration is read, nothing is changed.
+//! P62) on the made-up toypacket protocol: the pack's own declaration is read, nothing is changed.
 
 use rigpack_pack_toypacket::proto::{relock_request, unlock_request};
 use rigpack_pack_toypacket::tp_spec;

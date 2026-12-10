@@ -201,6 +201,70 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The value of one decoded body field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodedValue {
+    /// A flag: true when its mask bit is set.
+    Flag(bool),
+    /// A bits field: the masked bits shifted down so that the lowest mask bit is bit 0.
+    Bits(u64),
+}
+
+/// One decoded bits or flag field of an event body (ADR 0040, information only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedField {
+    /// The key of the field.
+    pub key: String,
+    /// The status bit numbers of the field, ascending.
+    pub bits: Vec<usize>,
+    /// The value.
+    pub value: DecodedValue,
+}
+
+/// Decode `frame` against the body of `def`: one entry per bits or flag field of the body record, in field order. The
+/// bytes of a field sit at the body offset plus the record offset of the field; the byte at the lowest record offset
+/// holds mask bits 0-7. `None` when the definition has no body, its fields are not resolved, or a field byte lies outside
+/// the frame. Pure: no I/O, nothing is changed, and nothing may read the result for a decision.
+pub fn decode_body(def: &EventDef, frame: &[u8]) -> Option<Vec<DecodedField>> {
+    let body = def.body.as_ref()?;
+    if body.fields.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.fields.len());
+    for f in &body.fields {
+        // (mask bit index relative to the record start, set?) for every mask bit.
+        let mut positions: Vec<(usize, bool)> = Vec::with_capacity(f.bits.len());
+        for &n in &f.bits {
+            let byte = n / 8;
+            let within = match body.bit_order {
+                BodyBitOrder::Lsb0 => n % 8,
+                BodyBitOrder::Msb0 => 7 - n % 8,
+            };
+            let at = body.offset.checked_add(byte)?;
+            let b = *frame.get(at)?;
+            positions.push((8 * byte + within, b >> within & 1 == 1));
+        }
+        positions.sort_unstable_by_key(|p| p.0);
+        let low = positions.first()?.0;
+        let value = if f.ty == "flag" {
+            DecodedValue::Flag(positions.first()?.1)
+        } else {
+            DecodedValue::Bits(
+                positions
+                    .iter()
+                    .filter(|p| p.1)
+                    .fold(0u64, |acc, p| acc | 1u64 << (p.0 - low)),
+            )
+        };
+        out.push(DecodedField {
+            key: f.key.clone(),
+            bits: f.bits.clone(),
+            value,
+        });
+    }
+    Some(out)
+}
+
 /// The status bit numbers of a mask whose lowest byte sits at record offset `at`: bit `k` of the mask lies in the byte
 /// `at + k / 8` (the mask is physical, in byte order of the record's first byte first).
 fn status_bits(mask: u64, at: usize, order: BodyBitOrder) -> Vec<usize> {

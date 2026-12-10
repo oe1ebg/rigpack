@@ -1,4 +1,4 @@
-//! The unlock secret is written nowhere (SPEC G3, R10; ADR 0040 WP-A3, capability row P61): a read, a dry-run write and
+//! The unlock secret is written nowhere (SPEC G3, R10; ADR 0040 WP-A3, capability row P62): a read, a dry-run write and
 //! a live write against the made-up locked toypacket radio, each with a made-up secret, feed every output of the run: a
 //! recorded transcript, a debug capture, a wire log, the report or plan JSON, the event list, the backup folder and the
 //! Debug output of the driver. Then the transcript is exported to a capture file and imported again. No output holds the
