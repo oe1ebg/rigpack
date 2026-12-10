@@ -367,7 +367,9 @@ def test_the_freeze_check_runs_after_the_spec_check_in_the_spec_step(repo):
     done, calls = repo.run()
     assert done.returncode == 0, done.stdout + done.stderr
     spec = next(i for i, c in enumerate(calls) if c.endswith("tools/spec_check.py"))
-    assert calls[spec + 1].endswith("tools/check_schema_freeze.py")
+    # the steps run in parallel, so other steps' calls may sit in between
+    freeze = [i for i, c in enumerate(calls) if c.endswith("tools/check_schema_freeze.py")]
+    assert len(freeze) == 1 and freeze[0] > spec
 
 
 def test_a_failing_freeze_check_fails_the_spec_step_and_the_run(repo):
