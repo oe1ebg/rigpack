@@ -1761,6 +1761,13 @@ arrival time. It is never an answer or a stray and never moves a deadline; the c
 `Machine::take_events`. The loader refuses an unknown framing or a repeated id and names the entry id.
 The driver collects them for identify, read, write and restore: their reports and errors list them in `events`.
 
+An event may declare a `body` (schema 0.3.32). A pack hands out its resolved event definitions through
+`DriverPack::event_defs()`; the default is an empty list, so a pack that does not override it decodes nothing, and
+toypacket returns the events of its loaded protocol. The report layer decodes the body of an event from these
+definitions (`rigpack_proto::decode_body`) and adds a `decoded` list to its entry (machine results schema 0.1.23,
+P60); the text output appends `; decoded: key=value, ...`. It is information only: nothing in the driver or the gate
+reads it, and a CLI or wasm radio entry takes its definitions from its pack type, never from a caller.
+
 Toypacket declares a made-up `ble` (made-up UUIDs, `min_mtu` 23) and two events (`link_alert`, `level_note`) in its
 length-prefixed framing. The scenarios are `conformance/toypacket/ble/record_1_0` and `conformance/toypacket/ble/files_export_0`
 (`01-gatt.json` as a packet transcript, `01-stream.json` for RFCOMM).

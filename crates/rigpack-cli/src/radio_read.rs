@@ -96,7 +96,7 @@ fn diagnostic_run(
     watch.finish(call.err);
     let blob = match result {
         Ok(b) => b,
-        Err(e) => return Ok(run_failed(call, &e, &events)),
+        Err(e) => return Ok(run_failed(call, &e, &events, &[])),
     };
     warn_lines(call, &events);
     if call.json {
@@ -155,7 +155,7 @@ fn record_run(call: &mut Call, io: &mut RadioIo, radios: &[RadioEntry]) -> Resul
     watch.finish(call.err);
     let record = match result {
         Ok(r) => r,
-        Err(e) => return Ok(run_failed(call, &e, &events)),
+        Err(e) => return Ok(run_failed(call, &e, &events, &[])),
     };
     warn_lines(call, &events);
     if call.json {

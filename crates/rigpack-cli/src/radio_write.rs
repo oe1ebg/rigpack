@@ -3,7 +3,7 @@
 //! Every rule of the write (the backup, the identity checks, the image policy, the gate, the read-back) is the
 //! driver's; this module only parses, refuses what is missing before anything is opened, and prints the report.
 
-use rigpack_io::report::{event_lines, report_json};
+use rigpack_io::report::{event_lines_with, report_json_with};
 use rigpack_io::{DriverError, DriverOptions, Report};
 
 use crate::backup_dir;
@@ -115,13 +115,16 @@ fn write_run(
     let saved = watch.finish(call.err);
     let report = match result {
         Ok(r) => r,
-        Err(e) => return Ok(run_failed(call, &e, &events)),
+        Err(e) => return Ok(run_failed(call, &e, &events, &entry.event_defs())),
     };
     if call.json {
-        line(call.out, &report_json(&report, &events).to_string());
+        line(
+            call.out,
+            &report_json_with(&report, &events, &entry.event_defs()).to_string(),
+        );
     } else {
         print_report(call, &report, &folder);
-        for l in event_lines(&events) {
+        for l in event_lines_with(&events, &entry.event_defs()) {
             line(call.out, &l);
         }
     }

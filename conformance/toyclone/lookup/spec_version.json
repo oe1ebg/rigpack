@@ -43,7 +43,7 @@
     "findings.schema.json": "0.1.0",
     "info.schema.json": "0.1.0",
     "lookup_case.schema.json": "0.1.0",
-    "machine_results.schema.json": "0.1.22",
+    "machine_results.schema.json": "0.1.23",
     "mcp_results.schema.json": "0.1.17",
     "normalisation.schema.json": "0.1.0",
     "normalisation_case.schema.json": "0.1.0",

@@ -616,6 +616,36 @@ mod tests {
     }
 
     #[test]
+    fn an_event_may_carry_decoded_fields_in_schema_0_1_23() {
+        assert_eq!(
+            schema_version("machine_results.schema.json").unwrap(),
+            "0.1.23"
+        );
+        let check = |v: Value| validate_def("machine_results.schema.json", "event", &v, "event");
+        let plain = json!({"session": "read", "id": "e", "at_ms": 1, "hex": "0102"});
+        check(plain.clone()).unwrap();
+        let with = |decoded: Value| {
+            let mut v = plain.clone();
+            v["decoded"] = decoded;
+            v
+        };
+        check(with(json!([
+            {"field": "a.on", "bits": [3], "value": true},
+            {"field": "a.mode", "bits": [0, 1], "value": 2}
+        ])))
+        .unwrap();
+        for bad in [
+            json!([]),
+            json!([{"field": "a", "bits": [1], "value": true, "extra": 1}]),
+            json!([{"field": "a", "bits": [1]}]),
+            json!([{"field": "a", "bits": [1], "value": "x"}]),
+            json!([{"field": "a", "bits": [1], "value": -1}]),
+        ] {
+            assert!(check(with(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn the_capture_tool_results_follow_their_definitions() {
         let check = |def: &str, v: Value| validate_def("mcp_results.schema.json", def, &v, def);
         let export = json!({"kind": "stream", "events": 3, "output": "o.pcapng", "cut_off": false, "cut_offset": null});

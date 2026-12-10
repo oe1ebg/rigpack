@@ -25,6 +25,7 @@ use rigpack_conformance::{export, fixtures, import_with, sidecar};
 use rigpack_pack_toypacket::{image, seal, tp_spec, TpImage, TOYPACKET};
 
 mod ble;
+mod decoded_events;
 mod radio;
 mod subscribed_read;
 mod subscriptions;

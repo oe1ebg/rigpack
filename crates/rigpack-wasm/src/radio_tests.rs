@@ -395,6 +395,7 @@ fn with_protocol(protocol: &'static str) -> &'static [RadioEntry] {
         write_packets: e.write_packets,
         write_gatt: e.write_gatt,
         describe: e.describe,
+        event_defs: e.event_defs,
     }]))
 }
 
@@ -767,4 +768,155 @@ fn a_pack_that_declares_no_link_is_an_internal_error() {
     };
     let e = entry.link().err().expect("no link");
     assert_eq!(e.kind, "internal");
+}
+
+// ------------------------------------------------------------------------------ decoded event bodies (ADR 0040 WP-E3)
+
+/// The events of toypacket with a made-up body on `link_alert`: a `tp.list` record after the command word.
+fn declared_events() -> Vec<rigpack_proto::EventDef> {
+    let spec = rigpack_pack_toypacket::tp_spec();
+    let mut v = spec.dictionary("protocol.json").unwrap().clone();
+    v["schema_version"] = json!("0.3.32");
+    let alert = v["events"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e["id"] == "link_alert")
+        .unwrap();
+    alert["body"] = json!({"record": "tp.list", "offset": 5, "bit_order": "msb0"});
+    rigpack_proto::Protocol::from_value_in(&v, spec)
+        .unwrap()
+        .events()
+        .to_vec()
+}
+
+fn alert_frame(payload_len: usize, status: u8) -> Vec<u8> {
+    let mut payload = vec![0u8; payload_len];
+    payload[0] = 0x7f;
+    payload[1] = 0x01;
+    if let Some(b) = payload.get_mut(2 + 20) {
+        *b = status;
+    }
+    rigpack_pack_toypacket::proto::packet(&payload)
+}
+
+/// A registry whose toypacket entry belongs to a pack type that declares the body (the field of the entry, as the
+/// pack type's `event_defs` would give it).
+fn registered_with_body(with_body: bool) -> OnceLock<Registry> {
+    let mut entry = RadioEntry::of::<TpGate>(rigpack_pack_toypacket::driver::expected_identity);
+    if with_body {
+        entry.event_defs = declared_events;
+    }
+    let cell = OnceLock::new();
+    register_in(&cell, "unit-product", Box::leak(Box::new([entry]))).unwrap();
+    cell
+}
+
+/// Pump an identify of toypacket to its end over the pack's fake radio; the first answer arrives behind `event`, and
+/// the answers after `answers` answers are lost when `fail_after` is set.
+fn identify_end(with_body: bool, event: Vec<u8>, fail_after: Option<usize>) -> Value {
+    use rigpack_pack_toypacket::fake_radio::{FakeRadio, Reply, Who};
+    let image = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/toypacket/proto/radio_normal.tpimg"),
+    )
+    .unwrap();
+    let mut radio = FakeRadio::new(image, Who::Normal);
+    let cell = registered_with_body(with_body);
+    let mut s = RadioSession::identify_in(&cell, TpGate::ID).unwrap();
+    let mut out = s.start();
+    let (mut now, mut answers, mut pending) = (0u64, 0usize, None::<Vec<u8>>);
+    for _ in 0..200 {
+        let (answer, bytes) = match kind(&out.value) {
+            "end" => return out.value,
+            "open" => (json!({"kind": "opened"}), None),
+            "folder" => (json!({"kind": "folder", "usable": true}), None),
+            "progress" => (json!({"kind": "noted"}), None),
+            "sleep" => (json!({"kind": "slept"}), None),
+            "clock" => (json!({"kind": "tick", "now": now}), None),
+            "map" | "control" => (json!({"kind": "applied"}), None),
+            "send" => {
+                let sent = out.bytes.take().unwrap().1;
+                pending = match radio.handle(&sent) {
+                    Reply::Packet(p) => {
+                        answers += 1;
+                        let lost = fail_after.is_some_and(|n| answers > n);
+                        let p = if answers == 1 {
+                            [event.clone(), p].concat()
+                        } else {
+                            p
+                        };
+                        (!lost).then_some(p)
+                    }
+                    _ => None,
+                };
+                now += 2;
+                (json!({"kind": "sent", "now": now}), None)
+            }
+            "receive" => match pending.take() {
+                Some(p) => {
+                    now += 3;
+                    (json!({"kind": "received", "now": now}), Some(p))
+                }
+                None => {
+                    now = out.value["deadline"].as_u64().unwrap() + 1;
+                    (json!({"kind": "failed", "reason": "timeout"}), None)
+                }
+            },
+            other => panic!("{other}: {}", out.value),
+        };
+        out = s.step(&answer, bytes).unwrap();
+    }
+    panic!("the session did not end");
+}
+
+fn valid(def: &str, v: &Value) {
+    rigpack_spec::schema::validate_def("machine_results.schema.json", def, v, def).unwrap();
+}
+
+#[test]
+fn an_end_value_and_an_end_error_list_the_decoded_event_body() {
+    // status 0x02: msb0 bit 166 is the in_use flag
+    let end = identify_end(true, alert_frame(23, 0x02), None);
+    assert_eq!(end["ok"], true, "{end}");
+    valid("identify", &end["result"]);
+    let decoded = end["result"]["events"][0]["decoded"].as_array().unwrap();
+    let in_use = decoded.iter().find(|d| d["field"] == "tp.list.in_use");
+    assert_eq!(in_use.unwrap()["value"], json!(true));
+    // without a body the end value is the one of today
+    let plain = identify_end(false, alert_frame(23, 0x02), None);
+    assert!(plain["result"]["events"][0].get("decoded").is_none());
+    let mut stripped = end.clone();
+    stripped["result"]["events"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("decoded");
+    assert_eq!(stripped, plain);
+    // a failed run: the events before the failure carry their decoded entries
+    let failed = identify_end(true, alert_frame(23, 0x01), Some(1));
+    assert_eq!(failed["ok"], false, "{failed}");
+    valid("driver_error", &failed["error"]);
+    assert_eq!(
+        failed["error"]["events"][0]["decoded"][0]["field"],
+        "tp.list.priority_is_first"
+    );
+    let plain_failed = identify_end(false, alert_frame(23, 0x01), Some(1));
+    assert_eq!(failed["exit"], plain_failed["exit"]);
+    assert_eq!(failed["error"]["code"], plain_failed["error"]["code"]);
+    // a frame too short for the body has no decoded member
+    let short = identify_end(true, alert_frame(10, 0x02), None);
+    assert!(short["result"]["events"][0].get("decoded").is_none());
+}
+
+#[test]
+fn no_wasm_export_accepts_event_definitions() {
+    // the exports sit in the glue sources; none of them names an event definition or the pack method
+    for text in [
+        include_str!("lib.rs"),
+        include_str!("fake.rs"),
+        include_str!("seed.rs"),
+        include_str!("../../../products/testkit/wasm/src/lib.rs"),
+    ] {
+        assert!(!text.contains("EventDef") && !text.contains("event_defs"));
+    }
 }

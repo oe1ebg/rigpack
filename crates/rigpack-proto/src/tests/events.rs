@@ -380,4 +380,107 @@ mod body {
             "no bits or flag field",
         );
     }
+
+    // ------------------------------------------------------------------------------------ decoding (ADR 0040 WP-E3)
+
+    use crate::events::{decode_body, DecodedValue};
+    use crate::EventDef;
+
+    fn state_def(order: &str) -> EventDef {
+        Protocol::from_value_in(&doc(order), toyclone_spec())
+            .unwrap()
+            .events()[1]
+            .clone()
+    }
+
+    /// A frame of ten bytes: the record starts at body offset 3 and its status byte (record offset 6) is the last.
+    fn frame_with(status: u8) -> Vec<u8> {
+        let mut f = vec![0u8; 10];
+        f[9] = status;
+        f
+    }
+
+    #[test]
+    fn a_frame_decodes_to_the_five_fields_in_record_order_in_both_bit_orders() {
+        // 0xD3: mode 3, high_power off, scramble on, busy_lock off, tone_mode 3
+        let want = [
+            ("tc.channel_a.mode", DecodedValue::Bits(3)),
+            ("tc.channel_a.high_power", DecodedValue::Flag(false)),
+            ("tc.channel_a.scramble", DecodedValue::Flag(true)),
+            ("tc.channel_a.busy_lock", DecodedValue::Flag(false)),
+            ("tc.channel_a.tone_mode", DecodedValue::Bits(3)),
+        ];
+        for order in ["lsb0", "msb0"] {
+            let def = state_def(order);
+            let got = decode_body(&def, &frame_with(0xD3)).unwrap();
+            assert_eq!(got.len(), 5, "{order}");
+            for (g, (key, value)) in got.iter().zip(want) {
+                assert_eq!((g.key.as_str(), g.value), (key, value), "{order}");
+            }
+            let body = def.body.as_ref().unwrap();
+            for (g, f) in got.iter().zip(&body.fields) {
+                assert_eq!(g.bits, f.bits, "{order}");
+            }
+        }
+        let lsb = decode_body(&state_def("lsb0"), &frame_with(0x28)).unwrap();
+        let msb = decode_body(&state_def("msb0"), &frame_with(0x28)).unwrap();
+        let values = |l: &[crate::DecodedField]| l.iter().map(|f| f.value).collect::<Vec<_>>();
+        assert_eq!(values(&lsb), values(&msb));
+        assert_eq!(
+            values(&lsb),
+            [
+                DecodedValue::Bits(0),
+                DecodedValue::Flag(true),
+                DecodedValue::Flag(false),
+                DecodedValue::Flag(true),
+                DecodedValue::Bits(0)
+            ]
+        );
+        assert_ne!(lsb[0].bits, msb[0].bits);
+    }
+
+    #[test]
+    fn a_mask_over_two_bytes_has_the_lower_offset_byte_as_mask_bits_0_to_7() {
+        let fields = [field("demo.rec.wide", "bits", 2, Some("0x0180"))];
+        let rec = record(false);
+        let refs = resolved(BodyBitOrder::Lsb0, Some(&rec), &fields).unwrap();
+        assert_eq!(refs[0].bits, [23, 24]);
+        let def = EventDef {
+            id: "ev".to_string(),
+            framing: "line".to_string(),
+            offset: 0,
+            bytes: vec![1],
+            doc: String::new(),
+            body: Some(EventBody {
+                fields: refs,
+                ..body(BodyBitOrder::Lsb0)
+            }),
+        };
+        let value = |frame: &[u8]| decode_body(&def, frame).unwrap()[0].value;
+        assert_eq!(value(&[0, 0, 0x80, 0x01]), DecodedValue::Bits(3));
+        assert_eq!(value(&[0, 0, 0x80, 0x00]), DecodedValue::Bits(1));
+        assert_eq!(value(&[0, 0, 0x00, 0x01]), DecodedValue::Bits(2));
+        assert_eq!(value(&[0, 0, 0x7f, 0xfe]), DecodedValue::Bits(0));
+    }
+
+    #[test]
+    fn a_short_frame_no_body_or_unresolved_fields_decode_to_none() {
+        let def = state_def("lsb0");
+        let frame = frame_with(0xFF);
+        assert!(decode_body(&def, &frame).is_some());
+        assert!(decode_body(&def, &frame[..9]).is_none());
+        let plain = Protocol::from_value_in(&doc("lsb0"), toyclone_spec()).unwrap();
+        assert!(decode_body(&plain.events()[0], &frame).is_none());
+        let unresolved = Protocol::from_value(&doc("lsb0")).unwrap();
+        assert!(decode_body(&unresolved.events()[1], &frame).is_none());
+    }
+
+    #[test]
+    fn decoding_changes_neither_the_definition_nor_the_frame() {
+        let def = state_def("msb0");
+        let (d0, f0) = (def.clone(), frame_with(0x5A));
+        let f1 = f0.clone();
+        let _ = decode_body(&def, &f1);
+        assert_eq!((def, f1), (d0, f0));
+    }
 }

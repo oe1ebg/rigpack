@@ -19,7 +19,9 @@ use std::sync::OnceLock;
 use rigpack_codec::Kit;
 use rigpack_io::backup_dir::Os;
 use rigpack_io::driver::step::{Core, Event, GatedControl, Output, Step, StoreFailure};
-use rigpack_io::report::{exit_of_code, identify_json, read_json, report_json, run_error_json};
+use rigpack_io::report::{
+    exit_of_code, identify_json_with, read_json_with, report_json_with, run_error_json_with,
+};
 use rigpack_io::{Control, DriverError, DriverOptions, IoError, RadioEvent, ReadImage, Report};
 use rigpack_proto::{
     BleReplyKind, BleSettings, BleWriteKind, DriverPack, GatedVendorRequest, Identity, Parity,
@@ -111,6 +113,7 @@ pub struct RadioEntry {
     write_packets: WriteFn,
     write_gatt: WriteFn,
     describe: DescribeFn,
+    event_defs: fn() -> Vec<rigpack_proto::EventDef>,
 }
 
 impl RadioEntry {
@@ -131,6 +134,7 @@ impl RadioEntry {
             write_packets: write_packets_of::<P>,
             write_gatt: write_gatt_of::<P>,
             describe: rigpack_io::explain::gate_verdicts::<P>,
+            event_defs: P::event_defs,
         }
     }
 
@@ -376,6 +380,8 @@ enum Run {
 /// One identify, read or write of a registered radio.
 pub struct RadioSession {
     run: Option<Run>,
+    /// The event definitions of the pack type, for the decoded bodies of the end (ADR 0040, information only).
+    defs: Vec<rigpack_proto::EventDef>,
 }
 
 /// What a step or an end hands to the pump: a plain object and, for a send, a store or a read result, bytes.
@@ -404,6 +410,7 @@ impl RadioSession {
         };
         Ok(RadioSession {
             run: Some(Run::Identify(core)),
+            defs: (e.event_defs)(),
         })
     }
 
@@ -468,6 +475,7 @@ impl RadioSession {
         };
         Ok(RadioSession {
             run: Some(Run::Read(core)),
+            defs: (e.event_defs)(),
         })
     }
 
@@ -613,6 +621,7 @@ impl RadioSession {
         };
         Ok(RadioSession {
             run: Some(Run::Write(core)),
+            defs: (e.event_defs)(),
         })
     }
 
@@ -628,6 +637,7 @@ impl RadioSession {
     }
 
     fn advance(&mut self, event: Option<Event>) -> Out {
+        let defs = &self.defs;
         let Some(run) = self.run.as_mut() else {
             return end_error(
                 &DriverError::Io(IoError::Unsupported(
@@ -645,7 +655,7 @@ impl RadioSession {
                 };
                 let events = ended_events(core, &out);
                 out.map_end(events, |i, events| Out {
-                    value: json!({"kind": "end", "ok": true, "result": identify_json(&i, events)}),
+                    value: json!({"kind": "end", "ok": true, "result": identify_json_with(&i, events, defs)}),
                     bytes: None,
                 })
             }
@@ -656,7 +666,7 @@ impl RadioSession {
                 };
                 let events = ended_events(core, &out);
                 out.map_end(events, |r, events| Out {
-                    value: json!({"kind": "end", "ok": true, "result": read_json(&r, events)}),
+                    value: json!({"kind": "end", "ok": true, "result": read_json_with(&r, events, defs)}),
                     bytes: Some(("image", r.image)),
                 })
             }
@@ -667,7 +677,7 @@ impl RadioSession {
                 };
                 let events = ended_events(core, &out);
                 out.map_end(events, |r, events| Out {
-                    value: json!({"kind": "end", "ok": true, "result": report_json(&r, events)}),
+                    value: json!({"kind": "end", "ok": true, "result": report_json_with(&r, events, defs)}),
                     bytes: None,
                 })
             }
@@ -680,7 +690,7 @@ impl RadioSession {
             }
             Ended::Failed(e, events) => {
                 self.run = None;
-                end_error(&e, &events)
+                end_error_with(&e, &events, defs)
             }
         }
     }
@@ -717,8 +727,17 @@ impl<T> MapEnd<T> for Output<T> {
 /// The end of a session that failed: `{kind: "end", ok: false, error: {code, message, events}, exit}`, `exit` being
 /// the shared exit code of the error's code (`rigpack_io::report::exit_of_code`).
 pub fn end_error(e: &DriverError, events: &[RadioEvent]) -> Out {
+    end_error_with(e, events, &[])
+}
+
+/// [`end_error`] with the decoded event bodies of `defs` (information only).
+pub(crate) fn end_error_with(
+    e: &DriverError,
+    events: &[RadioEvent],
+    defs: &[rigpack_proto::EventDef],
+) -> Out {
     Out {
-        value: json!({"kind": "end", "ok": false, "error": run_error_json(e, events), "exit": exit_of_code(e.code())}),
+        value: json!({"kind": "end", "ok": false, "error": run_error_json_with(e, events, defs), "exit": exit_of_code(e.code())}),
         bytes: None,
     }
 }

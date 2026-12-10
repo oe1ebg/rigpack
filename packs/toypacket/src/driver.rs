@@ -206,6 +206,10 @@ impl DriverPack for TpGate {
             .access(model, tp_spec().model_status(model))
     }
 
+    fn event_defs() -> Vec<rigpack_proto::EventDef> {
+        protocol().events().to_vec()
+    }
+
     fn readback(identity: &Identity) -> Readback {
         protocol().readback().for_model(&identity.model)
     }

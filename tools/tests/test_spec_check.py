@@ -1150,3 +1150,34 @@ def test_the_descriptions_of_the_body_and_the_subscriptions_name_the_schema_and_
     for name in ('event_body', 'subscriptions'):
         text = defs[name]['description']
         assert '0.3.32' in text and 'ADR 0040' in text and 'Information only' in text, name
+
+
+# ------------------------------------------------------------------ decoded event bodies in the results (0.1.23)
+
+def _result_errors(definition, document):
+    from jsonschema import Draft202012Validator
+    schemas = {p.name: load(p) for p in (ROOT / 'spec' / 'schema').glob('*.schema.json')}
+    registry = sc.make_registry(schemas)
+    ref = {'$ref': schemas['machine_results.schema.json']['$id'] + '#/$defs/' + definition}
+    return list(Draft202012Validator(ref, registry=registry).iter_errors(document))
+
+
+RESULT_EVENT = {'session': 'read', 'id': 'e', 'at_ms': 1, 'hex': '0102'}
+
+
+def test_an_event_result_with_and_without_decoded_fields_validates():
+    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '0.1.23'
+    assert _result_errors('event', RESULT_EVENT) == []
+    decoded = [{'field': 'a.on', 'bits': [3], 'value': True}, {'field': 'a.mode', 'bits': [0, 1], 'value': 2}]
+    assert _result_errors('event', dict(RESULT_EVENT, decoded=decoded)) == []
+
+
+@pytest.mark.parametrize('decoded', [
+    [],
+    [{'field': 'a', 'bits': [1], 'value': True, 'extra': 1}],
+    [{'field': 'a', 'bits': [1]}],
+    [{'field': 'a', 'bits': [1], 'value': 'x'}],
+    [{'field': 'a', 'bits': [1], 'value': -1}],
+])
+def test_a_malformed_decoded_member_does_not_validate(decoded):
+    assert _result_errors('event', dict(RESULT_EVENT, decoded=decoded)) != []
