@@ -27,6 +27,7 @@ use rigpack_pack_toypacket::{image, seal, tp_spec, TpImage, TOYPACKET};
 mod ble;
 mod decoded_events;
 mod radio;
+mod redaction;
 mod subscribed_read;
 mod subscriptions;
 mod unlock;

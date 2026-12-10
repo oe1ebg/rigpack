@@ -222,10 +222,20 @@ impl Script {
             _ => None,
         };
         if expected != Some(frame.bytes()) {
+            // the secret ranges of an unlock frame show as placeholder bytes in both frames (ADR 0040)
+            let hide = |b: &[u8]| {
+                let mut b = b.to_vec();
+                for r in frame.secret_ranges() {
+                    if let Some(s) = b.get_mut(r.clone()) {
+                        s.fill(crate::transcript::PLACEHOLDER);
+                    }
+                }
+                hex::encode(&b)
+            };
             return Err(IoError::UnexpectedFrame {
                 index: self.sends,
-                expected: expected.map(hex::encode).unwrap_or_default(),
-                got: hex::encode(frame.bytes()),
+                expected: expected.map(hide).unwrap_or_default(),
+                got: hide(frame.bytes()),
             });
         }
         self.pos += 1;

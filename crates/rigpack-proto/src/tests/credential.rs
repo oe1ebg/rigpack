@@ -210,7 +210,13 @@ fn the_fill_pads_to_the_field_width_and_recomputes_the_checksum() {
 #[test]
 fn the_secret_has_a_fixed_debug_output() {
     let s = SecretValue::new("sesame");
-    assert_eq!(format!("{s:?}"), "SecretValue(<redacted>)");
+    assert_eq!(format!("{s:?}"), "SecretValue(<secret>)");
+    for text in ["", "a", "a longer made-up phrase"] {
+        assert_eq!(
+            format!("{:?}", SecretValue::new(text)),
+            "SecretValue(<secret>)"
+        );
+    }
     assert_eq!(s.len(), 6);
     assert!(!s.is_empty() && s.is_ascii() && s.is_utf8());
     assert!(SecretValue::new("").is_empty());

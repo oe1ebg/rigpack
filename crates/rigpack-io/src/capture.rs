@@ -29,7 +29,7 @@ use crate::error::{IoError, Result};
 use crate::hex;
 use crate::transcript::{
     control_from_json, control_to_json, redact_bytes, Event, Kind, Redaction, RedactionKind,
-    Transcript,
+    Transcript, PLACEHOLDER,
 };
 use crate::transport::{Control, PacketTransport, StreamTransport};
 use crate::wire_log::{EventLog, WireSink};
@@ -53,6 +53,10 @@ pub(crate) mod sealed {
         /// The private spans `(entry name, offset, size)` that the tap has already replaced in the bytes of the event
         /// that follows (P47). A sink that keeps redactions records them with the kind `private`.
         fn private_spans(&mut self, _spans: Vec<PrivateSpan>) {}
+
+        /// The secret spans `(slot key, offset, size)` that the tap has already replaced in the bytes of the send
+        /// event that follows (ADR 0040). A sink that keeps redactions records them with the kind `secret`.
+        fn secret_spans(&mut self, _spans: Vec<PrivateSpan>) {}
     }
 }
 use sealed::Sink;
@@ -64,6 +68,7 @@ pub struct Events {
     hosts: Vec<HostValue>,
     redactions: Vec<Redaction>,
     private: Vec<PrivateSpan>,
+    secret: Vec<PrivateSpan>,
 }
 
 impl Sink for Events {
@@ -73,6 +78,15 @@ impl Sink for Events {
             self.redactions.push(Redaction {
                 key,
                 kind: RedactionKind::Private,
+                event: index,
+                offset,
+                size,
+            });
+        }
+        for (key, offset, size) in self.secret.drain(..) {
+            self.redactions.push(Redaction {
+                key,
+                kind: RedactionKind::Secret,
                 event: index,
                 offset,
                 size,
@@ -106,6 +120,10 @@ impl Sink for Events {
 
     fn private_spans(&mut self, spans: Vec<PrivateSpan>) {
         self.private = spans;
+    }
+
+    fn secret_spans(&mut self, spans: Vec<PrivateSpan>) {
+        self.secret = spans;
     }
 }
 
@@ -210,6 +228,21 @@ fn verdict(frame: &GatedFrame) -> (String, String) {
     (frame.path().to_string(), frame.entry().to_string())
 }
 
+/// The bytes of a sent frame with every secret range replaced by [`PLACEHOLDER`], and the replaced spans as
+/// `(slot key, offset, size)` (ADR 0040). A frame without secret ranges comes back as it is.
+pub(crate) fn redact_secret(frame: &GatedFrame) -> (Vec<u8>, Vec<PrivateSpan>) {
+    let mut bytes = frame.bytes().to_vec();
+    let key = frame.secret_key().unwrap_or_default();
+    let mut spans = Vec::new();
+    for r in frame.secret_ranges() {
+        if let Some(slot) = bytes.get_mut(r.clone()) {
+            slot.fill(PLACEHOLDER);
+            spans.push((key.to_string(), r.start, r.len()));
+        }
+    }
+    (bytes, spans)
+}
+
 impl<T, S: Sink> Tap<T, S> {
     /// Replace the host values `(key, bytes)` (host name, adapter address, local time) with the placeholder in every
     /// sent and received frame from now on. A recorder keeps each replaced span with its key.
@@ -248,9 +281,11 @@ impl<T, S: Sink> Tap<T, S> {
 
 impl<T: StreamTransport, S: Sink> StreamTransport for Tap<T, S> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
-        let (bytes, v) = (frame.bytes().to_vec(), verdict(&frame));
+        let (raw, v) = (frame.bytes().to_vec(), verdict(&frame));
+        let (bytes, secret) = redact_secret(&frame);
         self.inner.send(frame)?;
-        self.note_sent(&bytes);
+        self.note_sent(&raw);
+        self.sink.secret_spans(secret);
         self.sink
             .event(self.inner.now(), Event::Send(bytes), Some(v))
     }
@@ -284,9 +319,11 @@ impl<T: StreamTransport, S: Sink> StreamTransport for Tap<T, S> {
 
 impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
-        let (bytes, v) = (frame.bytes().to_vec(), verdict(&frame));
+        let (raw, v) = (frame.bytes().to_vec(), verdict(&frame));
+        let (bytes, secret) = redact_secret(&frame);
         self.inner.send(frame)?;
-        self.note_sent(&bytes);
+        self.note_sent(&raw);
+        self.sink.secret_spans(secret);
         self.sink
             .event(self.inner.now(), Event::Send(bytes), Some(v))
     }

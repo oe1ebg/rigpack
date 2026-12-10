@@ -23,6 +23,7 @@ mod packet_stream;
 pub(crate) mod pcapng;
 mod purge;
 mod report;
+mod secret_redaction;
 mod serial;
 mod transcript;
 #[cfg(feature = "usb")]

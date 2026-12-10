@@ -54,6 +54,9 @@ pub enum RedactionKind {
     Host(GeneratedKind),
     /// The bytes of a private device-info entry (schema 0.1.3): received bytes without an injected value.
     Private,
+    /// The bytes of a secret that the caller supplied for the run (schema 0.1.5): sent bytes without an injected value.
+    /// The key is the secret slot key. A replay leaves them as the placeholder.
+    Secret,
 }
 
 impl RedactionKind {
@@ -62,6 +65,7 @@ impl RedactionKind {
         match self {
             RedactionKind::Host(k) => k.name(),
             RedactionKind::Private => "private",
+            RedactionKind::Secret => "secret",
         }
     }
 
@@ -72,6 +76,7 @@ impl RedactionKind {
             "adapter_address" => Some(RedactionKind::Host(GeneratedKind::AdapterAddress)),
             "local_time" => Some(RedactionKind::Host(GeneratedKind::LocalTime)),
             "private" => Some(RedactionKind::Private),
+            "secret" => Some(RedactionKind::Secret),
             _ => None,
         }
     }
@@ -252,7 +257,7 @@ impl Transcript {
         for r in self
             .redactions
             .iter()
-            .filter(|r| r.kind != RedactionKind::Private)
+            .filter(|r| !matches!(r.kind, RedactionKind::Private | RedactionKind::Secret))
         {
             let value = values
                 .iter()

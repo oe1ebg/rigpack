@@ -266,8 +266,19 @@ impl Core {
     }
 
     fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal> {
-        self.evaluate(frame)
-            .map(|id| GatedFrame::new(frame.to_vec(), self.path, id))
+        let id = self.evaluate(frame)?;
+        // the verdict and the id are those of `evaluate`; an admitted unlock frame of a marked gate also carries the
+        // byte ranges of its secret, so that every output can redact them (ADR 0040 WP-A3)
+        let secret = if self.marked {
+            let env = Env {
+                layouts: &self.rules.layouts,
+                bounds: &self.bounds,
+            };
+            credential::secret_of(self.path, &self.rules.credentials, &env, frame)
+        } else {
+            None
+        };
+        Ok(GatedFrame::new(frame.to_vec(), self.path, id).with_secret(secret))
     }
 
     fn check_vendor(

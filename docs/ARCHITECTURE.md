@@ -166,6 +166,11 @@ subscribe, data, cancel, re-lock, leave. The session core sends the unlock befor
 subscribe frame; it sends every cancel frame before the re-lock and the re-lock before any leave frame; after a
 disconnect it sends no re-lock.
 
+The unlock secret is redacted in every output (ADR 0040 WP-A3, `docs/SAFETY.md`): the admitted unlock frame (`GatedFrame`,
+`rigpack-proto` `gate/frame.rs`) carries the byte ranges of the secret field and of the checksums over it (computed from the
+layouts by `UnlockEntry::secret_ranges`), and the taps and fakes of `rigpack-io` overwrite them with the placeholder byte
+and record them as redactions of the kind `secret`, without ever holding the secret.
+
 ## Serial rate search and rate change
 
 `Driver::search_rate` (`rigpack-io`, `driver/search.rs`) finds the line rate of a radio from the pack's optional

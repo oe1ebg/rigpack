@@ -72,6 +72,7 @@ pub struct WireSink<W> {
     interface: u32,
     hosts: Vec<HostValue>,
     private: Vec<PrivateSpan>,
+    secret: Vec<PrivateSpan>,
 }
 
 impl<W: Write> WireSink<W> {
@@ -90,6 +91,7 @@ impl<W: Write> WireSink<W> {
             interface: interface as u32,
             hosts: Vec::new(),
             private: Vec::new(),
+            secret: Vec::new(),
         })
     }
 }
@@ -109,6 +111,17 @@ impl<W: Write> Sink for WireSink<W> {
                 size,
             })
             .collect();
+        spans.extend(
+            std::mem::take(&mut self.secret)
+                .into_iter()
+                .map(|(key, offset, size)| Redaction {
+                    key,
+                    kind: RedactionKind::Secret,
+                    event: index,
+                    offset,
+                    size,
+                }),
+        );
         if let Event::Send(b) | Event::Recv { bytes: b, .. } = &mut event {
             let (red, found) = redact_bytes(b, &self.hosts);
             *b = red;
@@ -138,5 +151,9 @@ impl<W: Write> Sink for WireSink<W> {
 
     fn private_spans(&mut self, spans: Vec<PrivateSpan>) {
         self.private = spans;
+    }
+
+    fn secret_spans(&mut self, spans: Vec<PrivateSpan>) {
+        self.secret = spans;
     }
 }

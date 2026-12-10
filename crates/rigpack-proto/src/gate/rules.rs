@@ -45,6 +45,9 @@ pub(crate) struct CredEntry {
     pub id: String,
     pub paths: Vec<GatePath>,
     pub matcher: Matcher,
+    /// The unlock entry, when this entry admits the unlock frame (ADR 0040 WP-A3): it gives the byte ranges of the
+    /// secret in an admitted frame. `None` for a re-lock entry.
+    pub unlock: Option<crate::unlock::UnlockEntry>,
 }
 
 /// A part of the image policy: a static range or a resolver name.
@@ -784,10 +787,15 @@ impl Rules {
                         crate::unlock::UnlockPath::Write => GatePath::Write,
                     })
                     .collect();
+                let secret = match c.frame {
+                    crate::unlock::CredentialFrame::Unlock => unlock.entry(&c.unlock).cloned(),
+                    crate::unlock::CredentialFrame::Relock => None,
+                };
                 l.entry(&raw).map(|matcher| CredEntry {
                     id: c.id.clone(),
                     paths,
                     matcher,
+                    unlock: secret,
                 })
             })
             .collect();

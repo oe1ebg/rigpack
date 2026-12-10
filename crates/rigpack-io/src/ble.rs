@@ -115,16 +115,41 @@ pub fn declared_layout(ble: &BleSettings) -> Vec<GattService> {
 
 /// One value to write to a characteristic: a slice of a frame that the gate admitted. It has no public constructor;
 /// only [`GattTransport`] builds one, from the [`GatedFrame`] it received.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GattValue {
     bytes: Vec<u8>,
     characteristic: String,
     kind: BleWriteKind,
     path: GatePath,
     entry: String,
+    /// The parts of `bytes` that hold the unlock secret, relative to this slice.
+    secret: Vec<std::ops::Range<usize>>,
+}
+
+impl std::fmt::Debug for GattValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GattValue")
+            .field("bytes", &hex::encode(&self.masked()))
+            .field("characteristic", &self.characteristic)
+            .field("kind", &self.kind)
+            .field("path", &self.path)
+            .field("entry", &self.entry)
+            .finish()
+    }
 }
 
 impl GattValue {
+    /// The bytes of the slice with the secret parts replaced by the placeholder byte. Safe to show in an error or a log.
+    pub fn masked(&self) -> Vec<u8> {
+        let mut b = self.bytes.clone();
+        for r in &self.secret {
+            if let Some(s) = b.get_mut(r.clone()) {
+                s.fill(crate::transcript::PLACEHOLDER);
+            }
+        }
+        b
+    }
+
     /// The bytes of the slice.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
@@ -311,13 +336,22 @@ impl<B: GattBackend> GattTransport<B> {
 
 impl<B: GattBackend> PacketTransport for GattTransport<B> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
-        for part in frame.bytes().chunks(self.slice) {
+        for (i, part) in frame.bytes().chunks(self.slice).enumerate() {
+            let from = i * self.slice;
+            let to = from + part.len();
+            let secret = frame
+                .secret_ranges()
+                .iter()
+                .filter(|r| r.start < to && r.end > from)
+                .map(|r| r.start.max(from) - from..r.end.min(to) - from)
+                .collect();
             self.backend.write(GattValue {
                 bytes: part.to_vec(),
                 characteristic: self.ble.write_characteristic.clone(),
                 kind: self.ble.write_kind,
                 path: frame.path(),
                 entry: frame.entry().to_string(),
+                secret,
             })?;
         }
         Ok(())
@@ -444,8 +478,19 @@ impl GattBackend for GattFake {
         if expected != Some(value.bytes()) {
             return Err(IoError::UnexpectedFrame {
                 index: self.pos,
-                expected: expected.map(hex::encode).unwrap_or_default(),
-                got: hex::encode(value.bytes()),
+                expected: expected
+                    .map(|e| {
+                        // the secret parts show as placeholder bytes in both (ADR 0040)
+                        let mut e = e.to_vec();
+                        for r in &value.secret {
+                            if let Some(s) = e.get_mut(r.clone()) {
+                                s.fill(crate::transcript::PLACEHOLDER);
+                            }
+                        }
+                        hex::encode(&e)
+                    })
+                    .unwrap_or_default(),
+                got: hex::encode(&value.masked()),
             });
         }
         self.pos += 1;
