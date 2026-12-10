@@ -793,7 +793,9 @@ pub fn exit_of_code(code: &str) -> u8 {
         "generated-source-missing"
         | "operator-value-missing"
         | "operator-value-invalid"
-        | "operator-value-unknown" => 2,
+        | "operator-value-unknown"
+        | "secret-missing"
+        | "secret-invalid" => 2,
         "readback-mismatch" | "live-readback-mismatch" => 3,
         "gate-refused"
         | "model-mismatch"
@@ -817,6 +819,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "backup-not-radio-read"
         | "restore-not-declared"
         | "file-change-refused"
+        | "unlock-refused"
         | "image-size-plan" => 4,
         _ => 1,
     }
@@ -853,6 +856,7 @@ mod exit_tests {
             "live-link-not-opted-in",
             "backup-not-radio-read",
             "restore-not-declared",
+            "unlock-refused",
             "image-size-plan",
         ] {
             assert_eq!(exit_of_code(c), 4, "{c}");
@@ -862,9 +866,12 @@ mod exit_tests {
             "operator-value-missing",
             "operator-value-invalid",
             "operator-value-unknown",
+            "secret-missing",
+            "secret-invalid",
         ] {
             assert_eq!(exit_of_code(c), 2, "{c}");
         }
+        assert_eq!(exit_of_code("relock-failed"), 1);
         assert_eq!(exit_of_code("backup-dir-missing"), 1);
         assert_eq!(exit_of_code("live-interrupted"), 1);
         assert_eq!(exit_of_code("interrupted"), 1);

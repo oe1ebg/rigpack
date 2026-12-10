@@ -42,6 +42,20 @@
 //!   passes, its valid bytes: a match on either denies (the `except` rule is unchanged). The gated frame is always the
 //!   whole frame.
 //!
+//! # Credential frames (schema 0.3.33, P60, ADR 0040 WP-A2)
+//!
+//! * The `credential_allowlist` entries admit only the unlock and re-lock frames of a declared unlock entry. They
+//!   decide only in a gate built with the kit's per-run secret marker ([`Gate::new_with_secret`], in
+//!   `credential.rs`): the driver builds it from the secret the caller supplied for the run. The marker holds no secret
+//!   value; the gate never sees the secret.
+//! * In a marked gate a credential entry admits a frame when the gate's path is a path of its unlock entry and its
+//!   structured match holds (the framing and the checksum of its layout included). It is tried after the write set
+//!   and the read allowlist; the first admitting entry is named. Deny entries still win unless they list the entry in
+//!   `except`.
+//! * Without the marker no credential entry decides: a credential frame gets the default refusal (`NotAdmitted`). No
+//!   refusal kind is added, and the opt-ins, targets, bounds and every ordinary entry decide exactly as before.
+//!   [`Gate::new`] and [`Gate::explain`] of an unmarked gate never admit a credential frame.
+//!
 //! # Vendor control requests (schema 0.3.3, ADR 0015)
 //!
 //! * The rules are the pack's `vendor_control` table. A [`VendorRequest`] is admitted on the gate's path only when an
@@ -66,6 +80,7 @@ use crate::action::Action;
 use crate::error::{ProtoError, Result};
 use crate::write_policy::Resolver;
 
+mod credential;
 mod explain;
 mod frame;
 mod layout;
@@ -189,6 +204,8 @@ struct Core {
     target: Option<String>,
     bounds: BTreeMap<String, u64>,
     refinements: &'static [Refinement],
+    /// Built with the per-run secret marker: the credential entries decide (schema 0.3.33).
+    marked: bool,
 }
 
 /// Load the rules of a pack type: its dictionary, checked, and the names it provides.
@@ -238,21 +255,14 @@ impl Core {
                 .map(|(k, v)| (k.to_string(), *v))
                 .collect(),
             refinements,
+            marked: false,
         })
     }
 
     /// The one evaluation of `frame` on this gate: the id of the admitting entry, or the refusal. [`Core::check`]
     /// maps it into a [`GatedFrame`]; [`Gate::explain`] reports it as an [`Explanation`] and creates nothing.
     fn evaluate(&self, frame: &[u8]) -> std::result::Result<String, Refusal> {
-        decide(
-            self.path,
-            &self.rules,
-            &self.open,
-            self.target.as_deref(),
-            &self.bounds,
-            self.refinements,
-            frame,
-        )
+        decide(self, frame)
     }
 
     fn check(&self, frame: &[u8]) -> std::result::Result<GatedFrame, Refusal> {
@@ -335,15 +345,17 @@ impl<P: GatePack> Gate<P> {
     }
 }
 
-fn decide(
-    path: GatePath,
-    rules: &Rules,
-    open: &BTreeSet<String>,
-    target: Option<&str>,
-    bounds: &BTreeMap<String, u64>,
-    refinements: &[Refinement],
-    frame: &[u8],
-) -> std::result::Result<String, Refusal> {
+fn decide(core: &Core, frame: &[u8]) -> std::result::Result<String, Refusal> {
+    let Core {
+        path,
+        rules,
+        open,
+        target,
+        bounds,
+        refinements,
+        marked,
+    } = core;
+    let (path, target) = (*path, target.as_deref());
     let env = Env {
         layouts: &rules.layouts,
         bounds,
@@ -391,6 +403,9 @@ fn decide(
             }
         };
         soft.get_or_insert(refusal);
+    }
+    if *marked {
+        admitters.extend(credential::admitting(path, &rules.credentials, &env, frame));
     }
     let subjects: Vec<&[u8]> = std::iter::once(frame)
         .chain(rules.padded.iter().filter_map(|f| f.strict_valid(frame)))

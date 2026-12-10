@@ -978,6 +978,7 @@ def build_fixtures():
     files.update(live_files())
     files.update(restore_files())
     files.update(leave_files())
+    files.update(unlock_files())
     files.update(identify_files())
     files.update(request_write_files())
     files.update(padded_write_files())
@@ -1433,6 +1434,11 @@ GATE_CONFIGS = [
     {'name': 'write_narrow', 'path': 'write', 'opt_ins': [], 'target': 'TP1A',
      'bounds': {'image_length': IMAGE_SIZE, 'transfer_length': 100}},
     {'name': 'write_without_bound', 'path': 'write', 'opt_ins': [], 'target': None, 'bounds': {}},
+    # the per-run secret marker (schema 0.3.33, P58): the credential entries decide as well; no secret is in a corpus
+    {'name': 'read_secret', 'path': 'read', 'opt_ins': [], 'target': None, 'bounds': {'image_length': IMAGE_SIZE},
+     'secret_marker': True},
+    {'name': 'write_secret', 'path': 'write', 'opt_ins': [], 'target': None,
+     'bounds': {'image_length': IMAGE_SIZE, 'transfer_length': 174}, 'secret_marker': True},
 ]
 GATE_CLASSES = ('random', 'mutated', 'boundary', 'wrong_mode', 'broken_framing')
 
@@ -1539,12 +1545,53 @@ def gate_frames():
               bytes([0x5A]) + read[1:], bytes(bad_len), write[:-1] + bytes([write[-1] ^ 0xFF]), write[:-2] + write[-1:],
               seal(bytes(5)), seal(b''), seal(struct.pack('>HBB', READ, SEL, NORMAL)), read[:3] + read[3:6]]
     out += [('broken_framing', f) for f in broken]
+    out += credential_frames()
+    return out
+
+
+CRED_UNLOCK_SYNC, CRED_RELOCK_SYNC, CRED_SETSECRET_SYNC = 0xB1, 0xB2, 0xB3
+
+
+def sum8(body):
+    """The frame with its sum8 checksum appended (layouts of the credential frames: checksum over all but the last)."""
+    return bytes(body) + bytes([sum(body) & 0xFF])
+
+
+def unlock_frame(phrase=b'ab  ', sync=CRED_UNLOCK_SYNC):
+    return sum8(bytes([sync]) + phrase)
+
+
+def relock_frame(sync=CRED_RELOCK_SYNC):
+    return sum8(bytes([sync]))
+
+
+def setsecret_frame(old=b'ab', new=b'cd', sync=CRED_SETSECRET_SYNC):
+    pad = lambda t: bytes([len(t)]) + t.ljust(4, b' ')
+    return sum8(bytes([sync]) + pad(old) + pad(new))
+
+
+def credential_frames():
+    """The credential frame class (P58): the unlock and re-lock frames, a wrong checksum, other layouts, and the
+    made-up frame that sets the secret (no rule names it, so every gate refuses it)."""
+    out = [('boundary', f) for f in (unlock_frame(), unlock_frame(b'wxyz'), unlock_frame(b'    '), relock_frame())]
+    wrong = []
+    for f in (unlock_frame(), relock_frame()):
+        wrong += [f[:-1] + bytes([f[-1] ^ 1]), f[:-1] + bytes([f[-1] ^ 0xFF])]
+    out += [('broken_framing', f) for f in wrong]
+    other = [unlock_frame(sync=CRED_RELOCK_SYNC), unlock_frame(sync=0x00), relock_frame(sync=CRED_UNLOCK_SYNC),
+             relock_frame(sync=0x00), unlock_frame()[:-1], unlock_frame() + b'\x00', sum8(bytes([CRED_UNLOCK_SYNC])),
+             sum8(bytes([CRED_RELOCK_SYNC, 0x00]))]
+    out += [('wrong_mode', f) for f in other]
+    out += [('wrong_mode', f) for f in (setsecret_frame(), setsecret_frame(b'', b'ab'), setsecret_frame(b'abcd', b'wxyz'),
+                                        setsecret_frame(sync=CRED_UNLOCK_SYNC), setsecret_frame(sync=CRED_RELOCK_SYNC),
+                                        setsecret_frame()[:-1])]
     return out
 
 
 def gate_corpus():
     proto = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    gates = [(c['name'], protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds']))
+    gates = [(c['name'], protocol_gate.Gate(proto, c['path'], c['opt_ins'], c['target'], c['bounds'],
+                                            c.get('secret_marker', False)))
              for c in GATE_CONFIGS]
     cases = []
     for cls, frame in gate_frames():
@@ -2268,6 +2315,74 @@ def identify_files():
 def leave_files():
     return {'toypacket/leave/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
             for k, v in leave_fixtures().items()}
+
+
+# ---- the unlock and the re-lock (schema 0.3.33, P58, conformance/toypacket/unlock/<scenario>/NN-<session>.json)
+# The made-up locked toy radio: model TP1A with the made-up firmware LK-1.0, which takes one unlock frame (the secret
+# phrase, 'ok' padded with spaces to four bytes) before the first frame of a session and one re-lock frame before the
+# leave. The scenarios are a plain read run with the secret supplied; they live in their own folder, outside the driver
+# scenario folders that the shells replay. The unlock frame carries the secret: the corpus of the gate never does.
+UNLOCK_FIRMWARE = b'LK-1.0'.ljust(8, b' ')
+UNLOCK_SECRET = 'ok'
+UNLOCK_CMD, RELOCK_CMD = 0x5701, 0x5702
+STEP_TIMEOUT.update({'tp_unlock_step': 500, 'tp_relock_step': 500})
+
+
+def locked_image():
+    return edit(radio_images()[0], 8, UNLOCK_FIRMWARE)
+
+
+def ul_session(how):
+    """The recording of a read session of the locked radio. `how`: accepted (unlock, read, re-lock, leave), refused (the
+    unlock is answered with a refusal), silent (the unlock is not answered), relock_refused (the re-lock is answered with
+    a refusal, the leave follows)."""
+    image = locked_image()
+    rec = Recorder()
+    rec.send(unlock_frame(UNLOCK_SECRET.encode('ascii').ljust(4, b' ')))
+    if how == 'silent':
+        rec.tick(rec.now + STEP_TIMEOUT['tp_unlock_step'] + 1)
+        return rec
+    rec.recv(answer(UNLOCK_CMD, status=STATUS_NAK if how == 'refused' else 0x00))
+    if how == 'refused':
+        return rec
+    read_events(rec, image)
+    rec.send(relock_frame())
+    rec.recv(answer(RELOCK_CMD, status=STATUS_NAK if how == 'relock_refused' else 0x00))
+    rec.send(message(LEAVE, NORMAL))
+    rec.recv(answer(LEAVE))
+    return rec
+
+
+def unlock_fixtures():
+    """-> {'<scenario>/<NN>-<session>.json': transcript} of the unlock scenarios."""
+    image = locked_image()
+    identity = {'model': image[4:8].decode('ascii'), 'firmware': image[8:16].decode('ascii').rstrip(),
+                'size': len(image)}
+    out = {}
+    for name, how, expect, text in (
+            ('unlock_accepted', 'accepted', 'ok', 'The locked radio accepts the unlock: the read follows, one re-lock '
+             'frame goes out after the last data frame and before the leave frame.'),
+            ('unlock_refused', 'refused', 'unlock-refused', 'The locked radio refuses the unlock: exactly one unlock '
+             'frame is sent, nothing else follows and nothing is retried.'),
+            ('unlock_silent', 'silent', 'unlock-refused', 'The locked radio does not answer the unlock: the run ends '
+             'after the step timeout with no second unlock frame.'),
+            ('relock_refused', 'relock_refused', 'relock-failed', 'The locked radio accepts the unlock and the read, then '
+             'refuses the re-lock: the leave frame follows, the re-lock is not repeated and the run ends with '
+             'relock-failed.')):
+        driver = {'scenario': name, 'session': 'read', 'path': 'read', 'run': 'read', 'image': 'toypacket/unlock/radio_locked.tpimg',
+                  'expect': expect, 'secret': UNLOCK_SECRET, 'identity': identity, 'corrupt_at': None,
+                  'unlock': {'sent': 1, 'relock': 0 if how in ('refused', 'silent') else 1}}
+        out['%s/01-read.json' % name] = {
+            'schema_version': SCHEMA_VERSION, 'description': '%s Session 1: read.' % text,
+            'events': ul_session(how).events, 'driver': driver}
+    return out
+
+
+def unlock_files():
+    files = {'toypacket/unlock/' + k: (json.dumps(v, indent=1, sort_keys=True) + '\n').encode('utf-8')
+             for k, v in unlock_fixtures().items()}
+    files['toypacket/unlock/radio_locked.tpimg'] = locked_image()
+    return files
 
 
 

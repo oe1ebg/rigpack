@@ -158,8 +158,13 @@ by the shared machine core (`Core`, `Machine::take_events`), never as an answer,
 The session core takes them after every session of an identify, read, write or restore run and keeps one list in arrival
 order (`RadioEvent`: session name, event id, arrival time on that session's link clock, frame). `Driver::take_events`
 and the session core's `Core::take_events` hand it out. Every report of these runs carries it as `events`, and so does
-their driver error (machine results schema 0.1.20, MCP results schema 0.1.17); other runs carry no such member. The
+their driver error (machine results schema 0.1.21, MCP results schema 0.1.17); other runs carry no such member. The
 list is information only.
+
+A session that unlocks (schema 0.3.33) and also subscribes (ADR 0040 WP-E2) runs its frames in one order: unlock,
+subscribe, data, cancel, re-lock, leave. The session core sends the unlock before the machine starts, so before every
+subscribe frame; it sends every cancel frame before the re-lock and the re-lock before any leave frame; after a
+disconnect it sends no re-lock.
 
 ## Serial rate search and rate change
 
@@ -169,6 +174,33 @@ on each, every probe frame on the read-path gate of the empty session. Inside a 
 the rate after its ident (`rate_change`): the order rule of `Action` then allows one `Configure` after the first `Send`,
 directly after the accepted rate-change answer and before the next `Send`, and the session loop applies it in batch
 order when the pack declares its rate (`configure-rate` otherwise, `docs/SAFETY.md`).
+
+## The credential frame class, the per-run secret and the unlock order
+
+A radio that wants a secret before it talks declares an `unlock` entry (schema 0.3.31) and, from schema 0.3.33, a
+`credential_allowlist`: a third gate section next to `read_allowlist` and `write_set`. A credential entry admits only the
+unlock or the re-lock frame of its unlock entry, on a path of that entry, and only in a gate that the run built after the
+caller supplied a secret (`Gate::new_with_secret`, `rigpack-proto` `gate/credential.rs`). That constructor takes the secret
+as proof and never reads it: the gate holds a marker, no value. Without the marker every credential frame gets the
+ordinary refusal "not admitted", so no refusal kind was added, and deny entries still win. A frame that sets or changes a
+secret matches no rule of any section and is refused on both paths.
+
+The secret is one explicit per-run input of the driver (`Driver::with_secret`, `rigpack-io` `driver/unlock.rs`). It lives
+in the kit type `SecretValue`, which has a fixed Debug placeholder and no text conversion, and it is dropped when the run
+ends. The pack never sees it: `DriverPack` supplies the unlock frame without the secret, the re-lock frame and the check
+of the answers (`unlock_frame`, `relock_frame`, `accepts_unlock_answer`, `accepts_relock_answer`), and the kit fills the declared
+field with the encoding and pad and recomputes the declared checksum. Pack hooks take no secret type.
+
+The order inside a run: before anything opens, the driver checks the secret against the slot (`secret-missing`,
+`secret-invalid`); a secret for an identity with no applicable unlock entry is dropped at once. Every session on a declared
+path then starts with one unlock exchange through that session's marked gate, before the first frame of the pack's machine
+(a backup read, a write session and a read-back each carry their own). The pack's check judges the answer; a refusal, a
+missing or late answer or a dropped link ends the run with `unlock-refused`, with exactly one unlock frame sent and no
+retry. An entry with a re-lock sends one re-lock frame at the end of the session's data work, after success, failure or
+interrupt but not after a disconnect, and before the leave frame; a refused re-lock ends the run with `relock-failed`. The
+machine core and the session core never repeat a credential frame in a block-read retry or after a reconnect. Identify
+runs without an unlock. The reasons and limits are in `docs/SAFETY.md`; the made-up locked toy radio is in
+`conformance/toypacket/unlock/`.
 
 ## The driver and the session loop
 

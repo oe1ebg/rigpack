@@ -814,6 +814,7 @@ fn an_action_that_is_not_a_gated_frame_is_never_sent() {
         probe: false,
         served: None,
         subscribe: false,
+        unlock: None,
     });
     let mut core = Core::new(Box::new(exchange));
     let mut log = Vec::new();

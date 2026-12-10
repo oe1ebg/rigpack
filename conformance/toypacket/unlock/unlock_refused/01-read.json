@@ -1,0 +1,32 @@
+{
+ "description": "The locked radio refuses the unlock: exactly one unlock frame is sent, nothing else follows and nothing is retried. Session 1: read.",
+ "driver": {
+  "corrupt_at": null,
+  "expect": "unlock-refused",
+  "identity": {
+   "firmware": "LK-1.0",
+   "model": "TP1A",
+   "size": 172
+  },
+  "image": "toypacket/unlock/radio_locked.tpimg",
+  "path": "read",
+  "run": "read",
+  "scenario": "unlock_refused",
+  "secret": "ok",
+  "session": "read",
+  "unlock": {
+   "relock": 0,
+   "sent": 1
+  }
+ },
+ "events": [
+  {
+   "send": "b16f6b2020cb"
+  },
+  {
+   "at": 5,
+   "recv": "a50004d7017a1510"
+  }
+ ],
+ "schema_version": "0.1.0"
+}

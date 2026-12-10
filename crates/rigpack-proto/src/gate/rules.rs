@@ -5,6 +5,11 @@
 //!
 //! The `request_framing` member of an allow entry (schema 0.3.22, capability P38, ADR 0033 approval (a)) names a
 //! `fixed_padded` framing of the same dictionary. Reading it here is the only place framing data enters the gate.
+//!
+//! The `credential_allowlist` (schema 0.3.33, P60, ADR 0040 WP-A2) is checked by the unlock loader
+//! ([`crate::unlock`]), which this loader calls: every refusal there names the credential entry id. This loader then
+//! compiles each entry's structured match like any other match and keeps the paths of its unlock entry. A credential
+//! entry decides only in a gate that the kit built with the per-run secret marker ([`super::Gate::new_with_secret`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +38,15 @@ pub(crate) struct Entry {
     pub framing: Option<FixedPadded>,
 }
 
+/// A `credential_allowlist` entry, compiled (schema 0.3.33): its id, the gate paths of its unlock entry and its
+/// structured matcher (which checks the framing and the checksum of its layout first).
+#[derive(Debug, Clone)]
+pub(crate) struct CredEntry {
+    pub id: String,
+    pub paths: Vec<GatePath>,
+    pub matcher: Matcher,
+}
+
 /// A part of the image policy: a static range or a resolver name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PartDef {
@@ -54,6 +68,8 @@ pub(crate) struct Rules {
     pub read: Vec<Entry>,
     pub write: Vec<Entry>,
     pub deny: Vec<Entry>,
+    /// The `credential_allowlist` entries (schema 0.3.33), in dictionary order: they decide only in a marked gate.
+    pub credentials: Vec<CredEntry>,
     /// The distinct request framings the allow entries name, in dictionary order: deny entries also see the valid
     /// bytes of a frame that passes the strict check of one of them.
     pub padded: Vec<FixedPadded>,
@@ -653,6 +669,7 @@ impl Rules {
         rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
             .map_err(|e| spec_err(e.to_string()))?;
         let raw: Raw = serde_json::from_value(v.clone()).map_err(|e| spec_err(e.to_string()))?;
+        let unlock = crate::unlock::load(v)?;
         let mut l = Loader {
             problems: Vec::new(),
             layouts: BTreeMap::new(),
@@ -683,7 +700,8 @@ impl Rules {
                     .iter()
                     .chain(vendor_deny)
                     .map(|e| e.id.clone()),
-            );
+            )
+            .chain(unlock.credentials().iter().map(|c| c.id.clone()));
         for id in ids {
             if !seen.insert(id.clone()) {
                 l.bad(
@@ -697,6 +715,7 @@ impl Rules {
             .iter()
             .chain(&raw.write_set)
             .map(|e| &e.id)
+            .chain(unlock.credentials().iter().map(|c| &c.id))
             .collect();
         let mut compiled: [Vec<Entry>; 3] = Default::default();
         let mut padded: Vec<FixedPadded> = Vec::new();
@@ -744,6 +763,34 @@ impl Rules {
                 }
             }
         }
+        let credentials: Vec<CredEntry> = unlock
+            .credentials()
+            .iter()
+            .filter_map(|c| {
+                let raw = RawEntry {
+                    id: c.id.clone(),
+                    matcher: c.match_spec().as_object().cloned().unwrap_or_default(),
+                    opt_in: None,
+                    refinement: None,
+                    targets: None,
+                    except_ids: None,
+                    request_framing: None,
+                };
+                let paths = c
+                    .paths()
+                    .iter()
+                    .map(|p| match p {
+                        crate::unlock::UnlockPath::Read => GatePath::Read,
+                        crate::unlock::UnlockPath::Write => GatePath::Write,
+                    })
+                    .collect();
+                l.entry(&raw).map(|matcher| CredEntry {
+                    id: c.id.clone(),
+                    paths,
+                    matcher,
+                })
+            })
+            .collect();
         let vendor: Vec<VendorEntry> = vendor_requests
             .iter()
             .map(|e| l.vendor(e, &opt_ins))
@@ -761,6 +808,7 @@ impl Rules {
             read,
             write,
             deny,
+            credentials,
             padded,
             opt_ins,
             policy,

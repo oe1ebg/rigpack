@@ -3,7 +3,7 @@
 //! subscribe or cancel frame is only a warning.
 //!
 //! The pack of these tests is toypacket with a made-up extended protocol (`subscription_tests.json`: the pack's own
-//! protocol at 0.3.32 with two made-up subscriptions of its two declared events, their made-up one-byte layouts and
+//! protocol at 0.3.33 with two made-up subscriptions of its two declared events, their made-up one-byte layouts and
 //! steps, read entries and the opt-in; the first test checks that it is exactly that). Every machine of the pack is
 //! wrapped so that it offers the made-up subscribe and cancel frames: only a read session may send them. The pack's
 //! own protocol, its fixtures and the conformance tree are unchanged.
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Fault, Reply, Who};
-use rigpack_pack_toypacket::proto::{cmd, message, mode};
+use rigpack_pack_toypacket::proto::{cmd, message, mode, LOCKED_FIRMWARE, LOCK_PHRASE};
 use rigpack_pack_toypacket::TpGate;
 use rigpack_proto::{
     Action, ApprovedImage, DriverPack, Failure, Gate, GatePack, GatePath, GatedFrame,
@@ -243,12 +243,24 @@ impl DriverPack for TpSubs {
     fn restore(identity: &Identity) -> Option<Restore> {
         TpGate::restore(identity)
     }
+    fn unlock_frame(identity: &Identity, entry: &rigpack_proto::UnlockEntry) -> Option<Vec<u8>> {
+        TpGate::unlock_frame(identity, entry)
+    }
+    fn relock_frame(identity: &Identity, entry: &rigpack_proto::UnlockEntry) -> Option<Vec<u8>> {
+        TpGate::relock_frame(identity, entry)
+    }
+    fn accepts_unlock_answer(entry: &rigpack_proto::UnlockEntry, answer: &[u8]) -> bool {
+        TpGate::accepts_unlock_answer(entry, answer)
+    }
+    fn accepts_relock_answer(entry: &rigpack_proto::UnlockEntry, answer: &[u8]) -> bool {
+        TpGate::accepts_relock_answer(entry, answer)
+    }
 }
 
 /// The pack's own protocol, extended in the test exactly as the fixture is.
 fn extended() -> Value {
     let mut v: Value = serde_json::from_str(TpGate::PROTOCOL).unwrap();
-    v["schema_version"] = json!("0.3.32");
+    v["schema_version"] = json!("0.3.33");
     let layouts = [
         ("tp_sub_alert_on", SUB_ALERT, "rd_sub_alert"),
         ("tp_sub_alert_off", UNSUB_ALERT, "rd_unsub_alert"),
@@ -306,6 +318,8 @@ struct Bench {
     /// The reply to a one-byte frame (none: silence).
     replies: Rc<RefCell<BTreeMap<u8, Option<Vec<u8>>>>>,
     gone: Rc<Cell<bool>>,
+    /// The one-byte frame at whose send the link drops.
+    cut: Rc<Cell<Option<u8>>>,
 }
 
 impl Bench {
@@ -318,11 +332,28 @@ impl Bench {
             sent: Rc::default(),
             replies: Rc::default(),
             gone: Rc::default(),
+            cut: Rc::default(),
         }
     }
 
     fn holding() -> Bench {
         Bench::new(PacketRadio::new(tp_image(), Who::Normal))
+    }
+
+    /// The fake radio locked with its made-up phrase, holding the image of the made-up locked firmware.
+    fn locked(fault: Option<Fault>) -> Bench {
+        let radio =
+            PacketRadio::new(tp_image_on(LOCKED_FIRMWARE, 11), Who::Normal).locked(LOCK_PHRASE);
+        Bench::new(match fault {
+            Some(fault) => radio.with_fault(fault),
+            None => radio,
+        })
+    }
+
+    /// The link drops when the one-byte frame `byte` is handed to it.
+    fn cut_at(self, byte: u8) -> Bench {
+        self.cut.set(Some(byte));
+        self
     }
 
     fn faulty(fault: Fault) -> Bench {
@@ -392,6 +423,9 @@ impl PacketTransport for BenchLink {
     fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
         let b = self.bench.clone();
         b.tries.borrow_mut().push(frame.bytes().to_vec());
+        if let (Some(cut), [byte]) = (b.cut.get(), frame.bytes()) {
+            b.gone.set(b.gone.get() | (cut == *byte));
+        }
         if b.gone.get() {
             return Err(IoError::Disconnected);
         }
@@ -464,8 +498,12 @@ fn tp_image() -> Vec<u8> {
 }
 
 fn tp_image_with(volume: u8) -> Vec<u8> {
+    tp_image_on("1.01", volume)
+}
+
+fn tp_image_on(firmware: &str, volume: u8) -> Vec<u8> {
     let doc = json!({
-        "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": "1.01"},
+        "header": {"magic": "TPKT", "model_code": "TP1A", "firmware": firmware},
         "directory": [
             {"table": "channels", "flags": 0, "record_size": 16},
             {"table": "zones", "flags": 0, "record_size": 20},
@@ -1152,6 +1190,103 @@ fn a_failure_while_the_machine_leaves_gets_no_cancel_frame_from_the_core() {
         b.frames().iter().filter(|f| **f == leave_frame()).count(),
         1
     );
+}
+
+// ------------------------------------------------------------------ the nesting with the unlock and the re-lock
+
+/// A read of the locked identity on `b` with the made-up secret: its result and the entries of the frames sent.
+fn unlocked_read(b: &Bench, name: &str) -> (Result<ReadImage, DriverError>, Vec<String>) {
+    let dir = folder(name);
+    let driver =
+        Driver::<TpSubs>::new(options(&dir)).with_secret(rigpack_proto::SecretValue::new("ok"));
+    let identity = TpGate::identity(&tp_image_on(LOCKED_FIRMWARE, 11)).unwrap();
+    let r = driver.read_packets(&identity, &mut b.clone(), &mut b.clock());
+    fs::remove_dir_all(&dir).unwrap();
+    let entries = b.sent.borrow().iter().map(|(_, e, _)| e.clone()).collect();
+    (r, entries)
+}
+
+fn position(entries: &[String], entry: &str) -> usize {
+    entries
+        .iter()
+        .position(|e| e == entry)
+        .unwrap_or_else(|| panic!("{entry}: {entries:?}"))
+}
+
+#[test]
+fn an_unlocked_read_nests_unlock_subscribe_data_cancel_relock_and_leave() {
+    let b = Bench::locked(None);
+    let (r, entries) = unlocked_read(&b, "nested");
+    r.unwrap();
+    // the unlock comes before every subscribe frame
+    assert_eq!(entries[0], "cr_unlock", "{entries:?}");
+    assert!(position(&entries, "rd_sub_alert") > 0);
+    // the cancel frames come before the re-lock, the re-lock before the leave frame
+    let n = entries.len();
+    assert_eq!(
+        entries[n - 4..],
+        ["rd_unsub_alert", "rd_unsub_note", "cr_relock", "rd_leave"],
+        "{entries:?}"
+    );
+    for (entry, count) in [
+        ("cr_unlock", 1),
+        ("cr_relock", 1),
+        ("rd_sub_alert", 1),
+        ("rd_unsub_note", 1),
+    ] {
+        assert_eq!(
+            entries.iter().filter(|e| *e == entry).count(),
+            count,
+            "{entry}: {entries:?}"
+        );
+    }
+    assert_eq!(b.radio.borrow().relocks(), 1);
+    assert!(b.sent.borrow().iter().all(|(p, _, _)| *p == GatePath::Read));
+}
+
+#[test]
+fn an_unlocked_read_that_fails_cancels_then_relocks_then_leaves() {
+    let b = Bench::locked(Some(Fault::Nak(4)));
+    let (r, entries) = unlocked_read(&b, "nested-failed");
+    let e = r.unwrap_err();
+    assert!(
+        e.code() != "unlock-refused" && e.code() != "relock-failed",
+        "{e:?}"
+    );
+    assert_eq!(entries[0], "cr_unlock", "{entries:?}");
+    let n = entries.len();
+    assert_eq!(
+        entries[n - 4..],
+        ["rd_unsub_alert", "rd_unsub_note", "cr_relock", "rd_leave"],
+        "{entries:?}"
+    );
+    assert_eq!(entries.iter().filter(|e| *e == "cr_relock").count(), 1);
+}
+
+#[test]
+fn a_disconnect_while_cancelling_sends_no_relock() {
+    // before the machine's own leave frame: the session ends at the cut, with no re-lock
+    let b = Bench::locked(None).cut_at(UNSUB_ALERT);
+    let (r, entries) = unlocked_read(&b, "nested-cut");
+    r.unwrap_err();
+    assert_eq!(entries[0], "cr_unlock", "{entries:?}");
+    assert!(!entries.iter().any(|e| e == "cr_relock"), "{entries:?}");
+    assert_eq!(b.tries.borrow().last(), Some(&vec![UNSUB_ALERT]));
+    assert_eq!(b.radio.borrow().relocks(), 0);
+    // before the core's leave after a failure: the rest of the cancel frames and the leave frame are each handed
+    // once to the same link, and no re-lock frame is among them
+    let b = Bench::locked(Some(Fault::Nak(4))).cut_at(UNSUB_ALERT);
+    let (r, entries) = unlocked_read(&b, "nested-failed-cut");
+    r.unwrap_err();
+    assert!(!entries.iter().any(|e| e == "cr_relock"), "{entries:?}");
+    let tries = b.tries.borrow();
+    let n = tries.len();
+    assert_eq!(
+        tries[n - 3..],
+        [vec![UNSUB_ALERT], vec![UNSUB_NOTE], leave_frame()]
+    );
+    assert_eq!(b.opens.get(), 1);
+    assert_eq!(b.radio.borrow().relocks(), 0);
 }
 
 // ------------------------------------------------------------------ the runs that never subscribe
