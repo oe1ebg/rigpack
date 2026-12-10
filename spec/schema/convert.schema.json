@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/convert.schema.json",
   "title": "The JSON form of a conversion result",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "What a conversion returns (SPEC R3, R12, ADR 0018): the keys of `build_facts` of build_result.schema.json plus the pack and the format of the target.",
   "$ref": "#/$defs/convert_result",
   "$defs": {

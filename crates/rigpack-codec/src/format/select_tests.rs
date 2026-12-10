@@ -32,7 +32,7 @@ fn spec() -> &'static Spec {
         .map(|i| json!({"value": i, "offset": if i == 1 { 100 } else { 7 }}))
         .collect();
     let fields = json!({
-        "schema_version": "0.1.16", "spec_version": "1.0.0",
+        "schema_version": "1.0.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "x_file", "name": "X", "radio": "X", "layouts": [{"name": "l", "size": 11}]}))],
         "regions": [
             marks(json!({"key": "x_file.h", "format": "x_file", "layouts": ["l"], "offset": 0, "size": 3, "kind": "structure", "name": "H", "record": "x.h"})),
@@ -54,11 +54,11 @@ fn spec() -> &'static Spec {
                 "doc_key": "list", "value_select": {"selector": "x.h.sel", "cases": cases()}})),
         ],
     });
-    let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [
+    let enums = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "enums": [
         marks(json!({"key": "x.e1", "name": "E1", "values": [{"value": 1, "name": "A1"}, {"value": 2, "name": "A2"}]})),
         marks(json!({"key": "x.e2", "name": "E2", "values": [{"value": 5, "name": "B5"}, {"value": 6, "name": "B6"}]})),
     ]});
-    let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["X"]});
+    let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["X"]});
     let files: Vec<(&'static str, &'static str)> = [
         ("fields.json", fields),
         ("enums.json", enums),

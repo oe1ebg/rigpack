@@ -30,5 +30,5 @@
  "format": "tc_linked",
  "input": "file",
  "mutation": "none",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

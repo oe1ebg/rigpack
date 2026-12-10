@@ -32,7 +32,7 @@ fn spec() -> &'static Spec {
     static SPEC: OnceLock<Spec> = OnceLock::new();
     SPEC.get_or_init(|| {
         let fields = json!({
-            "schema_version": "0.1.6", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "formats": [marks(json!({"key": "cf", "name": "CF", "radio": "Demo",
                 "layouts": [{"name": "a", "size": 20}, {"name": "b", "size": 28}],
                 "checksums": [
@@ -56,7 +56,7 @@ fn spec() -> &'static Spec {
                 field("cf.head.keep", 7, 1, "u8", json!({"default": 9, "value_policy": "accept"})),
             ],
         });
-        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
         let files: Vec<(&'static str, &'static str)> = vec![
             ("fields.json", Box::leak(fields.to_string().into_boxed_str())),
             ("version.json", Box::leak(version.to_string().into_boxed_str())),
@@ -226,7 +226,7 @@ fn new_spec() -> &'static Spec {
         rest["kind"] = json!("unknown");
         rest.as_object_mut().unwrap().remove("doc_key");
         let fields = json!({
-            "schema_version": "0.1.9", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "formats": [marks(json!({"key": "nf", "name": "NF", "radio": "Demo",
                 "layouts": [{"name": "main", "size": 48}],
                 "checksums": [
@@ -254,7 +254,7 @@ fn new_spec() -> &'static Spec {
                 rest,
             ],
         });
-        let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
         let files: Vec<(&'static str, &'static str)> = vec![
             ("fields.json", Box::leak(fields.to_string().into_boxed_str())),
             ("version.json", Box::leak(version.to_string().into_boxed_str())),

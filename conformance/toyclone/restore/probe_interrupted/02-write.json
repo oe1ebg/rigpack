@@ -158,5 +158,5 @@
   "scenario": "probe_interrupted",
   "session": "write"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

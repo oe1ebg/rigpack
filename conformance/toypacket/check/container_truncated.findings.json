@@ -14,5 +14,5 @@
  "format": "tp_container",
  "input": "file",
  "mutation": "the last 3 bytes are cut off",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

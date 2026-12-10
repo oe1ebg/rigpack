@@ -42,5 +42,5 @@
   "scenario": "refused",
   "session": "live-read-back"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

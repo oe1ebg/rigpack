@@ -54,5 +54,5 @@
  "format": "tc_zones",
  "input": "file",
  "mutation": "the region code is 9, which no case of the band and levels names",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

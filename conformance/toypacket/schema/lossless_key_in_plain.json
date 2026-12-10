@@ -99,7 +99,7 @@
  "lossless": false,
  "mutated": "mutated-value-5",
  "name": "lossless_key_in_plain",
- "schema_version": "0.1.0",
+ "schema_version": "1.0.0",
  "violations": [
   {
    "keyword": "additionalProperties",

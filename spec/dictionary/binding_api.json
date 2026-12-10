@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1.7",
+  "schema_version": "1.0.0",
   "doc": "The API of the kit's bindings (SPEC R12). Names are snake_case; a binding may spell them in its language's way. A required argument is positional; an optional argument is a keyword parameter or a property of a trailing options object. Types: string, int, number, bool, bytes, any, object (open), document (a pack's document, spec/schema/document.schema.json), finding (spec/schema/findings.schema.json), `$Name` (a shape of `shapes`), `enum:a|b` (one of the strings), with the suffixes `[]` (list) and `?` (may be null). A result that names a kit schema is checked against it. Functions marked planned have no implementation yet. A function may name the `shells` that export it; without the key every dictionary-driven shell does.",
   "error_kinds": [
     {

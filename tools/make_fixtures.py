@@ -65,7 +65,7 @@ import make_fixtures_captures  # noqa: E402  (foreign captures of toyclone reads
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 os.environ['SOURCE_DATE_EPOCH'] = '1700000000'
 
-SCHEMA_VERSION = '0.1.0'
+SCHEMA_VERSION = '1.0.0'
 RADIO = 'TC-1'
 PACK = 'toyclone'
 HDR, BMP, SET, SLOTS = 24, 26, 24, 100
@@ -1372,7 +1372,7 @@ def driver_fixtures(images):
 # item. The radio holds volume 5, squelch 2 and backlight 1 (the fake radio's defaults). Each transcript names its
 # request (`pairs`, in request order), the result the scenario ends with and, for an interrupt, after how many set
 # frames the caller interrupts.
-LIVE_SET_SCHEMA_VERSION = '0.1.1'
+LIVE_SET_SCHEMA_VERSION = '1.0.0'
 LIVE_OLD = {'volume': 5, 'squelch': 2, 'backlight': 1}
 LIVE_GET = {'volume': b'VOL?\r', 'squelch': b'SQL?\r', 'backlight': b'BL?\r'}
 LIVE_ANSWER = {'volume': b'VOL=%d\r', 'squelch': b'SQL=%d\r', 'backlight': b'BL=%d\r'}
@@ -1489,7 +1489,7 @@ def live_set_fixtures(images):
 # the same image with another channel, both with the model code TC1F. The request lists the items in reverse order; the driver sets them in
 # the order the pack declares (squelch, then the link item backlight). The inputs are the two containers: the
 # radio-read one is restored, the new-file one is refused before any line opens (a scenario without a transcript).
-RESTORE_SCHEMA_VERSION = '0.1.1'
+RESTORE_SCHEMA_VERSION = '1.0.0'
 RESTORE_IMAGE_SIZE = PROTO_IMAGE_SIZE   # the block plan of the model TC1F (layout a)
 RESTORE_FIRMWARE = '2.10'          # generation 2 (firmware from 2.00 on): the machines accept the `TCOK2` ident answer
 RESTORE_SILENT_PROBES = 2        # probes the radio leaves unanswered after its read-back before it has restarted
@@ -1635,7 +1635,7 @@ def restore_fixtures(images):
 # settings, the stray bytes of the drain, the purge control, then the ordinary clone read. It lives apart from
 # conformance/toyclone/driver/, whose scenarios the plain driver replays. The transcript schema is 0.1.1 (the purge
 # control kind).
-PURGE_SCHEMA_VERSION = '0.1.1'
+PURGE_SCHEMA_VERSION = '1.0.0'
 PURGE_STRAY = bytes([0xDE, 0xAD, 0x00, 0x7F])      # made-up noise at open
 
 
@@ -1666,7 +1666,7 @@ def purge_fixtures(images):
 # clone_read_radio_started sees: the line settings, then the radio's first block before any host frame, then, after
 # every block, the host's acknowledgement and the radio's next block. The second scenario is a radio that never
 # starts: the session sees only the line settings and the first-frame wait running out.
-RADIO_STARTED_SCHEMA_VERSION = '0.1.1'
+RADIO_STARTED_SCHEMA_VERSION = '1.0.0'
 RADIO_STARTED_FIRST_FRAME_MS = 30000   # the made-up first_frame_ms of the sequence
 
 
@@ -1705,7 +1705,7 @@ def radio_started_fixtures(images):
 # A made-up radio that answers the prepare request TCPREP? with its image size after a delay. The transcript is what a
 # read of the mode prepared sees: the line settings, the prepare frame, the answer (late or never in the failures) and
 # then the block reads up to the size of the answer. The declared wait for the answer is 1500 ms.
-PREPARED_SCHEMA_VERSION = '0.1.1'
+PREPARED_SCHEMA_VERSION = '1.0.0'
 PREPARE_REQ = b'TCPREP?\r\n'
 PREPARE_WAIT_MS = 1500   # the made-up wait_ms of the prepared_read declaration
 PREPARED_DELAY_MS = 700  # the delay of the answer of the success scenario
@@ -1765,7 +1765,7 @@ def prepared_fixtures(images):
 # answer: a first answer that comes late, a lost block answer, an ident answer that repeats itself, and a write
 # session whose backup read loses a block answer (nothing on the write path is repeated). Each transcript is what the
 # session of the named sequence sees; the plain sequences see the same bytes and fail as the scenario says.
-TIMING_SCHEMA_VERSION = '0.1.1'
+TIMING_SCHEMA_VERSION = '1.0.0'
 TIMING_SLOW_MS = 900     # the first answer comes this long after the request (above the 500 ms of the ident step)
 TIMING_LOST_BLOCK = 1    # the index of the block whose answer is lost
 TIMING_COPIES = 2        # extra copies of the ident answer
@@ -1852,7 +1852,7 @@ def timing_fixtures(images):
 # request TC2? (answered TCOK2 <model> <firmware>) and its own end frame TC2END. The minimum firmware is 0.90. The
 # identify exchange asks TCVAR? of a TC1B only: the declared error reply TCVAR ERR 7 means the sub-model TC1C. Each
 # transcript is what one session sees; the scenarios that end below the minimum show the sessions that are refused.
-GENERATION_SCHEMA_VERSION = '0.1.1'
+GENERATION_SCHEMA_VERSION = '1.0.0'
 GENERATION_MINIMUM = '0.90'
 IDENT_G2_REQ, END_G2_REQ = b'TC2?\r\n', b'TC2END\r\n'
 VARIANT_REQ, VARIANT_ERR = b'TCVAR?\r\n', b'TCVAR ERR 7\r\n'

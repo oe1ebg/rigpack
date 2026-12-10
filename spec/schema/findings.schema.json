@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/findings.schema.json",
   "title": "conformance/check/<case>.findings.json: the expected result of `check` on one mutant",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "The findings (SPEC R6) that strict check mode must report for the file or document next to it, in the order of the pack's check.json `conventions.order`. An implementation passes when its findings equal these in code, severity, rule, offset, region and path; the message is not compared.",
   "type": "object",
   "additionalProperties": false,

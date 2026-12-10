@@ -123,7 +123,7 @@
    "recv": "99aabbc4"
   }
  ],
- "schema_version": "0.1.1",
+ "schema_version": "1.0.0",
  "timing": {
   "image": "toyclone/files/image_a_basic.tcimg",
   "plain_sequence": "clone_read",

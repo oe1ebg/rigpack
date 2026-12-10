@@ -35,5 +35,5 @@
   "image": "toyclone/files/image_b_basic.tcimg",
   "scenario": "identify_variant"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

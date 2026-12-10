@@ -10,7 +10,7 @@ use rigpack_proto::{BodyBitOrder, ProtoError, Protocol};
 
 fn extended() -> Value {
     let mut v = tp_spec().dictionary("protocol.json").unwrap().clone();
-    v["schema_version"] = json!("0.3.33");
+    v["schema_version"] = json!("1.0.0");
     v["frame_layouts"].as_array_mut().unwrap().extend([
         json!({"key": "tp_sub_on", "kind": "binary",
                "fields": [{"name": "sync", "offset": 0, "width": 1}],

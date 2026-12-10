@@ -14,5 +14,5 @@
  "format": "tc_image",
  "input": "file",
  "mutation": "a non-zero byte in the reserved zero region",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

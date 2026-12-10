@@ -41,7 +41,7 @@ fn build_with(
     tweak: &dyn Fn(&mut Value),
 ) -> &'static Spec {
     let mut fields = json!({
-        "schema_version": "0.1.0", "spec_version": "1.0.0",
+        "schema_version": "1.0.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "acct_file", "name": "A", "radio": "Acct",
             "layouts": [{"name": "l", "size": 24}, {"name": "var", "size": 16, "variable": true}]}))],
         "regions": [
@@ -88,7 +88,7 @@ fn build_with(
         }
     }
     tweak(&mut fields);
-    let enums = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "enums": [marks(json!({
+    let enums = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "enums": [marks(json!({
         "key": "acct.mode", "name": "Mode", "values": [{"value": 0, "name": "A"}, {"value": 1, "name": "B"}],
         "raw_values": [7]}))]});
     let mut unk = marks(
@@ -98,12 +98,12 @@ fn build_with(
     if !seen {
         unk.as_object_mut().unwrap().remove("values_seen");
     }
-    let undecoded = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "ranges": [
+    let undecoded = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "ranges": [
         unk,
         marks(json!({"key": "acct_file.spare", "format": "acct_file", "layouts": ["l"], "kind": "zero", "seen": "0",
             "field": "acct.item.spare"})),
     ]});
-    let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Acct"]});
+    let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Acct"]});
     let mut files = vec![
         ("fields.json", fields),
         ("enums.json", enums),
@@ -129,7 +129,7 @@ fn build_with(
         }
         files.push((
             "check.json",
-            json!({"schema_version": "0.1.0", "spec_version": "1.0.0",
+            json!({"schema_version": "1.0.0", "spec_version": "1.0.0",
                 "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
                 "codes": [marks(json!({"key": "structure", "severities": ["error", "warning"], "summary": "s", "doc": "d"}))],
                 "rules": all}),
@@ -1123,7 +1123,7 @@ fn an_unreadable_bitmap_counts_every_record_as_in_use() {
 /// record): version 1 is the mode enum behind the offset -4, version 2 is the offset 3 alone.
 fn selected_spec() -> &'static Spec {
     build_with(false, true, &[], None, &|f| {
-        f["schema_version"] = json!("0.1.16");
+        f["schema_version"] = json!("1.0.0");
         let level = &mut f["fields"][5];
         level.as_object_mut().unwrap().remove("range");
         level["value_select"] = json!({"selector": "acct.head.version", "cases": [

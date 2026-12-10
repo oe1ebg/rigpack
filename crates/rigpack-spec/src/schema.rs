@@ -292,15 +292,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fields_dictionaries_from_0_1_0_to_0_1_16_load_and_0_2_0_does_not() {
-        assert_eq!(schema_version("fields.schema.json").unwrap(), "0.1.16");
-        for v in [
-            "0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8",
-            "0.1.9", "0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14", "0.1.15", "0.1.16",
-        ] {
-            check_schema_version(v, "fields.schema.json", "fields.json").unwrap();
+    fn every_kit_schema_is_at_1_0_0_and_the_after_1_0_rule_applies() {
+        for (name, _) in SCHEMAS {
+            assert_eq!(schema_version(name).unwrap(), "1.0.0", "{name}");
+            for v in ["1.0.0", "1.0.7"] {
+                check_schema_version(v, name, "d").unwrap();
+            }
+            for v in ["0.3.33", "0.1.16", "1.1.0", "2.0.0"] {
+                let e = check_schema_version(v, name, "d").unwrap_err().to_string();
+                assert!(
+                    e.contains(&format!(
+                        "schema_version {v} is not supported by {name} 1.0.0"
+                    )),
+                    "{e}"
+                );
+            }
         }
-        assert!(check_schema_version("0.2.0", "fields.schema.json", "fields.json").is_err());
     }
 
     #[test]
@@ -616,11 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn an_event_may_carry_decoded_fields_in_schema_0_1_24() {
-        assert_eq!(
-            schema_version("machine_results.schema.json").unwrap(),
-            "0.1.24"
-        );
+    fn an_event_may_carry_decoded_fields() {
         let check = |v: Value| validate_def("machine_results.schema.json", "event", &v, "event");
         let plain = json!({"session": "read", "id": "e", "at_ms": 1, "hex": "0102"});
         check(plain.clone()).unwrap();
@@ -690,7 +693,7 @@ mod tests {
             (
                 "version",
                 "lookup_version",
-                json!({"kit_version": "0.1.0", "binding_api_version": "0.1.4", "schemas": {}, "packs": [{"id": "p"}]}),
+                json!({"kit_version": "0.1.0", "binding_api_version": "1.0.0", "schemas": {}, "packs": [{"id": "p"}]}),
             ),
             (
                 "link",
@@ -789,7 +792,7 @@ mod tests {
 
     #[test]
     fn validate_accepts_and_refuses() {
-        let ok = json!({"id": "demo", "display_name": "Demo", "schema_version": "0.1.0", "formats": [], "field_types": []});
+        let ok = json!({"id": "demo", "display_name": "Demo", "schema_version": "1.0.0", "formats": [], "field_types": []});
         validate("pack.schema.json", &ok, "pack").unwrap();
         let bad = json!({"id": "Demo"});
         let e = validate("pack.schema.json", &bad, "the pack descriptor").unwrap_err();
@@ -831,20 +834,18 @@ mod tests {
     }
 
     #[test]
-    fn the_protocol_schema_at_0_3_33_follows_every_0_3_x_and_names_itself_in_a_refusal() {
-        assert_eq!(schema_version("protocol.schema.json").unwrap(), "0.3.33");
-        for v in [
-            "0.3.0", "0.3.26", "0.3.27", "0.3.28", "0.3.29", "0.3.30", "0.3.31", "0.3.33",
-        ] {
+    fn the_protocol_schema_at_1_0_0_refuses_every_0_x_and_names_itself_in_a_refusal() {
+        assert_eq!(schema_version("protocol.schema.json").unwrap(), "1.0.0");
+        for v in ["1.0.0", "1.0.3"] {
             check_schema_version(v, "protocol.schema.json", "protocol.json").unwrap();
         }
-        for v in ["0.2.0", "0.4.0", "0.5.0"] {
+        for v in ["0.3.0", "0.3.33", "0.4.0", "1.1.0", "2.0.0"] {
             let e = check_schema_version(v, "protocol.schema.json", "protocol.json")
                 .unwrap_err()
                 .to_string();
             assert!(
                 e.contains(&format!(
-                    "schema_version {v} is not supported by protocol.schema.json 0.3.33"
+                    "schema_version {v} is not supported by protocol.schema.json 1.0.0"
                 )),
                 "{e}"
             );
@@ -852,8 +853,8 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_keeps_the_exact_minor_rule() {
-        assert!(check_schema_version("0.1.0", "version.schema.json", "v").is_ok());
-        assert!(check_schema_version("0.0.9", "version.schema.json", "v").is_err());
+    fn a_schema_keeps_the_major_and_minor_rule() {
+        assert!(check_schema_version("1.0.0", "version.schema.json", "v").is_ok());
+        assert!(check_schema_version("0.1.0", "version.schema.json", "v").is_err());
     }
 }

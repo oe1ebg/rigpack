@@ -38,5 +38,5 @@
   "scenario": "unchanged",
   "session": "live-set"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

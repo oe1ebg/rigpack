@@ -91,7 +91,7 @@ fn a_recorder_replaces_the_secret_ranges_and_two_secrets_record_the_same_transcr
     // the transcript loads, validates and saves unchanged
     let text = a.to_json_string();
     assert!(text.contains("\"secret\""));
-    assert!(text.contains("\"schema_version\": \"0.1.5\""));
+    assert!(text.contains("\"schema_version\": \"1.0.0\""));
     let again = Transcript::from_json_str(&text).unwrap();
     assert_eq!(again, a);
     assert_eq!(again.to_json_string(), text);
@@ -139,7 +139,7 @@ fn the_kind_secret_has_its_name_and_the_schema_lists_it() {
         "../../../../spec/schema/transcript.schema.json"
     ))
     .unwrap();
-    assert_eq!(schema["x-schema-version"], "0.1.5");
+    assert_eq!(schema["x-schema-version"], "1.0.0");
     let kinds = &schema["properties"]["redactions"]["items"]["properties"]["kind"]["enum"];
     assert!(kinds.as_array().unwrap().iter().any(|k| k == "secret"));
 }

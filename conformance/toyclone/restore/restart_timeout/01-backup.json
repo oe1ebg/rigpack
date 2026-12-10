@@ -143,5 +143,5 @@
   "scenario": "restart_timeout",
   "session": "backup"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

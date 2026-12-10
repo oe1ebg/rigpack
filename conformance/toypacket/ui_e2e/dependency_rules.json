@@ -36,5 +36,5 @@
   "document": "dependency_rules.lossless.json",
   "image": "dependency_rules.tpimg"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

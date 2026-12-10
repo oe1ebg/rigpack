@@ -36,7 +36,7 @@ fn a_transcript_survives_load_save_load() {
 
 #[test]
 fn the_defaults_and_other_top_level_keys() {
-    let t = load(json!({"schema_version": "0.1.0", "events": [], "machine": "x", "outcome": {}}))
+    let t = load(json!({"schema_version": "1.0.0", "events": [], "machine": "x", "outcome": {}}))
         .unwrap();
     assert_eq!(t, Transcript::default());
     assert_eq!(t.kind, Kind::Stream);
@@ -44,7 +44,7 @@ fn the_defaults_and_other_top_level_keys() {
 
 #[test]
 fn bad_documents_are_refused_naming_the_event() {
-    let v = "0.1.0";
+    let v = "1.0.0";
     let cases = [
         (
             json!({"schema_version": v, "events": [{"send": "00"}, {"send": "abc"}]}),
@@ -88,7 +88,7 @@ fn control_values_are_checked() {
         json!({"kind": "line", "rate": 9600, "data_bits": 300, "parity": "odd", "stop_bits": 1}),
     ];
     for c in bad {
-        let doc = json!({"schema_version": "0.1.0", "events": [{"control": c}]});
+        let doc = json!({"schema_version": "1.0.0", "events": [{"control": c}]});
         assert!(load(doc).is_err());
     }
     let e = super::super::transcript::control_from_json(&json!({"kind": "x"}), 3).unwrap_err();

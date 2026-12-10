@@ -252,7 +252,7 @@ mod tests {
                 v
             };
             let fields = json!({
-                "schema_version": "0.1.11", "spec_version": "1.0.0",
+                "schema_version": "1.0.0", "spec_version": "1.0.0",
                 "formats": [m(json!({"key": "f", "name": "F", "radio": "R",
                     "layouts": [{"name": "l", "size": 4, "variable": true}]}))],
                 "regions": [m(json!({"key": "f.head", "format": "f", "layouts": ["l"], "offset": 0, "size": 4,
@@ -271,7 +271,7 @@ mod tests {
                 "references": [m(json!({"key": "r.by_name", "field": "r.head.count", "path": "head.count",
                     "table": "r.items", "none": [255], "on_delete": "clear", "name_field": "r.item.name"}))],
             });
-            let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["R"]});
+            let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["R"]});
             let files: Vec<(&'static str, &'static str)> = vec![
                 ("fields.json", Box::leak(fields.to_string().into_boxed_str())),
                 ("version.json", Box::leak(version.to_string().into_boxed_str())),

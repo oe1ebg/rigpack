@@ -3,7 +3,7 @@
 //! subscribe or cancel frame is only a warning.
 //!
 //! The pack of these tests is toypacket with a made-up extended protocol (`subscription_tests.json`: the pack's own
-//! protocol at 0.3.33 with two made-up subscriptions of its two declared events, their made-up one-byte layouts and
+//! protocol at 1.0.0 with two made-up subscriptions of its two declared events, their made-up one-byte layouts and
 //! steps, read entries and the opt-in; the first test checks that it is exactly that). Every machine of the pack is
 //! wrapped so that it offers the made-up subscribe and cancel frames: only a read session may send them. The pack's
 //! own protocol, its fixtures and the conformance tree are unchanged.
@@ -260,7 +260,7 @@ impl DriverPack for TpSubs {
 /// The pack's own protocol, extended in the test exactly as the fixture is.
 fn extended() -> Value {
     let mut v: Value = serde_json::from_str(TpGate::PROTOCOL).unwrap();
-    v["schema_version"] = json!("0.3.33");
+    v["schema_version"] = json!("1.0.0");
     let layouts = [
         ("tp_sub_alert_on", SUB_ALERT, "rd_sub_alert"),
         ("tp_sub_alert_off", UNSUB_ALERT, "rd_unsub_alert"),

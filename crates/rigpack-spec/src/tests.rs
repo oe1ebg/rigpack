@@ -13,7 +13,7 @@ pub(crate) fn marks(mut v: Value) -> Value {
 /// The dictionaries of the made-up radio, as JSON values (so that a test can change them).
 pub(crate) fn demo() -> Vec<(&'static str, Value)> {
     let fields = json!({
-        "schema_version": "0.1.0",
+        "schema_version": "1.0.0",
         "spec_version": "1.0.0",
         "formats": [marks(json!({
             "key": "demo_image", "name": "Demo image", "radio": "Demo",
@@ -45,12 +45,12 @@ pub(crate) fn demo() -> Vec<(&'static str, Value)> {
         ],
     });
     let enums = json!({
-        "schema_version": "0.1.0",
+        "schema_version": "1.0.0",
         "spec_version": "1.0.0",
         "enums": [marks(json!({"key": "demo.magic", "name": "Magic", "values": [
             {"value": 1, "name": "ONE"}, {"value": 2, "name": "TWO"}], "raw_values": [9]}))],
     });
-    let version = json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
+    let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Demo"]});
     vec![
         ("fields.json", fields),
         ("enums.json", enums),
@@ -197,7 +197,7 @@ fn a_dictionary_that_breaks_its_schema_is_refused() {
 #[test]
 fn the_schema_version_must_be_the_kits() {
     let e = err(build(with(demo(), "enums.json", |v| {
-        v["schema_version"] = json!("0.9.0")
+        v["schema_version"] = json!("0.1.16")
     })));
     assert!(e.contains("not supported"), "{e}");
 }
@@ -422,7 +422,7 @@ fn check_rules_and_normalisation_rules_are_read() {
     files.push((
         "check.json",
         json!({
-            "schema_version": "0.1.0", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
             "codes": [marks(json!({"key": "structure", "severities": ["error"], "summary": "s", "doc": "d"}))],
             "rules": [marks(json!({"key": "demo_size", "code": "structure", "severity": "error", "formats": ["demo_image"],
@@ -432,7 +432,7 @@ fn check_rules_and_normalisation_rules_are_read() {
     files.push((
         "normalisation.json",
         json!({
-            "schema_version": "0.1.0", "spec_version": "1.0.0",
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
             "rules": [marks(json!({"key": "name_len", "rule": "name", "params": {"max": 8}}))],
         }),
     ));
@@ -461,7 +461,7 @@ fn duplicate_check_rules_and_codes_are_refused() {
         let mut files = demo();
         files.push((
             "check.json",
-            json!({"schema_version": "0.1.0", "spec_version": "1.0.0",
+            json!({"schema_version": "1.0.0", "spec_version": "1.0.0",
                 "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
                 "codes": codes, "rules": rules}),
         ));
@@ -483,7 +483,7 @@ fn undecoded_ranges_must_have_unique_keys() {
     );
     let mk = |n: usize| {
         let mut files = demo();
-        files.push(("undecoded.json", json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "ranges": vec![range.clone(); n]})));
+        files.push(("undecoded.json", json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "ranges": vec![range.clone(); n]})));
         files
     };
     assert_eq!(build(mk(1)).unwrap().undecoded.len(), 1);
@@ -749,7 +749,7 @@ fn protocol_json() -> Value {
         v
     };
     json!({
-        "schema_version": "0.3.0",
+        "schema_version": "1.0.0",
         "spec_version": "1.0.0",
         "transport": with_mark(json!({"rate": 9600, "data_bits": 8, "parity": "none", "stop_bits": 1, "inter_frame_ms": 0})),
         "framings": [with_mark(json!({"key": "line", "kind": "terminator", "terminator": "0a", "max_length": 16}))],
@@ -777,7 +777,7 @@ fn a_protocol_dictionary_follows_its_schema_and_version() {
     })));
     assert!(e.contains("protocol.json"), "{e}");
     let e = err(build(with(files.clone(), "protocol.json", |v| {
-        v["schema_version"] = json!("0.1.0");
+        v["schema_version"] = json!("0.3.33");
     })));
     assert!(e.contains("not supported"), "{e}");
     let e = err(build(with(files, "protocol.json", |v| {
@@ -797,7 +797,7 @@ fn undecoded_with(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
     let mut files = demo();
     files.push((
         "undecoded.json",
-        json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "ranges": [range]}),
+        json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "ranges": [range]}),
     ));
     files
 }
@@ -826,7 +826,7 @@ fn check_rules_must_name_known_formats() {
         let mut files = demo();
         files.push((
             "check.json",
-            json!({"schema_version": "0.1.0", "spec_version": "1.0.0",
+            json!({"schema_version": "1.0.0", "spec_version": "1.0.0",
                 "conventions": {"offset": "o", "region": "r", "order": "o", "severity": "s", "message": "m", "fatal": "f"},
                 "codes": [marks(json!({"key": "structure", "severities": ["error"], "summary": "s", "doc": "d"}))],
                 "rules": [marks(json!({"key": "r1", "code": "structure", "severity": "error",
@@ -888,7 +888,7 @@ fn layout_models_must_be_listed_when_the_pack_lists_models() {
 /// The demo spec with a table, a reference and a derived value (`items` of record `demo.item`).
 fn with_rules() -> Vec<(&'static str, Value)> {
     with(demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.5");
+        f["schema_version"] = json!("1.0.0");
         f["tables"] = json!([marks(json!({
             "key": "demo.items", "path": "items", "record": "demo.item", "identity": "position", "min_live": 1,
             "sort": {"key": "v", "direction": "asc"}
@@ -946,7 +946,7 @@ fn a_slot_table_an_id_table_and_every_policy_load() {
 // ------------------------------------------------------------------------------------ defaults, fill, conversion
 
 fn conversion(rule: Value) -> Value {
-    json!({"schema_version": "0.1.0", "spec_version": "1.0.0", "rules": [rule]})
+    json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "rules": [rule]})
 }
 
 fn rule() -> Value {
@@ -963,7 +963,7 @@ fn with_conversion(rule: Value) -> Vec<(&'static str, Value)> {
 #[test]
 fn defaults_fill_and_build_from_defaults_load() {
     let files = with(demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.3");
+        f["schema_version"] = json!("1.0.0");
         f["formats"][0]["build_from_defaults"] = json!(true);
         f["regions"][1]["fill"] = json!("0x5a");
         f["fields"][3]["default"] = json!(4);
@@ -1228,7 +1228,7 @@ fn a_conversion_rule_that_names_nothing_real_is_refused_by_rule_and_key() {
 /// `regenerate` field.
 fn container_files(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
     with(demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.6");
+        f["schema_version"] = json!("1.0.0");
         f["formats"][0]["checksums"] = json!([marks(json!({
             "key": "sum", "kind": "sum16", "field": "demo.head.magic", "start": 4,
             "end": -2, "suffix_hex": "a55a"
@@ -1417,7 +1417,7 @@ fn a_bad_value_policy_is_refused_and_names_the_field() {
 /// The demo spec whose body is six two-byte items, the first `n` stored in reverse.
 fn order_files(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
     with(demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.7");
+        f["schema_version"] = json!("1.0.0");
         f["regions"][1]["kind"] = json!("decoded");
         f["regions"][1]["record"] = json!("demo.item");
         f["regions"][1]["count"] = json!(6);
@@ -1503,7 +1503,7 @@ fn param_rule() -> Value {
 
 fn param_files(r: Value) -> Vec<(&'static str, Value)> {
     let mut files = with_conversion(r);
-    files[3].1["schema_version"] = json!("0.1.1");
+    files[3].1["schema_version"] = json!("1.0.0");
     files
 }
 
@@ -1685,7 +1685,7 @@ fn the_loader_refuses_a_bad_firmware_range() {
 /// whose first 12 bytes are a record with one text field of `size` bytes (and the rest unknown), for the hex storage.
 fn new_forms(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
     container_files(|f| {
-        f["schema_version"] = json!("0.1.9");
+        f["schema_version"] = json!("1.0.0");
         f["formats"].as_array_mut().unwrap().push(marks(json!({
             "key": "other", "name": "Other", "radio": "Demo", "layouts": [{"name": "o", "size": 24}]})));
         f["regions"].as_array_mut().unwrap().extend([
@@ -1908,7 +1908,7 @@ fn a_bad_scale_form_is_refused_and_names_the_field() {
     ];
     for (what, edit, text) in cases {
         let m = err(build(container_files(|f| {
-            f["schema_version"] = json!("0.1.9");
+            f["schema_version"] = json!("1.0.0");
             edit(f);
         })));
         assert!(m.contains(text), "{what}: {m}");
@@ -1930,7 +1930,7 @@ fn a_bad_scale_form_is_refused_and_names_the_field() {
 /// index (M1 regenerates), and four tags that hold the first character of each slot label.
 fn linked(edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
     with(demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.10");
+        f["schema_version"] = json!("1.0.0");
         f["formats"].as_array_mut().unwrap().push(marks(json!({
             "key": "lk", "name": "Linked", "radio": "Demo",
             "layouts": [{"name": "l", "size": 72, "models": ["M1", "M2"]}]})));
@@ -2280,7 +2280,7 @@ fn a_copy_across_the_embedding_in_the_wrong_direction_or_deeper_is_refused() {
 /// The demo spec whose body is six two-byte items (a value byte and a live byte), a bitmap in the head, and `edit`.
 fn in_use_files(declaration: Value, edit: impl FnOnce(&mut Value)) -> Vec<(&'static str, Value)> {
     with(demo(), "fields.json", |f| {
-        f["schema_version"] = json!("0.1.15");
+        f["schema_version"] = json!("1.0.0");
         f["regions"][1]["kind"] = json!("decoded");
         f["regions"][1]["record"] = json!("demo.item");
         f["regions"][1]["count"] = json!(6);
@@ -2445,12 +2445,12 @@ fn good_select() -> Value {
 }
 
 fn select_err(vs: Value, edit: impl FnOnce(&mut Value)) -> String {
-    err(build(select_files("0.1.16", vs, edit)))
+    err(build(select_files("1.0.0", vs, edit)))
 }
 
 #[test]
 fn a_value_select_with_three_kinds_of_case_loads() {
-    let s = build(select_files("0.1.16", good_select(), |_| {})).expect("loads");
+    let s = build(select_files("1.0.0", good_select(), |_| {})).expect("loads");
     let vs = s
         .field("demo.head.count")
         .unwrap()
@@ -2461,7 +2461,15 @@ fn a_value_select_with_three_kinds_of_case_loads() {
     assert_eq!(vs.case(2).unwrap().offset, Some(-3));
     assert!(vs.case(7).is_none());
     // below 0.1.16 the property is refused and says what it needs
-    let e = err(build(select_files("0.1.15", good_select(), |_| {})));
+    let e = crate::schema::check_property_version(
+        "fields.json",
+        "0.1.15",
+        (0, 1, 16),
+        "value_select",
+        Some("demo.head.count"),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("value_select") && e.contains("0.1.16"), "{e}");
 }
 
@@ -2493,7 +2501,7 @@ fn a_value_select_with_a_fault_is_refused_with_the_field_named() {
         );
     }
     // a case with neither enum nor offset, with the schema check bypassed
-    let mut s = build(select_files("0.1.16", good_select(), |_| {})).unwrap();
+    let mut s = build(select_files("1.0.0", good_select(), |_| {})).unwrap();
     let ix = s
         .fields
         .iter()
@@ -2528,7 +2536,7 @@ fn selector_chains_end_and_cycles_are_refused() {
     // count (selected by mode) is the selector of rest? rest is a plain bits field, so build the chain on mode itself
     let chain = |edit: fn(&mut Value)| {
         build(select_files(
-            "0.1.16",
+            "1.0.0",
             json!({"selector": "demo.head.rest", "cases": [{"value": 0, "offset": 1}]}),
             edit,
         ))
@@ -2559,7 +2567,7 @@ fn selector_chains_end_and_cycles_are_refused() {
 fn a_selector_in_another_record_must_be_placed_once() {
     // the item record sits in the body of layout image, six times; its field v is selected by the head's mode
     let placed = |edit: fn(&mut Value)| {
-        build(select_files("0.1.16", Value::Null, |f| {
+        build(select_files("1.0.0", Value::Null, |f| {
             f["fields"][3]
                 .as_object_mut()
                 .unwrap()

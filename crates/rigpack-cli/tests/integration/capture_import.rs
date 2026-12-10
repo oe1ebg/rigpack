@@ -157,7 +157,7 @@ fn an_invalid_capture_fails_naming_the_record_or_the_line() {
     let d = Dir::new("import-bad");
     fs::write(
         d.0.join("usb.json"),
-        r#"{"schema_version":"0.1.0","format":"usb_monitor","records":[{"time":1,"kind":"control","direction":"out","endpoint":0,"data":""}]}"#,
+        r#"{"schema_version":"1.0.0","format":"usb_monitor","records":[{"time":1,"kind":"control","direction":"out","endpoint":0,"data":""}]}"#,
     )
     .unwrap();
     fs::write(d.0.join("wire.txt"), "# a\n1 > 01\nx > 02\n").unwrap();

@@ -114,7 +114,7 @@ def render_usb(tl):
         out.append({'time': t, 'kind': 'bulk', 'direction': 'out' if d == HOST else 'in',
                     'endpoint': EP_OUT if d == HOST else EP_IN, 'data': data.hex()})
     # keep the time order of the whole list (the controls come first, the zero-length records sit between chunks)
-    return {'schema_version': '0.1.0', 'format': 'usb_monitor', 'records': records + out}
+    return {'schema_version': '1.0.0', 'format': 'usb_monitor', 'records': records + out}
 
 
 def render_wire(tl):

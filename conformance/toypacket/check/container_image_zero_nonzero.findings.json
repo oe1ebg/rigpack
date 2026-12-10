@@ -14,5 +14,5 @@
  "format": "tp_container",
  "input": "file",
  "mutation": "a non-zero byte in the reserved range of the embedded image (offset inside the image)",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

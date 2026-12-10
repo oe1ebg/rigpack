@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/diff.schema.json",
   "title": "The JSON form of a diff report",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "The result of `diff` (SPEC R5): the named differences between two files of one radio, then the byte ranges no named difference explains. `differs` is true when either list is not empty. Bytes are never carried here.",
   "$ref": "#/$defs/diff_report",
   "$defs": {

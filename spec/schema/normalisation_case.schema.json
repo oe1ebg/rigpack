@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/normalisation_case.schema.json",
   "title": "conformance/normalisation/<case>.json: one normalisation case",
-  "x-schema-version": "0.1.0",
+  "x-schema-version": "1.0.0",
   "description": "A fragment of a radio document, the fragment after the named rule of the pack's normalisation.json has been applied, and the notes the rule yields. Implementations apply the rule to `document` and must produce `expected` and exactly `notes`, in this order. A case that the pack refuses states the refusal in `refusal` (the exact text) and has an empty `expected` and no notes.",
   "type": "object",
   "additionalProperties": false,

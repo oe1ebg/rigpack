@@ -139,5 +139,5 @@
   "scenario": "unverified_refused",
   "session": "backup"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }

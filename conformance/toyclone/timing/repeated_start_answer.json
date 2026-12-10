@@ -131,7 +131,7 @@
    "recv": "99aabbc4"
   }
  ],
- "schema_version": "0.1.1",
+ "schema_version": "1.0.0",
  "timing": {
   "copies": 2,
   "image": "toyclone/files/image_a_basic.tcimg",

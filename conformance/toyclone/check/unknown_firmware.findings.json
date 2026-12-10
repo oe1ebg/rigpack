@@ -14,5 +14,5 @@
  "format": "tc_image",
  "input": "file",
  "mutation": "the firmware string is 9.99",
- "schema_version": "0.1.0"
+ "schema_version": "1.0.0"
 }

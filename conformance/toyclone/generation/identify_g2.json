@@ -28,5 +28,5 @@
   "image": "toyclone/files/image_a_basic.tcimg",
   "scenario": "identify_g2"
  },
- "schema_version": "0.1.1"
+ "schema_version": "1.0.0"
 }
