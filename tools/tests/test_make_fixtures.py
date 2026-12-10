@@ -572,7 +572,7 @@ def test_the_variant_scenarios_record_the_declared_variant_model_and_the_confirm
 def test_every_driver_transcript_follows_the_transcript_schema(files):
     import jsonschema
     schema = json.loads((ROOT / 'spec/schema/transcript.schema.json').read_text(encoding='utf-8'))
-    assert schema['x-schema-version'] == '0.1.4'
+    assert schema['x-schema-version'] == '0.1.5'
     docs = driver_docs(files)
     for sessions in docs.values():
         for _, d in sessions:

@@ -132,6 +132,88 @@ impl PartialEq for Fill {
 
 impl Eq for Fill {}
 
+#[derive(Debug, Clone, Deserialize)]
+struct RawField {
+    name: String,
+    offset: usize,
+    width: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawChecksum {
+    start: i64,
+    end: i64,
+    at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawPayload {
+    start: i64,
+    end: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RawLayout {
+    key: String,
+    #[serde(default)]
+    fields: Vec<RawField>,
+    #[serde(default)]
+    checksum: Option<RawChecksum>,
+    #[serde(default)]
+    payload: Option<RawPayload>,
+}
+
+/// One layout of the chain to the secret field, as far as the secret ranges need it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RangeLevel {
+    payload: Option<(i64, i64)>,
+    checksum: Option<(i64, i64, i64)>,
+}
+
+/// Where the secret lives in a frame: the field and the layouts' checksums above it. It carries no secret value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Where {
+    offset: usize,
+    width: usize,
+    levels: Vec<RangeLevel>,
+}
+
+fn rel(v: i64, n: usize) -> i64 {
+    if v < 0 {
+        v + n as i64
+    } else {
+        v
+    }
+}
+
+fn rel_span(start: i64, end: i64, n: usize) -> Option<(usize, usize)> {
+    let (s, e) = (rel(start, n), rel(end, n));
+    (0 <= s && s <= e && e <= n as i64).then_some((s as usize, e as usize))
+}
+
+fn where_of(raw: &[RawLayout], chain: &[String], field: &str) -> Option<Where> {
+    let (_, name) = split(field);
+    let mut levels = Vec::new();
+    let mut found = None;
+    for (i, key) in chain.iter().enumerate() {
+        let l = raw.iter().find(|l| &l.key == key)?;
+        levels.push(RangeLevel {
+            payload: l.payload.as_ref().map(|p| (p.start, p.end)),
+            checksum: l.checksum.as_ref().map(|c| (c.start, c.end, c.at)),
+        });
+        if i + 1 == chain.len() {
+            let f = l.fields.iter().find(|f| f.name == name)?;
+            found = Some((f.offset, f.width));
+        }
+    }
+    let (offset, width) = found?;
+    Some(Where {
+        offset,
+        width,
+        levels,
+    })
+}
+
 /// A step and the frame layout it sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnlockStep {
@@ -159,9 +241,54 @@ pub struct UnlockEntry {
     models: Vec<String>,
     firmware: Vec<String>,
     fill: Fill,
+    place: Where,
 }
 
 impl UnlockEntry {
+    /// The byte ranges of an unlock frame of `frame_len` bytes that hold the secret: the declared field over its full
+    /// width (padding included) and every checksum byte that the layouts compute over it. The ranges are sorted and do
+    /// not depend on the secret's value or length. `None` when the frame is too short for the layouts.
+    pub fn secret_ranges(&self, frame_len: usize) -> Option<Vec<std::ops::Range<usize>>> {
+        let w = &self.place;
+        // The absolute span of every level, outer to inner.
+        let mut spans = Vec::with_capacity(w.levels.len());
+        let mut cur = (0usize, frame_len);
+        for (i, level) in w.levels.iter().enumerate() {
+            spans.push(cur);
+            if i + 1 < w.levels.len() {
+                let (ps, pe) = level.payload?;
+                let (s, e) = rel_span(ps, pe, cur.1 - cur.0)?;
+                cur = (cur.0 + s, cur.0 + e);
+            }
+        }
+        let inner = spans.last().copied()?;
+        let start = inner.0 + w.offset;
+        let end = start + w.width;
+        if end > inner.1 || end > frame_len {
+            return None;
+        }
+        let mut out = Vec::with_capacity(2);
+        out.push(start..end);
+        for (level, &(base, stop)) in w.levels.iter().zip(&spans).rev() {
+            let Some((cs, ce, ca)) = level.checksum else {
+                continue;
+            };
+            let n = stop - base;
+            let (s, e) = rel_span(cs, ce, n)?;
+            let a = rel(ca, n);
+            if a < 0 || a >= n as i64 {
+                return None;
+            }
+            let at = base + a as usize;
+            let (s, e) = (base + s, base + e);
+            if out.iter().any(|r| r.start < e && s < r.end) && !out.iter().any(|r| r.start == at) {
+                out.push(at..at + 1);
+            }
+        }
+        out.sort_by_key(|r| (r.start, r.end));
+        Some(out)
+    }
+
     /// `frame` (the unlock frame of the entry's layout, built by the pack without the secret) with the encoded
     /// `secret` in the declared field, padded to the field width with the declared pad byte (zero when none is
     /// declared), and the declared checksum recomputed. `None` when the secret does not fit the slot, the frame does
@@ -470,6 +597,8 @@ pub(crate) fn load(v: &Value) -> Result<UnlockSet> {
         }
     }
 
+    let raw_layouts: Vec<RawLayout> =
+        serde_json::from_value(v["frame_layouts"].clone()).unwrap_or_default();
     let shared = Arc::new(layouts.clone());
 
     // The entries.
@@ -587,6 +716,12 @@ pub(crate) fn load(v: &Value) -> Result<UnlockSet> {
                 layouts: Arc::clone(&shared),
                 chain: chain(&layouts, &slot.layout, &slot.field).unwrap_or_default(),
             },
+            place: where_of(
+                &raw_layouts,
+                &chain(&layouts, &slot.layout, &slot.field).unwrap_or_default(),
+                &slot.field,
+            )
+            .ok_or_else(|| bad("the secret field has no place in the layouts".to_string()))?,
         });
     }
 

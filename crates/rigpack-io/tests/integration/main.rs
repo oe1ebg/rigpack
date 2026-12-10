@@ -51,6 +51,7 @@ mod radio_started;
 mod rate;
 mod read;
 mod record_read;
+mod redaction;
 mod request_write;
 mod restore;
 mod restore_packets;

@@ -474,3 +474,49 @@ fn the_gate_refuses_a_frame_of_the_unlock_layout_by_default() {
         assert!(g.check(&[0x55, 1, 2, 3, 4]).is_err());
     }
 }
+
+#[test]
+fn the_secret_ranges_are_the_field_over_its_full_width_and_the_checksum_over_it() {
+    let set = load(&base()).unwrap();
+    let e = set.entry("u1").unwrap();
+    // sync, an eight byte field, sum8
+    assert_eq!(e.secret_ranges(10).unwrap(), [1..9, 9..10]);
+    // the frame must hold the field
+    assert!(e.secret_ranges(5).is_none());
+}
+
+#[test]
+fn a_layout_without_a_checksum_has_only_the_field_range() {
+    let mut v = base();
+    v["frame_layouts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("checksum");
+    let set = load(&v).unwrap();
+    assert_eq!(
+        set.entry("u1").unwrap().secret_ranges(9).unwrap(),
+        vec![1..9]
+    );
+}
+
+#[test]
+fn a_checksum_of_an_outer_layout_over_the_field_is_a_secret_range_too() {
+    let mut v = base();
+    v["frame_layouts"] = json!([
+        {"key": "outer", "kind": "binary",
+         "fields": [{"name": "head", "offset": 0, "width": 2}],
+         "payload": {"start": 2, "end": -1, "layout": "cred"},
+         "checksum": {"kind": "sum8", "start": 0, "end": -1, "at": -1}},
+        {"key": "cred", "kind": "binary",
+         "fields": [{"name": "pass", "offset": 0, "width": 8}]},
+        {"key": "leave", "kind": "binary", "fields": [{"name": "sync", "offset": 0, "width": 1}]},
+        {"key": "ord", "kind": "binary", "fields": [{"name": "sync", "offset": 0, "width": 1}]}
+    ]);
+    v["operator_values"][1]["layout"] = json!("outer");
+    v["unlock"][0]["unlock"]["layout"] = json!("outer");
+    let set = load(&v).unwrap();
+    assert_eq!(
+        set.entry("u1").unwrap().secret_ranges(11).unwrap(),
+        [2..10, 10..11]
+    );
+}

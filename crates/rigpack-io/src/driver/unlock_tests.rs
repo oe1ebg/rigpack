@@ -778,3 +778,28 @@ fn an_event_before_the_unlock_answer_is_set_aside_and_the_answer_still_counts() 
     assert_eq!(link.radio.unlock_frames(), 1);
     assert_eq!(link.radio.relocks(), 1);
 }
+
+#[test]
+fn a_run_drops_its_secret_and_a_later_run_on_the_same_driver_ends_with_secret_missing() {
+    // ADR 0040 WP-A3: the secret is never remembered across runs, after a success and after a refused unlock
+    for (secret, ok) in [(GOOD, true), ("no", false)] {
+        let d = dir("forget");
+        let held = driver(&d, false, Some(secret));
+        let b = locked_radio();
+        let first = held.read_packets(&locked_identity(), &mut b.clone(), &mut b.clock());
+        assert_eq!(first.is_ok(), ok, "{secret}");
+        let text = format!("{held:?}");
+        assert!(
+            text.contains("<none>") && !text.contains("<held>"),
+            "{text}"
+        );
+        let later = locked_radio();
+        let e = held
+            .read_packets(&locked_identity(), &mut later.clone(), &mut later.clock())
+            .unwrap_err();
+        assert_eq!(e.code(), "secret-missing");
+        assert_eq!(later.opens.get(), 0);
+        assert!(later.entries().is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+}

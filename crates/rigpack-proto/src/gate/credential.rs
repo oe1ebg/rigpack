@@ -7,9 +7,10 @@
 
 use super::matcher::{Env, Verdict};
 use super::rules::CredEntry;
-use super::{load_rules, Core, Gate, GatePack, GatePath, Session};
+use super::{load_rules, Core, Gate, GatePack, GatePath, GatedFrame, Session};
 use crate::credential::SecretValue;
 use crate::error::Result;
+use std::ops::Range;
 
 impl<P: GatePack> Gate<P> {
     /// [`Gate::new`] with the per-run secret marker: the `credential_allowlist` entries of the pack's dictionary admit
@@ -62,6 +63,43 @@ pub(super) fn admitting<'r>(
         .filter(|e| e.matcher.eval(frame, env).0 == Verdict::Yes)
         .map(|e| e.id.as_str())
         .collect()
+}
+
+impl GatedFrame {
+    /// The sorted byte ranges that hold the secret of an unlock frame that a credential entry admitted in a marked
+    /// gate: the declared field over its full width and every checksum byte over it (ADR 0040 WP-A3). Every output
+    /// that shows a sent frame redacts them. Empty for every other frame.
+    pub fn secret_ranges(&self) -> &[Range<usize>] {
+        self.secret().map_or(&[], |(_, r)| r.as_slice())
+    }
+
+    /// The secret slot key of such an unlock frame; `None` for every other frame.
+    pub fn secret_key(&self) -> Option<&str> {
+        self.secret().map(|(k, _)| k.as_str())
+    }
+}
+
+/// The secret of an admitted `frame` in a marked gate (ADR 0040 WP-A3): the slot key and the byte ranges that hold
+/// the secret, when an unlock-frame credential entry of `path` admits it. The ranges are the declared field over its
+/// full width and every checksum byte over it; when the layouts do not give them, the whole frame. `None` for every
+/// other frame. It reads the layouts only, never the secret, and decides nothing.
+pub(super) fn secret_of(
+    path: GatePath,
+    entries: &[CredEntry],
+    env: &Env<'_>,
+    frame: &[u8],
+) -> Option<(String, Vec<Range<usize>>)> {
+    entries
+        .iter()
+        .filter(|e| e.paths.contains(&path))
+        .filter_map(|e| e.unlock.as_ref().map(|u| (e, u)))
+        .find(|(e, _)| e.matcher.eval(frame, env).0 == Verdict::Yes)
+        .map(|(_, u)| {
+            // the matcher has checked the layout, so the ranges exist; should they not, the whole frame is secret
+            let whole: Vec<Range<usize>> = std::iter::once(0..frame.len()).collect();
+            let ranges = u.secret_ranges(frame.len()).unwrap_or(whole);
+            (u.secret.key.clone(), ranges)
+        })
 }
 
 #[cfg(test)]

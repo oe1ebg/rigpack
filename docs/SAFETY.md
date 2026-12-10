@@ -734,3 +734,25 @@ Log every session against a real radio here: date, radio, what was sent, outcome
   interrupt, and never after a disconnect. No frame is admitted that was not admitted before: the subscription opt-in
   stays read-only, and the marked gate admits nothing but the declared credential entries.
 - A frame that sets or changes a radio's secret matches no rule and is refused with and without the secret.
+
+## Secret redaction in every output (transcript schema 0.1.5, capability P61, ADR 0040 WP-A3)
+
+The secret of a run is written nowhere: not in a wire log, a debug capture, a recorded transcript, a capture export, an
+error, a `Debug` output, a report, a finding, the event list, a backup file or a dry-run plan, and a second run never has
+it. The invariant holds by construction, not by search:
+
+- The gate's admitted unlock frame carries the byte ranges of the secret: the declared field over its full width (the
+  padding included, so the secret's length does not show) and every checksum byte that the layouts compute over it. The
+  ranges come from the dictionary's layouts, never from the value, so the gate still never sees the secret and no
+  admission decision changes. The bytes that reach the transport are unchanged. A re-lock frame and every other frame
+  carry no range. The `Debug` output of an unlock frame shows `<secret>` in place of those ranges.
+- Every tap (recorder, debug capture, wire log) and the fake transports redact from the frame's ranges, so none of them
+  holds the secret. In byte outputs the ranges are overwritten with the placeholder byte `0x2a` and a recorder or a wire
+  log records each as a redaction of the kind `secret`, keyed by the secret slot. The frame keeps its length, its path and
+  its credential entry id, so the output still shows that an unlock frame was sent. A replay leaves the ranges as
+  placeholder bytes: restoring host values needs no value for them. Text outputs show the fixed text `<secret>`; the per-run
+  secret value has the `Debug` text `SecretValue(<secret>)`.
+- No driver error holds the secret or its length: `secret-missing` and `secret-invalid` name only the slot key, the
+  declared range and the encoding. The driver holds the secret for one run and gives it up when the run ends; a later run
+  without a new secret ends with `secret-missing` before any frame is sent.
+- Not covered: a radio that echoes the secret in its own answer. That needs a search for the value in received frames.

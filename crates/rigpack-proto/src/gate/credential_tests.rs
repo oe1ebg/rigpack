@@ -247,6 +247,82 @@ fn the_marker_changes_no_decision_of_the_ordinary_entries() {
 }
 
 #[test]
+fn an_admitted_unlock_frame_carries_the_field_and_the_checksum_ranges_whatever_the_secret() {
+    let v = locked(&["read", "write"]);
+    for path in [Read, Write] {
+        let g = gate(&v, path, true);
+        for frame in [
+            unlock_frame(),
+            sealed(vec![0xb1, b'q', b'z', b'7', b' ']),
+            sealed(vec![0xb1, b'w', b'x', b'y', b'z']),
+        ] {
+            let f = g.check(&frame).unwrap();
+            assert_eq!(f.bytes(), frame, "the bytes are unchanged");
+            assert_eq!(f.entry(), "c_unlock");
+            assert_eq!(f.secret_ranges(), [1..5, 5..6]);
+            assert_eq!(f.secret_key(), Some("phrase"));
+        }
+    }
+}
+
+#[test]
+fn a_relock_frame_and_every_ordinary_frame_carry_no_secret_range() {
+    let v = locked(&["read", "write"]);
+    let frames: Vec<Vec<u8>> = vec![
+        relock_frame(),
+        b"ID\n".to_vec(),
+        sealed(vec![0x52, 0, 4]),
+        b"G 3\n".to_vec(),
+        sealed(vec![0x57, 0, 1, 9]),
+    ];
+    for path in [Read, Write] {
+        for marked in [false, true] {
+            let g = gate(&v, path, marked);
+            for frame in &frames {
+                if let Ok(f) = g.check(frame) {
+                    assert!(f.secret_ranges().is_empty(), "{frame:02x?}");
+                    assert_eq!(f.secret_key(), None);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unlock_frame_admitted_through_a_deny_except_still_carries_its_ranges() {
+    let mut v = locked(&["read", "write"]);
+    v["deny"].as_array_mut().unwrap().push(with_src(json!({
+        "id": "d_unlock", "except": ["c_unlock"],
+        "match": {"kind": "structured", "layout": "ulk", "where": [{"field": "sync", "equals": 0xb1}]}})));
+    let f = gate(&v, Write, true).check(&unlock_frame()).unwrap();
+    assert_eq!(f.secret_ranges(), [1..5, 5..6]);
+}
+
+#[test]
+fn the_debug_text_of_an_unlock_frame_shows_the_placeholder_and_no_secret_byte() {
+    let v = locked(&["read"]);
+    let frame = sealed(vec![0xb1, b'q', b'z', b'7', b'k']);
+    let f = gate(&v, Read, true).check(&frame).unwrap();
+    let debug = format!("{f:?}");
+    assert!(debug.contains("<secret>"), "{debug}");
+    assert!(
+        debug.contains("c_unlock") && debug.contains("177"),
+        "{debug}"
+    );
+    for b in &frame[1..] {
+        assert!(!debug.contains(&b.to_string()), "{debug}");
+        assert!(!debug.contains(&format!("{b:02x}")), "{debug}");
+    }
+    assert!(!debug.contains("qz7k"), "{debug}");
+    // an ordinary frame still shows every byte
+    let plain = format!("{:?}", gate(&v, Read, true).check(b"ID\n").unwrap());
+    assert!(
+        plain.contains("73, 68, 10") && !plain.contains("<secret>"),
+        "{plain}"
+    );
+}
+
+#[test]
 fn new_with_secret_builds_the_pack_gate_with_the_same_session_and_never_reads_the_secret() {
     let secret = SecretValue::new("ab");
     let marked = Gate::<DemoPack>::new_with_secret(Read, &session(), &secret).unwrap();
