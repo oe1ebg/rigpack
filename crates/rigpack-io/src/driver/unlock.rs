@@ -17,8 +17,8 @@
 //!   check) the run ends there with `relock-failed`, before any further frame. Once the write session has opened, its
 //!   write is kept: the read-back and the verification read that check it still run, and a run that would succeed then
 //!   ends with `relock-failed`. It names the first session and step whose re-lock failed, lists every session whose
-//!   re-lock failed and says whether the write was done and verified (the write session opened) or nothing further
-//!   was written.
+//!   re-lock failed and says whether the write was done and verified and is kept (the write session opened) or nothing
+//!   further was written; either way it says the radio may be left unlocked.
 //!
 //! Nothing here holds a rule: the gate decides every frame.
 

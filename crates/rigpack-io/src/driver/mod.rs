@@ -209,8 +209,9 @@
 //! further session). After a failed re-lock the session still leaves; no later session that leads to a write opens (a
 //! failed re-lock in a read, a write's backup read or drift check ends the run with `relock-failed` before the next
 //! session, and nothing is written). Once the write session has opened, its write is kept, read back and verified, and
-//! a run that would succeed then ends with `relock-failed`. It names the session and the step and says the radio may be
-//! left unlocked. The pack builds the unlock frame without the secret ([`DriverPack::unlock_frame`]); the kit fills the
+//! a run that would succeed then ends with `relock-failed`. It names the first session and step whose re-lock failed and
+//! lists every such session in order. Its text says that the write was done and verified and is kept (the write session
+//! opened) or that nothing further was written, and in both cases that the radio may be left unlocked. The pack builds the unlock frame without the secret ([`DriverPack::unlock_frame`]); the kit fills the
 //! declared field. The secret never reaches a report, an error, a backup, a stored plan or a gate.
 //!
 //! # The minimum firmware
