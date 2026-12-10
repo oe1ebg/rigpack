@@ -19,7 +19,8 @@
     "tools/check_no_radio_data.py",
     ".pre-commit-config.yaml",
     ".github/**",
-    ".archon/**"
+    ".archon/**",
+    "spec/schema/frozen.json"
   ],
   "safety_paths": [
     "crates/rigpack-proto/src/gate/**",
