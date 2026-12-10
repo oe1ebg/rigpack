@@ -222,3 +222,69 @@ fn a_refused_unlock_frame_shows_placeholder_bytes_in_the_error() {
         "{e:?}"
     );
 }
+
+#[test]
+fn a_gatt_write_shows_the_secret_ranges_as_placeholder_bytes_in_its_debug_and_its_mismatch() {
+    use crate::ble::{GattBackend, GattService, GattValue};
+    use crate::{declared_layout, GattFake, GattTransport};
+    use rigpack_proto::{BleReplyKind, BleSettings, BleWriteKind};
+
+    let ble = BleSettings {
+        service: "0000aa00-0000-1000-8000-00805f9b34fb".to_string(),
+        write_characteristic: "0000aa01-0000-1000-8000-00805f9b34fb".to_string(),
+        reply_characteristic: "0000aa02-0000-1000-8000-00805f9b34fb".to_string(),
+        write_kind: BleWriteKind::WithoutResponse,
+        reply_kind: BleReplyKind::Notify,
+        min_mtu: 6,
+    };
+    let secret = "Zq7m";
+    let raw = filled(secret);
+
+    // the fake reports a mismatch without the secret bytes, on a chunk that holds part of them
+    let t = Transcript::new(Kind::Packet, vec![Event::Send(vec![0, 0, 0])]);
+    let fake = GattFake::for_settings(&t, &ble, 6).unwrap();
+    let mut tr = GattTransport::open(fake, &ble).unwrap();
+    let e = tr.send(admitted(secret)).unwrap_err().to_string();
+    assert!(e.contains("b12a2a"), "{e}");
+    assert!(!e.contains(&crate::hex::encode(&raw[..3])), "{e}");
+
+    // a value's Debug hides them too
+    struct Spy(Vec<String>);
+    impl GattBackend for Spy {
+        fn services(&self) -> Vec<GattService> {
+            declared_layout(&BleSettings {
+                service: "0000aa00-0000-1000-8000-00805f9b34fb".to_string(),
+                write_characteristic: "0000aa01-0000-1000-8000-00805f9b34fb".to_string(),
+                reply_characteristic: "0000aa02-0000-1000-8000-00805f9b34fb".to_string(),
+                write_kind: BleWriteKind::WithoutResponse,
+                reply_kind: BleReplyKind::Notify,
+                min_mtu: 6,
+            })
+        }
+        fn mtu(&self) -> u16 {
+            6
+        }
+        fn write(&mut self, value: GattValue) -> crate::Result<()> {
+            self.0.push(format!("{value:?}"));
+            Ok(())
+        }
+        fn recv(&mut self, _t: u64) -> crate::Result<Vec<u8>> {
+            Err(IoError::Timeout)
+        }
+        fn now(&self) -> u64 {
+            0
+        }
+        fn purge(&mut self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+    let mut tr = GattTransport::open(Spy(Vec::new()), &ble).unwrap();
+    tr.send(admitted(secret)).unwrap();
+    let shown = tr.into_inner().0;
+    assert_eq!(shown.len(), 2);
+    assert!(shown[0].contains("b12a2a"), "{}", shown[0]);
+    assert!(shown[1].contains("2a2a2a"), "{}", shown[1]);
+    for s in &shown {
+        assert!(!s.contains(&crate::hex::encode(&raw[1..3])), "{s}");
+    }
+}
