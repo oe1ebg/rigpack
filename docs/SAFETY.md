@@ -601,7 +601,7 @@ they do.
 
 The MCP server is `--read-only` by default. A write tool refuses before any frame reaches the transport when a precondition is missing.
 
-**MCP tiers (ADR 0021).** The read-only tier has the file tools, the lookup group (`lookup_key`, `lookup_search`, `lookup_command`, `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`, `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record`, `radio_files_list` and `radio_files_export`; every tool runs the CLI in process or calls its own glue, so it passes the same gates. The lookup and doc tools call the CLI's own glue and open no port: a doc tool returns the edited document as a value and writes no file, and `lookup_command` shows gate verdicts only through the read-only explain path. The tool table is fixed when the server starts and every input schema is closed. The write tier (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`. A plan is a dry run: no port is opened and nothing is sent. A plan that passes gets a plan token: an opaque random value of at least 128 bits, kept in server memory only, never written to a file or a log, single use, valid for 600 seconds, at most 16 open at a time, and bound to the port, the radio, the sha256 of the planned bytes and every write option. `radio_write` checks in this order: the write tier is enabled; no other write is running (before the token is taken, so a busy server does not burn a token); the token is taken out of the table, so it is gone whether it is used, refused or expired; the planned file still has the sha256 of the plan. Only then does it run the live `write` on a private copy of the hashed bytes, with the server's own backup folder. The tools take no backup folder and no confirmation: the token is the confirmation. No environment variable, tool argument or client message adds a tool, changes a tier or selects a transport.
+**MCP tiers (ADR 0021).** The read-only tier has the file tools, the lookup group (`lookup_key`, `lookup_search`, `lookup_command`, `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`, `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record`, `radio_files_list` and `radio_files_export`; every tool runs the CLI in process or calls its own glue, so it passes the same gates. The lookup and doc tools call the CLI's own glue and open no port: a doc tool returns the edited document as a value and writes no file, and `lookup_command` shows gate verdicts only through the read-only explain path. The tool table is fixed when the server starts and every input schema is closed. The write tier (`--allow-write`, with `--backup-dir DIR` as an optional override of the default backup folder) adds `radio_write_plan` and `radio_write`. A plan is a dry run: no port is opened and nothing is sent. A plan that passes gets a plan token: an opaque random value of at least 128 bits, kept in server memory only, never written to a file or a log, single use, valid for 600 seconds, at most 16 open at a time, and bound to the port, the radio, the sha256 of the planned bytes and every write option. `radio_write` checks in this order: the write tier is enabled; no other write is running (before the token is taken, so a busy server does not burn a token); the token is taken out of the table, so it is gone whether it is used, refused or expired; the planned file still has the sha256 of the plan. Only then does it run the live `write` on a private copy of the hashed bytes, with the server's own backup folder. The tools take no backup folder and no confirmation: the token is the confirmation. The MCP server takes no secret in 1.0: it refuses a read, write or restore whose identity has a required unlock slot, before any port opens (P63, see "The secret in the shells and the MCP refusal"). No environment variable, tool argument or client message adds a tool, changes a tier or selects a transport.
 
 ## Offline analysis of a capture
 
@@ -761,3 +761,34 @@ it. The invariant holds by construction, not by search:
   declared range and the encoding. The driver holds the secret for one run and gives it up when the run ends; a later run
   without a new secret ends with `secret-missing` before any frame is sent.
 - Not covered: a radio that echoes the secret in its own answer. That needs a search for the value in received frames.
+
+## The secret in the shells and the MCP refusal (capability P63, ADR 0040 WP-A4)
+
+The per-run secret reaches a run only through an explicit input of that run, in each shell:
+
+- **CLI.** `read` and `write` take one source that the caller names in the run: `--secret-prompt` (one line from the
+  terminal, not echoed; the prompt on the diagnostics stream names the unlock slot when known, never a value),
+  `--secret-stdin` (standard input to its end, one trailing line end removed) or `--secret-env NAME` (only the variable
+  `NAME`). There is no option that takes the value, no default variable, no file and no configuration: `--secret VALUE`
+  and `--secret=VALUE` are a usage error whose text does not repeat the value. A run without a source reads neither
+  standard input nor any variable and does not prompt. Two sources, a missing or unset or non-Unicode variable, an empty
+  secret and a prompt without a terminal are usage errors before any port opens or any file is written; a usage error
+  names the option and the variable name, never the value. No other subcommand has the options.
+- **Python.** `read` and `write` take `secret` (a `str`, handed to the run in process and never put into the command-line
+  arguments) or `secret_env` (the name of a variable, passed as `--secret-env NAME`), not both; Python never prompts and
+  never reads standard input for a secret. Anything but a `str` is the binding's request error before anything runs.
+- **wasm and JavaScript.** `read` and `write` take the option `secret` (a string) for this run only and hand it to the
+  session core, which checks it before anything opens and behaves like the native driver with the same secret; any other
+  value is a request error before a session starts. The core holds it for that run only and never puts it into a step,
+  an event, an end value, an error or a gate rule.
+- **No gate widens.** A gate that admits credential frames is built only by the kit's per-run secret path, inside a run
+  that a caller gave a secret. No argument, option, variable or configuration supplies a rule, an entry or the gate
+  marker, and a frame that sets or changes a secret is refused with and without a secret in every shell.
+- **MCP takes no secret in 1.0.** No tool has a secret argument and every input schema stays closed; the server never
+  passes a secret option, never prompts and never reads its standard input or a variable for a secret. `radio_read`,
+  `radio_write_plan`, `radio_write`, `radio_restore_plan` and `radio_restore` are refused when a required unlock slot
+  applies to the identity the run knows before it opens (the given radio and model of a read, the image's identity of a
+  write or restore), before any port opens, any frame is sent, any backup is saved or any plan token is issued. The error
+  says that the MCP server takes no secret and that the CLI, Python or JS can run the unlock, and names the radio, the
+  model and the slot, never a value. Tools that never unlock are unchanged. A read gets its identity from the model code
+  only, with no firmware, so an unlock entry scoped to a firmware never applies to a read in any shell.

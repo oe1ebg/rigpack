@@ -37,6 +37,11 @@
 //! is gated before any of it is emitted. The core computes the backup files (name, image, sidecar) and emits no
 //! write-path frame before the pump confirmed both stored ([`Event::Stored`]).
 //!
+//! The read and write entries take the caller's per-run secret ([`Core::with_secret`], ADR 0040 WP-A4) and check it
+//! when the core starts, before any step, with the native driver's rule and codes (`secret-missing`, `secret-invalid`).
+//! An admitted secret is held for the core's run only: its sessions on a declared path unlock behind the marked gate
+//! exactly as in [`super::Driver::with_secret`], and it is dropped at the end. No step, event, end or error carries it.
+//!
 //! The core uses no file, no thread, no wall clock and no transport. [`super::run_session`] and [`super::Driver`] are
 //! its native pump.
 //!
@@ -65,6 +70,7 @@ use serde_json::Value;
 use super::exchange::Held;
 use super::flow::FlowExt;
 use super::rules::{check_id, gatt_settings};
+use super::unlock::{self, Admission, Scoped};
 use super::{
     flow, Driver, DriverOptions, LiveReport, LiveValues, PackFns, RateFound, ReadImage, Report,
     SessionEnd, SessionPath,
@@ -296,6 +302,26 @@ pub struct Core<'a, T> {
     pending: bool,
     /// The unsolicited events of the sessions that ended so far, in arrival order.
     events: Vec<RadioEvent>,
+    /// The secret check of a read or write entry, made once when the core starts.
+    admission: Option<Admission>,
+    /// The caller's per-run secret ([`Core::with_secret`]), until the core starts.
+    secret: Option<rigpack_proto::SecretValue>,
+    /// The run state of the admitted secret, from the start to the end of the run.
+    run: Option<Scoped>,
+}
+
+impl<T> std::fmt::Debug for Core<'_, T> {
+    /// Whether the core has ended, waits for an answer and holds a secret; never a secret byte or length.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core")
+            .field("ended", &self.flow.is_none())
+            .field("pending", &self.pending)
+            .field(
+                "secret",
+                &unlock::held(self.secret.is_some() || self.run.is_some()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a, T> Core<'a, T> {
@@ -304,7 +330,31 @@ impl<'a, T> Core<'a, T> {
             flow: Some(flow),
             pending: false,
             events: Vec::new(),
+            admission: None,
+            secret: None,
+            run: None,
         }
+    }
+
+    /// A read or write entry's core: [`Core::new`] with the secret check of `admission` when it starts.
+    pub(super) fn admitting(flow: BoxFlow<'a, T>, admission: Admission) -> Core<'a, T> {
+        Core {
+            admission: Some(admission),
+            ..Core::new(flow)
+        }
+    }
+
+    /// This core with `secret` as the secret of its run only (schema 0.3.33, ADR 0040 WP-A4), as
+    /// [`super::Driver::with_secret`] for the native driver. A read or write entry checks it when the core starts, before
+    /// its first step, against the unlock entry that applies to the run's known identity on a path of the run (the
+    /// given identity of a read, the image's of a write): a required slot without a secret is `secret-missing`, a
+    /// secret of the wrong encoding or length `secret-invalid`, and a secret no unlock entry covers is dropped. An
+    /// admitted secret is held for this core's run only, makes every session on a declared path unlock behind the marked
+    /// gate as the native driver does, and is dropped at the run's end. A core of any other entry drops it unused.
+    /// Without it a read or write entry makes the same check with no secret.
+    pub fn with_secret(self, secret: rigpack_proto::SecretValue) -> Core<'a, T> {
+        let secret = self.admission.as_ref().map(|_| secret);
+        Core { secret, ..self }
     }
 
     /// Takes the unsolicited events (ADR 0037) that arrived in the sessions of this core since the last call, in
@@ -325,17 +375,36 @@ impl<'a, T> Core<'a, T> {
     }
 
     fn resume(&mut self, event: Option<Event>) -> Output<T> {
+        if self.flow.is_some() {
+            if let Some(admission) = self.admission.take() {
+                // the first call: the secret is checked before anything else, as in the native driver's run
+                match admission.admit(self.secret.take()) {
+                    Ok(run) => self.run = run,
+                    Err(e) => {
+                        self.flow = None;
+                        return Output::End(Err(e));
+                    }
+                }
+            }
+        }
         let Some(flow) = self.flow.as_mut() else {
             return Output::End(Err(DriverError::Io(IoError::Unsupported(
                 "the session core has ended".to_string(),
             ))));
         };
+        let run = &mut self.run;
         let (poll, events) = if self.pending == event.is_some() {
             collecting(|| {
-                flow.resume(event.map(|e| match e {
-                    Event::Disconnected => Event::Failed(IoError::Disconnected),
-                    e => e,
-                }))
+                let resume = || {
+                    flow.resume(event.map(|e| match e {
+                        Event::Disconnected => Event::Failed(IoError::Disconnected),
+                        e => e,
+                    }))
+                };
+                match run.as_mut() {
+                    Some(run) => run.within(resume),
+                    None => resume(),
+                }
             })
         } else {
             (Poll::Ready(Err(unexpected(event))), Vec::new())
@@ -348,7 +417,10 @@ impl<'a, T> Core<'a, T> {
             }
             Poll::Ready(result) => {
                 self.flow = None;
-                Output::End(result)
+                Output::End(match self.run.take() {
+                    Some(run) => run.finish(result),
+                    None => result,
+                })
             }
         }
     }
@@ -369,13 +441,17 @@ pub fn write_variant<P: DriverPack + 'static>(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    Core::new(flow::write_variant(
-        Driver::<P>::fns(),
-        options.clone(),
-        variant_confirmed,
-        image,
-        None,
-    ))
+    let admission = Admission::write(&Driver::<P>::fns(), &image);
+    Core::admitting(
+        flow::write_variant(
+            Driver::<P>::fns(),
+            options.clone(),
+            variant_confirmed,
+            image,
+            None,
+        ),
+        admission,
+    )
 }
 
 /// [`write`] over packet links: the receive size comes from the pack's USB settings.
@@ -392,12 +468,16 @@ pub fn write_packets_variant<P: DriverPack + 'static>(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    Core::new(flow::write_packets_variant(
-        Driver::<P>::fns(),
-        options.clone(),
-        variant_confirmed,
-        image,
-    ))
+    let admission = Admission::write(&Driver::<P>::fns(), &image);
+    Core::admitting(
+        flow::write_packets_variant(
+            Driver::<P>::fns(),
+            options.clone(),
+            variant_confirmed,
+            image,
+        ),
+        admission,
+    )
 }
 
 /// A read of a radio of `identity` over stream links ([`super::Driver::read`]).
@@ -414,13 +494,16 @@ pub fn read_with<P: DriverPack + 'static>(
     identity: &Identity,
     mode: ReadMode,
 ) -> Core<'static, ReadImage> {
-    Core::new(flow::read(
-        Driver::<P>::fns(),
-        options.clone(),
-        identity.clone(),
-        None,
-        mode,
-    ))
+    Core::admitting(
+        flow::read(
+            Driver::<P>::fns(),
+            options.clone(),
+            identity.clone(),
+            None,
+            mode,
+        ),
+        Admission::read(&Driver::<P>::fns(), identity),
+    )
 }
 
 /// [`read`] over packet links.
@@ -437,12 +520,10 @@ pub fn read_packets_with<P: DriverPack + 'static>(
     identity: &Identity,
     mode: ReadMode,
 ) -> Core<'static, ReadImage> {
-    Core::new(flow::read_packets(
-        Driver::<P>::fns(),
-        options.clone(),
-        identity.clone(),
-        mode,
-    ))
+    Core::admitting(
+        flow::read_packets(Driver::<P>::fns(), options.clone(), identity.clone(), mode),
+        Admission::read(&Driver::<P>::fns(), identity),
+    )
 }
 
 /// [`write_variant`] with the interruptible table ([`super::Driver::write_interruptible`], ADR 0033 WP14): before the
@@ -456,13 +537,17 @@ pub fn write_variant_interruptible<P: DriverPack + 'static>(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    Core::new(flow::write_variant(
-        Driver::<P>::interruptible_fns(),
-        options.clone(),
-        variant_confirmed,
-        image,
-        None,
-    ))
+    let admission = Admission::write(&Driver::<P>::fns(), &image);
+    Core::admitting(
+        flow::write_variant(
+            Driver::<P>::interruptible_fns(),
+            options.clone(),
+            variant_confirmed,
+            image,
+            None,
+        ),
+        admission,
+    )
 }
 
 /// [`write_variant_interruptible`] over packet links.
@@ -471,12 +556,16 @@ pub fn write_packets_variant_interruptible<P: DriverPack + 'static>(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
-    Core::new(flow::write_packets_variant(
-        Driver::<P>::interruptible_fns(),
-        options.clone(),
-        variant_confirmed,
-        image,
-    ))
+    let admission = Admission::write(&Driver::<P>::fns(), &image);
+    Core::admitting(
+        flow::write_packets_variant(
+            Driver::<P>::interruptible_fns(),
+            options.clone(),
+            variant_confirmed,
+            image,
+        ),
+        admission,
+    )
 }
 
 /// [`read_with`] with the interruptible table ([`super::Driver::read_with_interruptible`]): the `interrupted` answer
@@ -487,13 +576,16 @@ pub fn read_with_interruptible<P: DriverPack + 'static>(
     identity: &Identity,
     mode: ReadMode,
 ) -> Core<'static, ReadImage> {
-    Core::new(flow::read(
-        Driver::<P>::interruptible_fns(),
-        options.clone(),
-        identity.clone(),
-        None,
-        mode,
-    ))
+    Core::admitting(
+        flow::read(
+            Driver::<P>::interruptible_fns(),
+            options.clone(),
+            identity.clone(),
+            None,
+            mode,
+        ),
+        Admission::read(&Driver::<P>::fns(), identity),
+    )
 }
 
 /// [`read_with_interruptible`] over packet links.
@@ -502,12 +594,15 @@ pub fn read_packets_with_interruptible<P: DriverPack + 'static>(
     identity: &Identity,
     mode: ReadMode,
 ) -> Core<'static, ReadImage> {
-    Core::new(flow::read_packets(
-        Driver::<P>::interruptible_fns(),
-        options.clone(),
-        identity.clone(),
-        mode,
-    ))
+    Core::admitting(
+        flow::read_packets(
+            Driver::<P>::interruptible_fns(),
+            options.clone(),
+            identity.clone(),
+            mode,
+        ),
+        Admission::read(&Driver::<P>::fns(), identity),
+    )
 }
 
 /// An identify over a stream link ([`super::Driver::identify`]).
@@ -583,10 +678,14 @@ fn gatt_read(
     identity: &Identity,
     mode: ReadMode,
 ) -> Core<'static, ReadImage> {
+    let admission = Admission::read(&pack, identity);
     let (options, identity) = (options.clone(), identity.clone());
-    Core::new(flow::and(gatt_receive(&pack), move |n| {
-        flow::read(pack, options, identity, Some(n), mode)
-    }))
+    Core::admitting(
+        flow::and(gatt_receive(&pack), move |n| {
+            flow::read(pack, options, identity, Some(n), mode)
+        }),
+        admission,
+    )
 }
 
 /// [`write_variant`] over a GATT link: the flow of [`write_packets_variant`] (dry run by default, backup before the
@@ -620,10 +719,14 @@ fn gatt_write(
     variant_confirmed: bool,
     image: Vec<u8>,
 ) -> Core<'static, Report> {
+    let admission = Admission::write(&pack, &image);
     let options = options.clone();
-    Core::new(flow::and(gatt_receive(&pack), move |n| {
-        flow::write_variant(pack, options, variant_confirmed, image, Some(n))
-    }))
+    Core::admitting(
+        flow::and(gatt_receive(&pack), move |n| {
+            flow::write_variant(pack, options, variant_confirmed, image, Some(n))
+        }),
+        admission,
+    )
 }
 
 /// A live get of `keys` ([`super::Driver::live_get`]).

@@ -463,8 +463,23 @@ fn sources(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
     }
 }
 
-/// No shell, binding or MCP code builds a marked gate or hands a secret to the driver: the only caller of
-/// `Gate::new_with_secret` outside the gate is the driver's table of pack functions.
+/// The shell files that take the caller's per-run secret and hand it to the driver or the session core (ADR 0040 WP-A4):
+/// the CLI's secret sources and its radio runs, and the wasm session. No other shell, binding or MCP file names it.
+const SECRET_HANDLERS: [&str; 4] = [
+    "crates/rigpack-cli/src/radio.rs",
+    "crates/rigpack-cli/src/secret.rs",
+    "crates/rigpack-wasm/src/radio.rs",
+    "crates/rigpack-wasm/src/lib.rs",
+];
+
+/// A test file of a shell (it may name the per-run input to exercise it).
+fn is_test(rel: &str) -> bool {
+    rel.contains("/tests/") || rel.ends_with("_tests.rs") || rel.ends_with(".test.ts")
+}
+
+/// No shell, binding or MCP code builds a marked gate: the only caller of `Gate::new_with_secret` outside the gate is
+/// the driver's table of pack functions. Only the shell files that take the caller's per-run secret hand one to the
+/// driver or the session core, and no MCP file does (ADR 0040 WP-A4, SPEC G3).
 #[test]
 fn no_shell_binding_or_mcp_code_builds_a_marked_gate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -478,11 +493,42 @@ fn no_shell_binding_or_mcp_code_builds_a_marked_gate() {
         sources(&root.join(d), &mut found);
     }
     assert!(!found.is_empty());
+    let mut handlers = Vec::new();
     for (path, text) in &found {
-        for word in ["new_with_secret", "with_secret", "SecretValue"] {
-            assert!(!text.contains(word), "{} names {word}", path.display());
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        for word in ["new_with_secret", "marked_gate", "Gate::new_with"] {
+            assert!(!text.contains(word), "{rel} names {word}");
+        }
+        let names = ["with_secret(", "SecretValue"]
+            .iter()
+            .any(|w| text.contains(w));
+        if names && !is_test(&rel) {
+            assert!(
+                SECRET_HANDLERS.contains(&rel.as_str()),
+                "{rel} names the secret"
+            );
+            handlers.push(rel.clone());
+        }
+        if rel
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .starts_with("mcp")
+            && !is_test(&rel)
+        {
+            assert!(!names, "{rel} names the secret");
         }
     }
+    assert!(
+        handlers
+            .iter()
+            .any(|h| h.starts_with("crates/rigpack-wasm")),
+        "{handlers:?}"
+    );
     let mut io = Vec::new();
     sources(&root.join("crates/rigpack-io/src"), &mut io);
     let builders: Vec<String> = io
@@ -662,6 +708,7 @@ impl RadioLink {
             Step::Control(_) | Step::Vendor(_) => Event::Applied,
             Step::Sleep(_) => Event::Slept,
             Step::Progress(_) => Event::Noted,
+            Step::Open { .. } => Event::Opened,
             Step::Send { frame, .. } => {
                 let bytes = frame.bytes().to_vec();
                 if let Reply::Packet(p) = self.radio.handle(&bytes) {
@@ -802,4 +849,497 @@ fn a_run_drops_its_secret_and_a_later_run_on_the_same_driver_ends_with_secret_mi
         assert!(later.entries().is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
+}
+
+// ------------------------------------------------------------------ the session core takes the secret (ADR 0040 WP-A4)
+
+/// The conformance folder.
+fn conformance() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance")
+}
+
+/// The recorded unlock scenarios of the toy packet radio: name, transcripts in file order, the `driver` record.
+fn scenarios() -> Vec<(String, Vec<crate::Transcript>, serde_json::Value)> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(conformance().join("MANIFEST.json")).unwrap()).unwrap();
+    let mut out: std::collections::BTreeMap<String, Vec<(String, serde_json::Value)>> =
+        Default::default();
+    for key in manifest["files"].as_object().unwrap().keys() {
+        let Some((scenario, file)) = key
+            .strip_prefix("toypacket/unlock/")
+            .and_then(|r| r.split_once('/'))
+        else {
+            continue;
+        };
+        let doc = serde_json::from_slice(&fs::read(conformance().join(key)).unwrap()).unwrap();
+        out.entry(scenario.to_string())
+            .or_default()
+            .push((file.to_string(), doc));
+    }
+    out.into_iter()
+        .map(|(name, mut files)| {
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            let first = files[0].1["driver"].clone();
+            let transcripts = files
+                .iter()
+                .map(|(_, d)| crate::Transcript::from_json(d).unwrap())
+                .collect();
+            (name, transcripts, first)
+        })
+        .collect()
+}
+
+/// A clock that never waits.
+struct Quiet;
+
+impl crate::Clock for Quiet {
+    fn sleep(&mut self, _ms: rigpack_proto::Millis) {}
+}
+
+/// What a replay sent, link by link (bytes, path, entry), and how it ended (`ok` or the error code).
+type Replayed = (Vec<Vec<(Vec<u8>, GatePath, String)>>, String);
+
+fn replayed<T>(opener: &crate::FakePacketOpener, result: Result<T, DriverError>) -> Replayed {
+    let links = opener
+        .links()
+        .iter()
+        .map(|l| {
+            l.borrow()
+                .sent()
+                .iter()
+                .map(|f| (f.bytes.clone(), f.path, f.entry.clone()))
+                .collect()
+        })
+        .collect();
+    let end = match result {
+        Ok(_) => "ok".to_string(),
+        Err(e) => e.code().to_string(),
+    };
+    (links, end)
+}
+
+#[test]
+fn the_step_core_replays_every_recorded_unlock_scenario_as_the_native_driver_does() {
+    use super::step;
+    let all = scenarios();
+    assert_eq!(all.len(), 4);
+    for (name, transcripts, first) in all {
+        let image = fs::read(conformance().join(first["image"].as_str().unwrap())).unwrap();
+        let identity = TpGate::identity(&image).unwrap();
+        let secret = first["secret"].as_str().unwrap();
+        let d = dir(&format!("core-{name}"));
+        // the native driver's replay
+        let mut native = crate::FakePacketOpener::new(transcripts.clone());
+        let r = driver(&d, false, Some(secret)).read_packets(&identity, &mut native, &mut Quiet);
+        let native = replayed(&native, r);
+        // the step core with the scenario's identity and secret, pumped outside any run of the driver
+        let mut pumped = crate::FakePacketOpener::new(transcripts);
+        let core = step::read_packets::<TpGate>(&options(&d, false), &identity)
+            .with_secret(SecretValue::new(secret));
+        let r = super::pump(core, &mut super::PacketLines(&mut pumped), &mut Quiet);
+        let pumped = replayed(&pumped, r);
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(pumped, native, "{name}");
+        assert_eq!(pumped.1, first["expect"].as_str().unwrap_or("ok"), "{name}");
+        assert!(
+            pumped.0.iter().flatten().any(|f| f.2 == "cr_unlock"),
+            "{name}"
+        );
+        // the run left no secret behind on this thread
+        assert!(
+            unlock::session_unlock(&Driver::<TpGate>::fns(), &identity, GatePath::Read)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+/// Every write entry of the session core for `image`, each a dry run with the secret `secret`.
+fn write_cores(
+    d: &Path,
+    live: bool,
+    image: &[u8],
+    secret: Option<&str>,
+) -> Vec<super::step::Core<'static, Report>> {
+    use super::step;
+    let o = options(d, live);
+    let cores = vec![
+        step::write::<TpGate>(&o, image.to_vec()),
+        step::write_variant::<TpGate>(&o, false, image.to_vec()),
+        step::write_packets::<TpGate>(&o, image.to_vec()),
+        step::write_packets_variant::<TpGate>(&o, false, image.to_vec()),
+        step::write_variant_interruptible::<TpGate>(&o, false, image.to_vec()),
+        step::write_packets_variant_interruptible::<TpGate>(&o, false, image.to_vec()),
+        step::write_gatt_variant::<TpGate>(&o, false, image.to_vec()),
+        step::write_gatt_variant_interruptible::<TpGate>(&o, false, image.to_vec()),
+    ];
+    cores
+        .into_iter()
+        .map(|c| match secret {
+            Some(s) => c.with_secret(SecretValue::new(s)),
+            None => c,
+        })
+        .collect()
+}
+
+/// Every read entry of the session core for `identity` with the secret `secret`.
+fn read_cores(
+    d: &Path,
+    identity: &Identity,
+    secret: Option<&str>,
+) -> Vec<super::step::Core<'static, super::ReadImage>> {
+    use super::step;
+    use rigpack_proto::ReadMode;
+    let o = options(d, false);
+    let mode = ReadMode::Plan;
+    let cores = vec![
+        step::read::<TpGate>(&o, identity),
+        step::read_with::<TpGate>(&o, identity, mode),
+        step::read_packets::<TpGate>(&o, identity),
+        step::read_packets_with::<TpGate>(&o, identity, mode),
+        step::read_with_interruptible::<TpGate>(&o, identity, mode),
+        step::read_packets_with_interruptible::<TpGate>(&o, identity, mode),
+        step::read_gatt_with::<TpGate>(&o, identity, mode),
+        step::read_gatt_with_interruptible::<TpGate>(&o, identity, mode),
+    ];
+    cores
+        .into_iter()
+        .map(|c| match secret {
+            Some(s) => c.with_secret(SecretValue::new(s)),
+            None => c,
+        })
+        .collect()
+}
+
+/// The code of a core that ends at its start, before any step.
+fn ended_at_start<T>(mut core: super::step::Core<'_, T>) -> String {
+    match core.start() {
+        super::step::Output::End(Err(e)) => {
+            let text = format!("{e} {e:?}");
+            assert!(!text.contains("qwxyz") && !text.contains(GOOD), "{text}");
+            e.code().to_string()
+        }
+        super::step::Output::End(Ok(_)) => "ok".to_string(),
+        super::step::Output::Step(step) => panic!("a step before the secret check: {step:?}"),
+    }
+}
+
+#[test]
+fn every_read_and_write_entry_of_the_step_core_checks_the_secret_before_any_step() {
+    let d = dir("core-check");
+    let locked = image(LOCKED_FIRMWARE, "Away");
+    for live in [false, true] {
+        for core in write_cores(&d, live, &locked, None) {
+            assert_eq!(ended_at_start(core), "secret-missing");
+        }
+        for bad in ["q", "qwxyz", "ö"] {
+            for core in write_cores(&d, live, &locked, Some(bad)) {
+                assert_eq!(ended_at_start(core), "secret-invalid");
+            }
+        }
+    }
+    for core in read_cores(&d, &locked_identity(), None) {
+        assert_eq!(ended_at_start(core), "secret-missing");
+    }
+    for core in read_cores(&d, &locked_identity(), Some("qwxyz")) {
+        assert_eq!(ended_at_start(core), "secret-invalid");
+    }
+    // an ended core stays ended
+    let mut core = write_cores(&d, false, &locked, None).remove(0);
+    let _ = core.start();
+    assert!(matches!(core.start(), super::step::Output::End(Err(_))));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_step_core_dry_run_of_the_locked_image_with_the_secret_plans_and_opens_nothing() {
+    let d = dir("core-dry");
+    let b = locked_radio();
+    let core =
+        super::step::write_packets::<TpGate>(&options(&d, false), image(LOCKED_FIRMWARE, "Away"))
+            .with_secret(SecretValue::new(GOOD));
+    let r = super::pump(
+        core,
+        &mut super::PacketLines(&mut b.clone()),
+        &mut b.clock(),
+    )
+    .unwrap();
+    assert!(matches!(r, Report::DryRun(_)), "{r:?}");
+    assert_eq!(b.opens.get(), 0);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_live_step_core_write_unlocks_every_session_as_the_native_driver_does() {
+    let run = |core: bool| {
+        let b = locked_radio();
+        let d = dir(&format!("core-live-{core}"));
+        let img = image(LOCKED_FIRMWARE, "Away");
+        let r = if core {
+            let c = super::step::write_packets::<TpGate>(&options(&d, true), img)
+                .with_secret(SecretValue::new(GOOD));
+            super::pump(c, &mut super::PacketLines(&mut b.clone()), &mut b.clock())
+        } else {
+            driver(&d, true, Some(GOOD)).write_packets(img, &mut b.clone(), &mut b.clock())
+        };
+        fs::remove_dir_all(&d).unwrap();
+        assert!(matches!(r, Ok(Report::Written(_))), "{core}: {r:?}");
+        let sent: Vec<(usize, Vec<u8>, GatePath, String)> = b
+            .sent
+            .borrow()
+            .iter()
+            .map(|(l, f)| (*l, f.bytes.clone(), f.path, f.entry.clone()))
+            .collect();
+        let radio = b.radio.borrow();
+        let counts = (radio.unlock_frames(), radio.relocks());
+        (sent, counts.0, counts.1)
+    };
+    let (core, native) = (run(true), run(false));
+    assert_eq!(core, native);
+    assert!(core.1 >= 3, "{:?}", core.1);
+    assert_eq!(core.1, core.2);
+}
+
+#[test]
+fn a_step_core_relock_failure_ends_as_the_native_driver_does() {
+    let run = |core: bool| {
+        let b = PacketBench::new(
+            PacketRadio::new(locked_image(), Who::Normal)
+                .locked(LOCK_PHRASE)
+                .refusing_relock(),
+        );
+        let d = dir(&format!("core-relock-{core}"));
+        let r = if core {
+            let c = super::step::read_packets::<TpGate>(&options(&d, false), &locked_identity())
+                .with_secret(SecretValue::new(GOOD));
+            super::pump(c, &mut super::PacketLines(&mut b.clone()), &mut b.clock()).map(drop)
+        } else {
+            read(&b, &format!("core-relock-n-{core}"), Some(GOOD))
+        };
+        let _ = fs::remove_dir_all(&d);
+        (format!("{:?}", r.unwrap_err()), b.entries())
+    };
+    let (core, native) = (run(true), run(false));
+    assert_eq!(core, native);
+    assert!(core.0.contains("RelockFailed"), "{}", core.0);
+}
+
+#[test]
+fn a_step_core_drops_a_secret_that_no_unlock_entry_covers_and_a_later_core_has_none() {
+    let identity = TpGate::identity(&image("1.01", "Home")).unwrap();
+    let run = |secret: Option<&str>| {
+        let b = PacketBench::holding(image("1.01", "Home"));
+        let d = dir("core-plain");
+        let core = read_cores(&d, &identity, secret).remove(2);
+        super::pump(
+            core,
+            &mut super::PacketLines(&mut b.clone()),
+            &mut b.clock(),
+        )
+        .unwrap();
+        fs::remove_dir_all(&d).unwrap();
+        b.frames()
+    };
+    let (with, without) = (run(Some(GOOD)), run(None));
+    assert_eq!(with, without);
+    assert!(with.iter().all(|f| !f.entry.starts_with("cr_")));
+    // a core that held a secret leaves none for the next core of the same thread
+    let d = dir("core-later");
+    let b = locked_radio();
+    let first = super::step::read_packets::<TpGate>(&options(&d, false), &locked_identity())
+        .with_secret(SecretValue::new(GOOD));
+    super::pump(
+        first,
+        &mut super::PacketLines(&mut b.clone()),
+        &mut b.clock(),
+    )
+    .unwrap();
+    let later = super::step::read_packets::<TpGate>(&options(&d, false), &locked_identity());
+    assert_eq!(ended_at_start(later), "secret-missing");
+    // other entries drop a secret unused
+    let identify = super::step::identify_packets::<TpGate>().with_secret(SecretValue::new(GOOD));
+    assert!(format!("{identify:?}").contains("<none>"));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn between_its_steps_a_step_core_leaves_no_secret_on_the_thread() {
+    use super::step::Output;
+    let d = dir("core-between");
+    let b = locked_radio();
+    let mut link = RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE),
+        now: 0,
+        pending: Default::default(),
+        event: None,
+        sent: Vec::new(),
+    };
+    let mut core = super::step::read_packets::<TpGate>(&options(&d, false), &locked_identity())
+        .with_secret(SecretValue::new(GOOD));
+    let mut output = core.start();
+    let mut steps = 0;
+    let end = loop {
+        assert!(unlock::session_unlock(
+            &Driver::<TpGate>::fns(),
+            &locked_identity(),
+            GatePath::Read
+        )
+        .unwrap()
+        .is_none());
+        match output {
+            Output::Step(super::step::Step::Folder(_)) => {
+                output = core.step(super::step::Event::Folder { usable: true })
+            }
+            Output::Step(super::step::Step::Store { .. }) => {
+                output = core.step(super::step::Event::Stored)
+            }
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => break result,
+        }
+        steps += 1;
+    };
+    end.unwrap();
+    assert!(steps > 3);
+    assert_eq!(link.radio.unlock_frames(), 1);
+    assert_eq!(link.radio.relocks(), 1);
+    drop(b);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_debug_output_of_a_step_core_shows_no_secret_byte_or_length() {
+    let d = dir("core-debug");
+    for secret in ["zq", "zqx9"] {
+        let core = read_cores(&d, &locked_identity(), Some(secret)).remove(0);
+        let text = format!("{core:?}");
+        assert!(text.contains("<held>"), "{text}");
+        assert!(!text.contains(secret), "{text}");
+        assert!(!text.chars().any(|c| c.is_ascii_digit()), "{text}");
+    }
+    let core = read_cores(&d, &locked_identity(), None).remove(0);
+    assert!(format!("{core:?}").contains("<none>"));
+    // once the run ended the secret is gone
+    let mut core = write_cores(&d, false, &image(LOCKED_FIRMWARE, "Away"), Some("q")).remove(0);
+    let _ = core.start();
+    assert!(format!("{core:?}").contains("<none>"));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// One session of a machine that sends `frame`, on `path`, in a session core holding the good secret: the core's own
+/// per-run secret path, with no run of the driver in force.
+fn core_session(
+    frame: Vec<u8>,
+    path: GatePath,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    use super::flow::FlowExt;
+    use super::step::{Core, Output};
+    let mut link = RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE),
+        now: 0,
+        pending: Default::default(),
+        event: None,
+        sent: Vec::new(),
+    };
+    let pack = Driver::<TpGate>::fns();
+    let digest = (path == GatePath::Write).then(|| "0".repeat(64));
+    let machine = Retrying {
+        frame,
+        fed: 1,
+        repeat: false,
+    };
+    let flow = super::flow::open(None).then(move |()| {
+        super::flow::session_on(
+            pack,
+            "write",
+            digest,
+            locked_identity(),
+            super::exchange::Held::Owned(Box::new(machine)),
+            super::served::Serving::Off,
+        )
+    });
+    let mut core = Core::admitting(flow, unlock::Admission::read(&pack, &locked_identity()))
+        .with_secret(SecretValue::new(GOOD));
+    let mut output = core.start();
+    let end = loop {
+        match output {
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => break result,
+        }
+    };
+    (end, link)
+}
+
+#[test]
+fn through_the_step_core_with_a_secret_the_set_secret_frame_is_refused_on_both_paths() {
+    use rigpack_pack_toypacket::proto::{
+        setsecret_request, RELOCK_SYNC, SETSECRET_SYNC, UNLOCK_SYNC,
+    };
+    for path in [GatePath::Read, GatePath::Write] {
+        let (end, link) = core_session(setsecret_request("ok", "zz"), path);
+        assert!(end.is_err(), "{path:?}: {end:?}");
+        assert_eq!(end.as_ref().unwrap_err().code(), "gate-refused", "{path:?}");
+        // the session unlocked behind the marked gate, and the set-secret frame never left the core
+        assert_eq!(sent_with(&link, UNLOCK_SYNC), 1, "{path:?}");
+        assert_eq!(sent_with(&link, SETSECRET_SYNC), 0, "{path:?}");
+        assert!(sent_with(&link, RELOCK_SYNC) <= 1, "{path:?}");
+        let text = format!("{end:?}");
+        assert!(!text.contains(GOOD) && !text.contains("6f6b"), "{text}");
+    }
+    // the same session's ordinary frame goes out behind the unlock
+    let (end, link) = core_session(ident_frame(), GatePath::Read);
+    assert_eq!(end.unwrap().outcome, Ok(rigpack_proto::Outcome::Completed));
+    assert_eq!(sent_with(&link, UNLOCK_SYNC), 1);
+    assert_eq!(sent_with(&link, RELOCK_SYNC), 1);
+}
+
+/// Drive `core` past its first step, then start it again: the second start does not answer the pending step and ends
+/// the run with `io`; after that the core stays ended. Returns the first output's kind and the two end codes.
+fn restarted<T: std::fmt::Debug>(mut core: super::step::Core<'_, T>) -> (bool, String, String) {
+    use super::step::Output;
+    let code = |o: Output<T>| match o {
+        Output::End(Err(e)) => {
+            let text = format!("{e} {e:?}");
+            assert!(!text.contains(GOOD) && !text.contains("6f6b"), "{text}");
+            e.code().to_string()
+        }
+        other => panic!("not an error end: {other:?}"),
+    };
+    let stepped = matches!(core.start(), Output::Step(_));
+    let unanswered = code(core.start());
+    let ended = code(core.start());
+    assert!(format!("{core:?}").contains("<none>"));
+    (stepped, unanswered, ended)
+}
+
+#[test]
+fn a_step_core_with_or_without_a_secret_ends_with_io_on_an_event_that_answers_nothing() {
+    let d = dir("core-unanswered");
+    let locked = image(LOCKED_FIRMWARE, "Away");
+    let plain = image("1.01", "Home");
+    let plain_identity = TpGate::identity(&plain).unwrap();
+    let expected = (true, "io".to_string(), "io".to_string());
+    // a held secret and none, for the read and the write result
+    let read_held = read_cores(&d, &locked_identity(), Some(GOOD)).remove(2);
+    let read_none = read_cores(&d, &plain_identity, None).remove(2);
+    let write_held = write_cores(&d, true, &locked, Some(GOOD)).remove(2);
+    let write_none = write_cores(&d, true, &plain, None).remove(2);
+    assert_eq!(restarted(read_held), expected);
+    assert_eq!(restarted(read_none), expected);
+    assert_eq!(restarted(write_held), expected);
+    assert_eq!(restarted(write_none), expected);
+    // a refused secret ends the core at its start, and it stays ended
+    let mut refused = write_cores(&d, true, &locked, Some("q")).remove(2);
+    assert!(
+        matches!(refused.start(), super::step::Output::End(Err(e)) if e.code() == "secret-invalid")
+    );
+    assert!(matches!(refused.start(), super::step::Output::End(Err(e)) if e.code() == "io"));
+    // the same write core with the secret runs to its end through the pump
+    let b = locked_radio();
+    let r = super::pump(
+        write_cores(&d, false, &locked, Some(GOOD)).remove(2),
+        &mut super::PacketLines(&mut b.clone()),
+        &mut b.clock(),
+    );
+    assert!(matches!(r, Ok(Report::DryRun(_))), "{r:?}");
+    fs::remove_dir_all(&d).unwrap();
 }

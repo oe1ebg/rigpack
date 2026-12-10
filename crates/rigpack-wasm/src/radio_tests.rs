@@ -920,3 +920,68 @@ fn no_wasm_export_accepts_event_definitions() {
         assert!(!text.contains("EventDef") && !text.contains("event_defs"));
     }
 }
+
+/// The locked toy image (made-up firmware LK-1.0): its unlock slot takes two to four ASCII characters.
+fn locked_image() -> Vec<u8> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    std::fs::read(root.join("toypacket/unlock/radio_locked.tpimg")).unwrap()
+}
+
+/// The end of a dry run of the locked image with `secret` (ADR 0040 WP-A4): the first output of the session.
+fn locked_dry_run(cell: &OnceLock<Registry>, secret: Option<&str>) -> Out {
+    let s = RadioSession::write_in(cell, TpGate::ID, locked_image(), false, None, false).unwrap();
+    let mut s = match secret {
+        Some(text) => s.with_secret(text),
+        None => s,
+    };
+    s.start()
+}
+
+#[test]
+fn a_dry_run_of_the_locked_image_needs_the_run_secret_and_checks_it() {
+    let cell = registered();
+    let missing = locked_dry_run(&cell, None);
+    assert_eq!(missing.value["ok"], false, "{}", missing.value);
+    assert_eq!(missing.value["error"]["code"], "secret-missing");
+    assert!(missing.bytes.is_none());
+    for wrong in ["q", "q7z9x"] {
+        let end = locked_dry_run(&cell, Some(wrong));
+        assert_eq!(
+            end.value["error"]["code"], "secret-invalid",
+            "{}",
+            end.value
+        );
+        assert!(!end.value.to_string().contains(wrong));
+    }
+    let ok = locked_dry_run(&cell, Some("q7z9"));
+    assert_eq!(ok.value["ok"], true, "{}", ok.value);
+    assert_eq!(ok.value["result"]["kind"], "dry-run");
+    let text = ok.value.to_string();
+    assert!(!text.contains("q7z9") && !text.to_lowercase().contains("71377a39"));
+    // a later session has none unless one is given again
+    let again = locked_dry_run(&cell, None);
+    assert_eq!(again.value["error"]["code"], "secret-missing");
+}
+
+#[test]
+fn a_secret_for_an_image_that_needs_none_is_dropped() {
+    let cell = registered();
+    let s = RadioSession::write_in(&cell, TpGate::ID, image_of(TpGate::ID), false, None, false)
+        .unwrap();
+    let end = s.with_secret("q7z9").start();
+    assert_eq!(end.value["ok"], true, "{}", end.value);
+    assert_eq!(end.value["result"]["kind"], "dry-run");
+}
+
+#[test]
+fn an_identify_takes_no_secret_and_a_read_session_holds_it_without_showing_it() {
+    let cell = registered();
+    let mut s = RadioSession::identify_in(&cell, TpGate::ID)
+        .unwrap()
+        .with_secret("q7z9");
+    assert!(!format!("{:?}", s.start().value).contains("q7z9"));
+    let mut s = RadioSession::read_in(&cell, TpGate::ID, "TP1A", Some("bk"))
+        .unwrap()
+        .with_secret("q7z9");
+    assert!(!s.start().value.to_string().contains("q7z9"));
+}

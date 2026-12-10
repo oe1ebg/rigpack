@@ -457,6 +457,8 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     let bytes = read_file(file).map_err(|e| format!("{e}. {NOTHING}"))?;
     let sha256 = sha256_hex(&bytes);
     let radio = resolve_radio(c, &bytes, opt_s(a, "radio"))?;
+    // the MCP server takes no secret: an image whose identity needs an unlock is refused before any port opens
+    refuse_unlock(c, &radio, &bytes, true)?;
     // a write never picks a port: a serial radio needs the port named, in the plan as in the write
     if is_serial(c, &radio) && port.is_none() {
         return Err(format!(
@@ -500,6 +502,21 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         m.insert("file_sha256".into(), sha256.into());
     }
     Ok(v)
+}
+
+/// The refusal of a write or restore of `image` whose identity has a required unlock slot, as a tool error that says
+/// that nothing was opened or sent (ADR 0040 WP-A4).
+fn refuse_unlock(c: &Ctx, radio: &str, image: &[u8], write: bool) -> Result<(), String> {
+    let identity = c
+        .product
+        .radios
+        .iter()
+        .find(|r| r.id() == radio)
+        .and_then(|r| r.image_identity(image));
+    match crate::mcp::unlock_refusal(c, radio, identity, write) {
+        Some(m) => Err(m),
+        None => Ok(()),
+    }
 }
 
 /// Whether the product's radio `id` is on a serial line.
@@ -567,6 +584,8 @@ fn radio_restore_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         .find_map(|r| r.backup_image(&bytes))
         .unwrap_or_else(|| bytes.clone());
     let radio = resolve_radio(c, &image, opt_s(a, "radio"))?;
+    // the MCP server takes no secret: an image whose identity needs an unlock is refused before any port opens
+    refuse_unlock(c, &radio, &image, true)?;
     // a restore never picks a port: a serial radio needs the port named, a packet radio needs none
     if is_serial(c, &radio) && port.is_none() {
         return Err(format!(
@@ -654,6 +673,13 @@ fn radio_restore(c: &mut Ctx, a: &Args) -> Result<Value, String> {
             "{file} has changed since the plan (its sha256 is not the planned one); the plan token is void, plan again. {NOTHING}"
         ));
     }
+    let image = c
+        .product
+        .radios
+        .iter()
+        .find_map(|r| r.backup_image(&bytes))
+        .unwrap_or_else(|| bytes.clone());
+    refuse_unlock(c, &radio, &image, true).map_err(|e| format!("{e} The plan token is void."))?;
     let (_scratch, copy) = private_copy(&bytes)?;
     let ran = c.cli(&restore_argv(
         port.as_deref(),
@@ -734,6 +760,9 @@ fn radio_write(c: &mut Ctx, a: &Args) -> Result<Value, String> {
                     "{file} has changed since the plan (its sha256 is not the planned one); the plan token is void, plan again. {NOTHING}"
                 ));
             }
+            // (4b) a plan token of an image that needs an unlock cannot exist (the plan refuses it); refuse it here too
+            refuse_unlock(c, &radio, &bytes, true)
+                .map_err(|e| format!("{e} The plan token is void."))?;
             // (5) the live write, on a copy of the bytes just hashed
             let (_scratch, copy) = private_copy(&bytes)?;
             let ran = c.cli(&write_argv(

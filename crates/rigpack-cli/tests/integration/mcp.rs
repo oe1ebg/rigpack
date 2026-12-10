@@ -2180,3 +2180,75 @@ fn identify_read_and_write_return_the_events_over_the_fake_gatt_peer() {
         );
     }
 }
+
+/// The locked toy image of the unlock folder (ADR 0040 WP-A4).
+fn locked_image() -> String {
+    s(&conformance("toypacket/unlock/radio_locked.tpimg"))
+}
+
+#[test]
+fn the_mcp_server_refuses_a_plan_whose_image_needs_a_secret_before_anything_opens() {
+    let backup = Dir::new("mcp-locked");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let image = locked_image();
+    let rig = Rig::none();
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        for tool in ["radio_write_plan", "radio_restore_plan"] {
+            let text = c.err(tool, json!({"file": image}));
+            assert!(text.contains("takes no secret in 1.0"), "{tool}: {text}");
+            assert!(
+                text.contains("toypacket") && text.contains("TP1A"),
+                "{text}"
+            );
+            assert!(
+                text.contains("tp_secret") || text.contains("slot"),
+                "{text}"
+            );
+            assert!(!text.contains("plan_token"), "{text}");
+        }
+        assert_eq!(c.opened(), 0);
+        // an extra `secret` argument is invalid input, not a way to give one
+        for (tool, args) in [
+            ("radio_write_plan", json!({"file": image, "secret": "q7z9"})),
+            (
+                "radio_read",
+                json!({"radio": "toypacket", "model": "TP1A", "output": "x.bin", "secret": "q7z9"}),
+            ),
+        ] {
+            let text = c.err(tool, args);
+            assert!(!text.contains("q7z9"), "{tool}: {text}");
+        }
+        assert_eq!(c.opened(), 0);
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    // no backup, no plan file
+    assert_eq!(std::fs::read_dir(backup.0.join("bk")).unwrap().count(), 0);
+}
+
+#[test]
+fn no_mcp_tool_has_a_secret_argument_but_the_write_plan_flag() {
+    let backup = Dir::new("mcp-no-secret-arg");
+    std::fs::create_dir(backup.0.join("bk")).unwrap();
+    let b = backup.path("bk");
+    let rig = Rig::none();
+    let e = session(&rig, &["--allow-write", "--backup-dir", &b], move |c| {
+        let tools = c.request("tools/list", json!({}));
+        for t in tools["result"]["tools"].as_array().unwrap() {
+            let name = t["name"].as_str().unwrap();
+            if let Some(props) = t["inputSchema"]["properties"].as_object() {
+                for key in props.keys().filter(|k| k.contains("secret")) {
+                    // the file tools name a secrets document (a path), which is not a run's secret
+                    let known = matches!(
+                        (name, key.as_str()),
+                        ("radio_write_plan", "allow_secret_change")
+                            | ("file_export", "secrets")
+                            | ("file_import", "secrets" | "secrets_from")
+                    );
+                    assert!(known, "{name} has the property {key}");
+                }
+            }
+        }
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}

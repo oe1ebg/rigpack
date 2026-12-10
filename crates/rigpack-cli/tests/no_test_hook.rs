@@ -99,7 +99,8 @@ fn the_source_has_no_environment_session_loop_frame_or_fake() {
     assert!(all.len() >= 10, "{} files", all.len());
     for (file, text) in &all {
         // the one file that locates the user's folder may read the environment (ADR 0022); see the next test
-        let words: &[&str] = if file.ends_with("backup_dir.rs") {
+        // so may secret.rs, for the one read named by --secret-env; see the test after the next
+        let words: &[&str] = if file.ends_with("backup_dir.rs") || file.ends_with("secret.rs") {
             &["run_session(", "GatedFrame", "FakeOpener"]
         } else {
             &["env::var", "run_session(", "GatedFrame", "FakeOpener"]
@@ -129,6 +130,18 @@ fn only_backup_dir_reads_the_environment_and_only_the_three_standard_variables()
     names.dedup();
     assert_eq!(names, ["APPDATA", "HOME", "XDG_DATA_HOME"]);
     assert!(text.contains("matches!(name, \"HOME\" | \"XDG_DATA_HOME\" | \"APPDATA\")"));
+}
+
+#[test]
+fn secret_rs_has_one_environment_read_and_its_name_comes_only_from_the_option() {
+    let text = src("secret.rs");
+    assert_eq!(text.matches("env::var").count(), 1, "one env::var read");
+    assert_eq!(text.matches("std::env::var(name)").count(), 1);
+    // no literal name: the read sits in a closure whose argument is the name given by --secret-env
+    assert!(!text.contains("var(\""), "a literal variable name");
+    // the reader is called once, with the name taken from the --secret-env option
+    assert_eq!(text.matches("(io.secrets.env)(name)").count(), 1);
+    assert!(text.contains("else if let Some(name) = env {"));
 }
 
 #[test]

@@ -1442,6 +1442,27 @@ fn radio_identify(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     Ok(json!({ "identity": identity, "details": details, "events": out["events"] }))
 }
 
+/// The refusal of a run whose known identity has a required unlock slot (ADR 0040 WP-A4, SPEC G3): the MCP server takes
+/// no secret in 1.0, so it cannot run the unlock. `identity` is what the run knows before it opens (the given radio and
+/// model of a read, the image's identity of a write or restore); `write` is true for a write or restore run (both
+/// paths). It names the radio, the model and the slot, never a value. `None` when no required slot applies.
+pub(crate) fn unlock_refusal(
+    c: &Ctx,
+    radio: &str,
+    identity: Option<rigpack_proto::Identity>,
+    write: bool,
+) -> Option<String> {
+    let entry = c.product.radios.iter().find(|r| r.id() == radio)?;
+    let identity = identity?;
+    let (slot, required) = entry.unlock_slot(&identity, write)?;
+    required.then(|| {
+        format!(
+            "the MCP server takes no secret in 1.0, and the radio {radio} model {} needs the unlock slot {slot:?} for this run; run it with the CLI (--secret-prompt, --secret-stdin or --secret-env), Python or JavaScript instead. Nothing was opened or sent.",
+            identity.model
+        )
+    })
+}
+
 /// The `mode` argument of a read call, or the tool error of an unknown one (no port is opened then).
 fn read_mode_arg(a: &Args) -> Result<Option<ReadMode>, String> {
     match opt_s(a, "mode") {
@@ -1457,6 +1478,17 @@ fn read_mode_arg(a: &Args) -> Result<Option<ReadMode>, String> {
 
 fn radio_read(c: &mut Ctx, a: &Args) -> Result<Value, String> {
     read_mode_arg(a)?;
+    // a read whose radio and model need an unlock secret is refused before any port opens or any file is made
+    let (radio, model) = (req_s(a, "radio")?, req_s(a, "model")?);
+    let known = c
+        .product
+        .radios
+        .iter()
+        .find(|r| r.id() == radio)
+        .and_then(|r| r.expected(model));
+    if let Some(m) = unlock_refusal(c, radio, known, false) {
+        return Err(m);
+    }
     let output = req_s(a, "output")?;
     new_output(output, flag(a, "force"))?;
     finish(&c.cli(&read_argv(a, output)?), &[OK])

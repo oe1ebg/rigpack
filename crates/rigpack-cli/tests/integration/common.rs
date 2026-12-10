@@ -286,6 +286,7 @@ impl Rig {
             data_base: Box::new(move || data_base.borrow().clone()),
             sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
             interrupt: None,
+            secrets: rigpack_cli::SecretIo::none(),
         }
     }
 
@@ -303,6 +304,21 @@ impl Rig {
                 asks >= at
             }));
         }
+        let code = rigpack_cli::run_with(&PRODUCT, &full, &mut io, &mut out, &mut err);
+        Out {
+            code,
+            out: String::from_utf8(out).unwrap(),
+            err: String::from_utf8(err).unwrap(),
+        }
+    }
+
+    /// [`Rig::run`] with the given secret sources (ADR 0040 WP-A4): the run reads them only when it names one.
+    pub fn run_secrets(&self, args: &[&str], secrets: rigpack_cli::SecretIo) -> Out {
+        let mut full = vec!["toykit".to_owned()];
+        full.extend(args.iter().map(|s| (*s).to_owned()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut io = self.io();
+        io.secrets = secrets;
         let code = rigpack_cli::run_with(&PRODUCT, &full, &mut io, &mut out, &mut err);
         Out {
             code,

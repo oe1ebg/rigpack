@@ -400,6 +400,7 @@ fn dead_io(ports: Result<Vec<Value>, String>) -> crate::RadioIo {
         }),
         sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
         interrupt: None,
+        secrets: crate::SecretIo::none(),
     }
 }
 
@@ -1061,6 +1062,11 @@ fn nothing_is_loaded_at_run_time() {
         // the one file that locates the user's folder reads three standard variables (ADR 0022); tests/no_test_hook.rs
         // pins its exact variable set
         if p.ends_with("backup_dir.rs") {
+            continue;
+        }
+        // the secret source reads the one variable that a run names with `--secret-env NAME` (ADR 0040 WP-A4): the name
+        // comes from the caller's option in that run, never from a default; the integration tier pins this
+        if p.ends_with("secret.rs") {
             continue;
         }
         let text = std::fs::read_to_string(&p).unwrap();

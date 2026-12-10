@@ -45,6 +45,7 @@ mod radio_read;
 mod radio_restore;
 mod radio_write;
 mod schema_cmd;
+mod secret;
 mod seed;
 mod util;
 mod verify;
@@ -58,6 +59,7 @@ pub use args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values, REST};
 pub use link_api::{classify_ports, link_settings};
 pub use mcp::McpTier;
 pub use radio::{PacketMaker, RadioEntry, RadioIo, StreamMaker};
+pub use secret::{EnvError, SecretIo};
 
 /// Success.
 pub const OK: u8 = 0;
@@ -250,5 +252,7 @@ pub fn main(product: &Product) -> ExitCode {
 
 #[cfg(test)]
 mod edit_tests;
+#[cfg(test)]
+mod secret_tests;
 #[cfg(test)]
 mod tests;

@@ -32,7 +32,7 @@ use rigpack_io::{
 };
 use rigpack_proto::{
     classify_ports, DriverPack, FlowControl, GatePath, Identity, LinkPack, Protocol, ReadMode,
-    TransportSettings, UsbSettings,
+    SecretValue, TransportSettings, UsbSettings,
 };
 use serde_json::Value;
 
@@ -45,6 +45,7 @@ type Result<T> = std::result::Result<T, u8>;
 
 type ReadFn = fn(
     DriverOptions,
+    Option<SecretValue>,
     &Identity,
     ReadMode,
     &mut dyn Opener,
@@ -54,6 +55,7 @@ type ReadFn = fn(
 ) -> std::result::Result<ReadImage, DriverError>;
 type ReadPacketsFn = fn(
     DriverOptions,
+    Option<SecretValue>,
     &Identity,
     ReadMode,
     &mut dyn PacketOpener,
@@ -131,6 +133,7 @@ type IdentifyPacketsFn = fn(
 ) -> std::result::Result<Identity, DriverError>;
 type WriteFn = fn(
     DriverOptions,
+    Option<SecretValue>,
     bool,
     Vec<u8>,
     &mut dyn Opener,
@@ -140,6 +143,7 @@ type WriteFn = fn(
 ) -> std::result::Result<Report, DriverError>;
 type WritePacketsFn = fn(
     DriverOptions,
+    Option<SecretValue>,
     bool,
     Vec<u8>,
     &mut dyn PacketOpener,
@@ -173,8 +177,18 @@ type DescribeFn = fn(&[u8]) -> std::result::Result<(Value, Value), String>;
 /// The offline import of a foreign capture for an identity (`rigpack_io::capture_import`): no link, no gate.
 type ImportFn = fn(&str, &Identity) -> std::result::Result<ImportReport, IoError>;
 
+/// The driver with `secret` as the secret of its next run, when there is one.
+fn with_secret<P: DriverPack + 'static>(d: Driver<P>, secret: Option<SecretValue>) -> Driver<P> {
+    match secret {
+        Some(s) => d.with_secret(s),
+        None => d,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn read_of<P: DriverPack + 'static>(
     o: DriverOptions,
+    secret: Option<SecretValue>,
     i: &Identity,
     m: ReadMode,
     op: &mut dyn Opener,
@@ -182,7 +196,7 @@ fn read_of<P: DriverPack + 'static>(
     int: Option<&mut dyn Interrupt>,
     events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<ReadImage, DriverError> {
-    let d = Driver::<P>::new(o);
+    let d = with_secret(Driver::<P>::new(o), secret);
     let result = match int {
         Some(h) => d.read_with_interruptible(i, m, op, c, h),
         None => d.read_with(i, m, op, c),
@@ -191,8 +205,10 @@ fn read_of<P: DriverPack + 'static>(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_packets_of<P: DriverPack + 'static>(
     o: DriverOptions,
+    secret: Option<SecretValue>,
     i: &Identity,
     m: ReadMode,
     op: &mut dyn PacketOpener,
@@ -200,7 +216,7 @@ fn read_packets_of<P: DriverPack + 'static>(
     int: Option<&mut dyn Interrupt>,
     events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<ReadImage, DriverError> {
-    let d = Driver::<P>::new(o);
+    let d = with_secret(Driver::<P>::new(o), secret);
     let result = match int {
         Some(h) => d.read_packets_with_interruptible(i, m, op, c, h),
         None => d.read_packets_with(i, m, op, c),
@@ -313,8 +329,10 @@ fn identify_packets_of<P: DriverPack + 'static>(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_of<P: DriverPack + 'static>(
     o: DriverOptions,
+    secret: Option<SecretValue>,
     variant_confirmed: bool,
     image: Vec<u8>,
     op: &mut dyn Opener,
@@ -322,7 +340,7 @@ fn write_of<P: DriverPack + 'static>(
     int: Option<&mut dyn Interrupt>,
     events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<Report, DriverError> {
-    let d = Driver::<P>::new(o).confirm_variant(variant_confirmed);
+    let d = with_secret(Driver::<P>::new(o), secret).confirm_variant(variant_confirmed);
     let result = match int {
         Some(h) => d.write_interruptible(image, op, c, h),
         None => d.write(image, op, c),
@@ -376,8 +394,10 @@ fn restore_packets_of<P: DriverPack + 'static>(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_packets_of<P: DriverPack + 'static>(
     o: DriverOptions,
+    secret: Option<SecretValue>,
     variant_confirmed: bool,
     image: Vec<u8>,
     op: &mut dyn PacketOpener,
@@ -385,7 +405,7 @@ fn write_packets_of<P: DriverPack + 'static>(
     int: Option<&mut dyn Interrupt>,
     events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<Report, DriverError> {
-    let d = Driver::<P>::new(o).confirm_variant(variant_confirmed);
+    let d = with_secret(Driver::<P>::new(o), secret).confirm_variant(variant_confirmed);
     let result = match int {
         Some(h) => d.write_packets_interruptible(image, op, c, h),
         None => d.write_packets(image, op, c),
@@ -527,6 +547,26 @@ impl RadioEntry {
         (self.hosts)(identity, snapshot)
     }
 
+    /// The unlock slot that applies to `identity` on a path of a read run (`write` false) or of a write run (both
+    /// paths), as `(key, required)`; `None` when no unlock entry applies. The same rule as the driver's own check.
+    pub(crate) fn unlock_slot(&self, identity: &Identity, write: bool) -> Option<(String, bool)> {
+        let v: Value = serde_json::from_str(self.protocol).ok()?;
+        let p = Protocol::from_value(&v).ok()?;
+        let paths: &[rigpack_proto::UnlockPath] = if write {
+            &[
+                rigpack_proto::UnlockPath::Read,
+                rigpack_proto::UnlockPath::Write,
+            ]
+        } else {
+            &[rigpack_proto::UnlockPath::Read]
+        };
+        paths.iter().find_map(|path| {
+            p.unlock()
+                .for_identity(identity, *path)
+                .map(|e| (e.secret.key.clone(), e.secret.required))
+        })
+    }
+
     /// The embedded image of a backup file of the pack's container format, when the file has one (the hook of F25).
     pub(crate) fn backup_image(&self, file: &[u8]) -> Option<Vec<u8>> {
         (self.backup_state)(file).map(|(image, _)| image)
@@ -666,6 +706,9 @@ pub struct RadioIo {
     /// The caller's interrupt handle for `read` and `write` (ADR 0033 WP14). `None` is never interrupted: the CLI
     /// binary and the MCP server leave it unset. It is asked at progress points only, through the session core.
     pub interrupt: Option<Box<dyn Interrupt>>,
+    /// Where a run takes the per-run secret from when the caller names a source (ADR 0040 WP-A4). Nothing is read from
+    /// it unless a run names a source; no default variable exists.
+    pub secrets: crate::secret::SecretIo,
 }
 
 /// The sources of a live write: the snapshot for the caller's host name and adapter address (values only).
@@ -701,6 +744,7 @@ impl RadioIo {
             data_base: Box::new(crate::backup_dir::system_data_base),
             sources: Box::new(rigpack_io::sources::system),
             interrupt: None,
+            secrets: crate::secret::SecretIo::system(),
         }
     }
 }
@@ -1198,6 +1242,7 @@ impl Opened {
         &mut self,
         entry: &RadioEntry,
         options: DriverOptions,
+        secret: Option<SecretValue>,
         expected: &Identity,
         mode: ReadMode,
         clock: &mut dyn Clock,
@@ -1205,12 +1250,12 @@ impl Opened {
         events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<ReadImage, DriverError> {
         match self {
-            Opened::Stream(o) => {
-                (entry.read)(options, expected, mode, &mut **o, clock, interrupt, events)
-            }
-            Opened::Packet(o) => {
-                (entry.read_packets)(options, expected, mode, &mut **o, clock, interrupt, events)
-            }
+            Opened::Stream(o) => (entry.read)(
+                options, secret, expected, mode, &mut **o, clock, interrupt, events,
+            ),
+            Opened::Packet(o) => (entry.read_packets)(
+                options, secret, expected, mode, &mut **o, clock, interrupt, events,
+            ),
         }
     }
 
@@ -1324,6 +1369,7 @@ impl Opened {
         &mut self,
         entry: &RadioEntry,
         options: DriverOptions,
+        secret: Option<SecretValue>,
         variant_confirmed: bool,
         image: Vec<u8>,
         clock: &mut dyn Clock,
@@ -1333,6 +1379,7 @@ impl Opened {
         match self {
             Opened::Stream(o) => (entry.write)(
                 options,
+                secret,
                 variant_confirmed,
                 image,
                 &mut **o,
@@ -1342,6 +1389,7 @@ impl Opened {
             ),
             Opened::Packet(o) => (entry.write_packets)(
                 options,
+                secret,
                 variant_confirmed,
                 image,
                 &mut **o,
@@ -1521,6 +1569,9 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
         );
         return Err(NOT_IMPLEMENTED);
     };
+    // the run's secret from the one source the caller named, before anything is opened or written
+    let hint = entry.unlock_slot(&expected, false).map(|(k, _)| k);
+    let secret = crate::secret::take(call, io, hint.as_deref())?;
     let out_path = v.one("out").unwrap_or_default();
     overwrite_ok(call, out_path, v.flag("force"), "--force")?;
     if let Some(c) = v.one("capture") {
@@ -1555,6 +1606,7 @@ fn read_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]
     let result = opened.read(
         entry,
         options,
+        secret,
         &expected,
         mode,
         &mut *io.clock,

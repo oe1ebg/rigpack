@@ -19,4 +19,5 @@ mod mcp;
 mod radio;
 mod read;
 mod schema;
+mod secret;
 pub(crate) mod shells;

@@ -207,6 +207,7 @@ impl Counted {
             }),
             sources: Box::new(|h, a| rigpack_io::sources::fixed().with_host(h, a)),
             interrupt: None,
+            secrets: crate::SecretIo::none(),
         };
         (c, io)
     }
