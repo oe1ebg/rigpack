@@ -66,6 +66,7 @@ type DiagnosticFn = fn(
     u32,
     &mut dyn Opener,
     &mut dyn Clock,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<DiagnosticBlob, DriverError>;
 type DiagnosticPacketsFn = fn(
     DriverOptions,
@@ -73,6 +74,7 @@ type DiagnosticPacketsFn = fn(
     u32,
     &mut dyn PacketOpener,
     &mut dyn Clock,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<DiagnosticBlob, DriverError>;
 type RecordFn = fn(
     &Identity,
@@ -80,6 +82,7 @@ type RecordFn = fn(
     u32,
     &mut dyn Opener,
     &mut dyn Clock,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<RecordBytes, DriverError>;
 type RecordPacketsFn = fn(
     &Identity,
@@ -87,6 +90,7 @@ type RecordPacketsFn = fn(
     u32,
     &mut dyn PacketOpener,
     &mut dyn Clock,
+    &mut Vec<RadioEvent>,
 ) -> std::result::Result<RecordBytes, DriverError>;
 type FilesFn = fn(
     &Identity,
@@ -210,8 +214,12 @@ fn read_diagnostic_of<P: DriverPack + 'static>(
     region: u32,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<DiagnosticBlob, DriverError> {
-    Driver::<P>::new(o).read_diagnostic(i, region, op, c)
+    let d = Driver::<P>::new(o);
+    let result = d.read_diagnostic(i, region, op, c);
+    *events = d.take_events();
+    result
 }
 
 fn read_diagnostic_packets_of<P: DriverPack + 'static>(
@@ -220,8 +228,12 @@ fn read_diagnostic_packets_of<P: DriverPack + 'static>(
     region: u32,
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<DiagnosticBlob, DriverError> {
-    Driver::<P>::new(o).read_diagnostic_packets(i, region, op, c)
+    let d = Driver::<P>::new(o);
+    let result = d.read_diagnostic_packets(i, region, op, c);
+    *events = d.take_events();
+    result
 }
 
 fn read_record_of<P: DriverPack + 'static>(
@@ -230,8 +242,12 @@ fn read_record_of<P: DriverPack + 'static>(
     sub: u32,
     op: &mut dyn Opener,
     c: &mut dyn Clock,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<RecordBytes, DriverError> {
-    Driver::<P>::new(DriverOptions::default()).read_record(i, id, sub, op, c)
+    let d = Driver::<P>::new(DriverOptions::default());
+    let result = d.read_record(i, id, sub, op, c);
+    *events = d.take_events();
+    result
 }
 
 fn read_record_packets_of<P: DriverPack + 'static>(
@@ -240,8 +256,12 @@ fn read_record_packets_of<P: DriverPack + 'static>(
     sub: u32,
     op: &mut dyn PacketOpener,
     c: &mut dyn Clock,
+    events: &mut Vec<RadioEvent>,
 ) -> std::result::Result<RecordBytes, DriverError> {
-    Driver::<P>::new(DriverOptions::default()).read_record_packets(i, id, sub, op, c)
+    let d = Driver::<P>::new(DriverOptions::default());
+    let result = d.read_record_packets(i, id, sub, op, c);
+    *events = d.take_events();
+    result
 }
 
 fn files_of<P: DriverPack + 'static>(
@@ -725,6 +745,16 @@ pub(crate) fn run_failed(call: &mut Call, e: &DriverError, events: &[RadioEvent]
     exit_of(e)
 }
 
+/// The subscription warnings of a side read that succeeded, one text line each on stderr. The result JSON of a
+/// diagnostic or record read has no member for them (schema 0.1.22), so stdout stays as the schema says.
+pub(crate) fn warn_lines(call: &mut Call, events: &[RadioEvent]) {
+    for l in event_lines(events) {
+        if l.starts_with("warning: ") {
+            line(call.err, &l);
+        }
+    }
+}
+
 /// The ports of the system, classified under the port rules of the kit's packs (`only` limits them to one pack):
 /// the entries of `rigpack_proto::classify_ports`, which carry no USB id.
 pub(crate) fn classified(
@@ -1178,13 +1208,14 @@ impl Opened {
         identity: &Identity,
         region: u32,
         clock: &mut dyn Clock,
+        events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<DiagnosticBlob, DriverError> {
         match self {
             Opened::Stream(o) => {
-                (entry.read_diagnostic)(options, identity, region, &mut **o, clock)
+                (entry.read_diagnostic)(options, identity, region, &mut **o, clock, events)
             }
             Opened::Packet(o) => {
-                (entry.read_diagnostic_packets)(options, identity, region, &mut **o, clock)
+                (entry.read_diagnostic_packets)(options, identity, region, &mut **o, clock, events)
             }
         }
     }
@@ -1197,10 +1228,13 @@ impl Opened {
         id: u32,
         sub: u32,
         clock: &mut dyn Clock,
+        events: &mut Vec<RadioEvent>,
     ) -> std::result::Result<RecordBytes, DriverError> {
         match self {
-            Opened::Stream(o) => (entry.read_record)(identity, id, sub, &mut **o, clock),
-            Opened::Packet(o) => (entry.read_record_packets)(identity, id, sub, &mut **o, clock),
+            Opened::Stream(o) => (entry.read_record)(identity, id, sub, &mut **o, clock, events),
+            Opened::Packet(o) => {
+                (entry.read_record_packets)(identity, id, sub, &mut **o, clock, events)
+            }
         }
     }
 

@@ -6,7 +6,7 @@
 //! The `request_framing` member of an allow entry (schema 0.3.22, capability P38, ADR 0033 approval (a)) names a
 //! `fixed_padded` framing of the same dictionary. Reading it here is the only place framing data enters the gate.
 //!
-//! The `credential_allowlist` (schema 0.3.33, P59, ADR 0040 WP-A2) is checked by the unlock loader
+//! The `credential_allowlist` (schema 0.3.33, P60, ADR 0040 WP-A2) is checked by the unlock loader
 //! ([`crate::unlock`]), which this loader calls: every refusal there names the credential entry id. This loader then
 //! compiles each entry's structured match like any other match and keeps the paths of its unlock entry. A credential
 //! entry decides only in a gate that the kit built with the per-run secret marker ([`super::Gate::new_with_secret`]).

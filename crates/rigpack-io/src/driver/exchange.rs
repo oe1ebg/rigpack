@@ -46,7 +46,23 @@
 //!   path the last progress of the write (after the machine's `SaveBackup`, its `done` at its `total`) follows the last
 //!   write frame's answer: there the interrupt is not taken, the session runs to its end, and the run's read-back of
 //!   the sent write runs before the run ends ([`super::flow`]).
-//! * The unlock and the re-lock (schema 0.3.33, P59, ADR 0040 WP-A2): a session that [`super::unlock`] unlocks runs
+//! * The subscriptions (ADR 0040 WP-E2): a subscribing session (only the own read session of a read run,
+//!   [`super::flow::subscribing`]) sends, right after the machine's mode became [`Mode::Entered`] and before the
+//!   machine's next frame, one subscribe frame for each of [`Machine::subscriptions`], in declaration order. Each goes
+//!   through the gate of the session's path and waits for its answer until its step's declared timeout
+//!   ([`Machine::accepts_subscription_answer`]). Before the machine's own leave frame (its mode turned leaving or left,
+//!   or it is done while entered), and before the core's leave frame after a failure, a rule, an interrupt or a
+//!   disconnect while the mode is entered, it sends one cancel frame for every subscribe frame it sent, in the same
+//!   order, the same way. A machine that is leaving or has left gets no cancel frame from the core. Each frame is sent
+//!   at most once and never retried, and no link is reopened for it. A subscribe or cancel frame that is refused by the
+//!   gate, not sent, refused by the radio or not answered only adds a [`SubscriptionWarning`] to the run's side list
+//!   ([`super::step::forward`]); the session goes on, and its outcome, its error and the leave outcome stay as they
+//!   are. The machine's batch that waited for the subscribe or cancel frames goes on with its waits moved by the time
+//!   they took on the link's clock, so their waits never use up the machine's. The answer is the bytes the pack
+//!   accepts: the bytes heard with it before or after it (an event frame, say) are not part of it and stay on the line,
+//!   to reach the machine with its next receive (or a drain), as if the core had not read them; the events among them
+//!   are collected as before (ADR 0037). Every other session sends none of them.
+//! * The unlock and the re-lock (schema 0.3.33, P60, ADR 0040 WP-A2): a session that [`super::unlock`] unlocks runs
 //!   behind the marked gate of its path and starts with one unlock exchange before the machine starts: one frame, its
 //!   answer with the framing and timeout of the declared step, judged by the pack's check. A refused, missing or late
 //!   answer, or a disconnect during it, ends the session with `unlock-refused`, which names the session and the step;
@@ -54,22 +70,31 @@
 //!   re-lock frame after its data work and before any leave frame: before the machine's own leave frame, before the
 //!   machine's end (success or failure), and before the leave frame of an error or an interrupt; never after a
 //!   disconnect. A failed re-lock is noted for the run ([`super::unlock::note_relock_failed`]) and the session goes on
-//!   to its leave; the run then opens no later session that leads to a write ([`super::unlock`]). Neither frame is repeated, retried or sent again after a reconnect; neither passes the served check
+//!   to its leave; the run then opens no later session that leads to a write ([`super::unlock`]).
+//!   Neither frame is repeated, retried or sent again after a reconnect; neither passes the served check
 //!   of a request-driven write.
+//! * The nesting (schema 0.3.33, P60): a session that both unlocks and subscribes sends, in this order, the unlock,
+//!   the subscribe frames, the machine's data work, the cancel frames, the re-lock and the leave frame. The unlock and
+//!   re-lock exchanges never send a subscribe or cancel frame. A disconnect while the cancel frames are sent clears the
+//!   re-lock: none is sent after a disconnect.
 
 use std::collections::VecDeque;
 
 use rigpack_proto::{
     Action, Failure, Gate, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, Machine,
-    Millis, Mode, Outcome, PurgeDecl, Reason, Refusal, Repeat, TransportSettings, VendorRequest,
+    Millis, Mode, Outcome, PurgeDecl, Reason, Refusal, Repeat, StepFrame, TransportSettings,
+    VendorRequest,
 };
 
 use super::rules::{check_digest, gate_requests};
 use super::served::{outside, CheckedFrame, ServedCheck};
-use super::step::{collect, unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
+use super::step::{collect, forward, unexpected, Event, Flow, GatedControl, Poll, Progress, Step};
 use super::unlock::{note_relock_failed, SessionUnlock};
 use super::{PackFns, SessionEnd};
-use crate::error::{DriverError, IoError, LeaveOutcome};
+use crate::error::{
+    DriverError, IoError, LeaveOutcome, RadioEvent, SubscriptionFrameKind, SubscriptionOutcome,
+    SubscriptionWarning,
+};
 use crate::transport::Control;
 
 /// A gate of one path: its decision on an action batch and on a vendor request.
@@ -141,6 +166,26 @@ enum Ending {
     Error(DriverError),
 }
 
+/// A subscribe or cancel frame the session core sends on its own (ADR 0040 WP-E2).
+struct Side {
+    /// The declared event.
+    event: String,
+    /// Subscribe or cancel.
+    kind: SubscriptionFrameKind,
+    /// The frame, its step and its wait.
+    frame: StepFrame,
+    /// For a subscribe frame: the cancel frame that is due once it was sent.
+    cancel: Option<StepFrame>,
+}
+
+/// Where the session goes on once its subscribe or cancel frames are done.
+enum Resume {
+    /// The machine's batch, produced at this time.
+    Batch(Vec<Action>, Millis),
+    /// The core's leave frame, then the end this way.
+    Leave(Ending),
+}
+
 /// What the session waits for.
 enum State {
     /// The link's clock, to start the machine.
@@ -177,6 +222,14 @@ enum State {
     },
     /// The link's clock, to start the re-lock exchange before the leave of an ending.
     Relock,
+    /// The confirmation of the send of a subscribe or cancel frame.
+    SideSending(Side),
+    /// What arrived after a subscribe or cancel frame by the deadline, with the bytes heard so far.
+    SideReceiving {
+        side: Side,
+        deadline: Millis,
+        heard: Vec<u8>,
+    },
     /// Nothing more.
     Over,
 }
@@ -194,6 +247,9 @@ pub(crate) struct Setup<'a> {
     pub(crate) probe: bool,
     /// The driver's check of a request-driven write session (P26); none in every other session.
     pub(crate) served: Option<ServedCheck>,
+    /// The session subscribes after the mode was entered and cancels before leave (ADR 0040 WP-E2): only the own
+    /// read-path session of a read run.
+    pub(crate) subscribe: bool,
     /// The unlock and re-lock exchanges of a session that unlocks (schema 0.3.33); none in every other session.
     pub(crate) unlock: Option<SessionUnlock>,
 }
@@ -253,6 +309,24 @@ pub(crate) struct Exchange<'a> {
     cred: Cred,
     /// What the re-lock exchange holds back.
     after_relock: Option<AfterRelock>,
+    /// The subscribe frames were taken up (once, when the mode was first seen entered).
+    subscribed: bool,
+    /// The cancel frames due, one for every subscribe frame that was sent, in order.
+    cancels: Vec<Side>,
+    /// The subscribe or cancel frames still to send.
+    sides: VecDeque<Side>,
+    /// Where the session goes on after them.
+    resume: Option<Resume>,
+    /// The link's clock as last seen while they were sent and answered.
+    side_clock: Millis,
+    /// The bytes heard while a subscribe or cancel answer was awaited that are not that answer (an event frame, say):
+    /// they stay on the line and reach the machine with its next receive, as if the core had not read them. Bytes
+    /// still held when the session ends are kept with the discarded bytes.
+    line: Vec<u8>,
+    /// The link's clock at the last confirmed send of a machine's frame.
+    sent_at: Millis,
+    /// The machine's mode was entered when the session's leave began: its leave frame follows the re-lock.
+    leave_entered: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -288,6 +362,14 @@ impl<'a> Exchange<'a> {
             after_write: false,
             cred,
             after_relock: None,
+            subscribed: false,
+            cancels: Vec::new(),
+            sides: VecDeque::new(),
+            resume: None,
+            side_clock: 0,
+            line: Vec::new(),
+            sent_at: 0,
+            leave_entered: false,
         }
     }
 
@@ -315,11 +397,12 @@ impl<'a> Exchange<'a> {
                 .is_some_and(|u| u.relock.is_some())
     }
 
-    /// Whether `actions` of the session's machine end its data work: its own leave frame, its end or its failure.
+    /// Whether `actions` of the session's machine end its data work: its own leave frame or its end. A failure is
+    /// not taken here: it reaches [`Exchange::leave`], which sends the cancel frames before the re-lock.
     fn ends_data_work(&mut self, actions: &[Action]) -> bool {
         let leave = self.setup.machine.get().leave_frame().map(|l| l.frame);
         actions.iter().any(|a| match a {
-            Action::Done(_) | Action::Failed(_) => true,
+            Action::Done(_) => true,
             Action::Send(frame) => leave.as_ref() == Some(frame),
             _ => false,
         })
@@ -365,7 +448,7 @@ impl<'a> Exchange<'a> {
                     .unwrap_or(AfterRelock::Leave(Ending::Error(unexpected(None))));
                 match after {
                     AfterRelock::Batch(actions, now) => self.batch(actions, now),
-                    AfterRelock::Leave(ending) => self.leave(ending),
+                    AfterRelock::Leave(ending) => self.relock_then_leave(ending),
                 }
             }
         }
@@ -408,6 +491,9 @@ impl<'a> Exchange<'a> {
                 Poll::Emit(Step::Sleep(ms))
             }
             Some(Chore::Drain(window)) => {
+                // bytes held on the line are drained with the rest
+                let held = std::mem::take(&mut self.line);
+                self.keep(held);
                 self.state = State::DrainClock(window);
                 Poll::Emit(Step::Clock)
             }
@@ -458,6 +544,12 @@ impl<'a> Exchange<'a> {
     /// A new batch of the machine, produced at `now`: the probe rule, then the gate of the whole batch, then its
     /// steps. A batch with a frame takes the machine's declared pause and repeat along (schema 0.3.9).
     fn batch(&mut self, actions: Vec<Action>, now: Millis) -> Poll<SessionEnd> {
+        if let Some(sides) = self.sides_before(&actions) {
+            self.sides = sides;
+            self.side_clock = now;
+            self.resume = Some(Resume::Batch(actions, now));
+            return self.side_next();
+        }
         if self.setup.probe && actions.iter().any(|a| matches!(a, Action::Configure(_))) {
             return Poll::Ready(Err(DriverError::ProbeConfigure));
         }
@@ -588,6 +680,7 @@ impl<'a> Exchange<'a> {
                     identity,
                     None,
                     &self.narrowed,
+                    false,
                     self.setup.unlock.as_ref(),
                     || (pack.gate)(GatePath::Write, identity, &self.narrowed),
                 )?;
@@ -679,10 +772,238 @@ impl<'a> Exchange<'a> {
                 }
             }
         }
+        if !self.line.is_empty() {
+            // what the core heard on the line while it awaited a subscribe or cancel answer comes first
+            let bytes = std::mem::take(&mut self.line);
+            let now = self.sent_at.max(self.side_clock);
+            return self.received(bytes, now);
+        }
         self.state = State::Receiving;
         Poll::Emit(Step::Receive {
             deadline: self.deadline,
         })
+    }
+
+    /// Bytes for the machine: heard by the served check, fed, and the machine's answer taken as its next batch.
+    fn received(&mut self, bytes: Vec<u8>, now: Millis) -> Poll<SessionEnd> {
+        if let Some(check) = self.setup.served.as_mut() {
+            check.hear(&bytes);
+        }
+        let actions = self.active().feed(&bytes, now);
+        self.batch(actions, now)
+    }
+
+    /// The subscribe or cancel frames due before this batch of the machine: the subscribe frames once the mode was
+    /// first seen entered; the cancel frames once the machine is leaving or has left its mode by its own frame, or is
+    /// done while it is entered. None otherwise.
+    fn sides_before(&mut self, actions: &[Action]) -> Option<VecDeque<Side>> {
+        // the unlock and re-lock exchanges never send a subscribe or cancel frame
+        if !self.setup.subscribe || matches!(self.cred, Cred::Unlocking | Cred::Relocking) {
+            return None;
+        }
+        let machine = self.setup.machine.get();
+        let mode = machine.mode();
+        if !self.subscribed && mode == Mode::Entered {
+            self.subscribed = true;
+            let sides: VecDeque<Side> = machine
+                .subscriptions()
+                .into_iter()
+                .map(|s| Side {
+                    event: s.event,
+                    kind: SubscriptionFrameKind::Subscribe,
+                    frame: s.subscribe,
+                    cancel: Some(s.cancel),
+                })
+                .collect();
+            return (!sides.is_empty()).then_some(sides);
+        }
+        let ending = matches!(mode, Mode::Leaving | Mode::Left)
+            || actions.iter().any(|a| matches!(a, Action::Done(_)));
+        (ending && !self.cancels.is_empty()).then(|| std::mem::take(&mut self.cancels).into())
+    }
+
+    /// The next subscribe or cancel frame through the gate of the session's path; a refused one is not sent and only
+    /// warned of. When none is left, the session goes on where they began.
+    fn side_next(&mut self) -> Poll<SessionEnd> {
+        while let Some(side) = self.sides.pop_front() {
+            let gated = self
+                .setup
+                .gate
+                .actions(vec![Action::Send(side.frame.frame.clone())]);
+            match gated.ok().and_then(|mut g| g.pop()) {
+                Some(GatedAction::Send(frame)) => {
+                    self.state = State::SideSending(side);
+                    return Poll::Emit(Step::Send {
+                        frame,
+                        not_before: self.next_send,
+                    });
+                }
+                _ => self.warn(&side, SubscriptionOutcome::GateRefused),
+            }
+        }
+        let resume = self
+            .resume
+            .take()
+            .expect("side frames are only ever queued with a place to go on");
+        match resume {
+            Resume::Batch(actions, then) => {
+                // the batch goes on as if the machine had produced it now: its waits start that much later
+                let spent = self.side_clock.saturating_sub(then);
+                let actions = actions
+                    .into_iter()
+                    .map(|a| match a {
+                        Action::Wait(deadline) => Action::Wait(deadline.saturating_add(spent)),
+                        a => a,
+                    })
+                    .collect();
+                self.batch(actions, then.saturating_add(spent))
+            }
+            Resume::Leave(ending) => self.relock_then_leave(ending),
+        }
+    }
+
+    /// A subscribe or cancel frame that did not succeed: a warning in the run's side list, nothing else.
+    fn warn(&self, side: &Side, outcome: SubscriptionOutcome) {
+        forward(vec![RadioEvent::warning(
+            self.setup.name,
+            &side.event,
+            SubscriptionWarning {
+                frame: side.kind,
+                outcome,
+            },
+        )]);
+    }
+
+    /// Whether the session is sending its cancel frames before a leave of the core.
+    fn cancelling(&self) -> bool {
+        matches!(self.resume, Some(Resume::Leave(_)))
+    }
+
+    /// The answer to a subscribe or cancel frame's send or wait. A disconnect while subscribing ends the session under
+    /// the disconnect rules (with the cancel frames of the subscribe frames sent so far); while cancelling, the rest
+    /// of the cancel frames and the leave frame are each handed once to the same link.
+    fn side(&mut self, state: State, event: Option<Event>) -> Poll<SessionEnd> {
+        match (state, event) {
+            (State::SideSending(side), Some(Event::Sent { now })) => {
+                self.side_clock = self.side_clock.max(now);
+                self.frames += 1;
+                self.next_send = now.saturating_add(self.spacing);
+                if let Some(cancel) = side.cancel.clone() {
+                    self.cancels.push(Side {
+                        event: side.event.clone(),
+                        kind: SubscriptionFrameKind::Cancel,
+                        frame: cancel,
+                        cancel: None,
+                    });
+                }
+                let deadline = now.saturating_add(side.frame.timeout_ms);
+                self.state = State::SideReceiving {
+                    side,
+                    deadline,
+                    heard: Vec::new(),
+                };
+                Poll::Emit(Step::Receive { deadline })
+            }
+            (State::SideSending(side), Some(Event::Failed(error))) => {
+                self.warn(&side, SubscriptionOutcome::Unsent);
+                self.side_failed(error)
+            }
+            (
+                State::SideReceiving {
+                    side,
+                    deadline,
+                    mut heard,
+                },
+                Some(Event::Received { bytes, now }),
+            ) => {
+                self.side_clock = self.side_clock.max(now);
+                let from = heard.len();
+                heard.extend(bytes);
+                if let Some((start, end)) = self.answer_span(&side.frame.step, &heard, from) {
+                    // the answer is taken; whatever else arrived stays on the line for the machine
+                    self.line.extend_from_slice(&heard[..start]);
+                    self.line.extend_from_slice(&heard[end..]);
+                    return self.side_next();
+                }
+                if now >= deadline {
+                    self.warn(&side, refused_or_unanswered(&heard));
+                    self.keep_unanswered(heard);
+                    return self.side_next();
+                }
+                self.state = State::SideReceiving {
+                    side,
+                    deadline,
+                    heard,
+                };
+                Poll::Emit(Step::Receive { deadline })
+            }
+            (
+                State::SideReceiving {
+                    side,
+                    deadline,
+                    heard,
+                },
+                Some(Event::Failed(error)),
+            ) => {
+                let outcome = match error {
+                    IoError::Timeout => {
+                        // nothing more arrived by the deadline
+                        self.side_clock = self.side_clock.max(deadline);
+                        refused_or_unanswered(&heard)
+                    }
+                    _ => SubscriptionOutcome::Unanswered,
+                };
+                self.warn(&side, outcome);
+                self.keep_unanswered(heard);
+                self.side_failed(error)
+            }
+            (_, event) => {
+                self.broken = true;
+                Poll::Ready(Err(unexpected(event)))
+            }
+        }
+    }
+
+    /// The bytes of a subscribe or cancel wait that ended without an accepted answer: they are the radio's refusal as
+    /// far as the core can tell, so they never reach the machine (a refusal changes nothing but the warning). They are
+    /// not dropped either: they are kept with the discarded bytes. Bytes held on the line from an earlier answer stay
+    /// there for the machine.
+    fn keep_unanswered(&mut self, heard: Vec<u8>) {
+        self.keep(heard);
+    }
+
+    /// Where in `heard` the pack's accepted answer to a subscribe or cancel frame of `step` lies, looking only at
+    /// answers that end after `from` (the earlier ends were looked at with the earlier bytes): the first end at which
+    /// some window of the bytes is accepted, and the latest start of such a window. So an event frame, or any other
+    /// frame, that arrived before or after the answer is not taken as part of it.
+    fn answer_span(&mut self, step: &str, heard: &[u8], from: usize) -> Option<(usize, usize)> {
+        let machine = self.setup.machine.get();
+        (from + 1..=heard.len()).find_map(|end| {
+            (0..end)
+                .rev()
+                .find(|&start| machine.accepts_subscription_answer(step, &heard[start..end]))
+                .map(|start| (start, end))
+        })
+    }
+
+    /// After a subscribe or cancel frame failed on the link: a disconnect while subscribing ends the session; a
+    /// disconnect while cancelling clears a due re-lock (none is sent after a disconnect); anything else goes on with
+    /// the next frame.
+    fn side_failed(&mut self, error: IoError) -> Poll<SessionEnd> {
+        match (error, self.cancelling()) {
+            (IoError::Disconnected, false) => {
+                self.resume = None;
+                self.sides.clear();
+                Poll::Ready(Err(self.disconnected()))
+            }
+            (IoError::Disconnected, true) => {
+                if self.cred == Cred::Open {
+                    self.cred = Cred::Off;
+                }
+                self.side_next()
+            }
+            _ => self.side_next(),
+        }
     }
 
     fn end(&mut self, outcome: Result<Outcome, Failure>) -> Poll<SessionEnd> {
@@ -695,31 +1016,48 @@ impl<'a> Exchange<'a> {
         }
     }
 
-    /// The session ends by `ending`: when the machine's mode is entered, its leave frame goes through the gate of the
-    /// session's path and is sent once; otherwise the session ends here.
+    /// The session ends by `ending`. Nothing else of the batch is emitted. When the machine's mode is entered, a
+    /// subscribing session first sends its cancel frames ([`Exchange::side_next`]); then a due re-lock runs
+    /// ([`Exchange::relock_then_leave`]); then the machine's leave frame goes through the gate of the session's path and
+    /// is sent once. When the mode is not entered, only a due re-lock runs and the session ends.
     fn leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
-        if self.relock_due() {
-            // the re-lock goes first; it starts on the link's clock
-            self.cred = Cred::Relocking;
-            self.after_relock = Some(AfterRelock::Leave(ending));
-            self.state = State::Relock;
-            return Poll::Emit(Step::Clock);
-        }
         let machine = self.setup.machine.get();
         let mode = self.mode_before.take().unwrap_or_else(|| machine.mode());
-        let leave = match mode {
-            Mode::Entered => machine.leave_frame(),
-            _ => None,
-        };
-        let Some(leave) = leave else {
-            return self.close(ending, None);
-        };
-        // nothing else of the batch is emitted
+        self.leave_entered = mode == Mode::Entered;
         self.queue.clear();
         self.ready.clear();
         self.vendor.clear();
         self.chores.clear();
         self.repeat = None;
+        if !self.leave_entered {
+            return self.relock_then_leave(ending);
+        }
+        self.sides = std::mem::take(&mut self.cancels).into();
+        self.resume = Some(Resume::Leave(ending));
+        self.side_next()
+    }
+
+    /// After the cancel frames of a leave: the due re-lock (it starts on the link's clock and comes back here), then
+    /// the leave frame when the mode was entered, else the end of the session.
+    fn relock_then_leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
+        if self.relock_due() {
+            self.cred = Cred::Relocking;
+            self.after_relock = Some(AfterRelock::Leave(ending));
+            self.state = State::Relock;
+            return Poll::Emit(Step::Clock);
+        }
+        match self.leave_entered {
+            true => self.leave_send(ending),
+            false => self.close(ending, None),
+        }
+    }
+
+    /// The machine's declared leave frame through the gate of the session's path, sent once; without one the session
+    /// ends here.
+    fn leave_send(&mut self, ending: Ending) -> Poll<SessionEnd> {
+        let Some(leave) = self.setup.machine.get().leave_frame() else {
+            return self.close(ending, None);
+        };
         let gated = self.setup.gate.actions(vec![Action::Send(leave.frame)]);
         let Some(GatedAction::Send(frame)) = gated.ok().and_then(|mut g| g.pop()) else {
             return self.close(ending, Some(LeaveOutcome::Refused));
@@ -770,6 +1108,10 @@ impl<'a> Exchange<'a> {
         outcome: Result<Outcome, Failure>,
         leave: Option<LeaveOutcome>,
     ) -> Poll<SessionEnd> {
+        // bytes still held on the line when the session ends (heard with a cancel answer before a leave, or after the
+        // machine's last batch) reach no machine any more: they are kept with the discarded bytes, never dropped
+        let held = std::mem::take(&mut self.line);
+        self.keep(held);
         Poll::Ready(Ok(SessionEnd {
             outcome,
             frames: self.frames,
@@ -841,6 +1183,15 @@ impl<'a> Exchange<'a> {
     }
 }
 
+/// A subscribe or cancel frame whose answer did not come: refused when bytes the pack does not accept arrived,
+/// unanswered when nothing did.
+fn refused_or_unanswered(heard: &[u8]) -> SubscriptionOutcome {
+    match heard.is_empty() {
+        true => SubscriptionOutcome::Unanswered,
+        false => SubscriptionOutcome::Refused,
+    }
+}
+
 /// `error`, with the leave's outcome when a leave frame was due.
 pub(crate) fn left(error: DriverError, leave: Option<LeaveOutcome>) -> DriverError {
     match leave {
@@ -905,6 +1256,17 @@ impl Exchange<'_> {
             (State::LeaveSending(_) | State::LeaveReceiving { .. }, event) => {
                 Poll::Ready(Err(unexpected(event)))
             }
+            // the subscribe frames go on to the machine's batch, whose errors take the leave rule; the cancel frames
+            // before a leave of the core go on to it and end the session
+            (state @ (State::SideSending(_) | State::SideReceiving { .. }), event) => {
+                let cancelling = self.cancelling();
+                match self.side(state, event) {
+                    Poll::Ready(Err(error)) if !cancelling && !self.broken => {
+                        self.leave(Ending::Error(error))
+                    }
+                    poll => poll,
+                }
+            }
             (state, event) => match self.advance(state, event) {
                 Poll::Ready(Err(error)) if !self.broken => self.leave(Ending::Error(error)),
                 poll => poll,
@@ -929,6 +1291,7 @@ impl Exchange<'_> {
                 Poll::Ready(Err(DriverError::Io(error)))
             }
             (State::Sending, Some(Event::Sent { now })) => {
+                self.sent_at = now;
                 self.purge_due = self.purge.is_some_and(|p| p.before_send);
                 self.frames += 1;
                 self.next_send = now.saturating_add(self.spacing);
@@ -944,13 +1307,7 @@ impl Exchange<'_> {
             }
             (State::Applying, Some(Event::Applied))
             | (State::Noting, Some(Event::Noted | Event::Interrupted)) => self.perform(),
-            (State::Receiving, Some(Event::Received { bytes, now })) => {
-                if let Some(check) = self.setup.served.as_mut() {
-                    check.hear(&bytes);
-                }
-                let actions = self.active().feed(&bytes, now);
-                self.batch(actions, now)
-            }
+            (State::Receiving, Some(Event::Received { bytes, now })) => self.received(bytes, now),
             (State::Receiving, Some(Event::Failed(IoError::Timeout))) => {
                 self.state = State::Ticking;
                 Poll::Emit(Step::Clock)

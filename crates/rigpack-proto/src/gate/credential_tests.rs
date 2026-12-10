@@ -1,4 +1,4 @@
-//! Unit tier of the credential frame class (schema 0.3.33, P59): the marked gate, the paths of the unlock entry, the
+//! Unit tier of the credential frame class (schema 0.3.33, P60): the marked gate, the paths of the unlock entry, the
 //! framing and checksum, deny with except, the loader's compile of the credential matches and the unchanged decisions
 //! of the ordinary entries.
 

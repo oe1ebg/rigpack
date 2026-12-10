@@ -13,7 +13,7 @@ The padded request form (schema 0.3.22, capability P38, ADR 0033 approval (a)): 
 on its valid bytes, and never matches any other frame. Deny entries see the whole frame and the valid bytes under every
 framing an allow entry names whose strict check the frame passes.
 
-Credential frames (schema 0.3.33, P59, ADR 0040 WP-A2): the `credential_allowlist` entries admit only the unlock and
+Credential frames (schema 0.3.33, P60, ADR 0040 WP-A2): the `credential_allowlist` entries admit only the unlock and
 re-lock frames of a declared unlock entry, on the paths of that entry, and only in a gate built with the secret marker
 (`Gate(..., marked=True)`, `--secret-marker`). Without it no credential entry decides and a credential frame gets the
 default refusal (`not_admitted`). They are tried after the write set and the read allowlist; deny wins unless it lists

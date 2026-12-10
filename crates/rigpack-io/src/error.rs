@@ -681,6 +681,77 @@ pub struct RadioEvent {
     pub at_ms: u64,
     /// The complete frame.
     pub frame: Vec<u8>,
+    /// Set instead of a frame when this entry is a [`SubscriptionWarning`] of the session core, which travels in the
+    /// run's one side list so that every caller of the reports gets it; `id` then names the event and `frame` is empty.
+    pub warning: Option<SubscriptionWarning>,
+}
+
+impl RadioEvent {
+    /// The entry of a failed subscribe or cancel frame of `session`.
+    pub fn warning(session: &str, event: &str, warning: SubscriptionWarning) -> RadioEvent {
+        RadioEvent {
+            session: session.to_string(),
+            id: event.to_string(),
+            at_ms: 0,
+            frame: Vec::new(),
+            warning: Some(warning),
+        }
+    }
+}
+
+/// Which frame of an event subscription failed (ADR 0040 WP-E2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionFrameKind {
+    /// The frame that subscribes to the event, sent right after the mode was entered.
+    Subscribe,
+    /// The frame that cancels the subscription, sent before the leave frame.
+    Cancel,
+}
+
+impl SubscriptionFrameKind {
+    /// The stable name: `subscribe` or `cancel`.
+    pub fn name(self) -> &'static str {
+        match self {
+            SubscriptionFrameKind::Subscribe => "subscribe",
+            SubscriptionFrameKind::Cancel => "cancel",
+        }
+    }
+}
+
+/// What became of a subscribe or cancel frame that did not succeed. It is only a warning: the run keeps its result and
+/// its code (ADR 0040).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionOutcome {
+    /// The frame was sent and no accepted answer came in time.
+    Unanswered,
+    /// The radio refused the frame (an answer of the wrong form).
+    Refused,
+    /// The link failed the send.
+    Unsent,
+    /// The gate of the session's path refused the frame; nothing was sent.
+    GateRefused,
+}
+
+impl SubscriptionOutcome {
+    /// The stable name: `unanswered`, `refused`, `unsent` or `gate-refused`.
+    pub fn name(self) -> &'static str {
+        match self {
+            SubscriptionOutcome::Unanswered => "unanswered",
+            SubscriptionOutcome::Refused => "refused",
+            SubscriptionOutcome::Unsent => "unsent",
+            SubscriptionOutcome::GateRefused => "gate-refused",
+        }
+    }
+}
+
+/// A subscribe or cancel frame of a read run that did not succeed (schema 0.1.22). The session and the event id are
+/// in the [`RadioEvent`] that carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubscriptionWarning {
+    /// The frame that failed.
+    pub frame: SubscriptionFrameKind,
+    /// What became of it.
+    pub outcome: SubscriptionOutcome,
 }
 
 /// What became of the leave frame that the driver sent after a session that had entered the radio's mode ended in an

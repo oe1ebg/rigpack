@@ -1873,13 +1873,20 @@ field in field order, the key, the type and the status bit numbers; an event wit
 The loader refuses a `subscriptions` entry, naming the event id and the reason, whose event is not a declared event, that
 is a second entry for an event, whose subscribe or cancel step is not a step or whose layout is not a frame layout,
 whose subscribe and cancel layouts are equal, or whose layout is also an unlock or re-lock layout. It refuses a
-`read_allowlist` or `write_set` entry whose match layout is a subscribe or cancel layout, naming the rule id and the
-event id. A `deny` entry on such a layout is allowed. The gate is unchanged: with no rule that admits them, it refuses
-a subscribe or cancel frame by default, on the read and on the write path. The later package that adds a read-only
-opt-in must relax the rule that keeps these layouts out of the read rules. `Protocol::subscriptions()` lists the entries
-and is empty without the section.
+`write_set` entry whose match layout is a subscribe or cancel layout, naming the rule id and the event id. A `deny` entry
+on such a layout is allowed.
 
-### Credential frames (schema 0.3.33, capability P59, ADR 0040 WP-A2)
+A `read_allowlist` entry on a subscribe or cancel layout (capability P59, ADR 0040 WP-E2) loads only behind the
+**subscription opt-in**, with no schema change: every such entry names the same opt-in, that opt-in is declared with
+`paths` exactly `["read"]`, and no other `read_allowlist` entry and no `vendor_control` entry names it. Every subscribe
+layout and every cancel layout has at least one such entry. The loader refuses the load, naming the rule id and the
+event or the opt-in, when an entry has no opt-in, names an opt-in that also reaches the write path, names an opt-in that
+guards another entry or another opt-in than the other entries, or when a layout has no entry. Without the opt-in the
+gate refuses these frames. Only the sessions of a read run turn the opt-in on; the write path never admits the frames.
+`Protocol::subscriptions()` lists the entries
+and its `opt_in()` the subscription opt-in; both are empty without the section.
+
+### Credential frames (schema 0.3.33, capability P60, ADR 0040 WP-A2)
 
 The optional top-level **`credential_allowlist`** is the gate's third frame class next to `read_allowlist` and `write_set`.
 A document below 0.3.33 that has it is refused, and the message names `credential_allowlist` and `0.3.33`. An entry has
@@ -1902,6 +1909,9 @@ layout stays refused.
 - The secret is a kit value ([`SecretValue`]): a fixed Debug placeholder, no Display, no serialisation. A frame that sets
   or changes a radio's secret matches no rule of any pack: toypacket declares a made-up layout for it (`tp_setsecret`) and
   no entry names it.
+- In a read session that also subscribes (capability P59) the order is unlock, subscribe, data, cancel, re-lock, leave:
+  the unlock comes before every subscribe frame, every cancel frame before the re-lock, and the re-lock before the leave
+  frame; none of these frames is repeated or resent after a reconnect.
 
 Toypacket declares the made-up locked radio (model TP1A, firmware LK-1.0, phrase of two to four ASCII characters padded
 with spaces) and its two credential entries; no earlier image or scenario carries that firmware.

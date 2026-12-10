@@ -3,16 +3,16 @@
 //! A pack's protocol may declare, per declared event id, the step and frame layout that subscribe to the event and
 //! those that cancel the subscription.
 //!
-//! * This is a declaration and its loader checks only. No machine, driver, report or binding reads it. The loader keeps
-//!   every subscribe and cancel layout out of every `read_allowlist` and `write_set` rule and apart from the unlock and
-//!   re-lock layouts, so the unchanged gate refuses these frames by default. A later package (WP-E2) adds a read-only
-//!   opt-in and must relax the rule that keeps the layouts out of the read rules.
+//! * The loader keeps every subscribe and cancel layout out of every `write_set` rule and apart from the unlock and
+//!   re-lock layouts. A `read_allowlist` entry on such a layout loads only behind the one read-only subscription opt-in
+//!   of the protocol (WP-E2, ADR 0040): declared for the read path only and named by no other read entry and no
+//!   `vendor_control` entry. Without the opt-in the gate refuses these frames by default.
 //! * This module is sans-IO.
 
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::error::{ProtoError, Result};
 
@@ -52,6 +52,7 @@ pub struct Subscription {
 #[derive(Debug, Clone, Default)]
 pub struct SubscriptionSet {
     items: Vec<Subscription>,
+    opt_in: Option<String>,
 }
 
 impl SubscriptionSet {
@@ -63,6 +64,11 @@ impl SubscriptionSet {
     /// The entries in declaration order.
     pub fn entries(&self) -> &[Subscription] {
         &self.items
+    }
+
+    /// The one read-only opt-in that guards the subscribe and cancel frames; `None` when nothing is declared.
+    pub fn opt_in(&self) -> Option<&str> {
+        self.opt_in.as_deref()
     }
 
     /// The entry of an event id.
@@ -190,25 +196,100 @@ pub(crate) fn load(v: &Value) -> Result<SubscriptionSet> {
         });
     }
 
-    // No ordinary rule admits a subscribe or cancel frame in this version.
-    for section in ["read_allowlist", "write_set"] {
-        for r in v[section].as_array().into_iter().flatten() {
-            let Some(layout) = r["match"]["layout"].as_str() else {
-                continue;
-            };
-            let hit = items
-                .iter()
-                .find(|s| s.subscribe.layout == layout || s.cancel.layout == layout);
-            if let Some(s) = hit {
+    // A write rule never admits a subscribe or cancel frame. A read rule admits one only behind the one read-only
+    // subscription opt-in (WP-E2).
+    let find = |layout: &str| {
+        items
+            .iter()
+            .find(|s| s.subscribe.layout == layout || s.cancel.layout == layout)
+    };
+    for r in v["write_set"].as_array().into_iter().flatten() {
+        let Some(layout) = r["match"]["layout"].as_str() else {
+            continue;
+        };
+        if let Some(s) = find(layout) {
+            return Err(ProtoError::Rules {
+                id: r["id"].as_str().unwrap_or("-").to_string(),
+                message: format!(
+                    "the entry in write_set matches the layout {layout}, which the subscription of the event {:?} uses: no write rule may admit it",
+                    s.event
+                ),
+            });
+        }
+    }
+    let mut opt_in: Option<String> = None;
+    let mut covered: BTreeSet<&str> = BTreeSet::new();
+    for r in v["read_allowlist"].as_array().into_iter().flatten() {
+        let Some(layout) = r["match"]["layout"].as_str() else {
+            continue;
+        };
+        let Some(s) = find(layout) else {
+            continue;
+        };
+        let id = r["id"].as_str().unwrap_or("-").to_string();
+        let rule = |m: String| ProtoError::Rules {
+            id: id.clone(),
+            message: format!("the event {:?}: {m}", s.event),
+        };
+        let Some(name) = r["opt_in"].as_str() else {
+            return Err(rule(format!(
+                "the entry matches the layout {layout} of a subscription and names no opt-in"
+            )));
+        };
+        let declared = v["opt_ins"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|o| o["id"].as_str() == Some(name));
+        let read_only = declared.is_some_and(|o| o["paths"] == json!(["read"]));
+        if !read_only {
+            return Err(rule(format!(
+                "the opt-in {name:?} is not declared for the read path only"
+            )));
+        }
+        match &opt_in {
+            Some(first) if first != name => {
+                return Err(rule(format!(
+                    "the opt-in {name:?} differs from {first:?}, the one opt-in of all subscribe and cancel entries"
+                )));
+            }
+            _ => opt_in = Some(name.to_string()),
+        }
+        covered.insert(layout);
+    }
+    for s in &items {
+        for layout in [&s.subscribe.layout, &s.cancel.layout] {
+            if !covered.contains(layout.as_str()) {
+                return Err(err(
+                    &s.event,
+                    format!("the layout {layout:?} has no read_allowlist entry"),
+                ));
+            }
+        }
+    }
+    if let Some(name) = &opt_in {
+        let others = v["read_allowlist"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(
+                v["vendor_control"]["requests"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(v["vendor_control"]["deny"].as_array().into_iter().flatten());
+        for r in others {
+            let layout = r["match"]["layout"].as_str().unwrap_or_default();
+            if r["opt_in"].as_str() == Some(name) && !covered.contains(layout) {
                 return Err(ProtoError::Rules {
                     id: r["id"].as_str().unwrap_or("-").to_string(),
                     message: format!(
-                        "the entry in {section} matches the layout {layout}, which the subscription of the event {:?} uses: no ordinary rule may admit it in this version",
-                        s.event
+                        "the opt-in {name:?} is the subscription opt-in and guards nothing else"
                     ),
                 });
             }
         }
     }
-    Ok(SubscriptionSet { items })
+    Ok(SubscriptionSet { items, opt_in })
 }

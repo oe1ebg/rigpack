@@ -142,7 +142,7 @@ pub use growing_read::GrownPlan;
 pub use link::{classify_ports, link_settings, FlowControl, LinkPack, PortClass, PortRule};
 pub use live_memory::{ItemHooks, LiveMemory};
 pub use live_set::{LinkItem, LiveSetOptions, LiveSetSet};
-pub use machine::{AnswerError, LeaveFrame, Machine, Mode};
+pub use machine::{AnswerError, LeaveFrame, Machine, Mode, StepFrame, SubscriptionFrames};
 pub use mirror::{mirror_target, Mirror, MirrorError, MirrorTarget};
 pub use model_access::{ModelAccess, ModelAccessSet};
 pub use operator_value::{OperatorRefusal, OperatorSlot, OperatorSlotSet, OperatorValues};

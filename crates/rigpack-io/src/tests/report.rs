@@ -1185,6 +1185,7 @@ fn events_have_four_members_and_reports_require_them() {
         id: "noted".to_string(),
         at_ms: 7,
         frame: vec![0xA5, 0x00, 0x0F],
+        warning: None,
     };
     let identity = rigpack_proto::Identity {
         model: "m".to_string(),
@@ -1248,4 +1249,68 @@ fn relock_failed_says_whether_the_write_was_done_and_lists_every_failed_session(
     .to_string();
     assert!(before.contains("the backup session"), "{before}");
     assert!(before.contains("nothing further was written"), "{before}");
+}
+
+#[test]
+fn subscription_warnings_are_listed_only_when_there_are_some() {
+    use crate::{SubscriptionFrameKind as Kind, SubscriptionOutcome as Out, SubscriptionWarning};
+    let ok =
+        |def: &str, v: &Value| validate_def("machine_results.schema.json", def, v, def).is_ok();
+    let identity = rigpack_proto::Identity {
+        model: "m".to_string(),
+        firmware: "f".to_string(),
+        size: 4,
+    };
+    let image = crate::ReadImage {
+        identity: identity.clone(),
+        image: vec![0; 4],
+        backup: "b".into(),
+        sidecar: "s".into(),
+        sha256: "0".repeat(64),
+    };
+    let warn = |event: &str, frame, outcome| {
+        crate::RadioEvent::warning("read", event, SubscriptionWarning { frame, outcome })
+    };
+    let note = crate::RadioEvent {
+        session: "read".to_string(),
+        id: "noted".to_string(),
+        at_ms: 7,
+        frame: vec![0xA5],
+        warning: None,
+    };
+    let plain = crate::report::read_json(&image, std::slice::from_ref(&note));
+    assert!(plain.get("subscription_warnings").is_none());
+    assert!(ok("read", &plain));
+    let list = [
+        note,
+        warn("alert", Kind::Subscribe, Out::Refused),
+        warn("alert", Kind::Cancel, Out::GateRefused),
+        warn("noted", Kind::Cancel, Out::Unanswered),
+        warn("noted", Kind::Subscribe, Out::Unsent),
+    ];
+    let with = crate::report::read_json(&image, &list);
+    assert_eq!(with["events"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        with["subscription_warnings"][1],
+        json!({"session": "read", "event": "alert", "frame": "cancel", "outcome": "gate-refused"})
+    );
+    assert_eq!(with["subscription_warnings"].as_array().unwrap().len(), 4);
+    assert!(ok("read", &with));
+    let error = crate::report::run_error_json(&DriverError::Io(crate::IoError::Timeout), &list);
+    assert!(ok("driver_error", &error));
+    assert_eq!(
+        error["subscription_warnings"],
+        with["subscription_warnings"]
+    );
+    let lines = crate::report::event_lines(&list);
+    assert_eq!(lines.len(), 5);
+    assert!(lines[1].contains("the subscribe frame was refused"));
+    // no frame bytes
+    assert!(!with["subscription_warnings"].to_string().contains("hex"));
+    let mut bad = with.clone();
+    bad["subscription_warnings"] = json!([]);
+    assert!(!ok("read", &bad));
+    bad["subscription_warnings"] =
+        json!([{"session": "read", "event": "a", "frame": "x", "outcome": "refused"}]);
+    assert!(!ok("read", &bad));
 }

@@ -1,4 +1,4 @@
-//! The per-run secret and the unlock and re-lock steps of the driver (schema 0.3.33, P59, ADR 0040 WP-A2).
+//! The per-run secret and the unlock and re-lock steps of the driver (schema 0.3.33, P60, ADR 0040 WP-A2).
 //!
 //! * The secret is one explicit per-run input of the read and write entries ([`super::Driver::with_secret`]). Before
 //!   anything opens (also in a dry run) [`admit`] checks it against the unlock entry that applies to the run's known
@@ -304,18 +304,21 @@ pub(crate) fn session_unlock(
         })
 }
 
-/// The gate of a session: the marked gate when the session unlocks, else the gate `plain` builds.
+/// The gate of a session: the marked gate when the session unlocks (with the subscription opt-in of a `subscribing`
+/// read session), else the gate `plain` builds.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn session_gate(
     pack: &PackFns,
     path: GatePath,
     identity: &Identity,
     opt_in: Option<&str>,
     narrowed: &[(&'static str, u64)],
+    subscribing: bool,
     unlock: Option<&SessionUnlock>,
     plain: impl FnOnce() -> Result<GateFn, rigpack_proto::ProtoError>,
 ) -> Result<GateFn, DriverError> {
     match unlock {
-        Some(u) => (pack.marked_gate)(path, identity, opt_in, narrowed, &u.secret),
+        Some(u) => (pack.marked_gate)(path, identity, opt_in, narrowed, subscribing, &u.secret),
         None => plain(),
     }
     .map_err(DriverError::Pack)

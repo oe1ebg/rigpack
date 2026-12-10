@@ -31,6 +31,19 @@ fn extended() -> Value {
         "id": "list_state", "framing": "packet_answer", "offset": 3, "bytes": "7f03",
         "doc": "Made up. An unsolicited state frame whose bytes after the command word are a list record.",
         "body": {"record": "tp.list", "offset": 5, "bit_order": "msb0"}}));
+    v["opt_ins"].as_array_mut().unwrap().push(json!({
+        "id": "tp_subs", "description": "Made up. Subscribe and cancel frames of the toy state event.",
+        "paths": ["read"], "evidence": "?", "source": ["capture"]}));
+    for (id, layout, byte) in [
+        ("rd_sub", "tp_sub_on", 0x71),
+        ("rd_unsub", "tp_sub_off", 0x72),
+    ] {
+        v["read_allowlist"].as_array_mut().unwrap().push(json!({
+            "id": id, "opt_in": "tp_subs", "doc": "Made up.",
+            "match": {"kind": "structured", "layout": layout,
+                      "where": [{"field": "sync", "equals": byte}]},
+            "evidence": "?", "source": ["capture"]}));
+    }
     v["subscriptions"] = json!([{
         "event": "list_state",
         "subscribe": {"step": "tp_sub_step", "layout": "tp_sub_on"},
@@ -71,6 +84,7 @@ fn the_extended_toypacket_protocol_loads_and_the_declarations_read_back() {
         (s.cancel.step.as_str(), s.cancel.layout.as_str()),
         ("tp_unsub_step", "tp_sub_off")
     );
+    assert_eq!(p.subscriptions().opt_in(), Some("tp_subs"));
 }
 
 #[test]
@@ -81,14 +95,43 @@ fn the_toypacket_protocol_itself_has_no_body_and_no_subscription() {
 }
 
 #[test]
-fn an_allowlist_entry_on_the_subscribe_layout_is_refused_naming_the_rule_and_the_event() {
+fn a_read_entry_on_the_subscribe_layout_needs_the_read_only_opt_in() {
     let mut v = extended();
     v["read_allowlist"].as_array_mut().unwrap().push(json!({
-        "id": "rd_sub", "match": {"kind": "structured", "layout": "tp_sub_on", "where": []},
+        "id": "rd_bad", "match": {"kind": "structured", "layout": "tp_sub_on", "where": []},
+        "evidence": "?", "source": ["capture"], "doc": "Made up."}));
+    for edit in [0, 1] {
+        let mut v = v.clone();
+        if edit == 1 {
+            // a write-path opt-in is no read-only opt-in
+            v["read_allowlist"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()["opt_in"] = json!("tp_wide");
+            v["opt_ins"].as_array_mut().unwrap().push(json!({
+                "id": "tp_wide", "description": "Made up.", "paths": ["read", "write"],
+                "evidence": "?", "source": ["capture"]}));
+        }
+        match Protocol::from_value_in(&v, tp_spec()) {
+            Err(ProtoError::Rules { id, message }) => {
+                assert!(id == "rd_bad" || id == "rd_sub", "{id}");
+                assert!(message.contains("list_state"), "{message}");
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_write_entry_on_the_cancel_layout_is_refused_naming_the_rule_and_the_event() {
+    let mut v = extended();
+    v["write_set"].as_array_mut().unwrap().push(json!({
+        "id": "wr_unsub", "match": {"kind": "structured", "layout": "tp_sub_off", "where": []},
         "evidence": "?", "source": ["capture"], "doc": "Made up."}));
     match Protocol::from_value_in(&v, tp_spec()) {
         Err(ProtoError::Rules { id, message }) => {
-            assert_eq!(id, "rd_sub");
+            assert_eq!(id, "wr_unsub");
             assert!(message.contains("list_state"), "{message}");
         }
         other => panic!("not refused: {other:?}"),

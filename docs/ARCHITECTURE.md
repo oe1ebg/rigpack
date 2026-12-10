@@ -161,6 +161,11 @@ and the session core's `Core::take_events` hand it out. Every report of these ru
 their driver error (machine results schema 0.1.21, MCP results schema 0.1.17); other runs carry no such member. The
 list is information only.
 
+A session that unlocks (schema 0.3.33) and also subscribes (ADR 0040 WP-E2) runs its frames in one order: unlock,
+subscribe, data, cancel, re-lock, leave. The session core sends the unlock before the machine starts, so before every
+subscribe frame; it sends every cancel frame before the re-lock and the re-lock before any leave frame; after a
+disconnect it sends no re-lock.
+
 ## Serial rate search and rate change
 
 `Driver::search_rate` (`rigpack-io`, `driver/search.rs`) finds the line rate of a radio from the pack's optional

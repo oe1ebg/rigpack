@@ -189,7 +189,7 @@
 //! Every `Configure` must set a rate the pack declares (its `transport` rate, its `rate_search` candidates, its
 //! `rate_change` rate); another ends the session before anything of its batch is sent or applied (`configure-rate`).
 //!
-//! # The per-run secret, the unlock and the re-lock (schema 0.3.33, P59, ADR 0040 WP-A2)
+//! # The per-run secret, the unlock and the re-lock (schema 0.3.33, P60, ADR 0040 WP-A2)
 //!
 //! [`Driver::with_secret`] hands the driver the secret of the next read or write run: one explicit per-run input, not
 //! an option. [`DriverOptions`] and the gate session are unchanged. The read and write entries (stream, packet, GATT,
@@ -300,6 +300,8 @@ mod side_read_tests;
 pub mod step;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod subscription_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -752,6 +754,11 @@ pub(crate) struct PackFns {
     /// The read-path gate of the pack's session for an identity with one more read-only opt-in enabled: the gate of
     /// the privileged read and of the drift check. It is never a write-path gate.
     pub(crate) opt_in_gate: fn(&Identity, &str) -> Result<GateFn, ProtoError>,
+    /// The read-path gate of the pack's session for an identity with the protocol's subscription opt-in enabled (ADR
+    /// 0040 WP-E2), and the one more read-only opt-in when given: the gate of a subscribing read session. Without
+    /// declared subscriptions it is the read-path gate of [`PackFns::gate`] (or of [`PackFns::opt_in_gate`]). It is
+    /// never a write-path gate.
+    pub(crate) subscription_gate: fn(&Identity, Option<&str>) -> Result<GateFn, ProtoError>,
     /// The compiled-in request-driven write of an identity ([`DriverPack::request_write`], P26): the declaration the
     /// write session checks every data frame with before the gate ([`served`]).
     pub(crate) request_write: fn(&Identity) -> Option<rigpack_proto::RequestWrite>,
@@ -779,14 +786,22 @@ pub(crate) struct PackFns {
     /// The gate of a path for an identity built with the per-run secret marker (schema 0.3.33): the pack's session
     /// with an optional read-only opt-in and the narrowed bounds, as the other gates of this table.
     pub(crate) marked_gate: MarkedGateOf,
+    /// Whether the read sessions of the run subscribe to the protocol's declared events after the mode was entered and
+    /// cancel before leave (ADR 0040 WP-E2). Only the core's read entries set it, for their own read session: an image
+    /// read in any transport, the diagnostic and the record read. Identify, its probe, the write path and the backup
+    /// and read-back sessions of a write or restore never do. No caller sets it; it is never a permission of the gate
+    /// of any other frame.
+    pub(crate) subscribing: bool,
 }
 
-/// The marked gate of a path for an identity, with one more read-only opt-in and the narrowed bounds.
+/// The marked gate of a path for an identity, with one more read-only opt-in, the narrowed bounds and whether the
+/// session subscribes ([`marked_gate_of`]).
 pub(crate) type MarkedGateOf = fn(
     GatePath,
     &Identity,
     Option<&str>,
     &[(&'static str, u64)],
+    bool,
     &rigpack_proto::SecretValue,
 ) -> Result<GateFn, ProtoError>;
 
@@ -816,23 +831,66 @@ fn opt_in_gate_of<P: DriverPack + 'static>(
 
 /// The gate of `path` for the pack type `P` and a run for `identity` with the per-run secret marker (schema 0.3.33):
 /// [`Gate::new_with_secret`] with the pack's session, `opt_in` enabled besides its opt-ins, and its bounds lowered by
-/// `narrowed`. The driver builds it only for a session that unlocks ([`unlock`]).
+/// `narrowed`. The driver builds it only for a session that unlocks ([`unlock`]). With `subscribing` on, a read-path
+/// gate also enables the protocol's subscription opt-in when the protocol declares subscriptions, as
+/// [`subscription_gate_of`] does (ADR 0040 WP-E2); a write-path gate never does.
 fn marked_gate_of<P: DriverPack + 'static>(
     path: GatePath,
     identity: &Identity,
     opt_in: Option<&str>,
     narrowed: &[(&'static str, u64)],
+    subscribing: bool,
     secret: &rigpack_proto::SecretValue,
 ) -> Result<GateFn, ProtoError> {
     let session = P::session(identity);
     let bounds = rules::narrow_bounds(session.bounds, narrowed);
-    let opt_ins: Vec<&str> = session.opt_ins.iter().copied().chain(opt_in).collect();
+    // a protocol that does not load has no gate either: `Gate::new_with_secret` refuses the same text
+    let protocol = (subscribing && path == GatePath::Read)
+        .then(|| rules::protocol_of(P::PROTOCOL).ok())
+        .flatten();
+    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
+    let opt_ins: Vec<&str> = session
+        .opt_ins
+        .iter()
+        .copied()
+        .chain(opt_in)
+        .chain(subscription)
+        .collect();
     let session = Session {
         opt_ins: &opt_ins,
         bounds: &bounds,
         ..session
     };
     Gate::<P>::new_with_secret(path, &session, secret).map(|g| Box::new(g) as GateFn)
+}
+
+/// The read-path gate of the pack type for a subscribing read session of `identity` ([`PackFns::subscription_gate`]):
+/// the opt-ins of [`DriverPack::session`], `extra` when given, and the protocol's subscription opt-in when the protocol
+/// declares subscriptions. The path is always [`GatePath::Read`]: the gate refuses subscribe and cancel frames on the
+/// write path whatever the session lists.
+fn subscription_gate_of<P: DriverPack + 'static>(
+    identity: &Identity,
+    extra: Option<&str>,
+) -> Result<GateFn, ProtoError> {
+    // a protocol that does not load has no gate either: `Gate::new` refuses the same text
+    let protocol = rules::protocol_of(P::PROTOCOL).ok();
+    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
+    let session = P::session(identity);
+    let opt_ins: Vec<&str> = session
+        .opt_ins
+        .iter()
+        .copied()
+        .chain(extra)
+        .chain(subscription)
+        .collect();
+    Gate::<P>::new(
+        GatePath::Read,
+        &Session {
+            opt_ins: &opt_ins,
+            ..session
+        },
+    )
+    .map(|g| Box::new(g) as GateFn)
 }
 
 /// The gate of `path` for the pack type `P` and a run for `identity`: `Gate::<P>::new(path, &P::session(identity))`.
@@ -912,7 +970,7 @@ impl<P: DriverPack + 'static> Driver<P> {
         }
     }
 
-    /// This driver with `secret` as the secret of its next read or write run (schema 0.3.33, P59, ADR 0040 WP-A2). That
+    /// This driver with `secret` as the secret of its next read or write run (schema 0.3.33, P60, ADR 0040 WP-A2). That
     /// run takes it at its start and drops it when it ends; a later run has none unless it is given again. It is
     /// checked before anything opens against the unlock entry of the run's identity (`secret-missing`,
     /// `secret-invalid`), dropped at once when no entry applies, and otherwise used only to fill the unlock frame and to
@@ -925,14 +983,18 @@ impl<P: DriverPack + 'static> Driver<P> {
     /// The unsolicited events (ADR 0037) of the last identify, read, write or restore run of this driver (every
     /// variant: stream, packet, interruptible, read mode), on success and on error: those of every session of the run
     /// up to its end, in arrival order, each with the name of its session. Empty when none arrived or no session ran.
+    /// The unsolicited events (ADR 0037) of the last identify, read, write, restore, diagnostic or record run of this
+    /// driver (every variant: stream, packet, interruptible, read mode), with the run's subscription warnings (ADR 0040
+    /// WP-E2) in the same list, on success and on error: those of every session of the run up to its end, in arrival
+    /// order, each with the name of its session. Empty when none arrived or no session ran.
     /// Each such run clears the list at its start; no other run changes it. Information only: no gate, verdict, result
     /// or error code of the run depends on them.
     pub fn take_events(&self) -> Vec<crate::RadioEvent> {
         self.events.take()
     }
 
-    /// Run `run` as an identify, read, write or restore run: its events replace those of the last one. They are also
-    /// handed to a collecting scope in force (an entry that runs through another entry).
+    /// Run `run` as an identify, read, write, restore, diagnostic or record run: its events replace those of the last
+    /// one. They are also handed to a collecting scope in force (an entry that runs through another entry).
     fn collected<R>(&self, run: impl FnOnce() -> R) -> R {
         self.events.take();
         let (result, events) = step::collecting(run);
@@ -995,6 +1057,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             drift: P::drift_machine,
             verification: P::verification_machine,
             opt_in_gate: opt_in_gate_of::<P>,
+            subscription_gate: subscription_gate_of::<P>,
             request_write: P::request_write,
             live_set_options: P::live_set_options,
             restore: P::restore,
@@ -1006,6 +1069,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             accepts_unlock: P::accepts_unlock_answer,
             accepts_relock: P::accepts_relock_answer,
             marked_gate: marked_gate_of::<P>,
+            subscribing: false,
         }
     }
 
@@ -1400,15 +1464,17 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::DiagnosticBlob, DriverError> {
-        let streams = &mut Streams(opener);
-        side_read::read_diagnostic(
-            &Self::fns(),
-            &self.options,
-            identity,
-            region,
-            streams,
-            clock,
-        )
+        self.collected(|| {
+            let streams = &mut Streams(opener);
+            side_read::read_diagnostic(
+                &Self::fns(),
+                &self.options,
+                identity,
+                region,
+                streams,
+                clock,
+            )
+        })
     }
 
     /// [`Driver::read_diagnostic`] over packet transports: a receive takes at most the `in_buffer_size` of the pack's
@@ -1420,8 +1486,17 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::DiagnosticBlob, DriverError> {
-        let options = &self.options;
-        side_read::read_diagnostic_packets(&Self::fns(), options, identity, region, opener, clock)
+        self.collected(|| {
+            let options = &self.options;
+            side_read::read_diagnostic_packets(
+                &Self::fns(),
+                options,
+                identity,
+                region,
+                opener,
+                clock,
+            )
+        })
     }
 
     /// Read the record `id` with the sub-selector `sub` of a radio of `identity` over stream transports (schema
@@ -1437,7 +1512,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn Opener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::RecordBytes, DriverError> {
-        side_read::read_record(&Self::fns(), identity, id, sub, &mut Streams(opener), clock)
+        self.collected(|| {
+            side_read::read_record(&Self::fns(), identity, id, sub, &mut Streams(opener), clock)
+        })
     }
 
     /// [`Driver::read_record`] over packet transports.
@@ -1449,7 +1526,9 @@ impl<P: DriverPack + 'static> Driver<P> {
         opener: &mut dyn PacketOpener,
         clock: &mut dyn Clock,
     ) -> Result<crate::report::RecordBytes, DriverError> {
-        side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
+        self.collected(|| {
+            side_read::read_record_packets(&Self::fns(), identity, id, sub, opener, clock)
+        })
     }
 
     /// Run the file request `request` on a radio of `identity` over stream transports (schema 0.3.23, P42; [`files`]):

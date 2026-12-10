@@ -1197,7 +1197,7 @@ def test_the_leave_files_are_in_the_manifest_and_generation_is_byte_identical(fi
     assert {k: v for k, v in files.items() if k.startswith('toypacket/leave/')} == tp.leave_files()
 
 
-# ---- the credential frame class and the unlock scenarios (schema 0.3.33, P58)
+# ---- the credential frame class and the unlock scenarios (schema 0.3.33, P60)
 
 def test_the_gate_corpus_decides_credential_frames_with_and_without_the_marker_on_both_paths(files):
     corpus = json.loads(files['toypacket/gate/corpus.json'])

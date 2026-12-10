@@ -1,4 +1,4 @@
-//! Unit tier of the per-run secret, the unlock and the re-lock (schema 0.3.33, P59, ADR 0040 WP-A2) on the toypacket
+//! Unit tier of the per-run secret, the unlock and the re-lock (schema 0.3.33, P60, ADR 0040 WP-A2) on the toypacket
 //! fake radio locked with its made-up phrase.
 
 use std::fs;
