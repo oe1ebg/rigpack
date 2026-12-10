@@ -318,11 +318,13 @@ fn unchanged(u: &Unchanged) -> Value {
     })
 }
 
-/// The JSON of unsolicited events (schema 0.1.20), in arrival order: session, id, time and the frame in hex.
+/// The JSON of unsolicited events (schema 0.1.20), in arrival order: session, id, time and the frame in hex. The
+/// subscription warnings that travel in the same list ([`RadioEvent::warning`]) are not events.
 pub fn events_json(events: &[RadioEvent]) -> Value {
     Value::Array(
         events
             .iter()
+            .filter(|e| e.warning.is_none())
             .map(|e| {
                 json!({
                     "session": e.session,
@@ -335,10 +337,11 @@ pub fn events_json(events: &[RadioEvent]) -> Value {
     )
 }
 
-/// One text line per event, for the text outputs; none when nothing arrived.
+/// One text line per event and then one per subscription warning, for the text outputs; none when nothing arrived.
 pub fn event_lines(events: &[RadioEvent]) -> Vec<String> {
     events
         .iter()
+        .filter(|e| e.warning.is_none())
         .map(|e| {
             format!(
                 "event: session {} id {} at {} ms: {}",
@@ -348,12 +351,53 @@ pub fn event_lines(events: &[RadioEvent]) -> Vec<String> {
                 hex_of(&e.frame)
             )
         })
+        .chain(warning_lines(events))
+        .collect()
+}
+
+/// The JSON of the subscription warnings of a read run (schema 0.1.22), in the order they happened; none when there
+/// were none. No frame bytes.
+pub fn subscription_warnings_json(events: &[RadioEvent]) -> Option<Value> {
+    let list: Vec<Value> = events
+        .iter()
+        .filter_map(|e| {
+            e.warning.map(|w| {
+                json!({
+                    "session": e.session,
+                    "event": e.id,
+                    "frame": w.frame.name(),
+                    "outcome": w.outcome.name(),
+                })
+            })
+        })
+        .collect();
+    (!list.is_empty()).then_some(Value::Array(list))
+}
+
+/// One text line per subscription warning; none when there were none.
+fn warning_lines(events: &[RadioEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| {
+            e.warning.map(|w| {
+                format!(
+                    "warning: session {} event {}: the {} frame was {}",
+                    e.session,
+                    e.id,
+                    w.frame.name(),
+                    w.outcome.name()
+                )
+            })
+        })
         .collect()
 }
 
 fn with_events(mut v: Value, events: &[RadioEvent]) -> Value {
     if let Some(o) = v.as_object_mut() {
         o.insert("events".to_string(), events_json(events));
+        if let Some(w) = subscription_warnings_json(events) {
+            o.insert("subscription_warnings".to_string(), w);
+        }
     }
     v
 }

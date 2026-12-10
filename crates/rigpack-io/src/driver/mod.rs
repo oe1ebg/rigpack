@@ -276,6 +276,8 @@ pub mod step;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
+mod subscription_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timing_tests;
@@ -707,6 +709,11 @@ pub(crate) struct PackFns {
     /// The read-path gate of the pack's session for an identity with one more read-only opt-in enabled: the gate of
     /// the privileged read and of the drift check. It is never a write-path gate.
     pub(crate) opt_in_gate: fn(&Identity, &str) -> Result<GateFn, ProtoError>,
+    /// The read-path gate of the pack's session for an identity with the protocol's subscription opt-in enabled (ADR
+    /// 0040 WP-E2), and the one more read-only opt-in when given: the gate of a subscribing read session. Without
+    /// declared subscriptions it is the read-path gate of [`PackFns::gate`] (or of [`PackFns::opt_in_gate`]). It is
+    /// never a write-path gate.
+    pub(crate) subscription_gate: fn(&Identity, Option<&str>) -> Result<GateFn, ProtoError>,
     /// The compiled-in request-driven write of an identity ([`DriverPack::request_write`], P26): the declaration the
     /// write session checks every data frame with before the gate ([`served`]).
     pub(crate) request_write: fn(&Identity) -> Option<rigpack_proto::RequestWrite>,
@@ -723,6 +730,12 @@ pub(crate) struct PackFns {
     /// Whether the run takes the caller's interrupt at the progress points of its sessions (ADR 0033 WP14): only the
     /// interruptible identify, read, write and restore entries set it. It is never a permission and widens no gate.
     pub(crate) interruptible: bool,
+    /// Whether the read sessions of the run subscribe to the protocol's declared events after the mode was entered and
+    /// cancel before leave (ADR 0040 WP-E2). Only the core's read entries set it, for their own read session: an image
+    /// read in any transport, the diagnostic and the record read. Identify, its probe, the write path and the backup
+    /// and read-back sessions of a write or restore never do. No caller sets it; it is never a permission of the gate
+    /// of any other frame.
+    pub(crate) subscribing: bool,
 }
 
 /// The read-path gate of the pack type with the empty session.
@@ -739,6 +752,35 @@ fn opt_in_gate_of<P: DriverPack + 'static>(
 ) -> Result<GateFn, ProtoError> {
     let session = P::session(identity);
     let opt_ins: Vec<&str> = session.opt_ins.iter().copied().chain([opt_in]).collect();
+    Gate::<P>::new(
+        GatePath::Read,
+        &Session {
+            opt_ins: &opt_ins,
+            ..session
+        },
+    )
+    .map(|g| Box::new(g) as GateFn)
+}
+
+/// The read-path gate of the pack type for a subscribing read session of `identity` ([`PackFns::subscription_gate`]):
+/// the opt-ins of [`DriverPack::session`], `extra` when given, and the protocol's subscription opt-in when the protocol
+/// declares subscriptions. The path is always [`GatePath::Read`]: the gate refuses subscribe and cancel frames on the
+/// write path whatever the session lists.
+fn subscription_gate_of<P: DriverPack + 'static>(
+    identity: &Identity,
+    extra: Option<&str>,
+) -> Result<GateFn, ProtoError> {
+    // a protocol that does not load has no gate either: `Gate::new` refuses the same text
+    let protocol = rules::protocol_of(P::PROTOCOL).ok();
+    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
+    let session = P::session(identity);
+    let opt_ins: Vec<&str> = session
+        .opt_ins
+        .iter()
+        .copied()
+        .chain(extra)
+        .chain(subscription)
+        .collect();
     Gate::<P>::new(
         GatePath::Read,
         &Session {
@@ -898,12 +940,14 @@ impl<P: DriverPack + 'static> Driver<P> {
             drift: P::drift_machine,
             verification: P::verification_machine,
             opt_in_gate: opt_in_gate_of::<P>,
+            subscription_gate: subscription_gate_of::<P>,
             request_write: P::request_write,
             live_set_options: P::live_set_options,
             restore: P::restore,
             backup_state: P::backup_state,
             model_access: P::model_access,
             interruptible: false,
+            subscribing: false,
         }
     }
 

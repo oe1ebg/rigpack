@@ -113,9 +113,10 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   machine that is already leaving or has left (its own leave frame was sent) gets no second one.
 - No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
   machine without a mode.
-- After a disconnect the leave frame is the only frame the driver hands to the same link, and only once. The machine's
-  own frames after a disconnect are still never sent (`write-disconnected` and `send-after-disconnect` keep their
-  meaning). A link that fails the send records the leave as `unsent`.
+- After a disconnect the driver hands the same link only the cancel frames of a subscribing read session (section
+  "Event subscriptions") and then the leave frame, each once. Without subscriptions the leave frame is the only frame.
+  The machine's own frames after a disconnect are still never sent (`write-disconnected` and `send-after-disconnect`
+  keep their meaning). A link that fails the send records the leave as `unsent`.
 - The outcome is recorded in the `leave` member of the driver error (machine results schema 0.1.11): `answered` (a frame
   the pack's leave-answer check accepts arrived within the leave step's declared timeout), `unanswered`, `unsent` or
   `refused`. The text of the error names it. The outcome never changes the error's code and never turns a failure or a
@@ -605,6 +606,35 @@ The MCP server is `--read-only` by default. A write tool refuses before any fram
 ## Offline analysis of a capture
 
 Offline analysis of a capture (`capture decode` and `capture import`) is not a radio session. It reads a file, drives the pack's read machine on the captured answers only to learn which frames it plans, and compares those frames with the captured ones. It opens no port, uses no transport, creates no gated frame or gated vendor request, and sends nothing, so it does not count as a second session loop: every radio session still runs on the one session core of `rigpack_io::run_session`. A unit test reads the source of the import module and fails if it names a transport type or trait, a gated frame or vendor request constructor, the gate check or `run_session`.
+
+## Event subscriptions (schema 0.3.32, capabilities P58 and P59, ADR 0040)
+
+A pack may declare, per event, a subscribe and a cancel frame. They are ordinary gated frames of the read path behind
+one **subscription opt-in** per protocol: a `read_allowlist` entry on such a layout loads only when it names an opt-in
+that is declared for the read path only, the same opt-in on every such entry, and that opt-in guards no other
+`read_allowlist` entry and no `vendor_control` entry. A `write_set` entry on such a layout is refused. The gate refuses
+the frames as opt-in disabled unless the session turns the opt-in on, on the write path even when it asks, and a `deny`
+entry still wins. Turning the opt-in on changes no decision for any other frame.
+
+- **Only read runs subscribe.** The session core turns the opt-in on only for the sessions of a driver read run that use
+  the pack's own session (an image read in any transport, the diagnostic and the record side reads), and only when the
+  protocol declares subscriptions. Identify and its probe, write-path sessions and the backup and read-back sessions of
+  a write or restore run never turn it on and never send a subscribe or cancel frame, so the read-back compare is
+  exactly as without subscriptions. No caller, binding, CLI flag, MCP client, configuration or environment variable can
+  turn the opt-in on or off.
+- **Subscribe after open.** Right after the machine's mode became entered, and before the machine's next frame, the
+  session sends one subscribe frame per declared subscription, in declaration order, each through its gate and waiting
+  for its answer with the framing and timeout of its subscribe step. A machine without a mode sends none.
+- **Cancel before leave.** Before the machine's own leave frame, the session sends one cancel frame for every subscribe
+  frame it sent, in declaration order; also after a failure, an interrupt or a disconnect (the leave rule above). Each
+  frame is sent at most once and never retried, and the driver never reopens or reconnects to send it. A machine that
+  has already sent its own leave frame gets no cancel frames.
+- **A failed frame is a warning.** A subscribe or cancel frame that the radio leaves unanswered or refuses, that the link
+  fails to send or that the gate refuses adds an entry to `subscription_warnings` of the read report or the driver error
+  (machine results schema 0.1.22; no frame bytes, present only when not empty). The run keeps its result and its code,
+  and goes on with the next frame; the cancel frame of a subscription whose subscribe failed is still sent.
+- **Events stay information only** (ADR 0037). Event frames are collected as before; no gate decision, verdict, write
+  precondition, compare, error code or exit code depends on them. Nothing here decodes an event body or skips a step.
 
 ## Bluetooth slices (schema 0.3.28, capability P53, ADR 0037)
 

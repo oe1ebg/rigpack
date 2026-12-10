@@ -1873,8 +1873,15 @@ field in field order, the key, the type and the status bit numbers; an event wit
 The loader refuses a `subscriptions` entry, naming the event id and the reason, whose event is not a declared event, that
 is a second entry for an event, whose subscribe or cancel step is not a step or whose layout is not a frame layout,
 whose subscribe and cancel layouts are equal, or whose layout is also an unlock or re-lock layout. It refuses a
-`read_allowlist` or `write_set` entry whose match layout is a subscribe or cancel layout, naming the rule id and the
-event id. A `deny` entry on such a layout is allowed. The gate is unchanged: with no rule that admits them, it refuses
-a subscribe or cancel frame by default, on the read and on the write path. The later package that adds a read-only
-opt-in must relax the rule that keeps these layouts out of the read rules. `Protocol::subscriptions()` lists the entries
-and is empty without the section.
+`write_set` entry whose match layout is a subscribe or cancel layout, naming the rule id and the event id. A `deny` entry
+on such a layout is allowed.
+
+A `read_allowlist` entry on a subscribe or cancel layout (capability P59, ADR 0040 WP-E2) loads only behind the
+**subscription opt-in**, with no schema change: every such entry names the same opt-in, that opt-in is declared with
+`paths` exactly `["read"]`, and no other `read_allowlist` entry and no `vendor_control` entry names it. Every subscribe
+layout and every cancel layout has at least one such entry. The loader refuses the load, naming the rule id and the
+event or the opt-in, when an entry has no opt-in, names an opt-in that also reaches the write path, names an opt-in that
+guards another entry or another opt-in than the other entries, or when a layout has no entry. Without the opt-in the
+gate refuses these frames. Only the sessions of a read run turn the opt-in on; the write path never admits the frames.
+`Protocol::subscriptions()` lists the entries
+and its `opt_in()` the subscription opt-in; both are empty without the section.

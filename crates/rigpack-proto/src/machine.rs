@@ -59,6 +59,40 @@ pub trait Machine {
     fn accepts_leave_answer(&self, _bytes: &[u8]) -> bool {
         false
     }
+    /// The subscribe and cancel frames of the protocol's declared subscriptions (schema 0.3.32, ADR 0040 WP-E2), in
+    /// declaration order, for a session core that subscribes after the mode was entered and cancels before leave. The
+    /// machine builds the bytes (the layouts are the pack's), so a machine that needs none keeps the default: none.
+    /// Only the session core of a read run asks; a session that does not subscribe never sends them.
+    fn subscriptions(&self) -> Vec<SubscriptionFrames> {
+        Vec::new()
+    }
+    /// Whether `bytes`, heard after a subscribe or cancel frame of the step `step`, hold an answer that the pack accepts.
+    /// The default accepts nothing.
+    fn accepts_subscription_answer(&self, _step: &str, _bytes: &[u8]) -> bool {
+        false
+    }
+}
+
+/// The frame of one step of a subscription: the bytes, the step and the declared wait for its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepFrame {
+    /// The frame bytes. The session core hands them to the gate of its own path before they reach the transport.
+    pub frame: Vec<u8>,
+    /// The name of the step.
+    pub step: String,
+    /// The declared wait for the answer, in milliseconds.
+    pub timeout_ms: Millis,
+}
+
+/// The subscribe and cancel frames of one declared event (schema 0.3.32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionFrames {
+    /// The id of the declared event.
+    pub event: String,
+    /// The frame that subscribes to the event.
+    pub subscribe: StepFrame,
+    /// The frame that cancels the subscription.
+    pub cancel: StepFrame,
 }
 
 /// Where a machine is with the radio's mode (ADR 0033 WP14). The session core asks it after a session ended by an error,
@@ -166,6 +200,14 @@ pub trait Flow {
     }
     /// See [`Machine::accepts_leave_answer`]; the default accepts nothing.
     fn accepts_leave_answer(&self, _bytes: &[u8]) -> bool {
+        false
+    }
+    /// See [`Machine::subscriptions`]; the default is none.
+    fn subscriptions(&self) -> Vec<SubscriptionFrames> {
+        Vec::new()
+    }
+    /// See [`Machine::accepts_subscription_answer`]; the default accepts nothing.
+    fn accepts_subscription_answer(&self, _step: &str, _bytes: &[u8]) -> bool {
         false
     }
 }
@@ -471,6 +513,14 @@ impl<T: Flow> Machine for T {
 
     fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
         Flow::accepts_leave_answer(self, bytes)
+    }
+
+    fn subscriptions(&self) -> Vec<SubscriptionFrames> {
+        Flow::subscriptions(self)
+    }
+
+    fn accepts_subscription_answer(&self, step: &str, bytes: &[u8]) -> bool {
+        Flow::accepts_subscription_answer(self, step, bytes)
     }
 
     fn purge(&self) -> Option<PurgeDecl> {

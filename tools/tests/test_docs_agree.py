@@ -784,7 +784,7 @@ def test_capability_row_p39_is_covered_and_names_tests_in_both_tiers_and_p5_the_
 def test_the_safety_document_describes_the_leave_after_a_failure_and_the_interrupted_code():
     safety = norm(read('docs/SAFETY.md'))
     for text in ('Leave the mode after a failure', 'sends the pack\'s declared leave frame once after any error, '
-                 'interrupt or disconnect', 'the only frame the driver hands to the same link', 'never retried',
+                 'interrupt or disconnect', 'the cancel frames of a subscribing read session', 'never retried',
                  'never reopens or reconnects to send it', 'No leave is sent when the mode was never entered',
                  'No gate rule, allowlist, write set or gate semantics changed', '`answered`', '`unanswered`',
                  '`unsent`', '`refused`', 'never changes the error\'s code'):
@@ -889,3 +889,12 @@ def test_capability_row_p49_is_covered_and_names_tests_in_both_tiers_and_safety_
                  'is never overwritten', 'A dry run stores nothing', 'before any write-path frame',
                  'carry a required `stored_payload` record'):
         assert norm(text) in safety, text
+
+
+def test_the_safety_document_describes_the_event_subscriptions():
+    safety = norm(read('docs/SAFETY.md'))
+    for text in ('Event subscriptions', 'subscription opt-in', 'Only read runs subscribe', 'never send a subscribe or cancel frame',
+                 'Subscribe after open', 'Cancel before leave', 'also after a failure, an interrupt or a disconnect',
+                 'A failed frame is a warning', 'subscription_warnings', 'Events stay information only'):
+        assert text in safety, text
+    assert any(line.startswith('| P59 |') for line in read('docs/CAPABILITIES.md').splitlines())
