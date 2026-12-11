@@ -51,7 +51,7 @@
     "port_case.schema.json": "1.0.0",
     "protocol.schema.json": "1.0.0",
     "schema_case.schema.json": "1.0.0",
-    "transcript.schema.json": "1.0.0",
+    "transcript.schema.json": "1.0.1",
     "ui_e2e_case.schema.json": "1.0.0",
     "undecoded.schema.json": "1.0.0",
     "version.schema.json": "1.0.0"
