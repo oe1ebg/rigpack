@@ -25,7 +25,8 @@ version. Tags have the form `vX.Y.Z`.
 
 1. `uv run tools/release.py bump X.Y.Z` (or `just release-bump X.Y.Z`; add `--dry-run` to see the CHANGELOG section
    first). It sets every version place and writes the section from the Conventional Commits since the last tag. It
-   commits, tags and pushes nothing.
+   commits, tags and pushes nothing. A subject repeated across rounds or runs (a trailing `(round N)` is ignored) is
+   listed once, with the short hash of the newest commit.
 2. Review the diff and edit the CHANGELOG section if needed.
 3. Run the full tier: `tools/ci.sh --integration --coverage`.
 4. Commit `chore(release): vX.Y.Z`, signed.
