@@ -226,7 +226,7 @@ def test_a_malformed_new_line_never_counts_as_an_approval(repo):
     rec['approvals'].append(approval(date='2026-13-01'))
     save(record_path(repo), rec)
     problems = problems_of(repo, 'HEAD')
-    assert named(problems, 'approval line 1') and named(problems, 'has no new approval line')
+    assert named(problems, f"approval line {len(rec['approvals'])}") and named(problems, 'has no new approval line')
 
 
 @needs_git

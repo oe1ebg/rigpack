@@ -292,9 +292,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn every_kit_schema_is_at_1_0_0_and_the_after_1_0_rule_applies() {
+    fn every_kit_schema_is_at_major_1_and_the_after_1_0_rule_applies() {
         for (name, _) in SCHEMAS {
-            assert_eq!(schema_version(name).unwrap(), "1.0.0", "{name}");
+            // the transcript schema has the owner-approved editorial patch 1.0.1 (issue 328)
+            let kit = if *name == "transcript.schema.json" {
+                "1.0.1"
+            } else {
+                "1.0.0"
+            };
+            assert_eq!(schema_version(name).unwrap(), kit, "{name}");
             for v in ["1.0.0", "1.0.7"] {
                 check_schema_version(v, name, "d").unwrap();
             }
@@ -302,7 +308,7 @@ mod tests {
                 let e = check_schema_version(v, name, "d").unwrap_err().to_string();
                 assert!(
                     e.contains(&format!(
-                        "schema_version {v} is not supported by {name} 1.0.0"
+                        "schema_version {v} is not supported by {name} {kit}"
                     )),
                     "{e}"
                 );

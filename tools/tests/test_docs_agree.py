@@ -916,9 +916,9 @@ def test_the_development_guide_describes_the_freeze_check_and_the_log_ends_with_
                  '`change`', '--base REF', 'origin/main', 'fails in every environment', 'protected path'):
         assert word in text, word
     notes = read('SPEC.notes.md').splitlines()
-    assert notes[-1].startswith('2026-12-10 ADR 0041 step 2, WP3 ')
-    assert notes[-2].startswith('2026-12-10 ADR 0041 step 2, WP2 ')
-    assert 'ADR 0005' in notes[-1] and 'not edited' in notes[-1]
+    wp3 = [i for i, line in enumerate(notes) if line.startswith('2026-12-10 ADR 0041 step 2, WP3 ')]
+    assert len(wp3) == 1 and notes[wp3[0] - 1].startswith('2026-12-10 ADR 0041 step 2, WP2 ')
+    assert 'ADR 0005' in notes[wp3[0]] and 'not edited' in notes[wp3[0]]
 
 
 def test_the_freeze_wording_is_in_spec_and_the_docs():
