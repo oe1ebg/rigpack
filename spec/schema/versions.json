@@ -118,8 +118,8 @@
       "sha256": "73f5f594d46b43dc2005c34a39845975b5cb6f0dae48ec4755daed0acaf7ca11"
     },
     "transcript.schema.json": {
-      "version": "1.0.0",
-      "sha256": "d568e142ca20e6ce1f15dbd2d4a8e2ab60967e8520bae90739d33b9637d9bc0b"
+      "version": "1.0.1",
+      "sha256": "6042e1ff5f04bd0d3c402909d2c2ab37a799035188d0e840e75bfd85f3b705f8"
     },
     "ui_e2e_case.schema.json": {
       "version": "1.0.0",
