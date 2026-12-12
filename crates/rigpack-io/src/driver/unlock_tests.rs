@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Fault, Who};
 use rigpack_pack_toypacket::proto::{LOCKED_FIRMWARE, LOCK_PHRASE};
 use rigpack_pack_toypacket::TpGate;
-use rigpack_proto::{DriverPack, GatePath, Identity, SecretValue, UnlockPath};
+use rigpack_proto::{DriverPack, GatePath, Identity, SecretValue, UnlockEntry, UnlockPath};
 use serde_json::json;
 
 use super::{unlock, Report};
@@ -45,6 +45,18 @@ fn locked_image() -> Vec<u8> {
 
 fn locked_identity() -> Identity {
     TpGate::identity(&locked_image()).unwrap()
+}
+
+/// The made-up `secret` admitted for a read of the locked identity, with its unlock entry.
+fn admitted(secret: &str) -> Option<(SecretValue, UnlockEntry)> {
+    let pack = Driver::<TpGate>::fns();
+    unlock::admit(
+        &pack,
+        Some(&locked_identity()),
+        &[UnlockPath::Read],
+        Some(SecretValue::new(secret)),
+    )
+    .unwrap()
 }
 
 fn locked_radio() -> PacketBench {
@@ -424,7 +436,7 @@ fn the_session_unlock_needs_the_packs_frames_and_a_frame_the_secret_fits() {
     assert!(unlock::session_unlock(&base, &identity, GatePath::Read)
         .unwrap()
         .is_none());
-    let codes = unlock::scoped(Some(SecretValue::new(GOOD)), || {
+    let codes = unlock::scoped(admitted(GOOD), || {
         let some = unlock::session_unlock(&base, &identity, GatePath::Write)?;
         assert!(some.is_some_and(|u| u.relock.is_some() && u.relock_step == "tp_relock_step"));
         assert!(unlock::session_unlock(&base, &other, GatePath::Read)?.is_none());
@@ -580,7 +592,7 @@ fn a_refused_relock_in_the_backup_read_opens_no_later_session_and_writes_nothing
 fn after_a_failed_relock_only_the_read_back_of_an_opened_write_still_opens() {
     let pack = Driver::<TpGate>::fns();
     let identity = locked_identity();
-    let secret = || Some(SecretValue::new(GOOD));
+    let secret = || admitted(GOOD);
     // before the write session: the next session of either path ends with relock-failed before it opens
     for path in [GatePath::Read, GatePath::Write] {
         let e = unlock::scoped(secret(), || {
@@ -749,7 +761,7 @@ fn unlocked_session(
         event,
         sent: Vec::new(),
     };
-    let end = unlock::scoped(Some(SecretValue::new(GOOD)), || {
+    let end = unlock::scoped(admitted(GOOD), || {
         let mut core = Core::new(super::flow::session_on(
             Driver::<TpGate>::fns(),
             "read",
@@ -1342,4 +1354,104 @@ fn a_step_core_with_or_without_a_secret_ends_with_io_on_an_event_that_answers_no
     );
     assert!(matches!(r, Ok(Report::DryRun(_))), "{r:?}");
     fs::remove_dir_all(&d).unwrap();
+}
+
+// ------------------------------------------------------------------ the run's capture watch (ADR 0040 follow-up)
+
+/// How many `secret` redactions a recorder makes on this thread, now, in a received frame that holds the made-up
+/// secret in plain and padded form.
+fn echo_redactions() -> usize {
+    use crate::{Event, Kind, PacketTransport, RedactionKind, Tap, Transcript};
+    let frame = [b"<".as_slice(), GOOD.as_bytes(), b"|", LOCK_PHRASE, b">"].concat();
+    let fake = Transcript::new(
+        Kind::Packet,
+        vec![Event::Recv {
+            at: 1,
+            bytes: frame.clone(),
+        }],
+    )
+    .packet_fake();
+    let mut tap = Tap::record(fake);
+    assert_eq!(
+        tap.recv(1000, 64).unwrap(),
+        frame,
+        "the caller gets the real bytes"
+    );
+    tap.transcript(Kind::Packet)
+        .redactions
+        .iter()
+        .filter(|r| r.kind == RedactionKind::Secret)
+        .count()
+}
+
+#[test]
+fn the_capture_watch_lives_exactly_as_long_as_the_run_that_admitted_the_secret() {
+    assert_eq!(echo_redactions(), 0, "no run, no watch");
+    // inside the run the taps redact the echo; after it ends no watch remains
+    let inside = unlock::scoped(admitted(GOOD), || Ok(echo_redactions())).unwrap();
+    assert!(inside >= 2, "both forms redacted inside the run: {inside}");
+    assert_eq!(echo_redactions(), 0, "after a run that succeeded");
+    // a run that ends with an error
+    let e = unlock::scoped(admitted(GOOD), || -> Result<(), DriverError> {
+        assert!(echo_redactions() > 0);
+        Err(DriverError::Interrupted)
+    })
+    .unwrap_err();
+    assert_eq!(e.code(), "interrupted");
+    assert_eq!(echo_redactions(), 0, "after a run that failed");
+    // a run that returns early, before its first step: the session core's run state is dropped unfinished
+    let pack = Driver::<TpGate>::fns();
+    let scope = unlock::Admission::read(&pack, &locked_identity())
+        .admit(Some(SecretValue::new(GOOD)))
+        .unwrap();
+    assert!(scope.is_some());
+    assert!(
+        echo_redactions() > 0,
+        "the core's watch starts at admission"
+    );
+    drop(scope);
+    assert_eq!(echo_redactions(), 0, "after a run state dropped unfinished");
+    // a run that panics
+    let panicked = std::panic::catch_unwind(|| {
+        let _ = unlock::scoped(admitted(GOOD), || -> Result<(), DriverError> {
+            panic!("made-up failure")
+        });
+    });
+    assert!(panicked.is_err());
+    assert_eq!(echo_redactions(), 0, "after a run that panicked");
+    // a dropped secret makes no watch
+    let other = TpGate::identity(&image("1.01", "Home")).unwrap();
+    let dropped = unlock::admit(
+        &pack,
+        Some(&other),
+        &[UnlockPath::Read],
+        Some(SecretValue::new(GOOD)),
+    )
+    .unwrap();
+    let none = unlock::scoped(dropped, || Ok(echo_redactions())).unwrap();
+    assert_eq!(
+        none, 0,
+        "a secret that no unlock entry covers is not watched"
+    );
+}
+
+#[test]
+fn a_read_of_a_radio_that_echoes_the_phrase_succeeds_and_its_transcript_holds_no_form_of_it() {
+    use rigpack_pack_toypacket::fake_radio::Echo;
+    for echo in [Echo::Plain, Echo::Padded] {
+        let d = dir(&format!("echo-{echo:?}"));
+        let b = PacketBench::new(
+            PacketRadio::new(locked_image(), Who::Normal)
+                .locked(LOCK_PHRASE)
+                .echoing(echo),
+        );
+        let report = driver(&d, false, Some(GOOD)).read_packets(
+            &locked_identity(),
+            &mut b.clone(),
+            &mut b.clock(),
+        );
+        fs::remove_dir_all(&d).unwrap();
+        assert!(report.is_ok(), "{echo:?}: {:?}", report.err());
+        assert_eq!(b.radio.borrow().unlock_frames(), 1, "{echo:?}");
+    }
 }
