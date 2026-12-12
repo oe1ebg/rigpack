@@ -5,7 +5,7 @@
 # - merge queue (`merge_group`): `checks` and `windows` on the queue's combined commit; `safety` is skipped there (a
 #   skipped required check counts as passed), because its full tiers already ran on the PR. The concurrency group is
 #   the queue ref, which is unique per entry, and queue runs are never cancelled.
-# - PRs that touch a safety path (the list in .archon/radio-cps-factory.json): also the full tiers with coverage and
+# - PRs that touch a safety path (the list in .archon/factory.json): also the full tiers with coverage and
 #   cargo-deny (job `safety`).
 # tools/ci.sh runs the deny-list check first and fails in CI when RIGPACK_DENY_LIST is empty, so every job that runs
 # it gets the secret.
@@ -125,7 +125,7 @@ jobs:
             ${{ runner.os }}-${{ github.job }}-pnpm-
       - run: bash tools/ci.sh --skip-text-checks
   safety:
-    # Full tiers only for PRs that touch a safety path. The paths come from .archon/radio-cps-factory.json, so the
+    # Full tiers only for PRs that touch a safety path. The paths come from .archon/factory.json, so the
     # list is kept in one place; the tool versions come from tools/build_deps.json.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -142,7 +142,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import fnmatch, json, os, subprocess
-          globs = json.load(open(".archon/radio-cps-factory.json", encoding="utf-8"))["safety_paths"]
+          globs = json.load(open(".archon/factory.json", encoding="utf-8"))["safety_paths"]
           changed = subprocess.run(["git", "diff", "--name-only", os.environ["BASE_SHA"] + "...HEAD"],
                                    check=True, capture_output=True, text=True).stdout.split()
           hits = sorted({p for p in changed for g in globs if fnmatch.fnmatchcase(p, g)})

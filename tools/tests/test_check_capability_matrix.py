@@ -176,7 +176,7 @@ def test_development_guide_shows_the_placeholder_policy_entry():
     section = text.split('## The capability-matrix check', 1)[1].split('\n## ', 1)[0]
     assert ('["uv", "run", "python", "tools/check_capability_matrix.py", "--name", "a", "--needs-command", '
             '"{oracle_runner}"]') in section
-    for word in ('.archon/.env', '.archon/radio-cps-factory.json', 'runner_env', 'CI never runs an oracle'):
+    for word in ('.archon/.env', '.archon/factory.json', 'runner_env', 'CI never runs an oracle'):
         assert word in section, word
 
 

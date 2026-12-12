@@ -328,7 +328,7 @@ section; the owner signs the commit and the tag. The flow, the staged workflow i
 ## What runs where
 
 - GitHub CI runs the unit tier (`tools/ci.sh`) on Ubuntu, and on Windows too for pull requests.
-- A pull request that touches a safety path (the `safety_paths` of `.archon/radio-cps-factory.json`) also gets the CI
+- A pull request that touches a safety path (the `safety_paths` of the factory descriptor `.archon/factory.json`) also gets the CI
   job `safety`: the full tiers with coverage and cargo-deny (`tools/ci.sh --integration --coverage`), with the pinned
   cargo-deny and cargo-llvm-cov of `tools/build_deps.json`.
 - Otherwise the full tiers run locally (`just dev-tools`, `just audit`, `just ci --integration --coverage`) and in
@@ -360,7 +360,7 @@ CI never runs an oracle. Only factory runs do, through the oracle checks of the 
 report. No counts go into the repository. The owner does two steps by hand:
 
 1. set the `runner_env` variables in `.archon/.env` in the owner's home folder;
-2. add one check entry per oracle to `.archon/radio-cps-factory.json`, with this command (placeholders only):
+2. add one check entry per oracle to the factory descriptor `.archon/factory.json`, with this command (placeholders only):
 
 ```json
 ["uv", "run", "python", "tools/check_capability_matrix.py", "--name", "a", "--needs-command", "{oracle_runner}"]
