@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cellText, changedValues, columnsOf, lockedKeys, parseCell, rangeText, slotOf } from '../logic/channels.js';
   import type { Column } from '../logic/channels.js';
+  import { isRedacted } from '../logic/format.js';
   import type { Rec } from '../logic/doc.js';
   import type { Session, SessionState } from '../logic/session.js';
 
@@ -40,6 +41,7 @@
     const d: Record<string, string | boolean> = {};
     if (e) for (const c of columns) {
       const v = e[c.key];
+      if (c.kind === 'redacted' || isRedacted(v)) continue;
       if (c.kind === 'boolean') d[c.key] = Boolean(v);
       else if (c.kind !== 'complex') d[c.key] = v === undefined ? '' : String(v);
     }
@@ -64,7 +66,7 @@
     }
     const edited: Record<string, string | number | boolean> = {};
     for (const c of columns) {
-      if (c.kind === 'complex' || c.readOnly) continue;
+      if (c.kind === 'complex' || c.kind === 'redacted' || c.readOnly || isRedacted(entry[c.key])) continue;
       const raw = draft[c.key];
       if (raw === undefined || raw === shown[c.key]) continue;
       const parsed = parseCell(c, raw, locks.get(c.key));
@@ -162,7 +164,7 @@
               </ul>
             {/if}
             {#each columns as c (c.key)}
-              {#if c.kind === 'complex'}
+              {#if c.kind === 'complex' || c.kind === 'redacted' || isRedacted(entry[c.key])}
                 <div class="field">
                   <span class="label">{c.key}</span>
                   <code class="json">{cellText(entry, c)}</code>

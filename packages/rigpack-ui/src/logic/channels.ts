@@ -3,9 +3,9 @@
 // enum of any radio.
 import type { ChannelList, ChannelsGetResult, FieldCondition, FieldEffect, FieldInfo, LockedField } from 'rigpack-js';
 import type { Rec } from './doc.js';
-import { shortValue } from './format.js';
+import { isRedacted, shortValue } from './format.js';
 
-export type FieldKind = 'text' | 'number' | 'boolean' | 'choice' | 'complex';
+export type FieldKind = 'text' | 'number' | 'boolean' | 'choice' | 'complex' | 'redacted';
 
 export interface Column {
   key: string;
@@ -73,6 +73,7 @@ function numberOf(v: unknown): number | undefined {
 
 /** The kind of input a field of a type needs; the type string is the pack's, `sample` (a value the field holds) is the fallback. */
 export function kindOfType(type: string, choices: readonly string[] | null | undefined, sample?: unknown): FieldKind {
+  if (isRedacted(sample)) return 'redacted';
   if (choices && choices.length > 0) return 'choice';
   if (/^(bool|boolean|flag)$/i.test(type)) return 'boolean';
   if (/^(u|s|i)\d+/.test(type) || /^bcd/.test(type) || /^(int|uint|number|float)/i.test(type)) return 'number';
@@ -94,7 +95,7 @@ export function columnOf(info: FieldInfo, sample?: unknown): Column {
     kind: kindOfType(info.type, info.choices, sample),
     choices: info.choices ?? null,
     readOnly: info.read_only,
-    editable: !info.read_only && declared.editable !== false,
+    editable: !info.read_only && declared.editable !== false && !isRedacted(sample),
     blockedBy,
     reason: blockedBy === null ? null : reasonText(blockedBy, declared.condition),
     effects: describeEffects(declared.effects),
@@ -109,8 +110,10 @@ export function columnOf(info: FieldInfo, sample?: unknown): Column {
 
 /** The columns of the grid: exactly those of the `channelsGet` result, in its order. */
 export function columnsOf(result: ChannelsGetResult): Column[] {
-  const first = (result.entries[0] ?? {}) as Rec;
-  return result.columns.map((c) => columnOf(c, first[c.key]));
+  const entries = result.entries as Rec[];
+  const first = (entries[0] ?? {}) as Rec;
+  // a column holding the redaction marker in any entry is a redacted column, whatever the first entry holds
+  return result.columns.map((c) => columnOf(c, entries.find((e) => isRedacted(e[c.key]))?.[c.key] ?? first[c.key]));
 }
 
 /** The address of an entry as `channelsSet` / `channelsDelete` take it: the entry's `slot`, or its position. */
@@ -125,6 +128,7 @@ export function slotOf(list: ChannelList, entry: Rec, position: number): number 
 export function cellText(entry: Rec, column: Column): string {
   const v = entry[column.key];
   if (v === undefined) return '';
+  if (isRedacted(v)) return 'redacted';
   if (typeof v === 'string') return v;
   if (typeof v === 'boolean') return v ? 'yes' : 'no';
   return shortValue(v);
@@ -137,6 +141,7 @@ export type Parsed = { ok: true; value: string | number | boolean } | { ok: fals
  * is not editable (the column says so, or `lockedReason` for this entry) is refused here, before any call.
  */
 export function parseCell(column: Column, input: string | boolean, lockedReason?: string | null): Parsed {
+  if (column.kind === 'redacted') return { ok: false, error: `${column.key} is secret and redacted, it is not edited` };
   if (column.readOnly) return { ok: false, error: `${column.key} is read only` };
   if (!column.editable) return { ok: false, error: `${column.key} is ${column.reason ?? 'not editable'}` };
   if (lockedReason) return { ok: false, error: `${column.key} is ${lockedReason}` };

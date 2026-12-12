@@ -3,6 +3,7 @@
 import type { SettingInfo, SettingsGetResult } from 'rigpack-js';
 import { columnOf, rangeText } from './channels.js';
 import type { FieldKind } from './channels.js';
+import { isRedacted } from './format.js';
 
 export interface SettingField {
   key: string;
@@ -53,6 +54,7 @@ export type Coerced = { ok: true; value: string | number | boolean } | { ok: fal
  * A refused value gives the message before any call; `settingsSet` checks again.
  */
 export function coerceSetting(field: SettingField, input: string | boolean): Coerced {
+  if (field.kind === 'redacted' || isRedacted(field.value)) return { ok: false, error: `${field.key} is secret and redacted, it is not edited` };
   if (field.readOnly) return { ok: false, error: `${field.key} is read only` };
   if (!field.editable) return { ok: false, error: `${field.key} is ${field.reason ?? 'not editable'}` };
   switch (field.kind) {

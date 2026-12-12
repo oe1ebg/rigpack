@@ -84,6 +84,33 @@ describe('channels', () => {
   });
 });
 
+describe('channels: redacted values', () => {
+  const M = { redacted: true };
+  it('gives the redacted kind to a marker sample whatever the type or choices', () => {
+    for (const type of ['bcd_be', 'u16le', 'text', 'bool']) expect(kindOfType(type, null, M)).toBe('redacted');
+    expect(kindOfType('u8', ['a', 'b'], M)).toBe('redacted');
+    expect(kindOfType('u8', null, { redacted: false })).toBe('number');
+    const info = { key: 'k', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false };
+    expect(columnOf(info as never, M)).toMatchObject({ kind: 'redacted', editable: false });
+  });
+
+  it('shows a marker cell as redacted, finds the marker in a later entry, and refuses a redacted column', () => {
+    const later = {
+      ...result,
+      columns: [COLUMNS[2]],
+      entries: [{ slot: 0, level: 3 }, { slot: 1, level: M }],
+    } as unknown as ChannelsGetResult;
+    const c = columnsOf(later)[0]!;
+    expect(c.kind).toBe('redacted');
+    expect(cellText({ slot: 1, level: M }, c)).toBe('redacted');
+    expect(cellText({ slot: 0, level: 3 }, columnOf(COLUMNS[2] as never))).toBe('3');
+    expect(cellText({ slot: 1, level: M }, columnOf(COLUMNS[2] as never))).toBe('redacted');
+    const r = parseCell(c, '5');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/level.*(redacted|secret)/);
+  });
+});
+
 describe('dependency rules (schema 0.1.12)', () => {
   const info = (extra: Record<string, unknown>) => ({ key: 'k', type: 'u8', choices: null, range: null, unit: null, read_only: false, ...extra }) as never;
 
