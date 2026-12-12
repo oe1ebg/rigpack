@@ -57,6 +57,27 @@ describe('SettingsForm', () => {
   });
 });
 
+describe('SettingsForm: redacted value', () => {
+  const secret = { key: 'lock_code', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false, value: { redacted: true } };
+
+  it('shows the text redacted in a non-editable element, no control, and never calls settingsSet', async () => {
+    const { api, session } = openSession({ settingsGet: () => ({ pack: 'madeup', setting: null, settings: [...SETTINGS, secret] }) });
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    const el = container.querySelector('#s-lock_code');
+    expect(el?.tagName).toBe('CODE');
+    expect(el?.textContent).toBe('redacted');
+    expect(container.querySelector('input#s-lock_code, select#s-lock_code')).toBeNull();
+    expect(container.textContent).not.toContain('[object Object]');
+    if (el) {
+      await fireEvent.change(el);
+      await fireEvent.input(el);
+    }
+    expect(api.calls['settingsSet']).toBeUndefined();
+    expect(session.state.document).toBe(DOC);
+    expect(session.state.dirty).toBe(false);
+  });
+});
+
 describe('SettingsForm: dependency rules', () => {
   const ruled = { settingsGet: () => ({ pack: 'madeup', setting: null, settings: RULE_SETTINGS }) };
 

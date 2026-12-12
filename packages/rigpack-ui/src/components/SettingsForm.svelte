@@ -16,6 +16,7 @@
   const fields: SettingField[] = $derived(got && got.ok ? formOf(got.value) : []);
 
   function commit(f: SettingField, input: string | boolean): void {
+    if (f.kind === 'redacted') return;
     const c = coerceSetting(f, input);
     if (!c.ok) {
       errors[f.key] = c.error;
@@ -46,7 +47,9 @@
       {#each fields as f (f.key)}
         <div class="setting" class:bad={errors[f.key]} class:locked={!f.editable && !f.readOnly}>
           <label for={`s-${f.key}`}>{f.key}</label>
-          {#if f.readOnly || f.kind === 'complex'}
+          {#if f.kind === 'redacted'}
+            <code class="json redacted" id={`s-${f.key}`}>redacted</code>
+          {:else if f.readOnly || f.kind === 'complex'}
             <code class="json" id={`s-${f.key}`}>{shortValue(f.value, 100)}</code>
           {:else if f.kind === 'choice'}
             <select id={`s-${f.key}`} disabled={!f.editable} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)}>

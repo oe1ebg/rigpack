@@ -22,6 +22,7 @@ import {
   memoryPlatform,
   packOfRadio,
   readBytes,
+  readJson,
   sessionImage,
   tempDir,
 } from './support.js';
@@ -123,6 +124,29 @@ describe.each(PACKS)('%s: the edit cases through the UI', (pack) => {
     doc = rigpack.settingsSet(doc, s.setting, s.value, { template: base }).document!;
     expect(JSON.parse(String(platform.saved[0]!.data))).toEqual(JSON.parse(JSON.stringify(doc)));
     expect(platform.saved[1]!.data).toBe(rigpack.documentToYaml(doc));
+  });
+});
+
+describe('a secret setting in the Settings view', () => {
+  it('shows lock_code as redacted with no enabled control and none of the secret values of the file, other settings keep their controls', async () => {
+    const name = 'image_a_basic.tcimg';
+    const secrets = readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', 'image_a_basic.secrets.json').secrets;
+    const platform = memoryPlatform({ files: [{ name, bytes: readBytes('toyclone', 'files', name) }] });
+    const session = createSession(api);
+    render(App, { props: { api, platform, session } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Open…' }));
+    await screen.findByRole('heading', { name: 'Findings' });
+    await tab('Settings');
+    const root = document.body;
+    expect(root.textContent).not.toContain('[object Object]');
+    const lock = document.getElementById('s-lock_code');
+    expect(lock).not.toBeNull();
+    expect(lock!.textContent).toBe('redacted');
+    expect(document.querySelector('input#s-lock_code, select#s-lock_code')).toBeNull();
+    for (const value of Object.values(secrets)) expect(root.textContent).not.toContain(String(value));
+    const others = Array.from(document.querySelectorAll('.setting input:not(:disabled), .setting select:not(:disabled)'));
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every((el) => el.id !== 's-lock_code')).toBe(true);
   });
 });
 
