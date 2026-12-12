@@ -316,6 +316,19 @@ impl UnlockEntry {
         )
     }
 
+    /// The secret as the declared field holds it: the encoded bytes padded to the field width with the declared pad
+    /// byte (zero when none is declared). `None` when the field is narrower than the secret. The capture taps scan
+    /// received bytes for this form and for the plain encoded form (`secret.bytes()`).
+    pub fn padded_secret(&self, secret: &SecretValue) -> Option<Vec<u8>> {
+        let value = secret.bytes();
+        let width = self.place.width;
+        (value.len() <= width).then(|| {
+            let mut bytes = vec![self.secret.pad.unwrap_or(0); width];
+            bytes[..value.len()].copy_from_slice(value);
+            bytes
+        })
+    }
+
     /// The models the entry applies to.
     pub fn models(&self) -> &[String] {
         &self.models

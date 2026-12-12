@@ -36,6 +36,7 @@ use rigpack_proto::{
 use super::exchange::GateFn;
 use super::rules::protocol_of;
 use super::PackFns;
+use crate::capture::Watch;
 use crate::error::DriverError;
 
 /// The secret of the run in force on this thread, the re-locks that failed in it and whether its write session opened.
@@ -94,13 +95,14 @@ fn applicable(
 
 /// The run's secret, checked before anything opens: `identity` is the run's known identity (none when it is not known
 /// yet) and `paths` the paths of the run's sessions. `Ok(None)` when no unlock entry applies (a supplied secret is
-/// dropped here) or the slot is optional and none was supplied.
+/// dropped here) or the slot is optional and none was supplied. An admitted secret comes with the unlock entry that
+/// admitted it, for the run's capture watch ([`Scoped::new`]).
 pub(crate) fn admit(
     pack: &PackFns,
     identity: Option<&Identity>,
     paths: &[UnlockPath],
     secret: Option<SecretValue>,
-) -> Result<Option<SecretValue>, DriverError> {
+) -> Result<Option<(SecretValue, UnlockEntry)>, DriverError> {
     let Some((_, entry)) = identity.and_then(|id| applicable(pack, id, paths)) else {
         return Ok(None);
     };
@@ -118,23 +120,40 @@ pub(crate) fn admit(
             max: slot.max,
             encoding: slot.encoding_name(),
         }),
-        secret => Ok(secret),
+        secret => Ok(secret.map(|s| (s, entry))),
     }
 }
 
 /// The run state of one admitted secret, carried between the calls that make up the run: the native driver enters it
 /// once around the whole run ([`scoped`]), a session core ([`super::step::Core`]) at each of its resumes. It holds the
 /// secret, the failed re-locks and whether the write session opened; dropping it drops the secret.
-pub(crate) struct Scoped(Option<Run>);
+///
+/// It also holds the run's capture watch ([`crate::capture::Watch`]) from its creation to its end: while it lives,
+/// every capture tap on this thread redacts the secret's padded and plain forms in the received bytes. The watch is
+/// not tied to [`Scoped::within`], because a session core's pump does its transport I/O between resumes.
+pub(crate) struct Scoped(Option<Run>, #[allow(dead_code)] Watch);
 
 impl Scoped {
-    /// The run state of `secret`, before anything of the run happened.
-    pub(crate) fn new(secret: SecretValue) -> Scoped {
-        Scoped(Some(Run {
-            secret: Rc::new(secret),
-            relock_failed: Vec::new(),
-            wrote: false,
-        }))
+    /// The run state of `secret`, admitted by `entry`, before anything of the run happened. The run's capture watch
+    /// starts here.
+    pub(crate) fn new(secret: SecretValue, entry: &UnlockEntry) -> Scoped {
+        // the plain encoded form is the padded form's first `len` bytes; a secret wider than the field has neither
+        // form, and no frame of the run can carry it (the fill refuses it before the session opens)
+        let padded = entry.padded_secret(&secret);
+        let mut plain = padded
+            .as_ref()
+            .map(|p| p[..secret.len()].to_vec())
+            .unwrap_or_default();
+        let watch = Watch::new(&entry.secret.key, padded, &plain);
+        plain.fill(0);
+        Scoped(
+            Some(Run {
+                secret: Rc::new(secret),
+                relock_failed: Vec::new(),
+                wrote: false,
+            }),
+            watch,
+        )
     }
 
     /// Run `run` with this run in force on this thread, then take the run state back. The run that was in force before
@@ -159,13 +178,13 @@ impl Scoped {
 /// Run `run` with `secret` as the run's secret, then drop it. A run that succeeds after a failed re-lock ends with
 /// `relock-failed`. Without a secret `run` runs unchanged.
 pub(crate) fn scoped<R>(
-    secret: Option<SecretValue>,
+    secret: Option<(SecretValue, UnlockEntry)>,
     run: impl FnOnce() -> Result<R, DriverError>,
 ) -> Result<R, DriverError> {
-    let Some(secret) = secret else {
+    let Some((secret, entry)) = secret else {
         return run();
     };
-    let mut scope = Scoped::new(secret);
+    let mut scope = Scoped::new(secret, &entry);
     let result = scope.within(run);
     scope.finish(result)
 }
@@ -222,7 +241,8 @@ impl Admission {
 
     /// [`admit`] `secret`: the run state of an admitted secret, none when the run goes on without one.
     pub(crate) fn admit(self, secret: Option<SecretValue>) -> Result<Option<Scoped>, DriverError> {
-        admit(&self.pack, self.identity.as_ref(), self.paths, secret).map(|s| s.map(Scoped::new))
+        admit(&self.pack, self.identity.as_ref(), self.paths, secret)
+            .map(|s| s.map(|(secret, entry)| Scoped::new(secret, &entry)))
     }
 }
 
