@@ -8,11 +8,6 @@ all-features = true
 # RustSec advisory database; any vulnerability or unmaintained/unsound notice fails the check
 version = 2
 yanked = "deny"
-# owner decision 2026-11-24 (as in jayt, 2026-11-17): chrono is unmaintained (no vulnerability). It comes in only through rmcp and
-# schemars; remove this entry when they no longer pull it in.
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; transitive via rmcp and schemars" },
-]
 
 [licenses]
 version = 2
