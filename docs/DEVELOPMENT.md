@@ -40,7 +40,16 @@ do the later steps start.
 They run in parallel: tool tests, spec, fixtures, rust and dependency policy start together. python starts after rust
 (one host build at a time in the cargo target directory), and with `--coverage` also after the tool tests, whose Python
 coverage data its floor check reads. javascript starts after the tool tests, which read sources that its build generates.
-There is no switch for a serial run.
+Under the load cap the later steps run one after another instead, in the same order.
+
+**Load cap.** `RIGPACK_CI_JOBS=N` (a positive whole number) caps every tool at N workers: cargo builds and test threads
+(`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`), pytest (`-n N` instead of `-n auto`), vitest (`--maxWorkers=N`) and pnpm (one
+workspace package at a time). The later steps then run one after another, so the cap holds for the whole run. A factory
+gate run (`RCF_GATE_CHECK`, or `RCF_NESTED_SANDBOX` where the pack sets only that) is capped too: N is `RIGPACK_CI_JOBS`,
+else the factory's `RCF_CHECK_JOBS`, else half the cores, and the run also lowers its own priority (`renice -n 10`).
+`RCF_CHECK_JOBS` alone, outside a gate run, changes nothing. The run prints `load cap: N workers per tool` at the start. Without either variable,
+interactive runs and GitHub CI keep full speed and the parallel steps. The cap exists so that the factory host stays
+usable while a run checks rigpack (owner request, 2026-12-12).
 
 **Rust toolchain.** The step runs `rustup toolchain install --no-self-update` (rustup 1.28 or later), which installs the
 toolchain pinned in `rust-toolchain.toml` with the components that file names, and does nothing when they are there. It

@@ -72,7 +72,7 @@ def _fake_scanner(repo):
 
 
 def _run(repo, **env):
-    environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST")}
+    environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST", "RCF_NESTED_SANDBOX", "RCF_GATE_CHECK", "RCF_CHECK_JOBS", "RIGPACK_CI_JOBS")}
     # a betterleaks of the developer machine must not decide these tests: keep only the stub folder and the system's
     environ["PATH"] = os.pathsep.join(
         [d for d in environ.get("PATH", "").split(os.pathsep) if not os.path.exists(os.path.join(d, "betterleaks"))]
