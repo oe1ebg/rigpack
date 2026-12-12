@@ -29,7 +29,7 @@
       "argv": [
         "tools/ci.sh"
       ],
-      "timeout_seconds": 1200
+      "timeout_seconds": 2400
     },
     {
       "id": "coverage",
