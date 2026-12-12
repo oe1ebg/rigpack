@@ -20,6 +20,35 @@ done
 # Python tools: a text read or write without an explicit encoding is an error (Windows defaults to cp1252)
 export PYTHONWARNDEFAULTENCODING=1 PYTHONWARNINGS=error::EncodingWarning
 
+# The load cap (owner request 2026-12-12): the factory host stays usable for other work. The cap is on when
+# RIGPACK_CI_JOBS is set, or in a factory gate run (RCF_GATE_CHECK, or RCF_NESTED_SANDBOX where the pack sets only that).
+# N is RIGPACK_CI_JOBS, else the factory's RCF_CHECK_JOBS, else half the cores. Under the cap every tool gets at most N
+# workers (cargo builds and test threads, pytest, vitest, one pnpm package at a time), the later steps run one after
+# another instead of in parallel, and a factory gate run lowers its own priority. Without these variables nothing
+# changes: full speed, later steps in parallel.
+whole_number() {  # NAME VALUE: a positive whole number, or exit 2
+  case "$2" in
+    ''|*[!0-9]*|0) echo "$1 must be a positive whole number" >&2; exit 2 ;;
+  esac
+}
+CAP=""; GATE=""
+if [ -n "${RCF_GATE_CHECK:-}" ] || [ -n "${RCF_NESTED_SANDBOX:-}" ]; then GATE=1; fi
+if [ -n "${RIGPACK_CI_JOBS:-}" ]; then
+  whole_number RIGPACK_CI_JOBS "$RIGPACK_CI_JOBS"; CAP=$RIGPACK_CI_JOBS
+elif [ -n "$GATE" ] && [ -n "${RCF_CHECK_JOBS:-}" ]; then
+  whole_number RCF_CHECK_JOBS "$RCF_CHECK_JOBS"; CAP=$RCF_CHECK_JOBS
+elif [ -n "$GATE" ]; then
+  cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+  CAP=$((cores / 2)); if [ "$CAP" -lt 1 ]; then CAP=1; fi
+fi
+if [ -n "$GATE" ] && command -v renice >/dev/null 2>&1; then renice -n 10 -p $$ >/dev/null 2>&1 || true; fi
+PYTEST_WORKERS=auto; VITEST_WORKERS=()
+if [ -n "$CAP" ]; then
+  export CARGO_BUILD_JOBS=$CAP RUST_TEST_THREADS=$CAP npm_config_workspace_concurrency=1
+  PYTEST_WORKERS=$CAP; VITEST_WORKERS=(--maxWorkers="$CAP")
+  printf 'load cap: %s workers per tool, later steps one after another\n' "$CAP"
+fi
+
 step() { printf '\n== %s\n' "$*"; }
 skip() { printf '   (skipped: %s)\n' "$*"; }
 # a step that runs nothing: the timing summary lists it as skipped. A skipped part of a step that runs uses `skip`
@@ -77,6 +106,8 @@ later() {
   local n=${#P_NAME[@]}
   P_NAME[n]=$1; P_FN[n]=$2; shift 2
   P_AFTER[n]="$*"
+  # under the load cap each later step also waits for the one registered before it
+  if [ -n "$CAP" ] && [ "$n" -gt 0 ]; then P_AFTER[n]="${P_AFTER[n]} $((n - 1))"; fi
 }
 
 print_block() { step "${P_NAME[$1]}"; cat "$LOGDIR/$1.log"; : >"$LOGDIR/$1.printed"; }
@@ -212,11 +243,11 @@ if [ -d tools/tests ]; then
     # one measured run over the selected tiers. The floors are in tools/coverage_floors.json (SPEC R16)
     uv run --group dev python -m coverage erase
     if [ "$INTEGRATION" = 1 ]; then SEL=(); else SEL=(-m "not integration"); fi
-    uv run --group dev python -m coverage run -m pytest tools/tests -q -n auto -W error::EncodingWarning ${SEL[@]+"${SEL[@]}"}
+    uv run --group dev python -m coverage run -m pytest tools/tests -q -n "$PYTEST_WORKERS" -W error::EncodingWarning ${SEL[@]+"${SEL[@]}"}
     # the floors are checked once, after the Python binding's tests have added their data (step "python")
   else
-    uv run --group dev pytest tools/tests -q -n auto -W error::EncodingWarning -m "not integration"
-    if [ "$INTEGRATION" = 1 ]; then uv run --group dev pytest tools/tests -q -n auto -W error::EncodingWarning -m integration; fi
+    uv run --group dev pytest tools/tests -q -n "$PYTEST_WORKERS" -W error::EncodingWarning -m "not integration"
+    if [ "$INTEGRATION" = 1 ]; then uv run --group dev pytest tools/tests -q -n "$PYTEST_WORKERS" -W error::EncodingWarning -m integration; fi
   fi
 else skip_step "no tool tests yet"; fi
 }
@@ -355,12 +386,12 @@ else
     rm -rf coverage/js coverage/ui
     pnpm -r typecheck
     if [ "$INTEGRATION" = 1 ]; then TIERS=(--project unit --project integration); else TIERS=(--project unit); fi
-    pnpm --filter rigpack-js exec vitest run --coverage "${TIERS[@]}"
-    pnpm --filter rigpack-ui exec vitest run --coverage "${TIERS[@]}"
+    pnpm --filter rigpack-js exec vitest run --coverage "${TIERS[@]}" ${VITEST_WORKERS[@]+"${VITEST_WORKERS[@]}"}
+    pnpm --filter rigpack-ui exec vitest run --coverage "${TIERS[@]}" ${VITEST_WORKERS[@]+"${VITEST_WORKERS[@]}"}
     uv run --group dev tools/check_coverage.py --js
   else
-    pnpm -r test
-    if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration; fi
+    pnpm -r test ${VITEST_WORKERS[@]+"${VITEST_WORKERS[@]}"}
+    if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration ${VITEST_WORKERS[@]+"${VITEST_WORKERS[@]}"}; fi
   fi
   # the browser tier (headless Chromium through playwright; ADR 0028): only when its Chromium is installed
   # (`just browser-tier` installs it), part of the integration tier

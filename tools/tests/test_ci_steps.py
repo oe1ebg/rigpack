@@ -68,7 +68,7 @@ class Repo:
         log = self.stubs / "log"
         if log.exists():
             log.unlink()
-        environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST")}
+        environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST", "RCF_NESTED_SANDBOX", "RCF_GATE_CHECK", "RCF_CHECK_JOBS", "RIGPACK_CI_JOBS")}
         environ.update(PATH=str(self.stubs), STUB_DIR=str(self.stubs), RIGPACK_DENY_LIST="zzqx-never-present")
         environ.update(env)
         done = subprocess.run([BASH, "tools/ci.sh", *args], cwd=self.root, env=environ, capture_output=True,
@@ -377,3 +377,77 @@ def test_a_failing_freeze_check_fails_the_spec_step_and_the_run(repo):
     done, _ = repo.run()
     assert done.returncode == 5
     assert summary(done.stdout)["spec"] == "failed"
+
+
+# ---- the load cap (owner request 2026-12-12): RIGPACK_CI_JOBS or a factory gate run (RCF_NESTED_SANDBOX)
+
+def test_without_a_cap_the_tools_keep_full_speed_and_say_nothing(repo):
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout
+    assert "load cap" not in done.stdout
+    assert any("pytest tools/tests -q -n auto " in c for c in calls)
+    assert not any("--maxWorkers" in c for c in calls)
+
+
+def test_a_cap_limits_every_tool_and_reaches_the_build_environment(repo):
+    repo.hook("""
+case "$line" in
+  "cargo test --workspace") echo "env $CARGO_BUILD_JOBS $RUST_TEST_THREADS $npm_config_workspace_concurrency" >> "$STUB_DIR/env" ;;
+esac
+""")
+    done, calls = repo.run(RIGPACK_CI_JOBS="2")
+    assert done.returncode == 0, done.stdout
+    assert "load cap: 2 workers per tool, later steps one after another" in done.stdout
+    assert any("pytest tools/tests -q -n 2 " in c for c in calls)
+    assert not any("-n auto" in c for c in calls)
+    assert "pnpm -r test --maxWorkers=2" in calls
+    assert (repo.stubs / "env").read_text(encoding="utf-8").split() == ["env", "2", "2", "1"]
+
+
+def test_with_coverage_the_cap_reaches_both_vitest_runs(repo):
+    done, calls = repo.run("--coverage", RIGPACK_CI_JOBS="3")
+    for package in ("rigpack-js", "rigpack-ui"):
+        assert any(c.startswith(f"pnpm --filter {package} exec vitest run --coverage") and c.endswith("--maxWorkers=3")
+                   for c in calls), package
+
+
+def test_under_a_cap_the_later_steps_run_one_after_another(repo):
+    # the fixtures step fails unless the tool tests, registered before it, have ended
+    repo.hook("""
+case "$line" in
+  *"pytest tools/tests"*) sleep 0.5; touch "$STUB_DIR/tools-done" ;;
+  *make_fixtures.py*) [ -f "$STUB_DIR/tools-done" ] || exit 9 ;;
+esac
+""")
+    done, _ = repo.run(RIGPACK_CI_JOBS="1")
+    assert done.returncode == 0, done.stdout
+    assert all(result != "failed" for result in summary(done.stdout).values())
+
+
+@pytest.mark.parametrize("gate", ["RCF_GATE_CHECK", "RCF_NESTED_SANDBOX"])
+def test_a_factory_gate_run_caps_at_half_the_cores_without_a_setting(repo, gate):
+    done, _ = repo.run(**{gate: "1"})
+    assert done.returncode == 0, done.stdout
+    cap = int(re.search(r"load cap: (\d+) workers per tool", done.stdout).group(1))
+    assert cap >= 1 and cap <= max(1, (os.cpu_count() or 2) // 2)
+
+
+@pytest.mark.parametrize("value", ["0", "two", "-1", "2.5"])
+@pytest.mark.parametrize("name,extra", [("RIGPACK_CI_JOBS", {}), ("RCF_CHECK_JOBS", {"RCF_GATE_CHECK": "1"})])
+def test_a_cap_that_is_not_a_positive_whole_number_is_refused(repo, value, name, extra):
+    done, calls = repo.run(**{name: value, **extra})
+    assert done.returncode == 2
+    assert f"{name} must be a positive whole number" in done.stderr
+    assert calls == []
+
+
+def test_a_gate_run_takes_the_factory_cap_and_the_own_setting_wins(repo):
+    done, _ = repo.run(RCF_GATE_CHECK="1", RCF_CHECK_JOBS="3")
+    assert "load cap: 3 workers per tool" in done.stdout
+    done, _ = repo.run(RCF_GATE_CHECK="1", RCF_CHECK_JOBS="3", RIGPACK_CI_JOBS="2")
+    assert "load cap: 2 workers per tool" in done.stdout
+
+
+def test_the_factory_cap_alone_outside_a_gate_run_changes_nothing(repo):
+    done, _ = repo.run(RCF_CHECK_JOBS="3")
+    assert "load cap" not in done.stdout
