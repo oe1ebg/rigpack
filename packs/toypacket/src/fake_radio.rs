@@ -157,6 +157,17 @@ pub struct FakeRadio {
     relocks: usize,
     /// Whether the radio refuses every re-lock frame.
     relock_refused: bool,
+    /// The form in which a locked radio echoes the received phrase in the body of its unlock answer (made up).
+    echo: Option<Echo>,
+}
+
+/// The form of the phrase that an echoing locked radio puts in the body of its unlock answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Echo {
+    /// The phrase without its trailing padding bytes (the pad byte of the pack, a space).
+    Plain,
+    /// The phrase as the unlock frame holds it: the whole field, padding included.
+    Padded,
 }
 
 /// The made-up values the live items start with, in the order of [`LIVE_MAXIMA`].
@@ -254,6 +265,7 @@ impl FakeRadio {
             unlock_frames: 0,
             relocks: 0,
             relock_refused: false,
+            echo: None,
         }
     }
 
@@ -261,6 +273,13 @@ impl FakeRadio {
     /// arrives, takes a re-lock frame, and is locked again after a leave. The set-secret frame is always refused.
     pub fn locked(mut self, phrase: &[u8]) -> FakeRadio {
         self.lock = Some(phrase.to_vec());
+        self
+    }
+
+    /// The same locked radio echoing the received phrase in the body of its unlock answer, in the form `echo`. The
+    /// answer stays a good answer.
+    pub fn echoing(mut self, echo: Echo) -> FakeRadio {
+        self.echo = Some(echo);
         self
     }
 
@@ -297,7 +316,15 @@ impl FakeRadio {
                 let ok = sum_ok(6) && packet[1..5] == phrase[..];
                 self.unlocked |= ok;
                 let status = if ok { STATUS_OK } else { STATUS_NAK };
-                Some(Some((cmd::UNLOCK, answer(cmd::UNLOCK, status, &[]))))
+                let body: &[u8] = match (ok, self.echo) {
+                    (true, Some(Echo::Padded)) => &phrase,
+                    (true, Some(Echo::Plain)) => {
+                        let end = phrase.iter().rposition(|b| *b != b' ').map_or(0, |i| i + 1);
+                        &phrase[..end]
+                    }
+                    _ => &[],
+                };
+                Some(Some((cmd::UNLOCK, answer(cmd::UNLOCK, status, body))))
             }
             Some(RELOCK_SYNC) => {
                 let ok = sum_ok(2) && self.unlocked && !self.relock_refused;

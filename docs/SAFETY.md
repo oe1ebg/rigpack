@@ -760,7 +760,25 @@ it. The invariant holds by construction, not by search:
 - No driver error holds the secret or its length: `secret-missing` and `secret-invalid` name only the slot key, the
   declared range and the encoding. The driver holds the secret for one run and gives it up when the run ends; a later run
   without a new secret ends with `secret-missing` before any frame is sent.
-- Not covered: a radio that echoes the secret in its own answer. That needs a search for the value in received frames.
+- A radio that echoes the secret in its own answer is covered by a scan of the received bytes. While a read or write run
+  holds an admitted secret, every tap (recorder, debug capture, wire log) searches the received bytes for two forms of
+  the secret: first the padded form (the encoded secret padded to the declared field width with the declared pad byte,
+  zero when none is declared), then each remaining occurrence of the plain encoded form. Each match is overwritten with
+  the placeholder byte `0x2a` before the tap's sink sees it, and a recorder or a wire log records it as a redaction of the
+  kind `secret`, keyed by the slot, with the received event's index, offset and size. Event boundaries, lengths, order and
+  times stay as received. The scan sees across chunks: each tap keeps back the last (longest form length - 1) received
+  bytes of the run from its sink, so that an echo that the transport splits over two or more consecutive chunks is found.
+  A match that spans events is recorded once per event it touches. The held events reach the sink at the next received
+  bytes, at the next sent frame (which also starts a new window: two chunks with a sent frame between them are not joined)
+  or when the run ends; a timeout, a control or a disconnect that arrives while bytes are held waits behind them, so the
+  order stays. At the end of the run, and when a tap's output is taken or the tap is dropped, every held event is given
+  to the sink: a tail that holds no full match goes out unchanged. The session core and the protocol machine get the real
+  bytes of every chunk, unchanged and in the same call, so the unlock answer is judged as without the scan. Outside a run
+  that holds a secret (a run without a secret, a secret dropped because no unlock entry applies, identify, restore, the
+  time after the run) the bytes pass unchanged and no `secret` redaction is made for received bytes; a tap keeps no copy
+  of the secret after the run. The scan reports nothing of what it found: only the redaction record shows that a
+  redaction was made. Limit: a checksum that the radio computes over the echoed bytes is kept, and a short secret also
+  redacts equal, unrelated bytes.
 
 ## The secret in the shells and the MCP refusal (capability P63, ADR 0040 WP-A4)
 

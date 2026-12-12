@@ -90,6 +90,33 @@ fn a_valid_declaration_loads_and_reads_back() {
 }
 
 #[test]
+fn the_padded_secret_fills_the_field_width_with_the_declared_pad_byte_or_zero() {
+    use crate::credential::SecretValue;
+    let set = load(&base()).unwrap();
+    let e = &set.entries()[0];
+    let s = SecretValue::new("abcd");
+    assert_eq!(e.padded_secret(&s).unwrap(), b"abcd\0\0\0\0");
+    // a full-width secret is its own padded form
+    let full = SecretValue::new("abcdefgh");
+    assert_eq!(e.padded_secret(&full).unwrap(), b"abcdefgh");
+    // a secret wider than the field has no padded form
+    assert_eq!(e.padded_secret(&SecretValue::new("abcdefghi")), None);
+    // a declared pad byte
+    let mut v = base();
+    v["operator_values"][1]["pad"] = json!(32);
+    let set = load(&v).unwrap();
+    assert_eq!(set.entries()[0].padded_secret(&s).unwrap(), b"abcd    ");
+    // no declared pad: zero
+    let mut v = base();
+    v["operator_values"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("pad");
+    let set = load(&v).unwrap();
+    assert_eq!(set.entries()[0].padded_secret(&s).unwrap(), b"abcd\0\0\0\0");
+}
+
+#[test]
 fn a_declaration_without_relock_and_without_pad_loads() {
     let mut v = base();
     v["unlock"][0].as_object_mut().unwrap().remove("relock");

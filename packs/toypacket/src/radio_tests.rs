@@ -23,7 +23,7 @@ use rigpack_proto::{
 };
 
 use crate::driver::{self, identity, worst_case_stream};
-use crate::fake_radio::{FakeRadio, Fault, FixedStyle, Reply, Who};
+use crate::fake_radio::{Echo, FakeRadio, Fault, FixedStyle, Reply, Who};
 use crate::gate::{locked_zones, TpGate};
 use crate::image;
 use crate::proto::{
@@ -3222,4 +3222,32 @@ fn the_listed_set_frames_are_the_set_frames_the_live_set_machine_sends() {
     assert!(TpGate::live_set_frames(&other, &pairs).is_err());
     assert!(TpGate::live_set_frames(&tp1a(), &[("gain", json!(16))]).is_err());
     assert!(TpGate::live_set_frames(&tp1a(), &[("volume", json!(1))]).is_err());
+}
+
+#[test]
+fn a_locked_fake_radio_echoes_the_phrase_in_the_unlock_answer_only_when_asked_to() {
+    use crate::proto::{answer, check_answer, checksum, UNLOCK_SYNC};
+    let unlock = |phrase: &[u8; 4]| {
+        let mut f = vec![UNLOCK_SYNC];
+        f.extend_from_slice(phrase);
+        f.push(checksum(&f));
+        f
+    };
+    let body = |r: &mut FakeRadio, phrase: &[u8; 4]| match r.handle(&unlock(phrase)) {
+        Reply::Packet(p) => p,
+        other => panic!("{other:?}"),
+    };
+    let make = || FakeRadio::new(base(), Who::Normal).locked(b"kx9 ");
+    // without the option the answer is the plain one
+    let plain = body(&mut make(), b"kx9 ");
+    assert_eq!(plain, answer(cmd::UNLOCK, proto::STATUS_OK, &[]));
+    // padded and plain echoes are good answers that hold the phrase
+    for (echo, want) in [(Echo::Padded, &b"kx9 "[..]), (Echo::Plain, &b"kx9"[..])] {
+        let p = body(&mut make().echoing(echo), b"kx9 ");
+        assert_eq!(check_answer(cmd::UNLOCK, &p).unwrap(), want);
+        assert_eq!(p, answer(cmd::UNLOCK, proto::STATUS_OK, want));
+    }
+    // a wrong phrase is refused and echoes nothing
+    let refused = body(&mut make().echoing(Echo::Padded), b"zzzz");
+    assert_eq!(refused, answer(cmd::UNLOCK, proto::STATUS_NAK, &[]));
 }

@@ -1203,6 +1203,8 @@ error that names it; the machines of a `packet` sequence are the pack's.
   into a buffer of the announced length, and a leave that installs the image only when exactly the announced length
   arrived and the stream decompresses to the announced image length. It injects no answer, a short answer, a wrong
   checksum, a refusal or a disconnect.
+  A locked radio can echo the received phrase in the body of its good unlock answer (`FakeRadio::echoing`, plain or
+  padded form), which the redaction tests use; without the option its answer is unchanged.
 - **Fixtures.** `conformance/toypacket/proto/` has four images (normal, edited, and the two with the maintenance model
   code) and the recorded sequences `read_image`, `read_entries`, `write_image`, `maintenance_read`,
   `maintenance_write`, `error_password`, `error_timeout`, `error_short_answer`, `error_checksum`, `error_nak` and

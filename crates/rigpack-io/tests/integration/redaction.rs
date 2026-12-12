@@ -15,7 +15,7 @@ use rigpack_io::{
     PacketTransport, Recorder, Redaction, RedactionKind, Tap, Transcript,
 };
 use rigpack_pack_toypacket::driver::identity;
-use rigpack_pack_toypacket::fake_radio::{FakeRadio, Reply, Who};
+use rigpack_pack_toypacket::fake_radio::{Echo, FakeRadio, Reply, Who};
 use rigpack_pack_toypacket::TpGate;
 use rigpack_proto::{GatedFrame, Millis, SecretValue};
 
@@ -172,6 +172,11 @@ fn padded(secret: &str) -> Vec<u8> {
 static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn run(secret: &str, what: Run) -> Out {
+    run_with(secret, what, None)
+}
+
+/// A run against a locked radio that echoes the phrase in its unlock answer in the form `echo`, when there is one.
+fn run_with(secret: &str, what: Run, echo: Option<Echo>) -> Out {
     let dir = std::env::temp_dir().join(format!(
         "rigpack-redaction-it-{}-{}",
         std::process::id(),
@@ -179,9 +184,11 @@ fn run(secret: &str, what: Run) -> Out {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let radio = Rc::new(RefCell::new(
-        FakeRadio::new(image(), Who::Normal).locked(&padded(secret)),
-    ));
+    let locked = FakeRadio::new(image(), Who::Normal).locked(&padded(secret));
+    let radio = Rc::new(RefCell::new(match echo {
+        Some(echo) => locked.echoing(echo),
+        None => locked,
+    }));
     let capture = Shared::default();
     let wire = Shared::default();
     let mut opener = Watched {
@@ -224,6 +231,8 @@ fn run(secret: &str, what: Run) -> Out {
                 ..r
             }));
     }
+    // the taps flush what they hold back at the end of the run
+    drop(opener);
     let files = fs::read_dir(&dir)
         .unwrap()
         .map(|e| fs::read(e.unwrap().path()).unwrap())
@@ -436,4 +445,76 @@ fn a_second_run_on_the_same_driver_without_a_secret_ends_with_secret_missing_bef
     let text = format!("{e} {e:?} {}", error_json(&e));
     assert!(!holds(text.as_bytes(), &forms(SECRETS[0])), "{text}");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+const ECHOES: [Echo; 2] = [Echo::Plain, Echo::Padded];
+
+#[test]
+fn a_radio_that_echoes_the_phrase_leaves_it_in_no_output_of_a_read_or_a_live_write() {
+    for what in [Run::Read, Run::Live] {
+        for echo in ECHOES {
+            for secret in SECRETS {
+                let o = run_with(secret, what, Some(echo));
+                let f = forms(secret);
+                let ctx = format!("{what:?} {echo:?} {secret}");
+                assert!(!holds(o.json.as_bytes(), &f), "{ctx}: report");
+                assert!(!holds(o.capture.as_bytes(), &f), "{ctx}: capture");
+                assert!(!holds(&o.wire, &f), "{ctx}: wire log");
+                assert!(
+                    !holds(o.transcript.to_json_string().as_bytes(), &f),
+                    "{ctx}: transcript"
+                );
+                assert!(!holds(o.driver_debug.as_bytes(), &f), "{ctx}: debug");
+                for file in &o.files {
+                    assert!(!holds(file, &f), "{ctx}: backup folder");
+                }
+                // the transcript names a secret redaction on a received event, and so does the wire log
+                let on_received = |t: &Transcript| {
+                    t.redactions.iter().any(|r| {
+                        r.kind == RedactionKind::Secret
+                            && r.key == "tp_phrase"
+                            && matches!(t.events[r.event], Event::Recv { .. })
+                    })
+                };
+                assert!(on_received(&o.transcript), "{ctx}: transcript redaction");
+                assert!(
+                    on_received(&rigpack_io_import(&o.wire)),
+                    "{ctx}: wire redaction"
+                );
+                // the capture export keeps them and holds no form of the secret
+                let bytes = rigpack_io::pcapng::export(&o.transcript);
+                assert!(!holds(&bytes, &f), "{ctx}: export");
+                assert_eq!(rigpack_io_import(&bytes), o.transcript, "{ctx}: import");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_reports_of_two_echo_runs_with_different_secrets_are_equal() {
+    for what in [Run::Read, Run::Live] {
+        for echo in ECHOES {
+            let (a, b) = (
+                run_with(SECRETS[0], what, Some(echo)),
+                run_with(SECRETS[1], what, Some(echo)),
+            );
+            let strip = |s: &str| -> serde_json::Value {
+                let mut v: serde_json::Value = serde_json::from_str(s).unwrap();
+                scrub(&mut v);
+                v
+            };
+            assert_eq!(strip(&a.json), strip(&b.json), "{what:?} {echo:?}");
+        }
+    }
+}
+
+#[test]
+fn a_radio_that_does_not_echo_leaves_the_received_events_as_they_came() {
+    let o = run(SECRETS[1], Run::Read);
+    assert!(o
+        .transcript
+        .redactions
+        .iter()
+        .filter(|r| r.kind == RedactionKind::Secret)
+        .all(|r| matches!(o.transcript.events[r.event], Event::Send(_))));
 }
