@@ -23,6 +23,13 @@ export function shortValue(v: unknown, max = 60): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+/** The redaction marker of a secret value (SPEC R20): an object with exactly one key, `redacted`, equal to `true`. */
+export function isRedacted(v: unknown): boolean {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length === 1 && keys[0] === 'redacted' && (v as Record<string, unknown>)['redacted'] === true;
+}
+
 /** "3 findings", "1 finding". */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;

@@ -40,6 +40,31 @@ describe('settingsForm', () => {
   });
 });
 
+describe('settingsForm: redacted values', () => {
+  const secret = { key: 'lock_code', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false, value: { redacted: true } };
+  const field = fieldOf(secret as never);
+
+  it('gives the redacted kind, not editable, whatever the type', () => {
+    expect(field).toMatchObject({ kind: 'redacted', editable: false });
+    for (const type of ['u16le', 'text', 'bool']) expect(fieldOf({ ...secret, type } as never).kind).toBe('redacted');
+    expect(fieldOf({ ...secret, choices: ['a', 'b'] } as never).kind).toBe('redacted');
+    expect(fieldOf({ ...SETTINGS[0], value: 3 } as never).kind).toBe('number');
+  });
+
+  it('refuses any edit before a call, naming the setting and not the input', () => {
+    for (const input of ['5', '', 'text', true, '12345']) {
+      const r = coerceSetting(field, input);
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.error).toContain('lock_code');
+        expect(r.error).toMatch(/redacted|secret/);
+        expect(r.error).not.toContain('12345');
+      }
+    }
+    expect(coerceSetting({ ...f('volume'), value: { redacted: true } }, '5')).toMatchObject({ ok: false });
+  });
+});
+
 describe('settingsForm: dependency rules', () => {
   const ruled = formOf({ pack: 'madeup', setting: null, settings: RULE_SETTINGS } as unknown as SettingsGetResult);
   const r = (key: string) => {

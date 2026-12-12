@@ -40,6 +40,33 @@ describe('ChannelGrid', () => {
     expect(api.calls['channelsGet']?.at(-1)?.[0]).toBe(EDITED);
   });
 
+  it('shows a marker value as redacted in the grid and the detail form, and Apply never sends that key', async () => {
+    const M = { redacted: true };
+    const { api, session } = openSession({
+      channelsGet: (_d: unknown, list: unknown) => ({
+        pack: 'madeup',
+        list,
+        count: 2,
+        columns: COLUMNS,
+        entries: [
+          { slot: 0, label: 'One', mode: 'alpha', level: 3, derived: 1 },
+          { slot: 1, label: 'Two', mode: 'beta', level: M, derived: 2 },
+        ],
+      }),
+    });
+    const { container } = render(ChannelGrid, { props: { st: session.state, session } });
+    expect(container.textContent).not.toContain('[object Object]');
+    expect(screen.getAllByText('redacted').length).toBeGreaterThan(0);
+    await selectRow('Two');
+    expect(container.textContent).not.toContain('[object Object]');
+    expect(container.querySelectorAll('aside.detail code')).not.toHaveLength(0);
+    expect(screen.queryByLabelText(/^level/)).toBeNull();
+    await fireEvent.input(screen.getByLabelText(/^label/), { target: { value: 'Changed' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(api.calls['channelsSet']).toHaveLength(1);
+    expect(api.calls['channelsSet']?.[0]?.[3]).toEqual({ label: 'Changed' });
+  });
+
   it('shows a refused edit and keeps the same document', async () => {
     const { session } = openSession({
       channelsSet: () => ({ document: null, applied: false, findings: [finding({ code: 'refused-code', message: 'not allowed' })], changed: [], created: false }),
