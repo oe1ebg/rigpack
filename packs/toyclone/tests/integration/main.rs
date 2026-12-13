@@ -334,6 +334,43 @@ fn a_diff_of_two_fixtures_with_one_edit_lists_exactly_that_edit() {
     assert!(across.bytes_skipped.is_some());
 }
 
+/// Two files whose lock codes differ: the diff lists the secret once, at its path, with the marker on both sides and
+/// no value anywhere in the report.
+#[test]
+fn a_differing_lock_code_is_listed_without_its_value() {
+    let load = |n: &str| {
+        KIT.parse(&fs::read(root().join("files").join(n)).unwrap())
+            .unwrap()
+    };
+    let (a, b) = (load("image_a_basic.tcimg"), load("image_a_full.tcimg"));
+    let report = KIT.diff(&a, &b, &DiffOptions::default()).unwrap();
+    let rows: Vec<_> = report
+        .named
+        .iter()
+        .filter(|d| d.path == "settings.lock_code")
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", report.named);
+    assert_eq!(rows[0].old, Some(json!({"redacted": true})));
+    assert_eq!(rows[0].new, Some(json!({"redacted": true})));
+    let text = serde_json::to_string(&report.to_json()).unwrap();
+    for n in ["image_a_basic", "image_a_full"] {
+        let secrets = sidecar(
+            &root().join("files").join(format!("{n}.tcimg")),
+            "secrets.json",
+        );
+        let value = secrets["secrets"]["settings.lock_code"].to_string();
+        assert!(
+            !text.contains(&value),
+            "{n}: the lock code is in the report"
+        );
+    }
+    rigpack_spec::schema::validate("diff.schema.json", &report.to_json(), "diff").unwrap();
+    // equal lock codes: no row at the secret's path
+    let edit = load("image_a_edit.tcimg");
+    let same = KIT.diff(&a, &edit, &DiffOptions::default()).unwrap();
+    assert!(same.named.iter().all(|d| d.path != "settings.lock_code"));
+}
+
 #[test]
 fn a_diff_works_through_a_container_and_its_embedded_image() {
     let c = KIT

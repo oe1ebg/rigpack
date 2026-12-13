@@ -1,7 +1,10 @@
 // Integration tier: the session logic over the real rigpack-js and every edit case of both packs (no components).
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { describeDiff } from '../../src/logic/diffView.js';
+import { REDACTED_TEXT } from '../../src/logic/format.js';
 import { createSession } from '../../src/logic/session.js';
+import { secretKeys } from '../../src/logic/settingsForm.js';
 import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readBytes, readJson } from './support.js';
 import type { ApiEditCase } from './support.js';
 
@@ -135,5 +138,32 @@ describe('toypacket: the dependency rules through the session', () => {
       { slot: 3, key: 'dwell_ms', blocked_by: 'mode' },
     ]);
     expect(session.setChannel('tp.channels', 2, { dwell_ms: 100 })).toBe(false);
+  });
+});
+
+describe('toyclone: a secret that differs in the compare view', () => {
+  const lock = (name: string): string => String(readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', `${name}.secrets.json`).secrets['settings.lock_code']);
+  const open = (name: string, second: string) => {
+    const session = createSession(api);
+    expect(session.open(`${name}.tcimg`, readBytes('toyclone', 'files', `${name}.tcimg`))).toBe(true);
+    expect(session.setSecond(`${second}.tcimg`, readBytes('toyclone', 'files', `${second}.tcimg`))).toBe(true);
+    return session;
+  };
+
+  it('lists the lock code as changed, with the placeholder and no value or marker', () => {
+    const session = open('image_a_basic', 'image_a_full');
+    const secrets = secretKeys(session.settings().ok ? (session.settings() as { ok: true; value: Parameters<typeof secretKeys>[0] }).value : null);
+    const view = describeDiff(session.state.diff, secrets);
+    const row = view.named.find((r) => r.path === 'settings.lock_code');
+    expect(row).toEqual({ path: 'settings.lock_code', old: REDACTED_TEXT, new: REDACTED_TEXT, change: 'changed' });
+    const text = JSON.stringify({ view, label: session.state.diffLabel });
+    for (const v of [lock('image_a_basic'), lock('image_a_full')]) expect(text).not.toContain(v);
+    expect(text).not.toContain(JSON.stringify({ redacted: true }));
+  });
+
+  it('shows no lock code row for two files with equal lock codes', () => {
+    const session = open('image_a_basic', 'image_a_edit');
+    const view = describeDiff(session.state.diff);
+    expect(view.named.some((r) => r.path === 'settings.lock_code')).toBe(false);
   });
 });
