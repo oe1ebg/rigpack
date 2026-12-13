@@ -235,11 +235,11 @@ pub fn diff(
     let (da, db) = (old.0.export(opts.clone())?, new.0.export(opts)?);
     let mut named = diff_documents(&da, &db, options);
     let unknown = named_unknown(&named);
-    named.extend(secret_differences(
-        &old.0.secrets(),
-        &new.0.secrets(),
-        &marker(),
-    ));
+    let extra: Vec<Difference> = secret_differences(&old.0.secrets(), &new.0.secrets(), &marker())
+        .into_iter()
+        .filter(|s| !named.iter().any(|d| d.path == s.path))
+        .collect();
+    named.extend(extra);
     named.sort_by_key(|d| options.rank(&d.path)); // stable: secrets follow the values of their section
     let (ranges, skipped) = match dump::unexplained_ranges(codec, old.1, new.1)? {
         Some(r) => (
