@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/logic/session.js';
-import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readJson } from './support.js';
+import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readBytes, readJson } from './support.js';
 import type { ApiEditCase } from './support.js';
 
 const names = (pack: string): string[] =>
@@ -50,6 +50,64 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
     expect(map.ok && map.value.coverage.total).toBe(baseOf(c).length);
     // the packet pack's records have no fixed regions: the byte map reports the body after the header as one gap
     expect(map.ok && map.value.issues).toEqual(pack === 'toyclone' ? [] : [{ kind: 'gap', offset: 32, size: baseOf(c).length - 32 }]);
+  });
+});
+
+describe('no secret value in history, effect or error texts', () => {
+  const MARKER = JSON.stringify({ redacted: true });
+  const clean = (texts: string[], secrets: Record<string, unknown>): void => {
+    for (const t of texts) {
+      expect(t).not.toContain(MARKER);
+      for (const v of Object.values(secrets)) expect(t).not.toContain(String(v));
+    }
+  };
+
+  it('toyclone: an ordinary edit, a refused secret edit, undo and redo leave no secret in the texts', () => {
+    const secrets = readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', 'image_a_basic.secrets.json').secrets;
+    const c = editCase('toyclone', 'setting_range');
+    const session = createSession(api);
+    const bytes = readBytes('toyclone', 'files', 'image_a_basic.tcimg');
+    expect(session.open('image_a_basic.tcimg', bytes)).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'settings_set' }>;
+    const texts: string[] = [];
+    expect(session.setSetting(call.setting, call.value)).toBe(true);
+    texts.push(...session.state.log, ...session.state.effects);
+    expect(session.state.log.at(-1)).toContain(call.setting);
+    expect(session.setSetting('lock_code', 4321)).toBe(false);
+    expect(session.state.error).toContain('lock_code');
+    expect(session.state.error).not.toContain('4321');
+    texts.push(session.state.error ?? '');
+    expect(session.undo()).toBe(true);
+    texts.push(...session.state.log, ...session.state.effects);
+    expect(session.redo()).toBe(true);
+    texts.push(...session.state.log, ...session.state.effects);
+    clean(texts, secrets);
+  });
+
+  it('toyclone: a channel edit over the real core keeps the secrets out of its texts, and a refused channel edit shows the core text', () => {
+    // the toy packs declare no secret channel column: the secret refusal of the grid is covered with a fake core in the unit tier
+    const secrets = readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', 'image_a_basic.secrets.json').secrets;
+    const c = editCase('toyclone', 'set_in_place');
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'channels_set' }>;
+    expect(session.setChannel(call.list, call.slot, call.values), session.state.error ?? '').toBe(true);
+    const texts = [...session.state.log, ...session.state.effects];
+    expect(session.setChannel(call.list, call.slot, { no_such_column: 1 })).toBe(false);
+    texts.push(session.state.error ?? '');
+    expect(session.state.error).not.toBe('');
+    clean(texts, secrets);
+  });
+
+  it('toypacket: the effect texts of an ordinary edit name the changed keys', () => {
+    const c = editCase('toypacket', 'dep_setting_effect');
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'settings_set' }>;
+    expect(session.setSetting(call.setting, call.value), session.state.error ?? '').toBe(true);
+    expect(session.state.log.at(-1)).toContain(call.setting);
+    expect(session.state.effects.length).toBeGreaterThan(0);
+    for (const t of session.state.effects) expect(t).not.toContain(MARKER);
   });
 });
 

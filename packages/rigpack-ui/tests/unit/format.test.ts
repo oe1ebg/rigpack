@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, hex, hexByte, isRedacted, plural, shortValue } from '../../src/logic/format.js';
+import { REDACTED_TEXT, displayValue, formatBytes, hex, hexByte, isRedacted, plural, shortValue } from '../../src/logic/format.js';
 
 describe('format', () => {
   it('formats hex and sizes', () => {
@@ -22,6 +22,17 @@ describe('format', () => {
     for (const v of [{ redacted: false }, { redacted: true, x: 1 }, { redacted: 1 }, {}, { x: true }, 'redacted', null, undefined, 0, 1, true, false, [], [true], ['redacted']]) {
       expect(isRedacted(v)).toBe(false);
     }
+  });
+
+  it('shows the placeholder for a secret field whatever the value, and the short value otherwise', () => {
+    for (const v of [{ redacted: true }, 1234, 'hunter2', true, null, { a: 'hunter2' }]) {
+      const text = displayValue(v, true);
+      expect(text).toBe(REDACTED_TEXT);
+      expect(text).not.toContain('hunter2');
+      expect(text).not.toContain('1234');
+    }
+    for (const v of ['a', 7, false, { a: 1 }, undefined, null]) expect(displayValue(v, false)).toBe(shortValue(v));
+    expect(displayValue('x'.repeat(100), false, 10)).toHaveLength(10);
   });
 
   it('pluralises', () => {

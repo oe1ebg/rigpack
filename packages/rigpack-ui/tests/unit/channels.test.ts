@@ -147,6 +147,20 @@ describe('dependency rules (schema 0.1.12)', () => {
     expect(lockedKeys(null, 2).size).toBe(0);
   });
 
+  it('hides the value a declared effect sets on a secret target, and the when-value of a secret field', () => {
+    const eff = [{ target: 'lock_code', action: 'set', value: 4321, when: null }];
+    expect(describeEffects(eff as never, new Set(['lock_code']))).toEqual(['sets lock_code to redacted']);
+    expect(describeEffects(eff as never)).toEqual(['sets lock_code to 4321']);
+    const when = [{ target: 'volume', action: 'set', value: 8, when: { op: 'eq', value: 'hunter2', values: null } }];
+    expect(describeEffects(when as never, new Set(), true)[0]).not.toContain('hunter2');
+    expect(describeEffects(when as never)[0]).toContain('hunter2');
+  });
+
+  it('shows a plain value of a redacted column as the placeholder', () => {
+    const c = columnOf({ key: 'level', type: 'u8', choices: null, range: null, unit: null, read_only: false } as never, { redacted: true });
+    expect(cellText({ slot: 1, level: 'hunter2' }, c)).toBe('redacted');
+  });
+
   it('describes the declared side effects', () => {
     expect(
       describeEffects([

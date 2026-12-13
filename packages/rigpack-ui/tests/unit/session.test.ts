@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createSession, documentBytes, loadSource, refusal } from '../../src/logic/session.js';
-import { DOC, EDITED, EFFECTS, fakeApi, fakePlatform, file, finding, textFile } from './support.js';
+import { createSession, documentBytes, effectText, loadSource, refusal } from '../../src/logic/session.js';
+import { DOC, EDITED, EFFECTS, SETTINGS, fakeApi, fakePlatform, file, finding, textFile } from './support.js';
 
 const opened = (over: Parameters<typeof fakeApi>[0] = {}) => {
   const api = fakeApi(over);
@@ -289,6 +289,126 @@ describe('session: side effects of the dependency rules', () => {
     expect(session.state.log.at(-1)).toContain('set volume: 4 → 8, caused by theme');
     expect(session.undo()).toBe(true);
     expect(session.state.effects).toEqual([]);
+  });
+
+  const SECRET = { key: 'lock_code', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false, value: { redacted: true } };
+  const withSecret = (over: Record<string, unknown> = {}) =>
+    opened({ settingsGet: () => ({ pack: 'madeup', setting: null, settings: [...SETTINGS, SECRET] }), ...over } as never);
+  const MARKER = JSON.stringify({ redacted: true });
+
+  it('a secret setting edit names the key and shows the placeholder, never a value or the marker', () => {
+    for (const [oldV, newV] of [[{ redacted: true }, 'hunter2'], ['hunter1', 'hunter2']]) {
+      const { session } = withSecret({
+        settingsSet: (_d: unknown, setting: unknown) => ({ document: EDITED, setting, old: oldV, new: newV, effects: [], applied: true, findings: [], data: new Uint8Array(18) }),
+      });
+      expect(session.setSetting('lock_code', 'hunter2')).toBe(true);
+      const line = session.state.log.at(-1) ?? '';
+      expect(line).toContain('lock_code');
+      expect(line).toContain('redacted → redacted');
+      for (const bad of ['hunter1', 'hunter2', MARKER]) expect(line).not.toContain(bad);
+    }
+  });
+
+  it('an ordinary setting edit keeps its history text', () => {
+    const { session } = withSecret({
+      settingsSet: (_d: unknown, setting: unknown, value: unknown) => ({ document: EDITED, setting, old: 4, new: value, effects: [], applied: true, findings: [], data: new Uint8Array(18) }),
+    });
+    expect(session.setSetting('volume', 6)).toBe(true);
+    expect(session.state.log.at(-1)).toBe('setting volume: 4 → 6');
+  });
+
+  it('effects: a secret target shows placeholders, a secret cause is named only, ordinary effects are unchanged', () => {
+    const secrets = new Set(['lock_code']);
+    const onSecret = effectText({ target: 'lock_code', action: 'set', old: { redacted: true }, new: 'hunter2', cause: 'theme' } as never, secrets);
+    expect(onSecret).toBe('set lock_code: redacted → redacted, caused by theme');
+    const fromSecret = effectText({ target: 'volume', action: 'set', old: 4, new: 8, cause: 'lock_code' } as never, secrets);
+    expect(fromSecret).toBe('set volume: 4 → 8, caused by lock_code');
+    expect(effectText(EFFECTS[0] as never)).toBe('set volume: 4 → 8, caused by theme');
+    const { session } = withSecret({
+      settingsSet: (_d: unknown, setting: unknown, value: unknown) => ({
+        document: EDITED,
+        setting,
+        old: 'light',
+        new: value,
+        effects: [{ target: 'lock_code', action: 'set', old: 'hunter1', new: 'hunter2', cause: 'theme' }],
+        applied: true,
+        findings: [],
+        data: new Uint8Array(18),
+      }),
+    });
+    expect(session.setSetting('theme', 'dark')).toBe(true);
+    for (const text of [...session.state.effects, ...session.state.log]) {
+      expect(text).not.toContain('hunter');
+      expect(text).not.toContain(MARKER);
+    }
+    expect(session.state.effects).toEqual(['set lock_code: redacted → redacted, caused by theme']);
+  });
+
+  it('a refused edit of a secret setting names the key and no value', () => {
+    for (const settingsSet of [
+      () => {
+        throw new Error('value hunter2 is out of range');
+      },
+      () => ({ document: null, setting: 'lock_code', old: null, new: null, effects: [], applied: false, findings: [finding({ message: 'hunter2 is wrong' })], data: null }),
+    ]) {
+      const { session } = withSecret({ settingsSet });
+      expect(session.setSetting('lock_code', 'hunter2')).toBe(false);
+      expect(session.state.error).toContain('lock_code');
+      expect(session.state.error).not.toContain('hunter2');
+      expect(session.state.document).toBe(DOC);
+    }
+  });
+
+  const CODE = { key: 'code', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false };
+  const withSecretColumn = (over: Record<string, unknown> = {}) =>
+    opened({
+      channelsGet: (_d: unknown, list: unknown) => ({
+        pack: 'madeup',
+        list,
+        count: 1,
+        columns: [CODE, { key: 'label', type: 'string', choices: null, range: null, unit: null, read_only: false }],
+        entries: [{ slot: 0, label: 'One', code: { redacted: true } }],
+      }),
+      ...over,
+    } as never);
+
+  it('a refused channel edit of a secret column names the key and no value, from an error or from findings', () => {
+    for (const channelsSet of [
+      () => {
+        throw new Error('value hunter2 is out of range');
+      },
+      () => ({ document: null, applied: false, findings: [finding({ message: 'hunter2 is wrong' })], changed: [], created: false }),
+    ]) {
+      const { session } = withSecretColumn({ channelsSet });
+      expect(session.setChannel('madeup.list_a', 0, { code: 'hunter2' })).toBe(false);
+      expect(session.state.error).toBe('code is secret and redacted, it is not edited');
+      expect(session.state.document).toBe(DOC);
+    }
+    // an ordinary column of the same list keeps the core's refusal text
+    const { session } = withSecretColumn({
+      channelsSet: () => ({ document: null, applied: false, findings: [finding({ code: 'slot-taken', message: 'no' })], changed: [], created: false }),
+    });
+    expect(session.setChannel('madeup.list_a', 0, { label: 'x' })).toBe(false);
+    expect(session.state.error).toBe('slot-taken: no');
+  });
+
+  it('a channel edit passes the secret columns to the effect texts', () => {
+    const { session } = withSecretColumn({
+      channelsSet: (_d: unknown, list: unknown, slot: unknown) => ({
+        document: EDITED,
+        list,
+        slot,
+        created: false,
+        changed: ['label'],
+        effects: [{ target: 'code', action: 'set', old: 'hunter1', new: 'hunter2', cause: 'label' }],
+        applied: true,
+        findings: [],
+        data: new Uint8Array(18),
+      }),
+    });
+    expect(session.setChannel('madeup.list_a', 0, { label: 'x' })).toBe(true);
+    for (const text of [...session.state.effects, ...session.state.log]) expect(text).not.toContain('hunter');
+    expect(session.state.effects).toEqual(['set code: redacted → redacted, caused by label']);
   });
 
   it('an edit without side effects (or a core that reports none) shows none', () => {
