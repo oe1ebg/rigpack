@@ -1,5 +1,6 @@
 <script lang="ts">
   import { describeDiff } from '../logic/diffView.js';
+  import { secretKeys } from '../logic/settingsForm.js';
   import type { Platform } from '../logic/platform.js';
   import type { Session, SessionState } from '../logic/session.js';
 
@@ -10,7 +11,8 @@
   }
   let { st, session, platform }: Props = $props();
 
-  const view = $derived(describeDiff(st.diff));
+  const got = $derived(st.document ? session.settings() : null);
+  const view = $derived(describeDiff(st.diff, secretKeys(got?.ok ? got.value : null)));
 </script>
 
 <section>
@@ -32,10 +34,10 @@
         <h4>Values that differ</h4>
         <div class="tablewrap">
           <table>
-            <thead><tr><th>Value</th><th>Old</th><th>New</th></tr></thead>
+            <thead><tr><th>Value</th><th>Old</th><th>New</th><th>Secret</th></tr></thead>
             <tbody>
               {#each view.named as d, i (i)}
-                <tr><td><code>{d.path}</code></td><td>{d.old}</td><td>{d.new}</td></tr>
+                <tr><td><code>{d.path}</code></td><td>{d.old}</td><td>{d.new}</td><td class="secretchange">{d.change ?? ''}</td></tr>
               {/each}
             </tbody>
           </table>

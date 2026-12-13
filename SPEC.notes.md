@@ -289,3 +289,13 @@ K3 is done. The next item is the comms and shell freezes in jayt, which wait for
 2026-12-13 Oracle use through the factory (owner decision, R19): ADR 0042 is proposed and replaces part of ADR 0009. The factory flows (the oracle desk of a delivery run, the factory oracle checks, analysis runs in the oracle repositories) consult the oracles; the row-to-oracle mapping and private inventories live in the oracle repositories, `.local/` keeps only the locations and the deny-list environment. Known gap: analysis runs cannot yet ask how existing programming software is organised; a factory issue is requested and the UI workstream issue #347 waits for it. Docs only.
 2026-12-13 ADR 0042 (oracle use through the factory) accepted by the owner; it supersedes in part ADR 0009 (who consults the oracles, where the mapping lives, how the milestone check runs).
 2026-12-13 rigpack-ui: one display helper (`displayValue`, placeholder `REDACTED_TEXT`) in the formatting module now turns every shown value into text; history entries of a setting edit, applied effect texts, declared effect hints and grid cells use it. A field is secret by the core's field data (the redacted kind), not by the shape of the value, so a plain value of a secret field is hidden too. An edit of a secret field that the core refuses gives an error that names the key only. The diff view still uses the short-value helper and may show secret values; left to a later issue. No schema or contract change.
+
+## 2026-12-13: a differing secret is listed in the diff, shown as the placeholder in the UI
+
+The diff view formatted values with `shortValue`, and the core never listed a difference that is only in a secret (both
+plain exports carry the same marker, the record's bytes count as explained). The core diff now lists a secret whose value
+differs once at its document path, with the redaction marker on each side where it is present (`null` where absent). No
+value is copied; no schema change. Secrets of undecoded regions (`unknown_hex[...]`) stay byte ranges only. The same function
+serves every shell, so CLI, Python, MCP and wasm output gain these rows. The Compare view formats every value through
+`displayValue`; a row is secret when a side is the marker or its `settings.<key>` is a secret in the field data, and shows
+`changed` or `unchanged` next to the placeholder.
