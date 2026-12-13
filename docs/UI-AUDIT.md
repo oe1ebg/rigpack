@@ -110,8 +110,10 @@ Test helpers: `tests/unit/support.ts`, `tests/unit/component-support.ts`, `tests
 - Document: `document` is the working lossless document (`exportDocument(bytes, {lossless: true})` for a file, or the parsed
   text for a document). The document is plain data and is replaced, never mutated.
 - Checks: `inputReport` (the check of the opened input, shown first) and `report` (the check of the working document).
-- Dirty state: `dirty` is set by an applied edit (`commit`). `restore` (undo and redo) sets `dirty` to "the undo stack is not
-  empty". Nothing clears it on save (section 8, defect D2).
+- Dirty state: the session keeps a saved mark, the working document that counts as saved (private `savedDocument`). `dirty` is
+  true when the working document is not the saved document. Opening a file (also revert and import) sets the mark to the opened
+  document, `close` clears it. When `Platform.saveFile` resolves after `saveEdited` or `saveBuilt`, the document the file was
+  built from becomes the saved mark. Edit, undo and redo set `dirty` by the same rule (section 8, defect D2, fixed).
 - `log` (what the edits did, newest last), `error`, `effects` (side effects of the last applied edit as text), `diff`,
   `diffLabel`, `built`.
 - Private: `undoStack`, `redoStack`, a `WeakMap` of templates (the file each edited document was built into, the template for the
@@ -323,9 +325,11 @@ kit's does not) are deferred to step 2 (#347).
   line 52, does the same). A read-only or complex field goes through `shortValue` and shows the JSON, not a placeholder. The
   channel grid's draft uses the same `String(v)` (`ChannelGrid.svelte:44`); whether an entry can carry the marker there was not
   checked. The fix is tracked separately under #345 and is not part of this change.
-- **D2: the edited mark stays after a save.** `saveEdited` and `saveBuilt` (`session.ts:402-414`) do not change `dirty`, and
-  `Platform.saveFile` returns nothing, so the "edited" chip and the enabled Revert and Compare buttons stay after the file was
-  saved. Read from code, not run.
+- **D2: the edited mark stayed after a save (fixed).** `saveEdited` and `saveBuilt` did not change `dirty`, so the "edited" chip
+  and the enabled Revert, Save and Compare buttons stayed after the file was saved. Now the session keeps a saved mark (section
+  3.1) and sets it when `saveFile` resolves; `Platform` and `SaveRequest` are unchanged. Known limit: a host that resolves
+  `saveFile` after the user cancelled its dialog also clears the mark, because `saveFile` returns nothing and the session cannot
+  tell a cancel from a save. Whether `saveFile` should return a result is left to the step 3 ADR (#348).
 - **D3: an import is not an edit.** `importText` (`session.ts:361`) opens the built result as a new file: history is cleared and
   `dirty` is false, so an import cannot be undone and is not marked as an unsaved change. Read from code, not run; this may be
   intended.

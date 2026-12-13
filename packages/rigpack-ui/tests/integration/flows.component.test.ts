@@ -87,8 +87,11 @@ describe.each(PACKS)('%s: the edit cases through the UI', (pack) => {
     await editChannel(session, c.call as ChannelCall);
     expect(session.state.error).toBeNull();
     expect(session.state.dirty).toBe(true);
+    expect(screen.getByText('edited')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Save edited file…' }));
     await waitFor(() => expect(platform.saved).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('edited')).toBeNull());
+    expect(session.state.dirty).toBe(false);
     const saved = platform.saved[0]!;
     expect(saved.suggestedName).not.toBe(path.basename(c.base));
     expect(hex(saved.data as Uint8Array)).toBe(hex(expectedOf(c)));

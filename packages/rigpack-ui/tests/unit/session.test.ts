@@ -278,6 +278,121 @@ describe('session: export, import, build, diff, bytes', () => {
   });
 });
 
+describe('session: the saved mark', () => {
+  /** An API whose settings edits answer a new document each time, as the real edit functions do. */
+  const fresh = () => {
+    let n = 0;
+    return {
+      settingsSet: (_d: unknown, setting: unknown, value: unknown) => {
+        n += 1;
+        return { document: { ...EDITED, n } as unknown, setting, old: 4, new: value, applied: true, findings: [], data: new Uint8Array(18).fill(5) };
+      },
+    };
+  };
+
+  it('clears the edited mark when saveFile resolves, for saveEdited and for saveBuilt', async () => {
+    const { session } = opened(fresh());
+    const platform = fakePlatform();
+    expect(session.setSetting('volume', 6)).toBe(true);
+    const before = { ...session.state };
+    expect(await session.saveEdited(platform)).toBe(true);
+    expect(session.state.dirty).toBe(false);
+    expect(session.state).toMatchObject({ canUndo: before.canUndo, canRedo: before.canRedo, log: before.log });
+    expect(session.state.document).toBe(before.document);
+    expect(session.setSetting('volume', 7)).toBe(true);
+    expect(session.state.dirty).toBe(true);
+    expect(session.build()).toMatchObject({ ok: true });
+    expect(await session.saveBuilt(platform)).toBe(true);
+    expect(session.state.dirty).toBe(false);
+  });
+
+  it('marks the document that was built, not the one at the time the promise resolves', async () => {
+    const { session } = opened(fresh());
+    let release: () => void = () => undefined;
+    const platform = fakePlatform();
+    platform.saveFile = () => new Promise<void>((resolve) => { release = resolve; });
+    session.setSetting('volume', 6);
+    const pending = session.saveEdited(platform);
+    session.setSetting('volume', 7);
+    release();
+    expect(await pending).toBe(true);
+    expect(session.state.dirty).toBe(true);
+  });
+
+  it('keeps the mark when saveFile rejects or the build fails', async () => {
+    const { session } = opened(fresh());
+    const platform = fakePlatform();
+    platform.saveFile = async () => {
+      throw new Error('disk full');
+    };
+    session.setSetting('volume', 6);
+    await expect(session.saveEdited(platform)).rejects.toThrow('disk full');
+    expect(session.state.dirty).toBe(true);
+    await expect(session.saveBuilt(platform)).rejects.toThrow('disk full');
+    expect(session.state.dirty).toBe(true);
+    const bad = opened({ ...fresh(), build: () => { throw new Error('refused'); } });
+    bad.session.setSetting('volume', 6);
+    const ok = fakePlatform();
+    expect(await bad.session.saveEdited(ok)).toBe(false);
+    expect(ok.saved).toHaveLength(0);
+    expect(bad.session.state).toMatchObject({ dirty: true, error: 'refused' });
+    const none = opened(fresh());
+    expect(await none.session.saveBuilt(ok)).toBe(false);
+    expect(none.session.state).toMatchObject({ dirty: false, error: 'build the file first' });
+  });
+
+  it('follows the saved document through undo and redo', async () => {
+    const { session } = opened(fresh());
+    session.setSetting('volume', 6);
+    expect(await session.saveEdited(fakePlatform())).toBe(true);
+    session.setSetting('volume', 7);
+    expect(session.state.dirty).toBe(true);
+    session.undo();
+    expect(session.state.dirty).toBe(false);
+    session.undo();
+    expect(session.state.dirty).toBe(true);
+    session.redo();
+    expect(session.state.dirty).toBe(false);
+    session.redo();
+    expect(session.state.dirty).toBe(true);
+  });
+
+  it('behaves as before without a save, and resets on open, revert and close', async () => {
+    const { session } = opened(fresh());
+    session.setSetting('volume', 6);
+    session.undo();
+    expect(session.state.dirty).toBe(false);
+    session.setSetting('volume', 6);
+    session.setSetting('volume', 7);
+    session.undo();
+    expect(session.state.dirty).toBe(true);
+    await session.saveEdited(fakePlatform());
+    expect(session.state.dirty).toBe(false);
+    expect(session.revert()).toBe(true);
+    expect(session.state.dirty).toBe(false);
+    session.setSetting('volume', 8);
+    expect(session.state.dirty).toBe(true);
+    session.close();
+    expect(session.state.dirty).toBe(false);
+  });
+
+  it('leaves the mark alone for the document export and ignores a save that finishes after a close', async () => {
+    const { session } = opened(fresh());
+    session.setSetting('volume', 6);
+    await session.saveDocument(fakePlatform(), 'json');
+    expect(session.state.dirty).toBe(true);
+    let release: () => void = () => undefined;
+    const platform = fakePlatform();
+    platform.saveFile = () => new Promise<void>((resolve) => { release = resolve; });
+    const pending = session.saveEdited(platform);
+    session.close();
+    release();
+    await pending;
+    expect(session.state.dirty).toBe(false);
+    expect(session.state.document).toBeNull();
+  });
+});
+
 describe('session: side effects of the dependency rules', () => {
   it('shows the side effects an applied edit reports, in the status and in the log, and clears them on the next edit', () => {
     const { session } = opened({

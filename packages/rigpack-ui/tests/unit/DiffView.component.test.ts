@@ -33,4 +33,16 @@ describe('DiffView', () => {
     await view.rerender({ st: session.state, session, platform });
     expect(screen.getByText(/made.bin ↔ second.bin/)).toBeTruthy();
   });
+
+  it('disables the comparison with the built file after the edited file was saved', async () => {
+    const { session } = openSession();
+    const platform = fakePlatform();
+    session.setSetting('volume', 6);
+    const view = render(DiffView, { props: { st: session.state, session, platform } });
+    const compare = () => screen.getByRole('button', { name: /Compare with the file built from my edits/ }) as HTMLButtonElement;
+    expect(compare().disabled).toBe(false);
+    await session.saveEdited(platform);
+    await view.rerender({ st: session.state, session, platform });
+    expect(compare().disabled).toBe(true);
+  });
 });
