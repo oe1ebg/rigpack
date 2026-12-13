@@ -299,3 +299,4 @@ value is copied; no schema change. Secrets of undecoded regions (`unknown_hex[..
 serves every shell, so CLI, Python, MCP and wasm output gain these rows. The Compare view formats every value through
 `displayValue`; a row is secret when a side is the marker or its `settings.<key>` is a secret in the field data, and shows
 `changed` or `unchanged` next to the placeholder.
+2026-12-13 UI workstream step 3 (two UI shells, R15): ADR 0043 is proposed and extends ADR 0030; SPEC R15 is changed for the UI workstream (two shells over one session, kit and product ownership, tokens, tested WCAG 2.2 AA target, no write control) and keeps the K4 criterion. Open owner choices: presentation data location, import rule, write control, component base after #349. The diff-view secret gap is done (#370). Docs only: no code, schema or dependency changed.
