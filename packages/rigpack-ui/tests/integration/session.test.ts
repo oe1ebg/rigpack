@@ -84,6 +84,21 @@ describe('no secret value in history, effect or error texts', () => {
     clean(texts, secrets);
   });
 
+  it('toyclone: a channel edit over the real core keeps the secrets out of its texts, and a refused channel edit shows the core text', () => {
+    // the toy packs declare no secret channel column: the secret refusal of the grid is covered with a fake core in the unit tier
+    const secrets = readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', 'image_a_basic.secrets.json').secrets;
+    const c = editCase('toyclone', 'set_in_place');
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'channels_set' }>;
+    expect(session.setChannel(call.list, call.slot, call.values), session.state.error ?? '').toBe(true);
+    const texts = [...session.state.log, ...session.state.effects];
+    expect(session.setChannel(call.list, call.slot, { no_such_column: 1 })).toBe(false);
+    texts.push(session.state.error ?? '');
+    expect(session.state.error).not.toBe('');
+    clean(texts, secrets);
+  });
+
   it('toypacket: the effect texts of an ordinary edit name the changed keys', () => {
     const c = editCase('toypacket', 'dep_setting_effect');
     const session = createSession(api);

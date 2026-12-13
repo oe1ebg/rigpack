@@ -359,6 +359,58 @@ describe('session: side effects of the dependency rules', () => {
     }
   });
 
+  const CODE = { key: 'code', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false };
+  const withSecretColumn = (over: Record<string, unknown> = {}) =>
+    opened({
+      channelsGet: (_d: unknown, list: unknown) => ({
+        pack: 'madeup',
+        list,
+        count: 1,
+        columns: [CODE, { key: 'label', type: 'string', choices: null, range: null, unit: null, read_only: false }],
+        entries: [{ slot: 0, label: 'One', code: { redacted: true } }],
+      }),
+      ...over,
+    } as never);
+
+  it('a refused channel edit of a secret column names the key and no value, from an error or from findings', () => {
+    for (const channelsSet of [
+      () => {
+        throw new Error('value hunter2 is out of range');
+      },
+      () => ({ document: null, applied: false, findings: [finding({ message: 'hunter2 is wrong' })], changed: [], created: false }),
+    ]) {
+      const { session } = withSecretColumn({ channelsSet });
+      expect(session.setChannel('madeup.list_a', 0, { code: 'hunter2' })).toBe(false);
+      expect(session.state.error).toBe('code is secret and redacted, it is not edited');
+      expect(session.state.document).toBe(DOC);
+    }
+    // an ordinary column of the same list keeps the core's refusal text
+    const { session } = withSecretColumn({
+      channelsSet: () => ({ document: null, applied: false, findings: [finding({ code: 'slot-taken', message: 'no' })], changed: [], created: false }),
+    });
+    expect(session.setChannel('madeup.list_a', 0, { label: 'x' })).toBe(false);
+    expect(session.state.error).toBe('slot-taken: no');
+  });
+
+  it('a channel edit passes the secret columns to the effect texts', () => {
+    const { session } = withSecretColumn({
+      channelsSet: (_d: unknown, list: unknown, slot: unknown) => ({
+        document: EDITED,
+        list,
+        slot,
+        created: false,
+        changed: ['label'],
+        effects: [{ target: 'code', action: 'set', old: 'hunter1', new: 'hunter2', cause: 'label' }],
+        applied: true,
+        findings: [],
+        data: new Uint8Array(18),
+      }),
+    });
+    expect(session.setChannel('madeup.list_a', 0, { label: 'x' })).toBe(true);
+    for (const text of [...session.state.effects, ...session.state.log]) expect(text).not.toContain('hunter');
+    expect(session.state.effects).toEqual(['set code: redacted → redacted, caused by label']);
+  });
+
   it('an edit without side effects (or a core that reports none) shows none', () => {
     const { session } = opened();
     expect(session.setSetting('volume', 6)).toBe(true);
