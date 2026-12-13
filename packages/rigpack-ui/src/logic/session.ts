@@ -50,6 +50,8 @@ export interface SessionState {
   /** The check of the working document; the same as `inputReport` until the first edit. */
   report: CheckReport | null;
   dirty: boolean;
+  /** The working document differs from the opened one (a save does not clear it): the check of the edited document is shown while it holds. */
+  changed: boolean;
   canUndo: boolean;
   canRedo: boolean;
   /** What the edits did, newest last. */
@@ -72,6 +74,7 @@ const EMPTY: SessionState = {
   inputReport: null,
   report: null,
   dirty: false,
+  changed: false,
   canUndo: false,
   canRedo: false,
   log: [],
@@ -142,6 +145,7 @@ export class Session implements Readable<SessionState> {
   private regionCache: { bytes: Uint8Array; map: ByteMap } | null = null;
   /** The saved mark: the working document that counts as saved (the opened one, or the one last saved). `dirty` = the working document is not this one. */
   private savedDocument: RigpackDocument | null = null;
+  private openedDocument: RigpackDocument | null = null;
 
   subscribe = this.store.subscribe.bind(this.store);
 
@@ -189,6 +193,7 @@ export class Session implements Readable<SessionState> {
     this.redoStack = [];
     this.regionCache = null;
     this.savedDocument = loaded.value.document;
+    this.openedDocument = loaded.value.document;
     this.store.set({
       ...EMPTY,
       source: loaded.value.source,
@@ -212,6 +217,7 @@ export class Session implements Readable<SessionState> {
     this.redoStack = [];
     this.regionCache = null;
     this.savedDocument = null;
+    this.openedDocument = null;
     this.store.set(EMPTY);
   }
 
@@ -245,6 +251,7 @@ export class Session implements Readable<SessionState> {
       document: next,
       report: report.ok ? report.value : this.state.report,
       dirty: true,
+      changed: true,
       canUndo: true,
       canRedo: false,
       log: [...this.state.log, ...(shown.length > 0 ? [`${line} (${shown.join('; ')})`] : [line])],
@@ -334,6 +341,7 @@ export class Session implements Readable<SessionState> {
       document: doc,
       report: report.ok ? report.value : this.state.report,
       dirty: doc !== this.savedDocument,
+      changed: doc !== this.openedDocument,
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       log: [...this.state.log, `edit ${verb}`],

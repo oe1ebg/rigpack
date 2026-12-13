@@ -104,7 +104,7 @@
               {st.source.kind === 'file' ? 'The file' : 'The document'} <strong>{st.source.name}</strong>: {input.headline}.
             </p>
             <FindingsTable summary={input} />
-            {#if st.dirty}
+            {#if st.changed}
               <h3>Check of the edited document</h3>
               <p class={`verdict ${current.level}`}>{current.headline}.</p>
               <FindingsTable summary={current} />

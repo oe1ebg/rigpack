@@ -40,6 +40,8 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
     expect(session.state.document).not.toBeNull();
     // the saved file is the working document: the edited mark is clear
     expect(session.state.dirty).toBe(false);
+    // the check of the edited document stays shown: the file still differs from the opened one
+    expect(session.state.changed).toBe(true);
   });
 
   it('lists the lists of the pack, the settings and the byte map of an opened file', () => {
