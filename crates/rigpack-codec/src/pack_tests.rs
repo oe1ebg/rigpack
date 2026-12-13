@@ -581,8 +581,15 @@ fn diffs_do_not_show_secret_values_and_report_bytes_by_offset_only() {
         !text.contains("1234") && !text.contains("153"),
         "a secret value in a diff: {text}"
     );
-    assert_eq!(r.named.len(), 1);
+    assert_eq!(r.named.len(), 2);
     assert_eq!(r.named[0].path, "channels[index=0].name");
+    // the PIN is listed once, with the marker on both sides and no value
+    assert_eq!(r.named[1].path, "settings.pin");
+    assert_eq!(r.named[1].old, Some(json!({"redacted": true})));
+    assert_eq!(r.named[1].new, Some(json!({"redacted": true})));
+    // equal secrets give no row
+    let same = KIT.diff(&pa, &pa, &DiffOptions::default()).unwrap();
+    assert!(!same.differs());
     let at: Vec<(usize, &str)> = r
         .ranges
         .iter()

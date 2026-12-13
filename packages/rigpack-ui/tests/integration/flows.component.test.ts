@@ -6,6 +6,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from '../../src/App.svelte';
+import DiffView from '../../src/components/DiffView.svelte';
 import { createSession } from '../../src/logic/session.js';
 import type { Session } from '../../src/logic/session.js';
 import type { RadioInfo } from 'rigpack-js';
@@ -207,5 +208,26 @@ describe('the Bluetooth entry of the picker', () => {
     await waitFor(() => expect(document.body.querySelector('code.json')?.textContent).toContain('identify'));
     expect(ways).toEqual(['bluetooth']);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Compare: a secret that differs', () => {
+  it('shows the placeholder and the word changed in the lock code row, and no value', async () => {
+    const files = [{ name: 'image_a_full.tcimg', bytes: readBytes('toyclone', 'files', 'image_a_full.tcimg') }];
+    const platform = memoryPlatform({ files });
+    const session = createSession(api);
+    expect(session.open('image_a_basic.tcimg', readBytes('toyclone', 'files', 'image_a_basic.tcimg'))).toBe(true);
+    const view = render(DiffView, { props: { st: session.state, session, platform } });
+    await fireEvent.click(screen.getByRole('button', { name: /Compare with another file/ }));
+    await waitFor(() => expect(session.state.diff).not.toBeNull());
+    await view.rerender({ st: session.state, session, platform });
+    const row = Array.from(document.querySelectorAll('tbody tr')).find((r) => r.textContent?.includes('settings.lock_code'));
+    expect(row).toBeTruthy();
+    const cells = Array.from(row?.querySelectorAll('td') ?? []).map((c) => c.textContent);
+    expect(cells.slice(1)).toEqual(['redacted', 'redacted', 'changed']);
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('1234');
+    expect(text).not.toContain('1111');
+    expect(text).not.toContain('"redacted"');
   });
 });
