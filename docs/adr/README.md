@@ -13,7 +13,7 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0006](0006-safety-mechanism-in-kit-rules-in-packs.md) | The kit enforces the safety invariants, packs supply the rules | accepted, the explicit backup-directory wording superseded in part by 0022 | 2026-11-10 |
 | [0007](0007-crate-and-package-layout.md) | Crate and package layout | accepted | 2026-11-10 |
 | [0008](0008-pack-interface.md) | The pack interface: a Spec value per pack and small traits | accepted, the K2 extension of `Pack` superseded by 0014 | 2026-11-10 |
-| [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted | 2026-11-10 |
+| [0009](0009-oracles-for-design-and-checks.md) | Both products' oracles guide the kit's design and local checks | accepted, who consults and where the mapping lives superseded in part by 0042 | 2026-11-10 |
 | [0010](0010-seed-and-freeze-per-layer.md) | Seed and freeze jayt per layer | accepted | 2026-11-22 |
 | [0011](0011-factory-delivery-and-automation-signing.md) | Changes delivered by the factory, signed with an automation identity | accepted | 2026-11-22 |
 | [0012](0012-gate-matcher-model-and-image-write-policy.md) | Gate matcher model and image-level write policy | accepted | 2026-11-22 |
@@ -46,3 +46,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0039](0039-read-back-record-scope-and-verification-read.md) | Read-back record scope, verification read and verify-pass marker | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0040](0040-secret-unlock-registration-events-and-firmware-patch.md) | Secret unlock, registration, event subscription and firmware patch | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0041](0041-freeze-kit-schemas-for-1-0.md) | Freeze the kit schemas for 1.0 | accepted (owner, 2026-12-09) | 2026-12-09 |
+| [0042](0042-oracle-use-through-the-factory.md) | Oracle use through the factory | proposed | 2026-12-13 |

@@ -38,7 +38,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
   - The gate's match kinds hard-code one wire layout. Packs supply matchers, and some radios also need a policy on the image itself.
   - The transport is a serial byte stream only. Packet and control-transfer transports are added.
 - **The Hytera product** is planned in its own repository. It uses rigpack from its first line and is the first real consumer that is not Yaesu.
-- **Oracles** (ADR 0009): the owner's private reference material for both radio families guides the design and local checks. The coordinator keeps its location in the git-ignored `.local/` brief. The capability matrix (`docs/CAPABILITIES.md`) states, in rigpack's own words, what both families need.
+- **Oracles** (rules: ADR 0009; use through the factory: ADR 0042): the owner's private reference material for both radio families guides the design and the checks. The factory flows consult it: the oracle desk of a delivery run, the factory oracle checks and analysis runs in the oracle repositories. The mapping from a row to an oracle lives in the oracle repositories. `.local/` keeps only the locations and the deny-list environment. The capability matrix (`docs/CAPABILITIES.md`) states, in rigpack's own words, what both families need.
 
 ## Requirements
 
@@ -62,7 +62,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 | R16 | **Tests and coverage**: jayt's two tiers (unit and integration) in every language. Every read, write and radio path has tests in both tiers. Floors: 90% line coverage for `rigpack-codec`, `rigpack-proto` and `rigpack-io`; 100% of the gate branches. | `tools/ci.sh --coverage` enforces the floors. `tools/ci.sh` (unit tier) finishes in under 5 minutes on a laptop. |
 | R17 | **Releases**: semver tags signed by the owner; GitHub Releases; npm packages to GitHub Packages; Cargo consumers pin a tag. Every GitHub Action is pinned to a full commit SHA. | A tag builds every artefact. A CI job fails on an action that is not pinned to a SHA. `docs/RELEASING.md` describes the flow. |
 | R18 | **Switchover support for jayt**: `docs/SWITCHOVER.md` lists jayt's frozen paths per layer and the steps to switch each layer. A layer's paths are frozen once the kit has seeded and caught up that layer (ADR 0010); paths of layers not seeded yet stay free. jayt gets the frozen-path list in its `AGENTS.md` and a `tools/ci.sh` check that fails on a commit that touches a frozen path without a `Kit-Port:` trailer. Those jayt changes are made in the jayt repository with the owner's go. | For each layer: jayt's full conformance suite and `tools/ci.sh --integration` pass with that layer from rigpack. Every fix in a frozen jayt path has a matching rigpack commit. |
-| R19 | **Capability matrix** `docs/CAPABILITIES.md`: one row per mechanism that the radios of either product need, in generic words without radio names. Each row names the layer, the requirement, the milestone and a toy test. The coordinator derives the rows from both oracles and checks them at every milestone. The row-to-oracle mapping stays in `.local/`. | Every row has a requirement and a milestone. At 1.0, every row has the status **covered** and a passing toy test. The coordinator's oracle check at each milestone finds no mechanism that is missing from the matrix. |
+| R19 | **Capability matrix** `docs/CAPABILITIES.md`: one row per mechanism that the radios of either product need, in generic words without radio names. Each row names the layer, the requirement, the milestone and a toy test. The rows are derived through delivery runs and their oracle desk, and checked by the factory's oracle checks (plus analysis runs where needed), ADR 0042. The row-to-oracle mapping lives in the oracle repositories. | Every row has a requirement and a milestone. At 1.0, every row has the status **covered** and a passing toy test. The milestone oracle check of ADR 0042 at each milestone finds no mechanism that is missing from the matrix. |
 | R20 | **Secret fields**: a field or region marked secret in the dictionary is redacted in every export. A lossless export writes secrets to a separate secrets document. Import merges the secrets document, takes the secrets from a given original file, or refuses. Secrets never appear in logs, errors or findings. | Tests for the three import cases. A grep of every export, log and finding of the secret test fixtures finds no secret value. |
 | R21 | **Table edits**: add, delete and reorder entries of a table, with every reference to them renumbered and derived values recomputed, as described by the dictionary (reference fields, sort rules, derived-field rules). | For each edit kind, a toy fixture edited through the API equals the expected fixture byte for byte. A reference that would dangle is refused with a finding. |
 
@@ -103,7 +103,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 - Conventional Commits. Factory runs (radio-cps-factory, profile `product`, descriptor `.archon/factory.json`) sign with the automation identity, push without force and open a PR after the owner approved their specification (ADR 0011). Agents in an interactive session commit locally without a signature, ask before a push or a PR, and the owner re-signs before the push. The owner merges.
 - The repository is public (ADR 0034). Nothing goes to public registries without the owner's go.
 - Data policy as in jayt: no real codeplugs, images, captures, vendor material, or anything from either product's oracle.
-- Oracle checks run only outside the repositories, from a scratch directory, and never write into an oracle tree. Results are recorded as pass/fail counts without naming the source.
+- Oracle checks run as factory checks outside the rigpack tree, with the location taken from an environment variable. No rigpack run or session runs uv, python, git or a build inside an oracle tree; an analysis run of an oracle repository works in its own worktree there and writes nothing into rigpack (ADR 0042). Results are recorded as pass/fail counts without naming the source.
 
 ## Glossary
 
@@ -122,7 +122,7 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 | live-memory machine | a protocol machine that reads or sets one item per command |
 | image-level write policy | the check of an image change against a pack's writable ranges, before any frame is built |
 | lossless | every byte of a file is accounted for, and a rebuild is byte-identical |
-| oracle | the owner's private reference implementation and notes for one radio family. Consulted, never referenced (ADR 0009) |
+| oracle | the owner's private reference implementation and notes for one radio family. Consulted, never referenced (ADR 0009, ADR 0042) |
 | capability matrix | `docs/CAPABILITIES.md`: the mechanisms that the radios of both products need, with their coverage (R19) |
 
 ## Risks
@@ -183,5 +183,5 @@ The kit owns the mechanism and the invariants of R9 and R10. The pack owns the r
 
 - Each requirement's acceptance criterion runs in `tools/ci.sh` (unit tier) or `tools/ci.sh --integration`.
 - The owner accepts the ADRs of K0 and each switchover (S1 to S3).
-- At the end of every milestone, the coordinator checks the capability matrix against both oracles and runs the local oracle checks that are reasonable for that milestone (ADR 0009). The result goes into `SPEC.notes.md` as pass/fail counts.
+- At the end of every milestone, the factory's oracle checks run against the capability matrix, plus an analysis run per oracle where needed (ADR 0042, which replaces this part of ADR 0009). The result goes into `SPEC.notes.md` as pass/fail counts.
 - Before 1.0, the coordinator reviews the schemas against the four protocol shapes of G4. The review uses written paper specs from public facts, and those paper specs are not committed.
