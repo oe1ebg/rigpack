@@ -1,6 +1,6 @@
 # 9. Both products' oracles guide the kit's design and local checks
 
-**Status:** accepted
+**Status:** accepted; who consults the oracles, where the mapping lives and how the milestone check runs are superseded in part by [ADR 0042](0042-oracle-use-through-the-factory.md)
 **Date:** 2026-11-10
 
 ## Context
