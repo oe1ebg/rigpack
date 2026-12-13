@@ -30,6 +30,17 @@ export function isRedacted(v: unknown): boolean {
   return keys.length === 1 && keys[0] === 'redacted' && (v as Record<string, unknown>)['redacted'] === true;
 }
 
+/** The text shown in place of the value of a secret field: defined once, used by every view and history text. */
+export const REDACTED_TEXT = 'redacted';
+
+/**
+ * A value as display text. A secret field (one the core reports as redacted) always shows the placeholder, whatever the value is:
+ * the marker or a plain value. Any other field gives the text of `shortValue`.
+ */
+export function displayValue(v: unknown, secret: boolean, max = 60): string {
+  return secret ? REDACTED_TEXT : shortValue(v, max);
+}
+
 /** "3 findings", "1 finding". */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;

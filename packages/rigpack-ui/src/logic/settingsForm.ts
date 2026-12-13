@@ -23,8 +23,8 @@ export interface SettingField {
   value: unknown;
 }
 
-export function fieldOf(info: SettingInfo): SettingField {
-  const c = columnOf(info, info.value);
+export function fieldOf(info: SettingInfo, secrets: ReadonlySet<string> = new Set()): SettingField {
+  const c = columnOf(info, info.value, secrets);
   const field: SettingField = {
     key: c.key,
     type: c.type,
@@ -44,7 +44,14 @@ export function fieldOf(info: SettingInfo): SettingField {
 
 /** The form of a `settingsGet` result: one field per setting, in the core's order. */
 export function formOf(result: SettingsGetResult | null): SettingField[] {
-  return (result?.settings ?? []).map(fieldOf);
+  const settings = result?.settings ?? [];
+  const secrets = new Set(settings.filter((s) => isRedacted(s.value)).map((s) => s.key));
+  return settings.map((s) => fieldOf(s, secrets));
+}
+
+/** The keys of the settings the core reports as redacted (secret): the field data decides, never the shape of a value. */
+export function secretKeys(result: SettingsGetResult | null): Set<string> {
+  return new Set(formOf(result).filter((f) => f.kind === 'redacted').map((f) => f.key));
 }
 
 export type Coerced = { ok: true; value: string | number | boolean } | { ok: false; error: string };

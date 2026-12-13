@@ -3,7 +3,7 @@
 // enum of any radio.
 import type { ChannelList, ChannelsGetResult, FieldCondition, FieldEffect, FieldInfo, LockedField } from 'rigpack-js';
 import type { Rec } from './doc.js';
-import { isRedacted, shortValue } from './format.js';
+import { REDACTED_TEXT, displayValue, isRedacted } from './format.js';
 
 export type FieldKind = 'text' | 'number' | 'boolean' | 'choice' | 'complex' | 'redacted';
 
@@ -44,12 +44,21 @@ export function reasonText(blockedBy: string, condition?: FieldCondition | null)
 }
 
 /** One text per declared side effect: `sets power to 1 when mode is AM`, `resets dwell_ms`. */
-export function describeEffects(effects: readonly FieldEffect[] | undefined): string[] {
+export function describeEffects(
+  effects: readonly FieldEffect[] | undefined,
+  secrets: ReadonlySet<string> = new Set(),
+  ownSecret = false,
+): string[] {
   return (effects ?? []).map((e) => {
-    const what = e.action === 'reset' ? `resets ${e.target}` : `sets ${e.target} to ${String(e.value)}`;
+    const value = secrets.has(e.target) ? REDACTED_TEXT : String(e.value);
+    const what = e.action === 'reset' ? `resets ${e.target}` : `sets ${e.target} to ${value}`;
     const w = e.when;
     if (!w) return what;
-    const shown = w.op === 'in' || w.op === 'not_in' ? (w.values ?? []).map(String).join(', ') : String(w.value);
+    const shown = ownSecret
+      ? REDACTED_TEXT
+      : w.op === 'in' || w.op === 'not_in'
+        ? (w.values ?? []).map(String).join(', ')
+        : String(w.value);
     return `${what} when it ${w.op === 'eq' || w.op === 'in' ? 'becomes' : 'does not become'} ${shown}`;
   });
 }
@@ -85,7 +94,7 @@ export function kindOfType(type: string, choices: readonly string[] | null | und
 }
 
 /** The column of a field the core describes (`FieldInfo`): its type, choices, range, unit and read-only flag. */
-export function columnOf(info: FieldInfo, sample?: unknown): Column {
+export function columnOf(info: FieldInfo, sample?: unknown, secrets: ReadonlySet<string> = new Set()): Column {
   const range = (typeof info.range === 'object' && info.range !== null ? info.range : {}) as Record<string, unknown>;
   const declared: Declared = info;
   const blockedBy = typeof declared.blocked_by === 'string' ? declared.blocked_by : null;
@@ -98,7 +107,7 @@ export function columnOf(info: FieldInfo, sample?: unknown): Column {
     editable: !info.read_only && declared.editable !== false && !isRedacted(sample),
     blockedBy,
     reason: blockedBy === null ? null : reasonText(blockedBy, declared.condition),
-    effects: describeEffects(declared.effects),
+    effects: describeEffects(declared.effects, secrets, kindOfType(info.type, info.choices, sample) === 'redacted'),
   };
   const min = numberOf(range['min']);
   const max = numberOf(range['max']);
@@ -113,7 +122,9 @@ export function columnsOf(result: ChannelsGetResult): Column[] {
   const entries = result.entries as Rec[];
   const first = (entries[0] ?? {}) as Rec;
   // a column holding the redaction marker in any entry is a redacted column, whatever the first entry holds
-  return result.columns.map((c) => columnOf(c, entries.find((e) => isRedacted(e[c.key]))?.[c.key] ?? first[c.key]));
+  const sampleOf = (key: string): unknown => entries.find((e) => isRedacted(e[key]))?.[key] ?? first[key];
+  const secrets = new Set(result.columns.filter((c) => isRedacted(sampleOf(c.key))).map((c) => c.key));
+  return result.columns.map((c) => columnOf(c, sampleOf(c.key), secrets));
 }
 
 /** The address of an entry as `channelsSet` / `channelsDelete` take it: the entry's `slot`, or its position. */
@@ -128,10 +139,10 @@ export function slotOf(list: ChannelList, entry: Rec, position: number): number 
 export function cellText(entry: Rec, column: Column): string {
   const v = entry[column.key];
   if (v === undefined) return '';
-  if (isRedacted(v)) return 'redacted';
+  if (column.kind === 'redacted' || isRedacted(v)) return displayValue(v, true);
   if (typeof v === 'string') return v;
   if (typeof v === 'boolean') return v ? 'yes' : 'no';
-  return shortValue(v);
+  return displayValue(v, false);
 }
 
 export type Parsed = { ok: true; value: string | number | boolean } | { ok: false; error: string };
