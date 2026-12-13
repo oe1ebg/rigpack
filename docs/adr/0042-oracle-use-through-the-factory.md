@@ -1,6 +1,6 @@
 # 42. Oracle use through the factory
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-13
 
 ## Context
