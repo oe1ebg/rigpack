@@ -1175,7 +1175,7 @@ RESULT_EVENT = {'session': 'read', 'id': 'e', 'at_ms': 1, 'hex': '0102'}
 
 
 def test_an_event_result_with_and_without_decoded_fields_validates():
-    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '1.0.0'
+    assert load(ROOT / 'spec' / 'schema' / 'machine_results.schema.json')['x-schema-version'] == '1.1.0'
     assert _result_errors('event', RESULT_EVENT) == []
     decoded = [{'field': 'a.on', 'bits': [3], 'value': True}, {'field': 'a.mode', 'bits': [0, 1], 'value': 2}]
     assert _result_errors('event', dict(RESULT_EVENT, decoded=decoded)) == []

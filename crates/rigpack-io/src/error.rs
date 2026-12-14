@@ -285,6 +285,16 @@ pub enum DriverError {
         /// The name of the layout region at that offset (`image` when no region holds it).
         region: String,
     },
+    /// A live write was given the digest of the plan the user confirmed (the expected plan, ADR 0044 S2), and the
+    /// core's own plan for this run has another digest. The run ends before any line opens, before the backup is read
+    /// and before any frame. The error names both digests, never an image byte.
+    #[error("plan-differs: the plan of this live run (digest {actual}) differs from the confirmed plan (digest {expected}); nothing was sent")]
+    PlanDiffers {
+        /// The digest the caller confirmed.
+        expected: String,
+        /// The digest of the core's own plan for this run.
+        actual: String,
+    },
     /// The radio's model and the image's model form a pair the pack declares as variants of each other (schema
     /// 0.3.12, P34, ADR 0027), and the operator did not confirm that difference for this write.
     #[error("variant-confirmation-required: the radio holds model {radio}, the image is for model {image}; the models differ only in {}, and this write needs the explicit variant confirmation", fields.join(", "))]
@@ -843,6 +853,7 @@ impl DriverError {
             DriverError::PreserveRefused { .. } => "preserve-refused",
             DriverError::CloneNotDeclared { .. } => "clone-not-declared",
             DriverError::SecretDiffers { .. } => "secret-differs",
+            DriverError::PlanDiffers { .. } => "plan-differs",
             DriverError::VariantConfirmationRequired { .. } => "variant-confirmation-required",
             DriverError::ModelAccessRefused { code, .. } => code,
             DriverError::DriftDetected { .. } => "drift-detected",

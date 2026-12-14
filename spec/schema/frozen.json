@@ -98,12 +98,12 @@
       "sha256": "6801e5cb889221ad4483a82c19afd0c4f2ee866bdbb7e6b6669c6a0eda5c0e16"
     },
     "machine_results.schema.json": {
-      "version": "1.0.0",
-      "sha256": "9988b15bd16fff3c9cd660ea47bc73a5733fadd230ad50d4a45f0a95d0dcb816"
+      "version": "1.1.0",
+      "sha256": "60e8e4b82c9f85751c97082d8099a9e001520a071a57eed65f5556d9089d24c8"
     },
     "mcp_results.schema.json": {
-      "version": "1.0.0",
-      "sha256": "95d5003a1c949863444367adee4dfe7ebde9020e961dbe7a84da91aa7a910d8c"
+      "version": "1.1.0",
+      "sha256": "b1a92b5b2feb9aa0c57f2331e4442f43ba56acf35b6113c7e92370d1b22e2fa9"
     },
     "normalisation.schema.json": {
       "version": "1.0.0",
@@ -152,6 +152,18 @@
       "date": "2026-12-11",
       "schema": "transcript.schema.json",
       "change": "1.0.1 editorial: the redaction kind secret also covers a secret the radio echoes in a received frame (issue 328)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-14",
+      "schema": "machine_results.schema.json",
+      "change": "1.1.0 additive: plan_digest in the write dry run and the driver code plan-differs, for the expected-plan write option (ADR 0044 S2, issue 377)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-14",
+      "schema": "mcp_results.schema.json",
+      "change": "1.1.0 additive: plan_digest in radio_write_plan, for the expected-plan write option (ADR 0044 S2, issue 377)"
     }
   ]
 }

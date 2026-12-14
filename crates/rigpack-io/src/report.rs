@@ -890,6 +890,7 @@ pub fn exit_of_code(code: &str) -> u8 {
         | "preserve-refused"
         | "clone-not-declared"
         | "secret-differs"
+        | "plan-differs"
         | "variant-confirmation-required"
         | "model-unverified"
         | "model-unknown"

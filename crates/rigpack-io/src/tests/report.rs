@@ -398,6 +398,10 @@ fn every_variant() -> Vec<DriverError> {
             size: 4,
             region: "secrets".into(),
         },
+        DriverError::PlanDiffers {
+            expected: "aa".into(),
+            actual: "bb".into(),
+        },
         DriverError::ModelConversionFailed {
             radio: "a".into(),
             image: "b".into(),
@@ -611,6 +615,7 @@ fn every_variant_is_listed() {
             | DriverError::PreserveRefused { .. }
             | DriverError::CloneNotDeclared { .. }
             | DriverError::SecretDiffers { .. }
+            | DriverError::PlanDiffers { .. }
             | DriverError::DriftDetected { .. }
             | DriverError::FirmwareMismatch { .. }
             | DriverError::FirmwareBelowMinimum { .. }
