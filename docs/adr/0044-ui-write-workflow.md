@@ -168,8 +168,9 @@ reference when the run ends, in every end state, and when the user leaves the pa
 `allowSecretChange` is off by default. It needs its own control with its own typed confirmation, separate from the
 live confirmation. A secret in a document shows as a placeholder, as ADR 0043 decision 6 requires.
 
-The errors `secret-missing`, `secret-invalid` and `secret-differs` show only the slot and the declared range. They
-never show the value or its length. The UI shows the core's text and adds no value of its own.
+The errors `secret-missing` and `secret-invalid` show only the slot and the declared range. The error
+`secret-differs` names the secret view, offset, size and layout region. None of them shows a byte value or the
+length of a value. The UI shows the core's text and adds no value of its own.
 
 ### 6. States and failures
 
@@ -187,10 +188,11 @@ no retry other than a new dry run.
 | done | write and read-back matched | none | yes, as intended | stored; path shown |
 | failed: disconnect | a transport ended | `write-disconnected`, `send-after-disconnect`, `io` | before the write: no; during the write: yes, the state is unknown | stored; path shown |
 | failed: backup | no usable folder, a store failure or a different file in place | `backup-dir-missing`, `backup-io`, `backup-exists-different` | no, no write frame was sent | none, or the existing file named |
-| failed: identity | model, image size or firmware differs | `model-mismatch`, `size-mismatch`, `firmware-mismatch`, `variant-confirmation-required` | no, no write frame was sent | stored; path shown |
+| failed: identity | model, image size or firmware differs | `model-mismatch`, `size-mismatch`, `firmware-mismatch`, `variant-confirmation-required` | no, no write frame was sent | none (read, not saved) |
 | failed: refusal | the gate or the policy refused | `gate-refused`, `policy-refused` | no for a refusal before the write; the core says so | stored where it exists |
 | failed: read-back | the read-back differs | `readback-mismatch`, `live-readback-mismatch` | yes, the write was sent | stored; path shown |
-| failed: secret | secret missing, invalid or different | `secret-missing`, `secret-invalid`, `secret-differs` | no, before any line opens | none |
+| failed: secret input | secret missing or invalid | `secret-missing`, `secret-invalid` | no, before any line opens | none |
+| failed: secret differs | the secret in the image differs from the radio's | `secret-differs` | no, no write frame was sent; the backup session was opened and read | none (read, not saved) |
 
 The "radio may have changed" text comes from the core's result and its error, not from the UI's guess. When the
 core does not say, the UI says "unknown" and names the stored backup.
