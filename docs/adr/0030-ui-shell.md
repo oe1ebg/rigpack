@@ -1,6 +1,6 @@
 # 0030. UI shell
 
-**Status:** accepted
+**Status:** accepted; the folder split of section 3 and the `saveFile` result of section 4 are superseded in part by [ADR 0043](0043-two-ui-shells-and-the-kit-product-split.md)
 **Date:** 2026-11-26
 
 ## Context

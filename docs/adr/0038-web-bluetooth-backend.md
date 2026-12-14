@@ -1,6 +1,6 @@
 # 0038. Web Bluetooth backend of the GATT transport
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-14)
 **Date:** 2026-12-06
 
 ## Context

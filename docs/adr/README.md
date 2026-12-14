@@ -34,7 +34,7 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0027](0027-soft-model-mismatch.md) | Soft model mismatch | accepted (owner, 2026-11-28) | 2026-11-25 |
 | [0028](0028-radio-sessions-in-the-js-binding.md) | Radio sessions in the JS binding | accepted (owner, 2026-11-25) | 2026-11-25 |
 | [0029](0029-releases.md) | Releases of the kit | accepted | 2026-11-26 |
-| [0030](0030-ui-shell.md) | UI shell | accepted | 2026-11-26 |
+| [0030](0030-ui-shell.md) | UI shell | accepted, the folder split and the saveFile result superseded in part by 0043 | 2026-11-26 |
 | [0031](0031-binding-api-completion.md) | Binding API completion | accepted (owner, 2026-11-27) | 2026-11-27 |
 | [0032](0032-capability-rows-for-1-0.md) | Capability rows for 1.0 | accepted (owner, 2026-11-27) for the plan; the safety changes (a) to (d) are approved separately when their packages start; approvals (b) and (c) were given on 2026-11-28; approval (a) given on 2026-11-28 in the form of ADR 0026 option 2 (driver check before the gate; gate and twin unchanged) | 2026-11-27 |
 | [0033](0033-capability-rows-from-the-1-0-oracle-check.md) | Capability rows from the 1.0 oracle check | accepted (owner, 2026-11-29) for the plan; the safety changes (a) to (e) are approved separately when their packages start (approval (a) given on 2026-11-30); WP20 (P52) follows the owner's decision of 2026-12-01: the mechanism is a slot in the kit, any counter across radios stays in the product | 2026-11-28 |
@@ -42,9 +42,9 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0035](0035-in-use-records-in-byte-accounting.md) | In-use records in byte accounting | accepted (owner, 2026-12-05) | 2026-12-01 |
 | [0036](0036-js-packages-as-git-dependencies.md) | The JS packages as git dependencies of a product | accepted (owner, 2026-12-05) | 2026-12-05 |
 | [0037](0037-bluetooth-transport.md) | Bluetooth transport: a GATT adapter on the packet transport | accepted | 2026-12-06 |
-| [0038](0038-web-bluetooth-backend.md) | Web Bluetooth backend of the GATT transport | proposed | 2026-12-06 |
+| [0038](0038-web-bluetooth-backend.md) | Web Bluetooth backend of the GATT transport | accepted | 2026-12-06 |
 | [0039](0039-read-back-record-scope-and-verification-read.md) | Read-back record scope, verification read and verify-pass marker | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0040](0040-secret-unlock-registration-events-and-firmware-patch.md) | Secret unlock, registration, event subscription and firmware patch | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0041](0041-freeze-kit-schemas-for-1-0.md) | Freeze the kit schemas for 1.0 | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0042](0042-oracle-use-through-the-factory.md) | Oracle use through the factory | accepted | 2026-12-13 |
-| [0043](0043-two-ui-shells-and-the-kit-product-split.md) | Two UI shells, kit and product ownership, presentation data and the R15 delta | proposed | 2026-12-13 |
+| [0043](0043-two-ui-shells-and-the-kit-product-split.md) | Two UI shells, kit and product ownership, presentation data and the R15 delta | accepted | 2026-12-13 |
