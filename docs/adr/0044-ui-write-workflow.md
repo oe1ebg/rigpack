@@ -1,6 +1,6 @@
 # 0044. Safety decision for a radio write started from the UI
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-14), with the owner choices below; it supersedes in part ADR 0030 section 5 (the K4 write exclusion) and ADR 0043 decision 6 (the sentence "no write control")
 **Date:** 2026-12-14
 
 ## Context
@@ -240,3 +240,17 @@ The workflow is a later order. It starts only after the owner accepts this ADR. 
   4. Whether `confirmVariant`, `allowUnverified` and `clone` appear in the kit panel or stay with products.
   5. Whether the delivery order may start before the S2 schema change is approved (the workflow then ships with S1).
 - Not decided here: restore, live get and live set in the UI. They stay out.
+
+## Owner choices at acceptance (2026-12-14)
+
+The owner accepted the recommendation on each open choice:
+
+1. Shells: D1. The kit write panel is in the advanced shell only. The simplified shell has no write control.
+2. Stale plan: S2. The core refuses a live run whose plan differs from the expected digest. The owner approves the
+   additive binding-API option under the 1.0 freeze in principle; the approval line goes into the frozen record in
+   the commit that builds it.
+3. Typed confirmation: the model name of the radio, as the core reports it.
+4. `confirmVariant`, `allowUnverified` and `clone` stay with the products. The kit panel has no control for them
+   and never passes them. This narrows decision 3 for the kit panel.
+5. The workflow order may start before the S2 change lands. It ships with S1 then, and S2 replaces S1 when the core
+   option exists.
