@@ -53,6 +53,8 @@ export interface SessionState {
   /** The check of the working document; the same as `inputReport` until the first edit. */
   report: CheckReport | null;
   dirty: boolean;
+  /** The working document differs from the opened one (a save does not clear it): the check of the edited document is shown while it holds. */
+  changed: boolean;
   canUndo: boolean;
   canRedo: boolean;
   /** What the edits did, newest last. */
@@ -75,6 +77,7 @@ const EMPTY: SessionState = {
   inputReport: null,
   report: null,
   dirty: false,
+  changed: false,
   canUndo: false,
   canRedo: false,
   log: [],
@@ -143,6 +146,9 @@ export class Session implements Readable<SessionState> {
   /** The file each edited document was built into by its edit: the template for the next edit and the build (the size may change). */
   private templates = new WeakMap<object, Uint8Array>();
   private regionCache: { bytes: Uint8Array; map: ByteMap } | null = null;
+  /** The saved mark: the working document that counts as saved (the opened one, or the one last saved). `dirty` = the working document is not this one. */
+  private savedDocument: RigpackDocument | null = null;
+  private openedDocument: RigpackDocument | null = null;
 
   subscribe = this.store.subscribe.bind(this.store);
 
@@ -189,6 +195,8 @@ export class Session implements Readable<SessionState> {
     this.undoStack = [];
     this.redoStack = [];
     this.regionCache = null;
+    this.savedDocument = loaded.value.document;
+    this.openedDocument = loaded.value.document;
     this.store.set({
       ...EMPTY,
       source: loaded.value.source,
@@ -211,6 +219,8 @@ export class Session implements Readable<SessionState> {
     this.undoStack = [];
     this.redoStack = [];
     this.regionCache = null;
+    this.savedDocument = null;
+    this.openedDocument = null;
     this.store.set(EMPTY);
   }
 
@@ -250,6 +260,7 @@ export class Session implements Readable<SessionState> {
       document: next,
       report: report.ok ? report.value : this.state.report,
       dirty: true,
+      changed: true,
       canUndo: true,
       canRedo: false,
       log: [...this.state.log, ...(shown.length > 0 ? [`${line} (${shown.join('; ')})`] : [line])],
@@ -348,7 +359,8 @@ export class Session implements Readable<SessionState> {
     this.patch({
       document: doc,
       report: report.ok ? report.value : this.state.report,
-      dirty: this.undoStack.length > 0,
+      dirty: doc !== this.savedDocument,
+      changed: doc !== this.openedDocument,
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       log: [...this.state.log, `edit ${verb}`],
@@ -421,14 +433,25 @@ export class Session implements Readable<SessionState> {
   async saveEdited(platform: Platform): Promise<boolean> {
     const built = this.build();
     if (!built.ok) return false;
-    await platform.saveFile({ data: built.value.data, suggestedName: built.value.name });
-    return true;
+    return this.saveFileOf(platform, built.value);
   }
 
   async saveBuilt(platform: Platform): Promise<boolean> {
     const b = this.state.built;
     if (!b) return this.fail('build the file first');
-    await platform.saveFile({ data: b.data, suggestedName: b.name });
+    return this.saveFileOf(platform, b);
+  }
+
+  /** Hand a built file to the Platform; when `saveFile` resolves, the document it was built from becomes the saved one. A rejection changes nothing. */
+  private async saveFileOf(platform: Platform, file: BuiltFile): Promise<boolean> {
+    const saved = this.state.document;
+    const source = this.state.source;
+    await platform.saveFile({ data: file.data, suggestedName: file.name });
+    // a file opened or closed while the save was pending has its own saved mark
+    if (saved && this.state.source === source) {
+      this.savedDocument = saved;
+      this.patch({ dirty: this.state.document !== saved });
+    }
     return true;
   }
 
