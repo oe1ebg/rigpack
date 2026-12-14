@@ -18,7 +18,10 @@ import type {
 import { byteMapOf } from './bytemap.js';
 import type { ByteMap } from './bytemap.js';
 import { looksLikeDocument, packOf } from './doc.js';
+import { columnsOf } from './channels.js';
 import { attempt } from './errors.js';
+import { displayValue } from './format.js';
+import { secretKeys } from './settingsForm.js';
 import type { Outcome } from './errors.js';
 import { bytesLookLikeText, documentName, editedName, extensionOf, stemOf } from './fileNames.js';
 import type { OpenedFile, Platform, RigpackApi } from './platform.js';
@@ -230,8 +233,14 @@ export class Session implements Readable<SessionState> {
 
   // --- edits (always through the edit functions) -----------------------------------------------------------------------
 
-  private commit(edited: RigpackDocument, line: string, data?: Uint8Array, effects: readonly AppliedEffect[] = []): void {
-    const shown = effects.map(effectText);
+  private commit(
+    edited: RigpackDocument,
+    line: string,
+    data?: Uint8Array,
+    effects: readonly AppliedEffect[] = [],
+    secrets: ReadonlySet<string> = new Set(),
+  ): void {
+    const shown = effects.map((e) => effectText(e, secrets));
     // the document the edit returns still names the input's image size: the document of the edited file is the one to go on with
     let next = edited;
     if (data) {
@@ -279,15 +288,19 @@ export class Session implements Readable<SessionState> {
 
   /** Set fields of the entry at `slot` of a list. A refusal (findings or an error) is shown and leaves the document unchanged. */
   setChannel(list: string, slot: number, values: Record<string, unknown>): boolean {
+    const got = this.channels(list);
+    const secrets = new Set(got.ok ? columnsOf(got.value).filter((c) => c.kind === 'redacted').map((c) => c.key) : []);
+    const secret = Object.keys(values).find((k) => secrets.has(k));
+    const refused = `${secret} is secret and redacted, it is not edited`;
     const r = attempt(() => this.api.channelsSet(this.doc(), list, slot, values, this.template()));
-    if (!r.ok) return this.fail(r.error);
-    if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
+    if (!r.ok) return this.fail(secret !== undefined ? refused : r.error);
+    if (!r.value.applied || !r.value.document) return this.fail(secret !== undefined ? refused : refusal(r.value.findings));
     const what = r.value.created ? `created ${list} slot ${slot}` : `${list} slot ${slot}: ${r.value.changed.join(', ') || 'nothing changed'}`;
     if (!r.value.created && r.value.changed.length === 0) {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, what, r.value.data, effectsOf(r.value));
+    this.commit(r.value.document, what, r.value.data, effectsOf(r.value), secrets);
     return true;
   }
 
@@ -308,14 +321,20 @@ export class Session implements Readable<SessionState> {
   }
 
   setSetting(key: string, value: unknown): boolean {
+    // which settings are secret comes from the field data of the working document, not from the shape of a value
+    const got = this.settings();
+    const secrets = secretKeys(got.ok ? got.value : null);
+    const refused = `${key} is secret and redacted, it is not edited`;
     const r = attempt(() => this.api.settingsSet(this.doc(), key, value, this.template()));
-    if (!r.ok) return this.fail(r.error);
-    if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
+    if (!r.ok) return this.fail(secrets.has(key) ? refused : r.error);
+    if (!r.value.applied || !r.value.document) return this.fail(secrets.has(key) ? refused : refusal(r.value.findings));
     if (JSON.stringify(r.value.old) === JSON.stringify(r.value.new)) {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, `setting ${key}: ${JSON.stringify(r.value.old)} → ${JSON.stringify(r.value.new)}`, r.value.data, effectsOf(r.value));
+    const shownOld = displayValue(r.value.old, secrets.has(key), Infinity);
+    const shownNew = displayValue(r.value.new, secrets.has(key), Infinity);
+    this.commit(r.value.document, `setting ${key}: ${shownOld} → ${shownNew}`, r.value.data, effectsOf(r.value), secrets);
     return true;
   }
 
@@ -490,8 +509,9 @@ export class Session implements Readable<SessionState> {
 }
 
 /** The text of an applied side effect: what changed and which field caused it (no value of the document is named twice). */
-export function effectText(e: AppliedEffect): string {
-  return `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`;
+export function effectText(e: AppliedEffect, secrets: ReadonlySet<string> = new Set()): string {
+  const secret = secrets.has(e.target);
+  return `${e.action} ${e.target}: ${displayValue(e.old, secret, Infinity)} → ${displayValue(e.new, secret, Infinity)}, caused by ${e.cause}`;
 }
 
 /** The side effects an edit result reports (an older core without rules has none). */

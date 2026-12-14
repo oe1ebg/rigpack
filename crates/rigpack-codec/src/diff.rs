@@ -13,6 +13,7 @@ use rigpack_spec::{Error, Result};
 use crate::document::{ExportMode, ExportOptions, Parsed};
 use crate::dump::{self, View};
 use crate::format::walker::Codec;
+use crate::secrets::{marker, Secrets};
 
 /// One named difference: a path in the document and the two values (`None` = absent on that side).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -215,7 +216,7 @@ pub fn diff_documents(old: &Value, new: &Value, options: &DiffOptions) -> Vec<Di
 
 /// Compare two parsed files: both are exported (plain) and compared as documents, then the bytes are compared. Files
 /// of different radios are refused. `old_views` and `new_views` come from `Format::views`. Secret values are
-/// redacted in the exports, so they are not compared and never shown.
+/// redacted in the exports and never shown; a secret that differs is listed once at its path, with the marker.
 pub fn diff(
     codec: &Codec,
     old: (&Parsed, &[View]),
@@ -232,8 +233,14 @@ pub fn diff(
         mode: ExportMode::Plain,
     };
     let (da, db) = (old.0.export(opts.clone())?, new.0.export(opts)?);
-    let named = diff_documents(&da, &db, options);
+    let mut named = diff_documents(&da, &db, options);
     let unknown = named_unknown(&named);
+    let extra: Vec<Difference> = secret_differences(&old.0.secrets(), &new.0.secrets(), &marker())
+        .into_iter()
+        .filter(|s| !named.iter().any(|d| d.path == s.path))
+        .collect();
+    named.extend(extra);
+    named.sort_by_key(|d| options.rank(&d.path)); // stable: secrets follow the values of their section
     let (ranges, skipped) = match dump::unexplained_ranges(codec, old.1, new.1)? {
         Some(r) => (
             r.into_iter()
@@ -260,6 +267,24 @@ pub fn diff(
         ranges,
         bytes_skipped: skipped,
     })
+}
+
+/// The secrets that differ between two files, each once at its document path, with the redaction marker on each
+/// side where the secret is present. No secret value is copied. A secret of an undecoded region (`unknown_hex[...]`)
+/// is left to the byte ranges, which report it by offset and region.
+fn secret_differences(old: &Secrets, new: &Secrets, mark: &Value) -> Vec<Difference> {
+    let mut paths: Vec<&str> = old.paths().collect();
+    paths.extend(new.paths().filter(|p| old.get(p).is_none()));
+    paths.sort_unstable();
+    paths
+        .into_iter()
+        .filter(|p| !p.starts_with("unknown_hex[") && old.get(p) != new.get(p))
+        .map(|p| Difference {
+            path: p.to_owned(),
+            old: old.get(p).map(|_| mark.clone()),
+            new: new.get(p).map(|_| mark.clone()),
+        })
+        .collect()
 }
 
 /// The `unknown_hex` entries of a document list the undecoded bytes of a region under its document name
@@ -482,6 +507,32 @@ mod tests {
             mk("channels[slot=1].name"),
         ];
         assert_eq!(named_unknown(&named), ["image:header-reserved", "mgmt"]);
+    }
+
+    #[test]
+    fn differing_secrets_are_listed_once_with_markers_and_no_value() {
+        let mut a = Secrets::new();
+        a.insert("settings.pin", json!(1111));
+        a.insert("settings.same", json!(5));
+        a.insert("unknown_hex[name=v,offset=1].unknown_hex", json!("aa"));
+        let mut b = Secrets::new();
+        b.insert("settings.pin", json!(2222));
+        b.insert("settings.same", json!(5));
+        b.insert("settings.added", json!(7));
+        b.insert("unknown_hex[name=v,offset=1].unknown_hex", json!("bb"));
+        let m = marker();
+        let r = secret_differences(&a, &b, &m);
+        let paths: Vec<&str> = r.iter().map(|x| x.path.as_str()).collect();
+        assert_eq!(paths, ["settings.added", "settings.pin"]);
+        assert_eq!(r[0].old, None);
+        assert_eq!(r[0].new, Some(m.clone()));
+        assert_eq!(
+            (r[1].old.clone(), r[1].new.clone()),
+            (Some(m.clone()), Some(m))
+        );
+        let text = serde_json::to_string(&r).unwrap();
+        assert!(!text.contains("1111") && !text.contains("2222") && !text.contains('7'));
+        assert!(secret_differences(&a, &a, &marker()).is_empty());
     }
 
     #[test]

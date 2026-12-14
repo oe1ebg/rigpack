@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { shortValue } from '../logic/format.js';
+  import { displayValue, shortValue } from '../logic/format.js';
   import { coerceSetting, formOf, isRawChoice, rangeHint } from '../logic/settingsForm.js';
   import type { SettingField } from '../logic/settingsForm.js';
   import type { Session, SessionState } from '../logic/session.js';
@@ -48,7 +48,7 @@
         <div class="setting" class:bad={errors[f.key]} class:locked={!f.editable && !f.readOnly}>
           <label for={`s-${f.key}`}>{f.key}</label>
           {#if f.kind === 'redacted'}
-            <code class="json redacted" id={`s-${f.key}`}>redacted</code>
+            <code class="json redacted" id={`s-${f.key}`}>{displayValue(f.value, true)}</code>
           {:else if f.readOnly || f.kind === 'complex'}
             <code class="json" id={`s-${f.key}`}>{shortValue(f.value, 100)}</code>
           {:else if f.kind === 'choice'}

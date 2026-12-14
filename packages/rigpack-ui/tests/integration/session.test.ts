@@ -1,8 +1,11 @@
 // Integration tier: the session logic over the real rigpack-js and every edit case of both packs (no components).
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { describeDiff } from '../../src/logic/diffView.js';
+import { REDACTED_TEXT } from '../../src/logic/format.js';
 import { createSession } from '../../src/logic/session.js';
-import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readJson } from './support.js';
+import { secretKeys } from '../../src/logic/settingsForm.js';
+import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readBytes, readJson } from './support.js';
 import type { ApiEditCase } from './support.js';
 
 const names = (pack: string): string[] =>
@@ -57,6 +60,64 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
   });
 });
 
+describe('no secret value in history, effect or error texts', () => {
+  const MARKER = JSON.stringify({ redacted: true });
+  const clean = (texts: string[], secrets: Record<string, unknown>): void => {
+    for (const t of texts) {
+      expect(t).not.toContain(MARKER);
+      for (const v of Object.values(secrets)) expect(t).not.toContain(String(v));
+    }
+  };
+
+  it('toyclone: an ordinary edit, a refused secret edit, undo and redo leave no secret in the texts', () => {
+    const secrets = readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', 'image_a_basic.secrets.json').secrets;
+    const c = editCase('toyclone', 'setting_range');
+    const session = createSession(api);
+    const bytes = readBytes('toyclone', 'files', 'image_a_basic.tcimg');
+    expect(session.open('image_a_basic.tcimg', bytes)).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'settings_set' }>;
+    const texts: string[] = [];
+    expect(session.setSetting(call.setting, call.value)).toBe(true);
+    texts.push(...session.state.log, ...session.state.effects);
+    expect(session.state.log.at(-1)).toContain(call.setting);
+    expect(session.setSetting('lock_code', 4321)).toBe(false);
+    expect(session.state.error).toContain('lock_code');
+    expect(session.state.error).not.toContain('4321');
+    texts.push(session.state.error ?? '');
+    expect(session.undo()).toBe(true);
+    texts.push(...session.state.log, ...session.state.effects);
+    expect(session.redo()).toBe(true);
+    texts.push(...session.state.log, ...session.state.effects);
+    clean(texts, secrets);
+  });
+
+  it('toyclone: a channel edit over the real core keeps the secrets out of its texts, and a refused channel edit shows the core text', () => {
+    // the toy packs declare no secret channel column: the secret refusal of the grid is covered with a fake core in the unit tier
+    const secrets = readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', 'image_a_basic.secrets.json').secrets;
+    const c = editCase('toyclone', 'set_in_place');
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'channels_set' }>;
+    expect(session.setChannel(call.list, call.slot, call.values), session.state.error ?? '').toBe(true);
+    const texts = [...session.state.log, ...session.state.effects];
+    expect(session.setChannel(call.list, call.slot, { no_such_column: 1 })).toBe(false);
+    texts.push(session.state.error ?? '');
+    expect(session.state.error).not.toBe('');
+    clean(texts, secrets);
+  });
+
+  it('toypacket: the effect texts of an ordinary edit name the changed keys', () => {
+    const c = editCase('toypacket', 'dep_setting_effect');
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'settings_set' }>;
+    expect(session.setSetting(call.setting, call.value), session.state.error ?? '').toBe(true);
+    expect(session.state.log.at(-1)).toContain(call.setting);
+    expect(session.state.effects.length).toBeGreaterThan(0);
+    for (const t of session.state.effects) expect(t).not.toContain(MARKER);
+  });
+});
+
 describe('toypacket: the dependency rules through the session', () => {
   const open = (name: string) => {
     const c = editCase('toypacket', name);
@@ -81,5 +142,32 @@ describe('toypacket: the dependency rules through the session', () => {
       { slot: 3, key: 'dwell_ms', blocked_by: 'mode' },
     ]);
     expect(session.setChannel('tp.channels', 2, { dwell_ms: 100 })).toBe(false);
+  });
+});
+
+describe('toyclone: a secret that differs in the compare view', () => {
+  const lock = (name: string): string => String(readJson<{ secrets: Record<string, unknown> }>('toyclone', 'files', `${name}.secrets.json`).secrets['settings.lock_code']);
+  const open = (name: string, second: string) => {
+    const session = createSession(api);
+    expect(session.open(`${name}.tcimg`, readBytes('toyclone', 'files', `${name}.tcimg`))).toBe(true);
+    expect(session.setSecond(`${second}.tcimg`, readBytes('toyclone', 'files', `${second}.tcimg`))).toBe(true);
+    return session;
+  };
+
+  it('lists the lock code as changed, with the placeholder and no value or marker', () => {
+    const session = open('image_a_basic', 'image_a_full');
+    const secrets = secretKeys(session.settings().ok ? (session.settings() as { ok: true; value: Parameters<typeof secretKeys>[0] }).value : null);
+    const view = describeDiff(session.state.diff, secrets);
+    const row = view.named.find((r) => r.path === 'settings.lock_code');
+    expect(row).toEqual({ path: 'settings.lock_code', old: REDACTED_TEXT, new: REDACTED_TEXT, change: 'changed' });
+    const text = JSON.stringify({ view, label: session.state.diffLabel });
+    for (const v of [lock('image_a_basic'), lock('image_a_full')]) expect(text).not.toContain(v);
+    expect(text).not.toContain(JSON.stringify({ redacted: true }));
+  });
+
+  it('shows no lock code row for two files with equal lock codes', () => {
+    const session = open('image_a_basic', 'image_a_edit');
+    const view = describeDiff(session.state.diff);
+    expect(view.named.some((r) => r.path === 'settings.lock_code')).toBe(false);
   });
 });
