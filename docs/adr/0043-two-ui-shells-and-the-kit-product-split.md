@@ -1,6 +1,6 @@
 # 0043. Two UI shells, kit and product ownership, presentation data and the R15 delta
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-14)
 **Date:** 2026-12-13
 
 ## Context
