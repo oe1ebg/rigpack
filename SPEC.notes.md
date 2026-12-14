@@ -306,3 +306,4 @@ Owner decision of 2026-12-14. Since #366, every compare takes two files and comp
 which hold the real values. An exported document is never a compare input. So a compare where a secret could not be
 compared cannot happen, and the Compare view (R15, diff view) shows no hint for it. #369 was closed as not needed. A
 compare of exported documents would be a new feature with its own issue. No code, schema or test change.
+2026-12-13 UI workstream step 3 (two UI shells, R15): ADR 0043 is proposed and extends ADR 0030; SPEC R15 is changed for the UI workstream (two shells over one session, kit and product ownership, tokens, tested WCAG 2.2 AA target, no write control) and keeps the K4 criterion. Open owner choices: presentation data location, import rule, write control, component base after #349. The diff-view secret gap is done (#370). Docs only: no code, schema or dependency changed.
