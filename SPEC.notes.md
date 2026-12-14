@@ -299,4 +299,11 @@ value is copied; no schema change. Secrets of undecoded regions (`unknown_hex[..
 serves every shell, so CLI, Python, MCP and wasm output gain these rows. The Compare view formats every value through
 `displayValue`; a row is secret when a side is the marker or its `settings.<key>` is a secret in the field data, and shows
 `changed` or `unchanged` next to the placeholder.
+
+## 2026-12-14: the secrets-not-compared hint (#369) is not needed
+
+Owner decision of 2026-12-14. Since #366, every compare takes two files and compares their secrets from the parsed files,
+which hold the real values. An exported document is never a compare input. So a compare where a secret could not be
+compared cannot happen, and the Compare view (R15, diff view) shows no hint for it. #369 was closed as not needed. A
+compare of exported documents would be a new feature with its own issue. No code, schema or test change.
 2026-12-13 UI workstream step 3 (two UI shells, R15): ADR 0043 is proposed and extends ADR 0030; SPEC R15 is changed for the UI workstream (two shells over one session, kit and product ownership, tokens, tested WCAG 2.2 AA target, no write control) and keeps the K4 criterion. Open owner choices: presentation data location, import rule, write control, component base after #349. The diff-view secret gap is done (#370). Docs only: no code, schema or dependency changed.
