@@ -48,3 +48,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0041](0041-freeze-kit-schemas-for-1-0.md) | Freeze the kit schemas for 1.0 | accepted (owner, 2026-12-09) | 2026-12-09 |
 | [0042](0042-oracle-use-through-the-factory.md) | Oracle use through the factory | accepted | 2026-12-13 |
 | [0043](0043-two-ui-shells-and-the-kit-product-split.md) | Two UI shells, kit and product ownership, presentation data and the R15 delta | accepted | 2026-12-13 |
+| [0044](0044-ui-write-workflow.md) | Safety decision for a radio write started from the UI | proposed | 2026-12-14 |
