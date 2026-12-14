@@ -299,3 +299,10 @@ value is copied; no schema change. Secrets of undecoded regions (`unknown_hex[..
 serves every shell, so CLI, Python, MCP and wasm output gain these rows. The Compare view formats every value through
 `displayValue`; a row is secret when a side is the marker or its `settings.<key>` is a secret in the field data, and shows
 `changed` or `unchanged` next to the placeholder.
+
+## 2026-12-14: the secrets-not-compared hint (#369) is not needed
+
+Owner decision of 2026-12-14. Since #366, every compare takes two files and compares their secrets from the parsed files,
+which hold the real values. An exported document is never a compare input. So a compare where a secret could not be
+compared cannot happen, and the Compare view (R15, diff view) shows no hint for it. #369 was closed as not needed. A
+compare of exported documents would be a new feature with its own issue. No code, schema or test change.
