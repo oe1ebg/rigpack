@@ -1,13 +1,15 @@
 <script lang="ts">
   import { plural } from '../logic/format.js';
   import type { SessionState } from '../logic/session.js';
-  import type { RadioStatus } from '../state/ui.js';
+  import type { RadioStatus, WriteStatus } from '../state/ui.js';
 
   interface Props {
     st: SessionState;
     radio: RadioStatus;
+    /** The phase of a write run; the item shows only while there is one. */
+    write?: WriteStatus | undefined;
   }
-  let { st, radio }: Props = $props();
+  let { st, radio, write }: Props = $props();
 
   const file = $derived(st.source ? st.source.name : 'No file');
   const changes = $derived(!st.source ? 'No changes' : st.dirty ? 'Edited' : 'Saved');
@@ -19,6 +21,9 @@
   <span class="item" data-item="changes"><span class="label">Changes</span> <span class="value">{changes}</span></span>
   <span class="item" data-item="check"><span class="label">Check</span> <span class="value">{check}</span></span>
   <span class="item" data-item="radio"><span class="label">Radio</span> <span class="value">{radio.text}</span></span>
+  {#if write && write.phase !== 'none'}
+    <span class="item" data-item="write"><span class="label">Write</span> <span class="value">{write.text}</span></span>
+  {/if}
 </div>
 
 <style>

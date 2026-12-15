@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RigpackError } from '../../src/errors.js';
+import { RigpackError, toRigpackError } from '../../src/errors.js';
 import { radioApi } from '../../src/radio/api.js';
 import type { BackupOption, RadioModule } from '../../src/radio/api.js';
 import { takeFrame } from '../../src/radio/frame.js';
@@ -601,4 +601,44 @@ describe('the expected plan of a write (ADR 0044 S2)', () => {
       expect(written.kind).toBe('written');
     });
   }
+});
+
+// The module's own write export, called without the rigpack-js wrapper: the option parser of the module decides here.
+describe('the expectedPlan option of the module write export (ADR 0044 S2)', () => {
+  const pack = 'toyclone';
+  const call = (extra: Record<string, unknown>, live: boolean): unknown =>
+    testModule.write(radioOf(pack), imageOf(pack, 'success'), { live, allBlocks: false, backupDir: path.join(tempDir(), 'backups'), ...extra });
+  const kindOfThrown = (f: () => unknown): string => {
+    try {
+      f();
+    } catch (e) {
+      return toRigpackError(e).kind;
+    }
+    return 'returned';
+  };
+
+  for (const live of [false, true]) {
+    it(`refuses null, a number, a boolean and an object with a request error (live: ${live})`, () => {
+      for (const value of [null, 1, true, {}]) {
+        expect(kindOfThrown(() => call({ expectedPlan: value }, live))).toBe('request');
+      }
+    });
+    it(`returns a session without the option and with undefined (live: ${live})`, () => {
+      expect(kindOfThrown(() => call({}, live))).toBe('returned');
+      expect(kindOfThrown(() => call({ expectedPlan: undefined }, live))).toBe('returned');
+    });
+    it(`accepts a string that is not a digest at the call (live: ${live})`, () => {
+      expect(kindOfThrown(() => call({ expectedPlan: 'not a digest' }, live))).toBe('returned');
+    });
+  }
+
+  it('a string that is not a digest ends a live write with plan-differs and a dry run ignores it', async () => {
+    const options = { radio: radioOf(pack), image: imageOf(pack, 'success'), backup: { dir: path.join(tempDir(), 'backups') } };
+    const refused = fakeFor(pack, 'success');
+    await expect(api.write({ ...options, transport: refused, live: true, expectedPlan: 'not a digest' })).rejects.toMatchObject({ kind: 'driver', code: 'plan-differs' });
+    expect(refused.fake.opens()).toBe(0);
+    expect(pathsOf(refused)).toEqual([]);
+    const plan = await api.write({ ...options, transport: fakeFor(pack, 'success'), expectedPlan: 'not a digest' });
+    expect((plan as unknown as { plan_digest: string }).plan_digest).toMatch(/^[0-9a-f]{64}$/);
+  });
 });

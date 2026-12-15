@@ -119,4 +119,19 @@ describe('RadioPanel', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('not a known file');
     expect(session.state.source).toBeNull();
   });
+
+  it('locks its controls while another run holds the radio, and tells when its own run starts and ends', async () => {
+    const api = fakeApi();
+    const session = createSession(api);
+    const platform = fakePlatform();
+    const busy: boolean[] = [];
+    const { rerender } = render(RadioPanel, { props: { api, platform, session, locked: true, onbusy: (b: boolean) => busy.push(b) } });
+    expect((screen.getByRole('button', { name: 'Identify' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Read from the radio/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.body.querySelectorAll('select')[0]!.disabled).toBe(true);
+    await rerender({ api, platform, session, locked: false, onbusy: (b: boolean) => busy.push(b) });
+    await fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    await waitFor(() => expect(busy).toEqual([true, false]));
+    expect(api.calls['identify']).toHaveLength(1);
+  });
 });

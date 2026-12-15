@@ -4,10 +4,12 @@ The UI shell of rigpack (SPEC R15, ADR 0030): Svelte 5 components over plain Typ
 page, a desktop app) mounts it with two values it owns:
 
 - the **API object** (`RigpackApi`): the functions of `rigpack-js` the UI calls (the file functions, the six edit functions,
-  `radios`, `identify` and `read`), imported by the host together with its WebAssembly module. rigpack-ui imports types only
-  from `rigpack-js`, loads no WebAssembly, and its type has no `write`.
-- the **Platform**: `openFile`, `saveFile`, `requestTransport` and an optional backup target. The UI never touches a file
-  system, a dialog, a serial port, a USB device or a Bluetooth device itself.
+  `radios`, `identify` and `read`, and optionally `write`), imported by the host together with its WebAssembly module.
+  rigpack-ui imports types only from `rigpack-js` and loads no WebAssembly. The one key that can change a radio is the
+  optional `write`: without it the advanced shell has no Write section. There is no key for restore, live get or live set.
+- the **Platform**: `openFile`, `saveFile`, `requestTransport`, an optional backup target (`backup`) and an optional
+  `requestBackup`, which asks the user for a backup folder and returns a backup option of rigpack-js (nothing when the user
+  cancels). The UI never touches a file system, a dialog, a serial port, a USB device or a Bluetooth device itself.
 
 The radio picker has one entry per radio, and a second **Bluetooth entry**, `<name> (Bluetooth)`, for a radio whose
 descriptor has a `ble` link (ADR 0038). The Platform gets the way of the chosen entry as the second argument of
@@ -30,8 +32,12 @@ mount({ target: document.getElementById('app')!, api, platform });
 - Source-only package (no build step): the host's Vite compiles it. `rigpack-ui/logic` exports the logic layer alone (no
   Svelte, no DOM).
 - Views: findings first, overview, channel grid (columns from `channelsGet`), settings form (fields from `settingsGet`), byte
-  view (regions from `regions`), diff view, lossless and YAML export and import, and a read-only radio panel (descriptors from
-  `radios()`). There is no write to a radio, no live flag and no write plan.
+  view (regions from `regions`), diff view, lossless and YAML export and import, and a radio panel that reads (descriptors from
+  `radios()`). Only the advanced shell has the one write panel of the kit (ADR 0044): a dry run, the plan as the core returns
+  it, the typed model name, then the live run with the digest of the confirmed plan as `expectedPlan`. The App and the read
+  panel have no write control. The panel passes values to `write` and shows what the core answers; it has no control for
+  `confirmVariant`, `allowUnverified` or `clone`, and no restore, live get or live set. See `docs/SAFETY.md`, "The UI write
+  workflow".
 - The package holds no radio fact: lists, columns, enums, radios and models all come from the API object at run time.
 
 ```bash

@@ -646,14 +646,14 @@ fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, bool, 
 }
 
 /// The `expectedPlan` option of a write (ADR 0044 S2): the `plan_digest` of the confirmed dry run. Absent is none; a value
-/// that is not a string is a `request` error before anything runs.
+/// that is not a string, `null` included, is a `request` error before anything runs.
 fn expected_plan_option(options: &JsValue) -> Result<Option<String>, JsValue> {
     if !options.is_object() {
         return Ok(None);
     }
     let value =
         Reflect::get(options, &JsValue::from_str("expectedPlan")).unwrap_or(JsValue::UNDEFINED);
-    if value.is_undefined() || value.is_null() {
+    if value.is_undefined() {
         return Ok(None);
     }
     value

@@ -1,6 +1,6 @@
 // The files of the end-to-end test: the base image, its findings sidecar and the expected case, read in Node from the shared
 // conformance corpus. Paths are relative to this file.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,3 +40,17 @@ const toyclone = corpusOf('toyclone');
 export const bytesOf = toyclone.bytesOf;
 export const jsonOf = toyclone.jsonOf;
 export const caseOf = toyclone.caseOf;
+
+/** The recorded sessions of a driver scenario (in file order) and the image its first session names, from the shared corpus. */
+export function scenarioOf(pack: Pack, scenario: string): { sessions: unknown[]; image: Uint8Array } {
+  const { jsonOf, bytesOf } = corpusOf(pack);
+  const dir = path.join(corpus, pack, 'driver', scenario);
+  const names = readdirSync(dir)
+    .filter((n) => n.endsWith('.json'))
+    .sort();
+  const sessions = names.map((n) => jsonOf<Record<string, unknown>>('driver', scenario, n));
+  const meta = (sessions[0]?.['driver'] ?? {}) as { image?: string; write_image?: string };
+  const image = meta.image ?? meta.write_image ?? '';
+  // the corpus path names the pack folder first
+  return { sessions, image: bytesOf(...image.split('/').slice(1)) };
+}

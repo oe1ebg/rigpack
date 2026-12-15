@@ -1,7 +1,7 @@
 // Helpers of the integration tier: the real `RigpackApi` from the built rigpack-js package (`pnpm -r build` first), the radio
 // API over the fake radios of rigpack-js's test module, the shared conformance corpus (`conformance/`), an in-memory Platform and
 // a transport over a fake radio. Paths are relative to this file or under the platform's temporary folder.
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,7 @@ export const api: RigpackApi = {
   radios: radios.radios,
   identify: radios.identify,
   read: radios.read,
+  write: radios.write,
 };
 
 export function readBytes(...parts: string[]): Uint8Array {
@@ -132,12 +133,19 @@ function check(r: Reply, operation: string): Reply {
 }
 
 /** A transport over a fake radio of the test module. It sends only what the module's gated frame is. */
-class FakeTransport implements Transport {
+export class FakeTransport implements Transport {
   #receive = 64;
+  /** The files of the watched folder when the first write-path frame was sent (undefined: none was sent). */
+  filesAtFirstWrite: string[] | undefined;
   constructor(
     readonly kind: 'stream' | 'packet',
     readonly fake: testModule.FakeRadio,
+    readonly watch?: string,
   ) {}
+  /** The paths of the frames sent so far, in order. */
+  sentPaths(): string[] {
+    return (this.fake.sent() as Array<{ path: string }>).map((s) => s.path);
+  }
   open(_link: RadioLink, receive: number | null): Promise<void> {
     if (receive !== null) this.#receive = receive;
     check(this.fake.open() as Reply, 'open');
@@ -145,6 +153,9 @@ class FakeTransport implements Transport {
   }
   send(frame: SendFrame): Promise<void> {
     check(this.fake.send(takeFrame(frame)) as Reply, 'write');
+    if (this.filesAtFirstWrite === undefined && this.sentPaths().at(-1) === 'write' && this.watch !== undefined) {
+      this.filesAtFirstWrite = existsSync(this.watch) ? readdirSync(this.watch) : [];
+    }
     return Promise.resolve();
   }
   receive(deadline: number): Promise<Uint8Array> {
@@ -184,11 +195,11 @@ export function sessionImage(pack: Pack, scenario: string): string {
 }
 
 /** A transport over the fake radio that replays the sessions of a scenario; a stream radio for toyclone, a packet radio for toypacket. */
-export function fakeTransport(pack: Pack, scenario: string): Transport {
+export function fakeTransport(pack: Pack, scenario: string, watch?: string): FakeTransport {
   const list = sessionsOf(pack, scenario);
   return pack === 'toyclone'
-    ? new FakeTransport('stream', testModule.FakeRadio.stream(list))
-    : new FakeTransport('packet', testModule.FakeRadio.packet(list));
+    ? new FakeTransport('stream', testModule.FakeRadio.stream(list), watch)
+    : new FakeTransport('packet', testModule.FakeRadio.packet(list), watch);
 }
 
 /** The pack whose radio a descriptor describes: the toyclone pack has a stream link, the toypacket pack a packet link. */

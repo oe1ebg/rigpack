@@ -15,8 +15,12 @@
     onopened?: () => void;
     /** Called when a read starts and when it ends (the shell's status line shows it). */
     onstatus?: (status: RadioStatus) => void;
+    /** Another run of the shell holds the radio: the controls are locked. */
+    locked?: boolean;
+    /** Called when a read or an identify starts and when it ends (another panel locks while it runs). */
+    onbusy?: (busy: boolean) => void;
   }
-  let { api, platform, session, onopened, onstatus }: Props = $props();
+  let { api, platform, session, onopened, onstatus, locked = false, onbusy }: Props = $props();
 
   // the radios come from the descriptors of `radios()` and nothing else
   const radios = $derived.by(() => {
@@ -36,20 +40,24 @@
   const model = $derived(models.find((m) => m.code === modelCode) ?? models[0]);
 
   let busy = $state(false);
+  function setBusy(value: boolean): void {
+    busy = value;
+    onbusy?.(value);
+  }
   let progress: Progress | null = $state(null);
   let message = $state('');
   let failure = $state('');
   let identified = $state('');
 
   async function read(): Promise<void> {
-    if (!radio || !entry || !model) return;
-    busy = true;
+    if (busy || locked || !radio || !entry || !model) return;
+    setBusy(true);
     failure = '';
     message = '';
     progress = null;
     onstatus?.(radioStatus('reading'));
     const outcome = await runRead(api, platform, radio, model.code, (p) => (progress = p), entry.way);
-    busy = false;
+    setBusy(false);
     onstatus?.(radioStatus(outcome.status));
     if (outcome.status === 'cancelled') {
       message = 'No transport was chosen; nothing was read.';
@@ -64,12 +72,12 @@
   }
 
   async function identify(): Promise<void> {
-    if (!radio || !entry) return;
-    busy = true;
+    if (busy || locked || !radio || !entry) return;
+    setBusy(true);
     failure = '';
     identified = '';
     const outcome = await runIdentify(api, platform, radio, entry.way);
-    busy = false;
+    setBusy(false);
     if (outcome.status === 'failed') failure = outcome.error;
     else if (outcome.status === 'done') identified = shortValue(outcome.result, 400);
     else message = 'No transport was chosen; nothing was identified.';
@@ -85,21 +93,21 @@
     <div class="row wrap">
       <label>
         Radio
-        <select value={entry?.key ?? ''} onchange={(e) => ((entryKey = e.currentTarget.value), (modelCode = ''))} disabled={busy}>
+        <select value={entry?.key ?? ''} onchange={(e) => ((entryKey = e.currentTarget.value), (modelCode = ''))} disabled={busy || locked}>
           {#each entries as e (e.key)}<option value={e.key}>{e.label}</option>{/each}
         </select>
       </label>
       <label>
         Model
-        <select value={model?.code ?? ''} onchange={(e) => (modelCode = e.currentTarget.value)} disabled={busy}>
+        <select value={model?.code ?? ''} onchange={(e) => (modelCode = e.currentTarget.value)} disabled={busy || locked}>
           {#each models as m (m.code)}<option value={m.code}>{m.name}</option>{/each}
         </select>
       </label>
     </div>
     {#if entry}<p class="muted">{linkSummary(entry.radio, entry.way)}</p>{/if}
     <div class="row">
-      <button type="button" class="primary" onclick={read} disabled={busy || !model}>Read from the radio…</button>
-      <button type="button" onclick={identify} disabled={busy}>Identify</button>
+      <button type="button" class="primary" onclick={read} disabled={busy || locked || !model}>Read from the radio…</button>
+      <button type="button" onclick={identify} disabled={busy || locked}>Identify</button>
     </div>
     {#if progress}<p role="status">{progressText(progress)}</p>{/if}
     {#if identified}<p><code class="json">{identified}</code></p>{/if}
