@@ -486,6 +486,47 @@ fn an_applied_edit_reports_and_prints_each_side_effect() {
 }
 
 #[test]
+fn set_many_prints_the_side_effects_of_each_entry() {
+    let d = Dir::new("many-effects");
+    let fixture = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/toypacket/proto/radio_edit.tpimg"),
+    )
+    .unwrap();
+    let file = d.put("a.tpimg", &fixture);
+    let g = json_of(&cli(&[
+        "--json",
+        "channels",
+        "get",
+        &file,
+        "--list",
+        "tp.channels",
+    ]));
+    let slot = g["entries"][0]["slot"].clone();
+    let items = json!([{"slot": slot, "values": {"mode": "AM"}}]).to_string();
+    let args = [
+        "channels",
+        "set-many",
+        &file,
+        "--list",
+        "tp.channels",
+        "--items",
+        &items,
+    ];
+    let o = cli(&args);
+    assert_eq!(o.code, OK, "{}", o.err);
+    // the document goes to stdout: the effects of the nested entries go to stderr
+    assert!(o.err.contains("side effect: set power"), "{}", o.err);
+    assert!(o.err.contains("caused by mode"), "{}", o.err);
+    let out = d.path("o.json");
+    let mut with_out = args.to_vec();
+    with_out.extend(["-o", &out]);
+    let o = cli(&with_out);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert!(o.out.contains("side effect: set power"), "{}", o.out);
+}
+
+#[test]
 fn an_output_that_is_the_input_or_the_template_is_refused_before_anything_is_written() {
     let d = Dir::new("same");
     let (file, doc_file) = populated(&d);

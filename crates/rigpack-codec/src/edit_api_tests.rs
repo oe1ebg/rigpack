@@ -288,6 +288,23 @@ fn channels_add_duplicate_and_move_validate_the_request() {
 }
 
 #[test]
+fn a_duplicate_carries_the_lossless_keys_of_its_source_past_the_request_validation() {
+    let p = KIT.parse(&crate::testkit::demo_image_v2()).unwrap();
+    let mut src = lossless(&p)["channels"][0].clone();
+    src.as_object_mut().unwrap().remove("index");
+    assert!(
+        src.get("unknown_hex").is_some(),
+        "the fixture entry has a lossless key: {src}"
+    );
+    // a user-supplied entry with that key is refused by the validation ...
+    let m = request_error(channels_add(&KIT, &p, "demo.channels", &src, None));
+    assert!(m.contains("unknown key"), "{m}");
+    // ... a duplicate is not: it goes on to the build, which the demo pack cannot do
+    let m = request_error(channels_duplicate(&KIT, &p, "demo.channels", 0, None));
+    assert!(m.contains("does not build"), "{m}");
+}
+
+#[test]
 fn channels_move_in_a_position_list_shifts_the_entries() {
     let p = parsed();
     let before = lossless(&p);
