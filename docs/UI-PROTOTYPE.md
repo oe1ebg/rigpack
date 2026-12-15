@@ -25,9 +25,9 @@ and `toypacket`. The owner chooses the component base after review; this documen
 ## 2. Review scenarios and review screens
 
 Scenarios: (1) open a file with a finding and see the findings area, (2) open the basic image, (3) find an entry, (4) edit it in
-the inspector, (5) undo and redo, (6) save the edited file. `tests/e2e/shell.spec.ts` runs them in Chromium in the light scheme,
-the dark scheme and the second theme, and writes one screenshot per step to
-`packages/rigpack-ui/test-results/review/<variant>-<step>.png`. That folder is inside the Playwright output folder, which git
+the inspector, (5) undo and redo, (6) save the edited file. `tests/e2e/shell.spec.ts` runs them in Chromium over toyclone and
+toypacket fixtures, in the light scheme, the dark scheme and the second theme, and writes one screenshot per step to
+`packages/rigpack-ui/test-results/review/<pack>-<variant>-<step>.png`. That folder is inside the Playwright output folder, which git
 ignores; nothing there is committed.
 
 ```bash

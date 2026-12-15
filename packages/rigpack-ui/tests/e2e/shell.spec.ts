@@ -1,5 +1,5 @@
 // End-to-end tests of the advanced shell in Chromium (SPEC R15, R16; ADR 0043): the review scenarios (see a finding, open, find,
-// edit, undo, save) in the light and dark schemes and in the second theme, a keyboard-only run, the focus and text-size
+// edit, undo, save) of toyclone and toypacket in the light and dark schemes and in the second theme, a keyboard-only run, the focus and text-size
 // contract, the URL parameters and the second theme. The test works only through the page: it never calls the API from the page
 // and never reads the shell's state. The review screens go to the review folder inside the git-ignored Playwright output folder.
 import { mkdirSync } from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { bytesOf, jsonOf } from './support/corpus.js';
+import { bytesOf, corpusOf } from './support/corpus.js';
 import type { RecordedSave } from './harness/main.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,15 +16,17 @@ const REVIEW = path.resolve(here, '../../test-results/review');
 
 const LIST = 'tc.channels';
 const BASE = 'image_a_basic.tcimg';
-const FINDING_FILE = 'enum_out_of_range.tcimg';
 const FIND = 'Relay';
 const NAME_BEFORE = 'Relay 7';
 const NAME_AFTER = 'Edit 1';
-const SLOT = 1;
 
 const base = bytesOf('files', BASE);
-const withFinding = bytesOf('check', FINDING_FILE);
-const expectedFindings = jsonOf<{ findings: Array<{ code: string; region: string }> }>('check', 'enum_out_of_range.findings.json').findings;
+
+/** The review scenario of each synthetic pack: the files of its corpus, the entry to find and the name to give it. */
+const scenarios = [
+  { pack: 'toyclone', list: LIST, base: BASE, findingFile: 'enum_out_of_range.tcimg', find: FIND, before: NAME_BEFORE, after: NAME_AFTER, slot: 1 },
+  { pack: 'toypacket', list: 'tp.channels', base: 'image_a_basic.tpimg', findingFile: 'enum_out_of_range.tpimg', find: 'Rel', before: 'Rel', after: 'Ed1', slot: 1 },
+] as const;
 
 const variants = [
   { name: 'light', query: 'shell=advanced&scheme=light' },
@@ -48,12 +50,16 @@ const queue = (page: Page, name: string, bytes: Uint8Array) =>
 
 const saves = (page: Page): Promise<RecordedSave[]> => page.evaluate(() => window.rigpackHarness.saves());
 
-for (const variant of variants) {
-  test(`review scenario in ${variant.name}: finding, open, find, edit, undo, save`, async ({ page }) => {
+for (const scenario of scenarios) for (const variant of variants) {
+  test(`review scenario of ${scenario.pack} in ${variant.name}: finding, open, find, edit, undo, save`, async ({ page }) => {
+    const corpus = corpusOf(scenario.pack);
+    const image = corpus.bytesOf('files', scenario.base);
+    const withFinding = corpus.bytesOf('check', scenario.findingFile);
+    const expectedFindings = corpus.jsonOf<{ findings: Array<{ code: string; region: string }> }>('check', 'enum_out_of_range.findings.json').findings;
     const problems: string[] = [];
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
     mkdirSync(REVIEW, { recursive: true });
-    const shot = (step: string) => page.screenshot({ path: path.join(REVIEW, `${variant.name}-${step}.png`), fullPage: true });
+    const shot = (step: string) => page.screenshot({ path: path.join(REVIEW, `${scenario.pack}-${variant.name}-${step}.png`), fullPage: true });
     await page.setViewportSize({ width: 1280, height: 800 });
     await ready(page, variant.query);
 
@@ -62,7 +68,7 @@ for (const variant of variants) {
     await expect(page.getByRole('region', { name: 'Findings' })).toHaveCount(0);
 
     // 1. a file with findings: the findings area appears and lists each finding
-    await queue(page, FINDING_FILE, withFinding);
+    await queue(page, scenario.findingFile, withFinding);
     await toolbar(page).getByRole('button', { name: 'Open', exact: true }).click();
     const findings = page.getByRole('region', { name: 'Findings' });
     await expect(findings).toBeVisible();
@@ -74,7 +80,7 @@ for (const variant of variants) {
     await shot('01-finding');
 
     // 2. open the basic image: no findings, so the area takes no space
-    await queue(page, BASE, base);
+    await queue(page, scenario.base, image);
     await toolbar(page).getByRole('button', { name: 'Open', exact: true }).click();
     await expect(statusLine(page)).toContainText('No findings');
     await expect(findings).toHaveCount(0);
@@ -82,32 +88,32 @@ for (const variant of variants) {
     await shot('02-open');
 
     // 3. find an entry and select it
-    await sections(page).getByRole('button', { name: LIST, exact: true }).click();
+    await sections(page).getByRole('button', { name: scenario.list, exact: true }).click();
     const find = page.getByLabel('Find', { exact: true });
-    await find.fill(FIND);
+    await find.fill(scenario.find);
     await expect(page.getByRole('row')).toHaveCount(2);
     await shot('03-find');
     await find.press('Enter');
-    await expect(nameField(page)).toHaveValue(NAME_BEFORE);
+    await expect(nameField(page)).toHaveValue(scenario.before);
 
     // 4. edit it in the inspector
-    await nameField(page).fill(NAME_AFTER);
+    await nameField(page).fill(scenario.after);
     await nameField(page).press('Enter');
     await expect(statusLine(page)).toContainText('Edited');
-    await expect(nameField(page)).toHaveValue(NAME_AFTER);
+    await expect(nameField(page)).toHaveValue(scenario.after);
     // the edited name no longer matches the find text: clear it to see the row again
     await find.fill('');
-    await expect(page.getByRole('cell', { name: NAME_AFTER, exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: scenario.after, exact: true })).toBeVisible();
     await shot('04-edit');
 
     // 5. undo and redo
     await toolbar(page).getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(page.getByRole('cell', { name: NAME_BEFORE, exact: true })).toBeVisible();
-    await expect(nameField(page)).toHaveValue(NAME_BEFORE);
+    await expect(page.getByRole('cell', { name: scenario.before, exact: true })).toBeVisible();
+    await expect(nameField(page)).toHaveValue(scenario.before);
     await expect(statusLine(page)).toContainText('Saved');
     await shot('05-undo');
     await toolbar(page).getByRole('button', { name: 'Redo', exact: true }).click();
-    await expect(nameField(page)).toHaveValue(NAME_AFTER);
+    await expect(nameField(page)).toHaveValue(scenario.after);
 
     // 6. save the edited file: it is the file that the session builds from the same edit
     await toolbar(page).getByRole('button', { name: 'Save edited file', exact: true }).click();
@@ -116,10 +122,10 @@ for (const variant of variants) {
     await shot('06-save');
     const [saved] = await saves(page);
     const expected = await page.evaluate(([b, list, slot, values]) => window.rigpackHarness.buildEdit(b as number[], list as string, slot as number, values as Record<string, unknown>), [
-      Array.from(base),
-      LIST,
-      SLOT,
-      { name: NAME_AFTER },
+      Array.from(image),
+      scenario.list,
+      scenario.slot,
+      { name: scenario.after },
     ]);
     expect(saved?.text).toBeNull();
     expect(Buffer.from(saved?.bytes ?? []).equals(Buffer.from(expected))).toBe(true);
