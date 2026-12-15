@@ -26,8 +26,10 @@ import {
   settingsSet,
   webBluetooth,
 } from 'rigpack-js';
+import { createRawSnippet } from 'svelte';
 import * as glue from '../../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import { mount } from '../../../src/index.ts';
+import secondTheme from './second-theme.css?inline';
 import type { OpenedFile, Platform, RigpackApi, SaveRequest } from '../../../src/index.ts';
 
 await initRigpack(glue);
@@ -83,6 +85,8 @@ export interface RigpackHarness {
   queueFile(name: string, bytes: number[]): void;
   saves(): RecordedSave[];
   transportCount(): number;
+  /** The file that the core builds from a base file and one channel edit: what a save of the same edit must hold. */
+  buildEdit(bytes: number[], list: string, slot: number, values: Record<string, unknown>): number[];
 }
 
 declare global {
@@ -102,9 +106,38 @@ window.rigpackHarness = {
       bytes: typeof s.data === 'string' ? null : Array.from(s.data),
     })),
   transportCount: () => transports,
+  buildEdit: (bytes, list, slot, values) => {
+    const base = Uint8Array.from(bytes);
+    const doc = exportDocument(base, { lossless: true });
+    const edited = channelsSet(doc, list, slot, values, { template: base });
+    return Array.from(edited.data ?? []);
+  },
 };
 
 const target = document.getElementById('app');
 if (!target) throw new Error('the harness page has no #app element');
-mount({ target, api, platform });
+// URL parameters: shell=advanced, theme=second, scheme=dark|light, density=compact. Without them the page is as before.
+const params = new URLSearchParams(window.location.search);
+const root = document.documentElement;
+const scheme = params.get('scheme') === 'dark' ? 'dark' : params.get('scheme') === 'light' ? 'light' : undefined;
+const density = params.get('density') === 'compact' ? 'compact' : undefined;
+if (scheme) root.dataset['rpScheme'] = scheme;
+if (density) root.dataset['rpDensity'] = density;
+if (params.get('theme') === 'second') {
+  root.dataset['rpTheme'] = 'second';
+  const style = document.createElement('style');
+  style.textContent = secondTheme;
+  document.head.append(style);
+}
+const header =
+  params.get('theme') === 'second' ? createRawSnippet(() => ({ render: () => '<span data-product-header>Product header of the second theme</span>' })) : undefined;
+mount({
+  target,
+  api,
+  platform,
+  ...(params.get('shell') === 'advanced' ? { shell: 'advanced' as const } : {}),
+  ...(scheme ? { scheme } : {}),
+  ...(density ? { density } : {}),
+  ...(header ? { header } : {}),
+});
 document.documentElement.dataset['harness'] = 'ready';

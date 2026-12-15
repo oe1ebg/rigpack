@@ -1,0 +1,26 @@
+/* The second theme of the harness (ADR 0043 decision 10): a product themes the kit through --rp- tokens only. Other colours,
+   system font stacks (no font files) and the compact density. No selector names a kit class. */
+:root[data-rp-theme='second'],
+:root[data-rp-theme='second'] [data-rp-scheme],
+:root[data-rp-theme='second'] [data-rp-density] {
+  --rp-color-bg: #fdf3e3;
+  --rp-color-surface: #fffaf0;
+  --rp-color-text: #2b1d0e;
+  --rp-color-muted: #6b5842;
+  --rp-color-line: #d9c3a0;
+  --rp-color-accent: #8a2c0d;
+  --rp-color-accent-text: #fffaf0;
+  --rp-color-error: #a1120a;
+  --rp-color-warn: #7a4a00;
+  --rp-color-ok: #1f6a2b;
+  --rp-color-selected: #f8d9a0;
+  --rp-font-family: Georgia, 'Times New Roman', serif;
+  --rp-font-mono: 'Courier New', Courier, monospace;
+  --rp-radius: 0px;
+  --rp-focus-color: #0b57d0;
+  --rp-space-1: 2px;
+  --rp-space-2: 4px;
+  --rp-space-3: 6px;
+  --rp-space-4: 8px;
+  --rp-control-height: 1.75rem;
+}

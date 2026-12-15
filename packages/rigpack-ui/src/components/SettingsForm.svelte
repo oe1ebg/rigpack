@@ -7,8 +7,15 @@
   interface Props {
     st: SessionState;
     session: Session;
+    /** Called with the key of a setting when its control takes the focus (the shell's inspector shows that setting). */
+    onselect?: (key: string) => void;
   }
-  let { st, session }: Props = $props();
+  let { st, session, onselect }: Props = $props();
+
+  function focused(ev: { target: unknown }): void {
+    const id = (ev.target as { id?: string } | null)?.id ?? '';
+    if (id.startsWith('s-')) onselect?.(id.slice(2));
+  }
 
   let errors: Record<string, string> = $state({});
   // the form is built from `settingsGet` at run time: type, choices, range, unit and read-only flag of each setting
@@ -43,7 +50,7 @@
         {#each st.effects as text (text)}<li>{text}</li>{/each}
       </ul>
     {/if}
-    <div class="settings">
+    <div class="settings" onfocusin={focused}>
       {#each fields as f (f.key)}
         <div class="setting" class:bad={errors[f.key]} class:locked={!f.editable && !f.readOnly}>
           <label for={`s-${f.key}`}>{f.key}</label>
